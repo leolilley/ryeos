@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-18T16:24:56Z:062b31d818cd6834f9497f40c337e9ac54719e66afb94cace8d55c313024eac5:ed25519./KCkU0hF+xRSxmqETOqgbUxhr0hxOdENnkv8k1NYbE+6aaO79DkCUx99kjLRM+oZV38By6/sxap/vqhksWHwCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "ryeos/knowledge"
+version: "1.0.0"
+description: "Recall a knowledge item composed into text within a token budget. Use this at runtime to load a specific knowledge doc on demand — e.g. a per-run model written by an upstream step whose ref is only known now."
+
+executor_id: "@method_dispatch"
+execution_protocol: "protocol:ryeos/core/tool_callback"
+
+# A call of this tool reads the item named by this argument.
+reads:
+  argument: "ref"
+
+method_dispatch:
+  method: compose
+  ref_kind: knowledge
+
+config_schema:
+  type: object
+  required: [ref]
+  properties:
+    ref:
+      type: string
+      description: "Knowledge item to compose. A bare id (e.g. arc/games/ar25/dynamics — the knowledge kind is implied) or a full knowledge:… ref."
+    token_budget:
+      type: integer
+      default: 4000
+      description: "Maximum tokens of composed context to return."

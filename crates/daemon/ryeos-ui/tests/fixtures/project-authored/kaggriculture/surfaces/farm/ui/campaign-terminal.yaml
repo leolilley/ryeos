@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-18T18:30:10Z:2163631f770f822af8f45cf7259af074d47c82ecb116b636a718930d0f1cdc2a:ed25519.1WAkRnJ4HClPYtpCD2ICE3E+KKvG9zeoMbZZ/3m2hQX6yQ8AODaDo1DAl9IpWNX0yxw/HUQV6cqNNCz4jhbBAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: farm-campaign-terminal
+version: "1.0.0"
+description: "Terminal Kaggriculture campaign workspace over the farm project field."
+
+tiling:
+  mode: master_stack
+  master: { side: left, arrange: vertical, ratio: 0.62, count: 1 }
+  stack: { arrange: vertical }
+  insert: end
+
+tiles:
+  - view:farm/project/field
+
+style:
+  border: thin
+
+library:
+  - group: Farm campaign
+    views:
+      - view:farm/project/field
+
+ambient:
+  show_background: false
+  opacity: 1.0

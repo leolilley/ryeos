@@ -1,0 +1,45 @@
+# ryeos:signed:2026-12-18T16:25:08Z:10fee10eacf08443110d32d09795f5f4b083b440bcf639ab7680586f268b9eef:ed25519.NR7CqFod309L2hoj/2s2reYBkXjIMYrc1B3jBMLlsu+0y9TMYrwU3fXcBO3dE3QqHomPREIcFLgHRSdoA5yzAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/work/candidate"]
+name: ryeos-ui/work/candidate
+version: "1.0.0"
+description: Bounded candidate, changed-file, completion, and evaluation evidence for one exact hosted-work placement.
+endpoint: ui.ryeos.work.candidate
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - /schema_version
+    - /availability
+    - /candidates/*/schema_version
+    - /candidates/*/chain_root_id
+    - /candidates/*/placement_thread_id
+    - /candidates/*/state
+    - /candidates/*/candidate_disposition
+    - /candidates/*/candidate_snapshot_hash
+    - /candidates/*/base_snapshot_hash
+    - /candidates/*/candidate_validation_hash
+    - /candidates/*/candidate_evaluation_hash
+    - /candidates/*/evaluation_accepted
+    - /candidates/*/evaluator_item_ref
+    - /candidates/*/evaluator_definition_digest
+    - /candidates/*/evaluator_result_digest
+    - /candidates/*/completion
+    - /change_summary/schema_version
+    - /change_summary/state
+    - /change_summary/total
+    - /change_summary/truncated
+  interim_free_text:
+    - /candidates/*/publication_result  # removed by: per-chain publication
+    - /candidates/*/terminal_reason  # removed by: per-chain publication
+    - /changes/*/path  # removed by: per-chain publication
+    - /changes/*/change  # removed by: per-chain publication
+    - /changes/*/base_file_hash  # removed by: per-chain publication
+    - /changes/*/candidate_file_hash  # removed by: per-chain publication

@@ -1,0 +1,38 @@
+# ryeos:signed:2026-12-18T16:24:48Z:6f947aa3b6b6dae4cacc54821aafbe2f58ae819b671c132d40ccfb3dcc57f28e:ed25519.XZBcSpRdj7FehxTCv12ieU/dR1ny2JnedTBDu056LANhVeB0OnxcPiIBOXD2roIhC//iSg/9AFewiOHcIYE8Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: records.kinds
+owner:
+  none: true
+issues_authority: false
+availability: both
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.records/kinds"]
+schema:
+  if_revision: string?
+description: "List the record kinds installed bundles declare, and whether this node can serve each"
+disclosure:
+  principal:
+    - "/rows/*/record_kind"
+    - "/rows/*/usable"
+    - "/rows/*/storage"
+    - "/rows/*/verifier"
+    - "/rows/*/key"
+    - "/rows/*/holder"
+    - "/rows/*/freshness"
+    - "/rows/*/max_bytes"
+    - "/schema"
+    - "/as_of"
+    - "/revision"
+    - "/coverage/state"
+    - "/coverage/reason"
+    - "/signers/*/status"
+    - "/not_modified"
+    - "/page/next_cursor"
+    - "/page/total"
+    - "/page/total_basis"
+  free_text:
+    - "/rows/*/reason"
+    - "/signers/*/label"
+    - "/signers/*/role"

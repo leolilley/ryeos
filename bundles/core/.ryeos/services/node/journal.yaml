@@ -1,0 +1,22 @@
+# ryeos:signed:2026-12-18T16:24:46Z:fdd1c3962a92f9212c66abdebbe884539a6024e44cd0e4465a7b45d042b337da:ed25519.WRUVqzVLj4MoVMTeKwA2l1Lx4558k4SsKjWC2JFAqubU8RXaJwGC65itd1Hdwgr9+Os9GBKhqvbgJmC+W5JDCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: node.journal
+owner:
+  none: true
+issues_authority: false
+availability: both
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.node/journal"]
+schema:
+  types: string[]?
+  since: string?
+  until: string?
+  subject: string?
+  cursor: string?
+  limit: integer?
+  if_revision: string?
+description: "Read the node's signed histories as one page in the shared read envelope, newest first: the node journal, offline-operation receipts and trust key events, each row naming its source, where its time comes from and what stands behind its actor key. Nothing is copied; a record that does not verify refuses the read"
+# The node's signed histories carry actor keys, subjects and signer fingerprints of other principals; the node operator only.
+disclosure: {}
