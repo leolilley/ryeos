@@ -1,0 +1,47 @@
+# ryeos:signed:2026-12-18T16:25:11Z:e7482660789e603ec317ad399485b0cf42025a56f71171bd395389d2e2abcc2a:ed25519.0TkBIdZmMtg0lFe4mxrWEGTyi2yJp7in7rqLxDclezG1RTP2nZnJ0jAybK37tLJw7rM/QpPJagZqgyYI6XcoAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: schedules-list
+title: My schedules
+version: "1.0.0"
+description: Schedules owned by the authenticated caller across projects; an empty list does not mean the node has no schedules
+
+widget: table
+sources:
+  default:
+    ref: service:scheduler/list
+    params: {}
+    collection: schedules
+projections:
+  columns:
+    - label: schedule
+      field: schedule_id
+    - label: item
+      field: item_ref
+      role: ref
+    - label: expression
+      field: expression
+    - label: enabled
+      field: enabled
+  tone:
+    field: enabled
+    map:
+      "true": good
+      "false": warn
+    default: neutral
+# Selecting a row is read-only. Pause/resume remain explicit affordances.
+affordances:
+  - id: pause
+    label: Pause
+    invoke:
+      plane: rye
+      ref: service:commands/dispatch
+      tokens: [scheduler, pause]
+      args:
+        schedule_id: "{record.schedule_id}"
+  - id: resume
+    label: Resume
+    invoke:
+      plane: rye
+      ref: service:commands/dispatch
+      tokens: [scheduler, resume]
+      args:
+        schedule_id: "{record.schedule_id}"
