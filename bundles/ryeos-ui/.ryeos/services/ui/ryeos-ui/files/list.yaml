@@ -1,0 +1,40 @@
+# ryeos:signed:2026-12-23T08:06:02Z:85c9f1fd9a9125c185183a072def6c3fe28a852ed5d0658ced78dda3c17078ba:ed25519.JOwcvAELv48U/6SHC+QRBKm0UCidqgHfpJVzoDJNnmWx+ip69vnwLmHRAWO4wBHFznpGa+u2KTqGlEtkcEznCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/files/list"]
+name: ryeos-ui/files/list
+version: "1.0.0"
+description: Safe scoped file listing for RyeOS UI — constrained to session project root or project .ryeos directory. No arbitrary path access.
+endpoint: ui.ryeos.files.list
+owner:
+  record_kind: project
+  request_field: [project_path]
+  when_absent: node_wide
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/root"
+    - "/truncated"
+    - "/entries/*/is_dir"
+    - "/entries/*/size"
+    - "/coverage/exhausted"
+    - "/coverage/work_used"
+    - "/coverage/max_work"
+    - "/coverage/directory/coverage"
+    - "/coverage/directory/names_read"
+    - "/coverage/directory/reported"
+    - "/coverage/directory/excluded"
+    - "/coverage/directory/vanished"
+    - "/coverage/directory/failed_entries"
+    - "/coverage/directory/changed"
+  free_text:
+    - "/path"
+    - "/entries/*/name"
+    - "/coverage/directory/failure"
+  max_items: 2048
+  max_result_bytes: 1048576

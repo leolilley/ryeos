@@ -1,0 +1,34 @@
+# ryeos:signed:2026-12-18T16:24:09Z:58005c61b4919f19e23a0be407eb060e267cd71092b974ada6765f89031496b9:ed25519.PQpKQzNfFPes3hS7QUVsrnTntGH1Lk6+PNp0LcBa7Czgmp5APWZ1uJ9e2VOKN3hu9OICeXB19RVtzOPScXk7Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+{
+  "category": "development/ryeos",
+  "name": "candidate-evaluation",
+  "version": "1.0.1",
+  "schema": "ryeos.development.candidate-evaluation.v1",
+  "limits": {
+    "max_file_bytes": 1048576,
+    "max_total_bytes": 4194304,
+    "max_files": 8
+  },
+  "tasks": {
+    "strict-json-escaped-keys": {
+      "file_assertions": [
+        {
+          "path": "crates/engine/ryeos-isolation-protocol/src/lib.rs",
+          "sha256": "2a6779634c5a13fbf7c4014cd6b1af3fe7ff7eb97c62fe7103d65c35d83a7992"
+        },
+        {
+          "path": "Cargo.toml",
+          "sha256": "23345c9b05b741a149f482ec0cdc5284f019f4ddc3ad5b46c29e25d4285c79d0"
+        },
+        {
+          "path": "Cargo.lock",
+          "sha256": "2bb33708a9c268e3178ba312fc82d0981b0ae27e8e7aad3518f6a06226ff1fee"
+        },
+        {
+          "path": "crates/engine/ryeos-isolation-protocol/Cargo.toml",
+          "sha256": "acb8fd214592ddacb448742e0fa6e81394fac231524494b67f698242318fea06"
+        }
+      ]
+    }
+  }
+}
