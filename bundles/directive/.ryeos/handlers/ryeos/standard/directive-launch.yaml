@@ -1,0 +1,9 @@
+# ryeos:signed:2026-12-18T16:24:54Z:1aa3aed822a01ee2567dc421963fd8f8b42bf4ceb51b02a92de3120e090145a4:ed25519.G1uJyyRxnqOylRq/qIeZH5q5eoBxuqiYne7aP9jYCy0T7AAVe/66yBWQCMupzxMjuOJT0nBufIAa+YOU3xmSDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/standard
+name: directive-launch
+kind: handler
+serves: launch_preparer
+binary_ref: bin/x86_64-unknown-linux-gnu/ryeos-directive-launch-preparer
+abi_version: "v3"
+required_caps: []
+description: "Pure directive model/provider launch preparer"

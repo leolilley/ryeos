@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-18T16:24:34Z:fbe97f7c6b65f503f5df5b9d2e20667c39ab72e032b910b70003ff2bd636f4b6:ed25519.+Ca/u5Li3qXu8EHKuuEyTbPD8Tn7kY87LaBOy0zuUyGq7A2LsUPipASgqrVxH6hheKFrEKPQVZqVqHGcmtiJAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [external-content, push-product]
+description: Push an exact admitted product to a configured pinned remote
+forms:
+  - slots:
+      - field: remote
+      - field: witness_hash
+      - field: origin_admission_hash
+  - slots:
+      - field: remote
+      - field: witness_hash
+      - field: origin_admission_hash
+      - field: maximum_bytes
+help:
+  usage: ryeos external-content push-product <remote> <witness-hash> <origin-admission-hash> [maximum-bytes]
+dispatch:
+  kind: execute_ref
+  execute: service:external-content/push-product

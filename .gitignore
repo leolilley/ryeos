@@ -1,0 +1,198 @@
+# RYE OS - AI Operating System
+
+## Python/Virtual Environment
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+!scripts/lib/
+!scripts/lib/ryeos-terminal.sh
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+## Virtual Environments
+**/.venv/
+venv/
+ENV/
+env/
+
+## Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+
+## IDEs
+.vscode/
+.idea/
+.claude/
+*.swp
+*.swo
+*~
+
+## OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+## Logs
+*.log
+logs/
+
+## Temporary files
+*.tmp
+*.temp
+.tmp/
+.temp/
+
+## Environment variables
+.env
+.env.local
+.env.*.local
+
+## User AI spaces (these are user-specific, not part of the system)
+# System bundle .ryeos/ dirs are INCLUDED
+# Project .ryeos/knowledge/ is INCLUDED (project documentation)
+/.ryeos/*
+!.ryeos/knowledge/
+!/.ryeos/manifest.source.yaml
+!/.ryeos/manifest.yaml
+!/.ryeos/config/
+/.ryeos/config/*
+!/.ryeos/config/execution/
+/.ryeos/config/execution/*
+!/.ryeos/config/execution/project-snapshot.yaml
+!/.ryeos/config/execution/execution.yaml
+!/.ryeos/config/development/
+/.ryeos/config/development/*
+!/.ryeos/config/development/ryeos/
+!/.ryeos/config/development/ryeos/*.yaml
+!/.ryeos/graphs/
+/.ryeos/graphs/*
+!/.ryeos/graphs/ryeos/
+/.ryeos/graphs/ryeos/*
+!/.ryeos/graphs/ryeos/development/
+!/.ryeos/graphs/ryeos/development/**
+!/.ryeos/tools/
+/.ryeos/tools/*
+!/.ryeos/tools/ryeos/
+/.ryeos/tools/ryeos/*
+!/.ryeos/tools/ryeos/development/
+!/.ryeos/tools/ryeos/development/**
+# Source-local Tool libraries are authored source, not Python bytecode caches.
+/.ryeos/tools/ryeos/development/**/__pycache__/
+/.ryeos/tools/ryeos/development/**/*.pyc
+*/.ryeos/
+!bundles/.ryeos/
+!bundles/.ryeos/**
+!bundles/*/.ryeos/
+
+## Allow lib/ directories inside .ryeos/ (not Python build artifacts)
+!**/.ryeos/**/lib/
+
+## Build artifacts
+*.whl
+*.tar.gz
+
+## Documentation builds
+docs/_build/
+site/
+
+## Jupyter
+.ipynb_checkpoints/
+
+## Package manager
+pip-log.txt
+pip-delete-this-directory.txt
+
+## Local development
+local/
+scratch/
+debug_*.py
+.worktrees/
+
+## Backup files
+*.bak
+*.backup
+
+## Node.js (if any JS tooling)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+test_project/
+.repoql
+.ruff_cache
+tests/e2e/*/.venv
+.local/
+crates/bin/daemon/bin/
+crates/bin/daemon/Cargo.lock
+
+## AI runtime state (cache, objects, threads, graphs — all ephemeral)
+**/.ryeos/state/
+
+## E2E test generated knowledge (ephemeral)
+tests/e2e/*/.ryeos/knowledge/
+target/
+/target
+tests/e2e/*/.ryeos/knowledge/agent/threads/
+
+## Local binary scratch dir (source installables live in crates/bin/)
+/bin/
+
+## Bundle CAS + binary artifacts — fully derivable from source.
+## Single source of truth: scripts/populate-bundles.sh
+##   - cargo build --release of all bins
+##   - install into bundles/<name>/.ryeos/bin/<triple>/
+##   - ryeos publish bundles/<name> --key <pem> --owner <label>
+## Run `./scripts/populate-bundles.sh --key <pem> --owner <label>` (or
+## `./scripts/gate.sh`) after a fresh checkout. Dockerfile invokes the
+## same script in the build stage.
+bundles/*/.ryeos/objects/
+bundles/*/.ryeos/refs/
+bundles/*/.ryeos/bin/*/
+bundles/*/PUBLISHER_TRUST.toml
+!bundles/.ryeos/PUBLISHER_TRUST.toml
+
+# Persistent advisory flock anchors for atomic source-bundle publication.
+# Publisher coordination only: not bundle content, CAS state, or dependency locks.
+bundles/.publisher-locks/
+
+# Private sibling generations used for atomic source-bundle publication.
+# A cancelled publisher may leave the prior generation here; the next publish
+# reclaims it under the bundle's publisher lock.
+bundles/.*.publish-staging/
+
+# Local daemon state from dev/test runs
+.local/
+
+## Development publisher private key (local only)
+
+# Written by build-rune-web.sh beside the browser package: which sources it was built from.
+/crates/clients/rune/.pkg-build-stamp
