@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-18T16:24:46Z:2fc631a440094cb3fcda06714f6bfe721772597fbc0445a5a25cdb7f270b680c:ed25519.HuBgKUi2qnHsX20IiAhSH4QDdxNXt40Vk3nUdxqFdBhfxz3CPmhEKtj2gVWli/TMD6TwS2HAHyCi2bxcVGt3Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: federation.follow-terminal-deliver
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.federation/follow-terminal-deliver"]
+schema:
+  operation_id: string
+  reservation_attestation_hash: string
+  terminal_attestation_hash: string
+  child_chain_root_id: string
+  target_chain_head_hash: string
+  parent_site_id: string
+  target_site_id: string
+description: "Deliver one target-signed followed-execution terminal to its exact parent reservation"
+disclosure:
+  principal:
+    - "/operation_id"
+    - "/child_chain_root_id"
+    - "/parent_chain_root_id"
+    - "/parent_successor_thread_id"
+    - "/delivery"

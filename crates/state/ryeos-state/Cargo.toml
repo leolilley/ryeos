@@ -1,0 +1,50 @@
+[package]
+name = "ryeos-state"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "CAS-as-truth persistence plane for ryeos"
+
+[features]
+default = []
+test-support = ["lillux-sqlite/test-support"]
+
+[dependencies]
+lillux = { workspace = true }
+lillux-sqlite = { workspace = true }
+ryeos-accounting = { workspace = true }
+ryeos-effect-contract = { workspace = true }
+ryeos-external-execution-contract = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+base64 = { workspace = true }
+glob = { workspace = true }
+serde_yaml = { workspace = true }
+rusqlite = { workspace = true }
+libc = { workspace = true }
+sha2 = { workspace = true }
+rand = { workspace = true }
+regex = { workspace = true }
+url = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+lillux = { workspace = true, features = ["test-support"] }
+lillux-sqlite = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }
+ryeos-tracing = { workspace = true, features = ["test-harness"] }
+
+# named by the merge-gate classifier as a workspace source guard, which looks for tests/principal_owner_guard.rs and runs it on any changed Rust file.
+[[test]]
+name = "principal_owner_guard"
+path = "tests/principal_owner_guard.rs"
+
+# named by the merge-gate classifier as a workspace source guard, which looks for tests/project_head_key_guard.rs and runs it on any changed Rust file.
+[[test]]
+name = "project_head_key_guard"
+path = "tests/project_head_key_guard.rs"
+
+[lints]
+workspace = true

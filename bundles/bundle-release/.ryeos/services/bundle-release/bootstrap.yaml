@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-22T20:30:13Z:02d93a6502351fa553f13887e283cf16667eac4303f011f461f8123d79a9d9bd:ed25519./IJQyvQKvU4KDDMxjPJlbSnmCMdb6JN1+IhRauxcgXmzy8VgtovnrCEaRaIHN5+G8Lx8nmmMq9AhafaQzadgDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: bootstrap
+version: "1.0.0"
+description: Start the first release of a catalog (Core, substrate release, first bundle set and catalog head) from an admitted RyeOS development project; accepted once per catalog.
+endpoint: bundle-release.bootstrap
+owner:
+  none: true
+issues_authority: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/bootstrap"]
+schema:
+  project_path: string
+  catalog_remote: string
+  source_snapshot_hash: string
+  target: object
+  catalog_namespace: string
+  channel: string
+  set_name: string
+# A caller holding the exact capability starts the first release and is told the operation it started: schema, operation id and state. The answer carries no path or hash.
+disclosure:
+  principal:
+    - "/schema"
+    - "/operation_id"
+    - "/state"
