@@ -1,0 +1,563 @@
+//! Smoke tests for the signed build-bundle manifest pipeline.
+//!
+//! These tests verify the *structure* of a built bundle without
+//! re-running the full build pipeline (which requires `cargo build`).
+//!
+//! Prerequisite: a populated `bundles/directive/.ryeos/bin/<triple>/`
+//! plus CAS objects + refs. Regenerate via:
+//!   `ryeos publish bundles/directive --key .dev-keys/PUBLISHER_DEV.pem`
+
+use sha2::Digest;
+use std::path::Path;
+
+/// The directive bundle directory relative to workspace root. It owns the
+/// directive runtime binary that the structural checks below inspect.
+fn bundle_dir() -> std::path::PathBuf {
+    workspace_root().join("bundles/directive")
+}
+
+/// Every shipped bundle: each directory under `bundles/` that has an `.ryeos` dir.
+fn shipped_bundle_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs: Vec<_> = std::fs::read_dir(workspace_root().join("bundles"))
+        .expect("read bundles dir")
+        .map(|entry| entry.expect("bundles entry").path())
+        .filter(|path| path.join(".ryeos").is_dir())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
+/// The bundles that ship the workflow kinds and their runtimes.
+fn workflow_bundle_dirs() -> Vec<std::path::PathBuf> {
+    ["knowledge", "directive", "graph"]
+        .iter()
+        .map(|name| workspace_root().join("bundles").join(name))
+        .collect()
+}
+
+fn read_signed_manifest_hash(path: &Path) -> String {
+    let content = std::fs::read_to_string(path).expect("read signed manifest ref");
+    let (signature_line, body) = content
+        .split_once('\n')
+        .expect("manifest ref must contain signature header and hash body");
+    lillux::signature::parse_signature_line(signature_line, "#", None)
+        .expect("manifest ref must have a ryeos signature header");
+    let hash_body = body
+        .strip_prefix(&format!(
+            "{}\n",
+            ryeos_engine::executor_resolution::EXECUTOR_MANIFEST_REF_DOMAIN
+        ))
+        .expect("manifest ref must carry the executor-manifest domain separator");
+    let hash = hash_body
+        .strip_suffix('\n')
+        .expect("manifest ref hash body must have a trailing newline");
+    assert_eq!(
+        body,
+        format!(
+            "{}\n{hash}\n",
+            ryeos_engine::executor_resolution::EXECUTOR_MANIFEST_REF_DOMAIN
+        ),
+        "manifest ref body shape"
+    );
+    hash.to_string()
+}
+
+/// Default host triple.
+fn host_triple() -> String {
+    let output = std::process::Command::new("rustc")
+        .args(["-vV"])
+        .output()
+        .expect("rustc -vV");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    stdout
+        .lines()
+        .find(|l| l.starts_with("host:"))
+        .expect("host triple in rustc -vV")
+        .strip_prefix("host:")
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+#[test]
+fn bundle_binary_exists_and_is_executable() {
+    let triple = host_triple();
+    let bin_path = bundle_dir()
+        .join(".ryeos/bin")
+        .join(&triple)
+        .join("ryeos-directive-runtime");
+
+    assert!(
+        bin_path.exists(),
+        "bundle binary not found at {bin_path:?}. Run: ryeos publish"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&bin_path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111, "binary should be executable");
+    }
+}
+
+#[test]
+fn bundle_sidecar_exists_and_parsable() {
+    let triple = host_triple();
+    let sidecar_path = bundle_dir()
+        .join(".ryeos/bin")
+        .join(&triple)
+        .join("ryeos-directive-runtime.item_source.json");
+
+    assert!(
+        sidecar_path.exists(),
+        "sidecar not found at {sidecar_path:?}"
+    );
+
+    let content = std::fs::read_to_string(&sidecar_path).expect("read sidecar");
+
+    // The sidecar is signed — skip the signature header, parse the JSON body
+    let json_start = content
+        .find('\n')
+        .expect("sidecar should have signature header line followed by JSON");
+    let json_str = &content[json_start + 1..];
+    let value: serde_json::Value =
+        serde_json::from_str(json_str).expect("sidecar JSON body should be valid");
+
+    assert_eq!(
+        value["item_ref"],
+        format!("bin/{triple}/ryeos-directive-runtime"),
+        "item_ref mismatch"
+    );
+    assert!(
+        value.get("content_blob_hash").is_some(),
+        "missing content_blob_hash"
+    );
+    assert!(value.get("mode").is_some(), "missing mode");
+    assert_eq!(value["mode"], 493, "mode should be 0o755");
+    assert_eq!(
+        value.get("signature_info"),
+        Some(&serde_json::Value::Null),
+        "unsigned ItemSource must carry an explicit null, never a claimed signer fingerprint"
+    );
+}
+
+#[test]
+fn bundle_manifest_ref_exists() {
+    let ref_path = bundle_dir().join(".ryeos/refs/bundles/manifest");
+
+    if !ref_path.exists() {
+        // The manifest ref is a build artifact generated by `rebuild-manifest`.
+        // It may not exist in all checkouts — skip gracefully rather than fail.
+        eprintln!(
+            "skipping bundle_manifest_ref_exists: manifest ref not found at {:?}. \
+              Run: ryeos publish bundles/directive --key .dev-keys/PUBLISHER_DEV.pem",
+            ref_path
+        );
+        return;
+    }
+
+    let hash = read_signed_manifest_hash(&ref_path);
+
+    // SHA-256 hash is 64 hex chars
+    assert_eq!(hash.len(), 64, "manifest ref should be 64-char hex hash");
+    assert!(
+        hash.chars().all(|c| c.is_ascii_hexdigit()),
+        "manifest ref should be hex"
+    );
+}
+
+#[test]
+fn bundle_cas_contains_manifest_object() {
+    let ref_path = bundle_dir().join(".ryeos/refs/bundles/manifest");
+    if !ref_path.exists() {
+        return; // Skip if bundle not built
+    }
+
+    let hash = read_signed_manifest_hash(&ref_path);
+
+    let objects_dir = bundle_dir().join(".ryeos/objects/objects");
+    // lillux uses 2+2 shard prefix
+    let shard = format!("{}/{}", &hash[..2], &hash[2..4]);
+    let object_path = objects_dir.join(&shard).join(format!("{hash}.json"));
+
+    assert!(
+        object_path.exists(),
+        "manifest object not found at {object_path:?}"
+    );
+
+    let content = std::fs::read_to_string(&object_path).expect("read manifest object");
+    let value: serde_json::Value =
+        serde_json::from_str(&content).expect("manifest object should be valid JSON");
+
+    assert_eq!(value["kind"], "source_manifest");
+    assert!(
+        value.get("item_source_hashes").is_some(),
+        "manifest should have item_source_hashes"
+    );
+}
+
+#[test]
+fn bundle_cas_contains_binary_blob() {
+    let ref_path = bundle_dir().join(".ryeos/refs/bundles/manifest");
+    if !ref_path.exists() {
+        return; // Skip if bundle not built
+    }
+
+    // Load the manifest to get the item_source hash
+    let manifest_hash = read_signed_manifest_hash(&ref_path);
+
+    let objects_dir = bundle_dir().join(".ryeos/objects/objects");
+    let shard = format!("{}/{}", &manifest_hash[..2], &manifest_hash[2..4]);
+    let manifest_path = objects_dir
+        .join(&shard)
+        .join(format!("{manifest_hash}.json"));
+
+    let manifest_content = std::fs::read_to_string(&manifest_path).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&manifest_content).unwrap();
+
+    // Get the item_source_hash for our binary
+    let triple = host_triple();
+    let item_ref = format!("bin/{triple}/ryeos-directive-runtime");
+    let item_source_hash = manifest["item_source_hashes"][&item_ref]
+        .as_str()
+        .expect("item_source_hash not found in manifest");
+
+    // Load the item_source to get the blob hash
+    let is_shard = format!("{}/{}", &item_source_hash[..2], &item_source_hash[2..4]);
+    let is_path = objects_dir
+        .join(&is_shard)
+        .join(format!("{item_source_hash}.json"));
+    let is_content = std::fs::read_to_string(&is_path).unwrap();
+    let item_source: serde_json::Value = serde_json::from_str(&is_content).unwrap();
+
+    let blob_hash = item_source["content_blob_hash"]
+        .as_str()
+        .expect("content_blob_hash missing");
+
+    // Verify blob exists
+    let blobs_dir = bundle_dir().join(".ryeos/objects/blobs");
+    let blob_shard = format!("{}/{}", &blob_hash[..2], &blob_hash[2..4]);
+    let blob_path = blobs_dir.join(&blob_shard).join(blob_hash);
+
+    assert!(blob_path.exists(), "binary blob not found at {blob_path:?}");
+
+    // Verify blob hash matches
+    let blob_bytes = std::fs::read(&blob_path).unwrap();
+    let computed_hash = format!("{:x}", sha2::Sha256::digest(&blob_bytes));
+    assert_eq!(
+        computed_hash, blob_hash,
+        "blob content hash mismatch (corrupted blob)"
+    );
+}
+
+#[test]
+fn workflow_bundles_have_no_old_tool_descriptors() {
+    for bundle in workflow_bundle_dirs() {
+        let tools_dir = bundle.join(".ryeos").join("tools").join("ryeos");
+        if !tools_dir.is_dir() {
+            continue;
+        }
+
+        let mut yaml_files = Vec::new();
+        walk_yaml_files(&tools_dir, &mut yaml_files);
+        yaml_files.retain(|path| {
+            path.strip_prefix(&tools_dir)
+                .map(|rel| rel != Path::new("knowledge/compose.yaml"))
+                .unwrap_or(true)
+        });
+
+        // The workflow bundles ship no legacy Python/HTTP provider or
+        // state-graph tool descriptors under tools/ryeos/. Runtime delegation
+        // is via runtimes/ pointing at native Rust binaries; model providers
+        // are config-driven. The knowledge compose wrapper is intentionally a
+        // knowledge-bundle tool because it routes to the knowledge kind/runtime
+        // through method dispatch.
+        assert!(
+            yaml_files.is_empty(),
+            "{}'s tools/ryeos/ contains old state-graph/provider \
+             tool descriptors; found {:?}",
+            bundle.display(),
+            yaml_files
+        );
+    }
+}
+
+#[test]
+fn no_old_state_graph_executor_ids_in_fixtures() {
+    let workspace = workspace_root();
+    let fixtures_root = workspace.join("tests/e2e");
+    if !fixtures_root.exists() {
+        return;
+    }
+
+    let mut yaml_files = Vec::new();
+    for entry in std::fs::read_dir(&fixtures_root).unwrap() {
+        let project_root = entry.unwrap().path();
+        let project_ai = project_root.join(".ryeos");
+        if project_ai.is_dir() {
+            walk_yaml_files(&project_ai, &mut yaml_files);
+        }
+    }
+    for path in yaml_files {
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !content.contains("ryeos/core/runtimes/state-graph/runtime"),
+            "old state-graph executor_id remains in {}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn bundle_all_yamls_are_signed() {
+    let tools_dir = bundle_dir().join(".ryeos").join("tools").join("ryeos");
+    if !tools_dir.is_dir() {
+        return; // Skip if bundle not built yet
+    }
+
+    let mut yaml_files = Vec::new();
+    walk_yaml_files(&tools_dir, &mut yaml_files);
+
+    for path in &yaml_files {
+        let content = std::fs::read_to_string(path).unwrap();
+        let first_line = content.lines().next().unwrap_or("");
+        assert!(
+            first_line.starts_with("# ryeos:signed:"),
+            "not signed: {} — first line: {:?}",
+            path.display(),
+            first_line
+        );
+    }
+}
+
+#[test]
+fn descriptor_table_count_and_prefix() {
+    let services = api_handler_service_refs();
+    assert!(
+        !services.is_empty(),
+        "failed to parse API handler service refs"
+    );
+
+    for service_ref in services {
+        assert!(
+            service_ref.as_str().starts_with("service:"),
+            "unexpected service_ref: {service_ref}"
+        );
+    }
+}
+
+#[test]
+fn service_descriptor_table_matches_api_handlers() {
+    let services = api_handler_service_refs();
+    assert!(
+        !services.is_empty(),
+        "failed to parse API handler service refs"
+    );
+
+    let _workspace = workspace_root();
+    for service_ref in services {
+        let bare = service_ref
+            .strip_prefix("service:")
+            .expect("service ref prefix checked by parser");
+        let rel = format!(".ryeos/services/{bare}.yaml");
+        let candidates: Vec<_> = shipped_bundle_dirs()
+            .into_iter()
+            .map(|bundle| bundle.join(&rel))
+            .collect();
+        assert!(
+            candidates.iter().any(|path| path.exists()),
+            "API handler {service_ref} has no matching service descriptor; \
+             expected one of {candidates:?}"
+        );
+    }
+}
+
+// ── V5.4 P2.1 — runtime binaries must be in the manifest ──────────────
+
+/// Each runtime binary ships in the bundle that owns its runtime.
+const RUNTIME_BINARIES: [(&str, &str); 3] = [
+    ("directive", "ryeos-directive-runtime"),
+    ("graph", "ryeos-graph-runtime"),
+    ("knowledge", "ryeos-knowledge-runtime"),
+];
+
+fn bundle_manifest_item_hashes(bundle: &Path) -> Option<std::collections::HashMap<String, String>> {
+    let ref_path = bundle.join(".ryeos/refs/bundles/manifest");
+    if !ref_path.exists() {
+        return None; // bundle not built
+    }
+    let manifest_hash = read_signed_manifest_hash(&ref_path);
+    let shard = format!("{}/{}", &manifest_hash[..2], &manifest_hash[2..4]);
+    let manifest_path = bundle
+        .join(".ryeos/objects/objects")
+        .join(&shard)
+        .join(format!("{manifest_hash}.json"));
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    Some(
+        value["item_source_hashes"]
+            .as_object()
+            .expect("map")
+            .iter()
+            .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+            .collect(),
+    )
+}
+
+#[test]
+fn bundle_manifest_includes_all_runtime_binaries() {
+    let triple = host_triple();
+    for (bundle, bare) in RUNTIME_BINARIES {
+        let Some(map) = bundle_manifest_item_hashes(&workspace_root().join("bundles").join(bundle))
+        else {
+            continue;
+        };
+        let key = format!("bin/{triple}/{bare}");
+        assert!(
+            map.contains_key(&key),
+            "{bundle} manifest missing {key}; entries: {:?}",
+            map.keys().collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn materialization_resolves_each_runtime_binary() {
+    let triple = host_triple();
+    for (bundle, bare) in RUNTIME_BINARIES {
+        let bundle_root = workspace_root().join("bundles").join(bundle);
+        let Some(item_source_hashes) = bundle_manifest_item_hashes(&bundle_root) else {
+            continue;
+        };
+        let cas = lillux::cas::CasStore::new(bundle_root.join(".ryeos/objects"));
+        let executor_ref = format!("native:{bare}");
+        let resolved = ryeos_engine::executor_resolution::resolve_native_executor(
+            &item_source_hashes,
+            &executor_ref,
+            &triple,
+            |hash| cas.get_object(hash).map_err(|e| e.to_string()),
+        )
+        .unwrap_or_else(|e| panic!("resolve {executor_ref}: {e}"));
+        assert!(!resolved.blob_hash.is_empty(), "{bare}: empty blob_hash");
+        assert!(
+            resolved.mode & 0o111 != 0,
+            "{bare}: mode {:o} missing exec bit",
+            resolved.mode
+        );
+    }
+}
+
+fn walk_yaml_files(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk_yaml_files(&path, files);
+            } else {
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                if matches!(ext, "yaml" | "yml") {
+                    files.push(path);
+                }
+            }
+        }
+    }
+}
+
+fn workspace_root() -> std::path::PathBuf {
+    ryeos_engine::test_support::workspace_root()
+}
+
+fn api_handler_service_refs() -> Vec<String> {
+    let handlers_dir = workspace_root().join("crates/daemon/ryeos-api/src/handlers");
+    let mod_rs = std::fs::read_to_string(handlers_dir.join("mod.rs")).unwrap();
+
+    let mut module_names = Vec::new();
+    for line in mod_rs.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("pub mod ")
+            && let Some(name) = rest.strip_suffix(';')
+        {
+            module_names.push(name.to_string());
+        }
+    }
+
+    let mut app_sources = Vec::new();
+    let mut pending = vec![workspace_root().join("crates/daemon/ryeos-app/src")];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                app_sources.push(std::fs::read_to_string(&path).unwrap());
+            }
+        }
+    }
+
+    let mut refs = Vec::new();
+    for module_name in module_names {
+        let path = handlers_dir.join(format!("{module_name}.rs"));
+        let content = std::fs::read_to_string(&path).unwrap();
+        let before = refs.len();
+        for (idx, _) in content.match_indices("service_ref:") {
+            let value = content[idx + "service_ref:".len()..].trim_start();
+            let literal = if let Some(quoted) = value.strip_prefix('"') {
+                quoted.split('"').next().map(str::to_string)
+            } else {
+                // A constant: resolve its `const NAME: &str = "..."` definition
+                // in the handler or in the app crate that owns the shared
+                // service names. Anything else (a function parameter such as
+                // `&str`) names no ref.
+                let name: String = value
+                    .chars()
+                    .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+                    .collect();
+                if name.is_empty() {
+                    None
+                } else {
+                    let definition = format!("const {name}: &str = \"");
+                    let resolved = std::iter::once(content.clone())
+                        .chain(app_sources.iter().cloned())
+                        .find_map(|source| {
+                            source.find(&definition).and_then(|at| {
+                                source[at + definition.len()..]
+                                    .split('"')
+                                    .next()
+                                    .map(str::to_string)
+                            })
+                        });
+                    Some(resolved.unwrap_or_else(|| {
+                        panic!("{}: unresolved service_ref constant {name}", path.display())
+                    }))
+                }
+            };
+            if let Some(literal) = literal
+                && literal.starts_with("service:")
+            {
+                refs.push(literal);
+            }
+        }
+        // Macro-declared descriptors: `descriptor!(NAME, "service:...", ...)`.
+        for (idx, _) in content.match_indices("descriptor!(") {
+            let args = &content[idx + "descriptor!(".len()..];
+            let mut parts = args.splitn(3, ',');
+            let (Some(_), Some(second)) = (parts.next(), parts.next()) else {
+                continue;
+            };
+            if let Some(literal) = second.trim().strip_prefix('"')
+                && let Some(literal) = literal.split('"').next()
+                && literal.starts_with("service:")
+            {
+                refs.push(literal.to_string());
+            }
+        }
+        assert!(
+            refs.len() > before,
+            "{} does not declare a service: service_ref",
+            path.display()
+        );
+    }
+    refs.sort();
+    refs.dedup();
+    refs
+}
