@@ -3675,8 +3675,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
+    g06_remote_principal: refuse:not_the_delegator
+    g07_remote_node: refuse:not_the_delegator
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -3686,15 +3686,15 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
+    g06_remote_principal: refuse:not_the_delegator
+    g07_remote_node: refuse:not_the_delegator
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the handler's own check (the delegator's identity against the caller's, or the capability at scope any) runs after the request is parsed, and the table's placeholder names no canonical delegator key, so every shape that passes the gate stops on the input itself (`delegator is not a canonical principal`), an answer an owner could act on; who may revoke is tested in authority/delegation_revoke
+  not_reached: the handler's own check (the delegator's identity against the caller's, or the capability at scope any) runs after the request is parsed, and the table's placeholder names no canonical delegator key, so the local shapes that pass the gate stop on the input itself (`delegator is not a canonical principal`), and the remote shapes, which are not direct, are refused by the delegator check (`not_the_delegator`), both answers an owner could act on; who may revoke is tested in authority/delegation_revoke
 - kind: service
   id: identity/revoke-key
   gap: none

@@ -344,11 +344,14 @@ pub async fn tombstone(
 
 /// The refusal of a revoke by a caller that is neither the delegator's
 /// identity nor a holder of the service's capability at scope any.
+/// The caller is neither the delegation's signer nor a direct holder of
+/// the service at scope any: a typed refusal, so an owner can act on it.
 fn delegator_refusal() -> HandlerError {
-    HandlerError::Forbidden(
-        "only the identity that signed a delegation, or a holder of this service's capability \
-         at scope any, may revoke it"
-            .into(),
+    ryeos_app::handler_error::typed_refusal(
+        "not_the_delegator",
+        403,
+        "only the identity that signed a delegation, or a direct holder of this service's \
+         capability at scope any, may revoke it",
     )
 }
 

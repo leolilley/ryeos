@@ -82,9 +82,13 @@ async fn a_remote_caller_is_refused_another_identitys_delegation() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let operator = operator_key(&state);
     let caller = admitted_at_scope_any(&state, remote(other_identity()));
-    tombstone(request(&operator, 'b'), caller, Arc::new(state))
+    let refused = tombstone(request(&operator, 'b'), caller, Arc::new(state))
         .await
         .expect_err("a remote scope-any holder of another identity is refused");
+    assert!(
+        format!("{refused:?}").contains("not_the_delegator"),
+        "{refused:?}"
+    );
 }
 
 #[tokio::test]
@@ -95,9 +99,13 @@ async fn a_forwarded_caller_is_refused_another_identitys_delegation() {
         &state,
         local(other_identity(), &[REVOKE]).with_delegated_via(Some("site:home".to_owned())),
     );
-    tombstone(request(&operator, 'c'), caller, Arc::new(state))
+    let refused = tombstone(request(&operator, 'c'), caller, Arc::new(state))
         .await
         .expect_err("a forwarded call does not reach every owner");
+    assert!(
+        format!("{refused:?}").contains("not_the_delegator"),
+        "{refused:?}"
+    );
 }
 
 #[tokio::test]

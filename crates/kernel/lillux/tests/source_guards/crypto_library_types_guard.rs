@@ -211,6 +211,11 @@ struct SeedCaller {
 /// outside Lillux.
 const PINNED_SEED_CALLERS: &[SeedCaller] = &[
     SeedCaller {
+        path: "crates/daemon/ryeos-api/src/handlers/remote_worker_workflows_plant.rs",
+        function: "operation_for",
+        reason: "a fixed-seed signing key for a test fixture; the module is declared under cfg(any(test, feature = \"test-support\")) in its parent",
+    },
+    SeedCaller {
         path: "crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs",
         function: "composed_test_fixture_with_settings_and_timeout",
         reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
