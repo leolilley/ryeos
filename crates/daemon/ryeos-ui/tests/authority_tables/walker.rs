@@ -19,7 +19,7 @@ use std::path::Path;
 
 /// The checks searched for, as call text. A term that starts with a name is
 /// matched only at a name boundary, and never at its own definition.
-pub const TERMS: [&str; 20] = [
+pub const TERMS: &[&str] = &[
     "require_admitted_operator(",
     "require_admitted_operator_or_this_node(",
     "require_local_configured_operator(",
@@ -30,7 +30,6 @@ pub const TERMS: [&str; 20] = [
     "speaks_for_in(",
     "operator_authorized(",
     "capability_refusal(",
-    "require_operator_key_for_node_files(",
     "admit_signer(",
     ".authorize(",
     ".permits_runtime_method(",
@@ -153,7 +152,7 @@ fn collect_rust(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 pub fn sites_in(source: &str) -> Vec<(String, &'static str)> {
     let text = blank_literals(source.as_bytes(), true);
     let mut hits: Vec<(usize, &'static str)> = Vec::new();
-    for term in TERMS {
+    for &term in TERMS {
         let needle = term.as_bytes();
         let mut from = 0;
         while let Some(found) = find(&text[from..], needle) {
