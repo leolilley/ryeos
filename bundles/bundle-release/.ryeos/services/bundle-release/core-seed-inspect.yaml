@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-18T16:24:26Z:86e5eae3f60a6243de57a40a1d5ad9f4d633afc7a1d5edd2672b5fc80036a09f:ed25519.JmPvFOanLlnzjRwW4eygvtylARKcZnPxXRu6LrTs0Qtf2asJNCq/+SIZ9ia8/fCvaCk8XD4j20JmtFItyv0SCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: core-seed-inspect
+version: "1.0.0"
+description: Derive the exact initial Core release input from a verified source snapshot and signed ownership policy.
+endpoint: bundle-release.core-seed-inspect
+owner:
+  none: true
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/core-seed-inspect"]
+schema:
+  project_path: string
+  bundle_name: string
+  source_snapshot_hash: string
+  target: object
+  build_profile: string
+  catalog_namespace: string
+# Release tooling that builds, signs or publishes with the node's publishing authority and reads source paths; only the node operator runs it.
+disclosure: {}

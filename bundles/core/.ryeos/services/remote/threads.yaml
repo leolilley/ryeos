@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-18T16:24:49Z:26559b8db023e99ccbd946e93c34d1abadecb570e520da0b7f0884b5ddf1aa32:ed25519.SaEtp/Vgy9jix31ibwKV4bs6zl3QQrIjoRFYjQWrZZebOOu5KJDcM2hDRfHU5vE6sg0h7EreUjL9BsIpL8DaCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.threads
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.remote/admin"]
+schema:
+  remote: string?
+  limit: number?
+description: "List threads on a remote node"
+# Raw pass-through of a remote node's thread list under the remote admin capability; the node operator only.
+disclosure: {}

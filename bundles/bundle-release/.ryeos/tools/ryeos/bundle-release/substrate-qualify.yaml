@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-18T16:24:27Z:ef22f713eb7adf8e7856dc232b41caef26614e769effc155f527d9f8ac5df5e2:ed25519.Y3YeXRWTOFA9EydBIWe/D2tWkUtxEYJRhpTG0jJ9UPSV4GQdlyJ0A3zj24TNrl/jv1lU8CwlYnh5mrFPqRUzBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/bundle-release
+name: substrate-qualify
+version: "1.0.0"
+description: Verify one exact receipt-only captured substrate release product without executing it.
+executor_id: tool:ryeos/bundle-release/runtime
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+filesystem_authority: captured_execution
+network_authority: isolated
+external_product_slots:
+  - {id: python, relationship_ref: config:bundle-release/execution-environment-products, relationship: python_to_substrate_qualify, kind: tree, mount_root: execution_runtime, mount: python-gnu}
+  - id: subject
+    relationship_ref: config:release-execution/substrate-build-products
+    relationship: substrate_release_to_qualifier_input
+    kind: tree
+    mount_root: execution_runtime
+    mount: substrate-release
+env_config:
+  interpreter: {type: realization_member, realization_id: python, relative_path: python/bin/python3.14}
+config:
+  command: "${interpreter}"
+  args: ["-I", "-B", {source_member: "lib/substrate-qualify.py"}]
+  input_data: "${params_json}"
+  timeout_secs: 60
