@@ -1,0 +1,40 @@
+# ryeos:signed:2026-12-19T12:31:20Z:b5848885d17df8a366b3dcfd64e2def4a46315f067f76dd7ef3cc73fbfb3b454:ed25519.FQhJkG8P3ZS6n5WB/ZEOSRoIebYSbd2UgEpxRm+f2tB2v8nxLV2POrVaOBdf6Rvx1nlxr+VIyVWJeRSstVlIDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "0.1.0"
+category: opencode
+description: Open one RyeOS-owned opencode session against an immutable project generation.
+config:
+  worker_ref: null
+  environment_binding: environment
+  required_credential_state: active
+  route_set: session
+  allowed_effect_classes:
+    - credential_read
+    - external_effect
+    - pure_read
+    - session_mutation
+  credential_home_env: RYEOS_WORKLOAD_HOME
+  workspace_env: RYEOS_WORKSPACE
+  require_pinned_cow: true
+  required_terminal_publication: retain_result
+  max_lifetime_seconds: 603600
+  recover_upstream_session: true
+  mode:
+    kind: session
+  candidate_disposition: owner_decision
+  # This provider environment has no admitted workload client yet.  Do not
+  # grant a wildcard now and rely on a later environment to narrow it.
+  workload_client_delegation_caps: []
+  # What a thread of this item takes: none of the three acts is delivered by
+  # its adapter today.
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
+limits:
+  duration_seconds: 604200
+requires:
+  capabilities:
+    declared:
+      - ryeos.runtime.dedicated_session.start
+      - ryeos.runtime.dedicated_session.command
+      - ryeos.runtime.dedicated_session.terminate

@@ -1,0 +1,42 @@
+# ryeos:signed:2026-12-18T16:24:42Z:1503cbe0c7b8df00e2a024757f1d9c493c643482a49c1d80f5c2abd89ecc6832:ed25519.hMMnt+9IATHub/0WbYT/ejjH7rb4Qt/BxgYmHgkZrA+d9PijVpcSBC645nIlLEzKa2yCcI2YFBO5+Io2QrN0Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: admission.claim
+owner:
+  none: true
+issues_authority: true
+required_caps: []
+schema:
+  protocol_version: number
+  principal_class: string
+  origin_site_id: string?
+  forwarding_key_id: string?
+  forwarding_signature: string?
+  token: string
+  public_key: string
+  label: string?
+  scopes: string[]
+  signed_at: number
+  nonce: string
+  custody: string?
+  signature: string
+description: "Claim a one-time node-local admission token and materialize an authorized-key grant"
+disclosure:
+  principal:
+    - "/admitted"
+    - "/fingerprint"
+    - "/scopes"
+    - "/created_at"
+    - "/principal_class"
+    - "/origin_site_id"
+    - "/expires_at"
+  free_text:
+    - "/label"
+    - "/granted_by"
+  public:
+    - /admitted
+    - /fingerprint
+    - /scopes
+    - /created_at
+    - /principal_class
+    - /origin_site_id
+    - /expires_at
