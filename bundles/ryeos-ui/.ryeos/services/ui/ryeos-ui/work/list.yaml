@@ -1,0 +1,35 @@
+# ryeos:signed:2026-12-18T16:25:08Z:c32edb0d52b89598f20d6778de952cdd5b8a0ce841a4a9c1667a59f49e2a4be1:ed25519.tnMEzYiF9cusHAAQrUm6nigPEdkh9KU+gQLpSxrB+JdttUEEXCIXNc2xqw7xCKNwO9CinuQD02v5xujDJieuCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/work/list"]
+name: ryeos-ui/work/list
+version: "1.0.0"
+description: Principal-scoped logical work summaries grouped by durable chain root.
+endpoint: ui.ryeos.work.list
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - /schema_version
+    - /work/*/schema_version
+    - /work/*/coordinate
+    - /work/*/item_ref
+    - /work/*/kind
+    - /work/*/placement
+    - /work/*/phase
+    - /work/*/observed_at
+    - /work/*/placement_count
+    - /work/*/attention
+    - /work/*/attention_count
+    - /next_cursor
+  interim_free_text:
+    - /work/*/owner_principal_id  # removed by: m4
+    - /work/*/project/name  # removed by: m4
+    - /work/*/project/path  # removed by: m4
+  max_items: 512
+  max_result_bytes: 1048576

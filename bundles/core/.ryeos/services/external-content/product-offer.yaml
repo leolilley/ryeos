@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-18T16:24:44Z:976b11187a2ca78bbf4b7410c0b1b12c5c95d456fbcb32097c56210f819ef091:ed25519.9P6JoNgM+kbzlDbod6HJk7ypEvS1zH+KlOfZgQPePytf0gjlwy2ZhJpYNA+nWxJjFCtZNoeH/NvdS9khVw0oDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.product-offer
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-content/product-offer"]
+schema:
+  witness_hash: string
+  origin_admission_hash: string
+  maximum_bytes: integer
+  origin_admission: object
+  objects: object[]
+  staging_id: string?
+description: "The origin offers a product's witness, admission and closure objects for staging; the hosted node verifies the admission against the pinned remote key before storing anything, then reports {staging_id, missing_objects, missing_blobs, large_objects, ready}"
+disclosure:
+  principal:
+    - "/staging_id"
+    - "/missing_objects"
+    - "/missing_blobs"
+    - "/large_objects/*/file_sha256"
+    - "/large_objects/*/size"
+    - "/large_objects/*/chunk_size"
+    - "/large_objects/*/staged_bytes"
+    - "/large_objects/*/resident"
+    - "/ready"
+  max_items: 4096

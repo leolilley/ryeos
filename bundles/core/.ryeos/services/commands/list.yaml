@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-19T12:36:17Z:d2f69df71d57e36627df4d451dcdb39b86163c5c3d755bec2edebe43ddb611d7:ed25519.V/k9tucxfqR6DAOWGrwn5b0Mfzj8rpzBN2IPDj4bqCi/EdBfM0gZfQP7is+IUvQnWGp1JtlPru7GWTQdO12EBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "commands"
+name: "list"
+kind: service
+endpoint: commands.list
+owner:
+  record_kind: command
+  of: caller
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.commands/list"]
+schema: {}
+description: "Node command records with per-session invocability (completion data: the grammar shown is the grammar held)"
+disclosure:
+  principal:
+    - "/commands/*/name"
+    - "/commands/*/tokens"
+    - "/commands/*/description"
+    - "/commands/*/arguments"
+    - "/commands/*/forms"
+    - "/commands/*/defaults"
+    - "/commands/*/parameter_binding"
+    - "/commands/*/control_flags"
+    - "/commands/*/project"
+    - "/commands/*/invocable"
+  max_items: 4096
+  max_result_bytes: 4194304

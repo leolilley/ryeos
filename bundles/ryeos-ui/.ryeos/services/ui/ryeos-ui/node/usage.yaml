@@ -1,0 +1,36 @@
+# ryeos:signed:2026-12-18T16:25:07Z:684607f7c9c8a9a3e2465656894c2b581c70d586ace0ab299c89b7d3786d36c9:ed25519.LXppAbdHykTRFIhAuAVT/3CD8MeiO1YdChRboUXZ0ubS2BHj++l+b2xoB1dTF1Cu7OkRETQfs6SOTmwdapnLAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/node/usage"]
+name: ryeos-ui/node/usage
+version: "1.0.0"
+description: >-
+  Settled token and spend usage for the executions visible to the caller,
+  as totals and one row per chain. Totals cover the observed chains only,
+  never node-wide spend.
+endpoint: ui.ryeos.node.usage
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - /schema_version
+    - /totals/*/label
+    - /totals/*/value
+    - /chains/*/chain_root_id
+    - /chains/*/item_ref
+    - /chains/*/status
+    - /chains/*/updated_at
+    - /chains/*/summary
+    - /chains/*/input_tokens
+    - /chains/*/output_tokens
+    - /chains/*/spend_usd
+    - /chains/*/completed_turns
+    - /chains/*/thread_count
+    - /coverage/state
+    - /coverage/reason
+    - /coverage/observed_threads
