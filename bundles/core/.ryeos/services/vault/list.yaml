@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:06:00Z:7d8dba006be8eed346fa7697f9c5e1330ae25f275cf6dc42bd5acaf938300401:ed25519.9RDGaaOaD5Jp40zYg6Mp7kyKl6G2SKPfL7R5GvxWAj5pQC0vzlEa/FSraZTr1Mb6JZFVVPfEQWhLEkw1UKisBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: vault.list
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.vault/list"]
+state_access: read_only_existing
+ui_read_only: true
+record_thread: false
+description: "List secret key names in the node vault"
+disclosure:
+  principal:
+    - "/secrets"

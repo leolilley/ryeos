@@ -1,0 +1,55 @@
+# ryeos:signed:2026-12-18T16:25:10Z:562f1782a55ba3bd3ff65f19c4c95871cd0b7c1f68904c67581c092702b9c31c:ed25519./hlNIh5PGFE0FUjpX9sVea8/z0uZ74KYa9UoWm+6V9OH8IfzpcX/uRBZNf0Q16ustwRJw9RK1J4p083L/X+cBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: project-graphs
+title: Graphs
+version: "1.0.0"
+description: Signed graphs visible from the active project; selecting one sets the item that Inspector and Explain read
+
+widget: table
+sources:
+  default:
+    ref: service:items/list
+    params:
+      kind: graph
+      limit: 500
+    collection: rows
+    coverage: coverage
+    requires_project: true
+projections:
+  columns:
+    - label: name
+      field: name.text
+    - label: item
+      field: canonical_ref
+      role: ref
+    - label: space
+      field: space
+    - label: trust
+      field: trust.class
+  tone:
+    field: trust.class
+    map:
+      trusted: good
+      untrusted: danger
+      unsigned: warn
+      unknown: neutral
+    default: neutral
+selection:
+  activate: inspect
+affordances:
+  - id: inspect
+    label: Inspect
+    invoke:
+      plane: ui
+      facet: selection
+      value:
+        item: "{record.canonical_ref}"
+      open_view: view:ryeos/item/inspector
+      drill: true
+  - id: explain
+    label: Explain
+    invoke:
+      plane: ui
+      facet: selection
+      value:
+        item: "{record.canonical_ref}"
+      open_view: view:ryeos/item/explain
