@@ -1,0 +1,9 @@
+# ryeos:signed:2026-12-18T16:24:41Z:b7697a6c1d1196cb104440a5c4dea38494f34a5baadaa4d8642796f5c92676e8:ed25519.cQgVnKV2wg6CdJRbJ5SDwW1N6N33NwGZWr+Rtl35hVuFYVkFHCB9XqzZglBFWyLi+chiOrsoFmTjmN6XRFTtCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: core/vault-list
+path: /vault/list
+methods:
+  - GET
+auth: ryeos_signed
+response:
+  mode: json
+  source: service:vault/list
