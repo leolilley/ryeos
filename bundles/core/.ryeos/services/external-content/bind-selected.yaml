@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-24T09:38:27Z:b60dbca598cd0709ce4e4bb4a0181c11e75f7cc5121d9857ebdbcf2350dcda47:ed25519.J0xrC2znwa+MJ3b90ACASkCUvXn9XbZrlsXAbO4NbuOo/o9in05O+lj5lMkXD22YEsRzDS4KYFN30qeE1FmhCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.bind-selected
+# The stage and the identity that owns every selected product are each judged
+# against the caller.
+owner:
+  records:
+    - {record_kind: upload_stage, request_field: staging_id}
+    - {record_kind: producing_key, request_field: product_owner_principal}
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/bind-selected"]
+schema:
+  staging_id: string
+  request_digest: string
+  manifest_hash: string
+  consumer_ref: string
+  consumer_kind: string
+  project_snapshot_hash: string?
+  project_path: string?
+  product_selections: array
+  product_owner_principal: string
+description: "Bind a staged external-content manifest to an exact consumer whose products are selected"
+disclosure: {}

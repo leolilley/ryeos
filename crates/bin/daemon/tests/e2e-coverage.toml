@@ -1,0 +1,753 @@
+# Names each daemon end-to-end test file and what a change outside the daemon
+# can additionally select it by. A test file is either its own binary
+# (crates/bin/daemon/tests/<name>.rs) or a module of a family binary
+# (crates/bin/daemon/tests/<family>/<name>.rs, declared `mod <name>;` in that
+# family's main.rs); the table key is the file name either way.
+#
+# A merge gate compiles and runs EVERY test when a changed file belongs to a
+# package the daemon's tests can exercise: the closure (normal, build and dev
+# dependencies) of the daemon, of each package the signed payload ownership
+# builds a bundle bin from, and of each binary the daemon's test sources or the
+# signed product configs name. There is no per-test package list. A test also
+# runs when a `paths` glob matches a changed file, and for the item kinds a
+# test plants the classifier derives the packages they run through.
+#
+# paths:  repo-relative globs for files no package closure reaches.
+#
+# [full_ci.<suite>] names the suites that only a full CI runs, because they
+# take hours and need real isolation or crash features: `process_scope` (the
+# process-scope native job and the process-scope e2e job, whose suites are
+# session_secret_delivery_e2e, handoff_crash_recovery_e2e,
+# claude_code_worker_follow_e2e and launch_thread_acts_e2e) and `crash` (the crash qualification build and
+# phases). A merge gate runs a suite only when a changed path matches one of
+# its `paths` globs, so the cost of the chain falls on the branches that can
+# break it; widen a list when a break slips through to next.
+#
+# Tables are sorted by test name; lists are sorted.
+
+
+# [readers]: a change to a shared test fixture (`fixture_globs`: a crate's
+# test_support) selects every workspace package that depends on the crate
+# owning it. The readers of shipped data and the workspace source guards are
+# not listed here: the classifier finds them from their source (a test that
+# names a path under bundles/ or .ryeos/; a guard test that reads the
+# workspace) on each run.
+[readers]
+fixture_globs = [
+    "crates/**/src/test_support.rs",
+    "crates/**/src/test_support/**",
+]
+
+
+# [authority]: the operator-authority and trust-store surface. A change that
+# matches it (a named path, or a token on a changed line of a changed Rust
+# file; a comment or test module counts, over-selecting is cheap) adds to a
+# merge gate: every binary tagged `authority = true` below, the extra test
+# `packages`, and one real-isolation smoke test (`smoke`). The full
+# process-scope matrix stays on next. When a suite goes red on next that the
+# gate did not select, name the miss here: add the path or token. This map is
+# itself a named path, so a change to the selection runs the smoke test.
+[authority]
+paths = [
+    "crates/bin/daemon/tests/e2e-coverage.toml",
+    "crates/bin/cli/src/doctor_record_keys.rs",
+    "crates/bin/cli/src/lifecycle_credential_backup.rs",
+    "crates/bin/cli/src/lifecycle_offline_operation.rs",
+    "crates/bin/cli/src/lifecycle_trust.rs",
+    "crates/daemon/ryeos-api/src/handlers/offline_operations.rs",
+    "crates/daemon/ryeos-api/src/handlers/project_owner.rs",
+    "crates/daemon/ryeos-api/src/handlers/remote_admit_principal.rs",
+    "crates/daemon/ryeos-api/src/handlers/remote_offline_operations.rs",
+    "crates/daemon/ryeos-api/src/handlers/trust_list.rs",
+    "crates/daemon/ryeos-app/src/bundle_transaction.rs",
+    "crates/daemon/ryeos-app/src/credential_backup.rs",
+    "crates/daemon/ryeos-app/src/live_project_path.rs",
+    "crates/daemon/ryeos-app/src/operator_authority.rs",
+    "crates/daemon/ryeos-app/src/principal.rs",
+    "crates/daemon/ryeos-app/src/project_owner.rs",
+    "crates/daemon/ryeos-app/src/project_registry.rs",
+    "crates/daemon/ryeos-node/src/offline_operation/**",
+    "crates/engine/ryeos-engine/src/authority/trust/**",
+    "crates/engine/ryeos-engine/src/principal_contract.rs",
+    "crates/engine/ryeos-node-runtime/src/node_policy/sections/authorization.rs",
+    "crates/engine/ryeos-node-runtime/src/node_policy/sections/bundle_publication.rs",
+    "crates/engine/ryeos-node-runtime/src/node_policy/sections/hosted.rs",
+]
+tokens = [
+    "admit_handler_live_path",
+    "admit_live_project_path",
+    "admit_signer",
+    "authorize_launch_project",
+    "key_link",
+    "live_logical_project",
+    "local_signer_only",
+    "owner_for",
+    "remote_principal",
+    "require_admitted_operator",
+    "speaks_for",
+    "trust_store",
+]
+packages = ["ryeos-synthetic-external-lifecycle-adapter"]
+
+[authority.smoke]
+suite = "handoff_crash_recovery_e2e"
+test = "real_portable_worker_completes_cross_site_handoff"
+
+[tests.acting_principal_e2e]
+authority = true
+
+[tests.auth_audience_e2e]
+
+[tests.authoring_key_e2e]
+
+[tests.bundle_directive_canonical_refs]
+# reads shipped directive files only; no daemon code beyond the directive definition parser
+
+[tests.bundle_parity]
+
+[tests.bundle_registration_validator_e2e]
+
+[tests.pending_removal_crash_e2e]
+
+[tests.child_lineage_crash_e2e]
+
+[tests.client_contract_e2e]
+paths = ["bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/cli/client-contract.md"]
+
+[tests.client_contract_launch_e2e]
+paths = ["bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/cli/client-contract.md"]
+
+[tests.client_contract_python_e2e]
+paths = ["bundles/clients/.ryeos/tools/clients/python/lib/ryeos_client.py", "bundles/clients/tests/conformance.py"]
+
+[tests.client_contract_typescript_e2e]
+paths = ["bundles/clients/.ryeos/tools/clients/typescript/lib/ryeos_client.ts", "bundles/clients/tests/conformance.ts"]
+
+[tests.completion_chain_e2e]
+
+[tests.bundle_source_node_e2e]
+bundle_set = "bundle-source"
+
+[tests.bundle_release_bootstrap_e2e]
+bundle_set = "release-authority"
+isolation = "process_scope"
+
+[tests.bundle_staging_apply_e2e]
+
+[tests.bundle_staging_lane_e2e]
+
+[tests.bundle_state_home_e2e]
+
+[tests.callback_probe_e2e]
+
+[tests.caller_error_seam_e2e]
+
+[tests.caller_error_text_e2e]
+
+[tests.cancel_follow_e2e]
+
+[tests.cancel_running_tool_e2e]
+
+[tests.capability_provider_e2e]
+
+[tests.capacity_rollover_e2e]
+
+[tests.central_auth_login_e2e]
+
+[tests.claude_code_worker_follow_e2e]
+
+[tests.cleanup_e2e]
+
+[tests.cleanup_invariants]
+
+[tests.cli_execute_stream_e2e]
+
+[tests.codex_session_e2e]
+paths = ["bundles/codex/.ryeos/config/codex/environments/default.yaml", "bundles/codex/.ryeos/worker-executions/codex/session.yaml", "bundles/codex/.ryeos/workers/codex/**"]
+
+[tests.compiled_service_handlers_guard]
+paths = ["bundles/*/.ryeos/node/routes/**", "bundles/*/.ryeos/services/**"]
+
+[tests.config_schema_validation_e2e]
+
+[tests.controller_grant_inventory_e2e]
+authority = true
+
+[tests.remote_cli_e2e]
+paths = ["bundles/core/.ryeos/node/commands/remote-*.yaml"]
+authority = true
+
+[tests.credential_backup_cli_e2e]
+authority = true
+
+[tests.delegate_e2e]
+authority = true
+
+[tests.detached_birth_refusal_e2e]
+
+[tests.directive_compaction_crash_e2e]
+
+[tests.directive_compaction_e2e]
+
+[tests.directive_context_pin_e2e]
+
+[tests.directive_context_rendering_e2e]
+
+[tests.directive_crash_recovery_e2e]
+
+[tests.directive_observing_hooks_e2e]
+
+[tests.directive_provider_secret_injection_e2e]
+
+[tests.directive_pushed_head_e2e]
+
+[tests.directive_reads_e2e]
+
+[tests.directive_runtime_e2e]
+paths = ["bundles/directive/.ryeos/runtimes/directive-runtime.yaml"]
+
+[tests.node_status_exit_e2e]
+
+[tests.opencode_session_e2e]
+paths = ["bundles/opencode/.ryeos/config/opencode/environments/default.yaml", "bundles/opencode/.ryeos/worker-executions/opencode/session.yaml", "bundles/opencode/.ryeos/workers/opencode/**"]
+isolation = "process_scope"
+
+[tests.published_directive_caller_e2e]
+
+[tests.dispatch_pin]
+
+[tests.durable_effect_unproven_ceiling_e2e]
+
+[tests.empty_reply_resume_e2e]
+
+[tests.endorsement_e2e]
+authority = true
+
+[tests.endorsement_launch_e2e]
+
+[tests.event_storage_policy_e2e]
+
+[tests.execute_launch_e2e]
+
+[tests.execution_history_reset_scheduler_e2e]
+
+[tests.epoch_cut_survival_e2e]
+
+[tests.external_adapter_restart_e2e]
+paths = ["tests/e2e/external-execution/support/admitted_worker_evidence.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/codex_runtime_producer.rs", "tests/e2e/external-execution/support/independent_verifier_race.rs", "tests/e2e/external-execution/support/independent_verifier_scenario.rs", "tests/e2e/external-execution/support/native_evaluation.rs", "tests/e2e/external-execution/support/offline_runtime_input.rs", "tests/e2e/external-execution/support/ordinary_direct.rs", "tests/e2e/external-execution/support/ordinary_evidence.rs", "tests/e2e/external-execution/support/public_enrollment.rs", "tests/e2e/external-execution/support/public_enrollment_flow.rs", "tests/e2e/external-execution/support/public_launch.rs", "tests/e2e/external-execution/support/public_native_evaluation_flow.rs", "tests/e2e/external-execution/support/public_native_mechanism_flow.rs", "tests/e2e/external-execution/support/public_verifier_input_flow.rs", "tests/e2e/external-execution/support/retained_runtime_producer.rs", "tests/e2e/external-execution/support/signed_bundle.rs"]
+
+[tests.external_guest_qualification_e2e]
+paths = ["tests/e2e/external-execution/support/candidate_authoring.rs", "tests/e2e/external-execution/support/candidate_requirement.rs", "tests/e2e/external-execution/support/guest_runtime_flow.rs", "tests/e2e/external-execution/support/guest_runtime_producer.rs", "tests/e2e/external-execution/support/public_qualification.rs", "tests/e2e/external-execution/support/qualification_fixture_node.rs", "tests/e2e/external-execution/support/qualification_node.rs", "tests/e2e/external-execution/support/runtime_qualification.rs"]
+isolation = "process_scope"
+synthetic_bins = true
+
+[tests.admitted_interpreter_e2e]
+
+[tests.external_content_project_binding]
+
+[tests.external_status_e2e]
+
+[tests.f4_reporter_revisions]
+
+[tests.fast_fixture_smoke]
+
+[tests.finish_check_e2e]
+
+[tests.fresh_act_cases_e2e]
+
+[tests.fresh_act_execute_e2e]
+
+[tests.grant_lifecycle_e2e]
+authority = true
+
+[tests.grants_list_e2e]
+paths = ["bundles/core/.ryeos/services/identity/**"]
+authority = true
+
+[tests.graph_action_completes_with_permitted_cap_e2e]
+
+[tests.graph_crash_recovery_e2e]
+
+[tests.goal_judge_e2e]
+
+[tests.return_nudge_e2e]
+
+[tests.source_contract_install_e2e]
+
+[tests.model_routing_e2e]
+paths = ["bundles/directive/.ryeos/services/models/*"]
+
+[tests.staged_cache_prefix_e2e]
+
+[tests.execute_cap_one_code_e2e]
+
+[tests.follow_child_caps_e2e]
+
+[tests.follow_cohort_refusal_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-executor", "ryeos-graph-runtime"]
+paths = ["crates/engine/ryeos-executor/src/execution/launch.rs"]
+
+[tests.staged_gates_e2e]
+
+[tests.second_holder_update_e2e]
+
+[tests.stopped_update_judge_e2e]
+
+[tests.thread_title_e2e]
+paths = ["bundles/core/.ryeos/services/threads/get.yaml"]
+
+[tests.walkthrough_e2e]
+paths = ["bundles/graph/.ryeos/graphs/ryeos/onboarding/walkthrough.yaml"]
+
+[tests.graph_fail_node_e2e]
+
+[tests.launch_refusal_e2e]
+
+[tests.graph_follow_e2e]
+
+[tests.graph_native_resume_after_restart_e2e]
+
+[tests.graph_replay_report_e2e]
+paths = ["bundles/graph/.ryeos/config/ryeos/graph/replay-report.yaml", "bundles/graph/.ryeos/services/graph/replay-report.yaml"]
+
+[tests.graph_segment_continuation_e2e]
+
+[tests.graph_spawn_smoke]
+
+[tests.handler_route_authority_e2e]
+authority = true
+
+[tests.handler_route_hmac_e2e]
+authority = true
+
+[tests.handler_route_http_e2e]
+
+[tests.handoff_crash_recovery_e2e]
+authority = true
+
+[tests.hello_world_python]
+
+[tests.host_access_e2e]
+
+[tests.idle_outbound_e2e]
+paths = ["bundles/core/.ryeos/config/ryeos/core/idle-outbound-allowed.yaml"]
+
+[tests.image_input_e2e]
+
+[tests.inline_in_process_child_lineage_e2e]
+
+[tests.install_boundary_guard]
+# static source-tree guard: it reads every crate's source, so any Rust change selects it
+paths = ["crates/**/*.rs"]
+
+[tests.issued_attempt_kill_e2e]
+
+[tests.item_revisions_e2e]
+
+[tests.items_list_read_e2e]
+paths = ["bundles/core/.ryeos/services/items/list.yaml"]
+authority = true
+
+[tests.job_memory_limit_e2e]
+isolation = "process_scope"
+
+[tests.keyless_static_routes_e2e]
+
+[tests.large_object_quarantine_e2e]
+
+[tests.launch_thread_acts_e2e]
+
+[tests.supervision_cli]
+paths = ["bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/supervision.md"]
+
+[tests.supervision_cut_turn_e2e]
+paths = ["bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/supervision.md"]
+
+[tests.supervision_waiting_run_e2e]
+paths = ["bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/supervision.md"]
+
+[tests.launch_trust_directive_e2e]
+
+[tests.launch_trust_floor_e2e]
+
+[tests.launch_trust_hook_e2e]
+
+[tests.launch_trust_scheduler_e2e]
+
+[tests.leased_session_startup_e2e]
+paths = ["tests/e2e/external-execution/support/signed_bundle.rs"]
+
+[tests.node_start_failure_e2e]
+
+[tests.fleet_operator_key_e2e]
+authority = true
+
+[tests.first_holder_rename_top_up_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["crates/bin/cli/src/node_rename_command.rs", "crates/daemon/ryeos-node/src/offline_operation/node_rename.rs"]
+
+[tests.reissue_registrations_e2e]
+
+[tests.first_holder_top_up_e2e]
+authority = true
+
+[tests.init_card_pty_e2e]
+
+[tests.init_rerun_e2e]
+authority = true
+
+[tests.init_plan_prompt_pty_e2e]
+
+[tests.live_session_route_act_e2e]
+paths = ["bundles/core/.ryeos/services/worker-executions/command.yaml"]
+
+[tests.snapshot_launch_identity_e2e]
+
+[tests.snapshot_outlasts_run_e2e]
+
+[tests.interpreter_rule_e2e]
+
+[tests.live_project_sourced_runtime_e2e]
+
+[tests.live_root_resume_e2e]
+
+[tests.live_session_gc_e2e]
+
+[tests.local_worker_route_e2e]
+isolation = "process_scope"
+synthetic_bins = true
+
+[tests.loop_guards_e2e]
+
+[tests.mcp_key_grant_e2e]
+
+[tests.native_async_cancellation_e2e]
+
+[tests.native_resume_after_restart_e2e]
+
+[tests.node_journal_e2e]
+
+[tests.node_locality_e2e]
+authority = true
+
+[tests.not_executed_spawn_e2e]
+
+[tests.objects_read_scope_e2e]
+
+[tests.tree_read_e2e]
+
+[tests.offline_operation_delivery_e2e]
+authority = true
+
+[tests.no_key_roles_e2e]
+authority = true
+
+[tests.node_descriptor_e2e]
+
+[tests.operator_service_graph_caller_e2e]
+authority = true
+
+[tests.overlay_seal_unrepresentable_e2e]
+
+[tests.outcome_events_e2e]
+paths = ["bundles/core/.ryeos/services/events/chain_replay.yaml"]
+authority = true
+
+[tests.pinned_advance_head_e2e]
+
+[tests.plan_tool_e2e]
+
+[tests.product_transport_large_content_e2e]
+authority = true
+
+[tests.project_restore_e2e]
+
+[tests.trace_branch_restore_e2e]
+
+[tests.project_registration_e2e]
+authority = true
+
+[tests.project_apply_published_e2e]
+
+[tests.project_schedule_deploy_e2e]
+
+[tests.prompt_cache_e2e]
+
+[tests.provider_bad_turn_e2e]
+
+[tests.provider_review_e2e]
+
+[tests.public_page_e2e]
+paths = ["bundles/ryeos-public/**"]
+
+[tests.public_route_gating_e2e]
+
+[tests.public_route_install_e2e]
+
+[tests.publication_e2e]
+
+[tests.publication_pull_e2e]
+
+[tests.published_role_e2e]
+paths = ["bundles/core/.ryeos/node/roles/no-key.yaml"]
+
+[tests.publication_pull_cli_e2e]
+
+[tests.registry_index_e2e]
+
+[tests.python_runtime_contract]
+
+[tests.qualification_testimony_transport_e2e]
+authority = true
+
+[tests.reasoning_roundtrip_e2e]
+
+[tests.records_read_e2e]
+
+[tests.remote_delegation_e2e]
+authority = true
+
+[tests.remote_offline_operation_delivery_e2e]
+authority = true
+
+[tests.remote_sync_table_e2e]
+
+[tests.remote_worker_run_refusals_e2e]
+authority = true
+
+[tests.required_caps_e2e]
+
+[tests.respawn_taken_port_e2e]
+
+[tests.restart_replay_e2e]
+
+[tests.restart_resume_retry_e2e]
+
+[tests.resume_grant_revoked_e2e]
+
+[tests.retired_publisher_e2e]
+authority = true
+
+[tests.revoked_bundle_signer_e2e]
+authority = true
+
+[tests.root_admission_e2e]
+authority = true
+
+[tests.remote_principal_operator_key_e2e]
+authority = true
+
+[tests.route_principal_authority_e2e]
+authority = true
+
+[tests.run_deadline_restart_e2e]
+
+[tests.run_deadline_e2e]
+
+[tests.runtime_e2e]
+paths = ["tests/support/rust_source_text.rs"]
+
+[tests.scheduler_authority_e2e]
+
+[tests.scheduler_e2e]
+
+[tests.scheduler_owner_identity_e2e]
+
+[tests.secret_floor_every_sink_e2e]
+
+[tests.self_enrolment_e2e]
+authority = true
+
+[tests.service_data_e2e]
+
+[tests.service_data_standalone_e2e]
+
+[tests.service_dispatch_gates]
+
+[tests.service_not_installed_e2e]
+
+[tests.service_window_status_e2e]
+
+[tests.session_secret_delivery_e2e]
+
+[tests.sse_chain_tail_e2e]
+
+[tests.sse_dispatch_launch_e2e]
+
+[tests.sse_live_streaming_e2e]
+
+[tests.sse_thread_events_e2e]
+
+[tests.install_one_path_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["crates/daemon/ryeos-node/src/bundle_install/install.rs", "crates/daemon/ryeos-node/src/init.rs", "crates/daemon/ryeos-node/src/init/bundle_judge.rs"]
+
+[tests.set_aside_commands_e2e]
+authority = true
+
+[tests.state_span_tree]
+
+[tests.state_store_integration]
+
+[tests.stop_cause_e2e]
+
+[tests.stub_probes_e2e]
+# every test is #[ignore] (measurements, not gates); mapped by the substrate it probes
+
+[tests.thread_projection_authority]
+
+[tests.thread_tail_descriptor_e2e]
+
+[tests.threads_list_read_e2e]
+paths = ["bundles/core/.ryeos/services/threads/list.yaml"]
+authority = true
+
+[tests.threads_tree_read_e2e]
+paths = ["bundles/core/.ryeos/services/threads/tree.yaml"]
+authority = true
+
+[tests.tool_arguments_schema_e2e]
+
+[tests.tool_spill_e2e]
+
+[tests.trust_registry_e2e]
+authority = true
+
+[tests.two_identities_e2e]
+authority = true
+
+[tests.ui_live_rebind_e2e]
+
+[tests.ui_session_auth_e2e]
+
+[tests.ui_operator_seat_e2e]
+
+[tests.update_chain_e2e]
+
+[tests.update_completion_e2e]
+
+[tests.vault_name_ceiling_e2e]
+
+[tests.vault_provider_narrow_e2e]
+
+[tests.worker_session_on_pushed_head_e2e]
+
+[full_ci.crash]
+reason = "the crash qualification build compiles the crash-qualification cut points and runs the crash phases"
+paths = [
+    "crates/bin/daemon/src/reconcile.rs",
+    "crates/bin/daemon/src/recovery_tests.rs",
+    "crates/bin/daemon/src/snapshot_hold.rs",
+    "crates/bin/daemon/src/test_support/runtime_phase_cut.rs",
+    "crates/bin/daemon/src/uds/server/runtime_phase_cut.rs",
+    "crates/bin/daemon/tests/common/fanout_budget.rs",
+    "crates/bin/daemon/tests/common/stub_rig.rs",
+    "crates/bin/daemon/tests/directive_compaction_crash_e2e.rs",
+    "crates/bin/daemon/tests/directive_crash_recovery_e2e.rs",
+    "crates/bin/daemon/tests/epoch_cut_survival_e2e.rs",
+    "crates/bin/daemon/tests/execution_history_reset_scheduler_e2e.rs",
+    "crates/bin/daemon/tests/full-ci-subjects.toml",
+    "crates/bin/daemon/tests/graph_crash_recovery_e2e.rs",
+    "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
+    "crates/bin/daemon/tests/child_lineage_crash_e2e.rs",
+    "crates/bin/daemon/tests/pending_removal_crash_e2e.rs",
+    "crates/bin/daemon/tests/project_schedule_deploy_e2e.rs",
+    "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
+    "crates/daemon/ryeos-api/src/handlers/project_apply_snapshot.rs",
+    "crates/daemon/ryeos-app/src/app_state_tasks.rs",
+    "crates/daemon/ryeos-app/src/app_state_tasks/phase_hold.rs",
+    "crates/daemon/ryeos-app/src/dedicated_session_service.rs",
+    "crates/daemon/ryeos-app/src/env_contract.rs",
+    "crates/daemon/ryeos-app/src/state_store/follow.rs",
+    "crates/daemon/ryeos-app/src/state_store/thread_create.rs",
+    "crates/daemon/ryeos-scheduler-service/src/retirement_attempt.rs",
+    "crates/daemon/ryeos-scheduler-service/src/retirement_journal.rs",
+    "crates/engine/ryeos-executor/src/execution/launch.rs",
+    "crates/engine/ryeos-executor/src/execution/spawn_detached_child.rs",
+    "crates/engine/ryeos-executor/src/execution/spawn_follow_child.rs",
+    "crates/engine/ryeos-runtime/src/callback.rs",
+    "crates/engine/ryeos-runtime/src/callback_client.rs",
+    "crates/kernel/lillux/src/secure_fs.rs",
+    "crates/kernel/lillux/src/test_hooks.rs",
+    "crates/runtimes/directive/src/runner.rs",
+    "scripts/gate.sh",
+]
+
+[full_ci.init]
+reason = "the real init of every shipped profile and host class runs the built ryeos binary against the shipped profiles and command items"
+# The package the `init-profiles` job builds in ci.yml (a classifier test reads
+# that job's build line and fails when it builds another). A changed file of
+# any workspace package in its dependency closure selects the job, so the
+# binary's own code needs no entry here.
+closure_of = "ryeos-cli"
+paths = [
+    ".github/workflows/ci.yml",
+    ".ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py",
+    "bundles/*/.ryeos/node/commands/**",
+    "bundles/.ryeos/PUBLISHER_TRUST.toml",
+    "bundles/.ryeos/node/init/**",
+    "scripts/ci/prepare-runner.sh",
+    "scripts/ci/unpack-bundle-state.sh",
+    "scripts/lib/ryeos-terminal.sh",
+    "scripts/pkg/bundle-sets.sh",
+    "tests/e2e/init-profiles/**",
+]
+
+[full_ci.process_scope]
+reason = "the process-scope native job and the process-scope e2e suites run under real isolation and a root-provisioned host"
+# A Rust file that builds its execution isolation through one of these test
+# constructors is a fixture the native probe runs, wherever it lives.
+tokens = ["load_test_execution_isolation", "load_test_daemon_execution_isolation"]
+paths = [
+    "crates/bin/daemon/src/handoff_gates.rs",
+    "crates/bin/daemon/src/reconcile.rs",
+    "crates/bin/daemon/src/recovery_tests.rs",
+    "crates/bin/daemon/src/test_support/handoff_gate.rs",
+    "crates/bin/daemon/src/test_support/process_scopes.rs",
+    "crates/bin/daemon/src/uds/server/scoped_child.rs",
+    "crates/bin/daemon/tests/claude_code_worker_follow_e2e.rs",
+    "crates/bin/daemon/tests/full-ci-subjects.toml",
+    "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
+    "crates/bin/daemon/tests/job_memory_limit_e2e.rs",
+    "crates/bin/daemon/tests/opencode_session_e2e.rs",
+    "crates/bin/daemon/tests/launch/worker_session_on_pushed_head_e2e.rs",
+    "crates/bin/daemon/tests/launch_thread_acts_e2e.rs",
+    "crates/bin/daemon/tests/session_secret_delivery_e2e.rs",
+    "crates/bin/daemon/tests/supervision/supervision_cut_turn_e2e.rs",
+    "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
+    "crates/daemon/ryeos-api/src/handlers/worker_placements.rs",
+    "crates/daemon/ryeos-app/src/dedicated_session_service.rs",
+    "crates/daemon/ryeos-app/src/runtime_vault_service.rs",
+    "crates/daemon/ryeos-app/src/state_store/worker_handoff.rs",
+    "crates/daemon/ryeos-app/src/vault/**",
+    "crates/daemon/ryeos-app/src/worker_handoff.rs",
+    "crates/engine/ryeos-engine/src/authority/isolation.rs",
+    "crates/engine/ryeos-engine/src/authority/isolation/**",
+    "crates/engine/ryeos-engine/tests/project_mount_native.rs",
+    "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
+    "crates/engine/ryeos-external-execution/tests/guest_start_rehearsal_native.rs",
+    "crates/engine/ryeos-isolation-protocol/**",
+    "crates/engine/ryeos-node-runtime/src/node_policy/**",
+    "crates/engine/ryeos-runtime/src/scoped_relay_handoff.rs",
+    "crates/kernel/lillux/src/host_service/**",
+    "crates/kernel/lillux/src/process_control.rs",
+    "crates/kernel/lillux/src/process_control/**",
+    "crates/kernel/lillux/src/root_enclosure.rs",
+    "crates/kernel/lillux/tests/private_source_owner.rs",
+    "crates/kernel/lillux/tests/root_overlay_native.rs",
+    "crates/tools/guest-wire-verifier/tests/native.rs",
+    "crates/tools/lillux-isolation-adapter/**",
+]
+
+# A merge gate runs the changed crates' tests in one job (120-minute limit). When
+# the selected packages' measured test seconds (workspace-test-binary-seconds.yaml)
+# exceed this budget, it runs the workspace test archive and its shards instead.
+# Half the job's limit, by Review-B's ruling.
+[merge_gate]
+sharded_budget_seconds = 3600
+# The measured test seconds one shard of a sharded selection should hold; the
+# shard count is the selection's seconds over this, within the two counts below
+# (the ceiling is also the whole-repository form's shard count).
+shard_target_seconds = 3000
+shard_count_min = 2
+shard_count_max = 8

@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-23T08:05:58Z:db2ca5c1c05a545a73aa29763aac16083846500ee87bb61e1aa592b7f8691ef3:ed25519.UMh7BFwm883SQBK4c7YXPtcc5F6i5CPAvWDOI4paTuVd4Xvsy07d8ZH0iEIRuXNqPAn/46gKP7kqUxRdMWyaAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+---
+kind: service
+endpoint: remote.vault-set
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.remote/admin"]
+schema:
+  remote: string?
+  name: string
+  value: string
+description: "Set a secret on a remote node's vault"
+disclosure:
+  principal:
+    - "/name"
+  free_text:
+    - "/vault_fingerprint"
