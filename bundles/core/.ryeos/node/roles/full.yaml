@@ -1,0 +1,41 @@
+# ryeos:signed:2026-12-31T05:47:31Z:5962b694a3c891e7e346168016953ce127d6eac1d55c59b300ecd94e50032898:ed25519.Q4jjnHRdNzQJWOuPPPDIWBl/VrAfiIkg328aM2gIvOmxX63Y2vlbTxLq9zY2zD8c3lI0iyTW6lDLvXCcePopCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The full role: every capability at scope any, including one a bundle
+# installed later adds. An owner may replace the wildcard with a list.
+# The wildcard needs a key not held in a browser's non-extractable store;
+# a key with no stated custody is refused under it. A holder may pass on
+# what it holds, and no more.
+capabilities:
+  - name: "*"
+    scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+    pass_on: true
+  # A wildcard never carries the stop: a request that stops the node needs
+  # this exact name, so a role that lists names instead of `*` can leave it out.
+  - name: ryeos.execute.service.offline-operations/stop
+    scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+# The longest delegation a holder of this role may sign for a remote, in
+# seconds (30 days). The delegate service reads it; it has no default.
+limits:
+  delegation_lifetime_secs: 2592000
+  # The longest grant a holder of this role may issue, in seconds (365
+  # days). A request that states no lifetime gets this limit.
+  issued_grant_lifetime_secs: 31536000
+  # What a holder of this role may keep as their own bundles: how many, and
+  # the bytes of their own directory (64 MiB). The own-space install reads
+  # them; they have no default, and zero means zero.
+  own_bundles_max_count: 8
+  own_bundles_max_bytes: 67108864
+expiry_required: false
+# How long a grant made through a token or a self-enrolment under this role
+# lasts, in seconds (365 days). A grant the first holder holds is not ended by
+# it; only an issuing act reads it.
+lifetime_secs: 31536000
+notice_before_end_days: 0
+data_period_days: 0
+allow_short_notice_end: false
+leaver_role: leaver

@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-18T16:24:27Z:5fe9810f033bb506e6b365a362d78b5c52bfb814cef9f9f352337306fb8874e7:ed25519.8zEuyZt0sckWdDioGl1ldHT3yDp0RIxZGq/Y3p9tE9TjKQpHl9e7I3StSP/26ML4WWbo1rYPK1dYzqEUYNqOBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/bundle-release
+name: portable-qualify
+version: "1.0.0"
+description: Verify the exact captured portable bundle tree without mutating it.
+executor_id: tool:ryeos/bundle-release/runtime
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+filesystem_authority: captured_execution
+network_authority: isolated
+external_product_slots:
+  - {id: python, relationship_ref: config:bundle-release/execution-environment-products, relationship: python_to_portable_qualify, kind: tree, mount_root: execution_runtime, mount: python-gnu}
+  - id: subject
+    relationship_ref: config:release-execution/portable-signed-capture-products
+    relationship: signed_portable_bundle_to_qualifier_input
+    kind: tree
+    mount_root: execution_runtime
+    mount: native-bundle
+env_config:
+  interpreter: {type: realization_member, realization_id: python, relative_path: python/bin/python3.14}
+config:
+  command: "${interpreter}"
+  args: ["-I", "-B", {source_member: "lib/portable-qualify.py"}]
+  input_data: "${params_json}"
+  timeout_secs: 300

@@ -1,0 +1,54 @@
+# ryeos:signed:2026-12-18T16:24:39Z:1fb542a869b086112b53f1598ff1c4f67ee5e983ae8ef7bb2a7364a561658b9d:ed25519.Kycp97GodV6yQfCvmN/9A9R4c9x5iQmRhl8RQKYzbUorKD3SPHGL6i9VHpNTI898337dHg1Mr8IZMUcntSRnDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "engine/kinds/protocol"
+version: "1.2.0"
+location:
+  directory: protocols
+effective_trust:
+  include_references: false
+resolution: []
+formats:
+  - extensions: [".yaml", ".yml"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: "#"
+# Protocol descriptors are NOT root-executable. They are an
+# engine-internal extension-point registry describing wire contracts
+# for subprocess terminators. Therefore: NO `execution:` block, NO
+# terminator. The protocol kind is config-only metadata.
+#
+# Items of this kind are loaded by the Layer-1 raw signed-YAML loader
+# (ProtocolRegistry::load_base) BEFORE kind-schema dispatch is wired
+# up. This breaks the bootstrap cycle, mirroring the handler kind.
+composer: handler:ryeos/core/identity
+composed_value_contract:
+  root_type: mapping
+  required: {}
+  optional:
+    execution_evidence: { type: single, prim: mapping }
+    holding: { type: single, prim: mapping }
+metadata:
+  rules:
+    name:
+      from: path
+      key: name
+      required: true
+      match: filename
+    version:
+      from: path
+      key: version
+    category:
+      from: path
+      key: category
+      required: true
+      match: path
+    description:
+      from: path
+      key: description
+    abi_version:
+      from: path
+      key: abi_version
+      required: true
+    recording_depth:
+      from: path
+      key: recording_depth
+      required: true
