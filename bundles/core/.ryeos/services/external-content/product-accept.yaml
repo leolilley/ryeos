@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-24T09:38:27Z:f3223f2663c72164f91ec313255f4f86b7397849589220380fcaeafb122e275c:ed25519.Y6UXTZKL8La+aIQAF1AtDQaPCcaO6ja7Pba1Wyp+hbm5Om77ViOI5NPq0K5DAMhseV4gPRS06HYWMx+AJq6PDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.product-accept
+owner:
+  record_kind: upload_stage
+  request_field: staging_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/product-accept"]
+schema:
+  staging_id: string
+  witness_hash: string
+  origin_admission_hash: string
+  maximum_bytes: integer
+description: "Publish the acceptance of a staged product under the node identity once its closure and large objects are resident, and return {witness_hash, origin_admission_hash, acceptance_hash, reused_existing, manifest_hash}"
+disclosure:
+  principal:
+    - "/witness_hash"
+    - "/origin_admission_hash"
+    - "/acceptance_hash"
+    - "/reused_existing"
+    - "/manifest_hash"

@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-18T16:24:39Z:06ed5941a6c713c545e8794e784850c999a7787f662b08b2e36b8f9bba7ce689:ed25519.d0ZZHcUQapWOwxLgB8cRgFtlMTKiaiWemRHAQXRxDMS8FTCCGKV6ziaq1RO9PpJ1Thxzat/LIIZbpGWd2T3MAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: chain/events-stream
+path: /chains/{chain_root_id}/events/stream
+methods:
+  - GET
+auth: ryeos_signed
+limits:
+  body_bytes_max: 0
+  timeout_ms: 0
+  concurrent_max: 64
+response:
+  mode: event_stream
+  source: chain_tail
+  source_config:
+    chain_root_id: "${path.chain_root_id}"
+    keep_alive_secs: 15
