@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-18T16:25:04Z:44b5ecf1ce9484b20ae52e700001785faf30f0e490980a4936618d6af3c7a955:ed25519.Wa3c5DSD1KR9SgeSZSCMCfRGlfDGwIvNrNGnGeCzHlW35LogiSQitsOfQgisq21pQDT+E2Ylfvb8p+EQ98hSDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: ui/events/session
+path: /ui/events/session/{session_id}
+methods:
+  - GET
+auth: browser_session
+limits:
+  body_bytes_max: 0
+  timeout_ms: 0
+  concurrent_max: 256
+response:
+  mode: event_stream
+  source: session_events
+  source_config:
+    session_id: "${path.session_id}"
+    keep_alive_secs: 15

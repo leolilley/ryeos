@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-23T08:05:55Z:fe17c1a82d6009328fefad82cb99b8142fe240454de084123e01717673d9c255:ed25519.vYvFzy7O3sA/BcxaAJx1XXD+7QJ4rVBuQ7rsTySBKUdQpPyUNwrLC2cD+QceCUC1zEb7fCQMtqJaFm4pgtlcCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: fetch
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: local
+local_execute: tool:ryeos/core/fetch
+required_caps: ["ryeos.execute.service.fetch"]
+schema:
+  item_ref: string
+  with_content: boolean?
+  verify: boolean?
+  project_path: string?
+description: "Resolve, optionally verify, and read an item via the engine"
+# Local-only item reader that returns file content and project paths; nothing for a principal.
+disclosure: {}
