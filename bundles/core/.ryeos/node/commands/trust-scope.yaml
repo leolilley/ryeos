@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-25T01:39:49Z:5e19df45173de964e1bee7d752ff643429ee40635b20b460c7dc392f694a714a:ed25519.TvZg+zGqZqGHfd8H++j2VAuO0aLrz3y4XSZDWI3nTnEuPpzu5taQs34bGdz7SqReKI+gSpTxJ3IFUZBNpatFBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [trust, scope]
+description: "Narrow or widen a pinned signer's scope on a stopped node"
+help:
+  usage: "ryeos trust scope [OPTIONS] <FINGERPRINT>"
+  examples:
+    - "ryeos trust scope"
+  options:
+    - flag: --space
+      summary: "space"
+    - flag: --kind
+      summary: "kind"
+    - flag: --project
+      summary: "project"
+    - flag: --any-project
+      summary: "Clear the project list: the signer may sign for every project"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_trust_scope
+  resolve: package
+  availability: any

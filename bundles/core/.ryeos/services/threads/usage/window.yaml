@@ -1,0 +1,41 @@
+# ryeos:signed:2026-12-23T08:05:59Z:f881fc9a07db490c219d4ef99fcdba9b0a2effc57a8c0d039ee682259af1e155:ed25519.cZWe/Jn52f/OI7wr1q+wgm1lc0J0MQOHDO6YvjL30Si1WpOaLfJWGoaUADs0ZSCdkr0TeuiVyiKPTe5dS0CvBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: threads.usage.window
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.threads/usage/window"]
+schema:
+  window: string
+  scope: string?
+description: "Tokens, completed turns, tokens per second and unit-keyed spend for last_hour, today (UTC day) or last_7d, ending at the node clock; scope own is the caller's subjects, node every subject (scope any only)"
+disclosure:
+  principal:
+    - "/window"
+    - "/scope"
+    - "/window_start"
+    - "/window_end"
+    - "/attribution"
+    - "/totals/threads"
+    - "/totals/completed_turns"
+    - "/totals/input_tokens"
+    - "/totals/output_tokens"
+    - "/rows/*/provider_id"
+    - "/rows/*/model"
+    - "/rows/*/profile"
+    - "/rows/*/thread_count"
+    - "/rows/*/completed_turns"
+    - "/rows/*/input_tokens"
+    - "/rows/*/output_tokens"
+    - "/rows/*/spend"
+    - "/rows/*/spend_unavailable"
+    - "/spend_total"
+    - "/tokens_per_second"
+    - "/reason"
+    - "/duration"
+    - "/active_seconds"
+    - "/threads_counted"
+    - "/threads_without_metrics"
+    - "/truncated"
+  max_items: 4096
