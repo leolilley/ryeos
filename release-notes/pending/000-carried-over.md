@@ -621,6 +621,14 @@ Detector: none: a new event type and a new read; no stored record changes
 Operator steps:
 - Grant `ryeos.execute.service.threads/graph-state` to any key that should read graph state; the operator's full grant holds it already.
 
+## The doctor's node policy row lists the schemas the build reads
+
+`ryeos node doctor`'s `node_policy` row now also lists `section_schemas`: for each node-policy section, the schema numbers this build reads, so the schema set a node runs is read from the node itself.
+
+Detector: none: a new field in a read-only report; no stored record changes
+Operator steps:
+- None.
+
 ## Cuts
 
 ### clean-cut
