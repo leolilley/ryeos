@@ -1,0 +1,15 @@
+# ryeos:signed:2027-01-02T02:57:51Z:348b66fba5f087fee2a749e57c38ab6d86d7bbeaeac916c14f6c5ed8fd75c66a:ed25519.Ko8deCXWDb5OMGx0jwqlJB/h/6ed3Db/35WRPaD0rv4TloHoITUkgxEkkoga+zR1tv4VLy+NhQ3RLvPUVXWlAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.remove
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: true
+availability: stopped_node
+required_caps: ["ryeos.execute.service.bundle/remove"]
+schema:
+  name: string
+  operator_key: string?
+description: "Remove an installed bundle: delete <system_space_dir>/.ryeos/node/bundles/<name>.yaml and <system_space_dir>/.ryeos/bundles/<name>/. Stopped-node authority is required. The removal acts with the operator's own key, which signs the node's new init completion: the key on the node's volume, or --operator-key <absolute path> when it is kept off the volume."
+# Bundle removal runs only on a stopped node under its operator; no principal is served.
+disclosure: {}

@@ -1,0 +1,20 @@
+# ryeos:signed:2027-01-02T02:57:50Z:89049e56d448f586c0b858fb7bc1c3de483bcf72441099febe04ae21d1f2235a:ed25519.deUkpEkn6sibM3nMkV2f7roact+ho9X/sa2zGAJFAp8x5ygkm3exAdHI/isOecxxb/nGUW56AI9hxlECdLDrCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.install
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: true
+availability: stopped_node
+required_caps: ["ryeos.execute.service.bundle/install"]
+schema:
+  name: string
+  source_path: string
+  replace: boolean?
+  preserve_runtime_artifacts: boolean?
+  invalidate_bindings: array?
+  schedules: array?
+  operator_key: string?
+description: "Install or replace a downstream bundle (NOT core; core is the packaged base laid down at system_data_dir). Copies source_path into <system_space_dir>/.ryeos/bundles/<name>/ and registers it. Preflight verifies signatures and metadata anchoring before mutation. Stopped-node authority is required; use --replace to update an existing installed bundle. Use --preserve-runtime-artifacts when replacing from a sparse source that omits installed runtime artifacts such as .ryeos/bin, .ryeos/objects, or .ryeos/refs. A replacement that would leave installed node bindings pinning artifacts it removes is refused (replacement_strands_bindings) unless invalidate_bindings names each stranded binding as <section>/<id>. schedules lists scheduler/register requests the install registers under the installer: each is judged against the installer's grant before anything is copied, one refusal installs nothing, and the schedules are written in the same act as the bundle's admission. The install acts with the operator's own key, which signs the node's new init completion: the key on the node's volume, or --operator-key <absolute path> when it is kept off the volume."
+# Stopped-node bundle installation copies local source paths into the node; the node operator only.
+disclosure: {}
