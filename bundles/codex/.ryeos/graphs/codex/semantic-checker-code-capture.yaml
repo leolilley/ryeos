@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-18T16:24:30Z:f6421311da5b8f50fc739f79bf3500b5a661f73f97bcbac4a91b858cb7d4d017:ed25519.Qck48F6MeFX227AL8a7WkeqgVIUeKgMqYig8mHmd9hcRd16+SngrB7ykcZKCdZDMUFx+Kj9ATPYoWRkx9BUdCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "1.0.0"
+category: codex
+description: Retain authored semantic checker source through the existing pinned Graph producer lifecycle.
+effects: recorded
+product_recipe: config:codex/semantic-checker-code-products
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.config.codex/semantic-checker-code-products
+config:
+  start: retained
+  max_steps: 1
+  on_error: fail
+  config_schema:
+    type: object
+    properties: {}
+    additionalProperties: false
+  nodes:
+    retained:
+      node_type: return
+      output:
+        retained_source: bundles/codex/.ryeos/tools/codex/qualification/lib/semantic-checker
+        checker_executed: false
+        consumer_bound: false
