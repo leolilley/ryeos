@@ -1,0 +1,121 @@
+# Maintainer: Leo Lilley <leo.lml.lilley@gmail.com>
+pkgname=ryeos
+# Release template. scripts/release/prepare-aur.sh replaces all placeholders
+# only after verifying the signed tag and hashing both immutable release inputs.
+pkgver=RELEASE_VERSION
+pkgrel=1
+pkgdesc="Portable operating system for AI — persistent, signed workspace for LLMs"
+arch=('x86_64')
+url="https://github.com/leolilley/ryeos"
+license=('MIT')
+install=ryeos.install
+
+# Bundle binaries are content-addressed: their hashes are recorded in
+# signed manifests at populate time. makepkg's default `strip` step
+# rewrites the binaries and would invalidate those signatures, so we
+# disable strip (and `lto` for the same reason).
+options=('!strip' '!lto')
+
+# SQLite is bundled (libsqlite3-sys) and TLS uses rustls. Process-confinement
+# launchers are delivered inside signed ryeos bundles.
+depends=('gcc-libs' 'glibc' 'python')
+
+# cc needed for bundled libsqlite3-sys C compilation
+makedepends=('rust' 'cargo' 'cc' 'python-cryptography')
+
+source=(
+    "$pkgname-$pkgver.tar.gz::https://github.com/leolilley/ryeos/archive/refs/tags/v${pkgver}.tar.gz"
+    "ryeos-bundles-$pkgver-x86_64.tar.gz::https://github.com/leolilley/ryeos/releases/download/v${pkgver}/ryeos-bundles-${pkgver}-x86_64.tar.gz"
+)
+sha256sums=(
+    'RELEASE_ARCHIVE_SHA256'
+    'RELEASE_BUNDLE_ARCHIVE_SHA256'
+)
+
+# The node pair is built exactly as the release's standard image builds it: the
+# standard set's features, read from the repository's one list, one Cargo
+# invocation per package, then the daemon's compiled features checked.
+_ryeos_standard_features() {
+    source scripts/pkg/bundle-sets.sh
+    source scripts/pkg/composition-features.sh
+    features=()
+    local package selected
+    for package in ryeosd ryeos-cli; do
+        selected="$(ryeos_bundle_set_cargo_features standard "$package")" || return 1
+        [[ -z "$selected" ]] || features+=("$selected")
+    done
+}
+
+build() {
+    cd "ryeos-${pkgver}"
+    _ryeos_standard_features
+    RYEOS_PAIR_TARGET_DIR="$PWD/target" ryeos_build_daemon_pair aur-standard
+    ryeos_assert_compiled_features aur-standard target/release/ryeosd
+    cargo build --release --locked -p lillux
+}
+
+check() {
+    cd "ryeos-${pkgver}"
+    _ryeos_standard_features
+    RYEOS_PAIR_TARGET_DIR="$PWD/target" ryeos_test_daemon_pair aur-standard
+    cargo test --release --locked -p lillux --lib --bins
+}
+
+package() {
+    cd "ryeos-${pkgver}"
+
+    # Bundle sources are a separate official release artifact. Its seeds,
+    # manifests, CAS, and embedded payload binaries were populated and signed
+    # by the release pipeline under the publisher key built into `ryeos init`.
+    # Never regenerate or re-sign this production content in makepkg.
+    local bundle_source="$srcdir/ryeos-bundles-${pkgver}-x86_64"
+    [[ -d "$bundle_source/.ryeos" ]] || {
+        error "official bundle artifact is missing its source-root .ryeos directory"
+        return 1
+    }
+
+    # ── User-facing binaries ──────────────────────────────────
+    # Only the primary entry points go in /usr/bin/.
+    # All handler/runtime/tool binaries live inside bundles
+    # under /usr/share/ryeos/<name>/.ryeos/bin/<triple>/ and are
+    # resolved via bin: references at dispatch time.
+    install -Dm755 target/release/ryeosd                "$pkgdir/usr/bin/ryeosd"
+    install -Dm755 target/release/ryeos                 "$pkgdir/usr/bin/ryeos"
+    install -Dm755 target/release/lillux                "$pkgdir/usr/bin/lillux"
+
+    # ── Official signed bundle data ──────────────────────────
+    # `ryeos init --node-profile standard --host-class local` uses /usr/share/ryeos as its default
+    # source and verifies this material against its hardcoded official publisher
+    # key. Fresh init deliberately refuses an absent init profile.
+    mkdir -p "$pkgdir/usr/share/ryeos"
+    cp -a "$bundle_source/.ryeos" "$pkgdir/usr/share/ryeos/.ryeos"
+    for bundle_dir in "$bundle_source"/*/; do
+        [[ -d "$bundle_dir/.ryeos" ]] || continue
+        name=$(basename "$bundle_dir")
+        mkdir -p "$pkgdir/usr/share/ryeos/$name"
+        cp -a "$bundle_dir/.ryeos" "$pkgdir/usr/share/ryeos/$name/.ryeos"
+        # Preserve signed, bundle-owned runtime specifications outside .ryeos.
+        if [[ -d "$bundle_dir/specs" && ! -L "$bundle_dir/specs" ]]; then
+            cp -a "$bundle_dir/specs" "$pkgdir/usr/share/ryeos/$name/specs"
+        fi
+        # Publisher documents are informational metadata. Production init does
+        # not import them as authority; it verifies with the compiled-in key.
+        if [[ -f "$bundle_dir/PUBLISHER_TRUST.toml" ]]; then
+            install -Dm644 "$bundle_dir/PUBLISHER_TRUST.toml" \
+                "$pkgdir/usr/share/ryeos/$name/PUBLISHER_TRUST.toml"
+        fi
+        if [[ -f "$bundle_dir/README.md" ]]; then
+            install -Dm644 "$bundle_dir/README.md" \
+                "$pkgdir/usr/share/doc/$pkgname/$name/README.md"
+        fi
+        for pinned_contract in "$bundle_dir"/PINNED-*.md; do
+            [[ -f "$pinned_contract" ]] || continue
+            install -Dm644 "$pinned_contract" \
+                "$pkgdir/usr/share/doc/$pkgname/$name/$(basename "$pinned_contract")"
+            [[ -s "$pkgdir/usr/share/doc/$pkgname/$name/$(basename "$pinned_contract")" ]] || return 1
+        done
+    done
+
+    # ── License ─────────────────────────────────────────────
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
