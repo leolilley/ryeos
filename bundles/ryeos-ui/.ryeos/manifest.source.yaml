@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-27T09:53:44Z:509a1e1d78bd48b46631691fe0897b92cd87f7dc3aca8895756e12027d6f2f48:ed25519.nXww36Vkp2ibwtnuSzfYjhTTqeKewbYvJQ5k2f+LwWEmsaFW98TAqb8ZcdwHkbP8baRC6AVRqXuSRxteOr4WDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: ryeos-ui
+version: "0.5.0"
+description: "RyeOS UI surfaces, UI routes, operational inspector services, and renderer entrypoints"
+requires_kinds:
+  - service
+uses_kinds:
+  - directive
+  - graph
+  - knowledge
+  - tool
+# What AI-only project sync carries for the UI kinds: a project's own views,
+# view sets and Surfaces. A node without this bundle drops and reports them.
+# Neither `.ryeos/services` nor `.ryeos/config/ryeos/ui` is declared.
+sync_include:
+  - kind: view
+  - kind: view_set
+  - kind: surface

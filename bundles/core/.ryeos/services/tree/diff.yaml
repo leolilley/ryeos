@@ -1,0 +1,41 @@
+# ryeos:signed:2026-12-26T17:36:16Z:445b334870f88720001cc631a232b4fce5f80f73988588519ef8bd698037dedb:ed25519.etwmhwefSa+h9F+GgHMvgSRpPSrBNNQrMUK3kP5h3TYXJnSSrjjyDwQcvvAAw9gfk14e5YhVlRmCW1TGwZzhAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "tree"
+name: "diff"
+kind: service
+endpoint: tree.diff
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.tree/diff"]
+schema:
+  root: object
+  from: object?
+  to: object?
+# max_items is the most differing paths one answer carries, over added,
+# removed and changed together, in path order. A diff with more answers the
+# first max_items and `truncated: true`; one with exactly max_items answers
+# them all. A change takes effect at the next start.
+limits:
+  max_items: 1000
+description: "List the paths that differ between two project snapshots, each named by a read root (`from` and `to`: a root and, for any root but a project head, the snapshot digest reachable under it): added, removed and changed paths in path order with each side's size and mode. A change of mode alone is a changed path; a rename is a removed and an added path. Answers truncated when more than max_items paths differ"
+disclosure:
+  principal:
+    - "/added/*/path"
+    - "/added/*/size"
+    - "/added/*/mode"
+    - "/removed/*/path"
+    - "/removed/*/size"
+    - "/removed/*/mode"
+    - "/changed/*/path"
+    - "/changed/*/from/size"
+    - "/changed/*/from/mode"
+    - "/changed/*/to/size"
+    - "/changed/*/to/mode"
+    - "/truncated"
+  max_items: 1000
+  max_result_bytes: 1048576
