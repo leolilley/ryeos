@@ -12,8 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
+use super::rust_source_text;
 
 /// (file, `with_launch_driver(` occurrences in production text). The builder's
 /// own definition is one of them. The `continuation.rs` site is a test-support
