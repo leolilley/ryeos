@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:40Z:8ea1748902ae947853e4263029682a26f0ec922faa34bb3b9a65ffd5e2c94b41:ed25519.WbauTKxmAbxV4CFSWNhW6v4duX/+ZKxVjPixmn3WyOFPtF3EO00RoDrSA1E4UgH1SeMHK+y6UVr5cSGXYllyCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: objects/closure/describe
+path: /objects/closure/describe
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1048576
+  timeout_ms: 30000
+  concurrent_max: 32
+response:
+  mode: json
+  source: service:objects/closure/describe
