@@ -1,0 +1,253 @@
+name: Publish local-inference realizations
+
+on:
+  push:
+    tags:
+      - "local-inference-qwen3-0.6b-v1"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Exact immutable realization tag"
+        required: true
+        default: "local-inference-qwen3-0.6b-v1"
+        type: string
+      dry_run:
+        description: "Rehearse without publishing. Defaults to true; a dispatch with false is refused in the first step, and a real publish comes only from the tag push, which carries no inputs."
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-inference-qwen3-0.6b-v1-publish
+  cancel-in-progress: false
+
+env:
+  EXPECTED_TAG: local-inference-qwen3-0.6b-v1
+  CONTRACT: scripts/release/local-inference-qwen3-0.6b-v1.json
+
+jobs:
+  build-realizations:
+    name: Author exact realization assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
+    steps:
+      # A dispatch publishes nothing: a real release comes only from the tag
+      # push, which carries no inputs. This is the first step, before anything
+      # reads a secret.
+      - name: Refuse a real publish by dispatch
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run }}
+        run: |
+          echo "::error::A dispatch only rehearses (dry_run=true). A real release comes from the tag push."
+          exit 1
+
+      - name: Check out immutable release source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+
+      - name: Validate exact release source
+        id: source
+        run: |
+          test "$RELEASE_TAG" = "$EXPECTED_TAG" || {
+            echo "::error::Unsupported local-inference realization tag: $RELEASE_TAG"
+            exit 1
+          }
+          TAG_COMMIT="$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")"
+          test "$(git rev-parse HEAD)" = "$TAG_COMMIT"
+          echo "sha=$TAG_COMMIT" >> "$GITHUB_OUTPUT"
+
+      - name: Install authoring dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
+          sudo apt-get install -y --no-install-recommends \
+            binutils python3 python3-yaml zstd
+
+      - name: Author deterministic final realizations
+        run: |
+          ARTIFACT_DIR="$RUNNER_TEMP/local-inference-realizations"
+          CACHE_DIR="$RUNNER_TEMP/local-inference-authoring-cache"
+          test ! -e "$ARTIFACT_DIR"
+          python3 scripts/release/author-local-inference-realizations.py \
+            --cache "$CACHE_DIR" \
+            --output "$ARTIFACT_DIR"
+          python3 scripts/release/verify-local-inference-release.py \
+            --contract "$CONTRACT" \
+            --asset-dir "$ARTIFACT_DIR"
+          rm -rf -- "$CACHE_DIR"
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+
+      - name: Transfer exact assets to the isolated publication job
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: local-inference-release-assets
+          path: ${{ runner.temp }}/local-inference-realizations/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish-prerelease:
+    name: Publish exact immutable prerelease
+    needs: build-realizations
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    # The job names environment: release for its secrets; no reviewer or approval.
+    environment: release
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+      SOURCE_SHA: ${{ needs.build-realizations.outputs.source_sha }}
+    steps:
+      - name: Check out exact trusted publication source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.build-realizations.outputs.source_sha }}
+
+      - name: Download authored asset payload
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: local-inference-release-assets
+          path: ${{ runner.temp }}/local-inference-realizations
+
+      - name: Revalidate exact source and every transferred byte
+        run: |
+          test "$RELEASE_TAG" = "$EXPECTED_TAG"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse "${RELEASE_TAG}^{commit}")" = "$SOURCE_SHA"
+          python3 scripts/release/verify-local-inference-release.py \
+            --contract "$CONTRACT" \
+            --asset-dir "$RUNNER_TEMP/local-inference-realizations"
+
+      - name: Settle a recoverable private draft without clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ARTIFACT_DIR="$RUNNER_TEMP/local-inference-realizations"
+          RELEASE_JSON="$RUNNER_TEMP/local-inference-release.json"
+          RELEASE_PAGES="$RUNNER_TEMP/local-inference-release-pages.json"
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RELEASE_PAGES"
+          RELEASE_ID="$(python3 - "$RELEASE_PAGES" "$RELEASE_TAG" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          pages = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          matches = [
+              release
+              for page in pages
+              for release in page
+              if release.get("tag_name") == sys.argv[2]
+          ]
+          if len(matches) > 1:
+              raise SystemExit("multiple releases occupy the immutable realization tag")
+          if matches:
+              print(matches[0]["id"])
+          PY
+          )"
+          if [[ -z "$RELEASE_ID" ]]; then
+            gh release create "$RELEASE_TAG" \
+              --verify-tag \
+              --draft \
+              --prerelease \
+              --latest=false \
+              --title "Ryeos Qwen3-0.6B local-inference realizations v1" \
+              --notes "Exact publisher-authored realizations for the signed ryeos local-inference fixture."
+            RELEASE_ID="$(gh release view "$RELEASE_TAG" --json databaseId --jq .databaseId)"
+          fi
+          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > "$RELEASE_JSON"
+
+          IS_DRAFT="$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["draft"]).lower())' "$RELEASE_JSON")"
+          if [[ "$IS_DRAFT" == true ]]; then
+            # Interrupted first publication is recoverable only while private.
+            # Every extant asset must already be an exact expected byte string.
+            python3 scripts/release/verify-local-inference-release.py \
+              --contract "$CONTRACT" \
+              --release-json "$RELEASE_JSON" \
+              --allow-draft \
+              --allow-partial
+            while IFS= read -r name; do
+              if jq -e --arg name "$name" \
+                  '.assets[] | select(.name == $name)' "$RELEASE_JSON" >/dev/null; then
+                continue
+              fi
+              [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]]
+              gh release upload "$RELEASE_TAG" "$ARTIFACT_DIR/$name"
+            done < <(find "$ARTIFACT_DIR" -mindepth 1 -maxdepth 1 \
+              -type f -printf '%f\n' | LC_ALL=C sort)
+            gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > "$RELEASE_JSON"
+            python3 scripts/release/verify-local-inference-release.py \
+              --contract "$CONTRACT" \
+              --release-json "$RELEASE_JSON" \
+              --allow-draft
+            gh api --method PATCH \
+              "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+              -F draft=false \
+              -F prerelease=true \
+              -f make_latest=false \
+              >/dev/null
+          fi
+
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > "$RELEASE_JSON"
+          python3 scripts/release/verify-local-inference-release.py \
+            --contract "$CONTRACT" \
+            --release-json "$RELEASE_JSON"
+
+  promote:
+    name: Promote the immutable release
+    needs:
+      - build-realizations
+      - publish-prerelease
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    # The job names environment: release for its secrets; no reviewer or approval.
+    environment: release
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+      SOURCE_SHA: ${{ needs.build-realizations.outputs.source_sha }}
+    steps:
+      - name: Check out exact trusted promotion source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.build-realizations.outputs.source_sha }}
+
+      - name: Revalidate and promote current prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test "$RELEASE_TAG" = "$EXPECTED_TAG"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse "${RELEASE_TAG}^{commit}")" = "$SOURCE_SHA"
+          RELEASE_JSON="$RUNNER_TEMP/prepromotion-local-inference-release.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RELEASE_JSON"
+          python3 scripts/release/verify-local-inference-release.py \
+            --contract "$CONTRACT" \
+            --release-json "$RELEASE_JSON"
+          if [[ "$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["prerelease"]).lower())' "$RELEASE_JSON")" == true ]]; then
+            gh release edit "$RELEASE_TAG" --prerelease=false --latest=false
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RELEASE_JSON"
+          python3 scripts/release/verify-local-inference-release.py \
+            --contract "$CONTRACT" \
+            --release-json "$RELEASE_JSON" \
+            --require-promoted
