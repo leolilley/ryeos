@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:24:33Z:ebe114a66f1d10b22bd8d1608f9a5db7a06181a894168839b88c051154398501:ed25519.VIIxf4pEK2Mmt+gKOv/xn1q8MiRy93tHQ+d8bvid3xk0J/vtp7rxuSXK23BOCjSXGrVvevDqcPI/0BO/1BABCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- events
+- chain-replay
+description: Replay events across an entire chain (root and descendants)
+forms:
+- slots:
+  - field: chain_root_id
+dispatch:
+  kind: execute_ref
+  execute: service:events/chain_replay

@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-18T16:24:39Z:addcd197b64b7e777f3b45e829f493abc473438cc36d13b358747210eddd45b7:ed25519.6Owytc9rNQ3PyywFEwGTZzJcOBH+joiIHyGCamtxD7rgXblSocef70e8+xpvYJfT9EKcdewsy2AVZ4WttH6eCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: core/execute
+path: /execute
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 10485760
+  # How long one request waits for its response; the work continues
+  # server-side when the caller stops waiting. Long enough for a proof that
+  # re-verifies a gigabyte-scale product tree.
+  timeout_ms: 1800000
+  concurrent_max: 100
+response:
+  mode: execute
