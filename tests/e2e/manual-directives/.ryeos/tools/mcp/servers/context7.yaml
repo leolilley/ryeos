@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-18T18:30:10Z:fdd58b3c45d2643371aa45387d0ec57887bda6589e96a6ce4159c47fe7a8d4cb:ed25519.CW+31kwuDPM30nnkrveBQQa2jrD3AXqTUiJ7wuzpDyTbgt+PyBbM8BxmqpMAp8F/fYKtzsrEkujoqO/RXRd6AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tool_type: mcp_server
+executor_id: null
+category: mcp/servers
+version: 1.0.0
+description: 'MCP server: context7'
+config:
+  transport: http
+  timeout: 30
+  url: https://mcp.context7.com/mcp
+cache:
+  discovered_at: '2026-02-05T00:15:01.468662+00:00'
+  tool_count: 2
