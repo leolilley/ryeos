@@ -1,0 +1,34 @@
+# ryeos:signed:2026-12-19T12:36:42Z:4b996bf13da3b70912085c61cd79b2369ecf82ec98b485e864d41ba85bc32bb1:ed25519.prKes8K9vM2fFgZBZ4v3nnKpDi7m5RJNSTwDjdHVVk4wqqsJcWodOfr88N8nlKeAObiOEV5rprHpFbkFePZ7DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "scheduler"
+name: "show_fires"
+kind: service
+endpoint: scheduler.show_fires
+owner:
+  record_kind: schedule
+  request_field: schedule_id
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.scheduler/show_fires"]
+description: "Show fire history for a schedule"
+disclosure:
+  principal:
+    - /schedule_id
+    - /total
+    - /returned
+    - /fires/*/schedule_id
+    - /fires/*/fire_id
+    - /fires/*/scheduled_at
+    - /fires/*/reserved_at
+    - /fires/*/dispatched_at
+    - /fires/*/completed_at
+    - /fires/*/thread_id
+    - /fires/*/status
+    - /fires/*/trigger_reason
+    - /fires/*/outcome
+    - /fires/*/schedule_spec_hash
+    - /fires/*/admitted_capsule_hash
+  free_text:
+    - /fires/*/signer_fingerprint
+    - /fires/*/project_authority
+  max_items: 512
+  max_result_bytes: 1048576

@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-18T16:24:44Z:7bda1807853db7e44f4ebe79d7fa7e09f3e5a392f16ed445bef4d3fc2a34631b:ed25519.rROrQfWTx4k5D+zFvItXz6u40NnjgranhvcPikrw5luZafXXuBESrNaTQ8Urr8+5xzuUvvVRKSahZRXEsvXCCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.produce-runtime-snapshot
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-content/produce-runtime-snapshot"]
+schema:
+  binding_id: string
+  source: object
+description: "Produce one unqualified provider snapshot locator from an exact retained source under the current signed producer binding. A captured_product source names the node's ready bootstrap source (bootstrap_operation_id) or, until the external snapshot driver is retired, an operator-created sandbox (source_occurrence_id); a bundle_materialization source names its bootstrap_operation_id"
+# Requires the admitted or local configured operator; no principal is served.
+disclosure: {}

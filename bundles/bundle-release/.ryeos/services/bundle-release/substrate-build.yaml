@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-18T16:24:26Z:df648365f5da4633a088156d65e5862bad385f122b45b2f37e39199c9e169f13:ed25519.cCsECZKEv2KxKVmq1GLOFtxdN9zv4Ody7qHYCsJWA1z+1RrTm4h2R/beX4cMa4QaRfPpaaBL6WhI8bw3DdXuDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: substrate-build
+version: "1.0.0"
+description: Materialize one exact substrate release receipt as a retained, signed product.
+endpoint: bundle-release.substrate-build
+owner:
+  none: true
+issues_authority: false
+ui_read_only: false
+state_access: read_write
+record_thread: true
+availability: daemon_only
+required_caps:
+  - ryeos.execute.config.bundle-release/execution-environment-products
+  - ryeos.execute.config.bundle-release/execution-tool-products
+  - ryeos.execute.config.release-execution/substrate-build-products
+  - ryeos.execute.service.bundle-release/substrate-build
+  - ryeos.execute.tool.ryeos/bundle-release/substrate-build
+schema:
+  project_path: string
+  source_snapshot_hash: string
+  catalog_namespace: string
+  bundle_publication_policy_section_digest: string
+  trust_epoch: integer
+  core_generation_hash: string
+  core_generation_attestation_hash: string
+# Release authority operation: run by the node operator's release graph only; a principal is served nothing.
+disclosure: {}
