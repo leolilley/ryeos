@@ -1,0 +1,9 @@
+# ryeos:signed:2026-12-18T16:24:36Z:995f880f8d53dde6559b789d9fadd6ec0f6b693bfbbab2e0736fd09c507c4560:ed25519.GMLRYmg4h1XQ0DCmV1HdFZN/ynlGEloRY91N3x4LhlhakKroUESWDq6TOuOh6Mo83xzX2UCnButfSI9cUDQeAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- delegation
+- list
+description: List the delegations stored for you on this node
+dispatch:
+  kind: execute_ref
+  execute: service:remote/delegation-list
