@@ -1,0 +1,24 @@
+# ryeos:signed:2026-12-22T00:04:33Z:7492023a28aaef7fb8473d95c6f3eab733e02e2c29f70794d6c848d1a2269a54:ed25519.xwrABNqM93QsZwxWrxfCZMOHdHsDCKnmDrD74zfsPrBNPFh6wUEFpJCJZVYnA8JwKzftmmgh7h/6a3NCggh4BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [external-content, export-qualification-testimony]
+description: Export a local qualification as a testimony signed with your operator key (made in this CLI, never on the node) and submit it to a configured pinned remote
+arguments:
+  - name: content
+    kind: json
+    positional: 3
+    required: false
+    arity: optional
+    description: Content lane only; JSON object naming the activated content as activation_ref, coordinate_id and manifest_hash. Passed as --content <json>; omitted for a product qualification
+forms:
+  - slots:
+      - field: remote
+      - field: qualification_hash
+      - field: acceptance_policy_ref
+help:
+  usage: "ryeos external-content export-qualification-testimony <remote> <qualification-hash> <acceptance-policy-ref> [--content <json>]"
+  examples:
+    - "ryeos external-content export-qualification-testimony hosted <qualification-hash> config:render/snapshot-acceptance-policy"
+    - "ryeos external-content export-qualification-testimony hosted <qualification-hash> config:codex/runtime-acceptance-policy --content '{\"activation_ref\":\"config:codex/runtime-activation\",\"coordinate_id\":\"<coordinate-id>\",\"manifest_hash\":\"<manifest-hash>\"}'"
+dispatch:
+  kind: local_handler
+  handler: external_content_export_qualification_testimony
+  resolve: node
