@@ -1,0 +1,79 @@
+# ryeos:signed:2026-12-23T07:43:33Z:0bc729fc0ffed3873c93b23b3006eefa56ca930107d50ff54a8b536b018a5dcb:ed25519.OjOmJv7RYyegvUbVG6MunYJfG5NfhaAcqTHIu9+nUlme2UeHBt6f38wYPBwxto+QXvpuyhet+3YPU9N7/PDlCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "ryeos-runtime/model-providers"
+family: chat_completions
+capabilities: {seed: true, temperature: true}
+reviewed: unreviewed
+transport:
+  kind: remote_http
+  base_url: "https://api.openai.com/v1"
+auth:
+  env_var: OPENAI_API_KEY
+  header_name: Authorization
+  prefix: "Bearer "
+headers:
+  Content-Type: application/json
+schemas:
+  accounting: {require_usage: true}
+  messages:
+    role_map: {user: user, assistant: assistant, system: system, tool: tool}
+    content_key: content
+    system_message: {mode: message_role}
+    tool_result:
+      role: tool
+      wrap_mode: direct
+      block_template:
+        tool_call_id: "{tool_call_id}"
+        content: "{content}"
+    tool_call_block_template:
+      id: "{id}"
+      type: function
+      function:
+        name: "{name}"
+        arguments: "{input_json}"
+  tools:
+    template:
+      type: function
+      function:
+        name: "{name}"
+        description: "{description}"
+        parameters: "{schema}"
+  tool_choice:
+    any: {tool_choice: required}
+    named: {tool_choice: {type: function, function: {name: "{name}"}}}
+  streaming:
+    mode: delta_merge
+    metadata:
+      finish_reason_path: choices.0.finish_reason
+      response_id_path: id
+      error:
+        path: error
+        message_path: message
+        code_path: code
+  output_limit: {path: max_completion_tokens, semantics: provider_native_output_tokens}
+body_template:
+  model: "{model}"
+  messages: "{messages}"
+  tools: "{tools}"
+  stream: "{stream}"
+  stream_options:
+    include_usage: true
+pricing:
+  input_per_million: "0"
+  output_per_million: "0"
+  models:
+    gpt-4o:        {input_per_million: "2.5", output_per_million: "10"}
+    gpt-4o-mini:   {input_per_million: "0.15", output_per_million: "0.6"}
+    o1:            {input_per_million: "15", output_per_million: "60"}
+    o3-mini:       {input_per_million: "1.1", output_per_million: "4.4"}
+extra:
+  stream_url: "/chat/completions"
+  setup:
+    display_name: OpenAI
+    priority: 20
+    credential: {label: API key, secret_name: OPENAI_API_KEY, input: secret}
+    help_url: https://platform.openai.com/api-keys
+    validation: {ref: "service:model-providers/validate", url: "https://api.openai.com/v1/models", timeout_seconds: 15}
+    models:
+      - {name: gpt-4o-mini, display_name: GPT-4o mini, context_window: 128000}
+      - {name: gpt-4o, display_name: GPT-4o, context_window: 128000, recommended: true}
+      - {name: o3-mini, display_name: o3-mini, context_window: 200000}
