@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-23T08:05:51Z:f1586662994787daff7af79fe314f7937610a8f7a301f83679fb31fb4fd38f55:ed25519.CsUo3Oih3cbDsC+5QdIsYWHpbtzs7ABUaZfcchtp/86wBSjyzgoT8Cjqh8e8VVM8L19UWLHJAvstutqmb/EtCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: upload
+version: "1.0.0"
+description: Receive bounded catalog closure batches from a remote release authority into a publisher-bound durable publication session.
+endpoint: bundle-catalog.upload
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-catalog/upload"]
+result_retention: digest_only
+schema:
+  upload_session_id: string?
+  catalog_namespace: string
+  expected_catalog_head: string?
+  objects: array
+  blobs_base64: array
+  blob_chunks: array
+disclosure:
+  principal:
+    - "/upload_session_id"
+    - "/expected_catalog_head"
+    - "/object_hashes"
+    - "/blob_hashes"
+  max_items: 4096

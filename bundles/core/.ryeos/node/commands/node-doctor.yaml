@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-24T23:40:58Z:80d359b0fe85b18ee1fd4e5ec72f7a4639f71ab524c1183030d74062026be748:ed25519.fEfbreT76lzxfsFIYAP4WfSRrKWPI89Ts97IrFV9wf2v0/QElTi+/L12FSOqrKaqFNYNrxTezOX15zV0HIoYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, doctor]
+description: Diagnose local node startup and config
+help:
+  usage: "ryeos node doctor [--json] [--no-bundles] [--app-root <DIR>]"
+  examples:
+    - "ryeos node doctor"
+  options:
+    - flag: --json
+      summary: "Print the checks as JSON"
+    - flag: --no-bundles
+      summary: "Skip the installed bundle checks"
+    - flag: --app-root
+      summary: "Application root (default: RYEOS_APP_ROOT, else the platform data directory)"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_doctor
+  resolve: package
+  availability: any

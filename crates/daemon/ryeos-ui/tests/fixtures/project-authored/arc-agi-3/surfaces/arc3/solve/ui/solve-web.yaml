@@ -1,0 +1,33 @@
+# ryeos:signed:2026-12-18T16:25:12Z:ac723772630368b677823d2e936ecc659495d97a43c0f4663b4aee0303cde9bc:ed25519.uDgNLiDeVoJSH3+WmHoS6Qsta16TvAcGB8b/fmxJkc4NbdhPa8qG4MMgzE5f4PlKMSwCkNRrv0AlKxVV26YOBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: arc-solve-web
+version: "1.0.0"
+description: "Wide ARC execution-field workspace: project, live solve, board, evidence, and one-braid timeline."
+
+tiling:
+  mode: master_stack
+  master: { side: left, arrange: vertical, ratio: 0.68, count: 2 }
+  stack: { arrange: vertical }
+  insert: end
+
+tiles:
+  - view:arc3/solve/project/field
+  - view:arc3/solve/solve/field
+  - view:arc3/solve/state/board
+  - view:arc3/solve/solve/inspector
+  - view:arc3/solve/solve/timeline
+
+style:
+  border: thin
+
+library:
+  - group: ARC execution
+    views:
+      - view:arc3/solve/project/field
+      - view:arc3/solve/solve/field
+      - view:arc3/solve/state/board
+      - view:arc3/solve/solve/inspector
+      - view:arc3/solve/solve/timeline
+
+ambient:
+  show_background: true
+  opacity: 0.9
