@@ -1,0 +1,24 @@
+# ryeos:signed:2026-12-23T08:05:59Z:722ac75c0c6e18b22512a0e041ce03c41190ccca3235fa56ffa1823cf6542d00:ed25519.qlNnqrTLeBSyzkguXjDfRcJfu12beAxLRDB9EUYJVMsynmj6/rjNURR1ZRRqkLgqn4NyGk5Xr+yl6XKaK5qfAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "tail"
+kind: service
+endpoint: threads.tail
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+record_thread: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.threads/tail"]
+schema:
+  thread_id: string
+  thread_only: boolean?
+description: "Tail a thread's live events; returns an SSE stream descriptor the client opens. Follows the whole braid (the chain across continuations) by default; pass thread_only=true to tail just this one thread and stop at its terminal."
+disclosure:
+  principal:
+    - "/stream/transport"
+    - "/stream/method"
+    - "/stream/path"
+    - "/stream/follow"
