@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-18T16:24:49Z:aeab1ceeeade549a9c1aa98ee1915a42b05f4db68836289c9510e529ca6a9343:ed25519.6P2sjA9QVaNMl8WxOXWH31xM0ypNZzSIlh4Tz+o/U02wyN4Ca+CkhOYkQqJkRUrWFOUVuD57hWT91jKR8pbyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.offline-operations-submit
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.remote/offline-operations-submit"]
+schema:
+  remote: string
+  request: object
+  inputs: object?
+  stop: string?
+description: "Forward an offline-operation request the caller signed with its own key, with its input files, to a remote's offline-operations route under the caller's stored delegation for that remote; the remote verifies and queues it as the caller. The delegation must lend ryeos.execute.service.offline-operations/submit. Returns {remote, result} where result is the remote's {request_digest, operation, ledger_head, already_queued, stop, submitted_by, delegated_via}"
+disclosure:
+  principal:
+    - "/remote"
+    - "/result/request_digest"
+    - "/result/operation"
+    - "/result/ledger_head"
+    - "/result/already_queued"
+    - "/result/stop"
+    - "/result/submitted_by"
+    - "/result/delegated_via"

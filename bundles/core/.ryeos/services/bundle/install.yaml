@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-18T16:24:42Z:496df48df30e82df84fdbec21e38726b930333fcaad24b807b7c3be6056f8626:ed25519.3luoYTteT9ow3MMy50CrhOR9oG/hDgMDAoDSvz/t4m5gf3YqkZY17w5f6PvsSboT1I6PAPwfeoqW9hwMUieBCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.install
+owner:
+  none: true
+issues_authority: false
+availability: stopped_node
+required_caps: ["ryeos.execute.service.bundle/install"]
+schema:
+  name: string
+  source_path: string
+  replace: boolean?
+  preserve_runtime_artifacts: boolean?
+  invalidate_bindings: array?
+description: "Install or replace a downstream bundle (NOT core; core is the packaged base laid down at system_data_dir). Copies source_path into <system_space_dir>/.ryeos/bundles/<name>/ and registers it. Preflight verifies signatures and metadata anchoring before mutation. Stopped-node authority is required; use --replace to update an existing installed bundle. Use --preserve-runtime-artifacts when replacing from a sparse source that omits installed runtime artifacts such as .ryeos/bin, .ryeos/objects, or .ryeos/refs. A replacement that would leave installed node bindings pinning artifacts it removes is refused (replacement_strands_bindings) unless invalidate_bindings names each stranded binding as <section>/<id>."
+# Stopped-node bundle installation copies local source paths into the node; the node operator only.
+disclosure: {}

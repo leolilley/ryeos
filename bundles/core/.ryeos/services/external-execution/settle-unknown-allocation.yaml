@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:24:45Z:bf051517c8831b0c97080057ae02f7df2fb32a2b512b8558eedb224983308dce:ed25519.VvruUqAzzm4wm4nl+aiNmPoX1yc6IpWPTftCiyatAxkgFTy0O/tjFD047AFl19rDGWPXG5UOneSz8soWKHdHCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-execution.settle-unknown-allocation
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-execution/settle-unknown-allocation"]
+schema:
+  placement_thread_id: string
+  reason: string
+  inventory: string
+description: "State, as the operator, that one quarantined external allocation with no bound occurrence left nothing behind, citing a provider inventory receipt (from external-execution.provider-inventory) by digest. The node refuses (settle_inventory_refused, 409) unless the receipt is its own signed, complete listing of the allocation's provider account, taken after the allocation's last possible contact, and lists no unknown running sandbox created inside the contact window. Releases its capacity and records who said so, why, and the receipt."
+# Settling an unknown external allocation is an operator statement and requires the admitted operator.
+disclosure: {}

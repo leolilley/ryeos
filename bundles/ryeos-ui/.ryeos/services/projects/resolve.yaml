@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-22T13:31:57Z:a542a09bc5b7b532b12358d2650be842da5ea60ba2ba73584fe471dab4c867f0:ed25519.40YX4vtJLM6ViV5zmS3lFduamuLC23jJwDGpuOmlo80wcSN8JKJ9+CLT/nInjQgRmhXRBrlptweJ8gnwy8r8CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: projects/resolve
+version: "1.0.0"
+description: Resolve one project registry entry by opaque local id.
+endpoint: projects.resolve
+owner:
+  none: true
+issues_authority: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/project/project_key"
+    - "/project/added_at"
+    - "/project/exists"
+    - "/project/current"
+    - "/project/registered"
+  free_text:
+    - "/project/name"
+    - "/project/root"
+    - "/project/tags"
