@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-24T21:13:07Z:fa28e69f3b5b5333155c75c2228fc55d3e3da5202a9460d6de4c462a0987b8b9:ed25519.Fkug8zomdqAiir+YIAWCm3jj+OKXegdHBimlslHJk6V0/V4aODyBGG3cgDP+KJ7rWxsz+a+I3AxA0cY0UWpmDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: public/front
+path: /
+methods:
+  - GET
+  - HEAD
+auth: none
+required_caps:
+  - ryeos.serve.route.public/front
+limits:
+  body_bytes_max: 0
+  timeout_ms: 5000
+  concurrent_max: 64
+response:
+  mode: static
+  status: 200
+  content_type: "text/html; charset=utf-8"
+  body_b64: PCFkb2N0eXBlIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KPGhlYWQ+CjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij4KPG1ldGEgbmFtZT0idmlld3BvcnQiIGNvbnRlbnQ9IndpZHRoPWRldmljZS13aWR0aCwgaW5pdGlhbC1zY2FsZT0xIj4KPHRpdGxlPlJ5ZU9TPC90aXRsZT4KPC9oZWFkPgo8Ym9keT4KPG1haW4+CjxoMT5SeWVPUzwvaDE+CjxwPlRoaXMgcGFnZSBpcyBhIHBsYWNlaG9sZGVyLjwvcD4KPC9tYWluPgo8L2JvZHk+CjwvaHRtbD4K
