@@ -1,0 +1,77 @@
+# ryeos:signed:2026-12-18T16:25:11Z:152afebfcce995433e21a0325c5234454d5e842aa03ce24d323b56d6691ab7e5:ed25519.k8fTH8dqNB04bqWMCamzOg1t1M4jsCEkOBBu62E8mB3awzoG3AGlyo9Ta0Vwkybwx4jkA8V4rNLHE3vl20S9AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: assistant-work-candidate
+title: Candidate
+version: "1.0.0"
+description: Exact retained candidate, completion, validation, and evaluator evidence without inferred success
+
+widget: sections
+sources:
+  detail:
+    ref: service:ui/ryeos-ui/work/candidate
+    params:
+      thread_id: "@facet:selection.work.thread"
+
+sections:
+  - title: Availability
+    source_channel: detail
+    collection: availability
+    projection:
+      primary: state
+      meta: reason
+      tone:
+        field: state
+        map: { available: good, pending: accent, unavailable: warn }
+        default: neutral
+  - title: Candidate
+    source_channel: detail
+    collection: candidates
+    projection:
+      primary: candidate_snapshot_hash
+      meta: candidate_disposition
+      expand:
+        fields:
+          - chain_root_id
+          - placement_thread_id
+          - base_snapshot_hash
+          - candidate_validation_hash
+          - candidate_evaluation_hash
+          - evaluation_accepted
+          - evaluator_item_ref
+          - evaluator_definition_digest
+          - evaluator_result_digest
+          - evaluator_evidence_scope
+          - publication_result
+          - terminal_reason
+          - completion
+      tone:
+        field: evaluation_accepted
+        map: { "true": good, "false": danger }
+        default: neutral
+  - title: Change inventory
+    source_channel: detail
+    collection: change_summary
+    projection:
+      primary: state
+      meta: total
+      expand:
+        fields: [reason, truncated]
+      tone:
+        field: state
+        map: { available: good, unavailable: warn }
+        default: neutral
+  - title: Changed files
+    source_channel: detail
+    collection: changes
+    projection:
+      primary: path
+      meta: change
+      expand:
+        fields: [base_file_hash, candidate_file_hash]
+      tone:
+        field: change
+        map: { added: good, modified: warn, deleted: danger }
+        default: neutral
+
+refresh:
+  on_facet: selection
+  on_hint: [thread, activity]

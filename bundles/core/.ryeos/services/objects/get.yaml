@@ -1,0 +1,37 @@
+# ryeos:signed:2026-12-23T08:05:56Z:b148ac971dd13a28d38aec52445cd915188460b203f11305e21c42d229aa36b6:ed25519.QqyKJewPsYdJ+vuKTHJfvoVx4pCUrlGTVhpAVkI2mqDRWPIdgNzJ5CYeN/hxKCgr7Y+8ZvQwPvj+6PYf2rMxCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: objects.get
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.objects/get"]
+schema:
+  root: object
+  object_hashes: string[]?
+  blob_hashes: string[]?
+  blob_chunk: object?
+  large_object_chunk: object?
+description: "Retrieve typed CAS object/blob batches, one bounded blob chunk, or one bounded large-object chunk served from the large-object tier, only for hashes reachable from the named root (project_head, thread_result, bundle_export, placement, admitted_subject or catalog_publication); refuses anything else with object_not_in_scope"
+disclosure:
+  principal:
+    - "/entries/*/hash"
+    - "/entries/*/kind"
+    - "/blob_chunk/hash"
+    - "/blob_chunk/kind"
+    - "/blob_chunk/offset"
+    - "/blob_chunk/total_size"
+    - "/blob_chunk/eof"
+    - "/large_object_chunk/hash"
+    - "/large_object_chunk/kind"
+    - "/large_object_chunk/offset"
+    - "/large_object_chunk/total_size"
+    - "/large_object_chunk/eof"
+  interim_free_text:
+    - "/entries/*/value"  # removed by: m4
+    - "/entries/*/data"  # removed by: m4
+    - "/blob_chunk/data"  # removed by: m4
+    - "/large_object_chunk/data"  # removed by: m4
+  max_items: 4096
+  max_result_bytes: 8388608
