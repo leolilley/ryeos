@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:24:37Z:f9402c83622d8181f268271f54950d6e9aa0b19d0497f0b7729a73e1d2b6969b:ed25519.895Nq/YyRxejoZe4nNG0o+IdyyK5VhOdEYo/9s7VqG6zeULjbqPJQVPQ2EfbcBGoz5EZWpjFbDN1Q3PrLzJMAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- thread
+- receipts
+description: Show per-node graph receipts for a thread
+forms:
+- slots:
+  - field: thread_id
+dispatch:
+  kind: execute_ref
+  execute: service:threads/receipts

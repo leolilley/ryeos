@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-23T08:05:51Z:f7ebb23719dcb447e4a7a8469c4f2e41a9ba104b0be2d31c770d41803852217e:ed25519.XGmp8QjX9QOmz6vIwcpXGqmSWvai7A3DupxKdIgBVbpyiDMxqfv5ZZiF+D9M2fYumg8V8yW/BtNjjsx0NIXBBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: submit
+version: "1.0.0"
+description: Submit the canonical native release Graph from an admitted RyeOS development project.
+endpoint: bundle-release.submit
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/submit"]
+schema:
+  project_path: string
+  catalog_remote: string
+  source_snapshot_hash: string
+  bundle_name: string
+  target: object
+  build_profile: string
+  substrate_protocol: integer
+  predecessor_set_hash: string
+  predecessor_catalog_publication_attestation_hash: string?
+  expected_catalog_sequence: integer
+  catalog_namespace: string
+  channel: string
+# Release tooling that builds, signs or publishes with the node's publishing authority and reads source paths; only the node operator runs it.
+disclosure: {}
