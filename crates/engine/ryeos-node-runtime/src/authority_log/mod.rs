@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use crate::grant_body::PrincipalId;
 
+pub mod node_roles;
 pub mod pin;
 mod store;
 pub mod trim;
@@ -151,6 +152,12 @@ pub struct HeadBody {
     pub time: u64,
     /// The envelope window in force when the head was signed, in seconds.
     pub envelope_window_secs: u64,
+    /// The node-space role files as they stand once the head's acts are
+    /// published, by name and digest ([`node_roles`]). Absent only on a head
+    /// signed before the node recorded them; opening the log to write signs
+    /// a head that records them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_roles: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

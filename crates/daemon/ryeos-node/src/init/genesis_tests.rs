@@ -249,3 +249,20 @@ fn a_first_holder_entry_needs_the_local_socket_exactly_when_the_table_says_so() 
     assert_eq!(unlock[0].conditions, vec![Condition::LocalSocket {}]);
     assert!(!unlock[0].pass_on);
 }
+
+#[test]
+fn a_first_holder_holds_the_role_change_scope_exactly_and_kept() {
+    use ryeos_node_runtime::condition::Condition;
+    let capabilities = super::first_holder_offline_capabilities();
+    let entries: Vec<_> = capabilities
+        .iter()
+        .filter(|capability| capability.name == super::ROLE_CHANGE_SCOPE)
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].conditions, vec![Condition::LocalSocket {}]);
+    assert!(!entries[0].pass_on);
+    assert!(
+        super::ROLE_CHANGE_SCOPE
+            .starts_with(ryeos_node_runtime::identity::OFFLINE_OPERATION_SCOPE_PREFIX)
+    );
+}

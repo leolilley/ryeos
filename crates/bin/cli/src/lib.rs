@@ -46,6 +46,7 @@ mod lifecycle_registry;
 mod lifecycle_release_records;
 mod lifecycle_trust;
 pub mod node_descriptors;
+mod node_sign_edit;
 mod node_upgrade;
 mod node_upgrade_grants;
 pub mod offline_apply;

@@ -197,6 +197,13 @@ impl Applier<'_> {
         Ok(log)
     }
 
+    /// The log's head, verified under the node key and against the stored
+    /// chain, read under the held lock after settling what a crash left
+    /// staged.
+    pub fn head(&self) -> Result<Option<crate::authority_log::SignedHead>> {
+        Ok(self.open_settled()?.head().cloned())
+    }
+
     /// The log's entries, read under the held lock.
     pub fn entries(&self) -> Result<Vec<Entry>> {
         Ok(self.open_log()?.entries().to_vec())
@@ -351,6 +358,7 @@ impl Applier<'_> {
                     .collect(),
             ),
         );
+        refuse_role_directory_trees(&planned)?;
         let seq = log.entries().last().map_or(0, |entry| entry.envelope.seq) + 1;
         let staging = recover::staging_dir(self.app_root, seq);
         let staged = (|| {
@@ -474,6 +482,24 @@ impl Applier<'_> {
         let log = self.open_log()?;
         recover::recover(self.app_root, &log)
     }
+}
+
+/// A role file is put or removed one file at a time, so the head can state
+/// the roles from the entry's own `files`; the directory is never built and
+/// exchanged as a tree.
+#[allow(clippy::type_complexity)]
+fn refuse_role_directory_trees(
+    planned: &[(PathBuf, Option<String>, Option<String>, Change)],
+) -> Result<()> {
+    let roles_dir = Path::new(crate::authority_log::node_roles::NODE_ROLES_DIR);
+    for (relative, _, _, change) in planned {
+        if relative == roles_dir
+            || (relative.parent() == Some(roles_dir) && matches!(change, Change::Tree(_)))
+        {
+            bail!("the node-space role directory is changed one file at a time");
+        }
+    }
+    Ok(())
 }
 
 /// Whether a crash left an act staged on this node, for [`Applier::recover`].
