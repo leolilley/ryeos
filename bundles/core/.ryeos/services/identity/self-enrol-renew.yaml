@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-18T16:24:46Z:2480d60930a230c78cf577786e322d81fa0053077345fc904b55391e3679a4c0:ed25519.2pdYTMt+CqZKs1B5JqTlneiWVMDiv8raRPIMGI+cRjNBRzJL2nV/KxVSqLa/3BeH9uJTGE4swK83omC/d/BGDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.self-enrol-renew
+owner:
+  none: true
+issues_authority: true
+record_thread: false
+required_caps: []
+schema:
+  public_key: string
+description: "Renew a self-enrolled grant: the same eligibility is judged again, and the grant is re-dated, only within the policy's renew_before_secs of its end. Reached only through the self-certified route, never by grant scope."
+disclosure:
+  principal:
+    - "/fingerprint"
+    - "/scopes"
+    - "/expires_at"
+    - "/owner"
+    - "/policy_generation"

@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:51Z:881fc54ceb3b6e33cf767cc7dfaee0adde16adf4056f2101192b949fecf0626c:ed25519.khJjgKNh5KgTjibixtyE8S4XRj/CRuvZ8xovc2CJf8VGQjI9+BsJvTovHi60z532GCDls6spmI8jmdQkkwDeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: trust.show
+owner:
+  none: true
+issues_authority: false
+availability: both
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.trust/show"]
+schema:
+  fingerprint: string
+description: "Show one pinned signer's record (with the time it was first pinned) and the key events that produced it, each with its signing time"
+# Signer registry and key events are trust-operator data; nothing for a principal.
+disclosure: {}
