@@ -1,0 +1,30 @@
+# ryeos:signed:2026-12-23T08:05:57Z:c5c4479cefd317c3e57a088dabc4528df33536a17a4024e17ba1ea6bbfd3b3e2:ed25519.QFI/SWFzQd4eUL/coY8LqjY9ZPhaRbqM1RR9YFGj/r4Hs2RKfjGCepORsiGTXKPwqhG6yoebg6sKMupASgttBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.admit
+owner:
+  none: true
+issues_authority: true
+requires_fresh_act: true
+required_caps: ["ryeos.execute.service.remote/admit"]
+schema:
+  remote: string?
+  token: string
+  label: string?
+  scopes: string[]
+description: "Claim a one-time admission token on a configured remote node"
+disclosure:
+  principal:
+    - "/remote"
+    - "/local_site_id"
+    - "/claim/admitted"
+    - "/claim/fingerprint"
+    - "/claim/scopes"
+    - "/claim/created_at"
+    - "/claim/principal_class"
+    - "/claim/origin_site_id"
+    - "/claim/expires_at"
+  free_text:
+    - "/url"
+    - "/local_public_key"
+    - "/claim/label"
+    - "/claim/granted_by"

@@ -1,0 +1,37 @@
+# ryeos:signed:2026-12-23T08:06:03Z:4cb04759a5b8ec0cfd154f25443fb0ec9bff5b90f69bef80d19be2b4ecc23dfc:ed25519.+BoxTO/2mQtoj5BncChMGXN5ns3AxtengtA07OUwK44iIrIyHl/WoB0p+bzxaJcT3Y60x3vQevGWv7YvqZu/Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/timeline/raw"]
+name: ryeos-ui/timeline/raw
+version: "1.0.0"
+description: The raw durable events of one chain_seq range of an authorized chain, capped per call, behind a timeline item.
+endpoint: ui.ryeos.timeline.raw
+owner:
+  record_kind: thread
+  request_field: chain_root_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - /events/*/event_id
+    - /events/*/event_hash
+    - /events/*/chain_seq
+    - /events/*/thread_id
+    - /events/*/thread_seq
+    - /events/*/event_type
+    - /events/*/storage_class
+    - /events/*/ts
+    - /chain_root_id
+    - /from_chain_seq
+    - /to_chain_seq
+    - /truncated
+  interim_free_text:
+    - /events/*/payload  # removed by: per-chain publication
+    - /events/*/prev_chain_event_hash  # removed by: per-chain publication
+    - /events/*/prev_thread_event_hash  # removed by: per-chain publication
+  max_items: 4096
+  max_result_bytes: 8388608

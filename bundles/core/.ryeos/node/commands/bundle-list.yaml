@@ -1,0 +1,8 @@
+# ryeos:signed:2026-12-18T16:24:32Z:a59fd6813250818929e8d481653d00d072845b5f8d5066b559a4448d6ad196be:ed25519.uxjZUEyD/rcCTBztZfXty67/wgTKHY7J9TM/DoKM+vizcXHlTnwA7t1cwXWEi2vJ1Ganu25X4KqznBYZUxwLDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- bundle
+- list
+description: List installed bundles, and bundles staged for a later start (status staged; an operator also sees apply_refused with the closed refusal code once a signed apply of the stage was refused; `ryeos bundle stage-clear` removes stages)
+dispatch:
+  kind: execute_ref
+  execute: service:bundle/list
