@@ -1,0 +1,49 @@
+# ryeos:signed:2026-12-23T08:06:04Z:a5fa777859742112dbba22dfd671684ad7b2e2f98af9df25b87693bfcc060a17:ed25519.C1m1mstTPSZKA9vVMZlwLAGCY/Wh7i9/robcvQamwmp2Kekh9SF5vd8o/DKPJWYNbl7Z29vSkrXvhlm5UQHCBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "scheduler"
+name: "register"
+kind: service
+endpoint: scheduler.register
+owner:
+  record_kind: schedule
+  request_field: schedule_id
+  when_record_absent: creates
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: true
+required_caps: ["ryeos.execute.service.scheduler/register"]
+schema:
+  schedule_id: string
+  item_ref: string
+  ref_bindings: object
+  schedule_type: string
+  expression: string
+  params: object
+  timezone: string
+  misfire_policy: string
+  overlap_policy: string
+  lateness_grace_secs: integer
+  enabled: boolean
+  capabilities: array
+  project_root: string?
+  execution_policy: object
+  limits: object?
+  max_fires: integer?
+  expires_at: string?
+description: "Create or update a schedule spec"
+disclosure:
+  principal:
+    - "/schedule_id"
+    - "/item_ref"
+    - "/schedule_type"
+    - "/expression"
+    - "/timezone"
+    - "/misfire_policy"
+    - "/overlap_policy"
+    - "/lateness_grace_secs"
+    - "/enabled"
+    - "/max_fires"
+    - "/expires_at"
+    - "/created"
+  free_text:
+    - "/ref_bindings"
+    - "/limits"
