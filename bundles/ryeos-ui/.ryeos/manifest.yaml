@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-18T16:25:03Z:89f605a3541b26c99b5f3b397982e675421edfc90e2c4231418b02db37afb6c8:ed25519.WIKsxtdEMwqxq5P6C5F8zZa1TQo08Sahv9ja/jKLG+sANLR1dE+3Isb7neDRFQjIM4C9/ai9lJmNuQ+MEQe9Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: ryeos-ui
+version: 0.5.0
+description: RyeOS UI surfaces, UI routes, operational inspector services, and renderer entrypoints
+provides_kinds:
+- client
+- picture
+- surface
+- theme
+- view
+- view_set
+requires_kinds:
+- service
+uses_kinds:
+- directive
+- graph
+- knowledge
+- tool

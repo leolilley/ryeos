@@ -1,0 +1,64 @@
+# ryeos:signed:2026-12-18T16:25:09Z:4ae0b010204f0f87efdb58619f95259e841639f428bd51869a85e48debea8ccb:ed25519.ThRjKO79friD6ZrUzXcSbVZB+nuwt56B+qaBDJsEcMZqDML4IKMb97gSbdAsAaey9JBg97e0Eoow0nUz3sqyCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: ryeos-ui-node
+title: Node
+version: "1.0.0"
+description: Admitted node inspection with explicit execution subjects, registered project navigation and bounded maintenance observations
+
+chip:
+  mark: key
+
+capabilities:
+  sources:
+    - ryeos.execute.service.node/status
+    - ryeos.execute.service.node/locality/groups
+    - ryeos.execute.service.bundle/list
+    - ryeos.execute.service.projects/list
+    - ryeos.execute.service.commands/list
+    - ryeos.execute.service.threads/list
+    - ryeos.execute.service.threads/tree
+    - ryeos.execute.service.ui/ryeos-ui/thread/inspect
+    - ryeos.execute.service.ui/ryeos-ui/node/activity
+    - ryeos.execute.service.ui/ryeos-ui/node/usage
+    - ryeos.execute.service.ui/ryeos-ui/node/machines
+    - ryeos.execute.service.ui/ryeos-ui/item/inspect
+    - ryeos.execute.service.ui/ryeos-ui/remotes/list
+    - ryeos.execute.service.ui/ryeos-ui/gc/status
+  affordances:
+    - ryeos.execute.service.projects/open
+    - ryeos.execute.service.projects/add
+
+tiling:
+  mode: master_stack
+  master: { side: left, arrange: vertical, ratio: 0.5, count: 1 }
+  stack: { arrange: vertical }
+  insert: end
+
+tiles:
+  - "view:ryeos/node/threads/history"
+  - "view:ryeos/projects/list"
+  - "view:ryeos/node/events"
+
+style:
+  border: thin
+
+
+library:
+  - group: Inspection
+    views:
+      - view:ryeos/node/status
+      - view:ryeos/item/inspector
+  - group: Threads
+    views:
+      - view:ryeos/node/threads/history
+      - view:ryeos/thread/tree
+  - group: Node
+    views:
+      - view:ryeos/projects/list
+      - view:ryeos/node/events
+      - view:ryeos/node/usage
+      - view:ryeos/node/remotes
+      - view:ryeos/node/machines
+      - view:ryeos/node/bundles
+      - view:ryeos/node/gc
+      - view:ryeos/commands/grammar
+

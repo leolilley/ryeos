@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-23T08:06:02Z:963775985b391055e73a3b317021b5545aed031f0679999cea974192df2373e9:ed25519.fBwIYDTaf8hCW2N9/X58qM1FpZKYfUtIKw/JuO7qO84rIEkiBzhOnrxiuV81Z1hbJH1U7FjSYtjVKeYMXpLvCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/remotes/probe"]
+name: ryeos-ui/remotes/probe
+version: "1.0.0"
+description: Probe a configured remote for the active RyeOS UI project session.
+endpoint: ui.ryeos.remotes.probe
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+disclosure:
+  principal:
+    - /remote/name
+    - /health/status
+  free_text:
+    - /remote/url
+    - /remote/principal_id
+    - /health/detail
