@@ -1,0 +1,44 @@
+# ryeos:signed:2026-12-19T12:35:14Z:64cb150572f11b4159a602019eeacd6cfdc239b2d5bac61e50a0efe34c3f3eee:ed25519.Mal2A5m8R9wWJOpCGWv9fPHzlu2FZujAyC3m03Q5NyluFJmJE/3/XyHY61YqZYdjmVXPLp8fNV7We0f1aAcHCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "timeline"
+kind: service
+endpoint: threads.timeline
+owner:
+  record_kind: thread
+  request_field: chain_root_id
+non_owner_refusal: not_found
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.threads/timeline"]
+schema:
+  chain_root_id: string
+  limit: integer?
+  since_chain_seq: integer?
+  definition: string?
+description: "A chain's events folded into timeline items by the installed timeline definition (by chain_root_id); with since_chain_seq, the upsert since that seq"
+disclosure:
+  principal:
+    - "/timeline_contract"
+    - "/chain_root_id"
+    - "/definition_ref"
+    - "/definition_digest"
+    - "/highest_chain_seq"
+    - "/older"
+    - "/next_limit"
+    - "/summary/status"
+    - "/summary/input_tokens"
+    - "/summary/output_tokens"
+    - "/summary/spend_usd"
+    - "/summary/turns"
+    - "/undeclared"
+    - "/lane/label"
+    - "/lane/entry"
+    - "/order"
+  free_text:
+    - "/items"
+    - "/notice_noun"
+  max_items: 1024
+  max_result_bytes: 2097152

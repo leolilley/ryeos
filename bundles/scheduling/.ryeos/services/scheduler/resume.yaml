@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-18T16:25:12Z:4a9299458f18c0ad46952241a1aed3624545d9f71f61072b4509ed74044f4dd1:ed25519.7g1YmmJXzyz/WGhmW+edTBFDIDWbbKIXkKMVQ0zJZhx1JdVTJVD+QuCfgdHkTJ/hi7JS8EPuu0rtZWbPjv/qCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "scheduler"
+name: "resume"
+kind: service
+endpoint: scheduler.resume
+owner:
+  record_kind: schedule
+  request_field: schedule_id
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.scheduler/resume"]
+description: "Resume a paused schedule"
+disclosure:
+  principal:
+    - "/schedule_id"
+    - "/enabled"

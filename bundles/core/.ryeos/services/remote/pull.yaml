@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-18T16:24:49Z:7887821179b7d143917ea1f07d3c2005bcf5d901baa384ea34d320fdd2bf9daa:ed25519.tC+zcBLX4mzD8nQwx2srZIYpbQJwD/uZP7hmK6C3VZEZ2cebUZp3hpc7CVTX5KTrBYMA4AASUQ+7GUCQOpJtAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.pull
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.remote/pull"]
+schema:
+  remote: string?
+  root: object
+  object_hashes: string[]?
+  blob_hashes: string[]?
+  output_dir: string
+description: "Fetch typed remote CAS artifacts into an explicit local directory"
+disclosure:
+  principal:
+    - "/fetched"
+    - "/requested"
+    - "/hashes"
+  max_items: 4096

@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-18T16:24:43Z:bfec5dc5d819391055a76554190b883065ffa953bf2e133c5cb86bbc1d018c98:ed25519.TnmVQ4kTx6AqGDO9i21FqFXDLH80uaw1FMh41V0MrRkg/0wT6olDVy21Vu3mnaceFXqmOpRvzpRffKmhluVKDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: endorsements.record
+owner:
+  none: true
+issues_authority: true
+required_caps: ["ryeos.execute.service.endorsements/record"]
+schema:
+  endorsement: object?
+description: "Record an endorsement an operator signed with their own key: the node checks it against its signer registry, countersigns and stores it. Without an endorsement the response carries the ledger head and clock an operator needs to sign one."
+disclosure:
+  principal:
+    - "/now"
+    - "/max_clock_skew_secs"
+    - "/endorsement_digest"
+    - "/newly_recorded"
+    - "/index_identity"
+    - "/journal/recorded"
+    - "/journal/reason"
+  free_text:
+    - "/journal/error"

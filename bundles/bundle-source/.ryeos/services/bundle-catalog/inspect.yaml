@@ -1,0 +1,34 @@
+# ryeos:signed:2026-12-18T16:24:28Z:1bbb1c215ce0a244e7b1581368410f7a08623cfb48a5bc283c68721b2254db8e:ed25519.zMX6nc+/cITFw2mHSllSiXRKZu7WSyLqbdinJqRjqFyiZG+tPN0j4nbp1ZhS9o+1lU6glXyQMAhe7E7iAKAICQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle-catalog.inspect
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.bundle-catalog/inspect"]
+result_retention: digest_only
+schema:
+  catalog_namespace: string
+  catalog_publication_attestation_hash: string?
+description: "Inspect one exact catalog publication without resolving floating state"
+disclosure:
+  principal:
+    - "/catalog_namespace"
+    - "/catalog_publication_attestation_hash"
+    - "/current"
+    - "/publication/schema"
+    - "/publication/kind"
+    - "/publication/catalog_namespace"
+    - "/publication/snapshot_hash"
+    - "/publication/previous_publication_attestation_hash"
+    - "/publication/sequence"
+    - "/snapshot/schema"
+    - "/snapshot/kind"
+    - "/snapshot/bundle_channels/*/bundle_name"
+    - "/snapshot/bundle_channels/*/channel"
+    - "/snapshot/bundle_channels/*/generation_attestation_hash"
+    - "/snapshot/set_channels/*/set_name"
+    - "/snapshot/set_channels/*/channel"
+    - "/snapshot/set_channels/*/set_attestation_hash"
+  free_text:
+    - "/snapshot/publisher"
+  max_items: 4096

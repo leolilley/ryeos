@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-18T16:24:43Z:10e881f5e26fe86e1727c8b79696ed34cbae901b16dfc51ee5b8ae20ed2fbc73:ed25519.FWLPjFydO1l7g29bgUUBV4XuZlAu0UiszecWHSCtitUIX/7koBKkAhETNisbr/+5T2oa8ONMl/aaUhxKkF5ECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "commands"
+name: "get"
+kind: service
+endpoint: commands.get
+owner:
+  record_kind: command
+  request_field: command_id
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.commands/get"]
+schema:
+  command_id: integer
+description: "Read one command record by id, scoped to a thread owned by the caller"
+disclosure:
+  principal:
+    - "/command_id"
+    - "/thread_id"
+    - "/command_type"
+    - "/status"
+    - "/created_at"
+    - "/claimed_at"
+    - "/completed_at"
+  free_text:
+    - "/requested_by"
+    - "/params"
+    - "/result"
