@@ -1,0 +1,12 @@
+# ryeos:signed:2026-12-18T16:24:56Z:46c34e9af2a78efa7ea6b4efc3d34e7f4586b5830561412209a58b695cf44b62:ed25519.G8IeiG0xPc6UrtuKj/wyPw8PI/SkmcMybHGjL6NMSxD7PVSjBo1Dt0VX0g/kdiihlQZ64GY14vcO9T9c3yjNAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: graph
+version: 0.5.0
+description: Graph kind, graph runtime, and graph validation and launch handlers
+provides_kinds:
+- graph
+requires_kinds:
+- handler
+- node
+- parser
+- runtime
+uses_kinds: []
