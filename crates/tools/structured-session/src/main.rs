@@ -14,6 +14,8 @@ mod configuration_absence;
 mod opencode_double_tests;
 #[cfg(test)]
 mod replay_tests;
+#[cfg(test)]
+mod schema_set_tests;
 mod workload_client_broker;
 mod workspace_field_check;
 
@@ -1475,9 +1477,17 @@ fn load_profile_schemas(
             identities.insert(schema.clone());
         }
     }
+    // The HTTP transport validates a route's body and the server's readiness
+    // answer against schemas the profile names beside the route's own pair.
+    if let Some(http) = &profile.http_sse {
+        identities.insert(http.readiness_schema.clone());
+    }
     for route in &profile.routes {
         identities.insert(route.request_schema.clone());
         identities.insert(route.response_schema.clone());
+        if let Some(body) = &route.http_body_schema {
+            identities.insert(body.clone());
+        }
     }
     for notification in &profile.notifications {
         identities.insert(notification.schema.clone());

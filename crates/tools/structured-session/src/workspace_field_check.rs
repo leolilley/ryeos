@@ -39,10 +39,7 @@ pub(super) fn refuse_forbidden_workspace_fields(
 mod tests {
     use super::*;
 
-    fn shipped(bundle: &str, worker: &str) -> (StructuredSessionProfile, HashMap<String, Value>) {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../../bundles/{bundle}/.ryeos/workers/{worker}/lib/hosted"
-        ));
+    fn shipped(root: &std::path::Path) -> (StructuredSessionProfile, HashMap<String, Value>) {
         let profile = serde_json::from_slice(
             &std::fs::read(root.join("structured-session.profile.json")).expect("profile bytes"),
         )
@@ -63,22 +60,25 @@ mod tests {
         (profile, schemas)
     }
 
+    fn opencode() -> std::path::PathBuf {
+        crate::schema_set_tests::shipped_profile_directories()
+            .into_iter()
+            .find(|root| root.to_string_lossy().contains("/opencode/"))
+            .expect("the shipped OpenCode profile")
+    }
+
     #[test]
     fn every_shipped_profile_names_only_workspace_fields_its_schemas_allow() {
-        for (bundle, worker) in [
-            ("codex", "codex"),
-            ("claude-code", "claude-code"),
-            ("opencode", "opencode"),
-        ] {
-            let (profile, schemas) = shipped(bundle, worker);
+        for root in crate::schema_set_tests::shipped_profile_directories() {
+            let (profile, schemas) = shipped(&root);
             refuse_forbidden_workspace_fields(&profile, &schemas)
-                .unwrap_or_else(|error| panic!("{bundle}: {error:#}"));
+                .unwrap_or_else(|error| panic!("{}: {error:#}", root.display()));
         }
     }
 
     #[test]
     fn a_start_route_that_injects_cwd_into_a_closed_schema_is_refused() {
-        let (mut profile, schemas) = shipped("opencode", "opencode");
+        let (mut profile, schemas) = shipped(&opencode());
         let start = profile
             .routes
             .iter_mut()
