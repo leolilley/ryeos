@@ -66,6 +66,9 @@ pub fn normalize_selected_parameters(
 pub struct ParameterNormalizationError {
     pub message: String,
     pub trust_code: Option<&'static str>,
+    /// The status that refusal answers with, taken from the one mapping
+    /// (`TrustError::signer_standing_status`); 400 when there is no code.
+    pub trust_status: u16,
 }
 
 impl ParameterNormalizationError {
@@ -73,31 +76,34 @@ impl ParameterNormalizationError {
         Self {
             message,
             trust_code: None,
+            trust_status: 400,
         }
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn for_tests(message: &str, trust_code: Option<&'static str>) -> Self {
+    pub fn for_tests(message: &str, refusal: Option<&ryeos_engine::trust::TrustError>) -> Self {
         Self {
             message: message.to_owned(),
-            trust_code,
+            trust_code: refusal.map(|trust| trust.code()),
+            trust_status: refusal.map_or(400, |trust| trust.signer_standing_status()),
         }
     }
 
     fn from_resolution(error: &ryeos_engine::error::EngineError) -> Self {
         use ryeos_engine::error::EngineError;
-        let trust_code = match error {
+        let (trust_code, trust_status) = match error {
             EngineError::Shared(inner) => match inner.as_ref() {
-                EngineError::Trust(
-                    trust @ ryeos_engine::trust::TrustError::PrincipalKeyRevoked { .. },
-                ) => Some(trust.code()),
-                _ => None,
+                EngineError::Trust(trust) if trust.is_signer_standing() => {
+                    (Some(trust.code()), trust.signer_standing_status())
+                }
+                _ => (None, 400),
             },
-            _ => None,
+            _ => (None, 400),
         };
         Self {
             message: format!("resolve command input contract: {error}"),
             trust_code,
+            trust_status,
         }
     }
 }
@@ -1320,6 +1326,29 @@ mod tests {
     fn typed_encoding_is_the_closed_default() {
         assert_eq!(ParameterEncoding::default(), ParameterEncoding::Typed);
         assert!(serde_json::from_value::<ParameterEncoding>(serde_json::json!("guess")).is_err());
+    }
+
+    #[test]
+    fn every_signer_standing_refusal_keeps_its_code_and_status_through_command_input() {
+        use ryeos_engine::error::EngineError;
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
+            let code = refusal.code();
+            let error = ParameterNormalizationError::from_resolution(&EngineError::Shared(
+                std::sync::Arc::new(EngineError::Trust(refusal)),
+            ));
+            assert_eq!(error.trust_code, Some(code));
+            assert_eq!(error.trust_status, 403, "{code}");
+        }
+        let record_error = EngineError::Trust(ryeos_engine::trust::TrustError::RecordUnsigned {
+            path: "p".into(),
+        });
+        let not_standing = ParameterNormalizationError::from_resolution(&EngineError::Shared(
+            std::sync::Arc::new(record_error),
+        ));
+        assert_eq!(
+            (not_standing.trust_code, not_standing.trust_status),
+            (None, 400)
+        );
     }
 
     #[test]

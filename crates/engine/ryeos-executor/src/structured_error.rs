@@ -347,6 +347,16 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
                                                     )
                                                 }
                                             }
+                                            // A signer-standing refusal is a policy refusal of
+                                            // the caller's request, not a node failure: it
+                                            // answers its own code and wording and is not
+                                            // logged as an internal failure.
+                                            None if crate::dispatch_error::signer_standing_refusal(public_error).is_some() => {
+                                                match crate::dispatch_error::signer_standing_refusal(public_error) {
+                                                    Some(trust) => Self::generic(public_error.code(), trust.to_string()),
+                                                    None => unreachable!("the guard found a signer-standing refusal"),
+                                                }
+                                            }
                                             None => {
                                                 tracing::error!(error = %format!("{cause:#}"), "internal failure answered with the fixed line and no cause");
                                                 Self::generic(
@@ -409,6 +419,21 @@ mod tests {
             v.get("details").is_none(),
             "generic must not include details"
         );
+    }
+
+    #[test]
+    fn a_signer_standing_refusal_body_carries_its_code_and_its_own_wording() {
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
+            let code = refusal.code();
+            let wording = refusal.to_string();
+            let error = crate::dispatch_error::DispatchError::Internal(
+                anyhow::Error::new(ryeos_engine::error::EngineError::Trust(refusal))
+                    .context("binding is refused"),
+            );
+            let v = dispatch_error_value(&error);
+            assert_eq!(v["code"], code);
+            assert_eq!(v["error"], wording, "{code}");
+        }
     }
 
     #[test]

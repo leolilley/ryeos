@@ -122,7 +122,7 @@ impl RouteDispatchError {
         match error.trust_code {
             Some(code) => Self::Structured {
                 code: code.to_owned(),
-                status: axum::http::StatusCode::FORBIDDEN.as_u16(),
+                status: error.trust_status,
                 body: ryeos_executor::structured_error::StructuredErrorPayload::generic(
                     code,
                     error.message,
@@ -268,19 +268,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_revoked_keys_item_refusal_answers_403_with_its_code_and_other_failures_stay_400() {
+    async fn every_signer_standing_refusal_answers_its_code_and_mapped_status_and_other_failures_stay_400()
+     {
         use ryeos_app::command_invocation::ParameterNormalizationError;
-        let revoked = RouteDispatchError::from_parameter_normalization(
-            ParameterNormalizationError::for_tests(
-                "resolve command input contract: x",
-                Some("principal_key_revoked"),
-            ),
-        )
-        .into_response();
-        assert_eq!(revoked.status(), StatusCode::FORBIDDEN);
-        let bytes = to_bytes(revoked.into_body(), usize::MAX).await.unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["code"], "principal_key_revoked");
+        for refusal in ryeos_engine::trust::TrustError::signer_standing_samples() {
+            let response = RouteDispatchError::from_parameter_normalization(
+                ParameterNormalizationError::for_tests(
+                    "resolve command input contract: x",
+                    Some(&refusal),
+                ),
+            )
+            .into_response();
+            assert_eq!(
+                response.status().as_u16(),
+                refusal.signer_standing_status(),
+                "{}",
+                refusal.code()
+            );
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["code"], refusal.code());
+        }
         let plain = RouteDispatchError::from_parameter_normalization(
             ParameterNormalizationError::for_tests("bad input", None),
         )
