@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-28T07:58:54Z:ad033d4699b901efbceea817d05fe720508ff79b18df0ce0ec210db5010e8cca:ed25519.zy9JWVAXi6q5h96S+6MBI0FnewaVMLqmt0E4JLYeSWDgGtZunPRgRPXwTNXdxQwhdS8Zur2k4TR0URsFDMrBAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [binaries, verify]
+description: "Check that a ryeosd and its record are the official release's own: the record is signed by the official publisher and names the digest of the ryeosd it opens; writes nothing, reads no node"
+help:
+  usage: "ryeos binaries verify --prefix <DIR> [--json]"
+  examples:
+    - "ryeos binaries verify --prefix /tmp/released-controller"
+  options:
+    - flag: --prefix
+      summary: "The directory holding bin/ryeosd and share/ryeos/binaries.yaml"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_binaries_verify
+  resolve: package
+  availability: any

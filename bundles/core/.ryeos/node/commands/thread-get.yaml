@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:24:37Z:c31493984defe53cba17584f4bab9fe4c147f9a956b418adf39957a30c169aa4:ed25519.AblAU+lbRvoR7hhxFcH6nNTT/rVLV6WVCQmexYID4e9XH30nIaM+5EFbI/GNpM/3BPMuFBRRJXN5XnIBDuN7Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- thread
+- get
+description: Get a single thread's metadata by id
+forms:
+- slots:
+  - field: thread_id
+dispatch:
+  kind: execute_ref
+  execute: service:threads/get

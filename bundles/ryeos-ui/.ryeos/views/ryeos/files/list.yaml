@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-18T16:25:09Z:70b8548fe7d4081ebf96860108d42ce6ce00194b21cdabfe2b70e4f4635ece9b:ed25519.hIevn/fgCswgBzEpOuOZrw6SdGNcdFsuhbsjytt0MljJxFYvY8j6Q1bTdkwBZSSslD5pQZGJtpw8zT3uw07cCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: files-list
+version: "1.0.0"
+description: Project file tree listing rooted at the admitted project context
+
+widget: rows
+sources:
+  default:
+    ref: service:ui/ryeos-ui/files/list
+    params:
+      root: project
+      project_path: "@session:project_root"
+      path: ""
+    collection: entries
+    requires_project: true
+projections:
+  primary: name
+  meta: kind
