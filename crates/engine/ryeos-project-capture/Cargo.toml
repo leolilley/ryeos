@@ -1,0 +1,22 @@
+[package]
+name = "ryeos-project-capture"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Descriptor-relative project capture shared by ryeos execution runtimes"
+
+[dependencies]
+anyhow = { workspace = true }
+lillux = { workspace = true }
+ryeos-state = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+ryeos-node-runtime = { workspace = true }
+ryeos-app = { workspace = true }
+ryeos-state = { workspace = true, features = ["test-support"] }
+serde_yaml = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
