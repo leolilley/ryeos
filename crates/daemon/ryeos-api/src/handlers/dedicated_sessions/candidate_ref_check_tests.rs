@@ -36,6 +36,7 @@ fn own_grant() -> CallerGrant {
 
 #[test]
 fn an_item_ref_needs_its_execute_capability() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = crate::test_support::build_test_state();
     let none = BTreeMap::new();
     let held = caller(&[EXECUTE_TOOL], None);
@@ -48,6 +49,7 @@ fn an_item_ref_needs_its_execute_capability() {
 
 #[test]
 fn a_scope_own_key_launches_what_it_owns_and_a_ref_binding_needs_its_own_capability() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = crate::test_support::build_test_state();
     let own = caller(&["x"], Some(own_grant()));
     let none = BTreeMap::new();

@@ -12706,6 +12706,7 @@ mod tests {
     /// refused by the evaluation service itself, and nothing is launched.
     #[tokio::test]
     async fn an_evaluation_naming_its_own_snapshot_hash_is_refused_and_launches_nothing() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_tmp, _owner, state) = crate::test_support::build_test_state();
         let state = std::sync::Arc::new(state);
         for name in ["candidate_snapshot_hash", "base_snapshot_hash"] {
@@ -13058,6 +13059,7 @@ mod tests {
 
     #[test]
     fn disposition_placement_is_refused_before_any_durable_write() {
+        ryeos_engine::skip_without_live_bundles!();
         use super::{DispositionOperation, require_disposition_placement};
         use ryeos_app::state_store::RecordedThreadPlacement;
         let root = tempfile::tempdir().expect("tempdir");
@@ -14139,6 +14141,7 @@ mod integration_admission_tests {
 
     #[test]
     fn a_tree_that_fails_verified_load_is_refused_with_the_paths_code() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_tmp, _owner, state) = crate::test_support::build_test_state();
         let error = refuse_unadmissible_integration_paths(
             &state,
@@ -14222,6 +14225,7 @@ mod integration_admission_tests {
 
     #[test]
     fn the_shipped_ceiling_refuses_a_wrapper_holding_authority_with_a_typed_403() {
+        ryeos_engine::skip_without_live_bundles!();
         let (_tmp, _owner, state) = crate::test_support::build_test_state();
         let composed = ryeos_engine::resolution::KindComposedView::identity(json!({
             "requires": {"capabilities": {"declared": ["ryeos.execute.tool.example"]}}

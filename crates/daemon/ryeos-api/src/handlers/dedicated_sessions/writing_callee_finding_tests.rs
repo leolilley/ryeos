@@ -75,6 +75,7 @@ fn findings_for(fixture: &Fixture, graph: &str) -> Result<(Vec<EffectiveFinding>
 
 #[test]
 fn a_durable_node_with_a_writing_callee_reports_a_finding_and_compiles() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = Fixture::new()?;
     let (findings, named) = findings_for(&fixture, "writer-caller")?;
     assert_eq!(named, 1);
@@ -99,6 +100,7 @@ fn a_durable_node_with_a_writing_callee_reports_a_finding_and_compiles() -> Resu
 
 #[test]
 fn an_unresolved_callee_is_reported_and_does_not_fail_the_compile() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = Fixture::new()?;
     let (findings, named) = findings_for(&fixture, "missing-caller")?;
     assert_eq!(named, 1);
@@ -110,6 +112,7 @@ fn an_unresolved_callee_is_reported_and_does_not_fail_the_compile() -> Result<()
 
 #[test]
 fn a_graph_with_no_recorded_node_has_no_callees_and_no_findings() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = Fixture::new()?;
     let (findings, named) = findings_for(&fixture, "check")?;
     assert_eq!(named, 0);

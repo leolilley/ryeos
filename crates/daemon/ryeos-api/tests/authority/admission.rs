@@ -138,6 +138,7 @@ async fn admission_status_reports_missing_head() {
 
 #[tokio::test]
 async fn admission_claim_writes_authorized_key_and_rejects_reuse() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let token = "test-admission-token";
@@ -187,6 +188,7 @@ async fn admission_claim_writes_authorized_key_and_rejects_reuse() {
 /// signing is refused before anything is granted, and stays unclaimed.
 #[tokio::test]
 async fn a_token_record_the_node_did_not_sign_is_refused_at_claim() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let other = lillux::crypto::Ed25519SigningKey::generate();
@@ -282,6 +284,7 @@ fn refusal_of(error: &anyhow::Error) -> (String, u16) {
 
 #[tokio::test]
 async fn only_the_local_operator_in_person_mints_a_remote_node_token() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let state = Arc::new(state);
@@ -414,6 +417,7 @@ async fn minting_a_role_beyond_the_minters_own_grant_is_refused() {
 
 #[tokio::test]
 async fn admission_claim_rejects_wildcard_requested_scope() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let token = "wildcard-request-token";
@@ -433,6 +437,7 @@ async fn admission_claim_rejects_wildcard_requested_scope() {
 
 #[tokio::test]
 async fn admission_claim_rejects_wildcard_token_file_scope() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let token = "wildcard-token-file-token";
@@ -452,6 +457,7 @@ async fn admission_claim_rejects_wildcard_token_file_scope() {
 
 #[tokio::test]
 async fn admission_claim_rejects_wrong_audience_signature() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let token = "wrong-audience-token";
@@ -479,6 +485,7 @@ async fn admission_claim_rejects_wrong_audience_signature() {
 
 #[tokio::test]
 async fn admission_claim_rejects_origin_site_changed_after_signing() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let token = "tampered-origin-site-token";
@@ -493,6 +500,7 @@ async fn admission_claim_rejects_origin_site_changed_after_signing() {
 
 #[tokio::test]
 async fn admission_claim_enforces_hosted_policy_token_ttl() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(60);
     let token = "too-long-hosted-token";
@@ -513,6 +521,7 @@ async fn admission_claim_enforces_hosted_policy_token_ttl() {
 
 #[tokio::test]
 async fn admission_claim_rejects_aged_overlong_hosted_policy_token() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(60);
     let token = "aged-too-long-hosted-token";
@@ -565,6 +574,7 @@ async fn admission_claim_refuses_explicitly_disabled_policy_before_token_use() {
 /// and the same body, so a refusal does not say whether a token ever existed.
 #[tokio::test]
 async fn unknown_spent_and_expired_tokens_get_the_same_refusal() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     write_admission_token_file(&state, "spent-token", PUSH_SCOPES, None, 600);
@@ -709,6 +719,7 @@ fn minted(token: &str, class: AuthorizedKeyPrincipalClass) -> admission_claim::M
 #[tokio::test]
 async fn a_local_claim_built_from_a_minted_token_is_admitted_and_a_reuse_or_another_key_is_refused()
 {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let audience = state.identity.principal_id();
@@ -936,6 +947,7 @@ fn token_file_paths(
 
 #[tokio::test]
 async fn admission_claim_failed_grant_write_leaves_token_claimable() {
+    ryeos_engine::skip_without_live_bundles!();
     let (tmp, _state_owner, mut state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let token = "test-admission-token-write-failure";
@@ -965,6 +977,7 @@ async fn admission_claim_failed_grant_write_leaves_token_claimable() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admission_claim_concurrent_claims_with_different_keys_admit_exactly_one() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let token = "test-admission-token-race";
@@ -1159,6 +1172,7 @@ const PRINCIPAL_TOKEN: ClassFixture = ClassFixture {
 
 #[tokio::test]
 async fn principal_token_requires_principal_and_node_cosignature() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     write_class_token(&state, &PRINCIPAL_TOKEN, 5);
@@ -1257,6 +1271,7 @@ async fn principal_token_requires_principal_and_node_cosignature() {
 
 #[tokio::test]
 async fn node_token_cannot_admit_principal_class_and_the_reverse() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let node_token = ClassFixture {
@@ -1309,6 +1324,7 @@ async fn node_token_cannot_admit_principal_class_and_the_reverse() {
 
 #[tokio::test]
 async fn principal_token_refuses_a_claim_for_another_origin_site() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     write_class_token(&state, &PRINCIPAL_TOKEN, 5);
@@ -1336,6 +1352,7 @@ async fn principal_token_refuses_a_claim_for_another_origin_site() {
 
 #[tokio::test]
 async fn forwarding_node_without_attestation_scope_cannot_cosign() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     write_class_token(&state, &PRINCIPAL_TOKEN, 5);
@@ -1368,6 +1385,7 @@ async fn forwarding_node_without_attestation_scope_cannot_cosign() {
 
 #[tokio::test]
 async fn old_format_token_gets_the_one_invalid_token_refusal() {
+    ryeos_engine::skip_without_live_bundles!();
     // Version 3 tokens record no minter and version 4 tokens a membership
     // class rather than a role, so an unclaimed one is refused like any older
     // format and is minted again.
@@ -1400,6 +1418,7 @@ async fn old_format_token_gets_the_one_invalid_token_refusal() {
 
 #[tokio::test]
 async fn token_grant_lifetime_is_bounded_by_the_authorization_policy() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let long = ClassFixture {
@@ -1428,6 +1447,7 @@ async fn token_grant_lifetime_is_bounded_by_the_authorization_policy() {
 
 #[tokio::test]
 async fn local_client_token_admits_a_local_client_grant_without_origin_site() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) =
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let local = ClassFixture {

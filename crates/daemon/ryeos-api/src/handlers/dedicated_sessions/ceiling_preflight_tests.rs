@@ -260,6 +260,7 @@ const WORKER_STACK_BYTES: usize = 64 * 1024 * 1024;
 
 #[test]
 fn a_bounded_thread_cannot_launch_a_signed_tool_above_its_effect_ceiling() {
+    ryeos_engine::skip_without_live_bundles!();
     std::thread::Builder::new()
         .name("ceiling-preflight-test".to_owned())
         .stack_size(WORKER_STACK_BYTES)
@@ -375,6 +376,7 @@ fn session_tree(fixture: &Fixture) {
 /// integration and publication call on the capsule's own origin chain.
 #[test]
 fn an_evaluator_launched_under_a_bounded_worker_child_of_the_session_is_refused() {
+    ryeos_engine::skip_without_live_bundles!();
     let fixture = Fixture::new().unwrap();
     session_tree(&fixture);
     let (mut capsule, _) = fixture.capsule("tool").unwrap();
@@ -403,6 +405,7 @@ fn an_evaluator_launched_under_a_bounded_worker_child_of_the_session_is_refused(
 /// project, passes the trust floor.
 #[test]
 fn an_unsigned_tool_a_worker_wrote_is_refused_with_no_thread_row() {
+    ryeos_engine::skip_without_live_bundles!();
     std::thread::Builder::new()
         .name("unsigned-worker-file-test".to_owned())
         .stack_size(WORKER_STACK_BYTES)
