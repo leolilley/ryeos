@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-23T08:05:54Z:bc17cb0ff0fb67c6173cff62581aa159a44946bcf754513bed947f1e8260bcc2:ed25519.hTgf+m7+h6Uewbr71mIIK+JX2cflo1W1gM0Le5XBh/qlo+JgfKSRUsY2b0s7TaS8XWyiSh88TYjBwx4CCN8WDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.stranded
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/stranded"]
+exact_grant: true
+schema: {}
+description: "List the project-product content bindings that can no longer be used, with the command that releases each, and those that were not judged; read only"
+# Operator-only: the handler requires the local configured operator.
+disclosure: {}
