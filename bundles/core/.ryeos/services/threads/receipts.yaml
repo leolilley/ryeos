@@ -1,0 +1,37 @@
+# ryeos:signed:2026-12-23T08:05:59Z:8ad1eb6a1041a6067dfd05fc68b2b7ca941bf8323beb5ac0d50f395144ee3524:ed25519.d97t31BtjD13hKUVEiqCb8ugI4q6KaucIQcLQp8BwwtZJQuUahMTYi2Inl6Zzio+1R3yr+ERwU8n+UXMEHiiAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "receipts"
+kind: service
+endpoint: threads.receipts
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+record_thread: false
+required_caps: ["ryeos.execute.service.threads/receipts"]
+schema:
+  thread_id: string
+description: "Per-node graph receipts (node, step, error, cache_hit, elapsed_ms) sorted by step"
+disclosure:
+  principal:
+    - "/thread_id"
+    - "/count"
+    - "/receipts/*/node"
+    - "/receipts/*/step"
+    - "/receipts/*/definition_ref"
+    - "/receipts/*/effective_definition_digest"
+    - "/receipts/*/graph_run_id"
+    - "/receipts/*/node_result_hash"
+    - "/receipts/*/cache_hit"
+    - "/receipts/*/elapsed_ms"
+    - "/receipts/*/timestamp"
+    - "/receipts/*/replayed_from"
+    - "/receipts/*/cost/input_tokens"
+    - "/receipts/*/cost/output_tokens"
+    - "/receipts/*/cost/total_usd"
+  free_text:
+    - "/receipts/*/error"
+    - "/receipts/*/dispatch"
+    - "/receipts/*/fanout"
