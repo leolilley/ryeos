@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T01:22:15Z:ef18fa40eb5299e850c6ec22b295326b132624910ea4b33efc2301e70a17ef50:6Y5JqrWMtmKfLH50sZl6C94TQ2GxxMJYXNrmjPZ7GkWKcDK+f9mXmY8kQNIGUBSQkxxBzn3zVQL6hxdQ1YXWBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T17:56:05Z:81e934ea9dfcfb5682bd249972254ee1541db8ac4c86c48429e5176286779796:sIaPjWC9zYQu1sLt/1cJMx6rVK8TbOrMLrDvC8eVep3617j7+sqiGVDdZWxBB1u/cSdmPO6+fNhdwXUaum+ZBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, install, setup, init, bundles, getting-started]
@@ -43,7 +43,7 @@ ryeos init --node-profile standard --host-class local`.
 The user lifecycle surface is exactly `ryeos init`, `ryeos start`,
 `ryeos stop`, and `ryeos node status`, with the one-time
 `ryeos node host setup` (and `ryeos node host retire`) that hands start, stop
-and status to a native host service. Both run their own administrator step: it never uses an administrator credential cached by an earlier command. At a terminal it may ask for the administrator password once, for this command; without a terminal (a script, a service, a worker) it never asks, and runs only if the host's rules allow the exact command without a password, otherwise failing at once with "a password is required". There is no restart, enable/disable, or
+and status to a native host service: runit where a root runsvdir supervises the host, systemd (254 or newer) where it is PID 1, chosen by probing and shown by `ryeos node doctor`; a host with neither is refused with its reason. Both run their own administrator step: it never uses an administrator credential cached by an earlier command. At a terminal it may ask for the administrator password once, for this command; without a terminal (a script, a service, a worker) it never asks, and runs only if the host's rules allow the exact command without a password, otherwise failing at once with "a password is required". There is no restart, enable/disable, or
 separate probe command. Lifecycle commands
 are local-node operations and ignore `RYEOSD_URL`.
 
