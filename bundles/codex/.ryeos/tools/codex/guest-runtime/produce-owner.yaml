@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-18T16:24:30Z:535d751a5c736549821fd004602923b6f205f9ffcfa86e86db499e40387c4306:ed25519.dYniQzFAxSsEXItKPoAzL1zYjWPJnF6q67lu2v643WtNQtxanAWXeJTvgEyXJDlI1xr/UobzwaMjXrpALXsiAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: codex/guest-runtime
+version: "1.0.0"
+description: Produce a credential-free guest occurrence owner from this bundle's signed executable
+executor_id: "@subprocess"
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+filesystem_authority: captured_execution
+network_authority: isolated
+external_content:
+  - id: guest-owner-input
+    kind: file
+    bundle_binary: bin:ryeos-external-guest-occurrence-owner
+    mode: captured
+    mount_root: execution_runtime
+    mount: guest-owner-input
+config:
+  command: bin:codex/ryeos-external-guest-runtime-producer
+  args:
+    - --project-path
+    - "${project_path}"
+    - --profile-json
+    - '{"account":{"gid":65534,"implementation":"unix","uid":65534},"owner_timeout_seconds":600,"private_source_max_bytes":1073741824,"private_source_max_inodes":4096,"schema":2}'
+  input_data: "${params_json}"
+  timeout_secs: 300
+config_schema:
+  type: object
+  properties: {}
+  additionalProperties: false
