@@ -1,0 +1,52 @@
+# ryeos:signed:2026-12-23T08:05:58Z:a8120197c61263db6c01516422b140f6c87e32c5e6a9099f5f495bcd31b7837c:ed25519.OgKh7PPrivP5L8/uNBFpi7rn1hZ7GHMLtbWypIY/kl4816teFM5zPS1q47NsxnRamkCut3ZBfT2HJUZPN4hQAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.sync-admitted-heads
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.remote/sync-admitted-heads"]
+schema:
+  remote: string?
+  policy: string?
+  limit: number?
+  max_imports: number?
+  max_objects: number?
+  max_blobs: number?
+  max_object_bytes: number?
+  max_total_object_bytes: number?
+  max_blob_bytes: number?
+  max_total_blob_bytes: number?
+  max_response_bytes: number?
+  max_links_per_object: number?
+description: "Mirror missing verified admission heads from a pinned remote within node object_closure policy; defaults to at most 50 imports per batch"
+disclosure:
+  principal:
+    - "/job_id"
+    - "/attempt_id"
+    - "/remote"
+    - "/policy"
+    - "/partial"
+    - "/listed"
+    - "/already_mirrored"
+    - "/deferred"
+    - "/skipped"
+    - "/imported_heads"
+    - "/imported/*/subject_hash"
+    - "/imported/*/attestation_hash"
+    - "/imported/*/head_ref"
+    - "/imported/*/imported"
+    - "/imported/*/already_present"
+    - "/imported/*/bytes_written"
+    - "/imported/*/mirrored_objects"
+    - "/imported/*/mirrored_blobs"
+    - "/totals/imported"
+    - "/totals/already_present"
+    - "/totals/bytes_written"
+    - "/totals/mirrored_objects"
+    - "/totals/mirrored_blobs"
+    - "/fetched_hashes"
+  free_text:
+    - "/error"
+  max_items: 4096
+  max_result_bytes: 1048576

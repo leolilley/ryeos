@@ -1,0 +1,43 @@
+# ryeos:signed:2026-12-18T16:24:29Z:ab18e38e9f40d06a95bd0a043e3281027e22b568e0a02f04f32af667e697c49c:ed25519.cd6dHAmFLfHzo60CBWGno4FR+zWMeRfDUY8eKg0iccw63lLqNnsbtrDrayXe5EmB/ahRibaMqGQtA2aS7WjZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: claude-code/environments
+schema: ryeos.worker_environment.v7
+external_product_slots: []
+worker_ref: worker:claude-code/trusted-hosted
+external_content:
+  - id: claude-code
+    kind: tree
+    mode: pinned
+    digest: 62482dfb3250a8cf07db098e367b70fa2ef33a5163039fc54bce966d717002db
+    metadata_hint: anthropic-claude-code-v2.1.332-linux-x64
+    mount_root: execution_runtime
+    mount: environment/claude-code
+configuration:
+  executable_search: []
+  # The long-lived Claude subscription token `claude setup-token` prints. It
+  # is a host-provided value: only its name is retained anywhere, and the
+  # daemon reads the value at session start. Claude Code then uses the
+  # subscription's own sign-in; no model key or gateway address is delivered.
+  process_environment:
+    CLAUDE_CODE_OAUTH_TOKEN:
+      kind: delivered_secret
+      name: CLAUDE_CODE_OAUTH_TOKEN
+    # Claude Code's own executable (not the workload executable, which is the
+    # adapter): the file `bin/claude` of the pinned, activated `claude-code`
+    # tree above. Activate it with
+    # `ryeos external-content activate config:claude-code/activation/<name> online`.
+    CLAUDE_CODE_EXECUTABLE:
+      kind: realization_path
+      realization_id: claude-code
+      relative_path: bin/claude
+      path_kind: file
+    # The signed MCP server list the adapter writes as Claude Code's only MCP
+    # configuration. Empty: no MCP server is reachable.
+    CLAUDE_CODE_MCP_CONFIG:
+      kind: literal
+      value: '{"mcpServers":{}}'
+credential_requirement:
+  workload_family: claude-code
+  required_state: active
+  subject_projection_contract: ryeos.credential.delivered_secret.v1
+portable_state_contract: ryeos.worker_session.restore.v1
+workload_client: null
