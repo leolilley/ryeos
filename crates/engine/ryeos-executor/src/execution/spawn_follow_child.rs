@@ -1744,10 +1744,8 @@ fn commit_follow_child_roots(
                     let cleanup = crate::dispatch::finalize_child_link_failure_if_current(
                         state,
                         &child_thread_id,
-                        json!({
-                            "code": "child_link_failed",
-                            "reason": format!("{error:#}"),
-                        }),
+                        "child_link_failed",
+                        &format!("{error:#}"),
                     );
                     match cleanup {
                         Ok(outcome) if outcome.is_settled() => {
