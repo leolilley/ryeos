@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:24:36Z:e5cfd446dc53f67425c219d31d9564cfba25eb03d357b55dd360b2290dd32f34:ed25519.PEWhqAsDXwEvu4aD0ACWWGVZrTt0u+PuMWCZPVNkeu9hQNLVEVN+kWPGGtNDZvKf8kcwbyokIyJHOp88JWC5CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- configure
+description: Add or update a remote node configuration; pin the remote key with
+  --descriptor or --expect-fingerprint
+forms:
+- slots:
+  - field: remote
+help:
+  usage: ryeos remote configure <name> [--url <url>] (--descriptor <file> | --expect-fingerprint <sha256>)
+dispatch:
+  kind: execute_ref
+  execute: service:remote/configure

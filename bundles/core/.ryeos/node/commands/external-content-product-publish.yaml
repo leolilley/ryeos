@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-25T02:57:30Z:bec748823ba7a522be3f4d0c18b1250b2e880401594805bb89be23dcb2505cfa:ed25519.N9jotTdR2diYJTpIbGw24maW6TFql58/1R3aZh7PXlEfFeOmS8McVThnGf+lT0WhAvjOOqZdngYfN2pLvfo0DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [external-content, product, publish]
+description: "Produce a named product, capture and admit it, and push it when asked"
+help:
+  usage: "ryeos external-content product publish <producer-ref> <product-name> [--activation <config-ref>] [--from-thread <thread-id>] [--push-to <remote>] [--project-snapshot <hash> | --current-head] [--timeout-secs <n>] [--json]"
+  examples:
+    - "ryeos external-content product publish graph:acme/product-producer runtime"
+  options:
+    - flag: --activation
+      summary: "Activate this external-content activation recipe (online) before producing, waiting until the activation completes"
+    - flag: --from-thread
+      summary: "Resume after production: capture from this completed producer thread instead of executing the producer again"
+    - flag: --push-to
+      summary: "Push the admitted product to this configured remote, under the declaration's signed byte bound"
+    - flag: --project-snapshot
+      summary: "Execute the producer from this exact published project snapshot"
+    - flag: --current-head
+      summary: "Execute the producer from the current principal project HEAD"
+    - flag: --timeout-secs
+      summary: "Give up waiting for the activation or the producer after this many seconds. Without it, the publish item's `timeout_secs` setting"
+    - flag: --json
+      summary: "Emit the final result as JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_external_content_product_publish
+  resolve: package
+  availability: node
+  settings:
+    timeout_secs: 3600
