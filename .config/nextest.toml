@@ -1,0 +1,16 @@
+# cargo-nextest settings for the whole workspace (gate.sh, the sharded workspace run and
+# remote-cargo's `gate` all read this file from the repository root).
+
+# The lifecycle adapter's `protocol` tests each start real supervised processes and the adapter
+# reads /proc/<pid>/task while the exact target may be exiting. Run beside the other 4,000 tests of
+# an 8-way shard, one of them fails now and then with "cannot classify exact process incarnation:
+# task listing unreadable ... exact group leader changed during identity capture" (adapter exit 126;
+# on shard 6/8 of push and gate runs), yet a test of the family alone on a quiet runner passes. At most
+# one of these tests runs at a time, so they stop racing each other; the shard's other tests still
+# run beside them. This is a limit on concurrency only: no test is skipped, retried or quarantined.
+[test-groups.lifecycle-adapter-protocol]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = 'package(ryeos-synthetic-external-lifecycle-adapter) and binary(protocol)'
+test-group = 'lifecycle-adapter-protocol'
