@@ -1,0 +1,30 @@
+# ryeos:signed:2026-12-23T08:05:57Z:6dbae3ccad02ba92d31fd162a53b84fe73edb8c8bf7b75bb6dbf8fc2770a670b:ed25519.M8bC0EaUTVp/uNrbyxhgmM64FaJPc2Wy6cXZSijqSM3FbEmX7wt6Axd3Ely9uV0fHaKPwBjWWHBhd+OPHGSRCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.offline-operations-status
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.remote/offline-operations-status"]
+schema:
+  remote: string
+description: "Read what a remote has queued, applied and refused as offline operations, under the caller's stored delegation for that remote. The delegation must lend ryeos.execute.service.offline-operations/status"
+disclosure:
+  principal:
+    - "/remote"
+    - "/node_fingerprint"
+    - "/ledger_head"
+    - "/ledger_sequence"
+    - "/queued/*/request_digest"
+    - "/queued/*/operation"
+    - "/queued/*/not_after"
+    - "/receipts/*/sequence"
+    - "/receipts/*/request_digest"
+    - "/receipts/*/operation"
+    - "/receipts/*/recorded_at"
+    - "/refusals/*/request_digest"
+    - "/refusals/*/reason"
+    - "/refusals/*/occurrences"
+    - "/refusals/*/last_seen"
+  free_text:
+    - "/queued/*/signer_fingerprint"

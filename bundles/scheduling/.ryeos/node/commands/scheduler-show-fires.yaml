@@ -1,0 +1,12 @@
+# ryeos:signed:2026-12-18T16:25:12Z:5a7b34979bad991c910b8911f6ae8b4b0de572ceb6e1aed55f5d2331bc54199f:ed25519.id7sd9bWzfRn70DUlOWdhUrO7QS2yeREgM7tEKArAw3GXlYrd8pTAltOm4fXMxWEom892aV7v81JMhmHg398BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- scheduler
+- show
+- fires
+description: Show fire history for a schedule
+forms:
+- slots:
+  - field: schedule_id
+dispatch:
+  kind: execute_ref
+  execute: service:scheduler/show_fires

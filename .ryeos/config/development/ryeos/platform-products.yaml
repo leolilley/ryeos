@@ -1,0 +1,80 @@
+# ryeos:signed:2026-12-18T16:24:10Z:f2cbce56666490f69a7b30669954b813e859186cfc2a1f4a09a8aa7ad641477a:ed25519.FWDyCCPXrneyaske51/WbZEmVou5+LT1MALOtKQcv3TUZZ+F+7PJ47P71rIpeFKAvEtkOxViq5MyIueuKckQDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: development/ryeos
+version: "2.0.0"
+description: Named retained exact development platform closure
+build_products:
+  schema: ryeos.build_products.v1
+  output_roots:
+    - name: platform
+      path: products/development-platform
+      storage: large_content
+      bounds:
+        maximum_entries: 25000
+        maximum_depth: 64
+        maximum_file_bytes: 268435456
+        maximum_total_bytes: 1073741824
+  products:
+    - name: platform
+      source: {kind: workspace_output, root: platform}
+      path: products/development-platform
+      shape: tree
+      storage: large_content
+      required: true
+      bounds:
+        maximum_entries: 25000
+        maximum_depth: 64
+        maximum_file_bytes: 268435456
+        maximum_total_bytes: 1073741824
+product_relationships:
+  schema: ryeos.product_relationships.v1
+  relationships:
+    - name: platform_to_authoring_utility_production
+      producer: {canonical_ref: graph:ryeos/development/platform-production, recipe_binding: product_recipe, product_name: platform, parameters: {}}
+      consumer: {canonical_ref: graph:ryeos/development/authoring-built-utilities-production, declaration_id: platform}
+      required_product: {shape: tree, storage: large_content, bounds: {maximum_entries: 25000, maximum_depth: 64, maximum_file_bytes: 268435456, maximum_total_bytes: 1073741824}}
+      qualification: {policy_ref: config:ryeos/environments/qualification/development-platform, required_claims: [development_platform_profile_v2, development_platform_target_x86_64_linux_gnu_v1]}
+    - name: platform_to_cargo_vendor_production
+      producer: {canonical_ref: graph:ryeos/development/platform-production, recipe_binding: product_recipe, product_name: platform, parameters: {}}
+      consumer: {canonical_ref: graph:ryeos/development/cargo-vendor-production, declaration_id: platform}
+      required_product: {shape: tree, storage: large_content, bounds: {maximum_entries: 25000, maximum_depth: 64, maximum_file_bytes: 268435456, maximum_total_bytes: 1073741824}}
+      qualification: {policy_ref: config:ryeos/environments/qualification/development-platform, required_claims: [development_platform_profile_v2, development_platform_target_x86_64_linux_gnu_v1]}
+    - name: platform_to_qualification_verifier
+      producer: {canonical_ref: graph:ryeos/development/platform-production, recipe_binding: product_recipe, product_name: platform, parameters: {}}
+      consumer: {canonical_ref: tool:ryeos/environments/qualification/development-platform, declaration_id: subject}
+      required_product: {shape: tree, storage: large_content, bounds: {maximum_entries: 25000, maximum_depth: 64, maximum_file_bytes: 268435456, maximum_total_bytes: 1073741824}}
+      qualification: {policy_ref: null, required_claims: []}
+    - name: platform_to_cargo_vendor_verifier
+      producer: {canonical_ref: graph:ryeos/development/platform-production, recipe_binding: product_recipe, product_name: platform, parameters: {}}
+      consumer: {canonical_ref: tool:ryeos/environments/qualification/cargo-vendor, declaration_id: verifier-platform}
+      required_product: {shape: tree, storage: large_content, bounds: {maximum_entries: 25000, maximum_depth: 64, maximum_file_bytes: 268435456, maximum_total_bytes: 1073741824}}
+      qualification: {policy_ref: config:ryeos/environments/qualification/development-platform, required_claims: [development_platform_profile_v2, development_platform_target_x86_64_linux_gnu_v1]}
+    - name: platform_to_cargo_check
+      producer: {canonical_ref: graph:ryeos/development/platform-production, recipe_binding: product_recipe, product_name: platform, parameters: {}}
+      consumer: {canonical_ref: tool:ryeos/development/cargo-check, declaration_id: platform}
+      required_product: {shape: tree, storage: large_content, bounds: {maximum_entries: 25000, maximum_depth: 64, maximum_file_bytes: 268435456, maximum_total_bytes: 1073741824}}
+      qualification: {policy_ref: config:ryeos/environments/qualification/development-platform, required_claims: [development_platform_profile_v2, development_platform_target_x86_64_linux_gnu_v1]}
+    - name: platform_to_cargo_test
+      producer: {canonical_ref: graph:ryeos/development/platform-production, recipe_binding: product_recipe, product_name: platform, parameters: {}}
+      consumer: {canonical_ref: tool:ryeos/development/cargo-test, declaration_id: platform}
+      required_product: {shape: tree, storage: large_content, bounds: {maximum_entries: 25000, maximum_depth: 64, maximum_file_bytes: 268435456, maximum_total_bytes: 1073741824}}
+      qualification: {policy_ref: config:ryeos/environments/qualification/development-platform, required_claims: [development_platform_profile_v2, development_platform_target_x86_64_linux_gnu_v1]}
+    - name: platform_to_cargo_build
+      producer: {canonical_ref: graph:ryeos/development/platform-production, recipe_binding: product_recipe, product_name: platform, parameters: {}}
+      consumer: {canonical_ref: tool:ryeos/development/cargo-build, declaration_id: platform}
+      required_product: {shape: tree, storage: large_content, bounds: {maximum_entries: 25000, maximum_depth: 64, maximum_file_bytes: 268435456, maximum_total_bytes: 1073741824}}
+      qualification: {policy_ref: config:ryeos/environments/qualification/development-platform, required_claims: [development_platform_profile_v2, development_platform_target_x86_64_linux_gnu_v1]}
+    - name: platform_to_format_check
+      producer: {canonical_ref: graph:ryeos/development/platform-production, recipe_binding: product_recipe, product_name: platform, parameters: {}}
+      consumer: {canonical_ref: tool:ryeos/development/format-check, declaration_id: platform}
+      required_product: {shape: tree, storage: large_content, bounds: {maximum_entries: 25000, maximum_depth: 64, maximum_file_bytes: 268435456, maximum_total_bytes: 1073741824}}
+      qualification: {policy_ref: config:ryeos/environments/qualification/development-platform, required_claims: [development_platform_profile_v2, development_platform_target_x86_64_linux_gnu_v1]}
+    - name: platform_to_format_file
+      producer: {canonical_ref: graph:ryeos/development/platform-production, recipe_binding: product_recipe, product_name: platform, parameters: {}}
+      consumer: {canonical_ref: tool:ryeos/development/format-file, declaration_id: platform}
+      required_product: {shape: tree, storage: large_content, bounds: {maximum_entries: 25000, maximum_depth: 64, maximum_file_bytes: 268435456, maximum_total_bytes: 1073741824}}
+      qualification: {policy_ref: config:ryeos/environments/qualification/development-platform, required_claims: [development_platform_profile_v2, development_platform_target_x86_64_linux_gnu_v1]}
+    - name: platform_to_inspect
+      producer: {canonical_ref: graph:ryeos/development/platform-production, recipe_binding: product_recipe, product_name: platform, parameters: {}}
+      consumer: {canonical_ref: tool:ryeos/development/platform-inspect, declaration_id: platform}
+      required_product: {shape: tree, storage: large_content, bounds: {maximum_entries: 25000, maximum_depth: 64, maximum_file_bytes: 268435456, maximum_total_bytes: 1073741824}}
+      qualification: {policy_ref: config:ryeos/environments/qualification/development-platform, required_claims: [development_platform_profile_v2, development_platform_target_x86_64_linux_gnu_v1]}
