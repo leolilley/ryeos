@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:25:11Z:1eeb49e3b7780cc34d7bd25e610bc1a76ed0ce031a34953febf9ca3dac9af43e:ed25519.Q3c64YOVxFJYWXqzK504VlSnXkvkNZsMi1DucnC6u6voVVmVcI7TkPCH6xhLSkTtqORnvafkJc1oeEu1JSWgAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- scheduler
+- explain-fire
+description: Explain one scheduler fire from its recorded history
+forms:
+- slots:
+  - field: fire_id
+dispatch:
+  kind: execute_ref
+  execute: service:scheduler/explain_fire
