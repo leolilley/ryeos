@@ -89,13 +89,12 @@ pub enum DispatchError {
         bundle: String,
         project_path: String,
     },
-    #[error(
-        "insufficient capabilities for runtime '{runtime}': required {required:?}, caller_scopes {caller_scopes:?}"
-    )]
+    #[error("insufficient capabilities for runtime '{runtime}': required {required:?} ({refusal})")]
     InsufficientCaps {
         runtime: String,
         required: Vec<String>,
-        caller_scopes: Vec<String>,
+        /// The one check's refusal: its code and message.
+        refusal: String,
     },
     #[error("alias cycle detected resolving '{root_ref}': visited {visited:?}")]
     AliasCycle {

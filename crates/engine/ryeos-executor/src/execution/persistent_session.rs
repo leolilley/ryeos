@@ -406,6 +406,18 @@ impl AdmittedSessionPublications {
     }
 }
 
+/// Who a launch acts for, as its one check judges it: the acting key, the
+/// live request's context when one reaches the launch, and the launch's
+/// threads (the launched thread, then its parent) whose stamp names the owner.
+pub(crate) struct LaunchAuthority<'a> {
+    pub acting_principal: &'a str,
+    pub handler_context: Option<&'a ryeos_app::handler_context::HandlerContext>,
+    pub threads: &'a [&'a str],
+    /// The capability list the launch's principal carries, which a route
+    /// invoker's extra capabilities are judged against.
+    pub route_capabilities: &'a [String],
+}
+
 /// Resolve invocation-supplied bundle-event attachments into exact retained
 /// launch bindings. Authorization and identity verification happen here,
 /// before any persistent worker can be admitted or spawned. The returned CAS
@@ -414,7 +426,7 @@ impl AdmittedSessionPublications {
 pub(crate) fn prepare_or_verify_evidence_attachments(
     state: &AppState,
     policy: &ryeos_engine::runtime_registry::LaunchEvidenceAttachmentPolicy,
-    principal: &EffectivePrincipal,
+    launch: &LaunchAuthority<'_>,
     parameters: &Value,
     prepared: &mut PreparedRuntimeLaunch,
     recovered: bool,
@@ -432,8 +444,6 @@ pub(crate) fn prepare_or_verify_evidence_attachments(
         .unwrap_or_default();
     validate_evidence_request_shape(policy, &requests, prepared)?;
 
-    let scopes = super::launch_preparation::principal_scopes(principal);
-    let authorizer = ryeos_runtime::authorizer::Authorizer::new();
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
     authority.ensure_guard(&guard)?;
@@ -446,12 +456,15 @@ pub(crate) fn prepare_or_verify_evidence_attachments(
             &request.bundle_id,
             &request.event_kind,
         );
-        authorizer
-            .authorize(
-                &scopes,
-                &ryeos_runtime::authorizer::AuthorizationPolicy::require(&required),
-            )
-            .with_context(|| {
+        ryeos_app::launch_authority::admit_launch_capabilities(
+            state,
+            launch.acting_principal,
+            launch.handler_context,
+            launch.threads,
+            std::slice::from_ref(&required),
+            launch.route_capabilities,
+        )
+        .with_context(|| {
                 format!(
                     "evidence attachment `{}` is not authorized for exact bundle-event scan `{required}`",
                     request.binding_id
