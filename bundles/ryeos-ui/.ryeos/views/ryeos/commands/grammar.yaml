@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-18T16:25:09Z:979110189570927efa2b8f1afe15da08fb4159383952ce86a4d717ba7676f118:ed25519.XIgIb/WT+uJJeZnrIIC/MxqGCLQe2HlNAIwS6idqKZrduxSXf/4F9cxOaA0bEAh4gTLI8l+Dim/pzozYcJoVCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: commands-grammar
+title: Command Grammar
+version: "1.0.0"
+description: The node's command grammar (the spellbook) - what operator text can do
+
+widget: rows
+sources:
+  default:
+    ref: service:commands/list
+    params: {}
+    collection: commands
+projections:
+  primary: name
+  meta: description
+  tone:
+    field: invocable
+    map:
+      "true": neutral
+      "false": warn
+    default: neutral
