@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-18T16:24:41Z:d377918622169d186440f255f641b09d8940335f45f2e4aecb71115cb48d7414:ed25519.YaLO3C/94x8rdlyy915okjP1GA0ZZyQQ/8oxtIbIEByo2d6qOO/XI2GWmzfKGaxKoeaSwSDkZdBFXEb0glSVAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "1.0.0"
+category: "ryeos/core/yaml"
+description: "YAML document parser: parses entire file as a YAML mapping"
+handler: "handler:ryeos/core/yaml-document"
+parser_api_version: 1
+parser_config:
+  require_mapping: true
+cache:
+  mode: content_addressed
+output_schema:
+  root_type: mapping
+  required: {}
