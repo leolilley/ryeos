@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-23T08:06:01Z:53df7eaeeb73eab7214ba7b84e27447dd89ec97e042ec06664d7e2cd0a3e5d4b:ed25519.Cwkm7cUZVO+So0H6QLe1wQYvHfNJT8wvle5jvxhzvptB853eD6Ccc/d6ulbCPmveFgHl7NiNKlEs+2zWkWvBDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: graph.replay-report
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.graph/replay-report"]
+schema: {}
+description: "List each recorded or sealed graph node whose newest observed runs each published a new durable record and none replayed: the graph, the node, how many runs were observed, and the newest run that missed. The window is the newest runs whose node receipts are still kept; a run whose receipts are gone is unobserved, never a miss. Advisory only."
+disclosure: {}
