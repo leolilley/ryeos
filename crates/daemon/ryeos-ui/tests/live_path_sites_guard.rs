@@ -119,7 +119,11 @@ const NEEDS_NO_ADMISSION: &[(&str, &str)] = &[
     ),
     (
         "crates/daemon/ryeos-api/src/surface_views.rs",
-        "embeds a surface's views under a root its caller already holds; its only non-test callers are items_effective.rs (admitted) and ui_launch_mint.rs (operator-only), pinned below",
+        "embeds a surface's views under a root its caller already holds; its only non-test callers are items_effective.rs (admitted), ui_launch_mint.rs (operator-only) and ui_bootstrap.rs (the session's own seat), pinned below",
+    ),
+    (
+        "crates/daemon/ryeos-ui/src/handlers/ui_bootstrap.rs",
+        "the request has no project parameter and refuses unknown fields; the root is the retained project of the admitted browser session's own seat, or none (pinned below)",
     ),
     (
         "crates/daemon/ryeos-ui/src/handlers/ui_field_project.rs",
@@ -318,7 +322,7 @@ fn every_live_project_site_admits_its_path_or_is_named_with_a_reason() {
     // A new site or a moved exemption changes these counts and so fails here:
     // add the file to the right list, with a reason if it is exempt.
     assert_eq!(MUST_ADMIT.len(), 8, "the must-admit list changed");
-    assert_eq!(NEEDS_NO_ADMISSION.len(), 28, "the exemption list changed");
+    assert_eq!(NEEDS_NO_ADMISSION.len(), 29, "the exemption list changed");
     let root = ryeos_engine::test_support::workspace_root();
     let mut files = Vec::new();
     workspace_files(&root, &root.join("crates"), &mut files);
@@ -653,6 +657,7 @@ fn the_exempt_daemon_sites_get_their_roots_only_from_admission() {
         callers.into_iter().collect::<Vec<_>>(),
         [
             "crates/daemon/ryeos-api/src/handlers/items_effective.rs",
+            "crates/daemon/ryeos-ui/src/handlers/ui_bootstrap.rs",
             "crates/daemon/ryeos-ui/src/handlers/ui_launch_mint.rs",
         ],
         "a new caller of surface_views must be admitted or operator-only, and named here"
@@ -684,6 +689,18 @@ fn the_exempt_daemon_sites_get_their_roots_only_from_admission() {
         body.contains("require_local_configured_operator(")
             && body.contains("project_seat_operator_only"),
         "authorize_launch_project admits only the configured local operator and refuses every other key"
+    );
+
+    let bootstrap = read("crates/daemon/ryeos-ui/src/handlers/ui_bootstrap.rs");
+    let bootstrap = non_test_text("ui_bootstrap.rs", &bootstrap);
+    assert!(
+        !bootstrap.contains("project_path:") && bootstrap.contains("struct Request {}"),
+        "ui.bootstrap's request names no project"
+    );
+    assert_eq!(
+        bootstrap.matches("attachment_project_access(").count(),
+        1,
+        "ui.bootstrap takes its project from the session's own seat, in one place"
     );
 
     let items = read("crates/daemon/ryeos-ui/src/handlers/ui_items.rs");

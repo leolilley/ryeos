@@ -2,6 +2,7 @@
 
 mod live_project_path;
 mod transfer_store;
+mod ui_bootstrap;
 mod ui_field_auth;
 mod ui_field_sources;
 mod ui_files_non_operator;
