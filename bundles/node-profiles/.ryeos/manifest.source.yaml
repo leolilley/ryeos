@@ -1,0 +1,5 @@
+name: node-profiles
+version: "0.1.0"
+description: "The node init profiles this release ships, as data: a node reads them to judge a new release before it fetches its bundles"
+requires_kinds: []
+uses_kinds: []

@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-26T18:29:14Z:17ddbf3817a381680b6a93b21d0ee2b6516b044881491cb34685174f8b75d948:ed25519.O/R/LynywWKUZ8XoqAImYbuJBRmD6ZEKQoakTTKTsWG+m+nVvyCQhPqfkNQroEHBN9EBzUT1XqO1S3VhTyRKDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [commands]
+description: Print the full verified command list
+help:
+  usage: "ryeos commands"
+  examples:
+    - "ryeos commands"
+  options:
+    - flag: --app-root
+      summary: "Application root whose node help also describes (default: none; RYEOS_APP_ROOT when readable)"
+dispatch:
+  kind: local_handler
+  handler: commands_screen
+  resolve: package
+  availability: any

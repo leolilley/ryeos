@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-29T09:34:30Z:3708dcd0c0901e6ce1e359fa4f985524e09bd8c8d25e7276ba76adede77d0ccc:ed25519.b5JEcH0btSWzXo3sUQ2u0Nakm/YfTPAOwEPC7Jf/KFaE7fCmOHrrj7P0oYQoBsvyP8uB6VQSDQ2Tlw2BTtalDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, sign-edit]
+description: "Sign a node-space role file edited by hand on a stopped node, so the node takes it at its next start"
+help:
+  usage: "ryeos node sign-edit [OPTIONS] <FILE>"
+  examples:
+    - "ryeos node sign-edit"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --key
+      summary: "Sign with this key file instead of the operator key"
+    - flag: --seal
+      summary: "Ask the node to be sealed: admit an edit that leaves no grant able to issue grants or change roles, where the node's policy allows it"
+    - flag: --json
+      summary: "Print the result as JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_sign_edit
+  resolve: package
+  availability: any

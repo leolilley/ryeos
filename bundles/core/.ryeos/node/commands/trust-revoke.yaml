@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-25T01:39:49Z:07077967c65935a1867800d2878d11d19b41d74d201660a49f1c4381bb80b4ff:ed25519.iZyUwGb42I79zpwpo8mj6thAKxAALeC0le6EVq8pb7Uat7rNMrqc60PuOGyXbx5qQNB7ejBwEOzPQV78vvF8BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [trust, revoke]
+description: "Revoke a pinned signer on a stopped node; it verifies nothing"
+help:
+  usage: "ryeos trust revoke [OPTIONS] <FINGERPRINT>"
+  examples:
+    - "ryeos trust revoke"
+  options:
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_trust_revoke
+  resolve: package
+  availability: any
