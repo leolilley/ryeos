@@ -43,6 +43,8 @@ pub mod source_key;
 #[cfg(test)]
 mod surface_discovery_tests;
 pub mod timeline;
+#[cfg(test)]
+mod timeline_integration_tests;
 pub mod tokenize;
 pub mod transfer_cancellation_proof_frame;
 mod transfer_capture;

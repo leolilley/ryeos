@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-10T08:53:34Z:b25a9e8e6831adb5b973ffa963a8d791146148bb4407a4ebaf826e09c3a76563:9BbiIhk5YXkynaqKX39rGm280I8B90C3RvjxmymdUx4X0F7HYwJX2JAXFPnTr+Us041yqh6wRA9eaIaQgNSrAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:28:55Z:2e56ffc0992a21e2c1d74a416b5957625d3a17f24a0be479cd6de2a9ed2b6f80:KYI+y9bLDLutm+6n53NTf/Rz/coOQZ7w58HkE4bcNa/TUGF6iw5DA3UPH0naHFQ7Jw4zgVyE026j9dDCIJT5AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -591,6 +591,15 @@ events:
   hosted_candidate.qualified:
     - emit:
         - {type: activity, key: [payload.candidate_evaluation.candidate_snapshot_hash], state: qualified, tone: [{default: good}]}
+  # The one sealed integration process exited successfully; the candidate it
+  # integrated is the entry's key, and the outcome code rides beside it.
+  hosted_candidate.integration_process_completed:
+    - emit:
+        - type: activity
+          key: [payload.source_candidate_snapshot_hash]
+          state: integrated
+          tone: [{default: good}]
+          project: {detail: payload.terminal_outcome_code}
   hosted_candidate.publication_reserved:
     - emit:
         - {type: activity, key: [payload.candidate_snapshot_hash], state: publishing}
