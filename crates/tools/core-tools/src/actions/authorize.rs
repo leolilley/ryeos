@@ -388,6 +388,11 @@ struct AdmissionTokenFile<'a> {
     /// The identity that minted the token; the grant its claim writes names
     /// it as issuer.
     minted_by: &'a ryeos_node_runtime::identity::PrincipalId,
+    /// The key (`fp:<hex>`) a request minted the token with: the grant its
+    /// claim writes is passed on through it and judged at use against what
+    /// it still holds. Absent on a token the node minted itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minted_key: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     label: Option<&'a str>,
     scopes: &'a [String],
@@ -557,6 +562,7 @@ pub fn run_mint_admission_token(
     mint_admission_token_with_policy(
         params,
         &minted_by,
+        None,
         &policy.policy,
         &policy.source_file,
         &node_identity,
@@ -569,6 +575,7 @@ pub fn run_mint_admission_token(
 pub fn mint_admission_token_with_policy(
     params: MintAdmissionTokenParams,
     minted_by: &ryeos_node_runtime::identity::PrincipalId,
+    minted_key: Option<&str>,
     policy: &ryeos_node_runtime::node_policy::sections::hosted::HostedNodePolicy,
     policy_source: &std::path::Path,
     node_identity: &ryeos_node_runtime::identity::NodeIdentity,
@@ -670,6 +677,7 @@ pub fn mint_admission_token_with_policy(
         version: ADMISSION_TOKEN_FORMAT_VERSION,
         token_hash: &token_hash,
         minted_by,
+        minted_key,
         label: label.as_deref(),
         scopes: &scopes,
         issued_at_unix: now,
