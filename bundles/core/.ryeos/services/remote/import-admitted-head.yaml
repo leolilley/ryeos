@@ -1,0 +1,37 @@
+# ryeos:signed:2026-12-23T08:05:57Z:f3b2689af8ae5fcd6f4b04b5a00c81abc2767cec08c107d5212cead60ed95405:ed25519.k6jby47UnwCbxnMDGmqGTvyrRxSAmC3mlK5cgkj0VpxT3AerrW/xP/0uebbq5RjVRItnmJ+qJs9fJIqYBvINBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.import-admitted-head
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.remote/import-admitted-head"]
+schema:
+  remote: string?
+  policy: string?
+  subject_hash: string?
+  limit: number?
+  max_objects: number?
+  max_blobs: number?
+  max_object_bytes: number?
+  max_total_object_bytes: number?
+  max_blob_bytes: number?
+  max_total_blob_bytes: number?
+  max_response_bytes: number?
+  max_links_per_object: number?
+description: "Discover a remote admission head and import its admitted CAS root within node object_closure policy with pinned trust"
+disclosure:
+  principal:
+    - "/job_id"
+    - "/attempt_id"
+    - "/remote"
+    - "/head_ref"
+    - "/head_attestation_hash"
+    - "/subject_hash"
+    - "/policy"
+    - "/attestation_hash"
+    - "/imported"
+    - "/already_present"
+    - "/bytes_written"
+    - "/mirrored_objects"
+    - "/mirrored_blobs"
