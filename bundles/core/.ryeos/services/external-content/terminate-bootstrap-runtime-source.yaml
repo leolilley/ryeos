@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:05:54Z:5fec4490e3530a6567c0033d1a54331aa2e6d7f215244a1263eaf15492ba73a3:ed25519.4fgGDSzudbYzfUgla9RGEBAcqx5RiGUXwlGT/r/7/WiXcfFjXf70IiKWHe+ffEIqdDqASZTOhbwv/4P26G8IAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.terminate-bootstrap-runtime-source
+owner:
+  record_kind: bootstrap_operation
+  request_field: operation_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/terminate-bootstrap-runtime-source"]
+schema:
+  operation_id: string
+description: Terminate the exact retained source sandbox with a durable one-shot claim and read-only recovery
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
+disclosure: {}

@@ -1,0 +1,24 @@
+name: modal-sandbox
+version: "0.1.0"
+description: "Modal sandbox lease lifecycle adapter over the signed RyeOS lease facade: create-once allocation with reconcile by name, terminate-then-observe; staged guest activation uploads the sealed guest runtime and runs it once through the Modal guest launcher; the guest channel is not yet supported"
+requires_kinds: []
+uses_kinds: []
+external_lifecycle_adapters:
+  - id: modal-sandbox-lease
+    protocol: ryeos.external-execution.lifecycle-adapter.v4
+    targets:
+      - x86_64-unknown-linux-gnu
+      - aarch64-unknown-linux-gnu
+    adapter: ryeos-modal-sandbox-lifecycle-adapter
+    supervisor: ryeos-external-candidate-supervisor
+    launcher: ryeos-modal-guest-launcher
+    provider_spec:
+      path: specs/provider-spec.json
+      sha256: "0f2a06374d2634f21b7fc40435ffadf304b37df64d274690959ac12636217a96"
+    settings_schema_digest: "1789a6c8cd8d26db144511effbbc1478426e2a116aa5284f992c6d31eaef6095"
+    capabilities:
+      - exact_allocation_reconciliation
+      - authoritative_no_occurrence
+      - exact_terminal_observation
+      - supervisor_activation
+      - independent_guest_runtime_admission
