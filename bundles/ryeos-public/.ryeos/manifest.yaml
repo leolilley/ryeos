@@ -1,0 +1,8 @@
+# ryeos:signed:2026-12-28T16:00:26Z:4c1dc0adcd93ce95156bdc85a481470a0fd75f0ce3d204285aedbe49be81bcc0:ed25519.xwaLiJZT506j1iELb7GXxM0fVrjTn2QbLhDTe0rNN0yULRqwQ4J5H3gAgNgIETkm+PXlgpC31559ed7Id134BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: ryeos-public
+version: 0.5.0
+description: "The public page of a RyeOS node: keyless routes, served only where the node's public_routes policy names them with their limits"
+provides_kinds: []
+requires_kinds:
+- role
+uses_kinds: []
