@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-23T08:05:55Z:569d10951403292fc352e8ad701a667cca855b54cca9ac735a67c6417cbfcfd9:ed25519.mSO+MPG8fp7+2Ldd6TLEepGwrCnVLEgJ3urPVHO1V0QByq27L1isUAWLfWSrgrDB3yAvQ3klIlob3yuic1sYBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+---
+kind: service
+endpoint: identity.authorize-key
+owner:
+  none: true
+issues_authority: true
+requires_fresh_act: true
+required_caps: ["ryeos.execute.service.identity/authorize-key"]
+schema:
+  public_key: string
+  label: string
+  scopes: string[]
+  lifetime_secs: number?
+  custody: string?
+description: "Authorize a public key with scoped capabilities"
+disclosure:
+  principal:
+    - "/fingerprint"
+    - "/scopes"
+    - "/granted_by"
+    - "/created_at"
+    - "/expires_at"
+  free_text:
+    - "/label"
