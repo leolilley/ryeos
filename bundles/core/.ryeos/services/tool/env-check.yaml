@@ -1,0 +1,33 @@
+# ryeos:signed:2026-12-23T08:05:59Z:3c7779b815aefbc2015a5ad07822be375a9139c9624f74876f1c35d2a63212c7:ed25519.wRuRfwmJSQcrzwHdsjKLMidORvbKxMaJdK1FK6Pf0etYsbhNwAw3THjXRZYWE0gGA3jc27dAZXpC4TeLaWRdCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: tool.env-check
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.tool/env-check"]
+schema:
+  item_ref: string
+  ref_bindings: object
+  project_path: string
+description: "Report which source would satisfy each declared required_secret of an item (vault / host env / .env / missing), without running it. Names and sources only, never values."
+disclosure:
+  principal:
+    - "/item_ref"
+    - "/kind"
+    - "/secrets/*/name"
+    - "/secrets/*/present"
+    - "/missing/*"
+    - "/launch_contract_applied"
+    - "/project_result_requirement"
+    - "/project_result_readiness"
+    - "/import_check"
+    - "/import_ok"
+    - "/venv_populated"
+    - "/has_execute"
+  free_text:
+    - "/import_check_reason"
+    - "/import_error"
+    - "/interpreter"
+    - "/note"
