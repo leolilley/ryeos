@@ -1,0 +1,32 @@
+# ryeos:signed:2026-12-18T16:25:06Z:163d0c9cb18bb890143a5198c40d8ccf3ba621e5828ea0b4a4b454f293c0f3b0:ed25519.p0/IOfTfI9x/LiAfXl3ZR0i/UR408sGmlqHwnPwgw/OCYM/vmSVQ7rp6QoA3iaTiqaoif7VpSKYx0yAf5RXoBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: launch-mint
+version: "1.0.0"
+description: Mints a launch token bound to a browser session. Requires a verified signed caller.
+endpoint: ui.launch.mint
+owner:
+  none: true
+issues_authority: false
+availability: daemon_only
+required_caps:
+  - ryeos.execute.service.ui/launch/mint
+disclosure:
+  principal:
+    - "/ui_binding_contract_revision"
+    - "/session_id"
+    - "/granted_caps"
+    - "/attachment/binding_attachment_id"
+    - "/attachment/binding_generation"
+    - "/attachment/binding_digest"
+    - "/attachment/root_ref"
+    - "/attachment/root_generation"
+    - "/attachment/presentation"
+    - "/attachment/subject"
+    - "/attachment/posture"
+    - "/attachment/seat_project"
+    - "/attachment/binding_request_bounds"
+    - "/attachment/named_items"
+  free_text:
+    - "/token"
+    - "/launch_url"
+    - "/attachment/project_path"

@@ -1,0 +1,36 @@
+# ryeos:signed:2026-12-18T16:25:07Z:95d7f65536556792ddfd4214653e0bca5259a3e739174b064ccba434a24a04ef:ed25519.pZrZKYllOlH9ry5fjStaFYre+Lxf+iMSxt7++uAqukhvcYm0tVdXLjwFH9ZkIm5mp2PjR6nbdoV3YZsMuVQyAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/item/inspect"]
+name: ryeos-ui/item/inspect
+version: "1.0.0"
+description: Inspect one real canonical RyeOS item — resolve, classify trust, and return raw source and effective composition.
+endpoint: ui.ryeos.item.inspect
+owner:
+  record_kind: project
+  request_field: [project_path]
+  when_absent: node_wide
+non_owner_refusal: not_found
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - /schema_version
+    - /item/canonical_ref
+    - /item/item_kind
+    - /item/bare_id
+    - /item/space
+    - /item/title_source
+    - /item/executable
+    - /item/trust/class
+  free_text:
+    - /item/source_path
+    - /raw
+  interim_free_text:
+    - /item/title  # removed by: m4
+    - /item/trust/signer  # removed by: m4
+    - /item/trust/reason  # removed by: m4
+    - /item/shadowed  # removed by: m4
+    - /effective  # removed by: m4
