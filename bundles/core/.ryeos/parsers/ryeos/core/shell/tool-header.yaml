@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-18T16:24:41Z:e630ffd356daa428f128526eb7c81ff246d59b1f26ae3d5c72659321a8ddb37e:ed25519.oPlrhF/vTO+hrRMmNDA661CtLJC0RtagbYWNkrpN8Y/364f+jqyCK1RC2+cPL6OzPzmHElVLgC+hckkfh7i9BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "1.0.0"
+category: "ryeos/core/shell"
+description: "Shell comment-YAML tool metadata parser"
+handler: "handler:ryeos/core/yaml-header-document"
+parser_api_version: 1
+parser_config:
+  require_header: true
+  forms:
+    - kind: comment_marker
+      marker: ryeos-tool
+      comment_prefix: "#"
+      allow_after_shebang: true
+cache:
+  mode: content_addressed
+output_schema:
+  root_type: mapping
+  required: {}
