@@ -1,0 +1,28 @@
+# ryeos:signed:2026-12-22T07:19:35Z:0c4e7a502bbb002d17784d1b4230ce9a30ea8c89e7f49d507f88f0fcf2531cf5:ed25519.2eG5JSsbQJG93hZLHHttToPTl40l13b5L8SaMdSxDDryg5pjRO61i+qsdyb8t1baWZb9fj/QCsUn8KxsxtoJBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [external-content, import-result]
+description: Import exact retained execution output without reopening its workspace
+forms:
+  - slots:
+      - field: chain_root_id
+      - field: thread_id
+      - field: result_project_snapshot_hash
+      - field: path
+      - field: shape
+      - field: storage
+      - field: maximum_bytes
+  - slots:
+      - field: chain_root_id
+      - field: thread_id
+      - field: result_project_snapshot_hash
+      - field: path
+      - field: shape
+      - field: storage
+      - field: maximum_bytes
+      - field: expected_file_sha256
+help:
+  usage: ryeos external-content import-result <chain-root> <thread> <result-snapshot> <path> <file|tree> <content|large_content> <maximum-bytes> [expected-file-sha256]
+  examples:
+    - ryeos external-content import-result T-root T-root <result-snapshot> dist/runtime tree content 16777216
+dispatch:
+  kind: execute_ref
+  execute: service:external-content/import-retained-result

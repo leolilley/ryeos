@@ -1,0 +1,8 @@
+# ryeos:signed:2026-12-18T16:24:35Z:9fb9c6253a1bfa89008cc46ef3b0a6c763e216fdf393733ceebbbcc434097fe1:ed25519.etyVYm32laKHM3oThSyOnibh0WnXAqBb5DHUo7V3KZHpbpBmlnxO6UHtvmdY5sQ+Ff3TMmsFVdeXOYQwysAiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- identity
+- public-key
+description: Print the daemon's node identity (fingerprint + public key)
+dispatch:
+  kind: execute_ref
+  execute: service:identity/public_key

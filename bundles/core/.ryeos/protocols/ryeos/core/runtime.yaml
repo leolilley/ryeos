@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-18T16:24:42Z:1a049476440bb0145070e8e95954f2d8244ddba8a78dfc7c6b6f2a0a4e2ea7a8:ed25519.nq0m9oUyJiljJ8oD3VpicN2bUgDPxwg6y4GwMVseMXDBui8U6PR31I8Vfw8A8z6NvOXN4uRj+F4lSQiE6X8dBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: protocol
+name: runtime
+category: ryeos/core
+abi_version: v1
+description: Native runtime spawn. LaunchEnvelope on stdin, RuntimeResult on stdout, callback channel.
+stdin:
+  shape: launch_envelope
+stdout:
+  shape: runtime_result
+  mode: terminal
+env_injections:
+  - { name: RYEOSD_SOCKET_PATH, source: callback_socket_path }
+  - { name: RYEOSD_CALLBACK_TOKEN, source: callback_token }
+  - { name: RYEOSD_THREAD_ID, source: thread_id }
+  - { name: RYEOSD_PROJECT_STATE_SCOPE, source: project_state_scope }
+  - { name: RYEOSD_THREAD_AUTH_TOKEN, source: thread_auth_token }
+capabilities:
+  allows_pushed_head: true
+  allows_target_site: false
+  allows_detached: false
+lifecycle:
+  mode: managed
+callback_channel: runtime_socket
+recording_depth: structured
