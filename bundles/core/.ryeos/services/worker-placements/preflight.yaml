@@ -1,0 +1,65 @@
+# ryeos:signed:2026-12-18T16:24:52Z:4d3e55fec20b10a46adf0242d84c4c67cc1ca3ed7fe64e05415d4d5bb78a0e6a:ed25519.L+Ugw4b1F2GH5eTzsKjY45A+8cmk0hbpJMdxq7tqlCLdad4Sl+f6X0VAZiTwmBDNAHgDBYqIVz7lyh7G66ApBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: worker-placements.preflight
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.worker-placements/preflight"]
+schema:
+  preflight_id: string
+  owner_principal: string
+  chain_root_id: string
+  origin_site_id: string
+  source_site_id: string
+  target_site_id: string
+  source_placement_thread_id: string
+  successor_placement_thread_id: string
+  source_chain_head_hash: string
+  source_last_event_hash: string
+  source_launch_capsule_hash: string
+  target_project_path: string
+  project_route_digest: string
+  target_credential_profile_id: string
+  upstream_session_id: string
+  credential_subject_contract_digest: string
+  credential_subject_digest: string
+  follow_delivery_reservation_attestation_hash: string?
+description: Check one proposed remote worker placement without reserving credentials, importing authority, or starting a process.
+disclosure:
+  principal:
+    - "/preflight_id"
+    - "/preflight_attestation_hash"
+    - "/preflight_attestation"
+    - "/evidence/schema"
+    - "/evidence/operation_type"
+    - "/evidence/preflight_id"
+    - "/evidence/owner_principal"
+    - "/evidence/chain_root_id"
+    - "/evidence/origin_site_id"
+    - "/evidence/source_site_id"
+    - "/evidence/target_site_id"
+    - "/evidence/source_placement_thread_id"
+    - "/evidence/successor_placement_thread_id"
+    - "/evidence/source_chain_head_hash"
+    - "/evidence/source_last_event_hash"
+    - "/evidence/source_launch_capsule_hash"
+    - "/evidence/outer_exact_program_hash"
+    - "/evidence/persistent_dependency_programs/*"
+    - "/evidence/target_persistent_session_capsules/*"
+    - "/evidence/target_execution_realization_hash"
+    - "/evidence/target_isolation_digest"
+    - "/evidence/target_project_path"
+    - "/evidence/project_route_digest"
+    - "/evidence/target_project_head_hash"
+    - "/evidence/target_credential_profile_id"
+    - "/evidence/target_credential_generation"
+    - "/evidence/target_operator_authority/owner_principal"
+    - "/evidence/target_operator_authority/origin_site_id"
+    - "/evidence/target_operator_authority/principal_class"
+    - "/evidence/target_operator_authority/grant_digest"
+    - "/evidence/target_operator_authority/scopes"
+    - "/evidence/target_chain_owner_anchor_hash"
+    - "/evidence/upstream_session_id"
+    - "/evidence/credential_subject_contract_digest"
+    - "/evidence/credential_subject_digest"
+    - "/evidence/follow_delivery_reservation_attestation_hash"

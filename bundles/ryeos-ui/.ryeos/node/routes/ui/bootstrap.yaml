@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-22T02:04:01Z:3c6e77500fd5fd58249a095fc98838d77bd818ac42ebf39b510215381f797edf:ed25519.4jLgQVKfWvlbe9TjC71An2390i7toJcnsuAufGOsAaFn8jhixTZ27OG3YqVe3EiM7BPRa7kSn0hframJq6ILCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: ui/api/bootstrap
+path: /ui/api/bootstrap
+methods:
+  - GET
+auth: browser_session
+limits:
+  body_bytes_max: 0
+  timeout_ms: 10000
+  concurrent_max: 64
+response:
+  mode: json
+  source: "service:ui/bootstrap"

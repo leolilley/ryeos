@@ -1,0 +1,24 @@
+# ryeos:signed:2026-12-18T16:24:43Z:a66599569d5e770fae5bf93824347fa5ff459b981beda2949524f635379b5c96:ed25519.EZrVUY//5vBbiFlsDqQLkqyj2moJAYauvm9KyE+cAsBIIDbbJQlwPCuFNwUIvJ9EZQhTqASJBs1LSIRi7tePDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: credential-profiles.list
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.credential-profiles/list"]
+state_access: read_only_existing
+ui_read_only: true
+record_thread: false
+schema:
+  limit: integer?
+  after: string?
+description: "List sanitized credential-profile metadata for the authenticated operator only; defaults to 50 entries, maximum 200, with next_cursor for subsequent pages"
+disclosure:
+  principal:
+    - "/profiles/*/profile_id"
+    - "/profiles/*/state"
+    - "/profiles/*/credential_generation"
+    - "/profiles/*/in_use"
+    - "/profiles/*/created_at_ms"
+    - "/profiles/*/updated_at_ms"
+    - "/next_cursor"
+  max_items: 256

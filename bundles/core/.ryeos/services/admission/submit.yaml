@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-18T16:24:42Z:1f090d393cbececc043cb69d20300c93679a12eff53e6862525451cb44694406:ed25519.PO1S6VyIJWCbkXNsHirYpI9eqIW65JLokcTTv9t5BaaaWL+GrVTcpnXAafsP+ZoIxg2TeFRkX7uyXbO9kQtbDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: admission.submit
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.admission/submit"]
+schema:
+  subject_hash: string
+  policy: string
+  claim: string?
+  max_objects: number?
+  max_blobs: number?
+  max_object_bytes: number?
+  max_total_object_bytes: number?
+  max_blob_bytes: number?
+  max_total_blob_bytes: number?
+  max_links_per_object: number?
+description: "Validate a local CAS closure within node object_closure policy and sign a node admission attestation for its root (claim must be accepted)"
+disclosure:
+  principal:
+    - "/subject_hash"
+    - "/policy"
+    - "/claim"
+    - "/attestation_hash"
+    - "/reused_existing"
