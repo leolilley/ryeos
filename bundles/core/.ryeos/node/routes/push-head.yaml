@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:41Z:700d5c22c6721dcdbb483b314675e27e095aa8a7e20618724e723c362d7a009b:ed25519.EMFufro6zC403GP76h6yoSVGkkOxEhhOSU6KAk5yBbx1iymFZuiQhjebeEhOECC89XiUceRz8AmpKG74hudIDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: push-head
+path: /push-head
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1048576
+  timeout_ms: 10000
+  concurrent_max: 32
+response:
+  mode: json
+  source: service:system/push-head

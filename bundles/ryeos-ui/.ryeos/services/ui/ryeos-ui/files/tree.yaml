@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-18T16:25:07Z:1ddeaa7be13139db497cbf6cdce9fce7dd489c1e49aa0c388e0a5190b3cf9f75:ed25519.wT8McNe7JJwPVk9KedqYPTDU30TFxuBZCfbXA75jJ/mntOXhIuxTp+ZSihPDi77Evv9wPOBDD68ioPapsyn/BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/files/tree"]
+name: ryeos-ui/files/tree
+version: "1.0.0"
+description: Bounded file-space tree snapshot for RyeOS UI — constrained to session project roots with traversal caps and built-in heavy-directory skips.
+endpoint: ui.ryeos.files.tree
+owner:
+  record_kind: project
+  request_field: [project_path]
+  when_absent: node_wide
+non_owner_refusal: not_found
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+# Paths and names are interim exceptions: the file browser reads them for the seat's own project.
+disclosure:
+  principal:
+    - /truncated
+    - /entries/*/is_dir
+    - /entries/*/size
+    - /entries/*/modified
+  interim_free_text:
+    - /entries/*/path  # removed by: m4
+    - /entries/*/name  # removed by: m4
+  max_items: 3072
+  max_result_bytes: 2097152

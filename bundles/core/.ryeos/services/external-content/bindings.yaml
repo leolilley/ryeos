@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-18T16:24:44Z:7c820c2962fe5ef408021a390a18392c8894794cf90c9437b94a9cb93bb7f382:ed25519.fMAcE87M1LrMt/1te765+tuTVQIj+T/dYaObTRcBnNhdHPfCBgGQ4Ew0L8bv2mNs/RGScaSkH6HoyqhNg08TDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.bindings
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-content/bindings"]
+schema:
+  consumer_ref: string
+  consumer_kind: string
+  project_snapshot_hash: string?
+  project_path: string?
+  product_selections: array?
+  product_owner_principal: string?
+description: "List one consumer's content bindings, say whether each still authorizes the consumer resolved at the given generation, and name the prior binding for each declaration that has none; read only"
+# Operator-only: the handler requires the admitted (or local configured) operator.
+disclosure: {}
