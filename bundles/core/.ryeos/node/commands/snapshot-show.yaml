@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-18T16:24:37Z:ee4422009e18610d0b203e4f479599338ec7ec3833a953e7769ae36fa1649920:ed25519.1PPoCwuPXEB8b2ocI4oQ4bOr4eYMSSqwbtJJtTjSEG2zffXUB97lzR0n+XTuai0WJW9jQJEEdH+eVCxcBTFUBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- snapshot
+- show
+description: Show metadata for a local snapshot
+forms:
+- slots:
+  - field: snapshot_hash
+project:
+  resolution: required
+  request_project_path: true
+  bind_parameter: project_path
+dispatch:
+  kind: execute_ref
+  execute: tool:core/snapshot-show
+  availability: daemon
