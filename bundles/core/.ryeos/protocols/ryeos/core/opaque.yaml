@@ -1,0 +1,32 @@
+# ryeos:signed:2026-12-18T16:24:42Z:8535552164e42e536d5ae613338cab48aef910953434191648c45b1d879182cb:ed25519.ElDMIdLXvuosVxCGZUh0P984GXO0R2L+Fv3nTahO1n340mxyztmFmIrMxpEy7DBaRVqjW23eX/jZkpC3IKF2Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: protocol
+name: opaque
+category: ryeos/core
+abi_version: v1
+description: Tool-style subprocess; opaque stdin/stdout, no callback.
+stdin:
+  shape: opaque
+stdout:
+  shape: opaque_bytes
+  mode: terminal
+env_injections:
+  - { name: RYE_THREAD_ID, source: thread_id }
+  - { name: RYE_PROJECT_PATH, source: project_path }
+capabilities:
+  allows_pushed_head: true
+  allows_target_site: true
+  allows_detached: true
+lifecycle:
+  mode: detached_ok
+callback_channel: none
+recording_depth: opaque
+execution_evidence:
+  handler: handler:ryeos/core/direct-execution-evidence
+  config: {}
+  limits:
+    max_request_bytes: 2097152
+    max_response_bytes: 2097152
+    max_events: 128
+    max_event_bytes: 65536
+    max_calls: 1
+    max_call_bytes: 65536
