@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-22T00:04:33Z:bb6161b41d50d9e9f0811573379350752dd8b6edf3260584b629d704f312c4d0:ed25519.j6mw9fYhBJgI503nu4bxcKMZvdtCr2LrvlJESTUrk4mativGkG/7EiLh6CnnmndBCae8jZhy4OHhVAls4Q35Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- threads
+- timeline
+description: "Show a chain as a readable timeline: one line per entry, clusters and recaps with their members beneath. --json prints the raw response."
+help:
+  usage: "ryeos threads timeline <chain_root_id> [--limit N] [--json]"
+  examples:
+  - "ryeos threads timeline T-0123456789abcdef --limit 50"
+forms:
+- slots:
+  - field: chain_root_id
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: local_handler
+  handler: threads_timeline
+  resolve: node
