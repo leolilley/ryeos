@@ -219,6 +219,9 @@ pub enum AuthorizationPolicy {
 #[derive(Debug, Clone)]
 pub struct CapabilityClause {
     pub any_of: Vec<String>,
+    /// Only an entry whose name equals a listed capability counts; a
+    /// wildcard entry never covers it.
+    pub exact: bool,
 }
 
 impl AuthorizationPolicy {
@@ -232,6 +235,7 @@ impl AuthorizationPolicy {
         Self::Protected {
             all_of: vec![CapabilityClause {
                 any_of: vec![cap.to_string()],
+                exact: false,
             }],
         }
     }
@@ -243,6 +247,20 @@ impl AuthorizationPolicy {
                 .iter()
                 .map(|cap| CapabilityClause {
                     any_of: vec![(*cap).to_string()],
+                    exact: false,
+                })
+                .collect(),
+        }
+    }
+
+    /// Require all caps, each met only by an entry that names it exactly.
+    pub fn require_all_exact(caps: &[&str]) -> Self {
+        Self::Protected {
+            all_of: caps
+                .iter()
+                .map(|cap| CapabilityClause {
+                    any_of: vec![(*cap).to_string()],
+                    exact: true,
                 })
                 .collect(),
         }
