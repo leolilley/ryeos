@@ -751,8 +751,9 @@ mod tests {
             &mut budget,
         )
         .unwrap_err();
-        assert!(
-            error.to_string().contains("maximum entry count"),
+        assert_eq!(
+            ryeos_state::caller_refusal::CallerRefusal::in_chain(&error),
+            Some(&ryeos_state::caller_refusal::EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED),
             "{error:#}"
         );
     }

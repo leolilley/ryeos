@@ -2481,6 +2481,113 @@ mod tests {
     }
 
     #[test]
+    fn an_import_over_a_limit_is_refused_with_the_code_naming_that_limit() {
+        use ryeos_state::caller_refusal::{
+            CallerRefusal, EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED,
+            EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED,
+        };
+        for storage in [ImportStorage::Content, ImportStorage::LargeContent] {
+            for (max_depth, max_entries, expected) in [
+                (8, 8, EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED),
+                (2, 32, EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED),
+            ] {
+                let temp = tempfile::tempdir().unwrap();
+                let state_dir = temp.path().join("state");
+                let source = temp.path().join("source");
+                std::fs::create_dir_all(source.join("tree/a/b/c")).unwrap();
+                for n in 0..16 {
+                    std::fs::write(source.join(format!("tree/file-{n}")), format!("file {n}"))
+                        .unwrap();
+                }
+                let recovery =
+                    ryeos_state::RecoveryStore::from_runtime_state_dir(&state_dir).unwrap();
+                let guard = ryeos_state::CasMutationGuard::acquire_shared(&state_dir).unwrap();
+                let cas = lillux::CasStore::new(state_dir.join("cas"));
+                let key =
+                    ryeos_state::DurableCasPublicationKey::external_content_import(&"a".repeat(64))
+                        .unwrap();
+                let mut stage = recovery
+                    .begin_durable_cas_upload_admitted(
+                        &guard,
+                        &"b".repeat(64),
+                        "test-import",
+                        &key,
+                        None,
+                    )
+                    .unwrap();
+                let root = lillux::PinnedDirectory::open(&source).unwrap().unwrap();
+                let request = FilesystemImportRequest {
+                    root: "fixture".into(),
+                    path: "tree".into(),
+                    shape: ImportShape::Tree,
+                    storage,
+                    maximum_bytes: 4096,
+                    expected_file_sha256: None,
+                    hold: None,
+                };
+                let limits =
+                    ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportLimits {
+                        max_depth,
+                        max_entries,
+                        max_file_bytes: 4096,
+                        max_total_bytes: 4096,
+                        store_budget_bytes: 8192,
+                        minimum_free_bytes: 0,
+                    };
+                let tier =
+                    ryeos_node_runtime::node_policy::sections::external_content::ContentTierLimits {
+                        max_entries: 32,
+                        max_file_bytes: 4096,
+                        max_total_bytes: 4096,
+                        max_manifest_bytes: 65536,
+                    };
+                let ignore = ryeos_state::ignore::IgnoreMatcher::from_config(
+                    &ryeos_state::ignore::IgnoreConfig { patterns: vec![] },
+                )
+                .unwrap();
+                let refused = match storage {
+                    ImportStorage::Content => capture_content_import(
+                        &request,
+                        &limits,
+                        &tier,
+                        &root,
+                        &ignore,
+                        &guard,
+                        &cas,
+                        &mut stage,
+                        "a".repeat(64),
+                    )
+                    .unwrap_err(),
+                    ImportStorage::LargeContent => {
+                        let runtime = lillux::PinnedDirectory::open(&state_dir).unwrap().unwrap();
+                        let large =
+                            ryeos_state::LargeObjectStore::open_or_create_under(&runtime).unwrap();
+                        capture_large_import(
+                            &request,
+                            &limits,
+                            &tier,
+                            &root,
+                            &ignore,
+                            &guard,
+                            &cas,
+                            &large,
+                            &mut stage,
+                            "a".repeat(64),
+                            None,
+                        )
+                        .unwrap_err()
+                    }
+                };
+                assert_eq!(
+                    CallerRefusal::in_chain(&refused),
+                    Some(&expected),
+                    "{storage:?} depth {max_depth} entries {max_entries}: {refused:#}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn binding_retry_settles_only_its_presented_receipt_for_shared_content() {
         let temp = tempfile::tempdir().unwrap();
         let recovery = ryeos_state::RecoveryStore::from_runtime_state_dir(temp.path()).unwrap();

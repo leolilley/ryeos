@@ -1880,7 +1880,9 @@ fn directory_names_with_limit(
     let read_limit = max_entries.saturating_add(1);
     let names = directory_names_bounded(directory, Some(read_limit))?;
     if names.len() > max_entries {
-        anyhow::bail!("secure directory traversal exceeds maximum entry count {max_entries}");
+        return Err(
+            crate::traversal_limit::DirectoryLimitExceeded::entry_count(max_entries).into(),
+        );
     }
     Ok(names)
 }
@@ -1908,7 +1910,9 @@ fn directory_names_with_limit_until(
         Some(deadline),
     )?;
     if names.len() > max_entries {
-        anyhow::bail!("secure directory traversal exceeds maximum entry count {max_entries}");
+        return Err(
+            crate::traversal_limit::DirectoryLimitExceeded::entry_count(max_entries).into(),
+        );
     }
     Ok(names)
 }
@@ -9925,11 +9929,11 @@ where
                 if let Some(state) = budget.as_ref()
                     && frame.depth >= state.max_depth
                 {
-                    anyhow::bail!(
-                        "secure directory traversal exceeds maximum depth {} at {}",
+                    return Err(crate::traversal_limit::DirectoryLimitExceeded::depth(
                         state.max_depth,
-                        display.display()
-                    );
+                        Some(display.display().to_string()),
+                    )
+                    .into());
                 }
                 let child_names = if let Some(state) = budget.as_deref_mut() {
                     let names =
@@ -12508,10 +12512,13 @@ mod tests {
                 },
                 |_relative, _file| Ok(()),
             )
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
 
-        assert!(error.contains("maximum entry count 2"), "{error}");
+        assert_eq!(
+            crate::traversal_limit::DirectoryLimitExceeded::in_chain(&error),
+            Some(&crate::traversal_limit::DirectoryLimitExceeded::entry_count(2)),
+            "{error:#}"
+        );
         assert_eq!(callbacks, 0, "overflow must be rejected before callbacks");
 
         std::fs::remove_dir_all(dir.path().join("c")).unwrap();
@@ -12522,9 +12529,12 @@ mod tests {
                 |_relative, _directory| Ok(false),
                 |_relative, _file| Ok(()),
             )
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("maximum entry count 0"), "{error}");
+            .unwrap_err();
+        assert_eq!(
+            crate::traversal_limit::DirectoryLimitExceeded::in_chain(&error),
+            Some(&crate::traversal_limit::DirectoryLimitExceeded::entry_count(0)),
+            "{error:#}"
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -12543,8 +12553,12 @@ mod tests {
                 |_relative, _directory| Ok(false),
                 |_relative, _file| Ok(()),
             )
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
+        let limit = crate::traversal_limit::DirectoryLimitExceeded::in_chain(&error)
+            .expect("a walk over its depth is refused with the typed limit");
+        assert_eq!(limit.limit, crate::traversal_limit::DirectoryLimit::Depth);
+        assert_eq!(limit.value, 1);
+        let error = error.to_string();
         assert!(error.contains("maximum depth 1"), "{error}");
 
         let unsupported = tempfile::tempdir().unwrap();

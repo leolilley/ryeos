@@ -184,6 +184,20 @@ pub const ACCEPTED_TESTIMONY_IMMUTABLE: CallerRefusal = CallerRefusal {
     message: "a different remote qualification testimony or acceptance policy is already accepted at this coordinate; re-qualification at the origin is the remedy",
 };
 
+/// A tree to import or capture has more entries than the node's limit.
+pub const EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED: CallerRefusal = CallerRefusal {
+    code: "external_content_entry_limit_exceeded",
+    class: RefusalClass::Caller,
+    message: "the tree has more entries than the node's external-content entry limit allows",
+};
+
+/// A tree to import or capture is deeper than the node's limit.
+pub const EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED: CallerRefusal = CallerRefusal {
+    code: "external_content_depth_limit_exceeded",
+    class: RefusalClass::Caller,
+    message: "the tree has more directory levels than the node's external-content depth limit allows",
+};
+
 /// Every declared refusal.
 pub const ALL: &[CallerRefusal] = &[
     VAULT_STORE_REFUSED,
@@ -201,6 +215,8 @@ pub const ALL: &[CallerRefusal] = &[
     UPLOAD_CAPABILITY_OTHER_PRINCIPAL,
     LARGE_OBJECT_CHUNK_HASH_MISMATCH,
     PRODUCT_TRANSFER_OTHER_OPERATOR,
+    EXTERNAL_CONTENT_ENTRY_LIMIT_EXCEEDED,
+    EXTERNAL_CONTENT_DEPTH_LIMIT_EXCEEDED,
 ];
 
 #[cfg(test)]

@@ -48,6 +48,7 @@ pub mod subordinate_process;
 pub mod task;
 pub mod test_hooks;
 pub mod time;
+pub mod traversal_limit;
 pub mod tree_entry;
 pub mod userns_probe;
 pub mod vault;
