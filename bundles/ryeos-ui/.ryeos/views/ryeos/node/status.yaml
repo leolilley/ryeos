@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-18T16:25:10Z:9fc0e14267a22980bb688fa6d59924431d448c6a55045e7bb555c07dd7a88653:ed25519.1DNdP6+s7HcUxX5RXGlYSSNFsSxD5xaEVtxBRnjIcwJGCsLYtkMohJiBfdNaEZF6M20uH1K42xAR4GAoGOoeAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: node-status
+version: "1.0.0"
+description: Node status detail (provenance first)
+
+widget: key_value
+sources:
+  default:
+    ref: service:node/status
+    params: {}
+projections:
+  detail:
+    - node_id
+    - version
+    - revision
+    - build_date
+    - started_at
+    - uptime_seconds
+    - active_threads
+    - bind
+    - isolation
+    - thread_projection
+    - pending_head_transitions
+    - accounting
+refresh:
+  on_hint: [thread, activity]

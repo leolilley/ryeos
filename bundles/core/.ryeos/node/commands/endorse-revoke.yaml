@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-18T16:24:33Z:7ca6522dda018ab693e2b7d552da0e124e0a72796a7988437a306d5869be681d:ed25519.miglYvRx5U9WRq52Vp+kuG+SVYSg7UKs9q+eSn+D6jvVLdpR543B7Zlk6UlpJnz5hphZyDO8lJQt/PmfCvvGAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- endorse
+- revoke
+description: Withdraw one recorded endorsement by digest
+help:
+  usage: "ryeos endorse revoke --endorsement <digest> [--reason <text>]"
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: execute_ref
+  execute: service:endorsements/revoke
