@@ -41,6 +41,7 @@ fn named_owners_must_name_someone() {
         scope: GrantScope::NamedOwners(Vec::new()),
         resources: None,
         pass_on: true,
+        conditions: Vec::new(),
     }])
     .unwrap_err();
     assert_eq!(error.field, "capabilities[0].scope.named_owners");

@@ -107,21 +107,34 @@ pub fn read_installed_role(app_root: &Path, name: &str) -> Result<Role> {
 
 const ROLE_ITEM_MAX_BYTES: u64 = 1024 * 1024;
 
+/// The scope a first holder holds to unlock the node's own keys at start.
+pub const KEY_UNLOCK_SCOPE: &str = "ryeos.offline.node.keys.unlock";
+
 /// The offline operations as direct capabilities of a first holder's grant,
-/// from the operation table: each exact scope at scope any. Each entry states
-/// whether it may be passed on: one only the local signer may ask for is
-/// kept, every other may be.
+/// from the operation table: each exact scope at scope any. One that only a
+/// request from this node's own machine may ask for is kept by its holder and
+/// counts only when the request shows the `local_socket` fact; every other
+/// may be passed on and has no condition.
 pub fn first_holder_offline_capabilities() -> Vec<GrantCapability> {
     crate::offline_operation::table::operations()
         .iter()
         .map(|spec| {
             let capability = GrantCapability::any(spec.scope());
-            if spec.local_signer_only {
-                capability.kept()
+            if spec.local_socket_only {
+                capability
+                    .kept()
+                    .when(ryeos_node_runtime::condition::Condition::LocalSocket {})
             } else {
                 capability
             }
         })
+        .chain(std::iter::once(
+            // Unlocking the node's own keys at start. Nothing reads it until a
+            // row adds encrypted node keys; the entry is the grant it asks for.
+            GrantCapability::any(KEY_UNLOCK_SCOPE)
+                .kept()
+                .when(ryeos_node_runtime::condition::Condition::LocalSocket {}),
+        ))
         .collect()
 }
 
