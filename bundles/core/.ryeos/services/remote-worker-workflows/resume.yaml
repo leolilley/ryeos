@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-23T08:05:57Z:2c9d652cd776e8577bea57408666fb45bae14998a1919c4a016465fb40825fde:ed25519.jHwfBesqNxkbljsuorfBgJGgtNZjvHaT2HUWmHAnsz+NnI708YhlrB2a/4PlfIn92v5T3/XI0idZVWZcY9dJAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote-worker-workflows.resume
+owner:
+  record_kind: remote_worker_workflow
+  request_field: source_work_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+record_thread: true
+result_retention: full
+required_caps: ["ryeos.execute.service.remote/admin"]
+schema:
+  source_work_id: string
+description: "Explicitly drive one retained operator-owned remote-worker workflow: recover launch contact or observe its exact target Graph terminal and candidate-result testimony. A pending target remains running; completion returns allowed_next_action=pull_result."
+# Drives a retained workflow owned by the identity whose key started it; another identity's is not found.
+disclosure: {}

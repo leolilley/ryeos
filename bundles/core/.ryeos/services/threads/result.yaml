@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-23T08:05:59Z:ae563b2e63cfaec555feef8d4510271b9df214bb87829755cbad579ebba30ee0:ed25519.pEZuoRT2/PDXphHfi5kXQmvoTS42cZTc11q69O5dUDQhtYvz+WLH8gF4TPC7AkofCp2FuAfeMvuYJuNivbZVCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "result"
+kind: service
+endpoint: threads.result
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+record_thread: false
+required_caps: ["ryeos.execute.service.threads/result"]
+schema:
+  thread_id: string
+description: "Get the body a thread finished with, for a caller whose scope reaches the thread's owner"
+# The body is the thread's own finished output: one declared content leaf for a caller whose scope reaches the thread's owner (judged as threads/get is, so a thread outside the caller's scope answers as one that does not exist). It is bounded and refused when larger, never cut. threads/get names it only by result_digest.
+disclosure:
+  principal:
+    - "/thread_id"
+    - "/result_digest"
+    - "/result"
+  max_result_bytes: 1048576
