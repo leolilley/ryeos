@@ -1,0 +1,29 @@
+{
+  "artifacts": [],
+  "edit_counts_unavailable": "not_settled",
+  "result_digest": null,
+  "thread": {
+    "chain_root_id": "T-00000000-0000-4000-8000-0000000000c1",
+    "created_at": "<time>",
+    "current_site_id": "site:answer-table",
+    "execution": {
+      "supports_continuation": false,
+      "supports_operator_followup": false
+    },
+    "executor_ref": "native:answer-table",
+    "finished_at": null,
+    "item_ref": "directive:answer-table/item",
+    "kind": "directive",
+    "launch_mode": "wait",
+    "origin_site_id": "site:answer-table",
+    "project_authority": {
+      "base_snapshot_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "started_at": null,
+    "status": "created",
+    "successor_thread_id": null,
+    "thread_id": "T-00000000-0000-4000-8000-0000000000c1",
+    "updated_at": "<time>",
+    "upstream_thread_id": null
+  }
+}
