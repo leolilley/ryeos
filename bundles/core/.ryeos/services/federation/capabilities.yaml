@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-18T16:24:46Z:6cb9f9a531da4dba3f94bda275fcb5600f509e992bfd07533b7dd692d549aa51:ed25519.Z7d2Aqq5GNsMo7a+A1XX4gW5w2BBXXH6xALMpKvTRqfJ8XJ/27SvoSL0QDcacfXUFgsrD8QEBcpVfNAPAOnoBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: federation.capabilities
+owner:
+  none: true
+issues_authority: false
+required_caps: []
+schema: {}
+description: "Advertise distributed-substrate protocol capabilities for peer handshakes"
+disclosure:
+  principal:
+    - "/protocol"
+    - "/identity/principal_id"
+    - "/identity/fingerprint"
+    - "/identity/site_id"
+    - "/object_kinds"
+    - "/services"
+    - "/limits"

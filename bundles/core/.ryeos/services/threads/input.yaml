@@ -1,0 +1,30 @@
+# ryeos:signed:2026-12-18T16:24:50Z:26dfbb8a1a8aed3c4af454cc54248a19f1e58deb9b0ff95b0df3153d5f698e59:ed25519.0ixVVIXsENvU/X6VMAvBIEESQf5+n+OTFYB+dVpczzEepBxrhTjtmPTxgP98s/XrIeTzfiDWkkCQ9ZvVvHWJAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "input"
+kind: service
+endpoint: threads.input
+owner:
+  record_kind: thread
+  request_field: [target.thread_id]
+  when_absent: creates
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.threads/input"]
+schema:
+  input: string
+  target: object
+  intent: string?
+  title: string?
+description: "Deliver operator input to a fresh execution identity or an existing thread target"
+disclosure:
+  principal:
+    - "/thread_id"
+    - "/delivery"
+    - "/notice"
+    - "/pending"
+    - "/execution/supports_continuation"
+    - "/execution/supports_operator_followup"
+    - "/rebind/applied"
+    - "/rebind/reason"
+  free_text:
+    - "/rebind/names"

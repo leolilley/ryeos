@@ -1,0 +1,24 @@
+# ryeos:signed:2026-12-20T02:15:26Z:f1d1e8be1544136ec937b595700a77ed816f56058bc4727efc5dd0ad246365b4:ed25519.WxGxm2TS6d2r2uji3jHKqVtUv3srdBO7gQhfrahZfzWoUWDV5ebWiX/BmFNQjD07r+gUms1B8pm51cItGoR3Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The role of the MCP server's key: read its own threads and nothing else.
+# The server is a key holder under a grant of its own, so the threads it
+# starts are its own, and each capability is at scope own: the service judges
+# the thread's owner against the caller. It holds no way to launch anything,
+# to grant authority, to record an endorsement or to cancel. An owner may
+# replace this list with the tools or projects the server's work needs.
+capabilities:
+  - name: ryeos.execute.service.threads/list
+    scope: own
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+  - name: ryeos.execute.service.threads/get
+    scope: own
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+  - name: ryeos.execute.service.threads/result
+    scope: own
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+expiry_required: false

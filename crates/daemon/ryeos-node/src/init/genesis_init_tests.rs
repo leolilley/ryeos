@@ -1,0 +1,801 @@
+//! A first initialization writes the node's genesis and the grants it names;
+//! a supplied operator key needs its custody stated, and a stated custody
+//! that the node's own finding contradicts is refused.
+
+use super::*;
+use ryeos_node_runtime::condition::{Condition, KeyCustody};
+
+fn workspace_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|p| p.join("bundles").is_dir())
+        .expect("workspace root with bundles/ directory")
+        .to_path_buf()
+}
+
+fn make_opts(state: &Path) -> InitOptions {
+    InitOptions {
+        app_root: state.to_path_buf(),
+        bind: None,
+        uds_path: None,
+        source_dir: workspace_root().join("bundles"),
+        trust_files: vec![workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml")],
+        node_profile: Some("standard".to_owned()),
+        host_class: Some("local".to_owned()),
+        substrate_identity: Some(
+            SubstrateIdentity::new(
+                format!("sha256:{}", "1".repeat(64)),
+                1,
+                Some("standard".to_owned()),
+                Some("local".to_owned()),
+            )
+            .unwrap(),
+        ),
+        replace_node_policy_generation: false,
+        policy_carry: Default::default(),
+        replace_substrate_identity: false,
+        confirm_substrate_identity_replacement: false,
+        invalidate_bindings: Vec::new(),
+        skip_preflight: true,
+    }
+}
+
+fn node_key(state: &Path) -> Ed25519SigningKey {
+    lillux::crypto::load_signing_key(&state.join(".ryeos/node/identity/private_key.pem"))
+        .expect("node key")
+}
+
+fn held_key(dir: &Path) -> PathBuf {
+    let path = dir.join("operator.pem");
+    lillux::crypto::create_signing_key(&path).expect("held key");
+    path
+}
+
+fn ceremony(supplied: SuppliedOperatorKey) -> InitOperatorCeremony {
+    InitOperatorCeremony {
+        profile: InitOperatorProfile::default(),
+        entropy_contribution: None,
+        supplied_key: Some(supplied),
+        holders: Vec::new(),
+    }
+}
+
+fn code(error: &anyhow::Error) -> String {
+    let text = format!("{error:#}");
+    text.split(": ")
+        .find(|part| part.starts_with("genesis_") || part.starts_with("profile_genesis_role"))
+        .unwrap_or(&text)
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn a_first_init_writes_its_genesis_and_grants_naming_only_roles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let report = run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let genesis = genesis::read_node_genesis(&state, &node.public_key())
+        .unwrap()
+        .expect("a first init writes a genesis");
+    assert_eq!(genesis.node.role, "node-own");
+    assert_eq!(
+        genesis.node.key,
+        format!("fp:{}", report.node_key_fingerprint)
+    );
+    assert_eq!(genesis.holders.len(), 1);
+    let holder = &genesis.holders[0];
+    assert_eq!(holder.key, format!("fp:{}", report.user_key_fingerprint));
+    assert_eq!(holder.role, "full");
+    assert_eq!(holder.custody, KeyCustody::NodeVolumeFile);
+
+    let dir = state.join(".ryeos/node/auth/authorized_keys");
+    let identity = ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node).unwrap();
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+        &report.user_key_fingerprint,
+        &dir,
+        &identity,
+    )
+    .unwrap()
+    .expect("the operator's genesis grant");
+    assert_eq!(grant.content.roles, ["full"]);
+    assert_eq!(
+        grant.content.capabilities,
+        super::genesis::first_holder_offline_capabilities()
+    );
+    // The rule is the full role's custody condition, as its item says.
+    assert_eq!(
+        grant.content.conditions,
+        vec![Condition::Custody {
+            accepted: vec![
+                KeyCustody::File,
+                KeyCustody::HardwareStore,
+                KeyCustody::NodeVolumeFile,
+            ],
+        }]
+    );
+    assert_eq!(grant.issued.custody, Some(KeyCustody::NodeVolumeFile));
+    let own = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+        &report.node_key_fingerprint,
+        &dir,
+        &identity,
+    )
+    .unwrap()
+    .expect("the node's own genesis grant");
+    assert_eq!(own.content.roles, ["node-own"]);
+
+    // The node's own finding gives the operator's key its custody, and the
+    // genesis statement for it agrees.
+    let trust = TrustStore::load_node_registry(&state).unwrap();
+    assert_eq!(
+        ryeos_node_runtime::condition::key_custody(
+            &state,
+            &report.node_key_fingerprint,
+            &trust,
+            &report.user_key_fingerprint,
+            None
+        ),
+        Some((
+            KeyCustody::NodeVolumeFile,
+            ryeos_node_runtime::condition::CustodyProof::FoundByNode
+        ))
+    );
+}
+
+#[test]
+fn a_run_over_an_initialized_node_writes_no_grant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let report = run_init(&make_opts(&state)).expect("init");
+    let grant = state
+        .join(".ryeos/node/auth/authorized_keys")
+        .join(format!("{}.toml", report.user_key_fingerprint));
+    fs::remove_file(&grant).unwrap();
+    run_init(&make_opts(&state)).expect("init again");
+    assert!(
+        !grant.exists(),
+        "a lost genesis grant is not written again by a later run"
+    );
+}
+
+#[test]
+fn a_supplied_key_needs_its_custody_stated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let held = tempfile::tempdir().unwrap();
+    let path = held_key(held.path());
+    let supplied = SuppliedOperatorKey::read(&path, &state).unwrap();
+    let error = run_init_with_operator_ceremony(&make_opts(&state), ceremony(supplied), |_| Ok(()))
+        .unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_custody_missing", "{error:#}");
+    assert!(
+        !state.join(".ryeos/node/genesis.json").exists(),
+        "nothing is written"
+    );
+}
+
+#[test]
+fn a_supplied_key_with_its_custody_stated_holds_the_full_role_stated_at_genesis() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let held = tempfile::tempdir().unwrap();
+    let path = held_key(held.path());
+    let supplied = SuppliedOperatorKey::read(&path, &state)
+        .unwrap()
+        .with_custody(KeyCustody::File);
+    let report =
+        run_init_with_operator_ceremony(&make_opts(&state), ceremony(supplied), |_| Ok(()))
+            .expect("init with a supplied key");
+    let genesis = genesis::read_node_genesis(&state, &node_key(&state).public_key())
+        .unwrap()
+        .unwrap();
+    assert_eq!(genesis.holders[0].custody, KeyCustody::File);
+    assert_eq!(genesis.holders[0].role, "full");
+    let trust = TrustStore::load_node_registry(&state).unwrap();
+    let custody = ryeos_node_runtime::condition::key_custody(
+        &state,
+        &report.node_key_fingerprint,
+        &trust,
+        &report.user_key_fingerprint,
+        None,
+    );
+    assert_eq!(
+        custody,
+        Some((
+            KeyCustody::File,
+            ryeos_node_runtime::condition::CustodyProof::StatedAtGenesis
+        ))
+    );
+    // The full role's custody condition accepts it.
+    let full = Condition::Custody {
+        accepted: vec![
+            KeyCustody::File,
+            KeyCustody::HardwareStore,
+            KeyCustody::NodeVolumeFile,
+        ],
+    };
+    full.judge(&ryeos_node_runtime::condition::RequestFacts {
+        custody,
+        ..Default::default()
+    })
+    .expect("a supplied file key is admitted under the full role");
+
+    // A key genesis does not name gets no custody from it.
+    assert_eq!(
+        ryeos_node_runtime::condition::key_custody(
+            &state,
+            &report.node_key_fingerprint,
+            &trust,
+            &"c".repeat(64),
+            None
+        ),
+        None
+    );
+}
+
+#[test]
+fn a_stated_custody_the_node_finds_otherwise_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let held = tempfile::tempdir().unwrap();
+    let path = held_key(held.path());
+    // The same key is also the operator key file on the node's volume, so
+    // the node finds it as node_volume_file; stating `file` contradicts it.
+    let volume = ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path();
+    fs::create_dir_all(volume.parent().unwrap()).unwrap();
+    fs::copy(&path, &volume).unwrap();
+    let supplied = SuppliedOperatorKey::read(&path, &state)
+        .unwrap()
+        .with_custody(KeyCustody::File);
+    let error = run_init_with_operator_ceremony(&make_opts(&state), ceremony(supplied), |_| Ok(()))
+        .unwrap_err();
+    assert_eq!(
+        code(&error),
+        "genesis_custody_conflicts_with_node",
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_profile_naming_a_role_no_installed_bundle_provides_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    as_if_first_run_crashed(&state);
+    let trust = TrustStore::load_node_registry(&state).unwrap();
+    let node = node_key(&state);
+    let operator = lillux::crypto::load_signing_key(
+        &ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path(),
+    )
+    .unwrap();
+    let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(&state),
+    )
+    .unwrap();
+    // The check runs after the bundles are installed: `full` is installed
+    // by now, and a role no bundle provides is refused by name.
+    let first = |roles: Option<&ryeos_node_runtime::node_policy::generation::GenesisRoles>| {
+        genesis::write_first_genesis(genesis::FirstGenesis {
+            app_root: &state,
+            roles,
+            trust: &trust,
+            node_key: &node,
+            holder_key: &operator.public_key(),
+            holder_custody: KeyCustody::NodeVolumeFile,
+            extra_holders: &[],
+            state_lock: &state_lock,
+            log_retention: test_retention(),
+        })
+    };
+    let unknown = ryeos_node_runtime::node_policy::generation::GenesisRoles {
+        first_holder: "no-such-role".to_owned(),
+        node: "node-own".to_owned(),
+    };
+    let error = first(Some(&unknown)).unwrap_err();
+    assert_eq!(code(&error), "profile_genesis_role_unknown", "{error:#}");
+    let error = first(None).unwrap_err();
+    assert_eq!(code(&error), "profile_genesis_role_missing", "{error:#}");
+    let known = ryeos_node_runtime::node_policy::generation::GenesisRoles {
+        first_holder: "full".to_owned(),
+        node: "node-own".to_owned(),
+    };
+    first(Some(&known)).expect("the installed roles are accepted, and the same genesis kept");
+}
+
+#[test]
+fn a_first_init_writes_one_log_entry_per_genesis_grant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let genesis = genesis::read_node_genesis(&state, &node.public_key())
+        .unwrap()
+        .expect("a genesis");
+    let log =
+        ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.public_key())
+            .unwrap();
+    let subjects: Vec<_> = log
+        .entries()
+        .iter()
+        .map(|entry| {
+            assert_eq!(entry.envelope.kind, genesis::GENESIS_GRANT_KIND);
+            let body = entry.body.as_ref().expect("a kept body");
+            assert_eq!(body.actor, genesis.node.identity);
+            body.subject.clone().expect("a subject")
+        })
+        .collect();
+    let mut expected = vec![genesis.node.identity.clone()];
+    expected.extend(genesis.holders.iter().map(|holder| holder.identity.clone()));
+    assert_eq!(subjects, expected);
+    assert_eq!(log.head().unwrap().body.seq, expected.len() as u64);
+    // Each entry's after is the digest of the grant file it issued.
+    let keys = std::iter::once(&genesis.node.key).chain(genesis.holders.iter().map(|h| &h.key));
+    for (entry, key) in log.entries().iter().zip(keys) {
+        let file = state
+            .join(".ryeos/node/auth/authorized_keys")
+            .join(format!("{}.toml", key.strip_prefix("fp:").unwrap()));
+        let body = entry.body.as_ref().unwrap();
+        assert_eq!(body.before, None);
+        assert_eq!(
+            body.after.as_deref(),
+            Some(lillux::cas::sha256_hex(&fs::read(&file).unwrap()).as_str())
+        );
+    }
+}
+
+fn test_retention() -> ryeos_node_runtime::authority_log::trim::Retention {
+    ryeos_node_runtime::authority_log::trim::Retention {
+        body_retention_secs: 86_400,
+        envelope_retention_secs: 86_400,
+        max_bytes: 1 << 20,
+    }
+}
+
+/// Keep only the first `keep` lines of the authority log and drop its head,
+/// as a crash between appends leaves it.
+fn cut_authority_log(state: &Path, keep: usize) {
+    let dir = ryeos_node_runtime::authority_log::authority_log_dir(state);
+    let log = fs::read_to_string(dir.join("log.jsonl")).unwrap();
+    let kept: String = log
+        .lines()
+        .take(keep)
+        .map(|line| format!("{line}\n"))
+        .collect();
+    fs::write(dir.join("log.jsonl"), kept).unwrap();
+    fs::remove_file(dir.join("head.json")).unwrap();
+}
+
+/// Take back a node's first-run completion, as a first run that crashed
+/// before completing leaves it: genesis is admitted only then.
+fn as_if_first_run_crashed(state: &Path) {
+    fs::remove_file(state.join(".ryeos/config/onboarding/init-completion.json")).unwrap();
+}
+
+fn rewrite_genesis_log(state: &Path) -> Result<()> {
+    let node = node_key(state);
+    let genesis = genesis::read_node_genesis(state, &node.public_key())
+        .unwrap()
+        .expect("a genesis");
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(state),
+    )
+    .unwrap();
+    genesis::write_genesis_log(
+        state,
+        &lock,
+        &node,
+        &test_retention(),
+        &genesis,
+        &state.join(".ryeos/node/auth/authorized_keys"),
+    )
+}
+
+#[test]
+fn a_resumed_genesis_appends_the_grants_its_log_lacks_and_refuses_a_foreign_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    as_if_first_run_crashed(&state);
+    let node = node_key(&state);
+    let read = || {
+        ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.public_key())
+            .unwrap()
+    };
+    let full: Vec<_> = read()
+        .entries()
+        .iter()
+        .map(|entry| entry.body.clone().unwrap().subject)
+        .collect();
+    assert!(full.len() >= 2, "a node grant and a holder grant");
+
+    // A log holding only the node's entry gains the holders' entries.
+    cut_authority_log(&state, 1);
+    rewrite_genesis_log(&state).expect("a resume appends what is missing");
+    let resumed: Vec<_> = read()
+        .entries()
+        .iter()
+        .map(|entry| entry.body.clone().unwrap().subject)
+        .collect();
+    assert_eq!(resumed, full);
+    // A run over a whole log appends nothing.
+    rewrite_genesis_log(&state).unwrap();
+    assert_eq!(read().entries().len(), full.len());
+
+    // A log that does not start with this node's genesis grants is refused.
+    let dir = ryeos_node_runtime::authority_log::authority_log_dir(&state);
+    fs::remove_dir_all(&dir).unwrap();
+    {
+        let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+            &ryeos_node_runtime::state_lock::default_lock_path(&state),
+        )
+        .unwrap();
+        let mut log = ryeos_node_runtime::authority_log::AuthorityLog::open(
+            &state,
+            &lock,
+            &node,
+            &test_retention(),
+            1_000,
+        )
+        .unwrap();
+        log.append(
+            &lock,
+            &node,
+            &test_retention(),
+            1_000,
+            genesis::GENESIS_GRANT_KIND,
+            ryeos_node_runtime::authority_log::Body {
+                actor: full[0].clone().unwrap(),
+                subject: full[1].clone(),
+                act: serde_json::json!({"issue": "genesis", "key": "fp:other", "role": "full"}),
+                before: None,
+                after: None,
+            },
+        )
+        .unwrap();
+    }
+    let error = format!("{:#}", rewrite_genesis_log(&state).unwrap_err());
+    assert!(error.contains("authority_log_genesis_mismatch"), "{error}");
+}
+
+#[test]
+fn a_first_run_resumed_as_init_runs_keeps_every_logged_digest_true() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    as_if_first_run_crashed(&state);
+    let node = node_key(&state);
+    let genesis = genesis::read_node_genesis(&state, &node.public_key())
+        .unwrap()
+        .expect("a genesis");
+    let grant_file = |key: &str| {
+        state
+            .join(".ryeos/node/auth/authorized_keys")
+            .join(format!("{}.toml", key.strip_prefix("fp:").unwrap()))
+    };
+    // A crash after the node's entry was logged: the resume writes the
+    // grants and then completes the log, as first run does.
+    cut_authority_log(&state, 1);
+    let node_grant = fs::read(grant_file(&genesis.node.key)).unwrap();
+    // A later second, so a grant written again would differ.
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    {
+        let trust = TrustStore::load_node_registry(&state).unwrap();
+        let operator = lillux::crypto::load_signing_key(
+            &ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path(),
+        )
+        .unwrap();
+        let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+            &ryeos_node_runtime::state_lock::default_lock_path(&state),
+        )
+        .unwrap();
+        let roles = ryeos_node_runtime::node_policy::generation::GenesisRoles {
+            first_holder: "full".to_owned(),
+            node: "node-own".to_owned(),
+        };
+        genesis::write_first_genesis(genesis::FirstGenesis {
+            app_root: &state,
+            roles: Some(&roles),
+            trust: &trust,
+            node_key: &node,
+            holder_key: &operator.public_key(),
+            holder_custody: KeyCustody::NodeVolumeFile,
+            extra_holders: &[],
+            state_lock: &lock,
+            log_retention: test_retention(),
+        })
+        .expect("the resume completes");
+    }
+    assert_eq!(
+        fs::read(grant_file(&genesis.node.key)).unwrap(),
+        node_grant,
+        "a grant the log already names is kept as written"
+    );
+    let log =
+        ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.public_key())
+            .unwrap();
+    let keys: Vec<_> = std::iter::once(&genesis.node.key)
+        .chain(genesis.holders.iter().map(|holder| &holder.key))
+        .collect();
+    assert_eq!(log.entries().len(), keys.len());
+    for (entry, key) in log.entries().iter().zip(keys) {
+        assert_eq!(
+            entry.body.as_ref().unwrap().after.as_deref(),
+            Some(lillux::cas::sha256_hex(&fs::read(grant_file(key)).unwrap()).as_str()),
+            "the entry for {key} names its grant file's digest"
+        );
+    }
+}
+
+#[test]
+fn the_genesis_rule_is_read_from_the_installed_role_item() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    let full = genesis::read_installed_role(&state, "full").unwrap();
+    assert_eq!(
+        genesis::first_holder_custody_rule(&full).unwrap(),
+        Some(Condition::Custody {
+            accepted: vec![
+                KeyCustody::File,
+                KeyCustody::HardwareStore,
+                KeyCustody::NodeVolumeFile,
+            ],
+        })
+    );
+    // A role planted in an installed bundle with another list gives that
+    // list.
+    let bundle = super::installed_bundle_names(&state)
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let installed = state
+        .join(ryeos_engine::AI_DIR)
+        .join("bundles")
+        .join(bundle);
+    assert!(
+        fs::symlink_metadata(&installed).unwrap().is_dir(),
+        "an installed bundle is a copy under the app root"
+    );
+    let roles = installed.join(ryeos_engine::AI_DIR).join("node/roles");
+    fs::create_dir_all(&roles).unwrap();
+    fs::write(
+        roles.join("planted.yaml"),
+        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\n",
+    )
+    .unwrap();
+    let planted = genesis::read_installed_role(&state, "planted").unwrap();
+    assert_eq!(
+        genesis::first_holder_custody_rule(&planted).unwrap(),
+        Some(Condition::Custody {
+            accepted: vec![KeyCustody::HardwareStore]
+        })
+    );
+    let error = genesis::read_installed_role(&state, "no-such-role").unwrap_err();
+    assert_eq!(code(&error), "profile_genesis_role_unknown", "{error:#}");
+}
+
+#[test]
+fn every_shipped_profile_names_genesis_roles_its_own_bundles_install() {
+    let bundles = workspace_root().join("bundles");
+    let profiles = bundles.join(".ryeos/node/init/profiles");
+    let mut seen = 0;
+    for entry in fs::read_dir(&profiles).expect("the shipped profiles") {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("yaml") {
+            continue;
+        }
+        seen += 1;
+        let raw = fs::read_to_string(&path).unwrap();
+        let profile: ryeos_node_runtime::node_policy::generation::NodeInitProfile =
+            serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let roles = profile
+            .genesis_roles
+            .as_ref()
+            .unwrap_or_else(|| panic!("{} names no genesis_roles", path.display()));
+        for role in [&roles.first_holder, &roles.node] {
+            assert!(
+                profile.exact_bundles.iter().any(|bundle| bundles
+                    .join(bundle)
+                    .join(".ryeos/node/roles")
+                    .join(format!("{role}.yaml"))
+                    .is_file()),
+                "{}: role `{role}` is in none of its bundles {:?}",
+                path.display(),
+                profile.exact_bundles
+            );
+        }
+    }
+    assert_eq!(seen, 16, "every shipped profile is read");
+}
+
+fn public_key_file(dir: &Path, name: &str, seed: u8) -> (PathBuf, Ed25519SigningKey) {
+    let key = Ed25519SigningKey::from_seed(&[seed; 32]);
+    let path = dir.join(name);
+    fs::write(&path, key.public_key().to_public_key_pem().unwrap()).unwrap();
+    (path, key)
+}
+
+fn holders_ceremony(holders: Vec<genesis::GenesisHolderKey>) -> InitOperatorCeremony {
+    InitOperatorCeremony {
+        profile: InitOperatorProfile::default(),
+        entropy_contribution: None,
+        supplied_key: None,
+        holders,
+    }
+}
+
+#[test]
+fn a_first_init_naming_a_second_holder_writes_a_full_grant_for_each_identity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let keys = tempfile::tempdir().unwrap();
+    let (path, second) = public_key_file(keys.path(), "second.pem", 0x51);
+    let holder =
+        genesis::GenesisHolderKey::read(&format!("{}=hardware_store", path.display()), &state)
+            .unwrap();
+    let report =
+        run_init_with_operator_ceremony(&make_opts(&state), holders_ceremony(vec![holder]), |_| {
+            Ok(())
+        })
+        .expect("init with a second holder");
+    let node = node_key(&state);
+    let genesis = genesis::read_node_genesis(&state, &node.public_key())
+        .unwrap()
+        .unwrap();
+    assert_eq!(genesis.holders.len(), 2);
+    let second_fp = compute_fingerprint(&second.public_key());
+    let entry = &genesis.holders[1];
+    assert_eq!(entry.key, format!("fp:{second_fp}"));
+    assert_eq!(entry.role, "full");
+    assert_eq!(entry.custody, KeyCustody::HardwareStore);
+    // The second holder is its key's own identity, not the first holder's.
+    assert_eq!(
+        entry.identity,
+        ryeos_engine::trust::SuccessionGraph::default()
+            .ownership_of(&second_fp)
+            .unwrap()
+            .principal
+    );
+    assert_ne!(entry.identity, genesis.holders[0].identity);
+    let dir = state.join(".ryeos/node/auth/authorized_keys");
+    let identity = ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node).unwrap();
+    for fingerprint in [&report.user_key_fingerprint, &second_fp] {
+        let grant = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+            fingerprint,
+            &dir,
+            &identity,
+        )
+        .unwrap()
+        .expect("a genesis grant for each holder");
+        assert_eq!(grant.content.roles, ["full"]);
+    }
+}
+
+#[test]
+fn a_holder_key_file_that_is_not_an_ed25519_public_key_is_refused() {
+    let state = tempfile::tempdir().unwrap();
+    let keys = tempfile::tempdir().unwrap();
+    let read = |path: &Path, custody: &str| {
+        genesis::GenesisHolderKey::read(&format!("{}={custody}", path.display()), state.path())
+    };
+    let garbage = keys.path().join("garbage.pem");
+    fs::write(
+        &garbage,
+        "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n",
+    )
+    .unwrap();
+    let error = read(&garbage, "file").unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_key_invalid", "{error:#}");
+    // A private key file is not a public key.
+    let private = keys.path().join("private.pem");
+    lillux::crypto::create_signing_key(&private).unwrap();
+    let error = read(&private, "file").unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_key_invalid", "{error:#}");
+    let (good, _) = public_key_file(keys.path(), "good.pem", 0x52);
+    let error = read(&good, "unknown").unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_custody_missing", "{error:#}");
+    let error = read(&good, "node_volume_file").unwrap_err();
+    assert_eq!(
+        code(&error),
+        "genesis_custody_conflicts_with_node",
+        "{error:#}"
+    );
+    let error = genesis::GenesisHolderKey::read("relative.pem=file", state.path()).unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_key_path_invalid", "{error:#}");
+    read(&good, "file").expect("an SPKI Ed25519 public key with a custody");
+}
+
+#[test]
+fn a_holder_named_twice_or_equal_to_the_first_holder_is_refused() {
+    let keys = tempfile::tempdir().unwrap();
+    let (path, _) = public_key_file(keys.path(), "twice.pem", 0x53);
+    let spec = format!("{}=file", path.display());
+
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let twice = vec![
+        genesis::GenesisHolderKey::read(&spec, &state).unwrap(),
+        genesis::GenesisHolderKey::read(&spec, &state).unwrap(),
+    ];
+    let error =
+        run_init_with_operator_ceremony(&make_opts(&state), holders_ceremony(twice), |_| Ok(()))
+            .unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_duplicate", "{error:#}");
+
+    // The first holder's own key named again as a holder.
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let held = tempfile::tempdir().unwrap();
+    let operator_path = held_key(held.path());
+    let operator = lillux::crypto::load_signing_key(&operator_path).unwrap();
+    let (again, _) = {
+        let path = keys.path().join("operator-public.pem");
+        fs::write(&path, operator.public_key().to_public_key_pem().unwrap()).unwrap();
+        (path, ())
+    };
+    let mut ceremony = holders_ceremony(vec![
+        genesis::GenesisHolderKey::read(&format!("{}=file", again.display()), &state).unwrap(),
+    ]);
+    ceremony.supplied_key = Some(
+        SuppliedOperatorKey::read(&operator_path, &state)
+            .unwrap()
+            .with_custody(KeyCustody::File),
+    );
+    let error =
+        run_init_with_operator_ceremony(&make_opts(&state), ceremony, |_| Ok(())).unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_duplicate", "{error:#}");
+}
+
+#[test]
+fn a_profile_that_omits_an_authority_change_field_makes_init_refuse_naming_it() {
+    let source_tree = tempfile::tempdir().unwrap();
+    let source = source_tree.path().join("source");
+    fs::create_dir_all(&source).unwrap();
+    for entry in fs::read_dir(workspace_root().join("bundles")).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if entry.path().is_dir() && !name.to_string_lossy().starts_with('.') {
+            bundle_install::copy_dir_recursive(&entry.path(), &source.join(&name)).unwrap();
+        }
+    }
+    bundle_install::copy_dir_recursive(
+        &workspace_root().join("bundles/.ryeos"),
+        &source.join(".ryeos"),
+    )
+    .unwrap();
+    let profile_path = source.join(".ryeos/node/init/profiles/standard.yaml");
+    let body =
+        lillux::signature::strip_signature_lines(&fs::read_to_string(&profile_path).unwrap());
+    let key =
+        lillux::crypto::load_signing_key(&workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"))
+            .unwrap();
+    for field in [
+        "run_on_grant_narrowing",
+        "node_may_be_sealed",
+        "one_key_change_delay_secs",
+    ] {
+        let without: String = body
+            .lines()
+            .filter(|line| !line.trim_start().starts_with(&format!("{field}:")))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_ne!(without, body, "{field} is stated by the shipped profile");
+        fs::write(
+            &profile_path,
+            lillux::signature::sign_content(&without, &key, "#", None),
+        )
+        .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(&tmp.path().join("state"));
+        opts.source_dir = source.clone();
+        let error = run_init(&opts).unwrap_err();
+        assert!(
+            format!("{error:#}").contains(&format!("authority_change_field_missing: {field}")),
+            "{field}: {error:#}"
+        );
+    }
+}
