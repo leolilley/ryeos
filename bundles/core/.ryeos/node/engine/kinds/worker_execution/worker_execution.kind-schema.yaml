@@ -1,0 +1,118 @@
+# ryeos:signed:2026-12-23T03:34:14Z:a06466be6a57a789f7eadbb4ca10eccac6224a30f70778e456fed3a04b6339e1:ed25519.rQguf1e/33X31dxxrHhz4vJ4WS6xEDv1tZGwaxbfFRoMsVf7Bz0aSRcitLVVLVl9EhJHOChUT9XBr05xTPcHAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "engine/kinds/worker_execution"
+inventory_policy:
+  admission:
+    capability_template: "ryeos.execute.{kind}.{bare_id}"
+version: "1.0.0"
+location:
+  directory: worker-executions
+resolution: []
+effective_trust:
+  include_references: false
+# Which spaces and trust classes may supply a launch root of this kind.
+# Only signed bundles supply this kind; a project or node file is ignored.
+launch_trust:
+  allowed_spaces: [bundle]
+  allowed_trust: [trusted_bundle]
+  operator_may_admit: []
+execution:
+  delegate:
+    via: runtime_registry
+  thread_profile:
+    name: worker_execution
+    root_executable: true
+    # Continuation is a property of the chain (the chain-fold and resume
+    # policies read it for every kind, and for a thread that sealed no acts),
+    # not an act a tool can decline, so it stays a fact of the kind.
+    supports_continuation: true
+    # Interrupt, follow-up and decline are the acts the thread's item signed
+    # and its launch sealed (`config.thread_acts`), read per thread. The kind
+    # declares no interrupt or follow-up fact of its own, and the loader
+    # refuses one declared beside this key.
+    acts_from_item: true
+  hooks:
+    authored_path: [hooks]
+    plan_derived: effective_hook_plan
+    events:
+      worker_execution_terminal:
+        context_contract:
+          schema: ryeos.hooks.context.v1
+          allowed_roots: [event, status]
+        allowed_results: [discard, observation]
+formats:
+  - extensions: [".yaml", ".yml"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: "#"
+composer: handler:ryeos/core/identity
+composer_config:
+  policy_facts:
+    - name: effective_caps
+      path: [requires, capabilities, declared]
+      expect: array_of_strings
+composed_value_contract:
+  root_type: mapping
+  required:
+    version: {type: single, prim: string}
+    category: {type: single, prim: string}
+    config:
+      type: single
+      prim: mapping
+      contract:
+        root_type: mapping
+        required:
+          # The word of each route of the item's route set: the thread act a
+          # call of that route is (`followup`, `interrupt` or `none`), which a
+          # service item's capability clause maps to a capability. Its shape
+          # is checked at launch, and the session start refuses a map that
+          # does not cover the admitted profile's route set exactly.
+          route_acts: {type: single, prim: mapping}
+          # How each act on a thread of this item is delivered, as signed
+          # data sealed with the launch. `none` says the item takes no such
+          # act; a missing field is refused here, never defaulted.
+          thread_acts:
+            type: single
+            prim: mapping
+            contract:
+              root_type: mapping
+              required:
+                interrupt:
+                  type: single
+                  prim: mapping
+                  contract:
+                    root_type: mapping
+                    required:
+                      mode: { type: single, prim: string, enum: [mid_turn, between_turns, none] }
+                followup:
+                  type: single
+                  prim: mapping
+                  contract:
+                    root_type: mapping
+                    required:
+                      mode: { type: single, prim: string, enum: [mid_turn, between_turns, none] }
+                decline:
+                  type: single
+                  prim: mapping
+                  contract:
+                    root_type: mapping
+                    required:
+                      reason: { type: single, prim: string, enum: [in_reply, next_prompt, none] }
+    requires: {type: single, prim: mapping}
+  optional:
+    description: {type: single, prim: string}
+    hooks: {type: single, prim: mapping}
+    limits: {type: single, prim: mapping}
+metadata:
+  rules:
+    name:
+      from: filename
+      required: true
+    version:
+      from: path
+      key: version
+    category:
+      from: relative_dir
+      required: true
+    description:
+      from: path
+      key: description

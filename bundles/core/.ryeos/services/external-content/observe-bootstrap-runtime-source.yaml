@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:05:53Z:16061db700da346630dfeeed9429008c90d576fd86c5187a4150813ccce04c30:ed25519.PEJsl+EAq56Ssao9Su7efE03KXnW3PLML1Y9GcnbGdOdBZGFL14PkGYwIhuVdOkXNAZZI/0kMn/nci4JGXC7AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.observe-bootstrap-runtime-source
+owner:
+  record_kind: bootstrap_operation
+  request_field: operation_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/observe-bootstrap-runtime-source"]
+schema:
+  operation_id: string
+description: Observe the exact created source sandbox through a bounded authenticated read-only request
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
+disclosure: {}
