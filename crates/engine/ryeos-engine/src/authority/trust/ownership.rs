@@ -441,24 +441,44 @@ impl SuccessionGraph {
                     principal: PrincipalId::solo(&format!("fp:{root}")).ok()?,
                     root_key: root,
                     current_keys,
+                    revoked_keys: Vec::new(),
                 })
             })
             .collect();
         for entry in &self.pinned {
             let bare = |fp: &str| fp.strip_prefix("fp:").unwrap_or(fp).to_owned();
-            let active: Vec<String> = entry
-                .record
-                .keys()
-                .filter(|(_, state)| *state == PrincipalKeyState::Active)
-                .map(|(fp, _)| bare(fp))
+            let keys_in = |wanted: PrincipalKeyState| -> Vec<String> {
+                entry
+                    .record
+                    .keys()
+                    .filter(|(_, state)| *state == wanted)
+                    .map(|(fp, _)| bare(fp))
+                    .collect()
+            };
+            let active = keys_in(PrincipalKeyState::Active);
+            let revoked = keys_in(PrincipalKeyState::Revoked);
+            // The record is the person's own word on their keys: a key it
+            // retired or revoked is not current whatever the registry says.
+            let not_current: Vec<String> = revoked
+                .iter()
+                .cloned()
+                .chain(keys_in(PrincipalKeyState::Retired))
                 .collect();
             if let Some(existing) = summaries
                 .iter_mut()
                 .find(|summary| summary.principal == entry.principal)
             {
+                existing
+                    .current_keys
+                    .retain(|key| !not_current.contains(key));
                 for key in active {
                     if !existing.current_keys.contains(&key) {
                         existing.current_keys.push(key);
+                    }
+                }
+                for key in revoked {
+                    if !existing.revoked_keys.contains(&key) {
+                        existing.revoked_keys.push(key);
                     }
                 }
             } else if let Some((root, _)) = entry.record.keys().next() {
@@ -466,6 +486,7 @@ impl SuccessionGraph {
                     principal: entry.principal.clone(),
                     root_key: bare(root),
                     current_keys: active,
+                    revoked_keys: revoked,
                 });
             }
         }
@@ -479,6 +500,12 @@ pub struct PrincipalSummary {
     pub principal: PrincipalId,
     pub root_key: String,
     pub current_keys: Vec<String>,
+    /// Keys the principal's pinned record revoked, shown as revoked. A
+    /// revoked key is never in `current_keys`, even when the registry holds
+    /// an active entry of its own for it (the inception key of a person who
+    /// pinned it as a signer).
+    #[serde(default)]
+    pub revoked_keys: Vec<String>,
 }
 
 #[cfg(test)]
@@ -782,6 +809,42 @@ mod tests {
         assert_eq!(summary.len(), 1);
         assert_eq!(summary[0].principal, solo_of(&root));
         assert!(summary[0].current_keys.contains(&bare(&k2)));
+    }
+
+    #[test]
+    fn a_key_its_record_revoked_is_listed_as_revoked_even_with_a_registry_entry_of_its_own() {
+        use crate::authority::trust::principal_record::principal_record_for_tests;
+        // The person's inception key `root` is also a registry signer (pinned
+        // as a project author), so the registry holds an active entry for it
+        // under the same principal id. `k2` revokes it in the record.
+        let (root, k2) = (sk(1), sk(2));
+        let record = principal_record_for_tests(
+            &root,
+            &[
+                (PrincipalEventKind::AddKey, &root, &k2),
+                (PrincipalEventKind::RevokeKey, &k2, &root),
+            ],
+        )
+        .verify()
+        .unwrap();
+        let pin = PrincipalPinEntry {
+            principal: record.principal().clone(),
+            pin_id: "pin".into(),
+            record,
+        };
+        let registry = [reg(&root, SignerStatus::Active)];
+        let before = SuccessionGraph::build(&registry, &[]).principals();
+        assert_eq!(
+            before[0].current_keys,
+            [bare(&root)],
+            "the control: the registry alone lists it"
+        );
+        let graph = SuccessionGraph::build(&registry, &[]).with_principal_records(vec![pin]);
+        let listed = graph.principals();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].principal, solo_of(&root));
+        assert_eq!(listed[0].current_keys, [bare(&k2)]);
+        assert_eq!(listed[0].revoked_keys, [bare(&root)]);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-21T10:11:04Z:e2501dbf0d03a5e43aa3d9657e2838e8ea970aed2a92b4de26a29d414040e4c8:ed25519.r+y5a1j2yye95JO6pL8k65WMTcanR18bSbhHNTnNKRqEHqJpY9+fylsZcokMinoMgeI31aTmrctJngUTevsuAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T10:32:42Z:43edd32837a49c250f2f120a04bd91833dc77f72f204b4bd241ee00ec137c6e8:ed25519.XluJpjIZ4z5M6Z36MXUYkt2TUNCi9CF3tKgQyUJpzphRzVEKj/PAXzyvLDPfBk1tyeerwo6hLbH8nEvfUN7lCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -279,16 +279,17 @@ stopped_step "revoking record pinned" pin_record record2 pin
 trust_list="$(as_key operator trust/list '{}')"
 note "trust list after the revoke: ${trust_list:0:1200}"
 python3 -I - "$principal" "$alice_fp" "$bob_fp" "${trust_list#* }" <<'PY' \
-    && pass "2. trust list shows the owner holding bob" \
-    || fail_check "2. trust list does not show the owner holding bob"
+    && pass "2. trust list shows bob current and alice only as revoked" \
+    || fail_check "2. trust list does not show bob current and alice as revoked"
 import json, sys
 principal, alice, bob, text = sys.argv[1:5]
 owners = [o for o in json.loads(text).get("owners", []) if o.get("principal") == principal]
+# Alice is also a pinned signer, so the registry holds an active entry of
+# her own under the same principal id: the list still shows her only as
+# revoked, never as a current key.
 keys = {k.removeprefix("fp:") for o in owners for k in o.get("current_keys", [])}
-# Alice's own pin as a project author is a registry entry for her solo
-# principal, which the list also shows: her standing is judged by the
-# refusals below, not by this list.
-sys.exit(0 if len(owners) == 1 and bob in keys else 1)
+revoked = {k.removeprefix("fp:") for o in owners for k in o.get("revoked_keys", [])}
+sys.exit(0 if len(owners) == 1 and bob in keys and alice not in keys and alice in revoked else 1)
 PY
 alice_call="$(as_key alice threads/list '{}')"
 case "$alice_call" in
