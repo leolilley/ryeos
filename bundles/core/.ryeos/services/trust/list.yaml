@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-18T16:24:51Z:1ccee90d2b8d2a266b9f7fda973c6d7653c8a9a91f8f03c3a1bc1cd30043880a:ed25519.MkGhy8CZVxyL/i66GEPy4xmyqh0Y7ecLklaWWYheI9If1GotHOfs3NtQYVJ2xVABTcEbyBjcLPndnDcDPzbgDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: trust.list
+owner:
+  none: true
+issues_authority: false
+availability: both
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.trust/list"]
+description: "List the node's signer registry: every pinned signer with role, scope, status and the time it was first pinned, the registry digest and the key-event chain head"
+disclosure:
+  principal:
+    - "/node_fingerprint"
+    - "/registry_digest"
+    - "/event_head/seq"
+    - "/event_head/digest"
+  free_text:
+    - "/signers"
+    - "/owners"

@@ -1,0 +1,63 @@
+# ryeos:signed:2026-12-18T16:25:06Z:bd5785dd6a298b4e7574126352167eee826ddbb84e877b63acd290b91ce727a8:ed25519.e21cJ29tQiyByQc/9JiY+SFcOFgF1YuvWuIzJUMwCLTYC4Mj7PDMSNE9CJDVc8thi1L+g8XwtHyOY1HisfXODw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/execution/occurrence"]
+name: ryeos-ui/execution/occurrence
+version: "1.0.0"
+description: Bounded exact occurrence and directly connected retained evidence for an authorized execution thread.
+endpoint: ui.ryeos.execution.occurrence
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/schema_version"
+    - "/subject"
+    - "/cursor"
+    - "/occurrence/*/id"
+    - "/occurrence/*/kind"
+    - "/occurrence/*/label"
+    - "/occurrence/*/parent_id"
+    - "/occurrence/*/status"
+    - "/occurrence/*/canonical_ref"
+    - "/occurrence/*/source_content_digest"
+    - "/occurrence/*/effective_definition_digest"
+    - "/occurrence/*/admitted_launch_capsule_hash"
+    - "/occurrence/*/event_ref"
+    - "/occurrence/*/artifact_ref"
+    - "/occurrence/*/provenance"
+    - "/evidence/*/id"
+    - "/evidence/*/kind"
+    - "/evidence/*/label"
+    - "/evidence/*/parent_id"
+    - "/evidence/*/status"
+    - "/evidence/*/canonical_ref"
+    - "/evidence/*/source_content_digest"
+    - "/evidence/*/effective_definition_digest"
+    - "/evidence/*/admitted_launch_capsule_hash"
+    - "/evidence/*/event_ref"
+    - "/evidence/*/artifact_ref"
+    - "/evidence/*/provenance"
+    - "/relations/*/id"
+    - "/relations/*/kind"
+    - "/relations/*/source_id"
+    - "/relations/*/target_id"
+    - "/relations/*/status"
+    - "/relations/*/directed"
+    - "/relations/*/provenance"
+    - "/coverage/*/state"
+    - "/coverage/*/truncated"
+    - "/coverage/*/warning_count"
+  free_text:
+    - "/occurrence/*/attributes"
+    - "/relations/*/attributes"
+  interim_free_text:
+    - "/evidence/*/attributes"  # removed by: per-chain publication
+    - "/coverage/*/warnings"  # removed by: per-chain publication
+  max_items: 12000
+  max_result_bytes: 4194304

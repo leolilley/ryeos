@@ -1,0 +1,280 @@
+[package]
+name = "ryeosd"
+version = "0.6.0"
+edition = "2024"
+description = "ryeosd daemon - Rust control plane for Rye OS"
+license.workspace = true
+repository = "https://github.com/leolilley/ryeos"
+
+[lib]
+name = "ryeosd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ryeosd"
+path = "src/main.rs"
+
+[[bin]]
+name = "ryeos-bundle-publisher"
+path = "src/bin/ryeos-bundle-publisher.rs"
+
+# Test-only tool executable behind `ryeosd::test_support::callback_probe`.
+[[bin]]
+name = "ryeos-callback-probe"
+path = "src/bin/ryeos-callback-probe.rs"
+required-features = ["test-support"]
+
+[features]
+default = []
+scheduling = ["dep:ryeos-scheduler", "dep:ryeos-scheduler-service", "ryeos-api/scheduling", "ryeos-node/scheduling", "ryeos-ui/scheduling"]
+model-provider-setup = ["ryeos-api/model-provider-setup"]
+# A development daemon that serves browser assets from the directory named by
+# RYEOS_UI_ASSET_DIR. Never enabled in a release build; without it the variable
+# is ignored.
+dev-ui-assets = ["ryeos-ui/dev-ui-assets"]
+# Propagate release-equivalent latency instrumentation and make the compiled
+# artifact profile observable through daemon build info.
+latency-profiling = ["ryeos-app/latency-profiling", "ryeos-engine/latency-profiling"]
+# Exact process-kill qualification for runtime-owned durable boundaries,
+# project apply-snapshot commit boundaries and scheduler reset stage
+# transitions. These endpoints, channels and cut selectors do not exist in
+# production daemon builds.
+crash-qualification-test-support = ["ryeos-app/crash-qualification-test-support", "ryeos-api/crash-qualification-test-support", "ryeos-executor/crash-qualification-test-support", "ryeos-scheduler-service?/crash-qualification-test-support"]
+handoff-test-support = ["ryeos-api/handoff-test-support", "ryeos-app/test-support"]
+# Exposes `ryeosd::test_support`, the real-process harness shared by the
+# end-to-end tests in `tests/`.
+test-support = [
+  "dep:tempfile",
+  "ryeos-app/test-support",
+  "ryeos-engine/test-support",
+  "ryeos-executor/test-support",
+  "ryeos-node/test-support",
+  "ryeos-node-runtime/test-support",
+]
+
+[dependencies]
+ryeos-node-runtime = { workspace = true }
+anyhow = { workspace = true }
+ryeos-runtime = { workspace = true }
+async-stream = { workspace = true }
+axum = { workspace = true, features = ["default"] }
+base64 = { workspace = true }
+clap = { workspace = true }
+directories = { workspace = true }
+form_urlencoded = { workspace = true }
+glob = { workspace = true }
+lillux = { workspace = true }
+lillux-sqlite = { workspace = true }
+rand = { workspace = true }
+rmp-serde = { workspace = true }
+ryeos-engine = { workspace = true }
+ryeos-external-execution-contract = { workspace = true }
+ryeos-isolation-protocol = { workspace = true }
+ryeos-node = { workspace = true }
+ryeos-bundle = { workspace = true }
+ryeos-state = { workspace = true }
+ryeos-scheduler-contract = { workspace = true }
+ryeos-scheduler = { workspace = true, optional = true }
+ryeos-scheduler-service = { workspace = true, optional = true }
+ryeos-accounting = { workspace = true }
+ryeos-provider-contract = { workspace = true }
+ryeos-effect-contract = { workspace = true }
+ryeos-app = { workspace = true }
+ryeos-executor = { workspace = true }
+ryeos-api = { workspace = true }
+ryeos-request-signing = { workspace = true }
+ryeos-ui = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+sha2 = { workspace = true }
+hmac = { workspace = true }
+toml = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tracing = { workspace = true }
+ryeos-tracing = { workspace = true }
+arc-swap = { workspace = true }
+tokio-stream = { workspace = true }
+once_cell = { workspace = true }
+regex = { workspace = true }
+reqwest = { workspace = true, features = ["json", "rustls-tls"] }
+ryeos-http-egress = { workspace = true }
+url = { workspace = true }
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+lillux = { workspace = true, features = ["test-support"] }
+ryeosd = { path = ".", features = ["test-support"] }
+ryeos-node-runtime = { workspace = true, features = ["test-support"] }
+ryeos-node = { workspace = true, features = ["test-support"] }
+ryeos-api = { workspace = true, features = ["handoff-test-support"] }
+ryeos-app = { workspace = true, features = ["test-support"] }
+ryeos-engine = { workspace = true, features = ["test-support"] }
+ryeos-scheduler = { workspace = true, features = ["test-support"] }
+ryeos-core-tools = { workspace = true, features = ["test-support"] }
+ryeos-runtime = { workspace = true }
+ryeos-client-base = { workspace = true }
+uuid = { workspace = true }
+ryeos-tracing = { workspace = true, features = ["test-harness"] }
+ryeos-chat-stub = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "server", "http1"] }
+hyper-util = { workspace = true, features = ["tokio", "server", "http1"] }
+bytes = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+ryeos-external-candidate-supervisor = { path = "../../tools/external-candidate-supervisor", features = ["test-support"] }
+ryeos-external-execution-contract = { workspace = true }
+ryeos-codex-runtime-verifier = { path = "../../tools/codex-runtime-verifier" }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[lints]
+workspace = true
+
+# Integration tests. Most live in family binaries, tests/<family>/main.rs,
+# found by Cargo as usual. The binaries below stay alone, each for its reason.
+
+# its ignored twenty-one-rollover test is run by name, alone, with --test-threads 1, in the long daemon e2e job.
+[[test]]
+name = "capacity_rollover_e2e"
+path = "tests/capacity_rollover_e2e.rs"
+
+# process-scope suite: run by name under sudo with --test-threads 1 and an exact pass count.
+[[test]]
+name = "claude_code_worker_follow_e2e"
+path = "tests/claude_code_worker_follow_e2e.rs"
+
+# process-scope suite: a launched worker thread's read and refusals; run by name under sudo with --test-threads 1 and an exact pass count.
+[[test]]
+name = "launch_thread_acts_e2e"
+path = "tests/launch_thread_acts_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "detached_birth_refusal_e2e"
+path = "tests/detached_birth_refusal_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "child_lineage_crash_e2e"
+path = "tests/child_lineage_crash_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "pending_removal_crash_e2e"
+path = "tests/pending_removal_crash_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "directive_compaction_crash_e2e"
+path = "tests/directive_compaction_crash_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "directive_crash_recovery_e2e"
+path = "tests/directive_crash_recovery_e2e.rs"
+
+# feature-gated (all(unix, feature = "scheduling")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "execution_history_reset_scheduler_e2e"
+path = "tests/execution_history_reset_scheduler_e2e.rs"
+
+[[test]]
+name = "epoch_cut_survival_e2e"
+path = "tests/epoch_cut_survival_e2e.rs"
+
+# includes 17 external-execution support modules by #[path] and a local mod host_backed_qualification.
+[[test]]
+name = "external_adapter_restart_e2e"
+path = "tests/external_adapter_restart_e2e.rs"
+
+# listed among the crash suite subjects in the coverage map; kept beside the other crash tests.
+[[test]]
+name = "graph_crash_recovery_e2e"
+path = "tests/graph_crash_recovery_e2e.rs"
+
+# feature-gated (all(unix, feature = "handoff-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "handoff_crash_recovery_e2e"
+path = "tests/handoff_crash_recovery_e2e.rs"
+
+# feature-gated (all(unix, feature = "scheduling")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "launch_trust_scheduler_e2e"
+path = "tests/launch_trust_scheduler_e2e.rs"
+
+# includes the external-execution signed_bundle support module by #[path], as external_adapter_restart_e2e does.
+[[test]]
+name = "leased_session_startup_e2e"
+path = "tests/leased_session_startup_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "live_root_resume_e2e"
+path = "tests/live_root_resume_e2e.rs"
+
+# process-scope suite: run by name under sudo with --test-threads 1 and an exact pass count.
+[[test]]
+name = "opencode_session_e2e"
+path = "tests/opencode_session_e2e.rs"
+
+# feature-gated (all(unix, feature = "scheduling")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "project_schedule_deploy_e2e"
+path = "tests/project_schedule_deploy_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "resume_grant_revoked_e2e"
+path = "tests/resume_grant_revoked_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "run_deadline_restart_e2e"
+path = "tests/run_deadline_restart_e2e.rs"
+
+# feature-gated (all(unix, feature = "scheduling")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "scheduler_authority_e2e"
+path = "tests/scheduler_authority_e2e.rs"
+
+# process-scope suite: run by name under sudo with --test-threads 1 and an exact pass count.
+[[test]]
+name = "session_secret_delivery_e2e"
+path = "tests/session_secret_delivery_e2e.rs"
+
+# sets process environment (TMPDIR, PROBE_RUST_LOG) in ignored probes run with --test-threads 1.
+[[test]]
+name = "stub_probes_e2e"
+path = "tests/stub_probes_e2e.rs"
+
+# a source guard: guards are found by their tests/*guard*.rs path and run by name.
+[[test]]
+name = "compiled_service_handlers_guard"
+path = "tests/compiled_service_handlers_guard.rs"
+
+# a source guard: guards are found by their tests/*guard*.rs path and run by name.
+[[test]]
+name = "install_boundary_guard"
+path = "tests/install_boundary_guard.rs"
+
+# needs the release-authority bundle set and a process-scope enclosure: routed by its coverage entry (bundle_set, isolation) to the process-scope job.
+[[test]]
+name = "bundle_release_bootstrap_e2e"
+path = "tests/bundle_release_bootstrap_e2e.rs"
+
+# needs the bundle-source bundle set: routed by its coverage entry (bundle_set) to the bundle-set job.
+[[test]]
+name = "bundle_source_node_e2e"
+path = "tests/bundle_source_node_e2e.rs"
+
+# needs a process-scope enclosure with a small memory envelope: routed by its coverage entry (isolation) to the process-scope job.
+[[test]]
+name = "job_memory_limit_e2e"
+path = "tests/job_memory_limit_e2e.rs"

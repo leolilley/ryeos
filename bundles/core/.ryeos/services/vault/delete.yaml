@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:24:51Z:f8be8e6f25d8fba29447a869a16f79b3f4ccc094f98b9c2fee6604e03dd71767:ed25519.f3Y0Dw6Mr3hpOFqc7MHmr7JwvILNMgNjzBVK0zx6xTpd7mxetV83nBfjPt5iNIfjwXfFzxwqQmM6EUBeB9ikAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: vault.delete
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.vault/delete"]
+schema:
+  name: string
+description: "Delete a secret from the node vault"
+disclosure:
+  principal:
+    - "/name"
+    - "/deleted"

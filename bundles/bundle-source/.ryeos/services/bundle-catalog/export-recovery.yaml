@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-18T16:24:27Z:9a888e6525b514dce9a61451577e6463978385a27eeb05f32d11d9992865cac2:ed25519.wzyG21huGNq6yYdpoNlZMQYSfFC/hCqfsnihM11uURhWUbA5iMXzhYQAaUr5czN/qhdGgmZMBL1j11ZLFM3sBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: export-recovery
+version: "1.0.0"
+description: Export one exact catalog checkpoint and its explicitly retained immutable closures for disaster recovery.
+endpoint: bundle-catalog.export-recovery
+owner:
+  none: true
+issues_authority: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-catalog/export-recovery"]
+schema:
+  catalog_namespace: string
+disclosure:
+  principal:
+    - "/schema"
+    - "/kind"
+    - "/catalog_namespace"
+    - "/catalog_publication_attestation_hash"
+    - "/bundle_publication_policy_section_digest"
+    - "/node_policy_generation_digest"
+    - "/object_hashes"
+    - "/blob_hashes"
+    - "/large_object_hashes"
+  max_items: 4096
+  max_result_bytes: 8388608

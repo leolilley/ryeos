@@ -1,0 +1,31 @@
+# ryeos:signed:2026-12-18T16:24:51Z:e5e5217ca2b1a1734fc0174d9c3fee0ae0486e30b48b2f0afb584aee08cde846:ed25519.Oe3yUuHoZneQ9Z0PKudvILEAyYnscMfCE+A9V7+qBn8lbaEoGO0osF8exbzB0bPYLdl/eTuHq3EfXwvLF8JfDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: worker-executions.validate-candidate-closure-and-base
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.worker-executions/validate-candidate-closure-and-base"]
+schema: {chain_root_id: string, candidate_snapshot_hash: string, candidate_validation_hash: string}
+description: Validate canonical closure and admitted-base ancestry for one frozen candidate.
+disclosure:
+  principal:
+    - "/chain_root_id"
+    - "/placement_thread_id"
+    - "/state"
+    - "/candidate_snapshot_hash"
+    - "/candidate_validation_hash"
+    - "/qualification"
+    - "/publication_authority"
+    - "/evidence/schema"
+    - "/evidence/checks/canonical_snapshot_closure"
+    - "/evidence/checks/base_ancestry"
+    - "/evidence/candidate_snapshot_hash"
+    - "/evidence/candidate_validation_hash"
+    - "/evidence/base_snapshot_hash"
+    - "/evidence/candidate_tree_hash"
+    - "/evidence/base_tree_hash"
+    - "/evidence/candidate_policy_hash"
+    - "/evidence/changed_path_count"
+    - "/evidence/changed_paths_digest"
+    - "/evidence/object_count"
+    - "/evidence/blob_count"
