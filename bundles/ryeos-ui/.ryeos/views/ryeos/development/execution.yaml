@@ -1,0 +1,95 @@
+# ryeos:signed:2026-12-18T16:25:09Z:6a77690117e6dada078b00860f2cc1508ab87985517bb59014bd7541c3ef6723:ed25519.7r8Cf+PkLfK5w8i1mYVaIyVSPQfwFXrq65xvCi4vpf5aWEXrJKOv2F5Mh3cTqtR5UZ2ymW8ARJREj1+oqe46Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: development-execution
+title: Execution
+version: "1.0.0"
+description: Bounded execution field for the explicitly selected work placement
+
+widget: field
+sources:
+  execution:
+    ref: service:ui/ryeos-ui/field/execution
+    params:
+      thread_id: "@facet:selection.work.thread"
+      max_depth: 16
+      max_nodes: 160
+      expansions: []
+projections:
+  schema_version: ryeos.ui.field.projection.v1
+  groups:
+    - { id: execution, label: Work in motion, layout: flow }
+    - { id: evidence, label: Evidence, layout: stack, aggregate: { mode: count } }
+  layers:
+    - { id: execution, label: Execution, default_visible: true }
+    - { id: evidence, label: Evidence, default_visible: true }
+  entity_rules:
+    - match: { source: execution, kind: thread }
+      set:
+        role: thread
+        group: execution
+        layer: execution
+        shape: diamond
+        emphasis: strong
+        tone:
+          field: status
+          map: { completed: good, running: accent, failed: danger, cancelled: warn, timed_out: danger }
+          default: neutral
+    - match: { source: execution, kind: graph_run }
+      set:
+        role: graph-run
+        group: execution
+        layer: execution
+        shape: hex
+        emphasis: strong
+        tone:
+          field: status
+          map: { completed: good, running: accent, failed: danger }
+          default: neutral
+    - match: { source: execution, kind: occurrence }
+      set:
+        role: occurrence
+        group: execution
+        layer: execution
+        shape: rect
+        tone:
+          field: status
+          map: { completed: good, running: accent, retry: warn, suspended: warn, failed: danger, cancelled: warn, timed_out: danger, skipped: neutral }
+          default: neutral
+    - match: { source: execution, kind: hook_observation }
+      set:
+        role: observation
+        group: evidence
+        layer: evidence
+        shape: capsule
+        fill: hollow
+        tone: neutral
+    - match: { source: execution, kind: hook_failure }
+      set:
+        role: failure
+        group: evidence
+        layer: evidence
+        shape: capsule
+        fill: hollow
+        tone: danger
+  relation_rules:
+    - match: { source: execution, kind: contains }
+      set: { layer: execution, stroke: solid, directed: true }
+    - match: { source: execution, kind: executes_node }
+      set: { layer: execution, stroke: solid, directed: true }
+    - match: { source: execution, kind: observes }
+      set: { layer: evidence, stroke: dotted, directed: true }
+selection:
+  change: select
+  activate: select
+affordances:
+  - id: select
+    label: Inspect
+    visible_when: { field: kind, equals: occurrence }
+    invoke:
+      plane: ui
+      facet: selection.execution
+      merge:
+        entity_id: "{record.id}"
+      open_view: view:ryeos/development/occurrence
+refresh:
+  on_facet: selection.work
+  on_hint: [thread, activity]

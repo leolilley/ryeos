@@ -1,0 +1,22 @@
+# ryeos:signed:2026-12-24T00:48:28Z:b4d093e5801597ca717e11a1a47a22d2e71b837866489b40a309b5a8283317f6:ed25519.VK6nSXRIYSe8+OEb5MBiysjOE6VTuolzYGAE+XChIjdZgrTpBRddGlrU8VXwYU9qUmKk1rDI4lzp/i/Bh1IWBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: launch
+version: "1.0.0"
+description: Consumes a launch token, establishes a browser session, sets a session cookie.
+endpoint: ui.launch
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: both
+required_caps:
+  - ryeos.execute.service.ui/launch
+disclosure:
+  principal:
+    - "/session_id"
+    - "/redirect"
+    - "/cookie"
+  public:
+    - "/session_id"
+    - "/redirect"
+    - "/cookie"

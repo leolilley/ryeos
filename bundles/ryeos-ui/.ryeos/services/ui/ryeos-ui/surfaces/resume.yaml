@@ -1,0 +1,33 @@
+# ryeos:signed:2026-12-23T08:06:02Z:f4fef24cb4bd59041522c570514f5c8803396fbbb0f9ae9c15a5d20529a59119:ed25519.Pz11UuJVeaHhSmMK30jjxBjnNK+AazDle5lPaO8h8Oc6dJTIZZ47fg60eo7BsuI9Qt0ZmhqJyElxIDrPE4hSCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/surfaces/resume"]
+name: ryeos-ui/surfaces/resume
+version: "1.0.0"
+description: Resume one principal-owned saved Surface with its explicit authored origin and all ordered particular tabs under fresh admission.
+endpoint: ui.ryeos.surfaces.resume
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+record_thread: false
+ui_dispatch: session_local
+ui_result_effect: resume_particular_surface
+schema:
+  id: string
+  expected_revision: integer
+  view_set_expected_revision: integer
+  creation_request_id: string
+disclosure:
+  principal:
+    - /ui_transition/kind
+    - /ui_transition/presentation_id
+    - /ui_transition/creation_request_id
+  interim_free_text:
+    - /particular_surface  # removed by: m4
+    - /particular_selection  # removed by: m4
+    - /ui_transition/surface  # removed by: m4
+    - /ui_transition/attachment  # removed by: m4
+    - /ui_transition/tab_attachments  # removed by: m4
+    - /ui_transition/opening  # removed by: m4

@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-23T08:05:55Z:15bdcad318924ad4ab5746481ec599ea8c4403dd42dace46d87a9fa2e318c095:ed25519.sYDErpWFFWQ/Sg+UDArKikbC6QCPeCSUMMoRaxQLcNRTEns6OY/ZgHBNQZSjdKCP0vUUuwvbuZZ8q7uWNrBcDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.renew-key
+owner:
+  none: true
+issues_authority: true
+requires_fresh_act: true
+required_caps: ["ryeos.execute.service.identity/renew-key"]
+schema:
+  fingerprint: string
+  lifetime_secs: number?
+description: "Renew an authorized-key grant with a new expiry. Only the principal that granted the key or the node operator may renew it; the grantee cannot extend its own grant."
+disclosure:
+  principal:
+    - "/fingerprint"
+    - "/principal_class"
+    - "/scopes"
+    - "/previous_expires_at"
+    - "/expires_at"
+    - "/schedules/resealed"
+    - "/schedules/paused/*/schedule_id"
+    - "/schedules/paused/*/reason"
+    - "/schedules/paused/*/already_paused"
+  free_text:
+    - "/label"
+    - "/authorized_by"
