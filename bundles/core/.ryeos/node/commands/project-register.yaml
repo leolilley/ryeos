@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T01:39:48Z:f32bb7712e43a05b4afe4219bd392385b9be47b90155e5ec83bf418a2a67d6f1:ed25519.Rc1SsgAPAURG0TOjthblX+TxgtmMCYsFi1IaNzM2kZGyg860M9oi4m8CbRY+ss87wkXEWXtlzCkdzvESNKgWDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [project, register]
+description: "Register a live checkout under its project name on a stopped node"
+help:
+  usage: "ryeos project register [OPTIONS] <PATH>"
+  examples:
+    - "ryeos project register"
+  options:
+    - flag: --name
+      summary: "The project name; defaults to the name the checkout declares"
+    - flag: --owner
+      summary: "The owning principal, pid:v1:<64 hex>; defaults to the node's operator"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_project_register
+  resolve: package
+  availability: any

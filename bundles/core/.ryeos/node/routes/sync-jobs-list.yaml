@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:41Z:9e7fd67892b60b1906d203a28c09122dd15b10125f61aa26d8d8c730fc6a7153:ed25519.jjeYqkFP4h5UKIatQAqgxeFKydKFO3iGofZDdSq/0xUC4NbBYu5WAQ5ndiPtU92rdAI1sJwPkz2E6SyQAQs2Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: sync/jobs/list
+path: /sync/jobs/list
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1048576
+  timeout_ms: 10000
+  concurrent_max: 32
+response:
+  mode: json
+  source: service:sync/jobs/list
