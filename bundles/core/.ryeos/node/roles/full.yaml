@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-23T20:40:34Z:af4ed4892261f83adffe03f2d459d0ba649ef49d6fbe1e261a2bf481c0870a45:ed25519.vHW65Iz0IhMqy5pO40KwWY8ZhQ8gwSok0e9mjZixLL8ePLsUMIXpyCot8FmCV2DCM+BbLtelGT5PJDDgeNsKDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The full role: every capability at scope any, including one a bundle
+# installed later adds. An owner may replace the wildcard with a list.
+# The wildcard needs a key not held in a browser's non-extractable store;
+# a key with no stated custody is refused under it. A holder may pass on
+# what it holds, and no more.
+capabilities:
+  - name: "*"
+    scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+    pass_on: true
+  # A wildcard never carries the stop: a request that stops the node needs
+  # this exact name, so a role that lists names instead of `*` can leave it out.
+  - name: ryeos.execute.service.offline-operations/stop
+    scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+# The longest delegation a holder of this role may sign for a remote, in
+# seconds (30 days). The delegate service reads it; it has no default.
+limits:
+  delegation_lifetime_secs: 2592000
+expiry_required: false
+notice_before_end_days: 0
+data_period_days: 0
+allow_short_notice_end: false
+leaver_role: leaver
