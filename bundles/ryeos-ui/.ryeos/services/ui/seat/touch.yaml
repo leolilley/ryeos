@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-23T08:06:03Z:6fb1d483e914dfd5806dff1f3416b22cf04cf86357323c2032d7589d6248d044:ed25519.8yzChdPDJ6ydNF3dKm0Sd6lYh9Era+hi6qMI4SpIQDgTHy/MzfQ4OhV26S7AGOYjPM8pKf9n2PP1KD65nvlmBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: seat-touch
+version: "1.0.0"
+description: Refresh the runtime presence lease for the browser session seat
+endpoint: ui.seat.touch
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+requires_fresh_act: false
+# Lifecycle routes preserve the authenticated browser context directly.
+# session_local is reserved for invocation through a compiled UI binding.
+ui_dispatch: verified
+record_thread: false
+availability: daemon_only
+schema:
+  thread_id: string
+disclosure:
+  principal:
+    - "/presentation_id"
+    - "/thread_id"
+    - "/touched"

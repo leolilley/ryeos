@@ -1,0 +1,8 @@
+# ryeos:signed:2026-12-18T16:24:29Z:971947741f1e3d786b1daf071396579d2a718c7c6ef4d6fae6e63cc074e8f190:ed25519.8/3Vu3mGCGsQqKmvGKxgS7FCoKZFF5yTP17sJHf0Is3/AFm1XhYYGSgaaiqHf5knCgDrM5dk+zfL+86EFnJaDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: clients
+version: 0.1.0
+description: Client libraries for a node's signed HTTP API; used by callers, not by the node
+provides_kinds: []
+requires_kinds:
+- tool
+uses_kinds: []

@@ -1,0 +1,9 @@
+# ryeos:signed:2026-12-18T16:24:31Z:b41fad57d6c30792b998335b22f8f8449033cdd319f099fb3a64f227e0ec99e7:ed25519.o3ifqc9xxjjvtA/fox6LfXKKZp0GBY24MptyDIVqwsV4uIek6QaBGA9x0j2tSkrnrOjJpZuRxs3QDSDodeftDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: handler
+name: direct-execution-evidence
+category: ryeos/core
+serves: execution_evidence_projector
+abi_version: v3
+binary_ref: bin/x86_64-unknown-linux-gnu/ryeos-direct-execution-evidence
+required_caps: []
+description: Projects one callback-free direct terminal result without child calls.
