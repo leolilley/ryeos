@@ -1,0 +1,71 @@
+# ryeos:signed:2026-12-18T16:25:11Z:d0bf5ff1e3b5c2cf2a01b13f8ef2d607aedda88179afa73cc7935487fab69015:ed25519.1kqIsde6eOeXcVh7kN2D8fYq3rrK84zUMZ/5vEjly3ff/30iUL3DMQP5IIMex7fV1qaKfdLw6f5eKiYEfpMPBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: assistant-work-evidence
+title: Evidence
+version: "1.0.0"
+description: Retained execution facts for the selected work placement without inferred success
+
+widget: sections
+sources:
+  detail:
+    ref: service:ui/ryeos-ui/thread/inspect
+    params:
+      thread_id: "@facet:selection.work.thread"
+
+sections:
+  - title: Evidence coverage
+    source_channel: detail
+    collection: evidence_coverage
+    projection:
+      primary: subject
+      meta: reason
+      tone:
+        field: state
+        map: { unavailable: warn, available: good }
+        default: neutral
+  - title: Execution posture coverage
+    source_channel: detail
+    collection: execution_coverage
+    projection:
+      primary: state
+      meta: reason
+      tone:
+        field: state
+        map: { available: good, unavailable: warn }
+        default: neutral
+  - title: Execution
+    source_channel: detail
+    collection: execution_meta
+    projection:
+      primary: value
+      meta: label
+  - title: Outcome coverage
+    source_channel: detail
+    collection: outcome_coverage
+    projection:
+      primary: state
+      meta: reason
+      expand:
+        fields: [state, reason, thread_status]
+  - title: Outcome
+    source_channel: detail
+    collection: result
+    projection:
+      primary: outcome_code
+      meta: error
+      tone:
+        field: outcome_code
+        map: { ok: good, error: danger }
+        default: neutral
+  - title: Artifacts
+    source_channel: detail
+    collection: artifacts
+    projection:
+      identity: artifact_id
+      primary: artifact_type
+      meta: artifact_id
+      expand:
+        fields: [artifact_id, artifact_type, metadata]
+
+refresh:
+  on_facet: selection
+  on_hint: [thread, activity]
