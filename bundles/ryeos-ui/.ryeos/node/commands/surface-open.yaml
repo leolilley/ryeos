@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:25:04Z:69a86e7d9f3cc3971d230cbc15de21ec24f3745748a29b491b847187fd56a995:ed25519.4NdpcoPVmjeqX3NDlD6QsKo+s2VRAUAO0ILa+kfRAs9pLgLMAQUuyWcXUbJHMtU/1B1/h2J/lsHtWY3XJIrHCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- surface
+- open
+description: Open a surface in the selected renderer
+forms:
+- slots:
+  - field: surface
+project:
+  resolution: optional
+  bind_parameter: project
+  no_project_flag: true
+dispatch:
+  kind: execute_ref
+  execute: client:ryeos/surface-open

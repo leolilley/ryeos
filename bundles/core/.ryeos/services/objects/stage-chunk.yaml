@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-18T16:24:47Z:966188e372d239a3b1ecb6377a2cab1c5cac2627f5610d65ac1a98c6088e860f:ed25519.QC3uErHyh2NiaRSsgDhTLiX++2co8loYuWg9xsWBh5yrNa7njxhCMxvyo/JWbUHX3Wl/LoshXdwjUBRic/ZaDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: objects.stage-chunk
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.objects/stage-chunk"]
+schema:
+  staging_id: string
+  namespace: string
+  hash: string
+  total_size: integer
+  offset: integer
+  data: string
+  manifest_hash: string?
+description: "Stage one bounded chunk (base64, at most 512 KiB decoded) of a blob or a large object into an owned durable stage; resumable, and returns {staging_id, namespace, hash, staged_bytes, complete}"
+disclosure:
+  principal:
+    - "/staging_id"
+    - "/namespace"
+    - "/hash"
+    - "/staged_bytes"
+    - "/complete"
