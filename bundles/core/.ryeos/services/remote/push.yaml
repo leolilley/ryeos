@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-23T08:05:58Z:d9722c4fcdfc9376e3e76be13fe289ddcc0cd9d717774e8f9c3dcf53ad378276:ed25519.rfCod+os9nE3e//kpA6Oo2GyyGgfyIQTwfzPniJwqmNVvfnTwAaknuEeALJBBETa01ffwt47rJWNEd9ABPPZAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.push
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.remote/push"]
+schema:
+  remote: string?
+  project: string
+  outbound_principal: string?
+description: "Push project content to a remote node. outbound_principal is delegated (the caller, under its signed delegation) or node; it defaults to delegated unless the caller is the node itself."
+disclosure:
+  principal:
+    - "/scope"
+    - "/project_name"
+    - "/snapshot_hash"
+    - "/tree_hash"
+    - "/tree_entries"
+    - "/blobs_uploaded"
+    - "/blobs_skipped"
+    - "/applied"
+    - "/note"
+  free_text:
+    - "/remote_project_path"
+    - "/next_step"
