@@ -1,0 +1,31 @@
+# ryeos:signed:2026-12-25T01:39:48Z:406fcb18d240b4d2353625d7ac8d12d82596759838db05f0159a156196a3cdb4:ed25519.4XT5YwCztMGZW3qfIbnb4quwkWonkjgrZU06E7Yc546pBkMZVmWNzmWh1cz0vFHZa4re8HpAUmfG+tTdapA5DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, bundle-staging, apply]
+description: "Queue the signed request that activates a staged bundle at the node's next start"
+help:
+  usage: "ryeos node bundle-staging apply [OPTIONS] --name <NAME> --digest <DIGEST>"
+  examples:
+    - "ryeos node bundle-staging apply"
+  options:
+    - flag: --name
+      summary: "The bundle's name, as `bundle list` shows it for the stage"
+    - flag: --digest
+      summary: "The stage's tree digest, as `bundle list` shows it (64 lowercase hex)"
+    - flag: --replace
+      summary: "Install over an installed bundle of that name. Without it an installed name is refused"
+    - flag: --signing-key
+      summary: "The operator signing key (PKCS#8 PEM). Defaults to the operator key under the app root"
+    - flag: --lifetime-minutes
+      summary: "How long the request stays valid, in minutes. Defaults to the node's recorded default; at most its recorded maximum"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --now
+      summary: "Apply now: queue the request, stop the node, start it so its startup applies the request, and print the receipt. The node is stopped gracefully, as `ryeos stop` does: running threads are given their grace and the rest are recovered when the node restarts; they are not waited for or named. A node that is already stopped is only started"
+    - flag: --wait-secs
+      summary: "With --now: how long to wait for the node to stop, in seconds. Defaults to 60; at most 600"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_bundle_staging_apply
+  resolve: package
+  availability: any

@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-25T02:04:41Z:937bcaf824ade125c6846a102ceff507838a6d3147c3dcdc3c9fbabb9497e1f3:ed25519.sT/d2CTWjFQ3JrLlRQ5tMi7x2uekjsppwFZUFCt8W0uLPSZ3Tal9fUBAX6vqjtppN/PUYV/VJLXcJqz/XLxsDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [bundle, resign]
+description: "Re-sign every item of a bundle source tree under a replacement publisher key given by path; reads no node; writes the source and, beside it, a staging directory and .publisher-locks/"
+help:
+  usage: "ryeos bundle resign --source <DIR> --signing-key <FILE> --fingerprint <HEX> --registry-root <DIR>... [--registry-publisher fp:<HEX>]... [--json]"
+  examples:
+    - "ryeos bundle resign --source bundles/mine --signing-key /keys/publisher.pem --fingerprint <HEX> --registry-root bundles/core"
+  options:
+    - flag: --source
+      summary: "The bundle source tree to re-sign"
+    - flag: --signing-key
+      summary: "The replacement publisher's private key (PKCS#8 PEM), as an absolute path to a file readable by its owner only"
+    - flag: --fingerprint
+      summary: "The fingerprint (64 hex characters) of the key at --signing-key"
+    - flag: --registry-root
+      summary: "A dependency bundle root that supplies kind schemas and parsers, with its publisher's `PUBLISHER_TRUST.toml` at the root; repeat for each, at least one"
+    - flag: --registry-publisher
+      summary: "The fingerprint (`fp:<64 hex>`) of the publisher of a registry root; repeat for each. Every root's publisher must be named, except the official publisher's"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_bundle_resign
+  resolve: package
+  availability: any
