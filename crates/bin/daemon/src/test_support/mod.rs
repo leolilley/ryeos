@@ -1824,6 +1824,27 @@ impl DaemonHarness {
         Ok(())
     }
 
+    /// Send `signal` to the daemon child and wait for it to end, returning how
+    /// it ended. For a test that needs the daemon to die by a signal its own
+    /// handler can record, not SIGKILL.
+    #[cfg(unix)]
+    pub async fn end_daemon_by_signal(
+        &mut self,
+        signal: i32,
+    ) -> anyhow::Result<std::process::ExitStatus> {
+        let pid = self
+            .child
+            .id()
+            .context("the daemon child has no process id")?;
+        lillux::fatal_signal::send_signal(pid, signal)
+            .with_context(|| format!("kill({pid}, {signal}) failed"))?;
+        let status = tokio::time::timeout(Duration::from_secs(10), self.child.wait())
+            .await
+            .context("the daemon did not end within 10s of the signal")??;
+        let _ = std::fs::remove_file(&self.uds_path);
+        Ok(status)
+    }
+
     /// SIGKILL the daemon child and wait for it to exit and for the
     /// UDS socket to disappear. Does **not** re-spawn — call
     /// [`respawn_with`] afterward.
