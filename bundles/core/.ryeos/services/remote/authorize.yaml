@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-18T16:24:48Z:baaca25da970190aa0207a8a91912ea6fc868ed5eee769213b3d752197a4a563:ed25519.hexDlcFlMecgatBBK19D6N9DgfKIAn8dOSXsAWZXYW74v2D97LDGa+AyiBgjQ8iSXAXc9EMdfTlCLzg+Vrf6Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.authorize
+owner:
+  none: true
+issues_authority: true
+required_caps: ["ryeos.execute.service.remote/admin"]
+schema:
+  remote: string?
+  public_key: string
+  label: string
+  scopes: string[]
+description: "Authorize a key on a remote node"
+disclosure:
+  principal:
+    - "/fingerprint"
+    - "/scopes/*"
+    - "/created_at"
+  free_text:
+    - "/label"
+    - "/granted_by"

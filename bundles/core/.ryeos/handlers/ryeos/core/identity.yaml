@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:24:31Z:6a6f1724028f294b1caf7695a2b175c9ecbc0c48e6af2915ea221d4a12c24436:ed25519.XY7elgCG65D+1TaFrwIZV/lRxuGEXKKDwfLvNa5EBRo5a4LQbdsh298i92cvqf4+1zz5grNlvc9leljC+ItwCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/core
+name: identity
+kind: handler
+serves: composer
+binary_ref: bin/x86_64-unknown-linux-gnu/rye-composer-identity
+abi_version: "v3"
+required_caps: []
+description: "Identity (no-op) composer handler"
+cache:
+  mode: content_addressed

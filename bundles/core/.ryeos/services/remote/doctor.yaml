@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-18T16:24:48Z:e5ed076e3f5e952d3125bc71c92ae09619cffd42fa4bfa4d0742267fa36184c6:ed25519.l0rvaevdgh9VZrAMcnn5zpBEwU7Gfe64lwffnhQcKzLjOBgV6t2SU/CoAo3cdzuEvZoohajdLV2nACuhWdTTCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.doctor
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.remote/doctor"]
+schema:
+  remote: string?
+  project: string?
+description: "Diagnose remote node authorization and project setup"
+# Setup diagnostics carry probe error text, repair commands and local config paths; the node operator only.
+disclosure: {}

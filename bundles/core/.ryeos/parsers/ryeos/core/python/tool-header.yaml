@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-18T16:24:41Z:5596be02389513e98f046993fcb479fd592fb7e90f63f41e69319b2ffd9db67d:ed25519.6fvWpWtkTRTl2b31nO4GhEB/27F8mBCikoTGt2AR/L0JU5hvtTlk9tYDL7pTHlki6ekQg59BYYiQpc5dwcrtCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "1.0.0"
+category: "ryeos/core/python"
+description: "Python comment-YAML tool metadata parser"
+handler: "handler:ryeos/core/yaml-header-document"
+parser_api_version: 1
+parser_config:
+  require_header: true
+  forms:
+    - kind: comment_marker
+      marker: ryeos-tool
+      comment_prefix: "#"
+      allow_after_shebang: true
+cache:
+  mode: content_addressed
+output_schema:
+  root_type: mapping
+  required: {}

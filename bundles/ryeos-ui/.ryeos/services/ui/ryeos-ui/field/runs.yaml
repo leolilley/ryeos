@@ -1,0 +1,54 @@
+# ryeos:signed:2026-12-18T16:25:07Z:ad14892a99ab3f5d1e6b9928f8eb2228ad2d02c7b94b1d233a0e0f20565c7326:ed25519.3xPqCkQ/9m4MdnzXUhVCuKEA0MYAY6IdCp7YE2HCLDqq3XcBjEw1anRS7XAtUa1bwaHH6VBKxTWYgxWk1YQaCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/runs"]
+name: ryeos-ui/field/runs
+version: "1.0.0"
+description: Returns bounded project, item, definition, and opaque-facet scoped run-summary facts.
+endpoint: ui.ryeos.field.runs
+owner:
+  record_kind: project
+  request_field: [project_path]
+  when_absent: node_wide
+non_owner_refusal: not_found
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/schema_version"
+    - "/source"
+    - "/subject"
+    - "/revision"
+    - "/cursor"
+    - "/replay"
+    - "/truncated"
+    - "/expansions"
+    - "/entities/*/id"
+    - "/entities/*/kind"
+    - "/entities/*/label"
+    - "/entities/*/parent_id"
+    - "/entities/*/status"
+    - "/entities/*/canonical_ref"
+    - "/entities/*/source_content_digest"
+    - "/entities/*/effective_definition_digest"
+    - "/entities/*/admitted_launch_capsule_hash"
+    - "/entities/*/event_ref"
+    - "/entities/*/artifact_ref"
+    - "/entities/*/provenance"
+    - "/relations/*/id"
+    - "/relations/*/kind"
+    - "/relations/*/source_id"
+    - "/relations/*/target_id"
+    - "/relations/*/status"
+    - "/relations/*/directed"
+    - "/relations/*/provenance"
+  free_text:
+    - "/entities/*/attributes"
+    - "/relations/*/attributes"
+    - "/previews"
+    - "/metrics"
+    - "/warnings"
+  max_items: 12000
+  max_result_bytes: 4194304

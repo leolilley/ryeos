@@ -1,0 +1,22 @@
+# ryeos:signed:2026-12-18T16:24:46Z:d08c50371b2bbf877efab71e8ae283d6fe8a6a07b4f14a281fccdea4d2d2f1e3:ed25519.MINFr2zA90TxipwdCjX166qRfjgrzqob32VA3Li+6lkbvPQcJiuiV700sIPTeQ5qEvQ5vaNZKD3+QgtiCGXMBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: node.locality.groups
+owner:
+  none: true
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+required_caps:
+  - ryeos.execute.service.node/locality/groups
+description: "Which of the operator's nodes share a boot, storage or account: this node's facts compared with each configured remote's, graded, with did-not-answer and not-granted kept apart from unknown"
+disclosure:
+  principal:
+    - "/schema"
+    - "/as_of"
+    - "/groups"
+    - "/invalid_declarations/*/label"
+    - "/invalid_declarations/*/code"
+  max_items: 1024
+  max_result_bytes: 1048576

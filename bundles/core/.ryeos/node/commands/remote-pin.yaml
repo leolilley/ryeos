@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-18T16:24:36Z:8a3133592a7b1b379d3af857384fa1b9c3eb6249cb60a3eb6cb3c69f0819c99d:ed25519.cZOQHC66Bmy4C2jO5B2Dh21GxSpUX8cGh6Vx2My1oyGmpHfO2tM8GBg+jdA4nAQtDtl6mTEctkCg5BoM6ziUAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- pin
+description: Pin a remote node from its descriptor without contacting it
+forms:
+- slots:
+  - field: remote
+help:
+  usage: ryeos remote pin <name> --descriptor <file>
+dispatch:
+  kind: execute_ref
+  execute: service:remote/pin
