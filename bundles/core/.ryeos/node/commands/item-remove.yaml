@@ -1,0 +1,22 @@
+# ryeos:signed:2026-12-22T00:04:33Z:a221e13c022a0616d4503831c47ef4af24abefb88d5ab532bdc315fec034d758:ed25519.RkIFywucHVSuQ2no/Pyv1OLV70t+CONPohti7YbwcdXKcZXHucA8qsk5XZdIyZhTlXCqjrZoUA13AcZGXb9dAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [item, remove]
+description: Remove a project item with your operator key, in this CLI, and record the removal as a signed tombstone revision
+help:
+  usage: "ryeos [--project <path>] item remove <canonical-ref>"
+  examples:
+    - "ryeos --project . item remove directive:agent/drafts/old-plan"
+forms:
+  - slots:
+      - field: item_ref
+        matcher: canonical_ref
+project:
+  resolution: required
+  default: discover_upward_ai
+  bind_parameter: project_path
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: local_handler
+  handler: item_remove
+  resolve: node

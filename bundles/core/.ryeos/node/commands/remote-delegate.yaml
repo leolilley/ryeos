@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-22T00:04:33Z:075af6213f4dd06cbccb3ba581c9e3ef47333a22e30e2ffc8930a5a4762cc6b2:ed25519.aTq2FZfYb941JJtXWDm1ycJsHeaFH6OXomugGHd50T6s/fNFpEB2VKhXhtL6khcdvUM3T5lj6mKI6Pa1b469Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- delegate
+description: Sign a bounded delegation that lets this node act for you on a remote
+help:
+  usage: "ryeos remote delegate --remote <name> --scopes <scope,scope,...> [--lifetime-secs <seconds>]"
+  examples:
+    - "ryeos remote delegate --remote hosted --scopes ryeos.execute.service.remote/run,ryeos.execute.service.remote/push --lifetime-secs 3600"
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: local_handler
+  handler: remote_delegate
+  resolve: node

@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-22T03:23:50Z:b8ff66de1419cc88d209534c1e31606a8d9491c29c67d505c001c8708d3d87e8:ed25519.WpS9uFLYc6ZTVR6QvBvdUgXfu0u7d4e0aeAnFjCk7VnYxY2ewhbeyQaDqNDr7x+lBBeLB7ppha/ZNUFDoibxDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: project.restore
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.project/restore"]
+schema:
+  project: json
+  snapshot_hash: string
+  expected_head: string
+description: "Restore an earlier project snapshot as a new version: the new snapshot has the target's tree and policy and the observed head as its parent"
+disclosure:
+  principal:
+    - "/project"
+    - "/snapshot_hash"
+    - "/restored_from"
+    - "/previous_head"
+    - "/tree_entries"
