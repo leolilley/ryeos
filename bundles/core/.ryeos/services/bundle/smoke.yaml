@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-18T16:24:43Z:1b33253b11ba5faa2ca84377a8d86718a96c7793ecad3dc543f3977483664b09:ed25519.iBdPv6F+I+fQ0zeGAMMwyj2CclZKjuoUszOCGYTfbuWXX/THy6R4lMPSUOEI3RZqrBtSMPnOzYWyein6+lkPAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.smoke
+owner:
+  none: true
+issues_authority: false
+# Cap enforcement reads the VERIFIED YAML, not the Rust descriptor — this
+# service dispatches arbitrary manifest-declared items, so it must be gated
+# here.
+required_caps:
+  - ryeos.execute.service.bundle/smoke
+schema:
+  source: string
+  keep_state: boolean?
+description: "Execute the bundle's declared smoke list (manifest.source.yaml `smoke:`) against its source tree. Runs bundle preflight first, then dispatches each entry as a normal inline thread with runtime state isolated under a temporary state root; the report carries per-entry status, thread ids, and the state root (kept on failure or with keep_state)."
+# Operator tool: runs a bundle source tree from a local path and reports state roots and thread output.
+disclosure: {}

@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-18T16:24:45Z:f77260e50eed4a932b29be398236c5befc284aa6520eb002a41a5fc053f165ae:ed25519.zIGKSN0HrhrotBU5rOuwHwllbW7WG3t4PR38s6zP7SYoslakU2JQIvn3V227xsFctErrk67dzS1rqNbLuinxAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-execution.channel-exchange
+owner:
+  none: true
+issues_authority: false
+availability: daemon_only
+record_thread: false
+required_caps: []
+description: "Exchange exact signed frames with one attached external supervisor"
+disclosure:
+  principal:
+    - "/schema"
+    - "/incoming_new"
+    - "/incoming_sequence"
+    - "/incoming_frame_digest"
+    - "/acknowledgement_frame_digest"
+    - "/outbound_frames/*/sequence"
+    - "/outbound_frames/*/frame_digest"
+    - "/outbound_frames/*/frame_base64"
+    - "/urgent_revocation_frame/sequence"
+    - "/urgent_revocation_frame/frame_digest"
+    - "/urgent_revocation_frame/frame_base64"

@@ -1,0 +1,71 @@
+# ryeos:signed:2026-12-18T16:24:52Z:7ff3f543693e204fae9a6c9eeed019eac703b27729693d8233d49eea0a700e69:ed25519.Qj2cDFEY9Jnya8RC8NeiSvQPIBRbWm6Cp6owG02DQ8NDZ6FPQZi0g7iys0TZ/Q56/zpzv/3NbEunhuXPBAeECg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: worker-placements.prepare
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.worker-placements/prepare"]
+schema:
+  operation_id: string
+  preflight_id: string
+  preflight_attestation_hash: string
+  chain_root_id: string
+  source_site_id: string
+  target_site_id: string
+  source_chain_head_hash: string
+  transfer_manifest_hash: string
+  target_project_path: string
+  project_route_digest: string
+  target_credential_profile_id: string
+  follow_delivery_reservation_attestation_hash: string?
+  source_accounting_frontier: object?
+description: Finally admit one exact target-local placement under its completed non-final preflight.
+disclosure:
+  principal:
+    - "/operation_id"
+    - "/placement_attestation_hash"
+    - "/target_runtime_seed_hash"
+    - "/target_launch_capsule_hash"
+    - "/credential_reservation/generation"
+    - "/credential_reservation/reservation_id"
+    - "/credential_reservation/subject_contract_digest"
+    - "/credential_reservation/subject_digest"
+    - "/placement/schema"
+    - "/placement/operation_type"
+    - "/placement/operation_id"
+    - "/placement/preflight_id"
+    - "/placement/preflight_attestation_hash"
+    - "/placement/follow_delivery_reservation_attestation_hash"
+    - "/placement/chain_root_id"
+    - "/placement/origin_site_id"
+    - "/placement/source_site_id"
+    - "/placement/target_site_id"
+    - "/placement/source_placement_thread_id"
+    - "/placement/successor_placement_thread_id"
+    - "/placement/source_chain_head_hash"
+    - "/placement/source_last_event_hash"
+    - "/placement/checkpoint_manifest_hash"
+    - "/placement/outer_exact_program_hash"
+    - "/placement/persistent_dependency_programs"
+    - "/placement/target_persistent_session_capsules"
+    - "/placement/target_execution_realization_hash"
+    - "/placement/target_launch_capsule_hash"
+    - "/placement/target_runtime_seed_hash"
+    - "/placement/credential_reservation/generation"
+    - "/placement/credential_reservation/reservation_id"
+    - "/placement/credential_reservation/subject_contract_digest"
+    - "/placement/credential_reservation/subject_digest"
+    # test builds only: the target's stage timings the handoff qualification reads back
+    - "/qualification_measurements/schema"
+    - "/qualification_measurements/project_materialization_ms"
+  interim_free_text:
+    - "/credential_reservation/profile_id"  # removed by: m4
+    - "/credential_reservation/owner_principal"  # removed by: m4
+    - "/credential_reservation/upstream_session_id"  # removed by: m4
+    - "/placement/credential_reservation/profile_id"  # removed by: m4
+    - "/placement/credential_reservation/owner_principal"  # removed by: m4
+    - "/placement/credential_reservation/upstream_session_id"  # removed by: m4
+    - "/placement/owner_principal"  # removed by: m4
+    - "/placement/target_operator_authority"  # removed by: m4
+    - "/placement/project_rebind"  # removed by: m4
+    - "/placement/accounting"  # removed by: m4

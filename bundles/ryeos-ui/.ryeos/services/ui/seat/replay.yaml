@@ -1,0 +1,43 @@
+# ryeos:signed:2026-12-18T16:25:08Z:89069554ad05afae0b9e679fcc9a9526b984d90135566972d6613c43abae58f4:ed25519.2jqmQNB3uL2AIj89v7j45crRN/A+Izn9RAlSmmvDS6oT9diq5bi8JicpnrXYCJQp1W+fWslI59uWHtlwf9FeAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: seat-replay
+version: "1.0.0"
+description: Resolve one exact retained seat-append receipt for idempotent retry; fixed-anchor cold history uses the authenticated seat stream
+endpoint: ui.seat.replay
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+ui_read_only: true
+# Lifecycle routes preserve the authenticated browser context directly.
+# session_local is reserved for invocation through a compiled UI binding.
+ui_dispatch: verified
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/receipt_status"
+    - "/receipt/producer_incarnation"
+    - "/receipt/operation_id"
+    - "/receipt/first_engine_seq"
+    - "/receipt/last_engine_seq"
+    - "/receipt/event_count"
+    - "/receipt/payload_digest"
+    - "/receipt/appended"
+    - "/receipt/chain_seq"
+    - "/receipt/receipt_thread_seq"
+    - "/receipt/receipt_event_hash"
+    - "/receipt/events_authority"
+    - "/receipt/events/*/event_hash"
+    - "/receipt/events/*/chain_root_id"
+    - "/receipt/events/*/chain_seq"
+    - "/receipt/events/*/thread_id"
+    - "/receipt/events/*/thread_seq"
+    - "/receipt/events/*/event_type"
+    - "/receipt/events/*/durability"
+    - "/receipt/events/*/ts"
+    - "/receipt/events/*/prev_chain_event_hash"
+    - "/receipt/events/*/prev_thread_event_hash"
+  interim_free_text:
+    - "/receipt/events/*/payload"  # removed by: m4
+  max_result_bytes: 1048576
