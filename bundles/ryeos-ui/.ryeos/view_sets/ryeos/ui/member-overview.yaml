@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-18T16:25:09Z:8fc9c7250ed05e350ebc7f5dd771a66160ddc52982954e051ef346e4ec69b3e2:ed25519.CC/V93j1y2rKdjUAcpYtiWaenasCoI/N1asCu9Vlo0o9+gh4/JGVSjELIyTVhejz14sDeBKiQXhZtc10H/WNCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+schema: 2
+id: member-overview
+title: Overview
+# Drawn as a page: no sheets, the theme's hero ground behind (look study home.png).
+presentation: page
+root:
+  type: split
+  axis: horizontal
+  ratio: 0.3
+  first:
+    type: group
+    label: Files
+    views: ["view:ryeos/project/files"]
+    active: 0
+  second:
+    type: group
+    label: Detail
+    views: ["view:ryeos/project/document", "view:ryeos/project/schedules", "view:ryeos/node/bundles", "view:ryeos/commands/grammar", "view:ryeos/surfaces/list", "view:ryeos/view-sets/library"]
+    active: 0

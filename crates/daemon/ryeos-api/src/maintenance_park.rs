@@ -1,0 +1,190 @@
+//! Parking live persistent sessions before an online GC takes its gates.
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use ryeos_app::persistent_session::{ParkedExclusiveSessions, SessionParkRefusal};
+use ryeos_app::state::AppState;
+
+/// The typed code of a GC that could not park a live session.
+pub const GC_SESSION_NOT_PARKED_CODE: &str = "gc_session_not_parked";
+
+/// What parks and releases sessions, so the ordering is testable without a
+/// daemon.
+pub trait SessionParker: Send + Sync + 'static {
+    type Held: Send + 'static;
+    fn park(
+        &self,
+        wait_millis: u64,
+        attempts: u32,
+    ) -> std::result::Result<Self::Held, SessionParkRefusal>;
+    fn ids(held: &Self::Held) -> Vec<String>;
+}
+
+impl SessionParker for ryeos_app::persistent_session::PersistentSessionPool {
+    type Held = ParkedExclusiveSessions;
+    fn park(
+        &self,
+        wait_millis: u64,
+        attempts: u32,
+    ) -> std::result::Result<Self::Held, SessionParkRefusal> {
+        self.park_exclusive_sessions(std::time::Duration::from_millis(wait_millis), attempts)
+    }
+    fn ids(held: &Self::Held) -> Vec<String> {
+        held.session_ids()
+    }
+}
+
+/// The sessions an online GC parked. Dropping it releases them, on every exit
+/// path of the GC.
+pub struct ParkedForGc<P: SessionParker> {
+    _held: P::Held,
+    ids: Vec<String>,
+}
+
+impl<P: SessionParker> ParkedForGc<P> {
+    pub fn ids(&self) -> &[String] {
+        &self.ids
+    }
+}
+
+/// Park every live session on a blocking thread. A session that cannot be
+/// parked within the declared bound refuses with the typed code, naming the
+/// session, the bound and the attempts made.
+pub async fn park_for_gc<P: SessionParker>(
+    parker: Arc<P>,
+    wait_millis: u64,
+    attempts: u32,
+) -> Result<ParkedForGc<P>> {
+    let outcome = tokio::task::spawn_blocking(move || parker.park(wait_millis, attempts))
+        .await
+        .map_err(|error| anyhow::anyhow!("session parking task failed: {error}"))?;
+    match outcome {
+        Ok(held) => Ok(ParkedForGc {
+            ids: P::ids(&held),
+            _held: held,
+        }),
+        Err(refusal) => Err(anyhow::Error::new(
+            ryeos_app::handler_error::HandlerError::Structured {
+                code: GC_SESSION_NOT_PARKED_CODE.to_owned(),
+                status: 409,
+                body: serde_json::json!({
+                    "code": GC_SESSION_NOT_PARKED_CODE,
+                    "error": refusal.to_string(),
+                    "retryable": true,
+                    "session_id": refusal.session_id,
+                    "wait_millis": refusal.wait_millis,
+                    "attempts": refusal.attempts,
+                }),
+            },
+        )),
+    }
+}
+
+/// Park the live sessions of this node under its signed maintenance policy.
+pub async fn park_live_sessions(
+    state: &AppState,
+) -> Result<ParkedForGc<ryeos_app::persistent_session::PersistentSessionPool>> {
+    let policy = state
+        .node_policy
+        .require::<ryeos_scheduler_contract::NodeMaintenancePolicy>()?;
+    park_for_gc(
+        Arc::new((*state.persistent_sessions).clone()),
+        policy.gc_park_wait_millis,
+        policy.gc_park_retries,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Log(Mutex<Vec<String>>);
+    struct Fake {
+        log: Arc<Log>,
+        refuse: bool,
+    }
+    struct Held(Arc<Log>);
+    impl Drop for Held {
+        fn drop(&mut self) {
+            self.0.0.lock().unwrap().push("release".into());
+        }
+    }
+    impl SessionParker for Fake {
+        type Held = Held;
+        fn park(&self, _wait: u64, attempts: u32) -> std::result::Result<Held, SessionParkRefusal> {
+            self.log.0.lock().unwrap().push("park".into());
+            if self.refuse {
+                return Err(SessionParkRefusal {
+                    session_id: "s1".into(),
+                    wait_millis: 5,
+                    attempts,
+                });
+            }
+            Ok(Held(Arc::clone(&self.log)))
+        }
+        fn ids(_held: &Held) -> Vec<String> {
+            vec!["s1".into()]
+        }
+    }
+
+    fn fake(refuse: bool) -> (Arc<Fake>, Arc<Log>) {
+        let log = Arc::new(Log::default());
+        (
+            Arc::new(Fake {
+                log: Arc::clone(&log),
+                refuse,
+            }),
+            log,
+        )
+    }
+
+    fn steps(log: &Log) -> Vec<String> {
+        log.0.lock().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn parks_before_the_gates_and_releases_after_resume() {
+        let (parker, log) = fake(false);
+        let parked = park_for_gc(parker, 5, 2).await.unwrap();
+        log.0.lock().unwrap().push("quiesce".into());
+        log.0.lock().unwrap().push("resume".into());
+        assert_eq!(parked.ids(), ["s1"]);
+        drop(parked);
+        assert_eq!(steps(&log), ["park", "quiesce", "resume", "release"]);
+    }
+
+    #[tokio::test]
+    async fn releases_when_the_gc_ends_in_error() {
+        let (parker, log) = fake(false);
+        let result: Result<()> = async {
+            let _parked = park_for_gc(parker, 5, 2).await?;
+            anyhow::bail!("gc failed after parking")
+        }
+        .await;
+        assert!(result.is_err());
+        assert_eq!(steps(&log), ["park", "release"]);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_is_typed_names_the_session_and_leaves_nothing_held() {
+        let (parker, log) = fake(true);
+        let error = park_for_gc(parker, 5, 2).await.err().unwrap();
+        let handler = error
+            .downcast_ref::<ryeos_app::handler_error::HandlerError>()
+            .expect("typed");
+        match handler {
+            ryeos_app::handler_error::HandlerError::Structured { code, body, .. } => {
+                assert_eq!(code, GC_SESSION_NOT_PARKED_CODE);
+                assert_eq!(body["session_id"], "s1");
+                assert_eq!(body["attempts"], 2);
+                assert_eq!(body["wait_millis"], 5);
+            }
+            other => panic!("not structured: {other:?}"),
+        }
+        assert_eq!(steps(&log), ["park"], "no release: nothing was held");
+    }
+}

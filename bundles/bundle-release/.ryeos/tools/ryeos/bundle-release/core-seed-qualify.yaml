@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-18T16:24:27Z:d51ef891cb8bd2d4477afa4dddfb57879dc4237b27e2c42a3d00a35ff18b2e6f:ed25519.IDPJppDgOZu5m4OSQ1MDdvjXH/zfAnY5S7jDW0L4EkmzNWEVqBEEDgvLs18P03Hq3nXWLWef5V4ug0Acf8fgCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/bundle-release
+name: core-seed-qualify
+version: "1.0.0"
+description: Verify the exact admitted signed Core seed without executing it.
+executor_id: tool:ryeos/bundle-release/runtime
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+filesystem_authority: captured_execution
+network_authority: isolated
+external_product_slots:
+  - {id: python, relationship_ref: config:bundle-release/execution-environment-products, relationship: python_to_core_seed_qualify, kind: tree, mount_root: execution_runtime, mount: python-gnu}
+  - id: subject
+    relationship_ref: config:release-execution/core-seed-capture-products
+    relationship: signed_core_seed_to_qualifier_input
+    kind: tree
+    mount_root: execution_runtime
+    mount: core-seed
+env_config:
+  interpreter: {type: realization_member, realization_id: python, relative_path: python/bin/python3.14}
+config:
+  command: "${interpreter}"
+  args: ["-I", "-B", {source_member: "lib/core-seed-qualify.py"}]
+  input_data: "${params_json}"
+  timeout_secs: 300

@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-22T00:04:33Z:d19df4215baf00af2e90daa25a240e2d3bf810634fe7856b9f66b262a53fc6e2:ed25519.ebQ+VPFjeOAjSy1T3CIIyAJScUwo2Zra7IIQhZceq6GTw/X9z9B9wUJot0poN3L4pPZ/T2cKYUxfgRxLr1RXDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- publish
+description: Publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI
+help:
+  usage: "ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>"
+  examples:
+    - "ryeos publish my-bundle --not-after 2027-01-31"
+forms:
+- slots:
+  - field: bundle_name
+    matcher: string
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: local_handler
+  handler: publish_bundle
+  resolve: node
