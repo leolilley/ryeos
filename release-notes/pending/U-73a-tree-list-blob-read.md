@@ -1,0 +1,7 @@
+## A project head's captured tree is read by path
+
+Two new reads answer from the caller's own project head, the tree its last push or capture kept. `tree/list` (capability `ryeos.execute.service.tree/list`) lists one directory: each entry's name, whether it is a file or a directory, and a file's size and mode, in path order. A directory with more entries than the service item's `limits.max_items` (shipped as 1000) answers the first ones and `truncated: true`; one with exactly that many answers them all. `blob/read` (capability `ryeos.execute.service.blob/read`) answers one file's bytes, base64-encoded, by its `path` or by a blob `digest` reachable from the root; a `digest` sent beside a `path` must match what the tree holds there. A blob larger than the item's `limits.max_result_bytes` (shipped as 1048576) is refused as `blob_read_over_limit` with its size and the limit named, and none of it is sent. Both name a `project_head` root and read only what the capture kept: an ignored file is not in the tree and is not listed, and no ignore rule is applied on the way out. A project that was never pushed answers `project_head_absent`.
+
+Detector: none: two new reads; no stored record changes
+Operator steps:
+- Grant `ryeos.execute.service.tree/list` and `ryeos.execute.service.blob/read` to any key that should read a project head's tree; a grant that holds every capability holds them already. To change a bound, edit `limits` in the service item and sign it; it takes effect at the next start.
