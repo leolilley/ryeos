@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:24:36Z:136d74610f5d75a1fb62c53d499f5eda3c9bd580e3b71169d4963a8295f18b3b:ed25519.yQnfYqrZO0pYQwWLBokoVSjihTEylnOB0XvU0lWWE7tYuUErlCvErPA+Gm6oc8vKB4irNR5FQ/3zvYbuQK/IBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- reconcile-project-head
+description: Explicitly converge divergent local and remote project HEADs
+forms:
+- slots:
+  - field: remote
+project:
+  resolution: required
+  bind_parameter: project
+dispatch:
+  kind: execute_ref
+  execute: service:remote/reconcile-project-head

@@ -1,0 +1,56 @@
+# ryeos:signed:2026-12-23T08:05:58Z:6092287a9a6f5ada7fa97cd8d128ff1c90c4eeea62f289603612864a9d4a2a72:ed25519.KSoaGOGqeYtSRx9wLO5S7rUsuOscZb8KaB3E7VAjK7bsJGyhakOBrIEui1TZzOkmPrfmGiwFZjBKm+UBcXSaAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: revisions.list
+owner:
+  record_kind: project
+  request_field: project_path
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+availability: both
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.revisions/list"]
+schema:
+  project_path: string
+  item_ref: string
+  limit: integer?
+  cursor: string?
+description: "List the signed revision records of one project item, oldest first, each with what was checked (signature, signer, links), the chain's standing against the node's signed head, and whether the live file is what the last record wrote"
+disclosure:
+  principal:
+    - "/file"
+    - "/item_ref"
+    - "/total"
+    - "/sound"
+    - "/head/status"
+    - "/head/seq"
+    - "/head/head_seq"
+    - "/head/tip_seq"
+    - "/next_cursor"
+    - "/records/*/seq"
+    - "/records/*/hash"
+    - "/records/*/verify/status"
+    - "/records/*/verify/scheme"
+    - "/records/*/verify/signer"
+    - "/records/*/unrecorded_change_before"
+    - "/records/*/tombstone"
+    - "/records/*/recorded_at"
+    - "/records/*/actor/fingerprint"
+    - "/records/*/actor/role"
+    - "/records/*/before_digest"
+    - "/records/*/after_digest"
+    - "/records/*/file_ext"
+    - "/records/*/provenance/authored_by"
+    - "/records/*/provenance/action"
+    - "/records/*/provenance/thread_id"
+    - "/records/*/provenance/invocation_id"
+    - "/records/*/provenance/parent_item_ref"
+    - "/records/*/provenance/authoring_capability"
+    - "/records/*/provenance/target_ref"
+    - "/records/*/provenance/content_digest"
+  free_text:
+    - "/records/*/verify/reason"
+  max_items: 200
+  max_result_bytes: 524288

@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:05:54Z:3567407592ffab204ce6efa25125e487979056a271fdbc1d9a8ed90868fb21d3:ed25519.MRZkfqVQDZC6idOVVPNUmjl0cDSKZX5gFQEA7Ia3+rhu1tHW4tuEXcutKI2t7+vUPxFnA8Ab4rNmDa2JyhIZCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.verify-runtime-snapshot-qualification
+owner:
+  record_kind: qualification_operation
+  request_field: qualification_operation_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/verify-runtime-snapshot-qualification"]
+schema:
+  qualification_operation_id: string
+description: Execute one independently admitted verifier against an exact restored qualification Sandbox; produces an observation, not a qualification claim
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
+disclosure: {}
