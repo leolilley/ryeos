@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:05:53Z:7e792b4e2c64dbfb859cc120bce7d4240ea75b0c8ffd9328c1072c4909b2c8cd:ed25519.nuM7buv7TQ44/dByER75+9nL+Jeq7foGhBm7JkCLMOQbE+DUuDQyLSzTlJHeeDja07gXol+T3LsMyLtxeuzPCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.observe-runtime-snapshot-readiness
+owner:
+  record_kind: snapshot_operation
+  request_field: operation_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/observe-runtime-snapshot-readiness"]
+schema:
+  operation_id: string
+description: Observe provider readiness for one exact bound runtime snapshot; does not qualify restored content
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
+disclosure: {}

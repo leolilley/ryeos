@@ -1,0 +1,32 @@
+# ryeos:signed:2026-12-23T08:05:59Z:06c633ad5b6b77d4e5abd16784e661b5574b1b8108bad8a4384b57d2e8b4f919:ed25519.i7E65CryEkWR+CtniGNpOXgEooM4d+rE/qTKJYP142NVwgdl4d8Dx/ZXp7OOPgRAsKt2L+k9SUOgJ5Po5hQ5AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "run_chains"
+kind: service
+endpoint: threads.run_chains
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+record_thread: false
+required_caps: ["ryeos.execute.service.threads/run_chains"]
+schema:
+  thread_id: string
+description: "List every chain of the run a thread belongs to: the root chain and each followed or spawned descendant chain, with each chain's head and how it was linked"
+limits:
+  max_chains: 1024
+disclosure:
+  principal:
+    - "/root_chain_id"
+    - "/truncated"
+    - "/chains/*/chain_root_id"
+    - "/chains/*/parent_chain_root_id"
+    - "/chains/*/parent_thread_id"
+    - "/chains/*/relation"
+    - "/chains/*/lineage"
+    - "/chains/*/spawned_event"
+    - "/chains/*/head"
+    - "/chains/*/withheld"
+  max_items: 1024
+  max_result_bytes: 1048576
