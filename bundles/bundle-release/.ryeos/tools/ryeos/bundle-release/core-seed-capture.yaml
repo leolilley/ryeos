@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-18T16:24:27Z:d1aba1cee67767ca96f560723d28ea2e845e4950a19aafc0a678430e46dc8bb5:ed25519.dm9PIsMRXTC651sW1T2ZUi2Rzn0YvATRcm66G9l8YP1FQuPEi7qPEXfz5Rc/laB1jsrx06QYovcGEtpcYpzmAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/bundle-release
+name: core-seed-capture
+version: "1.0.0"
+description: Copy the admitted unsigned Core seed and apply only its exact publisher-signed manifest.
+executor_id: tool:ryeos/bundle-release/runtime
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+filesystem_authority: captured_execution
+network_authority: isolated
+external_product_slots:
+  - {id: python, relationship_ref: config:bundle-release/execution-tool-products, relationship: python_to_core_seed_capture_tool, kind: tree, mount_root: execution_runtime, mount: python-gnu}
+  - {id: unsigned_core, relationship_ref: config:release-execution/core-seed-build-products, relationship: core_seed_to_signed_capture_tool, kind: tree, mount_root: execution_runtime, mount: unsigned-core-seed}
+env_config:
+  interpreter: {type: realization_member, realization_id: python, relative_path: python/bin/python3.14}
+config:
+  command: "${interpreter}"
+  args: ["-I", "-B", {source_member: "lib/core-seed-capture.py"}]
+  input_data: "${params_json}"
+  timeout_secs: 300

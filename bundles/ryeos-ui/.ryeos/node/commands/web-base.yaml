@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:25:04Z:b37c05ae43a2a039d2ca4acd367ee1d39a78939d50ced281d1a56047319427f6:ed25519.mWHuQzdIoEvNYqVZeeTZoXixptOF3kK+1kWuwhHaF0wx4B20BIIuI6UsswZWrouEdECtwPRreBhc8oFaeu14CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- web
+- base
+description: Open the RyeOS browser presentation with its authored observation-only Home Surface.
+defaults:
+  presentation: config:ryeos/ui/presentation
+project:
+  resolution: optional
+  bind_parameter: project
+  no_project_flag: true
+dispatch:
+  kind: execute_ref
+  execute: client:ryeos/web

@@ -1,0 +1,12 @@
+# ryeos:signed:2026-12-18T16:24:45Z:e0e144e204e0512638a6ab0944b206a80cde7403dfbeaa74869b485c8d6342c1:ed25519.wm4BCx1HgK7tyP2/ghvwm61aOClLUfUY4eD9OgsmmUL7tXSwe14SEbMqXhFN2BnKa7VWs5O6AFW1nVk4bLRTAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.unregister
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-content/unregister"]
+schema:
+  file_sha256: string
+description: "Remove the reference record of one large object held in place by an import root; the file in the root is never touched, and a lease held by a running execution refuses it"
+# Removes an in-place large-object reference; requires the local configured operator.
+disclosure: {}

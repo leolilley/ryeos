@@ -1,0 +1,58 @@
+# ryeos:signed:2026-12-22T19:58:22Z:ad9bbf78dcb7f285be99c097683c1f0bddb3a2af4d4cde0a94b0eca3a66da5f8:ed25519.+aa5jUd3tXEb6o938DaRQXeMZJ6RR5gJkwgnFZnz89jTU/P8zYYBb46b//UChLhyEmnHTZP8cWT8grChD48FDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "children"
+kind: service
+endpoint: threads.children
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+record_thread: false
+required_caps: ["ryeos.execute.service.threads/children"]
+schema:
+  thread_id: string
+description: "List child threads of a parent thread"
+disclosure:
+  principal:
+    - "/children/*/thread_id"
+    - "/children/*/chain_root_id"
+    - "/children/*/kind"
+    - "/children/*/status"
+    - "/children/*/item_ref"
+    - "/children/*/executor_ref"
+    - "/children/*/launch_mode"
+    - "/children/*/current_site_id"
+    - "/children/*/origin_site_id"
+    - "/children/*/upstream_thread_id"
+    - "/children/*/successor_thread_id"
+    - "/children/*/created_at"
+    - "/children/*/updated_at"
+    - "/children/*/started_at"
+    - "/children/*/finished_at"
+    - "/children/*/pending"
+    - "/children/*/execution/supports_continuation"
+    - "/children/*/execution/supports_operator_followup"
+    - "/children/*/acts/interrupt"
+    - "/children/*/acts/followup"
+    - "/children/*/acts/decline"
+    - "/children/*/follow/role"
+    - "/children/*/follow/display_state"
+    - "/children/*/follow/phase"
+    - "/children/*/follow/child_thread_id"
+    - "/children/*/follow/child_chain_root_id"
+    - "/children/*/follow/child_terminal_status"
+  free_text:
+    - "/children/*/requested_by"
+    - "/children/*/project_root"
+    - "/children/*/project/path"
+    - "/children/*/project/name"
+    - "/children/*/project_authority"
+    - "/children/*/lifecycle_authority"
+    - "/children/*/admitted_launch_capsule_hash"
+    - "/children/*/result_project_snapshot_hash"
+    - "/children/*/result_workspace_output_capture_hash"
+    - "/children/*/runtime"
+    - "/children/*/follow/follow_node"
+  max_items: 512
+  max_result_bytes: 1048576

@@ -1,0 +1,30 @@
+# ryeos:signed:2026-12-19T12:36:17Z:dba121dbe7bc20cb0558f0ced02d7c4ec44ed5070279275c88cd74652565a66b:ed25519.cUbUMFlmn+Te4EiBPdCebCfD1NX2YUYz2aQQ/ecjlpiRLONt23WaBZOjIONoFv2SzIQwEhzjVeLEBrvDucJfBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "commands"
+name: "wait"
+kind: service
+endpoint: commands.wait
+owner:
+  record_kind: command
+  request_field: command_id
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.commands/wait"]
+schema:
+  command_id: integer
+  timeout_ms: integer?
+description: "Wait for a command record to settle and return its latest status"
+disclosure:
+  principal:
+    - "/command_id"
+    - "/thread_id"
+    - "/command_type"
+    - "/status"
+    - "/created_at"
+    - "/claimed_at"
+    - "/completed_at"
+    - "/settled"
+    - "/timed_out"
+  free_text:
+    - "/requested_by"
+    - "/params"
+    - "/result"
