@@ -1,0 +1,177 @@
+{
+  "schema_version": "ryeos.ui.asset-manifest.v1",
+  "ui_binding_revision": "ryeos.ui.binding.v19",
+  "source_digest": "c82ef4fe2c539c1450358c671663f7ef02b4afcb57e97bf7645a52c12786b43d",
+  "assets": [
+    {
+      "route": "/ui",
+      "filename": "index.html",
+      "mime": "text/html; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "8172e368840fb5e41937ee4dfecb6d4f7c5b8fd9b2349549670377716bd26b9e",
+      "imports": [
+        "/ui/assets/ryeos_boot.js"
+      ]
+    },
+    {
+      "route": "/ui/assets/ryeos_boot.js",
+      "filename": "ryeos_boot.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "cf40b5b7ecbe326098c9389618c4d028327222d590709ec99f6e00487e38f3fc",
+      "imports": [
+        "/ui/assets/ryeos_rune.js",
+        "/ui/assets/ryeos-cjk.ttf",
+        "/ui/assets/ryeos-emoji.ttf"
+      ]
+    },
+    {
+      "route": "/ui/assets/ryeos_rune.js",
+      "filename": "ryeos_rune.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "91e785cc032a1e6e53b0ebae3f6ab29253a72f9177a2db7d994ff4a4cd33b868",
+      "imports": [
+        "/ui/assets/rune_bridge.js",
+        "/ui/assets/rune_health.js",
+        "/ui/assets/rune_pipelines.js",
+        "/ui/assets/rune_platform.js",
+        "/ui/assets/rune_image_from_url.js",
+        "/ui/assets/rune_spell_web.js",
+        "/ui/assets/rune_text_browser_platform.js",
+        "/ui/assets/rune_text_platform_text.js",
+        "/ui/assets/rune_text_web.js",
+        "/ui/assets/ryeos_rune_bg.wasm",
+        "/ui/assets/Inter-Regular.ttf",
+        "/ui/assets/Inter-Medium.ttf",
+        "/ui/assets/Inter-SemiBold.ttf"
+      ]
+    },
+    {
+      "route": "/ui/assets/rune_bridge.js",
+      "filename": "rune_bridge.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "ca2501cf5108094fc4aeb85a0d9a0b751e1959b1771a54a8751615faca2ba074",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_platform.js",
+      "filename": "rune_platform.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "acf5dbc11a5f4cd1e7ec6c20de84ae7d460174db250ddc3abc453cf9b66ee41f",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_health.js",
+      "filename": "rune_health.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "0e06cedda4200a137a5d8d7bb1923d98ef8533897fdd189dfd04adca0e03c40e",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_pipelines.js",
+      "filename": "rune_pipelines.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "0f80a483a9917b23e1e0cb0943fbc37b5be9ed1d2c7eb11dfc6e9343d20bec96",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_text_platform_text.js",
+      "filename": "rune_text_platform_text.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "e2d39ad694699c3eb18204fae9509ac1abaaeac7c977059873d4619462d7c3b9",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_image_from_url.js",
+      "filename": "rune_image_from_url.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "6643e54a2011200c0e5758c640d17a37891531f6bd834ad69d62942da17ff9f4",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_spell_web.js",
+      "filename": "rune_spell_web.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "635f08a57a6a25c0d0e63742a3a3e0e92efeea1e95a7309a388422f2156030ca",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_text_browser_platform.js",
+      "filename": "rune_text_browser_platform.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/rune_text_web.js",
+      "filename": "rune_text_web.js",
+      "mime": "application/javascript; charset=utf-8",
+      "cache": "no-cache",
+      "sha256": "972800315f80c01e4069f80642e848f31b29b732082e282500b1294179538b99",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/ryeos_rune_bg.wasm",
+      "filename": "ryeos_rune_bg.wasm.gz",
+      "mime": "application/wasm",
+      "cache": "no-cache",
+      "sha256": "08bd23b6b33db2c12f6fb86d2c41247682274d16d723e1e1b7cefbf193e96e67",
+      "imports": [],
+      "encoding": "gzip"
+    },
+    {
+      "route": "/ui/assets/ryeos-cjk.ttf",
+      "filename": "ryeos-cjk.ttf.gz",
+      "encoding": "gzip",
+      "mime": "font/ttf",
+      "cache": "no-cache",
+      "sha256": "199b2f451085c70084374dba4ee64b9b60ff93646c26b48dd4b47fb910036af2",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/ryeos-emoji.ttf",
+      "filename": "ryeos-emoji.ttf.gz",
+      "encoding": "gzip",
+      "mime": "font/ttf",
+      "cache": "no-cache",
+      "sha256": "2da9fbdc39dfa60745991459a5e4a4298a35af66df15fb3077fcca4143401203",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/Inter-Regular.ttf",
+      "filename": "Inter-Regular.ttf.gz",
+      "encoding": "gzip",
+      "mime": "font/ttf",
+      "cache": "no-cache",
+      "sha256": "8bc20f364ca84cb6d6bd422f9c6e139f1898dc181890f4e4365fb5541b90e583",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/Inter-Medium.ttf",
+      "filename": "Inter-Medium.ttf.gz",
+      "encoding": "gzip",
+      "mime": "font/ttf",
+      "cache": "no-cache",
+      "sha256": "66377866c203e4f5ea795f9812b2e2b015bf2bf15a9d6321d6ba54fc7a85bb90",
+      "imports": []
+    },
+    {
+      "route": "/ui/assets/Inter-SemiBold.ttf",
+      "filename": "Inter-SemiBold.ttf.gz",
+      "encoding": "gzip",
+      "mime": "font/ttf",
+      "cache": "no-cache",
+      "sha256": "ece247e56ef12a6cfa6c35abde0ba73da3cb8473465f42265b9453db11561376",
+      "imports": []
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-18T16:25:07Z:f12d636a6947b7573c46141857d743032df0b37f208337007dc36ac78d003e8b:ed25519.Hu/w3iHOsJoPO0DNrYCCtIiEWIrAJDG0/syXFaAX8EYnQenezedhfNHLuV4Z88XMD8SKcsYSpTvov84dzakwCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/gc/status"]
+name: ryeos-ui/gc/status
+version: "1.0.0"
+description: Read-only bounded node GC sidecar and log observations; live ownership is unknown, not inferred from file presence.
+endpoint: ui.ryeos.gc.status
+owner:
+  none: true
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - /schema_version
+    - /activity
+    - /coverage
+    - /pending_head_transitions/pending
+    - /pending_head_transitions/pending_sets
+    - /pending_head_transitions/pending_removes
+    - /pending_head_transitions/oldest_prepared_at
+    - /pending_head_transitions/oldest_age_seconds
+  free_text:
+    - /state
+    - /recent_events

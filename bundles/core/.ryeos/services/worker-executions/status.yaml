@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:24:51Z:9bcc415775b4a6268fccb1b9f3fd3fd2925c2e370f214a4acd1c5d825c2852bd:ed25519.pq3Ndxv7cHjQCxo9E1B9hPrGtbkxlYFKOvS9MCmcojxXSfFwOahAwnbtC3zsHsau3qFkdUYIKhW4hfiOeVm/Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: worker-executions.status
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.worker-executions/status"]
+schema: {chain_root_id: string}
+description: Read one owner-bound session worker execution projection.
+# Hosted worker executions are a single configured-operator trust domain; the handler requires the admitted operator, so no principal is served.
+disclosure: {}

@@ -1,0 +1,32 @@
+# ryeos:signed:2026-12-18T16:25:08Z:fd1158509699b6ff31ea235541b60dcdf8b70cf8ffea3d823450f69fed60ba36:ed25519.SHKpPliqXu5bTFcVBAd8i94sZx1vp71HHE2nouwtBSsWiRfh3TWrQE94W5xGfzZxFO4Uhuz2Y8bna5I/kIfyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/view-sets/resume"]
+name: ryeos-ui/view-sets/resume
+version: "1.0.0"
+description: Re-resolve and resume one durable particular view set without restoring session authority.
+endpoint: ui.ryeos.view-sets.resume
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+availability: daemon_only
+record_thread: false
+ui_dispatch: session_local
+ui_result_effect: resume_particular_view_set
+schema:
+  id: string
+  expected_revision: integer
+  surface_ref: string
+  creation_request_id: string
+disclosure:
+  principal:
+    - /ui_transition/kind
+    - /ui_transition/presentation_id
+    - /ui_transition/creation_request_id
+  interim_free_text:
+    - /particular_view_set  # removed by: m4
+    - /particular_selection  # removed by: m4
+    - /ui_transition/surface  # removed by: m4
+    - /ui_transition/attachment  # removed by: m4
+    - /ui_transition/tab_attachments  # removed by: m4
+    - /ui_transition/opening  # removed by: m4

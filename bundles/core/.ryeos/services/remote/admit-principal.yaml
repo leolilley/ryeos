@@ -1,0 +1,34 @@
+# ryeos:signed:2026-12-18T16:24:48Z:577121d7a17f0b03d1ab2ab41a016a0c8f8b8c82661aac3be0f2e24f684222e2:ed25519.4XsMV2HPtmP3QPpo9B6LL+C41SpLLMb3GvjwvQMX/366i1KjtgF3F9TeEOrfOBsgBGpGnrhC6fXxXudD+cp9BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.admit-principal
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.remote/admit-principal"]
+schema:
+  remote: string?
+  token: string?
+  label: string?
+  scopes: string[]?
+  signed_at: number?
+  nonce: string?
+  signature: string?
+description: "Claim a remote_principal admission token on a configured remote as the calling principal. The principal signs the claim with its own key; this node co-signs it as the origin site and forwards it. Without a signature the response carries the facts the principal needs to build the claim."
+disclosure:
+  principal:
+    - "/remote"
+    - "/origin_site_id"
+    - "/template/audience"
+    - "/template/origin_site_id"
+    - "/template/public_key"
+    - "/claim/admitted"
+    - "/claim/fingerprint"
+    - "/claim/scopes"
+    - "/claim/created_at"
+    - "/claim/principal_class"
+    - "/claim/origin_site_id"
+    - "/claim/expires_at"
+  free_text:
+    - "/url"
+    - "/claim/label"
+    - "/claim/granted_by"

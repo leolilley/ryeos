@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-18T16:24:26Z:74d1205d2c49a4e3d2ab910f7c5a3ca5bdca516330208f59e52fc9a86c6f9b24:ed25519.FgPMmZzl5ITs875gfRh/0TgMYKb6KDcrMiDimYwvqoYB+mvlApCQSbGcLpwZkfoUIwIjKhddZ2fulJNd0On5Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: catalog-request-publication
+version: "1.0.0"
+description: Authorize and compare-and-swap one exact catalog successor after verified closure upload.
+endpoint: bundle-release.catalog-request-publication
+owner:
+  none: true
+issues_authority: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/catalog-request-publication"]
+schema:
+  catalog_namespace: string
+  bundle_publication_policy_section_digest: string
+  trust_epoch: integer
+  channel: string
+  bundle_name: string
+  generation_attestation_hash: string
+  bundle_set_hash: string
+  predecessor_publication_attestation_hash: string?
+  expected_sequence: integer
+# Release authority operation: run by the node operator's release graph only; a principal is served nothing.
+disclosure: {}

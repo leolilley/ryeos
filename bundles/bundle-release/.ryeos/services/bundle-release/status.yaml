@@ -1,0 +1,33 @@
+# ryeos:signed:2026-12-22T20:30:13Z:478d12215d75c6dbac4f4560d7bc5e41223c13438634088f656349f303792a8e:ed25519.CAx7VmKb30tfPOMPc1WSOqMsIlnQcUZalVUAWb5wbDmb3QkfGd7m6TajruMaH9qBWrRewF30xQbYu9fgR4M4Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: status
+version: "1.0.0"
+description: Read bounded status and immutable product coordinates for one native release operation.
+endpoint: bundle-release.status
+owner:
+  none: true
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/status"]
+schema:
+  operation_id: string
+  include_events: boolean?
+  event_limit: integer?
+# A caller holding the exact capability reads the record of the operation it names: its ids, state, request digest, catalog namespace and the kind and hash of each output. The catalog remote (which can be a local path or a URL) and the step result (which can carry local paths and authority measurements) are shown to no one but the node operator; the error text is free text.
+disclosure:
+  principal:
+    - "/schema"
+    - "/operation_id"
+    - "/operation"
+    - "/state"
+    - "/root_thread_id"
+    - "/invoking_chain_root"
+    - "/request_digest"
+    - "/catalog/catalog_namespace"
+    - "/outputs/*/kind"
+    - "/outputs/*/hash"
+  free_text:
+    - "/error"
