@@ -1,0 +1,37 @@
+# ryeos:signed:2026-12-18T16:25:10Z:9c4776d267e892439c7b0528d80d9371f8b2cbbd72189a3de091d368b5e8f15f:ed25519.07cVyI5e5D1flW/49JqkErSTtThRQha2Way7AcMOQU3QGXrv8Zd9Iumxk7cpvvim56a3j6VFhU0c2TLQY6fjCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: node-remotes
+title: Remotes
+version: "1.0.0"
+description: Remote configuration and invalid entries; no reachability probe is performed
+
+widget: sections
+sources:
+  default:
+    ref: service:ui/ryeos-ui/remotes/list
+    params: {}
+sections:
+  - title: Configured — not probed
+    source_channel: default
+    collection: remotes
+    projection:
+      identity: name
+      primary: name
+      meta: url
+      expand:
+        fields: [name, scope, url, principal_id, site_id, config_path, project_bindings]
+  - title: Invalid configuration
+    source_channel: default
+    collection: invalid_remotes
+    projection:
+      identity: name
+      primary: name
+      meta: error
+      expand:
+        fields: [name, scope, config_path, url, error, repair_hint]
+  - title: Repair guidance
+    source_channel: default
+    collection: invalid_remotes
+    projection:
+      identity: name
+      primary: name
+      meta: repair_hint

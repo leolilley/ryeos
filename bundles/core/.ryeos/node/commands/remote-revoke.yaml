@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:24:36Z:daa8a989ddea3f43ef056467df37b440074b5ce1d27321d3905b76a0e5e46b12:ed25519.Panth0mvShIqIe6hFv+VhumLhZ2daKmbQy7hoNThvB6UMci1EKZFQrhmO/pStidqj6deCZp3iEOmn+qgZ/NQDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- revoke
+description: Revoke an authorized-key grant on a remote node
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: execute_ref
+  execute: service:remote/revoke
