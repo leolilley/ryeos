@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-23T08:05:58Z:bfd47570326819508178aaa6c1812d1878a51ad702aaee41bf029f4006430040:ed25519.//fAqkxf+h5VcRblb965NGUrPbQEpm6hm1wQazF3hZgLwLtSdt9IWmHzzio2ueNnowI486p5Ie2IAoytxUz2Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.project-status
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.remote/project-status"]
+schema:
+  remote: string?
+  project: string
+description: "Report deployed status for a bound remote project"
+disclosure:
+  principal:
+    - "/remote"
+    - "/status/project_hash"
+    - "/status/deployed"
+    - "/status/deployed_snapshot_hash"
+    - "/status/deployed_at"
+    - "/status/project_sync_scope"
+    - "/status/project_tree_hash"
+    - "/status/effective_policy_hash"
+    - "/status/tree_entries"
+    - "/status/snapshot_created_at"
+  free_text:
+    - "/local_project_path"
+    - "/remote_project_path"
+    - "/status/project_path"
+    - "/status/snapshot_source"
