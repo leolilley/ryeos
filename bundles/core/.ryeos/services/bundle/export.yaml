@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-18T16:24:42Z:c5ee08355f934f4b2e05eec7588bc317b00f7926b5ae505fcedb7e699f95ce32:ed25519.2JAvMSw9Bke5ZuuszdEHtEIo0cwtvH4Ci5d23mB1Xu/8oYcLsoCoFq7vfIaGYfxKEJaCIORYn9nLLqNw7XSYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.export
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.bundle/export"]
+schema:
+  bundle_name: string
+description: "Export an installed bundle as CAS objects. Walks the bundle directory tree, ingests every file into the node's CAS, and returns a manifest of file hashes. Each file records exactly mode 0o644 or 0o755 (the executable bit is the only content); the answer names its format, ryeos.bundle-export/v2."
+disclosure:
+  principal:
+    - "/format"
+    - "/bundle_name"
+    - "/file_count"
+    - "/total_bytes"
+    - "/entries/*/kind"
+    - "/entries/*/path"
+    - "/entries/*/hash"
+    - "/entries/*/size"
+    - "/entries/*/mode"
+  free_text:
+    - "/bundle_path"
+  max_items: 4096
+  max_result_bytes: 8388608
