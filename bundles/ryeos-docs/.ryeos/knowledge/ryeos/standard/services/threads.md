@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-21T09:27:10Z:0ebe6a356ead5c99c7466d2fb5389714a19d67407451253001ebeba8a31194a3:ed25519.iqIgoNWKs1RvNBdu/HMPXqYMgDYnaLBS0DmOWiMNW3dfzrpLCadKzSprDCTxh71IbVq6iBy6QvB4yvBKKLT4Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T17:28:27Z:6d4fff756b2c571df21d034473f2fe8ea4b8b0cd51e79be6dcc26aab69a2624c:ed25519.Cu1ibKbNEPqpNRzPGqa//6l4vC59ZoybPTRxY149R7loiAhVlQocPZJZK4PTBZiBIsX/z8U6er4TcTqY+MH2Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/services
 tags: [service, threads, lifecycle]
@@ -26,6 +26,16 @@ like any other facet change, by the caller's capability and scope over the
 thread, so a caller whose scope does not reach the thread gets not found and a
 caller without the capability is refused. The old title stays in the thread's
 events.
+
+`threads/graph-state` returns the state variables a graph thread held at one
+step, for a running or a finished graph: the walker records the state beside
+each checkpoint (`graph_state_recorded`), the latest recording of a step
+answers and names its retry attempt, and with no step the latest step answers.
+A state over its size bound answers `state_omitted` with its size. A step with
+no recording answers `graph_step_not_found`, and a thread that recorded no
+graph state at all answers `graph_state_not_recorded`. Read it with
+`ryeos thread graph-state <thread-id> [--step <n>]`; the caller needs the
+`ryeos.execute.service.threads/graph-state` capability over the thread's owner.
 
 Normal child lineage is projected from `upstream_thread_id` and runtime spawn
 events. Trace branches are different: `trace.branch` deliberately creates a
