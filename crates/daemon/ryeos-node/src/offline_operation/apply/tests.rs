@@ -189,6 +189,16 @@ impl Fixture {
 
     fn drop_bytes(&self, bytes: &[u8]) -> String {
         let name = lillux::sha256_hex(bytes);
+        // A request that names no grant digest is a local signer's: the
+        // command wrote it into the inbox on this machine. A remote
+        // operator's request names the grant it was signed under and
+        // arrives over the network.
+        let remote = SignedRequest::parse(bytes)
+            .map(|request| request.body.signer_grant_digest.is_some())
+            .unwrap_or(false);
+        if !remote {
+            self.store.record_local_arrival(&name).unwrap();
+        }
         std::fs::write(self.store.inbox_dir().join(format!("{name}.json")), bytes).unwrap();
         name
     }
@@ -298,7 +308,25 @@ impl Fixture {
             &directory,
             &fp,
             &encoded,
-            &ryeos_node_runtime::identity::GrantContent::for_tests("remote operator", &scopes),
+            &{
+                // As genesis writes them: an operation that needs the machine
+                // is granted only for a request that arrived on it.
+                let mut content = ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "remote operator",
+                    &scopes,
+                );
+                for capability in &mut content.capabilities {
+                    if super::super::table::operations()
+                        .iter()
+                        .any(|spec| spec.local_socket_only && spec.scope() == capability.name)
+                    {
+                        capability
+                            .conditions
+                            .push(ryeos_node_runtime::condition::Condition::LocalSocket {});
+                    }
+                }
+                content
+            },
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &self.node,
@@ -713,7 +741,7 @@ fn only_the_local_operator_may_reset_authorization() {
     let body = fx.remote_body(&key, &grant, SITE, "node.reset.authorization");
     fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
     fx.run();
-    assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+    assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
 }
 
 // ── Time ─────────────────────────────────────────────────────────────────
@@ -971,7 +999,7 @@ fn a_trust_request_pinned_to_an_older_registry_is_refused() {
 }
 
 /// An Operator-role signer holds no authority to create another: pinning an
-/// Operator signer is `local_signer_only`, so a key that is an active Operator
+/// Operator signer is `local_socket_only`, so a key that is an active Operator
 /// signer and holds a grant naming the pin scope is still refused, and the
 /// registry gains nothing.
 #[test]
@@ -1012,7 +1040,7 @@ fn an_operator_signer_cannot_pin_a_second_one() {
     fx.drop_input(&document);
     fx.drop_request(&SignedRequest::sign(body, &signer).unwrap());
     fx.run();
-    assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+    assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
     let registry = ryeos_engine::trust::TrustStore::load_node_registry(fx.path()).unwrap();
     assert!(
         registry.signer(&fingerprint(&second)).is_none(),
@@ -1423,6 +1451,7 @@ fn a_node_that_died_inside_a_handler_three_times_is_stuck() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     fx.store
@@ -1483,6 +1512,7 @@ fn a_node_that_died_after_the_effect_writes_the_receipt_without_rerunning_it() {
             result: Some(json!({ "done": true })),
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1517,6 +1547,7 @@ fn a_node_that_died_after_the_receipt_only_cleans_up() {
             result: Some(json!({})),
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1545,6 +1576,7 @@ fn a_node_that_died_inside_the_handler_reruns_it_against_changed_facts() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1669,6 +1701,7 @@ fn the_receipt_is_in_the_ledger_before_the_grants_are_swapped() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1690,6 +1723,7 @@ fn an_alone_operation_waits_behind_anything_applied_before_it() {
     let request = reset_request(&fx);
     let digest = request.digest().unwrap();
     let candidate = Candidate {
+        arrived_local: true,
         name: digest.clone(),
         bytes: request.to_bytes().unwrap(),
         digest,
@@ -1896,6 +1930,7 @@ fn pending_for(fx: &Fixture, request: SignedRequest, phase: Phase) -> Pending {
         result: Some(json!({ "done": true })),
         discarded_grant_digests: Vec::new(),
         started_at: "2026-10-28T00:00:00Z".to_owned(),
+        arrived_local: true,
     }
 }
 
@@ -2527,6 +2562,7 @@ fn check_at(fx: &Fixture, request: &SignedRequest) -> Result<(), Refusal> {
         node: &fx.node,
         now: lillux::time::unix_secs_now(),
         enforce_clock: false,
+        arrived_local: false,
     }
     .check(request)
 }
@@ -2863,7 +2899,7 @@ mod principal_pins {
     }
 
     #[test]
-    fn principal_pin_is_local_signer_only() {
+    fn principal_pin_needs_the_local_socket() {
         let fx = fixture();
         let record = record_adding(&[2]);
         let scope = "ryeos.offline.node.principal.pin";
@@ -2876,7 +2912,7 @@ mod principal_pins {
         fx.drop_input(&bytes);
         fx.drop_request(&SignedRequest::sign(body, &remote).unwrap());
         fx.run();
-        assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+        assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
         assert!(!principal_pins_dir(fx.path()).exists());
     }
 }
@@ -3382,7 +3418,7 @@ mod apply_staged {
         fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
         let host = StagingHost::new(Behaviour::Install);
         run_with(&fx, &host);
-        assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+        assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
         assert_eq!(host.calls.get(), 0);
     }
 
@@ -3582,7 +3618,7 @@ mod apply_staged {
         fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
         let host = StagingHost::new(Behaviour::Install);
         run_with(&fx, &host);
-        assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+        assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
         assert_eq!(host.calls.get(), 0);
         assert_eq!(stages_left(&fx), 2);
     }
@@ -3874,6 +3910,7 @@ mod apply_staged {
                 result: None,
                 discarded_grant_digests: Vec::new(),
                 started_at: stamp(-10),
+                arrived_local: true,
             })
             .unwrap();
         let host = StagingHost::new(Behaviour::Install);

@@ -315,6 +315,7 @@ fn a_key_acting_in_its_own_right_carries_its_whole_grant_and_hands_on_only_scope
                 scope: ryeos_node_runtime::grant_body::GrantScope::Own,
                 resources: None,
                 pass_on: true,
+                conditions: Vec::new(),
             });
     });
     let principal = send(&state, Arrival::Network, &key, &fp, "nonce-whole-grant").unwrap();

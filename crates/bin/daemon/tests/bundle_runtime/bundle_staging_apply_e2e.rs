@@ -291,7 +291,7 @@ async fn queue_apply(b: &DaemonHarness, arguments: &BundleApplyStagedArguments) 
     let delivery = sign_apply(b, &key, arguments).await;
     let request_digest = delivery.request.digest().expect("request digest");
     let (status, reply) = b
-        .post_json(
+        .post_json_on_operator_socket(
             "/offline-operations",
             serde_json::to_value(&delivery).expect("delivery json"),
         )
