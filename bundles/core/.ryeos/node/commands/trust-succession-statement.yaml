@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T01:39:49Z:ea17fcec2ca6687a07934c9dbdd318d00a501634aa1f109c3fad8f073bd800c4:ed25519.F7K2j+IbDeiRZsMo52I/DxcM/6RmuXD1uUnOlpDU0JOmzWj6BrQYcTzmIaDcK5KHAvbpzwnxhxHFDqzNA5zRAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [trust, succession-statement]
+description: "Write the statement that replaces a publisher key by a new one, signed by the old key you name by path; touches no node"
+help:
+  usage: "ryeos trust succession-statement --old-key <OLD_KEY> --old-fingerprint <OLD_FINGERPRINT> --new-key <NEW_KEY> --out <OUT>"
+  examples:
+    - "ryeos trust succession-statement"
+  options:
+    - flag: --old-key
+      summary: "The old publisher's private key file (PEM)"
+    - flag: --old-fingerprint
+      summary: "Fingerprint (64 hex) the old key file must have; anything else is refused"
+    - flag: --new-key
+      summary: "The new key: its PUBLISHER_TRUST.toml, or `ed25519:<base64 public key>`"
+    - flag: --out
+      summary: "Where to write the signed statement; refused when the file exists"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_trust_succession_statement
+  resolve: package
+  availability: any

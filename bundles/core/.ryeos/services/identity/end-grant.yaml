@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-23T20:00:59Z:01626bc80b85d0e62d520f2680c7720657e7ff119a7dc7725929f9eeacb90f61:ed25519.7gmYBBQX/LFdowpMbbYCc4L0Ak6I+j8zvHNvK4lA9QIFs3DYTOBvCtPF8aU57f6rxma9Q/VrRQHFigWmxogkBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.end-grant
+owner:
+  record_kind: producing_key
+  request_field: fingerprint
+non_owner_refusal: not_found
+issues_authority: true
+requires_fresh_act: true
+required_caps: ["ryeos.execute.service.identity/end-grant"]
+schema:
+  fingerprint: string
+  ends_at: string
+description: "Record, move or withdraw (`none`) the end of an authorized-key grant. From its end the grant holds only the leaver roles of its roles, each for that role's data period, then nothing. An end that gives less notice than a role the grant names requires is refused unless that role allows short notice; moving an end later or withdrawing it is not refused for notice. The one gate judges which grants a caller reaches, by the identity the grant's key acts for and the capability's scope."
+disclosure:
+  principal:
+    - "/fingerprint"
+    - "/previous_ends_at"
+    - "/ends_at"
+    - "/roles"
+    - "/schedules/resealed"
+    - "/schedules/paused/*/schedule_id"
+    - "/schedules/paused/*/reason"
+    - "/schedules/paused/*/already_paused"
+  free_text:
+    - "/label"
