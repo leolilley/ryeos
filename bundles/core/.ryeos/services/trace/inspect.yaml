@@ -1,0 +1,34 @@
+# ryeos:signed:2026-12-23T08:05:59Z:946f61c1b878197fc390923481e7c292509b643e7fb9088df9b6e525a81cd081:ed25519.3zKN73nOvTbTIg3iRiE6Si7rJFN7jSBSJQijAQWCAKDP26HxR8WcR8BD3QooBRV2hMPsfCPRcmhnOiSwXB9KCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "trace"
+name: "inspect"
+kind: service
+version: "1.0.0"
+endpoint: trace.inspect
+owner:
+  record_kind: thread
+  request_field: [thread_id, chain_root_id]
+  when_absent: refused
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+availability: both
+required_caps: ["ryeos.execute.service.trace/inspect"]
+schema:
+  thread_id: string?
+  chain_root_id: string?
+  after_chain_seq: integer?
+  limit: integer?
+description: "Inspect a thread or chain as normalized durable trace events with verifiable event refs."
+disclosure:
+  principal:
+    - "/scope/chain_root_id"
+    - "/scope/thread_id"
+    - "/events/*/event_ref"
+    - "/events/*/event_type"
+    - "/events/*/ts"
+    - "/next_cursor"
+  free_text:
+    - "/events/*/raw_event"
+    - "/events/*/state_anchor"
+    - "/state_anchors"
+    - "/warnings"

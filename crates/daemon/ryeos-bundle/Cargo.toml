@@ -1,0 +1,31 @@
+[package]
+name = "ryeos-bundle"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+lillux = { workspace = true }
+ryeos-engine = { workspace = true }
+ryeos-external-execution-contract = { workspace = true }
+ryeos-isolation-protocol = { workspace = true }
+ryeos-runtime = { workspace = true }
+ryeos-state = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+base64 = { workspace = true }
+ryeos-engine = { workspace = true, features = ["test-support"] }
+lillux = { workspace = true, features = ["test-support"] }
+ryeos-state = { workspace = true, features = ["test-support"] }
+ryeos-handler-protocol = { workspace = true }
+tempfile = { workspace = true }
+rand = { workspace = true }
+
+[lints]
+workspace = true
