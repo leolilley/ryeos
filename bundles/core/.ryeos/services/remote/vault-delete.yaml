@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-18T16:24:49Z:f06af2fd7ed9116eb97402bcf42abea532e3f4f69b16fe2e9681f00190d02c14:ed25519.hxyGzcP+IZQWRnsMi4Vcbk4bOWUNtMHh3qLHf3jSfcJCjltIbm+rQ5Sn0CoJgy2MFMEI/NMNgR+veM+l0bZBCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+---
+kind: service
+endpoint: remote.vault-delete
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.remote/admin"]
+schema:
+  remote: string?
+  name: string
+description: "Delete a secret on a remote node's vault"
+disclosure:
+  principal:
+    - "/name"
+    - "/deleted"
