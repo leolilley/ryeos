@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-23T08:05:56Z:00fd334f42682b4b6f55583c2234ae8c3b586e6252d4f87f09eeefc237fdb8bc:ed25519.DXhum6tLQpogc8RuGPkiO4dTjNs9sEIT+zQBTviTAs97HgPhyLJeUDK9iBaxW0eMW+M7sFOJYsmzEoI86xYDBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: offline-operations.status
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.offline-operations/status"]
+description: "The offline-operation ledger tip, the requests queued in the inbox, the newest receipts and the refusals on record"
+disclosure:
+  principal:
+    - "/node_fingerprint"
+    - "/ledger_head"
+    - "/ledger_sequence"
+    - "/queued/*/request_digest"
+    - "/queued/*/operation"
+    - "/queued/*/not_after"
+    - "/receipts/*/sequence"
+    - "/receipts/*/request_digest"
+    - "/receipts/*/operation"
+    - "/receipts/*/recorded_at"
+    - "/refusals/*/request_digest"
+    - "/refusals/*/reason"
+    - "/refusals/*/occurrences"
+    - "/refusals/*/last_seen"
+  free_text:
+    - "/queued/*/signer_fingerprint"
