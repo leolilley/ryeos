@@ -1,0 +1,80 @@
+# ryeos:signed:2026-12-24T09:38:19Z:7fc6682e1e4ef1ce87f1bed2c1cd7b7ecb7dca6f811d1740985138c819fbc4cb:ed25519.qXn9ruOD2iwr89IIgx84Pm9SOeJl5ca2gNT8Y2TpDRSIFeJoSUw3ij3C5cZ6lDqsBQtnOCsrlxcSWKai6ripCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "trace"
+name: "branch"
+kind: service
+version: "1.0.0"
+endpoint: trace.branch
+owner:
+  record_kind: thread
+  request_field: parent_event_ref.thread_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.trace/branch"]
+schema:
+  parent_event_ref: object
+  state_anchor_ref: object
+  child_thread_id: string?
+  purpose: string?
+  kind: string?
+  item_ref: string?
+  executor_ref: string?
+  launch_mode: string?
+  restore_contract: object?
+  metadata: object?
+description: "Create a signed trace branch relation from a durable parent event and state-anchor milestone. For idempotent retries, callers must provide a stable child_thread_id; duplicate explicit child IDs return conflict without appending another branch."
+disclosure:
+  principal:
+    - "/thread/thread_id"
+    - "/thread/chain_root_id"
+    - "/thread/kind"
+    - "/thread/status"
+    - "/thread/item_ref"
+    - "/thread/executor_ref"
+    - "/thread/launch_mode"
+    - "/thread/current_site_id"
+    - "/thread/origin_site_id"
+    - "/thread/upstream_thread_id"
+    - "/thread/successor_thread_id"
+    - "/thread/created_at"
+    - "/thread/updated_at"
+    - "/thread/started_at"
+    - "/thread/finished_at"
+    - "/thread/pending"
+    - "/thread/execution/supports_continuation"
+    - "/thread/execution/supports_operator_followup"
+    - "/thread/acts/interrupt"
+    - "/thread/acts/followup"
+    - "/thread/acts/decline"
+    - "/thread/follow/role"
+    - "/thread/follow/display_state"
+    - "/thread/follow/phase"
+    - "/thread/follow/child_thread_id"
+    - "/thread/follow/child_chain_root_id"
+    - "/thread/follow/child_terminal_status"
+    - "/head_publication_cleared"
+    - "/branch_events/*/event_id"
+    - "/branch_events/*/event_hash"
+    - "/branch_events/*/chain_root_id"
+    - "/branch_events/*/chain_seq"
+    - "/branch_events/*/thread_id"
+    - "/branch_events/*/thread_seq"
+    - "/branch_events/*/event_type"
+    - "/branch_events/*/storage_class"
+    - "/branch_events/*/ts"
+    - "/branch_events/*/prev_chain_event_hash"
+    - "/branch_events/*/prev_thread_event_hash"
+  free_text:
+    - "/thread/requested_by"
+    - "/thread/project_root"
+    - "/thread/project/path"
+    - "/thread/project/name"
+    - "/thread/project_authority"
+    - "/thread/lifecycle_authority"
+    - "/thread/admitted_launch_capsule_hash"
+    - "/thread/result_project_snapshot_hash"
+    - "/thread/result_workspace_output_capture_hash"
+    - "/thread/runtime"
+    - "/thread/follow/follow_node"
+    - "/branch_events/*/payload"

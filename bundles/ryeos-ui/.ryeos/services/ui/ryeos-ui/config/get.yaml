@@ -1,0 +1,35 @@
+# ryeos:signed:2026-12-23T08:06:01Z:2a155828f2f87f032541b784def0aac8c1746eacc8a0f3ebf60aa9ec74e0593f:ed25519.S9TID05vFhxIgheQqOhUvtmkHewJkBMyhuwJ3MMLnfoxYpMhFYDxGMyRSILd2iLz2iai5r285PFoUSRIzpZeCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/config/get"]
+name: ryeos-ui/config/get
+version: "1.0.0"
+description: Read durable local RyeOS UI user preferences.
+endpoint: ui.ryeos.config.get
+owner:
+  record_kind: config
+  of: caller
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/version"
+    - "/theme"
+    - "/landing_view"
+    - "/view_set_library_revision"
+    - "/particular_view_set_library_revision"
+    - "/reusable_surface_library_revision"
+    - "/particular_surface_library_revision"
+    - "/theme_catalogue"
+  interim_free_text:
+    - "/saved_view_sets"  # removed by: m4
+    - "/particular_view_sets"  # removed by: m4
+    - "/reusable_surfaces"  # removed by: m4
+    - "/particular_surfaces"  # removed by: m4
+    - "/view_set_save_context"  # removed by: m4
+    - "/particular_view_set_save_context"  # removed by: m4
+    - "/reusable_surface_save_context"  # removed by: m4
+    - "/particular_surface_save_context"  # removed by: m4

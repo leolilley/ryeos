@@ -1,0 +1,22 @@
+# ryeos:signed:2026-12-23T08:05:52Z:c8778a20e435c9c3d3097303554ead8c2a8e907a3dcf1e7e8e2048d654f92c9a:ed25519.8lt5ZtizD7WTDb3S0nfTixH6XGKkEzFzalhEEFF8DvMdhGvhisfqEN0b/x2XM4L7ug7vKRLdt570Hd3a8u3fDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.publish
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: true
+availability: local
+local_execute: tool:ryeos/core/bundle/publish
+required_caps: []
+schema:
+  source: string
+  registry_root: string?
+  registry_roots: array?
+  owner: string?
+  name: string?
+  skip_unsignable: boolean?
+  allow_namespace_mismatch: boolean?
+  no_trust_doc: boolean?
+description: "Full bundle release pipeline: bootstrap-sign, rebuild CAS, sign items, generate manifest, emit trust doc. When no registry root is supplied, installed bundle roots are used as dependencies."
+# Signing, publishing and node inspection are node-operator tools; a principal is served nothing.
+disclosure: {}
