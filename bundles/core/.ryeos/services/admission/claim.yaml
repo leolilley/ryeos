@@ -1,0 +1,47 @@
+# ryeos:signed:2026-12-29T14:52:27Z:7c4e3ce815704d8e9ee7672569a35fc75fce8828504de3d86ba716567a9d1337:ed25519.pi9I972/V+QlgViH+3r7TIkhLp42z5XNfJsU0XHSs3I7W7LtVzm3LKIcYuGUMMYrxsrLcE5gUmEVfUWkpiygDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: admission.claim
+owner:
+  none: true
+issues_authority: true
+# A claimant acts for no identity yet, so the claim starts no run; the grant it
+# issues is recorded by its authority-log act.
+record_thread: false
+requires_fresh_act: false
+required_caps:
+  - ryeos.execute.service.admission/claim
+schema:
+  protocol_version: number
+  principal_class: string
+  origin_site_id: string?
+  forwarding_key_id: string?
+  forwarding_signature: string?
+  token: string
+  public_key: string
+  label: string?
+  scopes: string[]
+  signed_at: number
+  nonce: string
+  custody: string?
+  signature: string
+description: "Claim a one-time node-local admission token and materialize an authorized-key grant"
+disclosure:
+  principal:
+    - "/admitted"
+    - "/fingerprint"
+    - "/scopes"
+    - "/created_at"
+    - "/principal_class"
+    - "/origin_site_id"
+    - "/expires_at"
+  free_text:
+    - "/label"
+    - "/granted_by"
+  public:
+    - /admitted
+    - /fingerprint
+    - /scopes
+    - /created_at
+    - /principal_class
+    - /origin_site_id
+    - /expires_at

@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-23T08:05:52Z:dac938fafdd820cda2d32924ba9a7418a0ffd32129325893a939eec0b46904c0:ed25519.E7l0d+dScLVzWFxUqcNCgeLsjUKOtsTSrkSYfuAqNcPfzqcOxVshA3I0o3NSi5A6ceOV5nH9feBh+pHFlL3FBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.verify
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: both
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.bundle/verify"]
+exact_grant: true
+schema:
+  source: string
+  registry_root: string?
+  registry_roots: array?
+description: "Bundle preflight against the retained node generation. Source and explicit registry roots must be absolute paths. Uses the live daemon or the same standalone service when stopped; does not sign, publish, or rewrite source files."
+# Bundle preflight reads absolute host paths, so it is met only by a grant entry that names the capability exactly, and a first holder's entry counts only on the local socket.
+disclosure: {}
