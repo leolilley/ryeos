@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-23T08:05:51Z:666121eec36f07884b87bd8768a45ea39307d3643637835dea67f8ede07ede86:ed25519.2FrpLYOsy6/LTGlwwCvEM2N4gT3fx3s73+6yDEKLq+j/0iOljH87dpMd2O+o6jD/TO+/Qsl3oQVBNn93vC+IBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: substrate-qualify
+version: "1.1.0"
+description: Independently qualify one retained substrate release receipt product.
+endpoint: bundle-release.substrate-qualify
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: false
+state_access: read_write
+record_thread: true
+availability: daemon_only
+required_caps:
+  - ryeos.execute.config.bundle-release/execution-environment-products
+  - ryeos.execute.config.bundle-release/execution-tool-products
+  - ryeos.execute.service.external-content/launch-product-qualification
+  - ryeos.execute.service.bundle-release/substrate-qualify
+  - ryeos.execute.tool.ryeos/bundle-release/substrate-qualify
+schema:
+  project_path: string
+  source_snapshot_hash: string
+  catalog_namespace: string
+  substrate_build_recipe_signed_config: string
+  substrate_build_recipe_raw_digest: string
+  substrate_product_witness: string
+# Release qualification tool: only the node operator qualifies a substrate release.
+disclosure: {}
