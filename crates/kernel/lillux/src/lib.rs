@@ -5,6 +5,7 @@ pub mod child_group;
 pub mod crypto;
 pub mod custody;
 pub mod descriptor_budget;
+pub mod descriptor_seals;
 pub mod digest;
 pub mod environment;
 pub mod exec;
