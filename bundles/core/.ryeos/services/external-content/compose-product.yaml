@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-24T09:38:27Z:09220d0b0250e09ffd99d53eaee82fd0b01d2418b148e1bcb27e30b255699b51:ed25519.84hAnpbn9qZaum7uJeN5gISXzvDYdBLbehcODo2BAAnHCutxYHbv9SJ2N8usnDn1UbK3d18DjyL5ZIFIbZ0dDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.compose-product
+owner:
+  records:
+    - record_kind: product_witness
+      request_field: selections.*.witness_hash
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/compose-product"]
+schema:
+  consumer_ref: string
+  project_context: object|null
+  selections: array
+  maximum_bytes: integer
+description: Bind a complete bounded product selection to one exact signed consumer using an explicit nullable project context (null means projectless)
+# Judged at the owner of every selected product witness; one identity's products are composed per call.
+disclosure: {}
