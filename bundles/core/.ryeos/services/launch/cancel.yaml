@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-18T16:24:46Z:ba2a76785a4ce1a0c5514847cb19ff9182704366b89ddd5ec2abcd294cc7930f:ed25519.G0tzdmJ1Xqx1HIibn6sfaSm499fJoJlPzpypuFlTQ1iYl0RHYLMyDfVEH5DshDLjmVPDoJGclZKUNUe58C7NCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: launch.cancel
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.launch/cancel"]
+schema:
+  launch_id: string
+description: "Cancel a pending streamed execution launch"
+disclosure:
+  principal:
+    - "/launch_id"
+    - "/status"
+    - "/outcome_code"
+    - "/thread_id"
+    - "/requested_thread_id"
+  free_text:
+    - "/kill"
+    - "/cascade"

@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-18T16:25:08Z:83d140a3a5436ad30878d25a783d5bc73444e72f63ed509d5a2fe08460c7ad7e:ed25519.lFj6oHU8wtX2aDWlu1DhgWckQamWluHuGV4BdyLSxe9f9Rrp50aDvoQPO9v2pzNXv6QVQ/pnLlGoHpI0Yf1jAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: session-end
+version: "1.0.0"
+description: Ends the authenticated browser session and clears its cookie.
+endpoint: ui.session.end
+owner:
+  none: true
+issues_authority: false
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/session_id"
+    - "/ended"
+    - "/redirect"
+    - "/cookie"

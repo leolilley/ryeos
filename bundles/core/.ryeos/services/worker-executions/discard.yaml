@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:24:51Z:6dc9568a7a67bc4a79ea95155320f3b3339c551ff4a0913c18bc42bb20e8eb1e:ed25519.OmiunRQKCW36UuJa2d00WcKFWGbdI6GNgqwIb0Q96lyo2TvifYUNY6erm6IZ97NJ6yr+40rkRQP5eV496HG7Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: worker-executions.discard
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.worker-executions/discard"]
+schema: {chain_root_id: string, candidate_snapshot_hash: string}
+description: Terminally discard one retained execution candidate.
+# Hosted worker executions are a single configured-operator trust domain; the handler requires the admitted operator, so no principal is served.
+disclosure: {}

@@ -1,0 +1,40 @@
+# ryeos:signed:2026-12-19T12:36:42Z:47b440dde4b5ea1be98457d316de909b103dbf1f28d5637460ffe911bd8a9a27:ed25519.C+yXY0c5slFd4eTqdJhIZHA18rQSPF1rrTfP45ZJQFvKUoW3E+mO+rWUfcu9lwnEjgWzYz4j4hwN8zKnxg6qBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "scheduler"
+name: "explain_fire"
+kind: service
+endpoint: scheduler.explain_fire
+owner:
+  record_kind: fire
+  request_field: fire_id
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.scheduler/explain_fire"]
+description: "Explain one scheduler fire from its recorded history"
+disclosure:
+  principal:
+    - /fire_id
+    - /schedule_id
+    - /exists/schedule_id
+    - /exists/scheduled_at
+    - /exists/reserved_at
+    - /exists/trigger_reason
+    - /origin/schedule_spec_hash
+    - /origin/schedule_spec_current
+    - /policy/misfire_policy
+    - /policy/overlap_policy
+    - /policy/recorded_for_current_spec
+    - /what_happened/status
+    - /what_happened/outcome
+    - /what_happened/trigger_reason
+    - /what_happened/dispatched_at
+    - /what_happened/completed_at
+    - /thread_id
+    - /terminal/durable
+    - /terminal/status
+    - /terminal/completed_at
+    - /path_class
+  free_text:
+    - /origin/schedule_authority
+    - /origin/schedule_project_root
+    - /origin/project_authority
+    - /origin/signer_fingerprint

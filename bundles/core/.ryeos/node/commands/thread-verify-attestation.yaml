@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-22T00:04:33Z:12465c366216946e66fd26e8040935f1d62d6c7406ed739b1b17d44b6a1a6a47:ed25519.H1O6T7eeOjQlIplFWlmDGfnRtHSM1uTEtjcfL8Cog9nxMzWGUCTyv8VfcDfHGbazX9dWbtGumMvTfU05njIiBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- thread
+- verify-attestation
+description: "Verify a launched thread's node-signed attestation (who launched it, on which backend, under which policy) against a pinned node fingerprint: --node fp:<hex>, or the served node key when this node's signer registry trusts it. Without a pin it proves only that the statement and the record agree."
+help:
+  usage: "ryeos thread verify-attestation <thread_id> [--node fp:<hex>]"
+  examples:
+  - "ryeos thread verify-attestation T-0123456789abcdef --node fp:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+forms:
+- slots:
+  - field: thread_id
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: local_handler
+  handler: thread_verify_attestation
+  resolve: node

@@ -1,0 +1,444 @@
+//! Two daemons, an ORIGIN and a HOSTED node, wired as a remote pair.
+//!
+//! ORIGIN holds a remote named `hosted` pinned to the other daemon, and HOSTED
+//! admits ORIGIN's node key and the principals the caller names. Shared by the
+//! test binaries that need a real receiver.
+
+use ryeosd::test_support as common;
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, ensure};
+use base64::Engine as _;
+use lillux::crypto::Ed25519SigningKey;
+use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties, SignedDelegation};
+use serde_json::{Value, json};
+
+use common::DaemonHarness;
+use common::fast_fixture::FastFixture;
+
+pub const HOSTED_REMOTE: &str = "hosted";
+
+pub const THREADS_CAP: &str = "ryeos.execute.service.remote/admin";
+/// The hosted node's thread listing, which a delegated threads call reaches.
+pub const THREADS_LIST: &str = "ryeos.execute.service.threads/list";
+pub const VAULT_LIST: &str = "ryeos.execute.service.vault/list";
+pub const VAULT_SET: &str = "ryeos.execute.service.vault/set";
+pub const VAULT_DELETE: &str = "ryeos.execute.service.vault/delete";
+pub const REVOKE_CAP: &str = "ryeos.execute.service.identity/revoke-delegation";
+pub const BUNDLE_EXPORT: &str = "ryeos.execute.service.bundle/export";
+pub const OBJECTS_GET: &str = "ryeos.execute.service.objects/get";
+/// A bundle HOSTED holds and ORIGIN does not, for the staging scenario.
+pub const STAGED_BUNDLE: &str = "staged-demo";
+
+pub fn hosted_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[171_u8; 32])
+}
+
+pub fn hosted_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[172_u8; 32])
+}
+
+pub fn u2_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[173_u8; 32])
+}
+
+/// A key the origin operator's principal record adds, holding no signer entry.
+pub fn added_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[174_u8; 32])
+}
+
+pub fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
+}
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+pub fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+pub fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
+    state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node/auth/authorized_keys")
+}
+
+pub fn public_b64(key: &Ed25519SigningKey) -> String {
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
+}
+
+/// Grant `key` a `local_client` grant on the daemon at `state_path`.
+pub fn authorize_local_client(
+    state_path: &Path,
+    fixture: &FastFixture,
+    key: &Ed25519SigningKey,
+    scopes: &[&str],
+) -> Result<()> {
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &authorized_keys_dir(state_path),
+        &fingerprint(key),
+        &public_b64(key),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "delegation-e2e-local",
+            &strings(scopes),
+        ),
+        &lillux::time::iso8601_now(),
+        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &fixture.node,
+        ryeos_node_runtime::identity::WildcardPolicy::Reject,
+    )?;
+    Ok(())
+}
+
+pub fn authorize_remote_node(
+    state_path: &Path,
+    fixture: &FastFixture,
+    node: &Ed25519SigningKey,
+    site_id: &str,
+) -> Result<()> {
+    ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
+        &authorized_keys_dir(state_path),
+        &fingerprint(node),
+        &public_b64(node),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "delegation-e2e-origin-node",
+            &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_owned()],
+        ),
+        &lillux::time::iso8601_now(),
+        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        site_id,
+        &fixture.node,
+    )?;
+    Ok(())
+}
+
+pub fn authorize_remote_principal(
+    state_path: &Path,
+    principal: &Ed25519SigningKey,
+    site_id: &str,
+    scopes: &[&str],
+) -> Result<()> {
+    let identity_path = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node/identity/private_key.pem");
+    let identity = ryeos_node_runtime::identity::NodeIdentity::load(&identity_path)?;
+    ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
+        &authorized_keys_dir(state_path),
+        &fingerprint(principal),
+        &public_b64(principal),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "delegation-e2e-principal",
+            &strings(scopes),
+        ),
+        &lillux::time::iso8601_now(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
+        &identity,
+        ryeos_node_runtime::identity::WildcardPolicy::Reject,
+        false,
+        Some(site_id),
+        false,
+    )?;
+    Ok(())
+}
+
+pub struct Pair {
+    pub origin: DaemonHarness,
+    pub origin_fixture: FastFixture,
+    pub hosted: DaemonHarness,
+    pub hosted_fixture: FastFixture,
+    pub http: reqwest::Client,
+}
+
+/// The grants U1 holds on HOSTED in the ordinary pair.
+pub const DEFAULT_U1_HOSTED_SCOPES: &[&str] = &[
+    THREADS_LIST,
+    VAULT_LIST,
+    VAULT_SET,
+    REVOKE_CAP,
+    BUNDLE_EXPORT,
+    OBJECTS_GET,
+];
+
+pub async fn start_pair() -> Result<Pair> {
+    start_pair_with(None, DEFAULT_U1_HOSTED_SCOPES).await
+}
+
+/// The ordinary pair, with ORIGIN's remote optionally bound to a local
+/// project (a `full_project` binding naming the project the checkout
+/// declares) and U1's grant on HOSTED set to `u1_hosted_scopes`; an empty
+/// list writes no grant for U1 at all.
+pub async fn start_pair_with(
+    bound_project: Option<&Path>,
+    u1_hosted_scopes: &[&str],
+) -> Result<Pair> {
+    start_pair_admitting(bound_project, u1_hosted_scopes, true).await
+}
+
+/// The pair, with HOSTED admitting ORIGIN's node key only when `admit_origin`
+/// is set: without it HOSTED has never heard of ORIGIN.
+pub async fn start_pair_admitting(
+    bound_project: Option<&Path>,
+    u1_hosted_scopes: &[&str],
+    admit_origin: bool,
+) -> Result<Pair> {
+    start_pair_configured(bound_project, u1_hosted_scopes, admit_origin, &[], false).await
+}
+
+/// The ordinary pair for a push from ORIGIN: ORIGIN's installed bundles also
+/// declare `origin_sync_roots` in their sync table (HOSTED has none of them),
+/// ORIGIN's remote carries the receiver's ingest rules so a push is allowed,
+/// and U1 holds the push grants on HOSTED.
+pub async fn start_pair_for_push(origin_sync_roots: &[&str]) -> Result<Pair> {
+    start_pair_configured(
+        None,
+        &[
+            "ryeos.execute.service.objects/has",
+            "ryeos.execute.service.objects/put",
+            "ryeos.execute.service.system/push-head",
+            "ryeos.execute.service.system/sync-table",
+        ],
+        true,
+        origin_sync_roots,
+        true,
+    )
+    .await
+}
+
+async fn start_pair_configured(
+    bound_project: Option<&Path>,
+    u1_hosted_scopes: &[&str],
+    admit_origin: bool,
+    origin_sync_roots: &[&str],
+    push_ready: bool,
+) -> Result<Pair> {
+    let origin_node = common::fast_fixture::node_signing_key();
+    let u1 = common::fast_fixture::user_signing_key();
+    let u2 = u2_key();
+    let origin_site = format!("site:{}", fingerprint(&origin_node));
+    let (origin, origin_fixture) = DaemonHarness::start_fast_with(
+        |state_path, _, fixture| {
+            authorize_local_client(
+                state_path,
+                fixture,
+                &u2,
+                &[
+                    "ryeos.execute.service.remote/delegate",
+                    "ryeos.execute.service.remote/threads",
+                    "ryeos.execute.service.remote/vault-set",
+                    "ryeos.execute.service.remote/authorize",
+                    "ryeos.execute.service.remote/pull",
+                    "ryeos.execute.service.remote/bundle-install",
+                    // The remote bundle-install service also requires the
+                    // local bundle-install capability before it goes out.
+                    "ryeos.execute.service.bundle/install",
+                    // Reading the staged list is a plain principal's view.
+                    "ryeos.execute.service.bundle/list",
+                    THREADS_CAP,
+                    THREADS_LIST,
+                    "ryeos.execute.service.remote/delegation-revoke",
+                ],
+            )?;
+            // A key the operator's principal record adds; it is not a signer,
+            // so it is not the operator.
+            authorize_local_client(
+                state_path,
+                fixture,
+                &added_key(),
+                &["ryeos.execute.service.remote/pull"],
+            )?;
+            ryeos_engine::trust::pin_principal_record_for_tests(
+                state_path,
+                &fixture.node,
+                &fixture.user,
+                &[&added_key()],
+            )
+            .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
+            if !origin_sync_roots.is_empty() {
+                common::fast_fixture::register_fixture_bundle_with_sync_roots(
+                    state_path,
+                    "origin-sync-demo",
+                    fixture,
+                    origin_sync_roots,
+                    |_| Ok(()),
+                )?;
+            }
+            Ok(())
+        },
+        |_| {},
+    )
+    .await?;
+    let (hosted, hosted_fixture) = DaemonHarness::start_fast_with_node_and_user_keys(
+        hosted_node_key(),
+        hosted_operator_key(),
+        |state_path, _, fixture| {
+            if admit_origin {
+                authorize_remote_node(state_path, fixture, &origin_node, &origin_site)?;
+            }
+            if !u1_hosted_scopes.is_empty() {
+                authorize_remote_principal(state_path, &u1, &origin_site, u1_hosted_scopes)?;
+            }
+            common::fast_fixture::register_config_fixture_bundle(
+                state_path,
+                STAGED_BUNDLE,
+                fixture,
+                |_| Ok(()),
+            )?;
+            authorize_remote_principal(state_path, &u2, &origin_site, &[THREADS_LIST, VAULT_LIST])?;
+            Ok(())
+        },
+        |_| {},
+    )
+    .await?;
+    let project_bindings = match bound_project {
+        Some(local) => {
+            let canonical = ryeos_api::remote::config::canonical_local_project_path(local)?;
+            HashMap::from([(
+                ryeos_api::remote::config::local_project_identity(&canonical)?.to_owned(),
+                ryeos_api::remote::config::RemoteProjectBinding {
+                    project_name: ryeos_state::project_identity::ProjectDeclaration::declared_name(
+                        local,
+                    )?
+                    .context("the bound local checkout declares a project name")?,
+                    remote_owner: format!("pid:v1:{}", "a".repeat(64))
+                        .parse()
+                        .expect("fixture project owner principal"),
+                    remote_project_path: "/srv/remote-worker-refusals/project".to_owned(),
+                    sync_scope: ryeos_api::remote::config::ProjectSyncScope::FullProject,
+                },
+            )])
+        }
+        None => HashMap::new(),
+    };
+    let hosted_node = hosted_node_key();
+    let public =
+        base64::engine::general_purpose::STANDARD.encode(hosted_node.public_key().raw_bytes());
+    ryeos_api::remote::config::write_remote_pin(
+        &origin.state_path,
+        &origin_fixture.node,
+        &ryeos_api::remote::config::RemoteConfig {
+            name: HOSTED_REMOTE.to_owned(),
+            url: Some(format!("http://{}", hosted.bind)),
+            reachability: ryeos_api::remote::config::Reachability::Outbound,
+            principal_id: format!("fp:{}", fingerprint(&hosted_node)),
+            signing_key: format!("ed25519:{public}"),
+            site_id: hosted_fixture.site_id(),
+            vault_fingerprint: "sha256:delegation-e2e-vault".to_owned(),
+            ingest_ignore: push_ready.then(|| ryeos_app::ignore::IgnoreConfig { patterns: vec![] }),
+            project_bindings,
+        },
+        ryeos_api::remote::config::PinSource::DescriptorWithoutContact,
+        None,
+    )?;
+    Ok(Pair {
+        origin,
+        origin_fixture,
+        hosted,
+        hosted_fixture,
+        http: reqwest::Client::new(),
+    })
+}
+
+impl Pair {
+    /// Call an ORIGIN service as `key`.
+    pub(super) async fn origin_service(
+        &self,
+        key: &Ed25519SigningKey,
+        service: &str,
+        parameters: Value,
+    ) -> Result<(reqwest::StatusCode, Value)> {
+        let body = json!({
+            "item_ref": service,
+            "ref_bindings": {},
+            "parameters": parameters,
+            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                ryeos_app::execution_policy::ExecutionResponse::Wait,
+            ),
+        });
+        let bytes = serde_json::to_vec(&body)?;
+        let mut request = self
+            .http
+            .post(format!("http://{}/execute", self.origin.bind))
+            .header("content-type", "application/json")
+            .body(bytes.clone());
+        for (name, value) in common::build_signed_headers_for_bytes(
+            key,
+            &self.origin_fixture.node,
+            "POST",
+            "/execute",
+            &bytes,
+        ) {
+            request = request.header(name, value);
+        }
+        let response = request.send().await?;
+        let status = response.status();
+        let value = response.json().await.unwrap_or(json!({}));
+        Ok((status, value))
+    }
+
+    /// Sign a delegation with `key` for `hosted`, the way `ryeos remote
+    /// delegate` does, and store it on ORIGIN.
+    pub async fn delegate(
+        &self,
+        key: &Ed25519SigningKey,
+        scopes: &[&str],
+    ) -> Result<SignedDelegation> {
+        let (status, template) = self
+            .origin_service(
+                key,
+                "service:remote/delegate",
+                json!({"remote": HOSTED_REMOTE}),
+            )
+            .await?;
+        ensure!(
+            status.is_success(),
+            "delegation template: {status} {template}"
+        );
+        let facts = &template["result"]["template"];
+        let field = |name: &str| -> Result<String> {
+            facts[name]
+                .as_str()
+                .map(str::to_owned)
+                .with_context(|| format!("template omits {name}"))
+        };
+        let body = DelegationBody::new(
+            &field("delegator")?,
+            DelegationParties {
+                delegate_site: &field("delegate_site")?,
+                delegate_node: &field("delegate_node")?,
+                audience_site: &field("audience_site")?,
+                audience_node: &field("audience_node")?,
+            },
+            &strings(scopes),
+            now() + 600,
+        );
+        let signed = SignedDelegation::sign(body, key)?;
+        self.store(key, &signed).await?;
+        Ok(signed)
+    }
+
+    pub async fn store(&self, key: &Ed25519SigningKey, signed: &SignedDelegation) -> Result<()> {
+        let (status, stored) = self
+            .origin_service(
+                key,
+                "service:remote/delegate",
+                json!({"remote": HOSTED_REMOTE, "delegation": signed}),
+            )
+            .await?;
+        ensure!(status.is_success(), "store delegation: {status} {stored}");
+        Ok(())
+    }
+}
