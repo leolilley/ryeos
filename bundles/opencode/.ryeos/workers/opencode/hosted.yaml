@@ -1,0 +1,43 @@
+# ryeos:signed:2026-12-21T18:59:23Z:0a0cee6b809e69110eacce0c320de3d8376541920140468b3ddf046ce213a3ca:ed25519.bmax2dKKqx/TF6xUcpWM2fphse1jTW3hk8wAUbGD9+0Fb2vtnWgV7pp6iGdBpRb64PHanLqeKnDbDip72pwCAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "opencode"
+version: "0.1.0"
+executor_id: "@subprocess"
+description: opencode server profile for one RyeOS session-bound worker execution.
+execution_protocol: protocol:ryeos/core/structured_session
+recording_depths:
+  - { protocol: "protocol:ryeos/core/structured_session", depth: structured }
+external_product_slots: []
+supported_target:
+  os: linux
+  arch: x86_64
+  resources: []
+
+# RLIMIT_NPROC is shared by the daemon's real UID rather than scoped to this
+# process tree. The kind-owned compiler caps and freezes this signed override;
+# RyeOS separately limits session groups and total dedicated workers.
+session_resources:
+  real_uid_process_limit: 4096
+
+source:
+  root: "lib/hosted"
+  entry: "structured-session.profile.json"
+  digest: "c6188ddb3b294fd6e5e890bb6bd8b4d4e9b22364f3387d46efb0a90595ae995e"
+
+external_content:
+  # Runtime dependencies must never create mountpoints in the project CoW.
+  - id: opencode
+    kind: file
+    mode: pinned
+    digest: "87bd160e053af86b5b409daabf71f8dc05bbc3a2a3a5f563f36011cdf706a999"
+    metadata_hint: "anomaly-opencode-linux-x64-v1.18.30-glibc"
+    mount_root: execution_runtime
+    mount: opencode
+
+config:
+  command: "bin:core/ryeos-structured-session-bridge"
+  args: ["${source.entry}"]
+  env:
+    PATH: ""
+    LANG: "C"
+    LC_ALL: "C"
+  timeout_secs: 0

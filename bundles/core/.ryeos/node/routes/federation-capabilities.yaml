@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:40Z:70b77aaf0af90d10a4dda54119e4dc9bcfddb7268970d0c055cf47cabb7dfec2:ed25519.KiYrdZo9AglF3rwqIbi+27w4UtAA1wkc65OyJfUhD2pyi4FV80dNk/9WYVlWtKlZlvT9lGk6NGUiX2py2Pk2BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: federation/capabilities
+path: /federation/capabilities
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1024
+  timeout_ms: 5000
+  concurrent_max: 64
+response:
+  mode: json
+  source: service:federation/capabilities

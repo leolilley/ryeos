@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-18T16:24:38Z:7b1a2194045cda079656dd7ba98fbfa6dd8ac3896971b7fbe7e9364cefb6e022:ed25519.9LbmYG1FdRJ8j6Bf/xlAtCG/f53CRGwSn4nm9en+K9Fzvahp2oCqecKq55H/87m5T9UM3o2B9Yob6c3ygHLsCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- verify
+description: Verify one or more items' signature chains by canonical ref or .ryeos path
+arguments:
+- name: item_refs
+  kind: string
+  positional: 1
+  required: true
+  arity: variadic
+forms:
+- slots:
+  - field: item_refs
+    matcher: string
+project:
+  resolution: optional
+  bind_parameter: project_path
+  no_project_flag: true
+dispatch:
+  kind: execute_ref
+  execute: tool:ryeos/core/verify
