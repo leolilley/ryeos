@@ -1,0 +1,51 @@
+# ryeos:signed:2026-12-18T16:24:11Z:318d6da6e8b650b6c7739e71fd0773860f7d535e3565b5d9d5fb0f95ee02bde1:ed25519.H+n+TNMJoxaKWzo5NAHtkcSuTueLblRI/QG4CJN1eW7wZFcdP4q2Pl69efaSCQz/aGqPly3WiVBqDonUOsQBBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "1.1.0"
+category: ryeos/development
+description: Build the finite authoring utilities as retained named products
+effects: recorded
+product_recipe: config:development/ryeos/authoring-built-utilities-products
+external_product_slots:
+  - id: authoring-build-support
+    relationship_ref: config:development/ryeos/authoring-build-support-products
+    relationship: build_support_to_utility_production
+    kind: tree
+    mount_root: execution_runtime
+    mount: authoring-build-support
+  - id: platform
+    relationship_ref: config:development/ryeos/platform-products
+    relationship: platform_to_authoring_utility_production
+    kind: tree
+    mount_root: execution_runtime
+    mount: platform
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.config.development/ryeos/authoring-built-utilities-products
+      - ryeos.execute.config.development/ryeos/platform-products
+      - ryeos.execute.tool.ryeos/development/authoring-environment-production/build-utilities
+config:
+  start: build
+  max_steps: 2
+  on_error: fail
+  config_schema:
+    type: object
+    properties: {}
+    additionalProperties: false
+  nodes:
+    build:
+      node_type: action
+      effects: live
+      cache_result: false
+      action:
+        item_id: tool:ryeos/development/authoring-environment-production/build-utilities
+        ref_bindings: {}
+        params: {}
+        thread: inline
+      assign:
+        utilities: "${result}"
+      next:
+        type: unconditional
+        to: done
+    done:
+      node_type: return
+      output: "${state.utilities}"
