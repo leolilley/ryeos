@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:25:11Z:7cce3771509f4b56bc48bb0aa8299458a0c9023c36a52b24f507c35c69a1d708:ed25519.f7q5R9Tpn4lpyVeEnkN2r4YmUTXDktkd9QraN5RLkxfokoER8o9JArKY1DgaS6XWiYj0xYVLEz/1RbIMjYZQCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: thread-conversation
+title: Conversation
+version: "1.0.0"
+description: Activity and composer for the same explicitly selected seat route
+extends: view:ryeos/thread/transcript
+widget: timeline
+
+# The source and composer both follow the existing seat input.route. This
+# does not create a second target, command dispatcher or worker permission.
+input:
+  id: message
+  placeholder: Message the selected work
+  submit: route

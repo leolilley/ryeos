@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-18T16:24:37Z:83cfba2e860eb025e8071a2b70c1026b2d2102987a0a30095c77b69584f99563:ed25519.41gDulh9yJyReLz4RsGfUm0YD8RdI97uo2kMgt1405/chQwUSjrTJcHv54BS7jbyljCFWXSbGgcRdY6anIlBBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- commit
+description: Create a local project snapshot
+aliases:
+- tokens:
+  - snapshot
+  - create
+  description: Create a local project snapshot
+forms:
+- slots:
+  - field: message
+project:
+  resolution: required
+  request_project_path: true
+  bind_parameter: project_path
+dispatch:
+  kind: execute_ref
+  execute: tool:core/snapshot-create
+  availability: daemon
