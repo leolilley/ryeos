@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-18T16:24:37Z:ec63840bccfd97e22183c90821d201d80361467257df0bab0f077794151b51c3:ed25519.WaMiiM+E+4uFilKSvxxTF/FciFpuAaa2CuHLkWlSjlHGg2wGCn4k1TYfjd/CdoAFUs8GzGyURoXoPGZQ1SBODw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [remote, worker, run]
+description: "Launch one source-owned remote-worker workflow from an input object containing an optional already-pushed source_snapshot_hash plus explicit destination-local target_product_selections; admission proves any selected snapshot has the exact currently captured project tree and policy, source_work_id is its stable handle, and the accepted result explicitly directs the caller to resume"
+forms:
+  - slots:
+      - field: remote
+      - field: workflow_ref
+        matcher: canonical_ref
+      - field: credential_profile_id
+  - slots:
+      - field: workflow_ref
+        matcher: canonical_ref
+      - field: credential_profile_id
+defaults:
+  remote: default
+project:
+  resolution: required
+  default: discover_upward_ai
+  request_project_path: true
+  pin_at_admission: true
+parameter_binding:
+  mode: tail_object
+  input_flag: input
+  single_json_object_arg: true
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: execute_ref
+  execute: service:remote-worker-workflows/start
+  availability: daemon

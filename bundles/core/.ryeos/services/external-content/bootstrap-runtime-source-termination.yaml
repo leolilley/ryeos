@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:05:53Z:644e2b7229c921eb516b3a0de02ad7f871f02f77170d95c3293ae06d2d13621b:ed25519.HzdJC+iUMXX3VzYS8nGkTA7XIdyreEwfaWuFiHIKb/DWxNgtKloMX3MPsBWN2QQGUqbh5/YJzJbnuWhgO2lmBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.bootstrap-runtime-source-termination
+owner:
+  record_kind: bootstrap_termination
+  request_field: operation_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/bootstrap-runtime-source-termination"]
+schema:
+  operation_id: string
+description: Read the exact retained termination of a runtime-source sandbox
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
+disclosure: {}

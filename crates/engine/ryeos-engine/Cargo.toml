@@ -1,0 +1,63 @@
+[package]
+name = "ryeos-engine"
+version = "0.1.0"
+edition = "2024"
+description = "Native policy engine for Rye OS — resolution, trust, planning"
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+base64 = { workspace = true }
+directories = { workspace = true }
+jsonschema = { workspace = true }
+lillux = { workspace = true }
+ryeos-accounting = { workspace = true }
+ryeos-effect-contract = { workspace = true }
+ryeos-expression = { workspace = true }
+libc = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+sha2 = { workspace = true }
+ryeos-handler-protocol = { workspace = true }
+ryeos-isolation-protocol = { workspace = true }
+ryeos-external-execution-contract = { workspace = true }
+ryeos-state = { workspace = true }
+ryeos-tracing = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[features]
+# Exposes `ryeos_engine::test_support` for downstream test crates that
+# need the live HandlerRegistry / ParserDispatcher wiring against the
+# core bundle (see `crates/engine/ryeos-engine/src/test_support.rs`).
+test-support = []
+# Release-equivalent diagnostic instrumentation. Disabled in ordinary builds;
+# enabled only for bounded latency investigations in non-production nodes.
+latency-profiling = []
+
+[dev-dependencies]
+lillux = { workspace = true, features = ["test-support"] }
+ryeos-state = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }
+ryeos-tracing = { workspace = true, features = ["test-harness"] }
+
+# Integration tests live in family directories (guards, resolution), each one
+# binary with a main.rs.
+
+# harness = false: it re-executes itself and answers the runner's listing request,
+# so it cannot share a binary with harness tests.
+[[test]]
+name = "project_mount_native"
+path = "tests/project_mount_native.rs"
+harness = false
+required-features = ["test-support"]
+
+[lints]
+workspace = true
