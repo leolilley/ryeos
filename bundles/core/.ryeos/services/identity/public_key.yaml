@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-25T01:53:15Z:9f488d43f689270eb6ee4b68d6245e598536e7c8b547f30883144e8bb311921d:ed25519.tzmli8Fg7O8pWJ2exx/JBwM2942KGCK8xwCAFQ0rpCXpDKl88FuwGD8l2Q0M0Ttl0K7L4j8TheTTg9/14ruPBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.public_key
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps:
+  - ryeos.execute.service.identity/public_key
+record_thread: false
+description: "Return the node's public identity document"
+disclosure:
+  principal:
+    - "/principal_id"
+    - "/fingerprint"
+    - "/signing_key"
+    - "/site_id"
+    - "/node_name"
+    - "/version"
+    - "/vault_fingerprint"
+  public:
+    - /principal_id
+    - /fingerprint
+    - /signing_key
+    - /site_id
+    - /node_name
+    - /vault_fingerprint

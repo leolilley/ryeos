@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-23T08:05:55Z:39ce12b7e710ab2b20a531ed8303ddd4a3c6f59c96144984fd3b78b2d7eb89d8:ed25519.+Qv5ch4U8jXVIjMHDj8mQlgG/fsiBt48FPMoqKvtseM6tbpm04pKo3RbIl2Gg7xHIoXZ/x1ZC+0rTLyRXFnuCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: node.logs
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: local
+local_execute: tool:ryeos/core/node/logs
+required_caps: ["ryeos.execute.service.node/logs"]
+schema:
+  app_root: string?
+  lines: integer?
+description: "Tail the local node's trace events and startup stderr from the app root as a local inspection; the daemon may remain running."
+# Trace events and startup stderr are log lines; the capability names who may read them.
+disclosure: {}
