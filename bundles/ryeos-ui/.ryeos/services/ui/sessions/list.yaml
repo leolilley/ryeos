@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:06:03Z:b1f62c8b2edcb3ecc6270ee0aba95d1177e4b056f7eff0d3ea9ab57977a60f2b:ed25519.3300hGrDexXz7N/jGWNZ016zrwDBFVBeS6lAxtKmJI5sOIpO0DrhNA5Xgo7V/pNMTF30wSJVU/faQkvS9kEaCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: sessions-list
+version: "1.0.0"
+description: Lists live browser sessions for the configured local operator. Never returns cookie values or launch tokens.
+endpoint: ui.sessions.list
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+required_caps:
+  - ryeos.execute.service.ui/sessions/list
+# Operator-only listing of every live browser session: other principals' fingerprints and granted caps.
+disclosure: {}

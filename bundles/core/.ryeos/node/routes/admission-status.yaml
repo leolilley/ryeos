@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:39Z:1c8ff89f66d8914648b03a63fabae985b68fe0c4d94330a02276b123954b19ed:ed25519.RyG/zglptO6Q7yWDScZKsZdBl3YcJv89E4YsJGVteJ2x9v6VIkCI5BuyU9Gfqo9oW91/MDt0HvvXej7TwwX/DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: admission/status
+path: /admission/status
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1048576
+  timeout_ms: 10000
+  concurrent_max: 32
+response:
+  mode: json
+  source: service:admission/status
