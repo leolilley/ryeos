@@ -1,0 +1,149 @@
+# ryeos:signed:2026-12-18T16:24:39Z:c450621369120bbb316493552b95533bc1f123914524598f5e63d02a56110e01:ed25519.qj0wpoTgl/RdM2e4NIqh96NT3kkToMZ9huKiQXcQXTgpjFHwfYlD2iaQht52ZEw4dAZkoX+R8dtZcfV7slCiBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "engine/kinds/worker"
+version: "1.7.0"
+location:
+  directory: workers
+  excluded_directories: [lib]
+effective_trust:
+  include_references: false
+resolution: []
+execution:
+  # A worker may narrow the node/protocol ceiling to its captured closure.
+  # Omission preserves ordinary hosted/login behavior; runtime roots alone
+  # must not be mistaken for a no-host-filesystem guarantee.
+  filesystem_authority_ceiling:
+    path: [filesystem_authority]
+    default: node_policy
+  source_closure:
+    derived: effective_source_closure
+    location:
+      type: owner_relative_source
+      path: [source]
+    testimony: owner_signed_digest
+    max_files: 256
+    max_total_bytes: 16777216
+    max_file_bytes: 8388608
+    max_depth: 32
+  terminator:
+    kind: subprocess
+    protocol:
+      from_composed: [execution_protocol]
+      from_composed_set: [execution_protocols]
+      allowed:
+        - protocol:ryeos/core/persistent_session
+        - protocol:ryeos/core/structured_session
+        - protocol:ryeos/core/trusted_structured_session
+        - protocol:ryeos/core/contained_structured_session
+        - protocol:local-inference/gnu_cuda_persistent_session
+  aliases:
+    "@subprocess": "tool:ryeos/core/subprocess/execute"
+  target:
+    request_format: ryeos.execution_target.v1
+    path: [supported_target]
+    required: true
+    limits:
+      max_requirements: 1
+      max_resource_count: 1
+      max_facts_per_requirement: 16
+  resource_authority_ceiling:
+    path: [resource_authority]
+    default: node_policy
+  persistent_session:
+    max_processes: 1
+    max_inflight_per_process: 1
+    max_address_space_bytes: 17179869184
+    max_cpu_seconds: 3600
+    real_uid_process_limit: 512
+    resource_overrides_path: [session_resources]
+    max_real_uid_process_limit: 4096
+    # Signed upper bounds for the matching worker `session_resources`
+    # overrides; each is at least its default above.
+    max_address_space_bytes_ceiling: 68719476736
+    max_cpu_seconds_ceiling: 604800
+    request_timeout_ms_ceiling: 86400000
+    idle_timeout_ms_ceiling: 86400000
+    # Upper bound, in seconds, for the lifetime a worker execution states.
+    max_lifetime_seconds_ceiling: 603600
+    ready_timeout_ms: 600000
+    request_timeout_ms: 3600000
+    idle_timeout_ms: 1800000
+  external_content:
+    realization_derived: effective_external_realizations
+    allowed_roots: ["bundle:own", "bundle_binary:own"]
+    allowed_mount_roots: [project, execution_runtime]
+    max_declarations: 8
+    large_content:
+      max_total_bytes: 17179869184
+formats:
+  - extensions: [".yaml", ".yml"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: "#"
+inventory_policy:
+  admission:
+    capability_template: "ryeos.execute.{kind}.{bare_id}"
+  required_metadata: [executor_id]
+composer: handler:ryeos/core/identity
+composed_value_contract:
+  root_type: mapping
+  required:
+    category: {type: single, prim: string}
+    version: {type: single, prim: string}
+    executor_id: {type: single, prim: string}
+    config: {type: single, prim: mapping}
+    external_content: {type: single, prim: sequence}
+    external_product_slots: {type: single, prim: sequence}
+    source: {type: single, prim: mapping}
+    supported_target: {type: single, prim: mapping}
+  optional:
+    description: {type: single, prim: string}
+    session_resources: {type: single, prim: mapping}
+    # A worker states its subprocess protocol either as the single
+    # `execution_protocol` or as the `execution_protocols` list of admissible
+    # protocols, never both; the node picks the one whose holding it meets.
+    execution_protocol: {type: single, prim: string}
+    execution_protocols: {type: single, prim: sequence}
+    recording_depths: {type: single, prim: sequence}
+    filesystem_authority: {type: single, prim: string}
+    resource_authority: {type: single, prim: string}
+runtime:
+  handlers:
+    - type: config
+    - type: env_config
+    - type: config_resolve
+    - type: execution_params
+  ignored_keys:
+    - category
+    - version
+    - description
+    - executor_id
+    - execution_protocol
+    - execution_protocols
+    - recording_depths
+    - external_content
+    - external_product_slots
+    - source
+    - supported_target
+    - session_resources
+    - filesystem_authority
+    - resource_authority
+metadata:
+  rules:
+    name:
+      from: filename
+      required: true
+      match: filename
+    version:
+      from: path
+      key: version
+    category:
+      from: path
+      key: category
+      required: true
+      match: path
+    description:
+      from: path
+      key: description
+    executor_id:
+      from: path
+      key: executor_id
