@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:41Z:fe635fd4900338d660db364c935efef6e98cf4f05b4e54de3dd8d27af64b091e:ed25519.m9wxcRS9TMA2+1feU0xwvzp/7NqyMaoOpQzR1U7I3RGQrjQ45pNjjbHwCgmckANPuaQgP19mAGD4y6PGtXa3Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: core/vault-delete
+path: /vault/delete
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1048576
+  timeout_ms: 30000
+  concurrent_max: 10
+response:
+  mode: json
+  source: service:vault/delete

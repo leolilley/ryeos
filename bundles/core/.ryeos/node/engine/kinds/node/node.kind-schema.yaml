@@ -1,0 +1,42 @@
+# ryeos:signed:2026-12-18T16:24:39Z:682d35a41478c6d03781e298356a35561a5224a781a548f10209ce6f7f41c666:ed25519.gP0567hzEgu12U+oKuHIrWX1kdBDf9j7HCz2VDyQdjT1dD2uZ/8W69rVySwAJrh5aIhsx5tGI12JgmZ6YGIuCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "engine/kinds/node"
+version: "1.0.0"
+# `node` items are signed YAMLs that describe per-node configuration
+# (bundle registrations, routes, commands, hosted policy, etc.). They live
+# under `<space>/.ryeos/node/<section>/...` and are interpreted by the daemon's
+# node-config loader, not by the dispatch loop — node items are not directly
+# executable. Section/category/name are path-derived loader context, not YAML
+# payload fields. The schema therefore intentionally has no `execution:` block;
+# root-execute lookups against `node:*` refs must yield 501 the same way
+# `config:*` does.
+location:
+  directory: node
+  # Role items live under node/roles and are their own kind.
+  excluded_directories: [roles]
+effective_trust:
+  include_references: false
+resolution: []
+formats:
+  - extensions: [".yaml", ".yml"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: "#"
+# Identity composer — node items are loaded as-is. Per-section parsing is
+# performed by the node-config `SectionTable` after load, not here.
+composer: handler:ryeos/core/identity
+composed_value_contract:
+  root_type: mapping
+  # Structural identity is enforced at load time by path containment; the YAML
+  # body intentionally omits `category`, `section`, and command `name`.
+  required: {}
+metadata:
+  rules:
+    name:
+      from: filename
+      required: true
+    version:
+      from: path
+      key: version
+    description:
+      from: path
+      key: description
