@@ -1,0 +1,80 @@
+# ryeos:signed:2026-12-18T16:24:10Z:505e6df70ec309ebd06d913fd0106c3d5f813c6e40739f9232b20005f852a0f1:ed25519.ZvSTxg1ULH/jxVv4dus1hqxmBuJwhAVyruHtqgzv2CRTD6nzJnnW+PT0B2wJNw5zC1KlAUVVvYWN/d1+tM7QAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: execution
+version: "1.0.0"
+schema_version: "2.1.0"
+# Existing execution-config precedence owns the resolved per-operation values.
+# A Tool descriptor's timeout_secs is not a ceiling over bundle/project config.
+# Node limits and the parent's admitted workload-client grant still intersect.
+items:
+  graph:
+    ryeos/development/authoring-environment-production:
+      # Both 300-second leaves plus bounded graph/lifecycle overhead.
+      timeout: 660
+    ryeos/development/authoring-environment-production-recorded:
+      # The wrapper waits for the same exact producer root and its publication.
+      timeout: 720
+    ryeos/development/authoring-prepared-inputs-production:
+      timeout: 360
+    ryeos/development/authoring-prepared-inputs-production-recorded:
+      timeout: 420
+    ryeos/development/authoring-build-support-production:
+      timeout: 360
+    ryeos/development/authoring-build-support-production-recorded:
+      timeout: 420
+    ryeos/development/authoring-built-utilities-production:
+      timeout: 1860
+    ryeos/development/authoring-built-utilities-production-recorded:
+      timeout: 1920
+    ryeos/development/gnu-python-production:
+      # Production plus terminal retained-product capture.
+      timeout: 360
+    ryeos/development/gnu-python-production-recorded:
+      # The wrapper waits for the retained producer and durable publication.
+      timeout: 420
+    ryeos/development/platform-production:
+      timeout: 900
+    ryeos/development/cargo-vendor-production:
+      timeout: 360
+  tool:
+    ryeos/development/authoring-environment-production/build-utilities:
+      timeout: 1800
+    ryeos/development/registry-production/assemble:
+      timeout: 60
+    ryeos/development/platform-production/assemble:
+      timeout: 600
+    ryeos/development/repository-validation/dependency-layers:
+      timeout: 30
+    ryeos/development/repository-validation/naming:
+      timeout: 30
+    ryeos/development/repository-validation/no-content-wrap:
+      timeout: 30
+    ryeos/development/repository-validation/cli-presentation:
+      timeout: 30
+    ryeos/development/repository-validation/os-calls-outside-lillux:
+      timeout: 30
+    ryeos/development/authoring-environment-production/prepare:
+      timeout: 300
+    ryeos/development/authoring-environment-production/assemble-build-support:
+      timeout: 300
+    ryeos/development/authoring-environment-production/assemble:
+      timeout: 300
+    ryeos/development/authoring-environment-production/verify:
+      timeout: 300
+    ryeos/environments/qualification/gnu-python:
+      timeout: 120
+    ryeos/development/cargo-vendor:
+      timeout: 300
+    ryeos/development/cargo-vendor-finalize/run:
+      timeout: 60
+    ryeos/development/cargo-check:
+      timeout: 300
+    ryeos/development/cargo-build:
+      timeout: 300
+    ryeos/development/cargo-test:
+      timeout: 300
+    ryeos/development/platform-inspect:
+      timeout: 30
+    ryeos/development/format-check:
+      timeout: 60
+    ryeos/development/format-file:
+      timeout: 60
