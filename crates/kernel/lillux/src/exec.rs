@@ -1114,9 +1114,8 @@ fn sealed_memfd_with_flags_and_write(
 
     let required_seals =
         libc::F_SEAL_SEAL | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE;
-    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_ADD_SEALS, required_seals) } < 0 {
-        return Err(format!("seal memfd: {}", std::io::Error::last_os_error()));
-    }
+    crate::seal_retry::add_seals(file.as_raw_fd(), required_seals)
+        .map_err(|error| format!("seal memfd: {error}"))?;
     let observed_seals = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GET_SEALS) };
     if observed_seals < 0 {
         return Err(format!(

@@ -91,13 +91,9 @@ impl SnapshotFile {
         #[cfg(target_os = "linux")]
         {
             use std::os::fd::AsRawFd as _;
-            const F_ADD_SEALS: libc::c_int = 1033;
             let seals =
                 libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
-            let result = unsafe { libc::fcntl(self.file_mut().as_raw_fd(), F_ADD_SEALS, seals) };
-            if result < 0 {
-                return Err(std::io::Error::last_os_error().into());
-            }
+            crate::seal_retry::add_seals(self.file_mut().as_raw_fd(), seals)?;
             Ok(())
         }
         #[cfg(not(target_os = "linux"))]
