@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-27T18:15:09Z:e8a8976741761b566d7fe013684d14989e1fd0452ce11d856b8738741d92134c:ed25519.vz/i+ZE5UghlFnSr8yfncEBy+8kQ//4wRLq67g8U83SEiDD8MzL7td7McmzPsgvDCXTTACpblFXkQLMw+ZauBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [binaries, record]
+description: "Write the signed record of the installed ryeosd (its sha256 under <prefix>/share/ryeos) with a signing key given by path; reads no node"
+help:
+  usage: "ryeos binaries record --prefix <DIR> --signing-key <FILE> --fingerprint <HEX> [--json]"
+  examples:
+    - "ryeos binaries record --prefix /usr/local --signing-key /keys/publisher.pem --fingerprint <HEX>"
+  options:
+    - flag: --prefix
+      summary: "The install prefix: bin/ryeosd under it is hashed and the record is written under share/ryeos"
+    - flag: --signing-key
+      summary: "The key (PKCS#8 PEM) the install's bundles are signed with, as an absolute path to a file readable by its owner only"
+    - flag: --fingerprint
+      summary: "The fingerprint (64 hex characters) of the key at --signing-key"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_binaries_record
+  resolve: package
+  availability: any
