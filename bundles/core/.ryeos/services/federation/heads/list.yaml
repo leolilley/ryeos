@@ -1,0 +1,28 @@
+# ryeos:signed:2026-12-23T08:05:55Z:d23afcc31815ebb709f12fc326816cf1a1ea3d749d1491c47292bc216573baad:ed25519.RpgFMr1mO9hP6sCPFn5mOG9/A9uvq6sX/5JdLFGE1OeRIVHiuaeSslAoz2kAP6Y2NZXlhET+ixHZk9zDqOIfDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: federation.heads.list
+owner:
+  record_kind: thread
+  request_field: [chain_root_id]
+  when_absent: node_wide
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.federation/heads/list"]
+schema:
+  prefix: string?
+  limit: number?
+description: "List namespace-neutral signed heads for federation head exchange"
+disclosure:
+  principal:
+    - "/prefix"
+    - "/limit"
+    - "/truncated"
+    - "/heads/*/namespace"
+    - "/heads/*/name"
+    - "/heads/*/ref_path"
+    - "/heads/*/target_hash"
+    - "/heads/*/signer"
+    - "/heads/*/updated_at"
+    - "/heads/*/signed_ref"
+  max_items: 500
