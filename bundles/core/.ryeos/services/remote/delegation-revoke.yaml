@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-18T16:24:48Z:99cb1fed9e3972c40104d2e5015c5ea8a7ffc616c22e4865fc7b168acf8934fd:ed25519.vJSQORLAYpnSAmVzDCEZLjKCQRgIWc+m/8Mty7CR6/9/JOrol/I4GcaGDM3T7Gpm3ywIHKcy6wAa2rWlSHiEAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.delegation-revoke
+owner:
+  none: true
+issues_authority: true
+required_caps: ["ryeos.execute.service.remote/delegation-revoke"]
+schema:
+  remote: string?
+  local_only: boolean?
+description: "Revoke the caller's delegation for one remote: record a tombstone on the remote, then delete the local record. local_only skips the remote."
+disclosure:
+  principal:
+    - "/remote"
+    - "/delegation_digest"
+    - "/remote_tombstoned"
+    - "/already_expired"
+    - "/removed_local"

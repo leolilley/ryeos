@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-18T16:24:42Z:14bb4ebf2c36ea17f08d7fea4657824ca1451293b52fce0fdb302eeeff9e0413:ed25519.PAWGQoDHnPeuocaUJ4J5R6SiespjU0rYS1z4xD1igcTWzVTAKNUju5yOax1b7YZhPvRZ3eJT/QEHrMIHUwb2DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: protocol
+name: tool_callback
+category: ryeos/core
+abi_version: v1
+description: Tool subprocess with opaque terminal output and an explicitly declared daemon callback channel.
+stdin:
+  shape: opaque
+stdout:
+  shape: opaque_bytes
+  mode: terminal
+env_injections:
+  - { name: RYE_THREAD_ID, source: thread_id }
+  - { name: RYE_PROJECT_PATH, source: project_path }
+  - { name: RYEOSD_SOCKET_PATH, source: callback_socket_path }
+  - { name: RYEOSD_CALLBACK_TOKEN, source: callback_token }
+  - { name: RYEOSD_THREAD_ID, source: thread_id }
+  - { name: RYEOSD_PROJECT_STATE_SCOPE, source: project_state_scope }
+  - { name: RYEOSD_THREAD_AUTH_TOKEN, source: thread_auth_token }
+  - { name: RYEOSD_ACTING_PRINCIPAL, source: acting_principal }
+  - { name: RYEOSD_BUNDLE_STATE_HOME, source: bundle_state_home }
+capabilities:
+  allows_pushed_head: true
+  allows_target_site: true
+  allows_detached: true
+lifecycle:
+  mode: detached_ok
+callback_channel: runtime_socket
+recording_depth: opaque
