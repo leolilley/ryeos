@@ -1,0 +1,31 @@
+# ryeos:signed:2026-12-23T08:05:50Z:d543c76f435b123840909fc60df8d186162b1277bc68f67bbcf5289c425afd46:ed25519.ccZGJRBr4EpiROAuds6P2764PBigzcKoTHJrj1Izw3pagXXznDPRT2q3Ncludjc4/jdfI5hlv96XuugSKvmjAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: generation-capture
+version: "1.0.0"
+description: Capture the exact signed output tree without authoring or authorizing a generation.
+endpoint: bundle-release.generation-capture
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+required_caps:
+  - ryeos.execute.config.bundle-release/execution-environment-products
+  - ryeos.execute.config.bundle-release/execution-tool-products
+  - ryeos.execute.config.release-execution/portable-signed-capture-products
+  - ryeos.execute.config.release-execution/signed-capture-products
+  - ryeos.execute.service.bundle-release/generation-capture
+  - ryeos.execute.tool.ryeos/bundle-release/portable-signed-capture
+  - ryeos.execute.tool.ryeos/bundle-release/signed-capture
+schema:
+  release_input: object
+  catalog_namespace: string
+  bundle_publication_policy_section_digest: string
+  trust_epoch: integer
+  selected_product_witness: string
+  build_recipe_signed_config: string
+  build_recipe_raw_digest: string
+  materialization_result_hash: string
+  signed_tree_manifest_hash: string
+# Release-authority tool: reads or writes publisher authority, build products and local paths; the node operator only.
+disclosure: {}

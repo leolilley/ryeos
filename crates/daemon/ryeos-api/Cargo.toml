@@ -1,0 +1,137 @@
+[package]
+name = "ryeos-api"
+version = "0.1.0"
+edition = "2024"
+description = "ryeos-api: HTTP routes, service handlers, remote client, and API state"
+license.workspace = true
+repository = "https://github.com/leolilley/ryeos"
+
+[features]
+default = []
+scheduling = ["dep:ryeos-scheduler", "dep:ryeos-scheduler-service"]
+model-provider-setup = ["dep:ryeos-directive-definition"]
+handoff-test-support = ["ryeos-app/test-support"]
+# Exposes `ryeos_api::test_support`, the shared application-state builders
+# used by this crate's tests.
+test-support = [
+  "ryeos-app/test-support",
+  "ryeos-engine/test-support",
+  "ryeos-node-runtime/test-support",
+]
+# Exact process-kill qualification for project apply-snapshot durable
+# boundaries. The cut selector does not exist in production builds.
+crash-qualification-test-support = ["ryeos-app/crash-qualification-test-support"]
+
+[dependencies]
+ryeos-node-runtime = { workspace = true }
+anyhow = { workspace = true }
+async-stream = { workspace = true }
+axum = { workspace = true, features = ["default", "ws"] }
+base64 = { workspace = true }
+bytes = { workspace = true }
+form_urlencoded = { workspace = true }
+flate2 = { workspace = true }
+glob = { workspace = true }
+hmac = { workspace = true }
+lillux = { workspace = true }
+libc = { workspace = true }
+rand = { workspace = true }
+regex = { workspace = true }
+reqwest = { workspace = true, features = ["blocking", "json", "rustls-tls"] }
+ryeos-http-egress = { workspace = true, features = ["blocking"] }
+rmp-serde = { workspace = true }
+ryeos-accounting = { workspace = true }
+ryeos-app = { workspace = true }
+ryeos-engine = { workspace = true }
+ryeos-executor = { workspace = true }
+ryeos-external-execution-contract = { workspace = true }
+ryeos-handler-protocol = { workspace = true }
+ryeos-runtime = { workspace = true }
+ryeos-node = { workspace = true }
+ryeos-scheduler-contract = { workspace = true }
+ryeos-scheduler = { workspace = true, optional = true }
+ryeos-scheduler-service = { workspace = true, optional = true }
+ryeos-state = { workspace = true }
+ryeos-timeline = { workspace = true }
+ryeos-bundle = { workspace = true }
+ryeos-bundle-publication-contract = { workspace = true }
+ryeos-core-tools = { workspace = true }
+ryeos-directive-definition = { workspace = true, optional = true }
+ryeos-effect-contract = { workspace = true }
+ryeos-provider-contract = { workspace = true }
+ryeos-project-capture = { workspace = true }
+ryeos-tracing = { workspace = true }
+ryeos-request-signing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+toml = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+tar = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "net", "time", "process"] }
+uuid = { workspace = true }
+zeroize = { workspace = true }
+tokio-stream = { workspace = true }
+tungstenite = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+lillux = { workspace = true, features = ["test-support"] }
+ryeos-api = { workspace = true, features = ["test-support"] }
+futures-util = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ryeos-external-candidate-supervisor = { path = "../../tools/external-candidate-supervisor", features = ["test-support"] }
+ryeos-external-execution = { workspace = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { workspace = true }
+ryeos-node-runtime = { workspace = true, features = ["test-support"] }
+ryeos-node = { workspace = true, features = ["test-support"] }
+ryeos-graph-definition = { workspace = true }
+rusqlite = { workspace = true }
+ryeos-app = { workspace = true, features = ["test-support"] }
+ryeos-engine = { workspace = true, features = ["test-support"] }
+ryeos-scheduler = { workspace = true, features = ["test-support"] }
+ryeos-directive-definition = { workspace = true }
+
+# Each integration test file under tests/ is its own binary and its own link.
+# The ones below stay separate on purpose; every other file lives in a family
+# directory (authority, external_content, remote, threads) with one main.rs.
+
+# Sets the process-wide umask, so it must not share a process with other tests.
+[[test]]
+name = "ledger_file_modes"
+path = "tests/ledger_file_modes.rs"
+
+# Sets the process-wide umask, so it must not share a process with other tests.
+[[test]]
+name = "registry_file_modes"
+path = "tests/registry_file_modes.rs"
+
+# Source guard that the merge gate selects by binary name for source-only changes.
+[[test]]
+name = "secret_floor_sinks_guard"
+path = "tests/secret_floor_sinks_guard.rs"
+
+# Source guard that the merge gate selects by binary name for source-only changes.
+[[test]]
+name = "service_path_fields_guard"
+path = "tests/service_path_fields_guard.rs"
+
+# Named by the pre-review checks as its own binary.
+[[test]]
+name = "service_disclosure_inventory"
+path = "tests/service_disclosure_inventory.rs"
+
+# The scheduler-compositions job runs it with default features off and again
+# with `model-provider-setup`, so it cannot share a binary with tests that need
+# the default feature set.
+[[test]]
+name = "provider_setup_composition"
+path = "tests/provider_setup_composition.rs"
+
+[lints]
+workspace = true

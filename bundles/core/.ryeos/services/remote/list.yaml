@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-23T08:05:57Z:b6c70ed599609a004e86fbe0ac054458e8906a07d768f1236a112e749a24b35e:ed25519.GvL2/b1/j9tOKCGFFAAljEY1PGISKrYMg/2zh81qltAJydbSCjUN1HMlypkRu3IdihWrlzbz5wmTuZZVDPUHBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.list
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.remote/list"]
+schema: {}
+description: "List configured remote nodes"
+disclosure:
+  principal:
+    - "/remotes/*/name"
+    - "/remotes/*/url"
+    - "/remotes/*/principal_id"
+    - "/remotes/*/site_id"
+    - "/remotes/*/pin_source"
+    - "/remotes/*/pinned_at"
+    - "/invalid_remotes/*/name"
+    - "/invalid_remotes/*/code"
+  free_text:
+    - "/remotes/*/config_path"
+    - "/invalid_remotes/*/config_path"
+    - "/invalid_remotes/*/url"
+    - "/invalid_remotes/*/error"
+    - "/invalid_remotes/*/repair_hint"
