@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-18T16:25:04Z:83fd0fcb00a1900cde81dcbc96f6c48751f1f6fb3ff8840c5b1dfd6bfdb1dfca:ed25519.hbPAvwxF1xUL0daaoqBEIvJzXc7gsSxPvkj+REOs9mxGcdklJAhj+cjgN+vOayJLB6gRsWophvhubQRYavYTBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: ui/api/session/current
+path: /ui/api/session/current
+methods:
+  - GET
+auth: browser_session
+limits:
+  body_bytes_max: 0
+  timeout_ms: 10000
+  concurrent_max: 256
+response:
+  mode: json
+  source: "service:ui/session/current"
