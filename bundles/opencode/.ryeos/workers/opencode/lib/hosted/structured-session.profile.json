@@ -122,9 +122,7 @@
       "request_schema": "schema/SessionCreateRequest.json",
       "response_schema": "schema/SessionCreateResponse.json",
       "fixed_params": {},
-      "workspace_fields": [
-        "cwd"
-      ],
+      "workspace_fields": [],
       "forbidden_non_null_fields": [
         "parentID"
       ],
