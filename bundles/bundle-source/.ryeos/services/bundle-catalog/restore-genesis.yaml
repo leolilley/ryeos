@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-18T16:24:28Z:ffe90a6f0abbe2cad5bf9bb2ba6fb14db9759ffbc7dd71a34ce0508aa116115b:ed25519.699d/A/Qqgx58HYJmn+dIravkThZcTsDQjqT5j2abfhjXrMDZga+wQ2xevFgBo8QjFavLYpZIUx9ZSLllY/cDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: restore-genesis
+version: "1.0.0"
+description: Restore an exact verified recovery export only when the native catalog head is absent.
+endpoint: bundle-catalog.restore-genesis
+owner:
+  none: true
+issues_authority: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-catalog/restore-genesis"]
+schema:
+  catalog_namespace: string
+  catalog_publication_attestation_hash: string
+  upload_session_id: string
+  bundle_publication_policy_section_digest: string
+  node_policy_generation_digest: string
+disclosure:
+  principal:
+    - "/catalog_namespace"
+    - "/catalog_publication_attestation_hash"
+    - "/sequence"
+    - "/idempotent"

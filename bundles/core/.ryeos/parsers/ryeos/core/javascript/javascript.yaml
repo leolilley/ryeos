@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-18T16:24:41Z:42eb5243b1edad9101230797dff389d8fcf11c740cd4e22af434581f1dc105a8:ed25519.S7+BtAjDIfTCeX3JOW9DuaelH+3bFt+i8mlu0iFPjJ2YtczOwhoYAyhA3PfJvOt/bXBGCPThhUEZ7XgCHHIHAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "1.0.0"
+category: "ryeos/core/javascript"
+description: "JavaScript/TypeScript dunder metadata parser: extracts const __name__ = \"value\" declarations"
+handler: "handler:ryeos/core/regex-kv"
+parser_api_version: 1
+parser_config:
+  patterns:
+    - regex: '(?m)^const\s+(__\w+__)\s*=\s*"([^"]+)"'
+      key_group: 1
+      value_group: 2
+cache:
+  mode: content_addressed
+output_schema:
+  root_type: mapping
+  required: {}

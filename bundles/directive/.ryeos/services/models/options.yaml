@@ -1,0 +1,32 @@
+# ryeos:signed:2026-12-18T16:24:54Z:18c71c377879779c585d28b8db2c773382a1f2d0a60dca7b5906585ec92343ae:ed25519.cjl7kNq8rxYw63AtmxYZoeWrjLyWDf6kqQlUdBfFfEUBD9HRCKK3h2k+yN1McCVJ+zRDrXwV2BgwoO7tcfEfCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: models.options
+owner:
+  record_kind: thread
+  request_field: [thread_id]
+  when_absent: node_wide
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.models/options"]
+schema:
+  thread_id: string?
+  item_ref: string?
+description: "The model a thread (from its sealed launch) or an item runs with, and the model choices that can be rebound; every choice is disabled with a typed reason unless the caller is the operator"
+disclosure:
+  principal:
+    - "/target"
+    - "/rebindable"
+    - "/applies"
+    - "/carry_minimum"
+    - "/current"
+    - "/current_option_id"
+    - "/current_unavailable"
+    - "/choices/*/option_id"
+    - "/choices/*/tier"
+    - "/choices/*/provider"
+    - "/choices/*/model"
+    - "/choices/*/context_window"
+    - "/choices/*/enabled"
+    - "/choices/*/reason"
+    - "/choices/*/reason_detail"
+  max_items: 256
