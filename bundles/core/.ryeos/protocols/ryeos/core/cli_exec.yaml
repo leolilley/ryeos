@@ -1,0 +1,22 @@
+# ryeos:signed:2026-12-18T16:24:42Z:6f84febbecc0e6af447d70f6f4088bd6c1d28dc19649049ab33d6b70c2a55035:ed25519./A3yhXLjNK8Rxl0HRKkl32ewyuSCmsasf6Hp4A4U/fliDIChrpsrWLKR3MLqVPpvQjkjNbD9k3+jkKXtXqs3DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: protocol
+name: cli_exec
+category: ryeos/core
+abi_version: v1
+description: Direct exec with argv flags and inherited stdio. No stdin envelope, no callback channel. Used by client binaries (TUI, web) that replace or attach to the caller's TTY.
+
+stdin:
+  shape: opaque
+stdout:
+  shape: opaque_bytes
+  mode: terminal
+env_injections:
+  - { name: RYEOS_PROJECT_PATH, source: project_path }
+capabilities:
+  allows_pushed_head: false
+  allows_target_site: false
+  allows_detached: false
+lifecycle:
+  mode: managed
+callback_channel: none
+recording_depth: opaque
