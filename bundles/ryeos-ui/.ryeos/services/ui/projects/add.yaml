@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-23T08:06:01Z:6a022d90d67832636339ac0bb68b114f2ac8ed748ede3cada7200774b19135fb:ed25519.x2yGH5uG/AsMv6LycbUXnjPjRDzF1tXtcewGP2voRqE3kvgfEYAtA4L2WRwHXqtRte2zzVcRSby2C4xjpxtzDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.projects/add"]
+name: projects/add
+version: "1.0.0"
+description: Add or update a canonical local project root in the project registry.
+endpoint: ui.projects.add
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+disclosure:
+  free_text:
+    - "/project/root"
+    - "/project/name"
+    - "/project/tags"

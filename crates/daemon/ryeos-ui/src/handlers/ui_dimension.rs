@@ -1,0 +1,434 @@
+//! `ui.ryeos.dimension.get` — bounded read-only ryeos UI Dimension projection.
+//!
+//! Aggregates daemon health, node identity, project context, spaces/bundles,
+//! remotes (configured only, no probes), threads, schedules, GC state, and
+//! service catalog into a single JSON response. Designed to render the
+//! Ryeos UI Home/Workbench without any graph interaction.
+//!
+//! Read-only. No remote probes. No pseudo item kinds.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Result;
+use serde::Serialize;
+use serde_json::Value;
+
+use ryeos_api::registry::ServiceDescriptor;
+use ryeos_app::handler_context::HandlerContext;
+use ryeos_app::state::AppState;
+use ryeos_executor::executor::ServiceAvailability;
+
+// ── Response view-model ─────────────────────────────────────────────
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RyeosDimensionProjection {
+    pub schema_version: &'static str,
+    pub generated_at: String,
+    pub session: SessionInfo,
+    pub local_node: LocalNode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectInfo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub remotes: Vec<RemoteSummary>,
+    pub threads: ThreadSummary,
+    pub schedules: ScheduleSummary,
+    pub gc: GcSummary,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionInfo {
+    pub session_id: String,
+    pub surface_ref: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_principal_id: Option<String>,
+    pub binding_digest: String,
+    pub posture: crate::compiled_binding::EffectiveUiPosture,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalNode {
+    pub identity: IdentityInfo,
+    pub status: Value,
+    pub health: Value,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spaces: Vec<SpaceSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bundles: Vec<BundleSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<ServiceSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<CommandSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub command_aliases: Vec<CommandSummary>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdentityInfo {
+    pub principal_id: String,
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpaceSummary {
+    pub space: String,
+    pub label: String,
+    pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundleSummary {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceSummary {
+    pub endpoint: String,
+    pub service_ref: String,
+    pub availability: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandSummary {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectInfo {
+    pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteSummary {
+    pub name: String,
+    pub url: Option<String>,
+    pub principal_id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadSummary {
+    pub active_count: i64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleSummary {
+    pub total: usize,
+    pub enabled: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GcSummary {
+    pub running: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent_events: Vec<Value>,
+}
+
+// ── Handler ────────────────────────────────────────────────────────
+
+pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+    // The projection names the browser session it was read for. This is a
+    // verified service, so its handler context carries the durable principal,
+    // not the session cookie; the session and its attachment come from the
+    // authority the UI dispatch retained for this call.
+    let (session, attachment) = crate::seat_auth::require_compiled_ui_session(&ctx, &state)?;
+
+    // The seat's bound project, as the request's field names it and the
+    // service gate judged its owner.
+    let mut params = params;
+    let project = crate::seat_project_field::take_seat_project(
+        &crate::seat_auth::SeatCaller::Attachment(attachment.clone()),
+        &state,
+        &mut params,
+    )?;
+    let project_access = project.seat_access();
+    let project_identity = project.identity().map(std::path::Path::to_path_buf);
+
+    let signer_project = super::signed_item_topology::seat_live_project(
+        &state,
+        &attachment.compiled_binding.binding.principal_id,
+        ctx.caller_grant.as_ref(),
+        &ctx.scopes,
+        project_access.map(|access| access.path()),
+    );
+    let schedules = load_schedule_summary(&state).await;
+    let projection = build_dimension_projection(
+        &state,
+        &signer_project,
+        schedules,
+        &session,
+        &attachment,
+        project_access,
+        project_identity.as_ref(),
+    )?;
+
+    serde_json::to_value(projection).map_err(Into::into)
+}
+
+fn build_dimension_projection(
+    state: &AppState,
+    signer_project: &ryeos_engine::contracts::LogicalProject,
+    schedules: (usize, usize),
+    session: &crate::browser_session::BrowserSession,
+    attachment: &crate::browser_session::AdmittedBindingAttachment,
+    project_access: Option<&crate::seat_auth::RetainedProjectAccess>,
+    project_identity: Option<&PathBuf>,
+) -> Result<RyeosDimensionProjection> {
+    // ── Identity ──
+    let identity = IdentityInfo {
+        principal_id: state.identity.principal_id(),
+        fingerprint: state.identity.fingerprint().to_string(),
+    };
+
+    // ── Status + Health (reuse existing logic inline) ──
+    let status = serde_json::to_value(state.status()?)?;
+    let health_status = if state.catalog_health.missing_services.is_empty() {
+        "healthy"
+    } else {
+        "degraded"
+    };
+    let health = serde_json::json!({
+        "status": health_status,
+        "operational_services": state.catalog_health.status,
+        "missing_services": state.catalog_health.missing_services,
+    });
+
+    // ── Spaces (from resolution roots) ──
+    let roots = state.engine.resolution_roots(
+        project_access.map(|access| access.path().to_path_buf()),
+        signer_project.clone(),
+    );
+    let spaces: Vec<SpaceSummary> = roots
+        .ordered
+        .iter()
+        .map(|r| SpaceSummary {
+            space: match r.space {
+                ryeos_engine::contracts::ItemSpace::Bundle => "system".to_string(),
+                ryeos_engine::contracts::ItemSpace::Project => "project".to_string(),
+                ryeos_engine::contracts::ItemSpace::Node => "node".to_string(),
+            },
+            label: r.label.clone(),
+            path: r.ai_root.display().to_string(),
+        })
+        .collect();
+
+    // ── Bundles (from node config) ──
+    let bundles: Vec<BundleSummary> = state
+        .node_config
+        .bundles
+        .iter()
+        .map(|b| BundleSummary {
+            name: b.name.clone(),
+            path: b.path.display().to_string(),
+        })
+        .collect();
+
+    // ── Services (from service descriptors) ──
+    let services: Vec<ServiceSummary> = state
+        .service_descriptors
+        .iter()
+        .map(|d| ServiceSummary {
+            endpoint: d.endpoint.to_string(),
+            service_ref: d.service_ref.to_string(),
+            availability: format!("{:?}", d.availability),
+        })
+        .collect();
+
+    // ── Commands ──
+    let commands: Vec<CommandSummary> = state
+        .command_registry
+        .all_commands()
+        .iter()
+        .map(|command| {
+            let target = match &command.dispatch {
+                ryeos_runtime::CommandDispatch::ExecuteRef { execute, .. } => Some(execute.clone()),
+                _ => None,
+            };
+            CommandSummary {
+                name: command.name.clone(),
+                target,
+            }
+        })
+        .collect();
+
+    // ── Command aliases ──
+    let command_aliases: Vec<CommandSummary> = state
+        .command_registry
+        .all_commands()
+        .iter()
+        .flat_map(|command| {
+            command.aliases.iter().map(move |alias| CommandSummary {
+                name: alias.tokens.join(" "),
+                target: Some(command.name.clone()),
+            })
+        })
+        .collect();
+
+    // ── Project ──
+    let project = project_identity.map(|path| ProjectInfo {
+        path: path.to_string_lossy().into_owned(),
+    });
+
+    // ── Remotes (configured only, no probes) ──
+    let remotes = load_remotes(state);
+
+    // ── Threads ──
+    let active_threads = state.state_store.active_thread_count().unwrap_or(0);
+
+    // ── Schedules ──
+    let (total_schedules, enabled_schedules) = schedules;
+
+    // ── GC ──
+    let gc = load_gc_summary(state);
+
+    Ok(RyeosDimensionProjection {
+        schema_version: "ryeos.ui.dimension.v1",
+        generated_at: lillux::time::iso8601_now(),
+        session: SessionInfo {
+            session_id: session.session_id.clone(),
+            surface_ref: attachment.root_ref.clone(),
+            user_principal_id: session.user_principal_id.clone(),
+            binding_digest: attachment.compiled_binding.binding_digest.clone(),
+            posture: attachment.compiled_binding.posture,
+        },
+        local_node: LocalNode {
+            identity,
+            status,
+            health,
+            spaces,
+            bundles,
+            services,
+            commands,
+            command_aliases,
+        },
+        project,
+        remotes,
+        threads: ThreadSummary {
+            active_count: active_threads,
+        },
+        schedules: ScheduleSummary {
+            total: total_schedules,
+            enabled: enabled_schedules,
+        },
+        gc,
+    })
+}
+
+// ── Data-loading helpers ────────────────────────────────────────────
+
+/// Load configured remotes without probing. Returns empty on error.
+fn load_remotes(state: &AppState) -> Vec<RemoteSummary> {
+    match ryeos_api::remote::config::load_remotes(&state.config.app_root) {
+        Ok(remotes_map) => {
+            let mut entries: Vec<RemoteSummary> = remotes_map
+                .values()
+                .map(|r| RemoteSummary {
+                    name: r.name.clone(),
+                    url: r.url.clone(),
+                    principal_id: r.principal_id.clone(),
+                })
+                .collect();
+            entries.sort_by(|a, b| a.name.cmp(&b.name));
+            entries
+        }
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Load schedule summary counts. Returns (total, enabled).
+#[cfg(not(feature = "scheduling"))]
+async fn load_schedule_summary(_state: &AppState) -> (usize, usize) {
+    (0, 0)
+}
+
+#[cfg(feature = "scheduling")]
+async fn load_schedule_summary(state: &AppState) -> (usize, usize) {
+    let Some(scheduler) = state
+        .extensions
+        .get::<ryeos_scheduler_service::SchedulerService>()
+    else {
+        return (0, 0);
+    };
+    let Ok(_read_guard) = scheduler.acquire_read().await else {
+        return (0, 0);
+    };
+    match scheduler
+        .scheduler_db()
+        .list_specs_filtered(false, None, None)
+    {
+        Ok(specs) => {
+            let total = specs.len();
+            let enabled = specs.iter().filter(|s| s.enabled).count();
+            (total, enabled)
+        }
+        Err(_) => (0, 0),
+    }
+}
+
+/// Load GC read-only status: check lock file, read recent event log.
+fn load_gc_summary(state: &AppState) -> GcSummary {
+    let runtime_state_dir = state.config.runtime_state_dir();
+
+    // Check if GC is currently running (lock file + state sidecar exist).
+    let lock_path = runtime_state_dir.join("gc.lock");
+    let state_sidecar = runtime_state_dir.join("gc.state.json");
+    let running = lock_path.exists() && state_sidecar.exists();
+
+    // Read recent GC events from the JSONL log.
+    let log_path = runtime_state_dir.join("logs").join("gc.jsonl");
+    let recent_events = read_recent_gc_events(&log_path, 5);
+
+    GcSummary {
+        running,
+        recent_events,
+    }
+}
+
+/// Read the last N lines from the GC event log as JSON values.
+fn read_recent_gc_events(log_path: &std::path::Path, limit: usize) -> Vec<Value> {
+    let content = match std::fs::read_to_string(log_path) {
+        Ok(c) => c,
+        Err(_) => return Vec::new(),
+    };
+
+    let mut events: Vec<Value> = Vec::new();
+    for line in content.lines().rev() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(event) = serde_json::from_str::<Value>(trimmed) {
+            events.push(event);
+            if events.len() >= limit {
+                break;
+            }
+        }
+    }
+    // Reverse so events are in chronological order (oldest first).
+    events.reverse();
+    events
+}
+
+// ── Descriptor ──────────────────────────────────────────────────────
+
+pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
+    service_ref: "service:ui/ryeos-ui/dimension/get",
+    endpoint: "ui.ryeos.dimension.get",
+    availability: ServiceAvailability::DaemonOnly,
+    handler: |params, ctx, _proof, state| Box::pin(async move { handle(params, ctx, state).await }),
+};
