@@ -1,0 +1,356 @@
+# ryeos:signed:2026-12-18T16:25:04Z:99dc93088dfb2708c3f8d6066daaa57e073cf7db75ac18643be439ec441f5a72:ed25519.uUe9+4WqN4UPMtuRcJ/2tYjvRr4D8n+I8qygWt/+cQOZXRymbHzo1uBtSCIK8ijwFOta4W6uZqdK4Ffh1HY/AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "engine/kinds/view"
+version: "1.5.0"
+# A project file may not take the ref of a view an installed bundle
+# supplies. Resolution refuses the ref, naming both files, so a project can
+# add its own views but never replace the node's.
+project_shadowing: refuse
+location:
+  directory: views
+
+# How a listing names an item of this kind: its authored `title`, read only
+# from an item the reader judges trusted; otherwise the leaf of its bare id.
+display_name:
+  authored: [title]
+  heading: false
+  heading_scan_bytes: 65536
+  max_chars: 120
+
+formats:
+  - extensions: [".yaml", ".yml"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: "#"
+
+composer: handler:ryeos/core/extends-chain
+resolution:
+  - step: resolve_extends_chain
+    field: extends
+    max_depth: 16
+effective_trust:
+  include_references: false
+composer_config:
+  extends_field: extends
+  fields:
+    - name: widget
+      strategy: replace_root_last
+      expect_value_type: string
+      required: true
+    - name: local_projection
+      strategy: replace_root_last
+      expect_value_type: string
+    - name: sources
+      strategy: dict_merge_root_last
+      expect_value_type: mapping
+    - name: selection
+      strategy: dict_merge_root_last
+      expect_value_type: mapping
+    - name: projections
+      strategy: dict_merge_root_last
+      expect_value_type: mapping
+    # Ordered section composition is an authored view body. Replacing the
+    # complete sequence keeps source-channel/projection/activation entries
+    # atomic instead of inheriting partial sections by position or title.
+    - name: sections
+      strategy: replace_root_last
+      expect_value_type: sequence
+    - name: body
+      strategy: replace_root_last
+    - name: presentation
+      strategy: dict_merge_root_last
+      expect_value_type: mapping
+    - name: facet
+      strategy: replace_root_last
+      expect_value_type: string
+    - name: affordances
+      strategy: keyed_seq_merge_root_last
+      key: id
+      expect_value_type: sequence
+    - name: refresh
+      strategy: dict_merge_root_last
+      expect_value_type: mapping
+    - name: field_state
+      strategy: replace_root_last
+      expect_value_type: mapping
+    # The signed picture a view draws behind its content. The mapping composes
+    # atomically: a child never inherits half of a picture reference.
+    - name: picture
+      strategy: replace_root_last
+      expect_value_type: mapping
+    # Input declarations are authored view behavior. They must participate in
+    # the effective-definition digest instead of being an uncomposed sidecar.
+    - name: input
+      strategy: dict_merge_root_last
+      expect_value_type: mapping
+    # The hero widget's block composes atomically: a child never inherits half
+    # of a hero's parts.
+    - name: hero
+      strategy: replace_root_last
+      expect_value_type: mapping
+
+composed_value_contract:
+  root_type: mapping
+  required:
+    # The closed set of widgets the clients draw. A view naming any other
+    # widget is refused when it is read, so it never reaches a renderer.
+    widget:
+      type: single
+      prim: string
+      enum: [document, field, hero, key_value, rows, sections, table, text, timeline]
+  optional:
+    local_projection:
+      type: single
+      prim: string
+      enum: [launcher, shortcuts, session_details]
+    extends:
+      type: union
+      prims: [string, "null"]
+    sources:
+      type: mapping
+      values:
+        type: single
+        prim: mapping
+        contract:
+          root_type: mapping
+          required:
+            ref: { type: single, prim: string }
+          optional:
+            role: { type: single, prim: string }
+            params: { type: single, prim: mapping }
+            collection:
+              type: union
+              prims: [string, mapping]
+            coverage: { type: single, prim: string }
+            refresh: { type: single, prim: mapping }
+            dynamic_parameters:
+              type: single
+              prim: sequence
+              elements: { type: single, prim: string }
+            activation:
+              type: single
+              prim: string
+              enum: [initial, on_demand]
+            requires_project: { type: single, prim: boolean }
+            contract: { type: single, prim: string }
+    selection:
+      type: single
+      prim: mapping
+    projections:
+      type: single
+      prim: mapping
+      contract:
+        root_type: mapping
+        required: {}
+        optional:
+          # A table column may name what it holds. The client chooses font,
+          # dimming, alignment and default width from the role; the view only
+          # names the field. The set is closed because each role is a drawing
+          # choice, not a policy.
+          columns:
+            type: single
+            prim: sequence
+            elements:
+              type: single
+              prim: mapping
+              contract:
+                root_type: mapping
+                required: {}
+                optional:
+                  role:
+                    type: single
+                    prim: string
+                    enum: [text, id, ref, path, kind, status, time, count, hash, action]
+                  # Which column leaves first when a tile is too narrow: higher
+                  # stays longer. Absent keeps the role's default drop order. A
+                  # status or action column never leaves, so it carries none.
+                  priority: { type: single, prim: integer }
+                rules:
+                  - { kind: integer_range, field: priority, minimum: 0, maximum: 15 }
+                  - { kind: forbidden_when, field: priority, sibling: role, values: [status, action] }
+    sections:
+      type: single
+      prim: sequence
+      elements:
+        type: single
+        prim: mapping
+        contract:
+          root_type: mapping
+          required:
+            title: { type: single, prim: string }
+            source_channel: { type: single, prim: string }
+          optional:
+            collection:
+              type: union
+              prims: [string, mapping]
+            projection: { type: single, prim: mapping }
+            activate: { type: single, prim: string }
+    body:
+      type: single
+      prim: any
+    # Only a node-authored view may name a picture; the daemon drops it from
+    # a project-authored view and records the attenuation.
+    picture:
+      type: single
+      prim: mapping
+      contract:
+        root_type: mapping
+        required:
+          sha256: { type: single, prim: string }
+          media_type:
+            type: single
+            prim: string
+            enum: [image/png, image/jpeg, image/webp]
+        optional: {}
+    presentation:
+      type: single
+      prim: mapping
+      contract:
+        root_type: mapping
+        required: {}
+        optional:
+          chrome:
+            type: single
+            prim: string
+            enum: [none]
+          background:
+            type: single
+            prim: string
+            enum: [transparent]
+          position: { type: single, prim: mapping }
+    facet:
+      type: single
+      prim: string
+    affordances:
+      type: single
+      prim: sequence
+      elements:
+        type: single
+        prim: mapping
+        contract:
+          root_type: mapping
+          required:
+            id: { type: single, prim: string }
+          optional:
+            label: { type: single, prim: string }
+            category: { type: single, prim: string }
+            icon: { type: single, prim: string }
+            producer:
+              type: single
+              prim: string
+              enum: [selection, input, tokens]
+            requires_project: { type: single, prim: boolean }
+            # At most one primary per view (the daemon refuses more at
+            # compile); keys are scoped to the page.
+            primary: { type: single, prim: boolean }
+            key:
+              type: single
+              prim: string
+              enum: [enter, esc, "1", "2", "3", "4", "5", "6", "7", "8", "9", a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z]
+            visible_when: { type: single, prim: mapping }
+            enabled_when: { type: single, prim: mapping }
+            disabled_reason: { type: single, prim: string }
+            invoke:
+              type: single
+              prim: mapping
+              contract:
+                root_type: mapping
+                required:
+                  plane:
+                    type: single
+                    prim: string
+                    enum: [ui, rye]
+                optional:
+                  ref: { type: single, prim: string }
+                  args: { type: single, prim: mapping }
+                  tokens:
+                    type: single
+                    prim: sequence
+                    elements: { type: single, prim: string }
+                  facet: { type: single, prim: string }
+                  operation:
+                    type: single
+                    prim: string
+                    enum: [open_saved_view_set, save_active_view_set, save_particular_view_set, save_active_surface, save_particular_surface, step_forward, step_back]
+                  persist_affordance: { type: single, prim: string }
+                  value: { type: single, prim: any }
+                  merge: { type: single, prim: mapping }
+                  open_view: { type: single, prim: string }
+                  drill: { type: single, prim: boolean }
+                  notice: { type: single, prim: string }
+    refresh:
+      type: single
+      prim: mapping
+    field_state:
+      type: single
+      prim: mapping
+    # The hero widget's parts. Its shape is closed by the client's typed block
+    # and checked against the view's own affordances when the binding compiles.
+    hero:
+      type: single
+      prim: mapping
+    input:
+      type: single
+      prim: mapping
+      contract:
+        root_type: mapping
+        required:
+          id: { type: single, prim: string }
+        optional:
+          local_filter: { type: single, prim: boolean }
+          placeholder: { type: single, prim: string }
+          target_label: { type: single, prim: string }
+          submit: { type: single, prim: string }
+          command_submit: { type: single, prim: string }
+          thread_control: { type: single, prim: string }
+          completion:
+            type: single
+            prim: mapping
+            contract:
+              root_type: mapping
+              required:
+                ref: { type: single, prim: string }
+              optional:
+                collection: { type: single, prim: string }
+          mentions:
+            type: single
+            prim: mapping
+            contract:
+              root_type: mapping
+              required:
+                ref: { type: single, prim: string }
+                reference: { type: single, prim: string }
+              optional:
+                collection: { type: single, prim: string }
+                label: { type: single, prim: string }
+          target:
+            type: single
+            prim: mapping
+            contract:
+              root_type: mapping
+              required:
+                cycle:
+                  type: single
+                  prim: string
+                  enum: [route_chains]
+              optional: {}
+          feeds:
+            type: single
+            prim: mapping
+            contract:
+              root_type: mapping
+              required: {}
+              optional:
+                param: { type: single, prim: string }
+                debounce_ms: { type: single, prim: integer }
+                fields:
+                  type: single
+                  prim: sequence
+                  elements:
+                    type: single
+                    prim: mapping
+                    contract:
+                      root_type: mapping
+                      required:
+                        param: { type: single, prim: string }
+                      optional:
+                        label: { type: single, prim: string }
