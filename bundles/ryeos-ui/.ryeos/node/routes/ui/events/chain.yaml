@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-18T16:25:04Z:93172c2a33bb910a530204049d413b7debda04cf229c778f6ba17c38fb302101:ed25519.IhhkE1ZUbm59i2FcPmxYL8DR4+gwmVOOw/Vb5b5y5fsTyHjAI5EIU9M5bMw2T8X2QcjAeKzswOHveUuG4UV+CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: ui/events/chain
+path: /ui/events/chain/{chain_root_id}
+methods:
+  - GET
+auth: browser_session
+limits:
+  body_bytes_max: 0
+  timeout_ms: 0
+  concurrent_max: 64
+response:
+  mode: event_stream
+  source: browser_chain_tail
+  source_config:
+    chain_root_id: "${path.chain_root_id}"
+    keep_alive_secs: 15
