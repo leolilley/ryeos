@@ -7,10 +7,10 @@ use ryeos_client_base::ui::field::{
 };
 use serde_json::{Value, json};
 
-const LIVE: &str = include_str!("fixtures/field/build-deploy-live.json");
-const BRAID_CUT: &str = include_str!("fixtures/field/build-deploy-braid-cut.json");
-const DUPLICATES: &str = include_str!("fixtures/field/hook-observation-duplicates.json");
-const REAL_PROJECT: &str = include_str!("fixtures/field/real-project-portfolio.json");
+const LIVE: &str = include_str!("../fixtures/field/build-deploy-live.json");
+const BRAID_CUT: &str = include_str!("../fixtures/field/build-deploy-braid-cut.json");
+const DUPLICATES: &str = include_str!("../fixtures/field/hook-observation-duplicates.json");
+const REAL_PROJECT: &str = include_str!("../fixtures/field/real-project-portfolio.json");
 
 #[test]
 fn generic_truth_fixtures_are_well_formed_and_domain_neutral() {
