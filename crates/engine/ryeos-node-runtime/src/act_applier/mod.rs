@@ -530,7 +530,7 @@ pub fn tree_digest(path: &Path) -> Result<Option<String>> {
 }
 
 /// The digest of a file's bytes, or none when it does not exist.
-pub(crate) fn file_digest(path: &Path) -> Result<Option<String>> {
+pub fn file_digest(path: &Path) -> Result<Option<String>> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(lillux::cas::sha256_hex(&bytes))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
