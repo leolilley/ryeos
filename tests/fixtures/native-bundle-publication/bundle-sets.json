@@ -1,0 +1,123 @@
+{
+  "sets": {
+    "bundle-source": [
+      "core",
+      "bundle-source"
+    ],
+    "central-host": [
+      "core",
+      "central-auth",
+      "scheduling",
+      "knowledge",
+      "directive",
+      "graph",
+      "ryeos-docs",
+      "web"
+    ],
+    "core": [
+      "core"
+    ],
+    "core-knowledge": [
+      "core",
+      "knowledge"
+    ],
+    "core-scheduling": [
+      "core",
+      "scheduling"
+    ],
+    "core-workflow": [
+      "core",
+      "graph"
+    ],
+    "development": [
+      "core",
+      "central-auth",
+      "clients",
+      "scheduling",
+      "knowledge",
+      "directive",
+      "graph",
+      "ryeos-docs",
+      "environment-qualification",
+      "web",
+      "browser",
+      "ryeos-ui",
+      "codex",
+      "opencode",
+      "render-sandbox",
+      "claude-code"
+    ],
+    "hosted-controller": [
+      "core",
+      "graph",
+      "knowledge",
+      "codex",
+      "render-sandbox"
+    ],
+    "hosted-workflow": [
+      "core",
+      "scheduling",
+      "knowledge",
+      "directive",
+      "graph",
+      "ryeos-docs",
+      "codex",
+      "opencode"
+    ],
+    "local-inference": [
+      "core",
+      "scheduling",
+      "knowledge",
+      "directive",
+      "graph",
+      "ryeos-docs",
+      "local-inference"
+    ],
+    "release-authority": [
+      "core",
+      "graph",
+      "environment-qualification",
+      "bundle-release"
+    ],
+    "standard": [
+      "core",
+      "scheduling",
+      "knowledge",
+      "directive",
+      "graph",
+      "ryeos-docs",
+      "ryeos-ui",
+      "codex",
+      "opencode",
+      "web",
+      "browser"
+    ],
+    "standard-central-auth": [
+      "core",
+      "scheduling",
+      "knowledge",
+      "directive",
+      "graph",
+      "ryeos-docs",
+      "central-auth"
+    ]
+  },
+  "profiles": {
+    "bundle-source": "bundle-source",
+    "central-host": "central-host",
+    "contained-workflow": "hosted-workflow",
+    "core": "core",
+    "core-knowledge": "core-knowledge",
+    "core-scheduling": "core-scheduling",
+    "core-workflow": "core-workflow",
+    "development": "development",
+    "hosted-controller": "hosted-controller",
+    "hosted-node": "core",
+    "hosted-workflow": "hosted-workflow",
+    "local-inference": "local-inference",
+    "member": "standard",
+    "release-authority": "release-authority",
+    "standard": "standard",
+    "standard-central-auth": "standard-central-auth"
+  }
+}
