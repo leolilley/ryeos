@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-25T22:42:04Z:07f432f6c26f144f26bb3c3eebae937673037505450b8631b86809a83dc048bf:ed25519.hYKMJJnbrUqHJZiQauYymtdhCLsiqdX9MCiTvlnZkb6AoqjssjhzwvfECPkGj7UDwcxrGHQCPhzS7p4RnuD7CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, rename]
+description: "Give a stopped node a new name in its signed public identity"
+help:
+  usage: "ryeos node rename [OPTIONS] <NAME>"
+  examples:
+    - "ryeos node rename kitchen"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --json
+      summary: "Print the result as JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_rename
+  resolve: package
+  availability: any

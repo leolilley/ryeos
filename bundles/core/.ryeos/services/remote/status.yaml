@@ -1,0 +1,35 @@
+# ryeos:signed:2026-12-23T08:05:58Z:277e104d5b50bd999d8398a83619020671e8b76c922c04417dd7d16d8bc4b7ea:ed25519.hdhnwdXVOfBDlqXloNrTbOmJtxn0VBNbFhh7INBLhI94UYISmVsQAgaWA5KCpNdEgRCZN7Ay7UIPrcG5s4UGDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.status
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.remote/status"]
+schema:
+  remote: string?
+description: "Check a remote node's status and public key"
+disclosure:
+  principal:
+    - "/remote/name"
+    - "/remote/url"
+    - "/remote/principal_id"
+    - "/remote/configured_principal_matches"
+    - "/remote/site_id"
+    - "/remote/configured_site_matches"
+    - "/remote/configured_vault_matches"
+    - "/remote/pinned_identity_matches"
+    - "/auth/signed_probe"
+    - "/auth/authorized"
+  free_text:
+    - "/remote/health"
+    - "/remote/configured_principal_id"
+    - "/remote/fingerprint"
+    - "/remote/configured_site_id"
+    - "/remote/vault_fingerprint"
+    - "/remote/configured_vault_fingerprint"
+    - "/remote/identity_error"
+    - "/local_identity"
+    - "/auth/detail"
+    - "/project_bindings"
+    - "/next_step"
