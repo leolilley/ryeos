@@ -1,0 +1,46 @@
+# ryeos:signed:2026-12-19T12:31:19Z:e02010cd009e57d7c826d97e03d4708aaead7fed0c4c9f15b192ad7b671c0cab:ed25519.QY2xAv22Ovg/ICRNJ/atW9NQCSM0VWpsfzEIPYLFj3OYt61GFCRTN86rgYnmcfEzlLjWK9hVcbyDA8m1ou93DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "1.0.0"
+category: codex
+description: >-
+  Run one completion-fenced Codex turn on a remote lease and retain its private candidate for owner review.
+  Its lifetime plus the node's turn-end margin (600 s) must end before the lease does, and an external
+  binding's lease is at most 3600 s, so the turn is bounded at 2400 s, leaving 600 s for restore, dial, Ready and session.start before the turn starts.
+config:
+  worker_ref: null
+  environment_binding: environment
+  required_credential_state: active
+  route_set: session
+  allowed_effect_classes:
+    - credential_read
+    - external_effect
+    - pure_read
+    - session_mutation
+  credential_home_env: RYEOS_WORKLOAD_HOME
+  workspace_env: RYEOS_WORKSPACE
+  require_pinned_cow: true
+  required_terminal_publication: retain_result
+  max_lifetime_seconds: 2400
+  recover_upstream_session: true
+  mode:
+    kind: bounded_turn
+    session_start_route: session.start
+    turn_start_route: turn.start
+    max_uncontacted_attempts: 3
+  candidate_disposition: retained_for_review
+  workload_client_delegation_caps:
+    - ryeos.execute.tool.*
+  # What a thread of this item takes: none of the three acts is delivered by
+  # its adapter today.
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
+limits:
+  turns: 1
+  duration_seconds: 3000
+requires:
+  capabilities:
+    declared:
+      - ryeos.runtime.dedicated_session.start
+      - ryeos.runtime.dedicated_session.command
+      - ryeos.runtime.dedicated_session.terminate

@@ -1,0 +1,22 @@
+# ryeos:signed:2026-12-18T16:24:26Z:5ac166b9160606fa18d76acb6e0201ab53b2e8a40b7f84dea2921ff08bb13f18:ed25519.Sw5eWrpo+IkgbXIsaJBqACZXKzseWaL6EYKtgfzDjiI1VjFx/kvmKcye0qTAP+FZP+hPRaTaT5pAREllyFeEDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: substrate-release-authorization
+version: "1.0.0"
+description: Ask the constrained publisher to re-verify and attest one retained substrate release.
+endpoint: bundle-release.substrate-release-authorization
+owner:
+  none: true
+issues_authority: false
+ui_read_only: false
+state_access: read_write
+record_thread: true
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/substrate-release-authorization"]
+schema:
+  catalog_namespace: string
+  bundle_publication_policy_section_digest: string
+  trust_epoch: integer
+  substrate_release_hash: string
+  expected_publisher_fingerprint: string
+# Release-authority tool: reads or writes publisher authority, build products and local paths; the node operator only.
+disclosure: {}

@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:24:33Z:35ff87832b693b45a72bebc11d7af126931f946ba373a1386d2875533fff94da:ed25519.o5JOJU4kV2n4Zr/P2H4i/YOyH3Q69sW4ZTOdp0MoYBYMZ2ypKFR3FUD4eG/eszaIC1/VHnwcilAwWsoXmKloAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- events
+- replay
+description: Replay persisted events for a thread
+forms:
+- slots:
+  - field: thread_id
+dispatch:
+  kind: execute_ref
+  execute: service:events/replay

@@ -1,0 +1,69 @@
+# ryeos:signed:2026-12-18T16:25:07Z:5da4fd0c7223a69ee52742902242a56c2f96216d4b28e1f9bbe393aee8c85af8:ed25519.6yVNd+Ux4M9CEF/EOJPr6yzDtl6crDyQHToS/SPrdzyTFze9Hi4fKsOPXLo3K6Qm4IF0fq2bddRXuQKVpY1bDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/thread/inspect"]
+name: ryeos-ui/thread/inspect
+version: "1.0.0"
+description: Inspect one thread for RyeOS UI — returns detail, result, artifacts, children, facets, and recent events.
+endpoint: ui.ryeos.thread.inspect
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - /schema_version
+    - /thread/thread_id
+    - /thread/chain_root_id
+    - /thread/kind
+    - /thread/status
+    - /thread/item_ref
+    - /thread/executor_ref
+    - /thread/launch_mode
+    - /thread/current_site_id
+    - /thread/origin_site_id
+    - /thread/upstream_thread_id
+    - /thread/created_at
+    - /thread/updated_at
+    - /thread/started_at
+    - /thread/finished_at
+    - /thread/execution
+    - /outcome_coverage
+    - /events_truncated
+    - /pending
+    - /usage/*/label
+    - /usage/*/value
+    - /execution_meta/*/label
+    - /execution_meta/*/value
+    - /execution_coverage
+    - /launch_facts/*/state
+    - /launch_facts/*/reason
+    - /launch_facts/*/execution_realization_hash
+    - /evidence_coverage
+  free_text:
+    - /thread/requested_by
+    - /thread/project_authority
+    - /thread/admitted_launch_capsule_hash
+    - /thread/result_project_snapshot_hash
+    - /thread/result_workspace_output_capture_hash
+    - /children
+    - /facets
+    - /events
+    - /follow
+    - /thread_meta
+  interim_free_text:
+    - /thread/project_root  # removed by: m4
+    - /result/outcome_code  # removed by: per-chain publication
+    - /result/error  # removed by: per-chain publication
+    - /artifacts/*/artifact_id  # removed by: per-chain publication
+    - /artifacts/*/artifact_type  # removed by: per-chain publication
+    - /artifacts/*/metadata  # removed by: per-chain publication
+    - /launch_facts/*/properties/isolation_enforced  # removed by: per-chain publication
+    - /launch_facts/*/properties/isolation_policy_digest  # removed by: per-chain publication
+    - /launch_facts/*/properties/isolation_backend_inspection_digest  # removed by: per-chain publication
+  max_items: 512
+  max_result_bytes: 2097152

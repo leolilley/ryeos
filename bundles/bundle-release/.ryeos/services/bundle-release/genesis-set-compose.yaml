@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-18T16:24:26Z:7582269656ad1dfd894ace5974a9d4152ac49caa480c276a16e60b2c4d4208ca:ed25519.kNfDSegfBb5g4VmM+7VGWffBR2ZLQTP6GqNvnnohZ7e2HnUV6asv2OcvS2e1X9l7nHLd413uW5DY9u6iyY50DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: genesis-set-compose
+version: "1.0.0"
+description: Verify and retain the first complete substrate-bound bundle set without a predecessor.
+endpoint: bundle-release.genesis-set-compose
+owner:
+  none: true
+issues_authority: false
+ui_read_only: false
+state_access: read_write
+record_thread: true
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/genesis-set-compose"]
+schema:
+  bundle_set: object
+  catalog_namespace: string
+  bundle_publication_policy_section_digest: string
+  trust_epoch: integer
+# Release composition tool: only the node operator composes the first bundle set.
+disclosure: {}

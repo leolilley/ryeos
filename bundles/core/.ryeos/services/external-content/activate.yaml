@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:24:44Z:e3a729bcc87873e1a4ccdfcbf7ee2a53c77b28421798fb194eda190bd01d3d66:ed25519.AXHM4qoYe4ewhuq3GHgvaKmgDzJ4+5Y1IIw95QFDgkKhKWfEB0fxIXaoROL2klgg4ZjsKAal2O1XlAndRmqFCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.activate
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-content/activate"]
+schema:
+  activation_ref: string
+  mode: string
+  offline_archive_root: string?
+description: "Submit restart-recoverable acquisition of exact bytes from a trusted signed recipe through the durable sync-job authority"
+# The handler requires the admitted node operator (external content acquisition and qualification).
+disclosure: {}
