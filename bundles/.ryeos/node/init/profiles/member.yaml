@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T21:15:04Z:03fc770207bf23a9a604a2e3210d65fc351b52429eef0d49af6a72008d9bb4c3:BT0IXcXxGp7+X3Rn2ZUj3xVqcKBKnJsdLcz1xw7S7ksHlrKkja0n2uuVS07LcKNR7DK3xcpOVXV6go8Dh7eKBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T07:47:46Z:3e9cbf4dc759f36829850f0ad1575f05b7c5317e0d57b5f658cab10adcd67710:y8QTaIesI/QsSQI+wR4mFE8qgqT6HhaTImgzc40qlufMV+MsrS9c7vA/+i28Cr/Auj7+F7RtNYZmAUfjb2eBBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -281,7 +281,11 @@ policies:
       - image/webp
       - text/plain
   maintenance:
-    schema: 5
+    schema: 6
+    # How long one online-GC attempt waits for a live persistent session's
+    # turn to end, and how many attempts it makes before refusing, typed.
+    gc_park_wait_millis: 60000
+    gc_park_retries: 3
     # Process-scoped native envelopes for stopped-node maintenance, keyed by
     # operation class. A class absent here is refused.
     # No authority-bearing offline operation is open to a remote signer.

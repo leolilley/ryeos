@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T21:15:04Z:9ea24cb70ebf7af89ded09679d798517224c9b338eefae27e5af59d1c53d8c40:KmL/8BZzxWxTL9l3xw1OCRtzNNQPR1esZWvTcyh3rSghcoFpeydsfPeAeb4CSUED1jb2DZBCBIGd3oQ8j4/9BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T07:47:45Z:38ea9c9ee990b0f8264ea24c373c3e54c947a3f76613b56212f0754591db4ead:+D4RL+EgBOzjSeFRFSapPr/Y281WvrLcnbW0ZT2VxQf6YPGQQ0mCA/Er8AP+0NOhV4j182ZCRn2lLRuu4KUkDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-source
@@ -241,7 +241,11 @@ policies:
       - image/webp
       - text/plain
   maintenance:
-    schema: 5
+    schema: 6
+    # How long one online-GC attempt waits for a live persistent session's
+    # turn to end, and how many attempts it makes before refusing, typed.
+    gc_park_wait_millis: 60000
+    gc_park_retries: 3
     # Process-scoped native envelopes for stopped-node maintenance, keyed by
     # operation class. A class absent here is refused.
     # No authority-bearing offline operation is open to a remote signer.
