@@ -1,0 +1,22 @@
+# ryeos:signed:2026-12-24T23:40:58Z:22ee72b4fc2357287e5cb7b8535886eb4b78a009db33ea79be8830ecabba5654:ed25519.u0SYOV8dqYHgo+kmTwVn4ky9N314NHsBVyaNh4io9icjctUN0FjqnQoHXuV4NbhvMGjfA1yyudDuQugz0qPRCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [stop]
+description: Gracefully stop the local node runtime
+help:
+  usage: "ryeos stop [--timeout-secs <SECONDS>] [--force] [--app-root <DIR>]"
+  examples:
+    - "ryeos stop"
+    - "ryeos stop --timeout-secs 30"
+  options:
+    - flag: --timeout-secs
+      summary: "How long to wait for the node to stop, in seconds, more than 0 (default: the stop item's timeout_secs)"
+    - flag: --force
+      summary: "Signal the confirmed live ryeosd process if the graceful stop times out"
+    - flag: --app-root
+      summary: "Application root (default: RYEOS_APP_ROOT, else the platform data directory)"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_stop
+  resolve: package
+  availability: any
+  settings:
+    timeout_secs: 10
