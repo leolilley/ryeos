@@ -297,6 +297,23 @@ async fn cli_maintenance_gc_token_command_runs_with_default_params() {
         stdout.contains("\"freed_bytes\": 17") || stdout.contains("\"freed_bytes\":17"),
         "maintenance gc should report the planted orphan object's bytes as freed, stdout={stdout}"
     );
+    // The authority log's retention runs too: the genesis entries are inside
+    // both windows, so nothing is trimmed and the log stays within its bound.
+    for field in [
+        "authority_log_bodies_removed",
+        "authority_log_envelopes_dropped",
+    ] {
+        assert!(
+            stdout.contains(&format!("\"{field}\": 0"))
+                || stdout.contains(&format!("\"{field}\":0")),
+            "maintenance gc should report {field} as 0, stdout={stdout}"
+        );
+    }
+    assert!(
+        stdout.contains("\"authority_log_over_size\": false")
+            || stdout.contains("\"authority_log_over_size\":false"),
+        "maintenance gc should report the authority log within its bound, stdout={stdout}"
+    );
     assert!(
         !orphan_object.exists(),
         "real maintenance gc should delete the planted orphan object at {}",

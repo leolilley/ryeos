@@ -18,6 +18,7 @@ pub mod admission_claim;
 pub mod admission_status;
 pub mod admission_submit;
 pub mod admission_token;
+pub mod authority_log_read;
 pub mod authorize_client;
 pub mod authorize_key;
 pub mod bundle_catalog;
@@ -391,6 +392,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     rebuild::VERIFY_DESCRIPTOR,
     rebuild::REBUILD_DESCRIPTOR,
     authorize_key::DESCRIPTOR,
+    authority_log_read::DESCRIPTOR,
     grants_list::DESCRIPTOR,
     renew_key::DESCRIPTOR,
     revoke_key::DESCRIPTOR,

@@ -13,7 +13,7 @@ use super::{
     Body, CHECKPOINT_KIND, Checkpoint, Entry, Envelope, GENESIS_PREV, HeadBody, LogError,
     SignedHead, authority_log_dir,
 };
-use crate::state_lock::StateLock;
+use crate::state_lock::HeldStateLock;
 
 const LOG_FILE: &str = "log.jsonl";
 const HEAD_FILE: &str = "head.json";
@@ -35,7 +35,7 @@ impl AuthorityLog {
     /// opened for writing.
     pub fn open(
         app_root: &Path,
-        held: &StateLock,
+        held: &dyn HeldStateLock,
         node_key: &SigningKey,
         retention: &super::trim::Retention,
         now: u64,
@@ -123,7 +123,7 @@ impl AuthorityLog {
         })
     }
 
-    pub(super) fn ensure_held(&self, held: &StateLock) -> Result<()> {
+    pub(super) fn ensure_held(&self, held: &dyn HeldStateLock) -> Result<()> {
         held.ensure_protects_app_root(&self.app_root)
     }
 
@@ -144,7 +144,7 @@ impl AuthorityLog {
     #[allow(clippy::too_many_arguments)]
     pub fn append(
         &mut self,
-        held: &StateLock,
+        held: &dyn HeldStateLock,
         node_key: &SigningKey,
         retention: &super::trim::Retention,
         now: u64,
