@@ -1,0 +1,77 @@
+# ryeos:signed:2026-12-18T16:25:08Z:2b7fdf3c94160912c88cf8b4555c70fbc2a2f067c99d334dc876ea70439f4c80:ed25519.quS8OZDMJwCwU59JFrOF3kV86A/riFwP0i5a5sX36ukKXYkGWVUD0yhDRVyQ8qju1/u2DGTvswbBnUUbUhjtDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: ryeos-ui-assistant
+title: Assistant
+version: "4.0.0"
+description: Named tiled RyeOS view sets with contextual views
+
+extends: surface:ryeos/ui/lens
+
+tiling:
+  mode: master_stack
+
+tiles: []
+style:
+  border: thin
+  view_set_tabs: true
+
+view_sets:
+  # Tab order. The first is the initial set for a fresh seat.
+  - view_set:ryeos/ui/development
+  - view_set:ryeos/ui/overview
+  - view_set:ryeos/ui/work
+  - view_set:ryeos/ui/review
+
+library:
+  - group: View sets
+    views:
+      - view:ryeos/view-sets/library
+  - group: Assistant
+    views:
+      - view:ryeos/home/overview
+      - view:ryeos/work/list
+      - view:ryeos/work/overview
+      - view:ryeos/thread/conversation
+      - view:ryeos/thread/transcript
+      - view:ryeos/thread/tree
+      - view:ryeos/work/children
+      - view:ryeos/work/evidence
+      - view:ryeos/work/approvals
+      - view:ryeos/work/candidate
+      - view:ryeos/development/explorer
+      - view:ryeos/development/changes
+      - view:ryeos/development/execution
+      - view:ryeos/development/occurrence
+      - view:ryeos/review/pending
+      - view:ryeos/review/history
+      - view:ryeos/sites/list
+      - view:ryeos/programs/list
+  - group: Threads
+    views:
+      - view:ryeos/threads/history
+      - view:ryeos/thread/tree
+      - view:ryeos/thread/transcript
+      - view:ryeos/threads/detail
+  - group: Project
+    views:
+      - view:ryeos/project/files
+      - view:ryeos/project/document
+      - view:ryeos/project/items
+      - view:ryeos/project/schedules
+  - group: Execution
+    views:
+      - view:ryeos/thread/tree
+      - view:ryeos/thread/transcript
+      - view:ryeos/work/overview
+      - view:ryeos/work/children
+      - view:ryeos/work/evidence
+      - view:ryeos/work/candidate
+      - view:ryeos/work/approvals
+      - view:ryeos/development/execution
+      - view:ryeos/development/occurrence
+  - group: Node
+    views:
+      - view:ryeos/projects/list
+      - view:ryeos/node/events
+      - view:ryeos/node/remotes
+      - view:ryeos/node/bundles
+      - view:ryeos/node/gc

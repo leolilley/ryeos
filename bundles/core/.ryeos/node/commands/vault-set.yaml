@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:24:38Z:b4db1c98a94e4e6ba17ec3aa4bd369e559cd5d949ce7d930c90e9ca36d1c77a7:ed25519.Ev1+uY9jwvjJTU3WsamTMyYg7pGiNzSWMyWYvQ0szN2DtOTDocNSg51qmYlWyXalU2r7lJoTcCfmjVpD2vkKAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- vault
+- set
+description: Set a secret in the node vault
+forms:
+- slots:
+  - field: name
+  - field: value
+sensitive_fields:
+- value
+dispatch:
+  kind: execute_ref
+  execute: service:vault/set

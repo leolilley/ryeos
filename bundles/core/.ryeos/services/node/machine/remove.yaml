@@ -1,0 +1,12 @@
+# ryeos:signed:2026-12-21T00:10:24Z:a4cc769d1460dc4ef1a3bd0034ec361ede6b4211d0e1b9d41ee98663e4b569b4:ed25519.4jiZuPWbtu3QTk0QDyHQUKMA1kfTDUbAyRsDakzqYeiF6ODxSps0G+6+BVTxW1JqOPCqCv+Z6EavOx6vFAhfAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: node.machine.remove
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.node/machine/remove"]
+schema:
+  label: string
+description: "Remove a machine declaration record, whether or not it still verifies."
+# Removing a machine declaration is judged by the capability above.
+disclosure: {}
