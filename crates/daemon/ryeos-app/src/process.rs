@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "linux")]
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 use crate::env_contract::BASE_ALLOWLIST_NAMES;
 
@@ -575,15 +575,12 @@ pub fn thread_process_identity_matches(pid: i64, pgid: i64, thread_id: &str) -> 
         anyhow::bail!("expected runtime thread id is empty or contains NUL");
     }
 
-    let actual_pgid = unsafe { libc::getpgid(pid) };
-    if actual_pgid < 0 {
-        let error = std::io::Error::last_os_error();
-        if error.raw_os_error() == Some(libc::ESRCH) {
-            return Ok(false);
-        }
-        return Err(error)
-            .with_context(|| format!("inspect process group for persisted runtime pid {pid}"));
-    }
+    let actual_pgid = match lillux::process_probe::process_group_of(pid)
+        .with_context(|| format!("inspect process group for persisted runtime pid {pid}"))?
+    {
+        Some(actual_pgid) => actual_pgid,
+        None => return Ok(false),
+    };
     if actual_pgid != pgid {
         return Ok(false);
     }
@@ -649,19 +646,12 @@ pub fn pid_live_for_retention(pid: i64) -> Result<bool> {
 }
 
 fn probe_identity(signal_target: i32, label: &str) -> Result<bool> {
-    if unsafe { libc::kill(signal_target, 0) } == 0 {
-        return Ok(true);
-    }
-    let error = std::io::Error::last_os_error();
-    match error.raw_os_error() {
-        Some(libc::ESRCH) => Ok(false),
-        Some(libc::EPERM) => Ok(true),
-        _ => Err(error).with_context(|| format!("inspect persisted {label} liveness")),
-    }
+    lillux::process_probe::process_is_live(signal_target)
+        .with_context(|| format!("inspect persisted {label} liveness"))
 }
 /// Return the daemon's own process group ID.
 pub fn daemon_pgid() -> i64 {
-    unsafe { libc::getpgid(0) as i64 }
+    lillux::process_probe::own_process_group()
 }
 
 // Controller preparation and host capability probes belong to Lillux's
@@ -1455,20 +1445,11 @@ fn validate_pid(pid: i64) -> Result<()> {
 #[cfg(target_os = "linux")]
 fn open_pidfd(pid: i64) -> std::result::Result<PinnedProcess, IdentityPinError> {
     validate_pid(pid).map_err(|_| IdentityPinError::Stale)?;
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0u32) } as i32;
-    if fd < 0 {
-        let error = std::io::Error::last_os_error();
-        return match error.raw_os_error() {
-            Some(libc::ESRCH) => Err(IdentityPinError::AlreadyDead),
-            Some(libc::ENOSYS) | Some(libc::EINVAL) | Some(libc::EPERM) => {
-                Err(IdentityPinError::Unavailable)
-            }
-            _ => Err(IdentityPinError::Unavailable),
-        };
+    match lillux::process_probe::pidfd_open(pid as i32) {
+        lillux::process_probe::PidfdOpen::Opened(pidfd) => Ok(PinnedProcess { pidfd }),
+        lillux::process_probe::PidfdOpen::AlreadyDead => Err(IdentityPinError::AlreadyDead),
+        lillux::process_probe::PidfdOpen::Unavailable => Err(IdentityPinError::Unavailable),
     }
-    // SAFETY: pidfd_open returned a new owned descriptor on success.
-    let pidfd = unsafe { OwnedFd::from_raw_fd(fd) };
-    Ok(PinnedProcess { pidfd })
 }
 
 fn read_boot_id() -> std::io::Result<String> {
@@ -1534,7 +1515,7 @@ fn validate_identity_shape(
 
 #[cfg(target_os = "linux")]
 fn require_live_pidfd(pidfd: BorrowedFd<'_>) -> std::result::Result<(), IdentityPinError> {
-    match pidfd_send_signal_raw(pidfd.as_raw_fd(), 0, 0) {
+    match pidfd_send_signal_raw(pidfd, 0, lillux::process_probe::PidfdTarget::Process) {
         SignalResult::Delivered => Ok(()),
         SignalResult::AlreadyDead => Err(IdentityPinError::AlreadyDead),
         SignalResult::StaleIdentity => Err(IdentityPinError::Stale),
@@ -1641,30 +1622,25 @@ fn non_target_identity_capture_error(
 }
 
 #[cfg(target_os = "linux")]
-fn pidfd_send_signal_raw(pidfd: i32, signal: i32, flags: u32) -> SignalResult {
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            pidfd,
-            signal,
-            std::ptr::null::<libc::siginfo_t>(),
-            flags,
-        )
-    };
-    if result == 0 {
-        return SignalResult::Delivered;
-    }
-    let error = std::io::Error::last_os_error();
-    if error.raw_os_error() == Some(libc::ESRCH) {
-        SignalResult::AlreadyDead
-    } else {
-        SignalResult::Failed
+fn pidfd_send_signal_raw(
+    pidfd: BorrowedFd<'_>,
+    signal: i32,
+    target: lillux::process_probe::PidfdTarget,
+) -> SignalResult {
+    match lillux::process_probe::pidfd_signal(pidfd, signal, target) {
+        lillux::process_probe::PidfdSignal::Delivered => SignalResult::Delivered,
+        lillux::process_probe::PidfdSignal::AlreadyDead => SignalResult::AlreadyDead,
+        lillux::process_probe::PidfdSignal::Failed => SignalResult::Failed,
     }
 }
 
 #[cfg(target_os = "linux")]
 fn pidfd_send_signal(target: &PinnedProcess, signal: i32) -> SignalResult {
-    pidfd_send_signal_raw(target.pidfd.as_raw_fd(), signal, 0)
+    pidfd_send_signal_raw(
+        target.pidfd.as_fd(),
+        signal,
+        lillux::process_probe::PidfdTarget::Process,
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -1674,29 +1650,15 @@ fn signal_pinned_group(leader: &PinnedProcess, signal: i32) -> SignalResult {
     // not reserve the numeric ID after reaping, so the number could name a
     // replacement group between verification and delivery.
     pidfd_send_signal_raw(
-        leader.pidfd.as_raw_fd(),
+        leader.pidfd.as_fd(),
         signal,
-        libc::PIDFD_SIGNAL_PROCESS_GROUP,
+        lillux::process_probe::PidfdTarget::ProcessGroup,
     )
 }
 
 #[cfg(target_os = "linux")]
 fn pidfd_has_exited(target: &PinnedProcess) -> std::io::Result<bool> {
-    let mut pollfd = libc::pollfd {
-        fd: target.pidfd.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    loop {
-        let result = unsafe { libc::poll(&mut pollfd, 1, 0) };
-        if result >= 0 {
-            return Ok(result > 0 && pollfd.revents & (libc::POLLIN | libc::POLLHUP) != 0);
-        }
-        let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-    }
+    lillux::process_probe::pidfd_has_exited(target.pidfd.as_fd())
 }
 
 #[cfg(target_os = "linux")]
@@ -2060,13 +2022,7 @@ mod tests {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .pre_exec(|| {
-                    if libc::setpgid(0, 0) == 0 {
-                        Ok(())
-                    } else {
-                        Err(std::io::Error::last_os_error())
-                    }
-                })
+                .pre_exec(lillux::process_probe::become_process_group_leader)
                 .spawn()
                 .expect("spawn slow launcher")
         };
@@ -2313,13 +2269,7 @@ mod tests {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .pre_exec(|| {
-                    if libc::setpgid(0, 0) == 0 {
-                        Ok(())
-                    } else {
-                        Err(std::io::Error::last_os_error())
-                    }
-                })
+                .pre_exec(lillux::process_probe::become_process_group_leader)
                 .spawn()
                 .expect("spawn sleeper")
         };
@@ -2548,14 +2498,12 @@ mod tests {
             std::thread::sleep(remaining.min(Duration::from_millis(10)));
         }
 
-        let signal_result = unsafe { libc::kill(-(child.id() as i32), lillux::signal::SIGKILL) };
-        let signal_detail = if signal_result == 0 {
-            "SIGKILL delivered to owned process group".to_string()
-        } else {
-            format!(
-                "owned process-group SIGKILL failed: {}",
-                std::io::Error::last_os_error()
-            )
+        let signal_detail = match lillux::process_probe::signal_process_group(
+            child.id() as i32,
+            lillux::signal::SIGKILL,
+        ) {
+            Ok(()) => "SIGKILL delivered to owned process group".to_string(),
+            Err(error) => format!("owned process-group SIGKILL failed: {error}"),
         };
         let mut status = None;
         while std::time::Instant::now() < overall_deadline {
@@ -2610,13 +2558,7 @@ mod tests {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .pre_exec(|| {
-                    if libc::setpgid(0, 0) == 0 {
-                        Ok(())
-                    } else {
-                        Err(std::io::Error::last_os_error())
-                    }
-                })
+                .pre_exec(lillux::process_probe::become_process_group_leader)
                 .spawn()
                 .expect("spawn signal target")
         };
@@ -2694,14 +2636,12 @@ mod tests {
         }
 
         let cleanup_signal = if status.is_none() {
-            let result = unsafe { libc::kill(-(child.id() as i32), lillux::signal::SIGKILL) };
-            if result == 0 {
-                "SIGKILL delivered to owned process group".to_string()
-            } else {
-                format!(
-                    "owned process-group SIGKILL failed: {}",
-                    std::io::Error::last_os_error()
-                )
+            match lillux::process_probe::signal_process_group(
+                child.id() as i32,
+                lillux::signal::SIGKILL,
+            ) {
+                Ok(()) => "SIGKILL delivered to owned process group".to_string(),
+                Err(error) => format!("owned process-group SIGKILL failed: {error}"),
             }
         } else {
             "child already reaped; no numeric signal attempted".to_string()
@@ -2820,13 +2760,7 @@ mod tests {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .pre_exec(|| {
-                    if libc::setpgid(0, 0) == 0 {
-                        Ok(())
-                    } else {
-                        Err(std::io::Error::last_os_error())
-                    }
-                })
+                .pre_exec(lillux::process_probe::become_process_group_leader)
                 .spawn()
                 .expect("spawn stubborn target")
         };
@@ -2886,13 +2820,7 @@ mod tests {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .pre_exec(|| {
-                    if libc::setpgid(0, 0) == 0 {
-                        Ok(())
-                    } else {
-                        Err(std::io::Error::last_os_error())
-                    }
-                })
+                .pre_exec(lillux::process_probe::become_process_group_leader)
                 .spawn()
                 .expect("spawn target with descendant")
         };
@@ -2902,7 +2830,10 @@ mod tests {
             .expect("read descendant PID")
             .parse()
             .expect("parse descendant PID");
-        assert_eq!(unsafe { libc::getpgid(descendant_pid) }, pgid as i32);
+        assert_eq!(
+            lillux::process_probe::process_group_of(descendant_pid).unwrap(),
+            Some(pgid as i32)
+        );
         let identity =
             capture_execution_process_identity(pgid, Some(pgid)).expect("capture identity");
 
@@ -2952,13 +2883,7 @@ mod tests {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .pre_exec(|| {
-                    if libc::setpgid(0, 0) == 0 {
-                        Ok(())
-                    } else {
-                        Err(std::io::Error::last_os_error())
-                    }
-                })
+                .pre_exec(lillux::process_probe::become_process_group_leader)
                 .spawn()
                 .expect("spawn group leader")
         };
@@ -2984,7 +2909,10 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let (mut child, identity, _marker) = spawn_signal_target(&tmp);
         // Reap it ourselves so the PGID is gone.
-        let _ = unsafe { libc::kill(-(identity.pgid() as i32), lillux::signal::SIGKILL) };
+        let _ = lillux::process_probe::signal_process_group(
+            identity.pgid() as i32,
+            lillux::signal::SIGKILL,
+        );
         let _ = child.wait();
         std::thread::sleep(Duration::from_millis(50));
 
@@ -3011,13 +2939,7 @@ mod tests {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .pre_exec(|| {
-                    if libc::setpgid(0, 0) == 0 {
-                        Ok(())
-                    } else {
-                        Err(std::io::Error::last_os_error())
-                    }
-                })
+                .pre_exec(lillux::process_probe::become_process_group_leader)
                 .spawn()
                 .expect("spawn group leader")
         };
@@ -3040,14 +2962,15 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         };
         let pgid = i64::from(leader.id());
-        assert_eq!(unsafe { libc::getpgid(descendant_pid) }, pgid as i32);
+        assert_eq!(
+            lillux::process_probe::process_group_of(descendant_pid).unwrap(),
+            Some(pgid as i32)
+        );
         let identity =
             capture_execution_process_identity(pgid, Some(pgid)).expect("capture leader identity");
 
-        assert_eq!(
-            unsafe { libc::kill(pgid as i32, lillux::signal::SIGKILL) },
-            0
-        );
+        lillux::process_probe::signal_process(pgid as i32, lillux::signal::SIGKILL)
+            .expect("kill the group leader");
         let _ = leader.wait().expect("reap group leader");
         assert_eq!(process_group_presence(pgid), IdentityLiveness::Alive);
 
@@ -3061,7 +2984,7 @@ mod tests {
         // Test-only cleanup is safe here: the still-present PGID is the one
         // created above and the numeric leader cannot be reused while the
         // descendant retains that group.
-        let _ = unsafe { libc::kill(-(pgid as i32), lillux::signal::SIGKILL) };
+        let _ = lillux::process_probe::signal_process_group(pgid as i32, lillux::signal::SIGKILL);
     }
 
     /// Spawn a target whose SIGUSR1 trap writes a marker then exits, in its own
@@ -3093,13 +3016,7 @@ mod tests {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .pre_exec(|| {
-                    if libc::setpgid(0, 0) == 0 {
-                        Ok(())
-                    } else {
-                        Err(std::io::Error::last_os_error())
-                    }
-                })
+                .pre_exec(lillux::process_probe::become_process_group_leader)
                 .spawn()
                 .expect("spawn usr1 target")
         };
@@ -3128,7 +3045,10 @@ mod tests {
     fn signal_dead_identity_reports_already_dead() {
         let tmp = TempDir::new().unwrap();
         let (mut child, identity, _marker) = spawn_usr1_target(&tmp);
-        let _ = unsafe { libc::kill(-(identity.pgid() as i32), lillux::signal::SIGKILL) };
+        let _ = lillux::process_probe::signal_process_group(
+            identity.pgid() as i32,
+            lillux::signal::SIGKILL,
+        );
         let _ = child.wait();
         std::thread::sleep(Duration::from_millis(50));
 
@@ -3158,7 +3078,10 @@ mod tests {
             IdentityLiveness::DeadOrStale
         );
 
-        let _ = unsafe { libc::kill(-(identity.pgid() as i32), lillux::signal::SIGKILL) };
+        let _ = lillux::process_probe::signal_process_group(
+            identity.pgid() as i32,
+            lillux::signal::SIGKILL,
+        );
         let _ = child.wait();
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(
@@ -3175,7 +3098,10 @@ mod tests {
 
         assert_eq!(interrupt_process(&identity), SignalResult::StaleIdentity);
 
-        let _ = unsafe { libc::kill(-(identity.pgid() as i32), lillux::signal::SIGKILL) };
+        let _ = lillux::process_probe::signal_process_group(
+            identity.pgid() as i32,
+            lillux::signal::SIGKILL,
+        );
         let _ = child.wait();
     }
 }
