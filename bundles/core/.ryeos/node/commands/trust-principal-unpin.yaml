@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T01:39:48Z:251ae2f038caeccd1976b8693414d571e08584d3ad193048c80b073c57f25f37:ed25519.nq3kDtnICEzRIS3KRWAm4EJsDEAnmigTvNOk2IaYspgxTX3KJPNCzARRpMpXC5Fk9f08jDaKffW4Vhj5noTgBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [trust, principal, unpin]
+description: "Withdraw a principal's pinned record on a stopped node"
+help:
+  usage: "ryeos trust principal unpin [OPTIONS] --reason <REASON> <PRINCIPAL>"
+  examples:
+    - "ryeos trust principal unpin"
+  options:
+    - flag: --reason
+      summary: "Why the pin is withdrawn"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_trust_principal_unpin
+  resolve: package
+  availability: any

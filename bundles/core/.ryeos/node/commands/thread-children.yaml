@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:24:37Z:c7d5c3947ef6b51a40da12f01331e4f322ff11b5f3a049bf902334a08ca14b3c:ed25519.pk4iSs9VrKvgiH8dfq9kF3YVIHRSPNyIWgk36HqpWwckLs+92rtfevA5LKCDL5pzoNdDnsKAOmMdNGeNkzDVAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- thread
+- children
+description: List a thread's direct children
+forms:
+- slots:
+  - field: thread_id
+dispatch:
+  kind: execute_ref
+  execute: service:threads/children

@@ -1,0 +1,35 @@
+# ryeos:signed:2026-12-25T02:33:47Z:3fba8efacfe3aed5eca86540cd9411f17717f590937affea5c791002a8d4db0d:ed25519.Qsu3gWshevkAA4w95ZzGVdggsx+JqkZGm89AYpV/QdDr14SU+dc5ay7MslYoCOacnD4w+n2sV921XgWcwj/tCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, external-execution, snapshot-qualification-compose]
+description: "Compose and sign a stopped node's runtime snapshot qualification binding"
+help:
+  usage: "ryeos node external-execution snapshot-qualification-compose --id <ID> --snapshot-binding <SNAPSHOT_BINDING> --provider-spec <PROVIDER_SPEC> --verifier <VERIFIER> --launch-shape <LAUNCH_SHAPE> [--consumer-verifiers <CONSUMER_VERIFIERS>] [--contact-timeout-seconds <CONTACT_TIMEOUT_SECONDS>] [--delivery-timeout-seconds <DELIVERY_TIMEOUT_SECONDS>] [--maximum-lifetime-seconds <MAXIMUM_LIFETIME_SECONDS>] [--app-root <APP_ROOT>] [--json]"
+  examples:
+    - "ryeos node external-execution snapshot-qualification-compose --help"
+  options:
+    - flag: --id
+      summary: "Qualification binding id (the file stem under `.ryeos/node/runtime_snapshot_qualification/`)"
+    - flag: --snapshot-binding
+      summary: "Installed runtime snapshot production binding id this qualification restores"
+    - flag: --provider-spec
+      summary: "Lifecycle provider spec JSON file carried by the installed adapter"
+    - flag: --verifier
+      summary: "Content hash of the restored-runtime verifier executable"
+    - flag: --launch-shape
+      summary: "JSON file stating the launch shape every occurrence under this binding is created with: `controller_transport` and `sandbox_network_policy`. Required; there is no default shape"
+    - flag: --consumer-verifiers
+      summary: "JSON file mapping scenario id to a consumer verifier selection"
+    - flag: --contact-timeout-seconds
+      summary: "Seconds one provider contact may take; defaults to 60"
+    - flag: --delivery-timeout-seconds
+      summary: "Seconds the contact that delivers a consumer verifier archive may take, at least the contact budget and at most the lifetime; defaults to 600"
+    - flag: --maximum-lifetime-seconds
+      summary: "Longest lifetime of a qualification attempt in seconds; defaults to 900"
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_external_execution_snapshot_qualification_compose
+  resolve: package
+  availability: any
