@@ -1,0 +1,46 @@
+# ryeos:signed:2026-12-18T16:24:36Z:b9e6ba260ef0900881a54855e857091377da354ebd1e798849d9ee21a947849b:ed25519.Ow5NDy707c70DmoC1QV5teLa5SoEdxIYXF1+rKJsfgwzTiq0l1fDWQ4EJHctfZpQKJv0m+GNMhtoPiBoOvZECg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- execute
+description: Execute an item on a remote node
+forms:
+- slots:
+  - field: remote
+  - field: item_ref
+    matcher: canonical_ref
+- slots:
+  - field: item_ref
+    matcher: canonical_ref
+project:
+  resolution: optional
+  bind_parameter: project
+  bind_no_project_parameter: no_project
+  no_project_flag: true
+defaults:
+  ref_bindings: {}
+  execution_policy:
+    schema_version: 2
+    ownership: daemon_owned
+    recovery: restart_recoverable
+    response: wait
+    target:
+      kind: here
+    environment:
+      kind: project_overlay
+      include_operator_vault: false
+      name_policy:
+        kind: declared_required
+    project:
+      kind: pinned
+      source:
+        kind: capture_live
+        scope: full_project
+      realization:
+        kind: cow
+        terminal_publication:
+          kind: retain_result
+      child_policy:
+        kind: inherit
+dispatch:
+  kind: execute_ref
+  execute: service:remote/execute
