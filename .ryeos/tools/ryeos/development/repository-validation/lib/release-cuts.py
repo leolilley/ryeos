@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:21Z:372449f315cd352c347e0e2467fad1cd094b552a4b8acfb331b1290722aed423:ed25519.4WOmtg1zsMoX6xgdr8XL8T7hIeVC2U0jU6cOdY9KR5oIw9NdH5bTR7Lkdl0+jW9xnw96tazWkVDEZcMTboz2Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T09:40:05Z:e576e60e3eee71df8ab2f700f920a6e92c9c0436d3f472d021c56b9b4cea1c31:ed25519.ghGWBuYU3sP6sBA2QJSwSEYFlz5oaug2MdF/Ih1KSXS1I1XN/pM3Arogw9cJr6FsbKBiLP+eUFaWjA1Fg44qBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -41,8 +41,10 @@ own start. Cut ids:
 - `bundle-resign <bundle>`: a signed file under bundles/<bundle>/ whose signed
   content hash changed, or that was added or removed (one id per bundle).
 
-Each cut id needs an entry in the notes at REF: `release-notes/pending.md`,
-`release-notes/v<version>.md` (pending's content moves there at release), and
+Each cut id needs an entry in the notes at REF: the files `release-notes/pending/*.md`
+(one file per row, `000-carried-over.md` first; a new note goes in a new file so two
+branches never edit the same lines; `check` refuses a `## ` note heading or a `### <id>`
+cut entry written twice, in one file or two), `release-notes/v<version>.md` (pending's content moves there at release), and
 for a stable version also every `release-notes/v<version>-rc.<n>.md`. Entries
 live under the `## Cuts` heading of those files (other sections, such as known
 issues, are free text and never read as entries). An entry is a heading `### <id>` with a
@@ -65,8 +67,9 @@ needs its own entry.
 
 `notes-body` prints the release page body for the version, read from REF: the
 file `release-notes/v<version>.md` when REF has it, otherwise
-`release-notes/pending.md` with its header (the title and explanatory
-paragraphs before the first `## ` heading) dropped. The body is the title line
+the pending files read by file name then by order inside each file, each with its header
+(the title and explanatory paragraphs before its first `## ` heading) dropped, every note
+section in that order and the `## Cuts` entries of all files gathered into one `## Cuts` section last. The body is the title line
 `# ryeos <version>` followed by everything from the first `## ` heading on. It
 exits 1 naming the file when there is no such file or the body has no `## `
 section, so a release never falls back to generated notes. A stable version whose rc
@@ -96,7 +99,8 @@ SECTIONS = re.compile(r"(?:^|/)node_policy/sections/(.+)$")
 EPOCH_FILES = re.compile(r"^crates/daemon/ryeos-app/runtime-epoch/(fragments)/([^/]+)\.md$|"
                          r"^crates/daemon/ryeos-app/runtime-epoch/(frozen)/([^/]+)\.txt$")
 BUNDLE = re.compile(r"^bundles/([^/]+)/")
-PENDING = "release-notes/pending.md"
+PENDING_DIR = "release-notes/pending"
+PENDING = PENDING_DIR + "/"  # in messages: the notes of the next release are the files under this folder
 CUTS_SECTION = "Cuts"
 CLEAN_CUT = "clean-cut"
 DETECTORS = ("D2", "D3", "D3b", "D4", "D4b", "D5", "D6", "D7", "D8", "fresh-install-only")
@@ -438,8 +442,75 @@ def crosses_minor(start: str, version: str | None) -> bool:
 
 # ---------------------------------------------------------------------- notes
 
+def pending_files(to: str) -> list[tuple[str, str]]:
+    """The pending notes at `to`: (path, text) of every `.md` file under release-notes/pending/, in the order
+    the release page reads them, which is by file name (so `000-carried-over.md` comes first), then the order
+    inside each file. A row adds its notes as its own file, so two branches never edit the same lines."""
+    listing = subprocess.run(["git", "ls-tree", "--name-only", f"{to}:{PENDING_DIR}"], capture_output=True)
+    names = sorted(n for n in listing.stdout.decode().split("\n") if n.endswith(".md")) if listing.returncode == 0 else []
+    out = []
+    for name in names:
+        text = show(to, f"{PENDING_DIR}/{name}")
+        if text is not None:
+            out.append((f"{PENDING_DIR}/{name}", text))
+    return out
+
+
+def _sections(text: str) -> list[tuple[str, list[str]]]:
+    """A notes file as (`## ` heading, its lines up to the next `## ` heading); lines before the first heading are dropped."""
+    found: list[tuple[str, list[str]]] = []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            found.append((line[3:].strip(), [line]))
+        elif found:
+            found[-1][1].append(line)
+    return found
+
+
+def pending_text(to: str) -> str | None:
+    """The pending notes as one notes text: every file's note sections (each `## ` section but `## Cuts`) in
+    file order, each file's own order kept, then one `## Cuts` section last holding every file's cut entries
+    in file order. None when there is no pending file."""
+    files = pending_files(to)
+    if not files:
+        return None
+    notes: list[str] = []
+    cut_lines: list[str] = []
+    for _, text in files:
+        for title, lines in _sections(text):
+            body = "\n".join(lines[1:] if title == CUTS_SECTION else lines).strip("\n")
+            if title != CUTS_SECTION:
+                notes.append(body)
+            elif body:
+                cut_lines += ([""] if cut_lines else []) + body.split("\n")
+    chunks = notes + ([f"## {CUTS_SECTION}\n\n" + "\n".join(cut_lines)] if cut_lines else [])
+    return "\n\n".join(chunks) + "\n" if chunks else ""
+
+
+def pending_duplicates(to: str) -> list[str]:
+    """Headings written twice across the pending files: a `## ` note heading, or a `### ` cut entry under `## Cuts`.
+    A repeat inside one file counts too."""
+    seen_notes: dict[str, str] = {}
+    seen_cuts: dict[str, str] = {}
+    problems = []
+    for path, text in pending_files(to):
+        for title, lines in _sections(text):
+            if title == CUTS_SECTION:
+                for line in lines[1:]:
+                    match = re.match(r"^###\s+(.*?)\s*$", line)
+                    if match and match.group(1):
+                        if match.group(1) in seen_cuts:
+                            problems.append(f"cut entry `### {match.group(1)}` is in {seen_cuts[match.group(1)]} and {path}")
+                        seen_cuts.setdefault(match.group(1), path)
+            else:
+                if title in seen_notes:
+                    problems.append(f"note heading `## {title}` is in {seen_notes[title]} and {path}")
+                seen_notes.setdefault(title, path)
+    return problems
+
+
 def notes_files(to: str, version: str | None) -> dict[str, str]:
-    files = {PENDING: show(to, PENDING)}
+    files = {PENDING: pending_text(to)}
     if version:
         files[f"{NOTES_DIR}/v{version}.md"] = show(to, f"{NOTES_DIR}/v{version}.md")
         if "-rc." not in version:
@@ -494,7 +565,7 @@ def notes_body(to: str, version: str) -> str:
     own = f"{NOTES_DIR}/v{version}.md"
     post_path, post = own, show(to, own)
     if post is None:
-        post_path, post = PENDING, show(to, PENDING)
+        post_path, post = PENDING, pending_text(to)
     rcs: list[tuple[int, str]] = []
     if "-rc." not in version:
         listing = subprocess.run(["git", "ls-tree", "--name-only", f"{to}:{NOTES_DIR}"], capture_output=True)
@@ -580,6 +651,7 @@ def main() -> int:
     found = cuts(start, to)
     files = notes_files(to, args.version)
     have, detector_problems = entries(files)
+    duplicates = pending_duplicates(to)
     print(f"cuts from {start} to {to[:12]} (notes read: {', '.join(files) or 'none'}):")
     clean_cut, refusals = False, []
     if CLEAN_CUT in have:
@@ -613,10 +685,12 @@ def main() -> int:
         print(f"  stale entry (no such cut in this range): {stale}")
     if missing:
         refusals.append(f"{len(missing)} cut(s) since {start} lack a release-notes entry with operator steps; "
-                        f"add a `### <id>` entry with `Operator steps:` under `## {CUTS_SECTION}` in {PENDING}")
+                        f"add a `### <id>` entry with `Operator steps:` under `## {CUTS_SECTION}` in a file of its own under {PENDING}")
     for cut in undetected:
         refusals.append(f"the entry for `{cut}`: {detector_problems[cut]}; the `Detector:` line names how "
                         f"`ryeos node upgrade` detects this cut; allowed: {DETECTOR_HELP}")
+    for duplicate in duplicates:
+        refusals.append(f"a note is written twice in {PENDING}: {duplicate}")
     for refusal in refusals:
         print(f"{'REFUSE' if args.command == 'check' else 'would refuse'}: {refusal}")
     if refusals and args.command == "check":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-22T05:45:48Z:f7840ef2f855f819ddf75a78c371821d937453f2145ad985519e43230d197cb1:ed25519.OQbYyKJ5s23ZUNC1AVhbSMZazEQvZ4XFqKretc8NG5/Mz6udjR6n36HW6ABzTDp8j5T66Euwm14X+3D6NZv6AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-22T09:40:05Z:1671c96cc165bf458f95abbf58af266f2c95697119c423569b3a1d6f8fb60db4:ed25519.ibyVlGa2F9NdJZDIUsfIO/2ihyFN94M9H4+5PE/1zk3bnvxu4FNJzYCUACW+diNlv+/KpNPEzbpJK8PFU/fsBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -100,7 +100,7 @@ class ReleaseCuts(unittest.TestCase):
     def test_epoch_bump_with_entry_passes(self):
         self.repo.commit("rc1", tag="v0.6.0-rc.1")
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md", "# Pending\n\n" + entry(EPOCH_ID))
+        self.repo.write("release-notes/pending/000-planted.md", "# Pending\n\n" + entry(EPOCH_ID))
         self.repo.commit("epoch")
         result = self.repo.run("check", "0.6.0-rc.2")
         self.assert_passes(result)
@@ -108,13 +108,13 @@ class ReleaseCuts(unittest.TestCase):
 
     def test_entry_without_operator_steps_is_refused(self):
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md", f"## Cuts\n\n### {EPOCH_ID}\nThe epoch moved.\nDetector: D6\nOperator steps:\n\n")
+        self.repo.write("release-notes/pending/000-planted.md", f"## Cuts\n\n### {EPOCH_ID}\nThe epoch moved.\nDetector: D6\nOperator steps:\n\n")
         self.repo.commit("epoch")
         self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "entry has no operator steps")
 
     def planted_epoch_entry(self, detector_lines: str):
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md",
+        self.repo.write("release-notes/pending/000-planted.md",
                         f"## Cuts\n\n### {EPOCH_ID}\n{detector_lines}Operator steps:\n- reset\n")
         self.repo.commit("epoch")
         return self.repo.run("check", "0.6.0-rc.1")
@@ -129,7 +129,7 @@ class ReleaseCuts(unittest.TestCase):
 
     def test_empty_detector_and_empty_none_reason_are_refused(self):
         self.assert_refused(self.planted_epoch_entry("Detector:\n"), "the `Detector:` line is empty")
-        self.repo.write("release-notes/pending.md",
+        self.repo.write("release-notes/pending/000-planted.md",
                         f"## Cuts\n\n### {EPOCH_ID}\nDetector: none:   \nOperator steps:\n- reset\n")
         self.repo.commit("empty none")
         self.assert_refused(self.repo.run("check", "0.6.0-rc.1"), "`Detector: none:` needs a reason")
@@ -143,14 +143,14 @@ class ReleaseCuts(unittest.TestCase):
     def test_clean_cut_without_a_detector_is_refused(self):
         self.bump_epoch()
         self.repo.commit("epoch", tag="v0.6.0-rc.1")
-        self.repo.write("release-notes/pending.md",
+        self.repo.write("release-notes/pending/000-planted.md",
                         "## Cuts\n\n### clean-cut\nOperator steps:\n- reinstall\n")
         self.repo.commit("clean cut")
         self.assert_refused(self.repo.run("check", "0.6.0"), "`### clean-cut` entry: no `Detector:` line")
 
     def test_none_with_a_reason_is_a_step(self):
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md", entry(EPOCH_ID, "Detector: none: no node was issued on 152.\nOperator steps: None: no node was issued on 152.\n"))
+        self.repo.write("release-notes/pending/000-planted.md", entry(EPOCH_ID, "Detector: none: no node was issued on 152.\nOperator steps: None: no node was issued on 152.\n"))
         self.repo.commit("epoch")
         self.assert_passes(self.repo.run("check", "0.6.0-rc.1"))
 
@@ -164,7 +164,7 @@ class ReleaseCuts(unittest.TestCase):
         schema_id = "version crates/clients/base/src/presentation.rs::SHARED_PRESENTATION_SCHEMA"
         refused = self.repo.run("check", "0.6.0")
         self.assert_refused(refused, f"cuts from v0.5.0", f"{schema_id}: NO ENTRY", f"{EPOCH_ID}: entry")
-        self.repo.write("release-notes/pending.md", entry(schema_id, "Detector: none: a client-side format.\nOperator steps:\n- None: a client-side format.\n"))
+        self.repo.write("release-notes/pending/000-planted.md", entry(schema_id, "Detector: none: a client-side format.\nOperator steps:\n- None: a client-side format.\n"))
         self.repo.commit("notes")
         self.assert_passes(self.repo.run("check", "0.6.0"))
         # Without the rc's notes file, the rc-era cut is refused again.
@@ -257,7 +257,7 @@ class ReleaseCuts(unittest.TestCase):
         self.assertNotIn("README", result.stdout)
         notes = ("# Pending\n\n## Cuts\n\n### runtime-epoch fragment planted-change\nDetector: D6\nOperator steps:\n- None: test\n\n"
                  "### runtime-epoch freeze 11\nDetector: D6\nOperator steps:\n- None: test\n")
-        self.repo.write("release-notes/pending.md", notes)
+        self.repo.write("release-notes/pending/000-planted.md", notes)
         self.repo.commit("entries")
         self.assert_passes(self.repo.run("check", "0.6.0-rc.2"))
 
@@ -267,7 +267,7 @@ class ReleaseCuts(unittest.TestCase):
         self.bump_epoch()
         self.repo.commit("epoch", tag="v0.6.0-rc.1")
         self.repo.write("crates/clients/base/src/presentation.rs", "pub const SHARED_PRESENTATION_SCHEMA: u32 = 3;\n")
-        self.repo.write("release-notes/pending.md", self.CLEAN)
+        self.repo.write("release-notes/pending/000-planted.md", self.CLEAN)
         self.repo.commit("schema + clean cut")
         result = self.repo.run("check", "0.6.0")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -277,7 +277,7 @@ class ReleaseCuts(unittest.TestCase):
     def test_clean_cut_is_ignored_for_an_rc_with_its_per_cut_entries(self):
         self.repo.commit("rc1", tag="v0.6.0-rc.1")
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
+        self.repo.write("release-notes/pending/000-planted.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
         self.repo.commit("epoch + clean cut + per-cut entry")
         result = self.repo.run("check", "0.6.0-rc.2")
         self.assert_passes(result)
@@ -290,7 +290,7 @@ class ReleaseCuts(unittest.TestCase):
         self.bump_epoch()
         schema = "crates/clients/base/src/presentation.rs"
         self.repo.write(schema, "pub const SHARED_PRESENTATION_SCHEMA: u32 = 3;\n")
-        self.repo.write("release-notes/pending.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
+        self.repo.write("release-notes/pending/000-planted.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
         self.repo.commit("epoch + schema, one entry")
         result = self.repo.run("check", "0.6.0-rc.2")
         self.assert_refused(result, f"version {schema}::SHARED_PRESENTATION_SCHEMA: NO ENTRY (added 3)", "1 cut(s)")
@@ -299,20 +299,20 @@ class ReleaseCuts(unittest.TestCase):
     def test_clean_cut_is_not_applicable_to_a_patch_range(self):
         self.repo.commit("0.6.0", tag="v0.6.0")
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md", self.CLEAN)
+        self.repo.write("release-notes/pending/000-planted.md", self.CLEAN)
         self.repo.commit("epoch + clean cut")
         result = self.repo.run("check", "0.6.1")
         self.assert_refused(result, f"{EPOCH_ID}: NO ENTRY")
         self.assertIn("clean-cut: not applicable to this range (v0.6.0 to 0.6.1)", result.stdout)
         self.assertNotIn("covers only", result.stdout)
-        self.repo.write("release-notes/pending.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
+        self.repo.write("release-notes/pending/000-planted.md", self.CLEAN + "\n" + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
         self.repo.commit("per-cut entry")
         self.assert_passes(self.repo.run("check", "0.6.1"))
 
 
     def test_headings_outside_the_cuts_section_are_not_entries(self):
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md",
+        self.repo.write("release-notes/pending/000-planted.md",
                         f"# Pending release notes\n\n## Known issues\n\n### {EPOCH_ID}\nOperator steps:\n- not an entry here\n\n"
                         "### rc.1 known issue\nText.\n")
         self.repo.commit("epoch")
@@ -327,8 +327,8 @@ class ReleaseCuts(unittest.TestCase):
         # Per-id entries for real cuts are expected beside it: in this small
         # planted repository none of those cuts exist, so they are reported
         # stale here (a report, never a refusal) and must not fail the test.
-        shipped = (Path(__file__).resolve().parents[6] / "release-notes/pending.md").read_text()
-        self.repo.write("release-notes/pending.md", shipped)
+        shipped = "\n".join(f.read_text() for f in sorted((Path(__file__).resolve().parents[6] / "release-notes/pending").glob("*.md")))
+        self.repo.write("release-notes/pending/000-planted.md", shipped)
         self.repo.commit("shipped notes")
         result = self.repo.run("check", "0.6.0")
         self.assert_passes(result)
@@ -336,9 +336,9 @@ class ReleaseCuts(unittest.TestCase):
         self.assertNotIn("REFUSE", result.stdout)
 
     def test_a_per_id_entry_beside_the_clean_cut_never_fails_the_shipped_file(self):
-        shipped = (Path(__file__).resolve().parents[6] / "release-notes/pending.md").read_text()
+        shipped = "\n".join(f.read_text() for f in sorted((Path(__file__).resolve().parents[6] / "release-notes/pending").glob("*.md")))
         planted = "version crates/elsewhere/src/lib.rs::REAL_CUT_SCHEMA 3->4"
-        self.repo.write("release-notes/pending.md", shipped.rstrip("\n") + "\n\n" +
+        self.repo.write("release-notes/pending/000-planted.md", shipped.rstrip("\n") + "\n\n" +
                         entry(planted).replace("## Cuts\n\n", ""))
         self.repo.commit("shipped notes + a per-id entry for a cut this fixture lacks")
         result = self.repo.run("check", "0.6.0")
@@ -350,7 +350,7 @@ class ReleaseCuts(unittest.TestCase):
         # cut, and the entry written for the first merge still matches it.
         self.repo.commit("rc1", tag="v0.6.0-rc.1")
         self.bump_epoch()
-        self.repo.write("release-notes/pending.md", entry(EPOCH_ID))
+        self.repo.write("release-notes/pending/000-planted.md", entry(EPOCH_ID))
         self.repo.commit("epoch 153 with its entry")
         self.repo.write(EPOCH_FILE, runtime_db(154))
         self.repo.commit("epoch 154")
@@ -363,7 +363,7 @@ class ReleaseCuts(unittest.TestCase):
         self.repo.write("crates/demo/src/v.rs", "pub const DEMO_SCHEMA_VERSION: u32 = 4;\n")
         self.repo.commit("v4", tag="v0.6.0-rc.1")
         self.repo.write("crates/demo/src/v.rs", "pub const DEMO_SCHEMA_VERSION: u32 = 5;\n")
-        self.repo.write("release-notes/pending.md", entry("version crates/demo/src/v.rs::DEMO_SCHEMA_VERSION"))
+        self.repo.write("release-notes/pending/000-planted.md", entry("version crates/demo/src/v.rs::DEMO_SCHEMA_VERSION"))
         self.repo.commit("v5 with its entry")
         from_rc = self.repo.run("check", "0.6.0-rc.2")
         self.assert_passes(from_rc)
@@ -395,7 +395,7 @@ class ReleaseCuts(unittest.TestCase):
         self.repo.commit("old", tag="v0.6.0-rc.1")
         self.repo.write(self.SCOPED, "impl New { const FORMAT_VERSION: u32 = 7; }\n"
                         "impl Old { const FORMAT_VERSION: u32 = 2; }\n")
-        self.repo.write("release-notes/pending.md", entry(self.scoped_id("Old::FORMAT_VERSION")))
+        self.repo.write("release-notes/pending/000-planted.md", entry(self.scoped_id("Old::FORMAT_VERSION")))
         self.repo.commit("insert New above Old, bump Old")
         result = self.repo.run("report", "0.6.0-rc.2")
         self.assertIn(f"{self.scoped_id('Old::FORMAT_VERSION')}: entry (1->2)", result.stdout)
@@ -456,11 +456,87 @@ class ReleaseCuts(unittest.TestCase):
 
 
     def test_stale_entry_is_reported_not_refused(self):
-        self.repo.write("release-notes/pending.md", entry("version crates/x.rs::GONE_SCHEMA 1->2"))
+        self.repo.write("release-notes/pending/000-planted.md", entry("version crates/x.rs::GONE_SCHEMA 1->2"))
         self.repo.commit("notes")
         result = self.repo.run("check", "0.6.0-rc.1")
         self.assert_passes(result)
         self.assertIn("stale entry (no such cut in this range): version crates/x.rs::GONE_SCHEMA 1->2", result.stdout)
+
+    def test_a_note_heading_written_in_two_files_is_refused(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.repo.write("release-notes/pending/000-carried-over.md", "# Pending\n\n## Known issues\n\nOne.\n")
+        self.repo.write("release-notes/pending/X-1.md", "## Known issues\n\nTwo.\n")
+        self.repo.commit("two copies")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), "note heading `## Known issues` is in "
+                            "release-notes/pending/000-carried-over.md and release-notes/pending/X-1.md")
+
+    def test_a_cut_entry_written_in_two_files_is_refused(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.write("release-notes/pending/000-carried-over.md", entry(EPOCH_ID))
+        self.repo.write("release-notes/pending/X-1.md", entry(EPOCH_ID))
+        self.repo.commit("two copies")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), f"cut entry `### {EPOCH_ID}` is in "
+                            "release-notes/pending/000-carried-over.md and release-notes/pending/X-1.md")
+
+    def test_entries_in_separate_files_count_and_notes_body_prints_each_once_in_file_order(self):
+        self.repo.write("release-notes/pending/000-carried-over.md", "# Pending\n\n## Alpha\n\na\n\n## Cuts\n\n### one\nDetector: D6\nOperator steps:\n- x\n")
+        self.repo.write("release-notes/pending/B-2.md", "## Beta\n\nb\n\n## Cuts\n\n### three\nDetector: D6\nOperator steps:\n- x\n")
+        self.repo.write("release-notes/pending/A-1.md", "## Gamma\n\ng\n\n## Cuts\n\n### two\nDetector: D6\nOperator steps:\n- x\n")
+        self.repo.commit("notes")
+        out = self.repo.run("notes-body", "0.6.0-rc.1").stdout
+        # every note in file order (000-carried-over first, A-1 before B-2), then one `## Cuts` last holding the
+        # cut entries of every file in file order
+        self.assertEqual(out, "# ryeos 0.6.0-rc.1\n\n## Alpha\n\na\n\n## Gamma\n\ng\n\n## Beta\n\nb\n\n"
+                              "## Cuts\n\n"
+                              "### one\nDetector: D6\nOperator steps:\n- x\n\n"
+                              "### two\nDetector: D6\nOperator steps:\n- x\n\n"
+                              "### three\nDetector: D6\nOperator steps:\n- x\n")
+
+    def test_a_note_heading_repeated_inside_one_file_is_refused(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.repo.write("release-notes/pending/X-1.md", "## Known issues\n\nOne.\n\n## Known issues\n\nTwo.\n")
+        self.repo.commit("repeat")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), "note heading `## Known issues` is in "
+                            "release-notes/pending/X-1.md and release-notes/pending/X-1.md")
+
+    def test_a_cut_entry_repeated_inside_one_file_is_refused(self):
+        self.repo.commit("rc1", tag="v0.6.0-rc.1")
+        self.bump_epoch()
+        self.repo.write("release-notes/pending/X-1.md", entry(EPOCH_ID) + entry(EPOCH_ID).replace("## Cuts\n\n", ""))
+        self.repo.commit("repeat")
+        self.assert_refused(self.repo.run("check", "0.6.0-rc.2"), f"cut entry `### {EPOCH_ID}` is in "
+                            "release-notes/pending/X-1.md and release-notes/pending/X-1.md")
+
+    def merge_tree(self, first: str, second: str) -> int:
+        """`git merge-tree --write-tree`, as merge-one.sh runs it; 1 on a conflict."""
+        return subprocess.run(["git", "merge-tree", "--write-tree", first, second], cwd=self.repo.path,
+                              capture_output=True, text=True).returncode
+
+    def two_branches(self, files: dict[str, str], note_path):
+        """A base with `files`, then two branches from it that each add one note at `note_path(name)`."""
+        for path, text in files.items():
+            self.repo.write(path, text)
+        self.repo.commit("base")
+        main = self.repo.git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        for name in ("one", "two"):
+            self.repo.git("checkout", "-q", "-b", name, main)
+            path, text = note_path(name)
+            self.repo.write(path, files.get(path, "") + text)
+            self.repo.commit(name)
+        return self.merge_tree("one", "two")
+
+    def test_two_branches_that_each_add_a_note_to_one_pending_file_conflict(self):
+        base = "# Pending\n\n## Alpha\n\na\n"
+        status = self.two_branches({"release-notes/pending.md": base},
+                                   lambda n: ("release-notes/pending.md", f"\n## Note {n}\n\n{n}\n"))
+        self.assertEqual(status, 1)
+
+    def test_two_branches_that_each_add_a_note_file_merge_without_a_conflict(self):
+        base = "# Pending\n\n## Alpha\n\na\n"
+        status = self.two_branches({"release-notes/pending/000-carried-over.md": base},
+                                   lambda n: (f"release-notes/pending/X-{n}.md", f"## Note {n}\n\n{n}\n"))
+        self.assertEqual(status, 0)
 
 
 class NotesBody(unittest.TestCase):
@@ -485,15 +561,17 @@ class NotesBody(unittest.TestCase):
         self.assertEqual(result.stdout, "# ryeos 0.6.0-rc.1\n\n## Cuts\n\nown\n")
 
     def test_pending_is_used_with_its_header_dropped_and_a_title_added(self):
-        self.repo.write("release-notes/pending.md", self.HEADER + self.SECTIONS)
+        self.repo.write("release-notes/pending/000-planted.md", self.HEADER + self.SECTIONS)
         self.repo.commit("notes")
         result = self.body()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "# ryeos 0.6.0-rc.1\n\n" + self.SECTIONS)
+        # notes first, then the one `## Cuts` last
+        self.assertEqual(result.stdout, "# ryeos 0.6.0-rc.1\n\n## Known issues\n\nNone.\n\n"
+                                        "## Cuts\n\n### clean-cut\nOperator steps:\n- reinstall\n")
         self.assertNotIn("Pending release notes", result.stdout)
 
     def test_pending_without_a_section_is_refused(self):
-        self.repo.write("release-notes/pending.md", self.HEADER)
+        self.repo.write("release-notes/pending/000-planted.md", self.HEADER)
         self.repo.commit("notes")
         result = self.body()
         self.assertEqual(result.returncode, 1)
@@ -508,7 +586,7 @@ class NotesBody(unittest.TestCase):
     def test_a_stable_body_folds_in_each_rc_then_the_pending_entries(self):
         self.repo.write("release-notes/v0.6.0-rc.2.md", "# t\n\n## Cuts\n\n### second\nrc2 entry\n")
         self.repo.write("release-notes/v0.6.0-rc.1.md", "# t\n\n## Cuts\n\n### first\nrc1 entry\n")
-        self.repo.write("release-notes/pending.md", self.HEADER + "## Cuts\n\n### late\npost-rc entry\n")
+        self.repo.write("release-notes/pending/000-planted.md", self.HEADER + "## Cuts\n\n### late\npost-rc entry\n")
         self.repo.commit("notes")
         result = self.body("0.6.0")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -522,7 +600,7 @@ class NotesBody(unittest.TestCase):
 
     def test_a_stable_body_without_post_rc_entries_is_the_rc_notes(self):
         self.repo.write("release-notes/v0.6.0-rc.1.md", "# t\n\n## Cuts\n\nrc1 entry\n")
-        self.repo.write("release-notes/pending.md", self.HEADER)
+        self.repo.write("release-notes/pending/000-planted.md", self.HEADER)
         self.repo.commit("notes")
         result = self.body("0.6.0")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -537,14 +615,14 @@ class NotesBody(unittest.TestCase):
 
     def test_an_rc_body_never_folds_in_other_rcs(self):
         self.repo.write("release-notes/v0.6.0-rc.1.md", "# t\n\n## Cuts\n\nrc1 entry\n")
-        self.repo.write("release-notes/pending.md", self.HEADER + "## Cuts\n\nrc2 pending\n")
+        self.repo.write("release-notes/pending/000-planted.md", self.HEADER + "## Cuts\n\nrc2 pending\n")
         self.repo.commit("notes")
         result = self.body("0.6.0-rc.2")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "# ryeos 0.6.0-rc.2\n\n## Cuts\n\nrc2 pending\n")
 
     def test_the_versions_own_file_wins_over_pending(self):
-        self.repo.write("release-notes/pending.md", self.HEADER + "## Cuts\n\npending entry\n")
+        self.repo.write("release-notes/pending/000-planted.md", self.HEADER + "## Cuts\n\npending entry\n")
         self.repo.write("release-notes/v0.6.0-rc.1.md", "# t\n\n## Cuts\n\nreleased entry\n")
         self.repo.commit("notes")
         result = self.body()

@@ -232,14 +232,23 @@ fn no_client_or_ui_source_carries_its_own_signature_sentence() {
 #[test]
 fn the_release_notes_make_no_overclaim_about_a_signature() {
     let root = ryeos_engine::test_support::workspace_root();
-    let mut files = vec![root.join("release-notes/pending.md")];
-    // Every other shipped release-notes file counts too.
-    for entry in std::fs::read_dir(root.join("release-notes")).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|ext| ext == "md") && !files.contains(&path) {
-            files.push(path);
+    let mut files = Vec::new();
+    // The pending notes are a file per row under release-notes/pending/, and
+    // every other shipped release-notes file counts too.
+    for dir in ["release-notes/pending", "release-notes"] {
+        for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "md") && !files.contains(&path) {
+                files.push(path);
+            }
         }
     }
+    assert!(
+        files
+            .iter()
+            .any(|f| f.ends_with("release-notes/pending/000-carried-over.md")),
+        "the pending notes were not scanned"
+    );
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
         let hits = offending_phrases(&text);
