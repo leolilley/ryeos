@@ -1,0 +1,34 @@
+# ryeos:signed:2026-12-27T06:02:22Z:8bc2d8a62be9b32e82d4c397728abf1b471d4ce844391d845cf7d20f4c8beba9:ed25519.tGEbj/M6PRDURTcQNUfBCt3NtBGp7b3szTZanIZFjT5Pn6s4uD5I10KRfXw1qUfMKn5ObBXe8PfmaGHcdg2mAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.execute
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.remote/admin"]
+schema:
+  remote: string?
+  item_ref: string
+  ref_bindings: object
+  no_project: boolean?
+  project: string?
+  parameters: object?
+  execution_policy: object
+  call: object?
+description: "Execute an item on a remote node"
+disclosure:
+  principal:
+    - "/job_id"
+    - "/push/snapshot_hash"
+    - "/push/tree_entries"
+    - "/push/blobs_uploaded"
+    - "/push/blobs_skipped"
+    - "/push/objects_uploaded"
+    - "/push/objects_skipped"
+    - "/remote/snapshot_hash"
+    - "/pull/snapshot_hash"
+    - "/pull/cas_objects_fetched"
+    - "/pull/files_updated"
+    - "/pull/files_deleted"
+  free_text:
+    - "/remote/result"
