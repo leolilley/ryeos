@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:24:36Z:60e9092768efc733fc0608f6f70956b6264c784228c25cb1c134c3008e934a30:ed25519.qiNVQGpSMuDkyelbsxiVkfP3ghR40PuH5xmj2iVSqAfb2v24oifQd9A070oNxTPJ/KHnw3ftr7Vky5AaLPYzDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- bind-project
+description: Bind a local project path to a remote project path
+forms:
+- slots:
+  - field: remote
+project:
+  resolution: required
+  bind_parameter: project
+dispatch:
+  kind: execute_ref
+  execute: service:remote/bind-project
