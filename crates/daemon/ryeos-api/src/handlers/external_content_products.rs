@@ -142,29 +142,21 @@ pub async fn bootstrap_runtime_source(
 
 pub async fn get_bootstrap_runtime_source(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_runtime_snapshot::get_bootstrap_source(
-            &state,
-            &ctx,
-            &req.operation_id,
-        )?,
+        ryeos_app::operator_runtime_snapshot::get_bootstrap_source(&state, &req.operation_id)?,
     )?)
 }
 
 pub async fn observe_bootstrap_runtime_source(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::observe_bootstrap_source(
-            &state,
-            &ctx,
-            &req.operation_id,
-        )
+        ryeos_app::operator_runtime_snapshot::observe_bootstrap_source(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("bootstrap readiness join failed: {error}"))??;
@@ -173,15 +165,11 @@ pub async fn observe_bootstrap_runtime_source(
 
 pub async fn terminate_bootstrap_runtime_source(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::terminate_bootstrap_source(
-            &state,
-            &ctx,
-            &req.operation_id,
-        )
+        ryeos_app::operator_runtime_snapshot::terminate_bootstrap_source(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("bootstrap termination join failed: {error}"))??;
@@ -190,13 +178,12 @@ pub async fn terminate_bootstrap_runtime_source(
 
 pub async fn get_bootstrap_runtime_source_termination(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
         ryeos_app::operator_runtime_snapshot::get_bootstrap_source_termination(
             &state,
-            &ctx,
             &req.operation_id,
         )?,
     )?)
@@ -270,13 +257,12 @@ pub async fn create_runtime_snapshot_qualification(
 
 pub async fn verify_runtime_snapshot_qualification(
     req: RuntimeSnapshotQualificationRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
         ryeos_app::operator_runtime_snapshot::verify_qualification_occurrence(
             &state,
-            &ctx,
             &req.qualification_operation_id,
         )
     })
@@ -287,13 +273,12 @@ pub async fn verify_runtime_snapshot_qualification(
 
 pub async fn observe_runtime_snapshot_qualification(
     req: RuntimeSnapshotQualificationRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
         ryeos_app::operator_runtime_snapshot::observe_qualification_occurrence(
             &state,
-            &ctx,
             &req.qualification_operation_id,
         )
     })
@@ -304,13 +289,12 @@ pub async fn observe_runtime_snapshot_qualification(
 
 pub async fn terminate_runtime_snapshot_qualification(
     req: RuntimeSnapshotQualificationRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
         ryeos_app::operator_runtime_snapshot::terminate_qualification_occurrence(
             &state,
-            &ctx,
             &req.qualification_operation_id,
         )
     })
@@ -321,13 +305,12 @@ pub async fn terminate_runtime_snapshot_qualification(
 
 pub async fn get_runtime_snapshot_qualification(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
         ryeos_app::operator_runtime_snapshot::get_qualification_operation(
             &state,
-            &ctx,
             &req.operation_id,
         )?,
     )?)
@@ -335,13 +318,12 @@ pub async fn get_runtime_snapshot_qualification(
 
 pub async fn get_runtime_snapshot_qualification_termination(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
         ryeos_app::operator_runtime_snapshot::get_qualification_termination(
             &state,
-            &ctx,
             &req.operation_id,
         )?,
     )?)
@@ -349,21 +331,21 @@ pub async fn get_runtime_snapshot_qualification_termination(
 
 pub async fn get_runtime_snapshot(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_runtime_snapshot::get_operation(&state, &ctx, &req.operation_id)?,
+        ryeos_app::operator_runtime_snapshot::get_operation(&state, &req.operation_id)?,
     )?)
 }
 
 pub async fn observe_runtime_snapshot_readiness(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let observed = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::observe_readiness(&state, &ctx, &req.operation_id)
+        ryeos_app::operator_runtime_snapshot::observe_readiness(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("runtime snapshot readiness join failed: {error}"))??;
@@ -372,15 +354,11 @@ pub async fn observe_runtime_snapshot_readiness(
 
 pub async fn continue_runtime_snapshot_create(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::continue_staged_create(
-            &state,
-            &ctx,
-            &req.operation_id,
-        )
+        ryeos_app::operator_runtime_snapshot::continue_staged_create(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("snapshot create continuation join failed: {error}"))??;
@@ -465,15 +443,19 @@ pub async fn produce_runtime_snapshot(
     Ok(serde_json::to_value(result)?)
 }
 
-pub async fn capture(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+pub async fn capture(req: Request, _ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::products::capture(state, ctx, req).await?,
+        ryeos_app::operator_external_content::products::capture(state, req).await?,
     )?)
 }
 
-pub async fn get(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+pub async fn get(
+    req: ryeos_app::operator_external_content::products::ProductReadRequest,
+    _ctx: HandlerContext,
+    state: Arc<AppState>,
+) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::products::get(state, ctx, req).await?,
+        ryeos_app::operator_external_content::products::get(state, req).await?,
     )?)
 }
 
