@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:39Z:34eef1fa5cf609ff0c57516301a085562981cb00c874d381741a15ade4ca7d0f:ed25519.JQva2Sr4QkZ8djzhOcE9//AirPv5yItMmkrPd+mhjMXkpfR/lVrriOCohrayvFJ+Y0RBwULY0a3feyMEHvisAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: core/authorize-key
+path: /authorize-key
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1048576
+  timeout_ms: 30000
+  concurrent_max: 10
+response:
+  mode: json
+  source: service:identity/authorize-key
