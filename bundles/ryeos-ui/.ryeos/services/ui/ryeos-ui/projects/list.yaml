@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-24T04:10:35Z:2eaf793ad93ca64e8fdc7d7836971ce35655e271ecd8fe9d2deeff3f01735db5:ed25519.gWBuS7+yjFm4qX4aAzzz8wZl+nGEB4RPepjpLgMqiqrN017wjReGEDAEF0kNT24QWoyAjn80GbPBOxvnrHSDBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/projects/list"]
+name: ryeos-ui/projects/list
+version: "1.0.0"
+description: List the local per-principal RyeOS UI project registry.
+endpoint: ui.ryeos.projects.list
+owner:
+  record_kind: project
+  of: caller
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - /version
+    - /projects/*/project_key
+    - /projects/*/added_at
+    - /projects/*/exists
+    - /projects/*/current
+    - /projects/*/registered
+  free_text:
+    - /projects/*/tags
+  interim_free_text:
+    - /projects/*/name  # removed by: m4
+    - /projects/*/root  # removed by: m4

@@ -1,0 +1,12 @@
+# ryeos:signed:2026-12-18T16:25:03Z:f6c3d5594947eb47c563e5cc1a8fef027985dad6d7952c5f8b5c61b13a3ae38f:ed25519.ME7yjAQJSpGams2ryLf+YYbhn+HhOjyu6WSwkCqM7DqEUJh23jd0VTkKwF8MC8ghSv0BHEdJSqyBnpf5gtx1BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/ui
+version: "1.0.0"
+description: Which themes `system` follows, and the theme a node uses when nothing else names one.
+# A principal's stored theme preference is a `theme:` item ref or `system`.
+# `system` follows the platform's light or dark preference through the two
+# themes below. `default` is the theme used where no platform preference is
+# known. Each ref must name an installed theme.
+system:
+  dark: "theme:ryeos/night"
+  light: "theme:ryeos/paper"
+default: "theme:ryeos/night"

@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T01:39:48Z:697cb20dfa7bb128ecd8a48e879fbfb07c8ecd58d59e78428181c689217ab74b:ed25519.pkNbPE/HlsQds/8PNCvZRkSvay5TrwLvoACUYwp6vE1UiiQqhodV//KDysvx49saQwqBQJAsbpRARQdeUpoKCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, bundle-set, update]
+description: "Install an exact published bundle set while the node is stopped"
+help:
+  usage: "ryeos node bundle-set update [OPTIONS] <REQUEST>"
+  examples:
+    - "ryeos node bundle-set update"
+  options:
+    - flag: --app-root
+      summary: "app root"
+    - flag: --allow-catalog-rollback
+      summary: "Allow the exact coordinate in the request to sit below this node's catalog high-water. The allowed rollback is recorded with the update"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_bundle_set_update
+  resolve: package
+  availability: any

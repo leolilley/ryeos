@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-24T23:40:58Z:d3b4546da59a481f849c7902017c649a726f806adcf868348b8a067345378868:ed25519.SyHiYVKz7BQ1ByeQ0DqnAdKvpuQvp1WmLSSmO6KM1192JU/6RblrXDqFrDo7+V3dZHjK+T2y0EloAhV+2UuNAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, backup, create]
+description: Write a signed backup of a stopped node's credentials, its private keys sealed to a recovery key
+help:
+  usage: "ryeos node backup create --recipient <KEY> --out <FILE> [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node backup create --recipient <public key> --out ~/node.backup"
+  options:
+    - flag: --recipient
+      summary: "The public half of a recovery key from `ryeos node backup recovery-key create`"
+    - flag: --out
+      summary: "The new backup file, outside the app root"
+    - flag: --json
+      summary: "Print the result as JSON"
+    - flag: --app-root
+      summary: "Application root (default: RYEOS_APP_ROOT, else the platform data directory)"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_backup_create
+  resolve: package
+  availability: node
