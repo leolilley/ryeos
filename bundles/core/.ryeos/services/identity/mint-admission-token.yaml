@@ -1,0 +1,22 @@
+# ryeos:signed:2026-12-27T00:54:29Z:340fe36decceedf51994d47f9b571ae112ae22cff993912e3624ac288a2c2017:ed25519.lz0IWWq8xXq8Gf05osjG6oQaNKa4GCwYl4ynk8AVHzsVrADbBgmhO29xpOUocVZnTxDXJGQL6GQ3fwa7MIF3BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.mint-admission-token
+owner:
+  none: true
+issues_authority: true
+requires_fresh_act: true
+availability: both
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.identity/mint-admission-token"]
+schema:
+  scopes: string
+  label: string?
+  ttl_secs: number?
+  class: string
+  role: string
+  origin_site_id: string?
+  grant_lifetime_secs: number?
+description: "Mint one bounded target-local remote-admission token, whose grant gives a role installed on this node, through retained node policy authority"
+# Minting an admission token requires the caller to hold every capability of the role it names, with leave to pass it on; no principal is served.
+disclosure: {}
