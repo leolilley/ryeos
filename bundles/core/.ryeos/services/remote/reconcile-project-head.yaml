@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-23T08:05:58Z:a160a89cacc927c449a4626260f00e2e8dc3a729c313b2241dc1f3ce7b3f0c1f:ed25519.BHDqcrvMW/oGo9EIpKytaX+/tUhtGVlVYZSRHNglOcfm4spml5QYpsqA/Jf93F+8nZ2/FHZef+LeA8sPVy/hDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.reconcile-project-head
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.remote/reconcile-project-head"]
+schema:
+  remote: string?
+  project: string
+  expected_local_head: string
+  expected_remote_head: string
+  winner: string
+description: "Explicitly converge divergent configured-operator project HEADs through a durable two-parent generation"
+# Reconciling a project head requires the local configured operator; no principal is served.
+disclosure: {}

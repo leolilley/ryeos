@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-23T08:05:50Z:ef36a517c1b6a02af193d260be4d3991177824b9ba07551d2b10bbacf1292843:ed25519.xd/I7KtrsODf7VAksnCRsWiz23NsYd6tggr3MMccGefBEUdJwCg4a0HMuVbp+4ztb2/AO7jdTZYhsQHZHOChAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: core-seed-capture
+version: "1.0.0"
+description: Capture the publisher-signed Core seed tree under its exact authorized recipe.
+endpoint: bundle-release.core-seed-capture
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: false
+state_access: read_write
+record_thread: true
+availability: daemon_only
+required_caps:
+  - ryeos.execute.config.bundle-release/execution-environment-products
+  - ryeos.execute.config.bundle-release/execution-tool-products
+  - ryeos.execute.config.release-execution/core-seed-capture-products
+  - ryeos.execute.service.bundle-release/core-seed-capture
+  - ryeos.execute.tool.ryeos/bundle-release/core-seed-capture
+schema:
+  build: object
+  selected_product_witness: string
+  build_recipe_signed_config: string
+  build_recipe_raw_digest: string
+  materialization_result_hash: string
+  signed_tree_manifest_hash: string
+# Release-authority tool: reads or writes publisher authority, build products and local paths; the node operator only.
+disclosure: {}
