@@ -1,0 +1,8 @@
+# ryeos:signed:2026-12-18T16:25:09Z:e3f845e866ad427159eb1b968acbcb9bee2628b2cc996ca7a828e6de3f2d94f6:ed25519.vBaxNFOCnlVee3CSR+BzGZF7BvOimgc9Hn4pRd5YtGiPqJRVA/ebN5nIHyik0GbMWRylFkR+DBOXOHj7qCt5Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+schema: 2
+id: overview
+title: Overview
+root:
+  type: group
+  views: ["view:ryeos/home/overview", "view:ryeos/sites/list", "view:ryeos/programs/list"]
+  active: 0
