@@ -1,0 +1,7 @@
+# Test-generated artifacts (integration tests write into the core bundle dir)
+daemon.json
+.ryeos/node/config.yaml
+.ryeos/node/identity/
+.ryeos/node/vault/
+.ryeos/state/
+.ryeos/bundles/
