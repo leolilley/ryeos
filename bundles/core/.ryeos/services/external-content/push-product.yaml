@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:45Z:c78207b1f52fc3ff9fd5438f31b2389eee424635461f7782be8188e626a9451e:ed25519.WrKQOJCU6LfvikwokkOR17uNCIg3zCvGrU5V9rKP2zQ4LgKVJ3DrldZIM3rcx277j2EV+IpwLay4bg83289WBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.push-product
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-content/push-product"]
+schema:
+  remote: string
+  witness_hash: string
+  origin_admission_hash: string
+  maximum_bytes: integer?
+description: "Origin-side push of an exact admitted product to a pinned node remote: offers the closure, streams missing blobs and large objects in bounded chunks under the operator byte bound (absent, the product declaration's maximum_total_bytes; refused above it), then asks the remote to publish its acceptance without transferring consumer or qualification authority"
+# Local configured operator only (the handler refuses any other caller); the answer is the push outcome against a pinned remote.
+disclosure: {}

@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:24:47Z:20782cf8c3f62f6dee735a977d827e59ac3c27a6bbeb25eaf527dbf9a71a8237:ed25519.aUhKAtFQSGzH11hR6gzTq9Brt7O7yl03uXAF1I3yPPfX6xNgJtlQWpuRdXB2wSc7+MqlmULFLRcj8QLQVSzpDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: projection.verify
+owner:
+  none: true
+issues_authority: false
+availability: stopped_node
+record_thread: false
+state_access: read_only_existing
+required_caps: ["ryeos.execute.service.projection/verify"]
+schema: {}
+description: "Fail-only verification of the existing generation-selected thread projection against trusted signed heads and CAS. Never rebuilds or repairs. Requires stopped-node authority."
+# Stopped-node projection verification is an operator tool; nothing for a principal.
+disclosure: {}

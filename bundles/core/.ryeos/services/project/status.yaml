@@ -1,0 +1,28 @@
+# ryeos:signed:2026-12-22T22:40:35Z:d497c431105164fe1a51fdf43664c9d0876faeaebece4b9d483141e5119f92c1:ed25519.KrqlYLxhwYUV9idqNEt/leBl73Y1bohf/qaQx+u4Rbu4QBN8NMn9aMlJ8QfZRCRWXnPrcQhF6s/mM1aW3Dc5Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: project.status
+owner:
+  record_kind: project
+  request_field: project_path
+non_owner_refusal: not_found
+issues_authority: false
+record_thread: false
+required_caps: ["ryeos.execute.service.project/status"]
+schema:
+  project_path: string
+description: "Report the deployed snapshot for a live project directory"
+disclosure:
+  principal:
+    - "/project_hash"
+    - "/deployed"
+    - "/deployed_snapshot_hash"
+    - "/deployed_at"
+    - "/lost_roots/*"
+    - "/project_sync_scope"
+    - "/project_tree_hash"
+    - "/effective_policy_hash"
+    - "/tree_entries"
+    - "/snapshot_created_at"
+  free_text:
+    - "/project_path"
+    - "/snapshot_source"
