@@ -1,0 +1,209 @@
+# ryeos:signed:2026-12-24T05:33:53Z:f389b83e2283259827769fa635972ed9c2ca5a0a37b9534c0bc7886279b937d2:ed25519.L93Tb9loBO0mYK4yOHVUBo4OuykwOpoxNtCpUGuC1pRz9mXYiqZobb1ThmJv3mUPcCPvqj3myim5NJ3I89NeBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/ui
+version: "1.0.0"
+description: The sentence and tone the node moment shows for each fact the node capability service reports.
+# The node capability service reports codes: a report state, the posture
+# (the report's own `isolation:enforced` decision), a host class, and one row per proof with a state and
+# a grade, and when the node measured them. A client reads this config through the node capability wording
+# service and draws the sentence, in the tone, instead of the code.
+#   * `fallback` words any code a table does not list.
+#   * `isolation_modes` carries the posture: `label` is the short name and
+#     `detail` the sentence that says what it means for work run here.
+#   * `host_classes` says what kind of machine the node runs on, by the host
+#     class the node was set up under.
+#   * `guarantees` is what a person is told the node can or cannot prove, in
+#     plain words, by the capability name the node's report uses. A proof
+#     whose name is not listed here is not shown.
+#   * `grants` says what the session's own grant lets a person do, by the
+#     capability name the session holds. A grant not listed here is not shown.
+# Tone is one of none, good, warn, danger, accent. A sentence is plain, in
+# normal case, and says what the node does or cannot show.
+fallback:
+  label: Not known.
+  tone: none
+report_states:
+  present:
+    label: This node has reported what it can prove.
+    tone: none
+  not_composed:
+    label: This node has not reported what it can prove yet.
+    tone: warn
+  refused:
+    label: This node has not reported what it can prove yet.
+    detail: Its last report is missing, out of date, or does not check out. Restarting the node records a new one.
+    tone: warn
+  unreadable:
+    label: This node's report could not be read just now.
+    detail: Try again in a moment.
+    tone: warn
+isolation_modes:
+  enforce:
+    label: Contained
+    detail: This host proves each job runs on its own, with its own limits.
+    tone: good
+  disabled:
+    label: Trusted, not contained
+    detail: This node does not keep jobs apart. Runs are operator-equivalent here, able to read the node's keys and change its files, so only run code you would run yourself.
+    tone: warn
+host_classes:
+  local:
+    label: This computer
+    detail: It runs on a machine you control.
+    tone: none
+  local_unconfined:
+    label: This computer, without enclosures
+    detail: It runs on a machine you control and does not enclose jobs.
+    tone: warn
+  hosted:
+    label: A hosted service
+    detail: It runs on a hosted machine. What the node does to separate jobs is told by its isolation mode.
+    tone: none
+proof_states:
+  provided:
+    label: yes
+    tone: good
+  missing:
+    label: no
+    tone: warn
+grades:
+  measured:
+    label: Checked on this machine
+    tone: good
+  provider_attested:
+    label: Reported by the hosting service
+    tone: none
+  peer_attested:
+    label: Reported by another node
+    tone: none
+  trusted:
+    label: Accepted on trust
+    tone: warn
+guarantees:
+  isolation:namespaces:
+    label: Can give a job its own view
+    detail: This machine can give a job its own view of itself. Whether this node does is told by its isolation mode.
+    tone: none
+  limits:scope:
+    label: Limits per job
+    detail: Jobs can be given their own memory and process limits.
+    tone: none
+  accounting:
+    label: Use is measured
+    detail: What each job used is measured.
+    tone: none
+  residency:locked:
+    label: Secrets never reach disk
+    detail: Secrets in memory are locked there.
+    tone: none
+  residency:swap_limit:
+    label: Secrets never reach disk
+    detail: Memory the node holds is kept from swap.
+    tone: none
+  residency:swap_absent:
+    label: Secrets never reach disk
+    detail: The host reports no swap.
+    tone: none
+  storage:durable_root:
+    label: State survives a restart
+    detail: The node's state sits on storage that outlives the process.
+    tone: none
+  persistence:durable_state:
+    label: State survives a restart
+    detail: The node's state is kept on durable storage.
+    tone: none
+  credential:private_home:
+    label: Logins are private to this node
+    detail: Credentials live in a directory only this node's account can reach.
+    tone: none
+  sessions:trusted_process_group:
+    label: Jobs end when the node ends
+    detail: The container enclosure ends every job with the node.
+    tone: none
+grants:
+  ryeos.execute.service.projects/list:
+    label: See your projects
+    tone: none
+  ryeos.execute.service.projects/open:
+    label: Open projects
+    tone: none
+  ryeos.execute.service.projects/add:
+    label: Add projects
+    tone: none
+  ryeos.execute.service.commands/submit:
+    label: Start threads
+    tone: none
+  ryeos.execute.service.threads/input:
+    label: Answer a running thread
+    tone: none
+  ryeos.execute.service.events/chain_replay:
+    label: Watch threads run
+    tone: none
+  ryeos.execute.service.worker-executions/approvals:
+    label: See what is waiting for approval
+    tone: none
+  ryeos.execute.service.worker-executions/resolve-approval:
+    label: Approve or decline
+    tone: none
+  ryeos.execute.service.node/status:
+    label: Read this node's status
+    tone: none
+coverage_states:
+  present:
+    label: Listed.
+    tone: none
+  not_reported:
+    label: Not known.
+    detail: The node's report does not carry this list.
+    tone: warn
+  not_a_map:
+    label: Not known.
+    detail: The node's report carries this list in a shape that cannot be read.
+    tone: warn
+  key_field_collision:
+    label: Listed, with a name clash.
+    detail: Two entries share a name, so one was kept.
+    tone: warn
+verify_states:
+  verified:
+    label: Checked and signed by this node.
+    tone: good
+  failed:
+    label: Could not be checked.
+    tone: warn
+  unverified_kind:
+    label: This kind of record cannot be checked here.
+    tone: warn
+verify_reasons:
+  absent:
+    label: The node has not recorded one yet.
+    tone: warn
+  unreadable:
+    label: It could not be read just now.
+    tone: warn
+  oversized:
+    label: It is larger than this kind allows.
+    tone: warn
+  stale_format:
+    label: It was written in an older format.
+    tone: warn
+  digest_mismatch:
+    label: It does not match its signature.
+    tone: danger
+  wrong_signer:
+    label: It was not signed by this node.
+    tone: danger
+  bad_signature:
+    label: Its signature does not verify.
+    tone: danger
+  host_restarted:
+    label: The host restarted since it was written.
+    tone: warn
+  policy_generation_changed:
+    label: The node's policy changed since it was written.
+    tone: warn
+  policy_generation_unreadable:
+    label: The node's current policy could not be read.
+    tone: warn
+  stale:
+    label: It is out of date.
+    tone: warn
