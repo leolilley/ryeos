@@ -1,0 +1,57 @@
+# ryeos:signed:2026-12-19T12:41:09Z:bd0db692dce6acfaa67904346c59b07a4d4c8f8a69464285d0c7bd92b8a04a1b:ed25519.2KfuvJDz4psojKS/rynScozYIAYR2/ePXUDoKe9dF9S5b8FoCselUNA7miIoOYp0ujqbh9VXlcyIewGoRMe4DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: revisions.get
+owner:
+  record_kind: project
+  request_field: project_path
+non_owner_refusal: not_found
+issues_authority: false
+availability: both
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.revisions/get"]
+schema:
+  project_path: string
+  item_ref: string
+  seq: integer
+  include_unverified: boolean?
+description: "Read one signed revision record of a project item with its signed item bytes and what was checked. A record that fails verification is withheld"
+disclosure:
+  principal:
+    - "/file"
+    - "/item_ref"
+    - "/total"
+    - "/sound"
+    - "/head/status"
+    - "/head/seq"
+    - "/head/head_seq"
+    - "/head/tip_seq"
+    - "/record/seq"
+    - "/record/hash"
+    - "/record/verify/status"
+    - "/record/verify/scheme"
+    - "/record/verify/signer"
+    - "/record/unrecorded_change_before"
+    - "/record/tombstone"
+    - "/record/recorded_at"
+    - "/record/actor/fingerprint"
+    - "/record/actor/role"
+    - "/record/before_digest"
+    - "/record/after_digest"
+    - "/record/file_ext"
+    - "/record/provenance/authored_by"
+    - "/record/provenance/action"
+    - "/record/provenance/thread_id"
+    - "/record/provenance/invocation_id"
+    - "/record/provenance/parent_item_ref"
+    - "/record/provenance/authoring_capability"
+    - "/record/provenance/target_ref"
+    - "/record/provenance/content_digest"
+  free_text:
+    - "/record/verify/reason"
+  interim_free_text:
+    - "/record/body/previous"  # removed by: m4
+    - "/record/body/content"  # removed by: m4
+  max_items: 16
+  max_result_bytes: 1048576

@@ -1,0 +1,136 @@
+{
+  "statement_of": "Hosting, 29 Nov 2026 (NZ), message to the UI thread: member-home source conditions for rulings 1.83",
+  "basis": "Code at origin/next b8111e868. Classes are no longer kept here: the guard reads each service item's signed class (3 Dec 2026). A condition counts as built only with code AND a test proving it for that service; code alone is reported outstanding.",
+  "conditions": {
+    "a": "per-thread ownership",
+    "b": "the secret floor on the answer to a non-operator seat",
+    "c": "own-only activity and usage"
+  },
+  "condition_b": "built for every service listed (disclose_node_service_result -> SecretFloor::withhold, executor.rs:1385, :1474, :438); files/read's b became built since 28 Nov",
+  "notes": {
+    "projects/list": "owner_filtered; the per-principal store is read in code but not proved by a test for a second principal (weaker proof); also a gap in the 28 Nov list until its resolver filters by owner",
+    "ui/ryeos-ui/config/get": "per-principal store is code-only (weaker proof)",
+    "node/status": "node_public with a recorded gap: /bind and /accounting still sit in the principal tier",
+    "worker-executions/approvals": "operator_only: owned_session requires an admitted operator",
+    "ui/ryeos-ui/remotes/list": "operator_only, and a recorded gap: its handler has no operator check yet",
+    "ui/ryeos-ui/thread/inspect": "a BUILT: ui_two_principal_reads.rs another_principals_seat_on_the_same_checkout_reads_none_of_its_threads",
+    "threads/list": "owner_filtered; a BUILT: threads_list_read_e2e.rs a_thread_is_listed_to_every_key_of_its_owner_and_to_no_other_principal (another principal lists none of P's threads), the cursor test (another principal's cursor refused) and the project-narrowed test; re-keyed from ui/ryeos-ui/threads/list when the core read replaced that wrapper (Hosting restated, 1 Dec 2026)",
+    "threads/tree": "owner_filtered; a BUILT: the tree is read all or nothing under the caller's ThreadReader (each member against its signed subject, each edge against its signed proof), so one member the reader may not read makes the whole tree absent; threads_tree_read_e2e.rs every_key_of_the_owner_reads_the_whole_tree_and_another_principal_reads_none (another principal, selecting any member, gets the tree absent and no member named), and ui_two_principal_reads.rs another_principals_seat_reads_none_of_its_thread_tree on the core tree; re-keyed from ui/ryeos-ui/thread/tree when the core read replaced that wrapper (Hosting restated, 2 Dec 2026)",
+    "items/list": "owner_filtered; nothing outstanding: a project's items are listed only to a key admit_live_project_path admits for that project, proved by items_list_read_e2e.rs (another principal naming the project by identity is refused, a path is refused, another principal's cursor is refused, and a key naming no project lists bundle items only); bundle items are listed to any key, as node content shared by every key; the answer passes disclose_node_service_result like every node service (condition b); re-keyed from ui/ryeos-ui/items/list when the core read replaced that wrapper (Hosting restated, 2 Dec 2026)"
+  },
+  "services": {
+    "bundle/list": {
+      "outstanding": []
+    },
+    "commands/list": {
+      "outstanding": []
+    },
+    "items/list": {
+      "outstanding": []
+    },
+    "node/status": {
+      "outstanding": [
+        "c"
+      ]
+    },
+    "projects/list": {
+      "outstanding": []
+    },
+    "scheduler/list": {
+      "outstanding": []
+    },
+    "worker-executions/approvals": {
+      "outstanding": [
+        "operator_only"
+      ]
+    },
+    "ui/ryeos-ui/config/get": {
+      "outstanding": []
+    },
+    "ui/ryeos-ui/coverage/wording": {
+      "outstanding": []
+    },
+    "ui/ryeos-ui/dimension/get": {
+      "outstanding": [
+        "c"
+      ]
+    },
+    "ui/ryeos-ui/execution/occurrence": {
+      "outstanding": [
+        "a"
+      ]
+    },
+    "ui/ryeos-ui/field/execution": {
+      "outstanding": [
+        "a"
+      ]
+    },
+    "ui/ryeos-ui/files/read": {
+      "outstanding": []
+    },
+    "ui/ryeos-ui/files/tree": {
+      "outstanding": []
+    },
+    "ui/ryeos-ui/gc/status": {
+      "outstanding": [
+        "c"
+      ]
+    },
+    "ui/ryeos-ui/node/activity": {
+      "outstanding": [
+        "a",
+        "c"
+      ]
+    },
+    "ui/ryeos-ui/node/usage": {
+      "outstanding": [
+        "a",
+        "c"
+      ]
+    },
+    "ui/ryeos-ui/remotes/list": {
+      "outstanding": [
+        "operator_only"
+      ]
+    },
+    "ui/ryeos-ui/thread/inspect": {
+      "outstanding": []
+    },
+    "threads/tree": {
+      "outstanding": []
+    },
+    "threads/list": {
+      "outstanding": []
+    },
+    "ui/ryeos-ui/timeline/raw": {
+      "outstanding": [
+        "a"
+      ]
+    },
+    "ui/ryeos-ui/timeline/thread": {
+      "outstanding": [
+        "a"
+      ]
+    },
+    "ui/ryeos-ui/work/approval-history": {
+      "outstanding": [
+        "a"
+      ]
+    },
+    "ui/ryeos-ui/work/attention": {
+      "outstanding": [
+        "a"
+      ]
+    },
+    "ui/ryeos-ui/work/candidate": {
+      "outstanding": [
+        "a"
+      ]
+    },
+    "ui/ryeos-ui/work/list": {
+      "outstanding": [
+        "a"
+      ]
+    }
+  }
+}

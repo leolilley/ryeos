@@ -1,0 +1,10 @@
+name: ryeos-ui
+version: "0.5.0"
+description: "RyeOS UI surfaces, UI routes, operational inspector services, and renderer entrypoints"
+requires_kinds:
+  - service
+uses_kinds:
+  - directive
+  - graph
+  - knowledge
+  - tool
