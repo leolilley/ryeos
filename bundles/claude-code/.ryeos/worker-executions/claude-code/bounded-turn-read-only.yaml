@@ -1,0 +1,56 @@
+# ryeos:signed:2026-12-22T12:59:38Z:e6ac26bac90d731ea328ec841ddfa25e7b55cbdb1e41feebf22ddfabf12fd4ac:ed25519.ixOQTDuyA3iL6PmGkazp2NAjb4ISsmmdS6LtNASq5bAZgIB9gbinhy40Tc0GK7+iScUM75wLWvp2euABEIwoCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "0.1.0"
+category: claude-code
+description: "Run one completion-fenced read-only Claude Code turn and retain its private candidate for owner review."
+config:
+  worker_ref: null
+  environment_binding: environment
+  required_credential_state: active
+  route_set: read_only
+  # The thread act each route of the set is, as the word a service
+  # item's capability clause maps to a capability.
+  route_acts:
+    session.read: none
+    session.resume: none
+    session.start_read_only: none
+    turn.interrupt: interrupt
+    turn.start: followup
+  allowed_effect_classes:
+    - external_effect
+    - pure_read
+    - session_mutation
+  credential_home_env: RYEOS_WORKLOAD_HOME
+  workspace_env: RYEOS_WORKSPACE
+  require_pinned_cow: true
+  required_terminal_publication: retain_result
+  max_lifetime_seconds: 14400
+  recover_upstream_session: true
+  mode:
+    kind: bounded_turn
+    session_start_route: session.start_read_only
+    turn_start_route: turn.start
+    max_uncontacted_attempts: 3
+  candidate_disposition: retained_for_review
+  # Signed ceilings a goal payload cannot set or widen. The session-start
+  # route refuses a goal payload that names a pinned field.
+  route_fixed_params:
+    session.start_read_only:
+      effort: high
+      tools: [Read, Grep, Glob]
+  # The worker never calls back into RyeOS tools.
+  workload_client_delegation_caps: []
+  # What a thread of this item takes: none of the three acts is delivered by
+  # its adapter today.
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
+limits:
+  turns: 1
+  duration_seconds: 15000
+requires:
+  capabilities:
+    declared:
+      - ryeos.runtime.dedicated_session.start
+      - ryeos.runtime.dedicated_session.command
+      - ryeos.runtime.dedicated_session.terminate
