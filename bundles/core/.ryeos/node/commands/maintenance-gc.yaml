@@ -1,0 +1,9 @@
+# ryeos:signed:2026-12-18T16:24:35Z:a4ba44aa085837c72a7450dc9f6b3c3808a4927cfc629b3882882d046549bb83:ed25519.+bWKHJp81Md21meeWDDNZOruCeWc4KEka1a3LjqagNqsmp+gv8mIfJMdpB5B3XLtz5MJ0NtaxEqFvErp8wY0Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- maintenance
+- gc
+description: 'Run GC: prune unreachable CAS objects; use --deep to purge disposable runtime state and inactive materialized snapshots'
+dispatch:
+  kind: execute_ref
+  execute: service:maintenance/gc
+  availability: both

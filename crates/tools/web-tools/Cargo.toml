@@ -1,0 +1,24 @@
+[package]
+name = "ryeos-web-tools"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+encoding_rs = "0.8"
+regex = { workspace = true }
+reqwest = { workspace = true, features = ["blocking", "json", "rustls-tls"] }
+ryeos-http-egress = { workspace = true, features = ["blocking"] }
+scraper = "0.27"
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+url = { workspace = true }
+
+[[bin]]
+name = "ryeos-web-tools"
+path = "src/bin/ryeos-web-tools.rs"
+
+[lints]
+workspace = true

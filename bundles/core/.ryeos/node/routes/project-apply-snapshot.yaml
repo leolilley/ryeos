@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:41Z:7bf6d4d3bd7c5e648f560fa31613962701bc21c2ae6f3b386d32dbe29892fd37:ed25519.lNygPeI3bp2uq2w3OrmEsdfCPupAWmJnZs/5A+CXfA96V0lEr94QdTqgc/9khcRhs6ZwYc41/tq+NRf7JwEUAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: project/apply-snapshot
+path: /project/apply-snapshot
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1048576
+  timeout_ms: 60000
+  concurrent_max: 8
+response:
+  mode: json
+  source: service:project/apply-snapshot
