@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-25T00:50:32Z:4cddac58570f1d6e0187f5fa5b91265777f9e4bcbd46cfab542181bf4fb69411:ed25519.ln2A/miPQ01bWF8G37Rl9SIpTOfTGEByAyVCpb7TQrtHaXWQfM3eCJFq5Acgy9Llc3SC1FWxDGvDV88roV6fBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, offline-operation, submit]
+description: "Send a signed offline-operation request to a running node's route, or through this node to a remote with --remote; --stop makes the node apply it at once"
+help:
+  usage: "ryeos node offline-operation submit [OPTIONS] --file <FILE>"
+  examples:
+    - "ryeos node offline-operation submit"
+  options:
+    - flag: --file
+      summary: "The delivery document `sign` wrote"
+    - flag: --url
+      summary: "The node's base URL. Defaults to the daemon of the local app root"
+    - flag: --remote
+      summary: "Deliver through this operator's own node to the remote of this name, under the delegation stored for it. The delegation must lend `ryeos.execute.service.offline-operations/submit`, and with `--stop` also `ryeos.execute.service.offline-operations/stop`"
+    - flag: --stop
+      summary: "Stop the node once the request is queued, so that it is applied at the next startup. Without it the node keeps running"
+    - flag: --signing-key
+      summary: "The key authenticating the delivery (PKCS#8 PEM); it must be the key that signed the request. Defaults to the operator key under the app root"
+    - flag: --app-root
+      summary: "App root for the default URL and key"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_offline_operation_submit
+  resolve: package
+  availability: any

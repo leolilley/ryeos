@@ -1,0 +1,55 @@
+# ryeos:signed:2026-12-23T08:06:02Z:e0bac8295a7bbe594f6fe39417ede874f42189406cc820b69040120a89ded87e:ed25519.qNma0PmfbwbbQQjPyku4KCAKTeAM++nkUdProYVFC4IKB9IJEbwC2pkA6dAku/H3GV/w7BC+OYGWee9N6jGqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: ryeos-ui/node/machines
+version: "1.0.0"
+description: >-
+  The node's locality groups as flat rows: one row per group and one per
+  member beneath it, with the wording from the signed machines config. It
+  shows only what service:node/locality/groups shows its caller.
+endpoint: ui.ryeos.node.machines
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+required_caps:
+  - ryeos.execute.service.ui/ryeos-ui/node/machines
+  - ryeos.execute.service.node/locality/groups
+disclosure:
+  principal:
+    - /schema
+    - /as_of
+    - /rows/*/id
+    - /rows/*/parent
+    - /rows/*/kind
+    - /rows/*/node_id
+    - /rows/*/member_kind
+    - /rows/*/answer
+    - /rows/*/status
+    - /rows/*/state
+    - /rows/*/state_text
+    - /rows/*/place
+    - /rows/*/as_of
+    - /rows/*/declared
+    - /rows/*/disagrees
+    - /rows/*/this_computer
+    - /rows/*/reason
+    - /rows/*/code
+    - /rows/*/facts/*/grade
+    - /rows/*/facts/*/reason
+  free_text:
+    - /rows/*/disagreeing
+    - /rows/*/declared_missing
+    - /rows/*/facts/*/shared_with
+    - /rows/*/facts/*/shared_with_names
+  interim_free_text:
+    - /rows/*/name  # removed by: m4
+    - /rows/*/label  # removed by: m4
+    - /rows/*/relations_text  # removed by: m4
+    - /rows/*/disagreeing_text  # removed by: m4
+    - /rows/*/missing_text  # removed by: m4
+    - /rows/*/facts_text  # removed by: m4
+    - /rows/*/facts/*/text  # removed by: m4
