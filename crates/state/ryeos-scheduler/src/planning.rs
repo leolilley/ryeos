@@ -303,6 +303,36 @@ fn interval_ms(spec: &ScheduleSpecRecord) -> Option<i64> {
     Some(secs * 1000)
 }
 
+/// The next `count` boundaries the planner would fire after `now_ms`, in
+/// order, each strictly after the one before. Every boundary is the planner's
+/// own `next_fire_at` for the schedule as it would stand once the one before
+/// had been planned, so the list carries the same lifetime bounds and the same
+/// enabled check as `plan_schedule`. It is shorter than `count` when the
+/// schedule has fewer boundaries left (a one-shot, a lifetime end, a disabled
+/// schedule), and empty for a `count` of 0.
+pub fn next_fires(
+    spec: &ScheduleSpecRecord,
+    last_scheduled_at: Option<i64>,
+    now_ms: i64,
+    count: usize,
+) -> Vec<i64> {
+    let mut fires: Vec<i64> = Vec::new();
+    let mut last = last_scheduled_at;
+    let mut at = now_ms;
+    while fires.len() < count {
+        let Some(next) = plan_schedule_from_cursor(spec, last, at).next_fire_at else {
+            break;
+        };
+        if fires.last().is_some_and(|previous| next <= *previous) {
+            break;
+        }
+        fires.push(next);
+        last = Some(next);
+        at = next;
+    }
+    fires
+}
+
 fn within_lateness_grace(spec: &ScheduleSpecRecord, scheduled_at: i64, now_ms: i64) -> bool {
     let grace_ms = spec.lateness_grace_secs.saturating_mul(1000);
     now_ms <= scheduled_at.saturating_add(grace_ms)
@@ -537,5 +567,61 @@ mod tests {
         assert_eq!(plan.current_due_at, None);
         assert_eq!(plan.next_fire_at, None);
         assert_eq!(plan.decision, "exhausted");
+    }
+
+    #[test]
+    fn next_fires_matches_repeated_cron_next_fire() {
+        let spec = make_spec("cron", "0 */15 * * * *", 0);
+        let fires = next_fires(&spec, None, 1_000, 3);
+        let mut expected = Vec::new();
+        let mut after = 1_000;
+        for _ in 0..3 {
+            after = crontab::compute_next_fire("cron", "0 */15 * * * *", "UTC", after, None)
+                .unwrap()
+                .unwrap();
+            expected.push(after);
+        }
+        assert_eq!(fires, expected);
+        assert!(fires.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(
+            fires[0],
+            plan_schedule(&spec, None, 1_000).next_fire_at.unwrap()
+        );
+    }
+
+    #[test]
+    fn next_fires_steps_an_interval_from_its_anchor() {
+        let spec = make_spec("interval", "60", 1_000);
+        assert_eq!(
+            next_fires(&spec, None, 30_000, 3),
+            vec![61_000, 121_000, 181_000]
+        );
+        let fire = make_fire(61_000);
+        assert_eq!(
+            next_fires(&spec, Some(fire.scheduled_at), 62_000, 2),
+            vec![121_000, 181_000]
+        );
+    }
+
+    #[test]
+    fn next_fires_of_a_one_shot_is_at_most_one() {
+        let spec = make_spec("at", "1970-01-01T00:01:00Z", 0);
+        assert_eq!(next_fires(&spec, None, 1_000, 5), vec![60_000]);
+        assert!(next_fires(&spec, Some(60_000), 61_000, 5).is_empty());
+    }
+
+    #[test]
+    fn next_fires_stops_at_the_lifetime_and_for_a_disabled_schedule() {
+        let mut spec = make_spec("interval", "60", 0);
+        spec.execution.max_fires = Some(2);
+        assert_eq!(next_fires(&spec, None, 1_000, 5), vec![60_000, 120_000]);
+        spec.enabled = false;
+        assert!(next_fires(&spec, None, 1_000, 5).is_empty());
+    }
+
+    #[test]
+    fn next_fires_of_a_count_of_zero_is_empty() {
+        let spec = make_spec("interval", "60", 0);
+        assert!(next_fires(&spec, None, 1_000, 0).is_empty());
     }
 }
