@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-23T08:05:50Z:ddbff5b05eaa75450154bf74d1178baa2323251ddcef7038999306da06746c16:ed25519.aGGqF83L+mNGWDBoeeC9zGigPHnzWD7r6iJfcE2LPeKMg+GEnbJCXSVQ3mUs1z9RxQsz3/TXolwPcDCk84pjAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: request-authorization
+version: "1.0.0"
+description: Ask the constrained publisher to authorize one exact verified generation for one catalog namespace.
+endpoint: bundle-release.request-authorization
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/request-authorization"]
+schema:
+  bundle_publication_policy_section_digest: string
+  trust_epoch: integer
+  catalog_namespace: string
+  generation_hash: string
+  qualification_evidence_hashes: array
+  expected_publisher_fingerprint: string
+# Release tooling that builds, signs or publishes with the node's publishing authority and reads source paths; only the node operator runs it.
+disclosure: {}
