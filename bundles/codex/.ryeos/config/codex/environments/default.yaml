@@ -1,0 +1,24 @@
+# ryeos:signed:2026-12-18T16:24:30Z:e9c28949e773c3158ef295e88ea0719340ee42b57effbb2afea0ad16bd948789:ed25519.+zj4sN2fK2FBHl1AmXsJl+aMnn2Y9gcL04w9sp+OJkhvhXJCvo5g0HoG1D/6yWpUne41hPXHw7wn8ZqCXY1/Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: codex/environments
+schema: ryeos.worker_environment.v7
+external_product_slots: []
+worker_ref: worker:codex/hosted
+external_content:
+  - id: command-tools
+    kind: tree
+    mode: pinned
+    digest: f1f39917086d223da68135108afa401fe75d47e2b102ea3f81c699595256bfe5
+    metadata_hint: openai-codex-command-tools-v0.147.0-x86_64-unknown-linux-musl
+    mount_root: execution_runtime
+    mount: environment/command-tools
+configuration:
+  executable_search:
+    - realization_id: command-tools
+      relative_directory: bin
+  process_environment: {}
+credential_requirement:
+  workload_family: codex
+  required_state: active
+  subject_projection_contract: codex.account.v1
+portable_state_contract: ryeos.worker_session.restore.v1
+workload_client: null
