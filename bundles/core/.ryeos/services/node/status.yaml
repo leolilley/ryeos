@@ -1,0 +1,34 @@
+# ryeos:signed:2026-12-23T08:05:56Z:1a239246667fd691cd3cefc70bc5ee4d711b0d17f7ba3ede43f2839f65e01fdd:ed25519.PwfQVbQ9mo+/FUdqrFped+MzpAlPQZ1GzHMZ3PdqBfvGtao1zYeRg9ccAQlKUFJPbiXG6I50tQ/JSD1PSi6PCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: node.status
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.node/status"]
+description: "Daemon status: version, uptime, bind address, active threads"
+disclosure:
+  principal:
+    - "/node_id"
+    - "/version"
+    - "/revision"
+    - "/build_date"
+    - "/started_at"
+    - "/uptime_seconds"
+    - "/bind"
+    - "/active_threads"
+    - "/isolation/mode"
+    - "/isolation/filesystem_mode"
+    - "/isolation/network_mode"
+    - "/isolation/version"
+    - "/isolation/policy_digest"
+    - "/isolation/backend"
+    - "/isolation/process_scopes"
+    - "/thread_projection"
+    - "/pending_head_transitions"
+    - "/accounting"
+  max_items: 64
+  max_result_bytes: 65536
