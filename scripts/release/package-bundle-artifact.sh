@@ -277,7 +277,7 @@ done < <(find "$stage" -print0)
 
 # Do not pass --trust-file here. First prove that a fresh node refuses absence
 # of an explicit init profile; then prove every shipped profile solely under
-# the official public key embedded in the qualified RyeOS binary.
+# the official public key embedded in the qualified ryeos binary.
 verify_app_root="$verify_tmp/verify-app"
 # This is a disposable verification node, not a deployable substrate. Supply
 # one fixed, syntactically valid identity so init reaches the profile gate.

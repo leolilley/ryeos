@@ -119,7 +119,7 @@ pub(crate) fn authenticated_schedule_authority_for_site(
         .map_err(|error| anyhow::anyhow!(error))?;
     let principal_class = ctx
         .authorized_key_class
-        .context("schedule registration requires a RyeOS authorized-key principal class")?;
+        .context("schedule registration requires a ryeos authorized-key principal class")?;
     let grant_authority = ctx.authenticated_grant_authority.clone().context(
         "schedule registration requires stable authorized-key grant-generation evidence",
     )?;

@@ -2,7 +2,7 @@
 
 This is an additional, unsigned fixture. It does not replace the parent
 fixed-pin runtime/Worker acceptance. Nothing here has been installed or run
-against RyeOS merely by adding these files.
+against ryeos merely by adding these files.
 
 The same installed Bundle verifier and policy qualify two different subject
 manifests without changing a verifier digest, passing a manifest as a probe
@@ -106,7 +106,7 @@ auxiliary refusal, then proves the executable and Tool sources did not change.
 It also rejects a dynamic ELF or undeclared verifier host utility, checks that
 the ordinary Graph probe has no authored selectors, and checks the workflow's
 exact-coordinate source shape. This is not Graph expression validation,
-RyeOS admission or live E2E.
+Ryeos admission or live E2E.
 
 Once the explicit disposable node and source generations are ready:
 

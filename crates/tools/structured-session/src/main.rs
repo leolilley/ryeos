@@ -21,7 +21,7 @@ const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_APP_SERVER_LINE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_EVENTS: usize = 4_096;
 const MAX_PENDING_SERVER_REQUESTS: usize = 128;
-/// Expired approvals whose expiry RyeOS has not yet acknowledged are never
+/// Expired approvals whose expiry ryeos has not yet acknowledged are never
 /// forgotten. Each one has an unacknowledged expiry event, so they are bounded
 /// by the event queue plus one in-flight observation batch of at most 128
 /// events. Exceeding this is a broken invariant and fails the session.
@@ -179,7 +179,7 @@ struct EventQueue {
     /// start at 1 and `take_batch` drains the queue in order with contiguous
     /// sequences, so the n-th pushed event is carried at sequence n.
     pushed_through: u64,
-    /// Highest observation sequence RyeOS has durably acknowledged.
+    /// Highest observation sequence ryeos has durably acknowledged.
     acknowledged_through: u64,
 }
 
@@ -499,7 +499,7 @@ struct HttpWorkload {
 }
 
 /// One admitted loopback exchange. A route request settles through the normal
-/// id-correlated incoming stream; a reply failure is fatal because RyeOS can
+/// id-correlated incoming stream; a reply failure is fatal because ryeos can
 /// no longer establish the decision it recorded for the upstream workload.
 struct HttpRequest {
     client: reqwest::blocking::Client,
@@ -922,7 +922,7 @@ struct ApprovalResponses {
 
 /// One fixed reply to a worker's approval request: the reply value, the
 /// worker's own name for that option, and how far the option reaches. The
-/// label is recorded beside RyeOS's own decision, never used as RyeOS's word.
+/// label is recorded beside ryeos's own decision, never used as ryeos's word.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ApprovalResponse {
@@ -934,7 +934,7 @@ struct ApprovalResponse {
 /// How far a worker option reaches. `once` answers this one request; `turn`
 /// may stand until the current turn ends, and is admitted only where no reply
 /// of the rule can grant anything. An option that would reach past the turn
-/// ("always", "for this session") is not a decision RyeOS records.
+/// ("always", "for this session") is not a decision ryeos records.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum WorkerOptionScope {
@@ -1555,7 +1555,7 @@ fn reject_nonlocal_schema_refs(value: &Value, depth: usize) -> Result<()> {
     Ok(())
 }
 
-/// Why the bridge refused a workload message or a RyeOS control. It rides on
+/// Why the bridge refused a workload message or a ryeos control. It rides on
 /// the error as a context so the refusal can be reported by class without
 /// reading any message content.
 #[derive(Debug, Clone, Copy)]
@@ -2023,12 +2023,12 @@ fn run(lifecycle: &mut BridgeLifecycle) -> Result<()> {
     )?;
     let reader = channel
         .try_clone()
-        .context("clone RyeOS session reader descriptor")?;
+        .context("clone ryeos session reader descriptor")?;
     let (session_sender, session_incoming) = sync_channel(128);
     lillux::task::spawn_host_task("ryeos-session-control-reader", move || {
         read_session_frames(reader, session_sender)
     })
-    .context("start bounded RyeOS session reader")?
+    .context("start bounded ryeos session reader")?
     .detach();
     let mut next_observation_sequence = 1u64;
     let mut previous_observation_digest: Option<String> = None;
@@ -2101,12 +2101,12 @@ fn run(lifecycle: &mut BridgeLifecycle) -> Result<()> {
                     }
                     Ok(Err(_)) => {
                         pending_cancellation_protocol_error
-                            .get_or_insert("RyeOS session reader failed during cancellation");
+                            .get_or_insert("Ryeos session reader failed during cancellation");
                     }
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                         pending_cancellation_protocol_error
-                            .get_or_insert("RyeOS session reader disconnected during cancellation");
+                            .get_or_insert("Ryeos session reader disconnected during cancellation");
                         lillux::time::sleep(Duration::from_millis(50));
                     }
                 }
@@ -2198,7 +2198,7 @@ fn run(lifecycle: &mut BridgeLifecycle) -> Result<()> {
                 .as_ref()
                 .is_some_and(|pending| pending.deadline.has_elapsed())
             {
-                bail!("RyeOS did not durably acknowledge the observation batch");
+                bail!("Ryeos did not durably acknowledge the observation batch");
             }
             if events
                 .lock()
@@ -2207,14 +2207,14 @@ fn run(lifecycle: &mut BridgeLifecycle) -> Result<()> {
                 .as_ref()
                 .is_some_and(|progress| !progress.acknowledged && progress.deadline.has_elapsed())
             {
-                bail!("RyeOS did not durably acknowledge command progress");
+                bail!("Ryeos did not durably acknowledge command progress");
             }
             let frame = match session_incoming.recv_timeout(Duration::from_millis(50)) {
                 Ok(Ok(frame)) => frame,
-                Ok(Err(reason)) => bail!("RyeOS session reader failed: {reason}"),
+                Ok(Err(reason)) => bail!("Ryeos session reader failed: {reason}"),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    bail!("RyeOS session reader disconnected")
+                    bail!("Ryeos session reader disconnected")
                 }
             };
             validate_incoming_frame(&frame)?;
@@ -3540,7 +3540,7 @@ impl StructuredWorkload {
             .as_object()
             .ok_or_else(|| anyhow!("structured workload request body must be an object"))?;
         if object.contains_key("ryeos_control") {
-            bail!("reserved RyeOS control is not a public session command");
+            bail!("reserved ryeos control is not a public session command");
         }
         require_exact_keys(object, &["route_id", "payload"])?;
         let route_id = object
@@ -3557,7 +3557,7 @@ impl StructuredWorkload {
         protect_profile_home(std::path::Path::new(&self.workload_home))?;
         let control = body
             .as_object()
-            .ok_or_else(|| anyhow!("RyeOS session control must be an object"))?;
+            .ok_or_else(|| anyhow!("Ryeos session control must be an object"))?;
         let result = match control.get("kind").and_then(Value::as_str) {
             Some("approval_decision") => {
                 require_exact_keys(
@@ -3603,7 +3603,7 @@ impl StructuredWorkload {
                     .to_owned();
                 self.handle_runtime_recovery(&upstream_session_id)
             }
-            _ => bail!("unsupported RyeOS session control"),
+            _ => bail!("unsupported ryeos session control"),
         };
         protect_profile_home(std::path::Path::new(&self.workload_home))?;
         result
@@ -3923,7 +3923,7 @@ impl StructuredWorkload {
             .get("requestId")
             .ok_or_else(|| anyhow!("approval has no requestId"))?;
         let key = canonical_id(request_id)?;
-        // The vocabulary is RyeOS's recorded decisions, not the upstream
+        // The vocabulary is ryeos's recorded decisions, not the upstream
         // protocol's. It is checked before the pending request is looked up,
         // so a refused decision never consumes the request.
         let decision = request
@@ -3933,7 +3933,7 @@ impl StructuredWorkload {
         if !matches!(decision, "accept" | "decline") {
             return Err(
                 anyhow::Error::new(RefusalClass::UnrecordedApprovalDecision).context(format!(
-                    "approval decision `{}` is not a RyeOS-recorded decision",
+                    "approval decision `{}` is not a ryeos-recorded decision",
                     refused_decision_label(decision)
                 )),
             );
@@ -3962,7 +3962,7 @@ impl StructuredWorkload {
                     "request_digest":expected_request_digest,
                 }));
             }
-            // Typed so RyeOS can tell this from a delivery failure: nothing
+            // Typed so ryeos can tell this from a delivery failure: nothing
             // was delivered. It explains the absence only from its own
             // acknowledged expiry of this exact request.
             None => {
@@ -4999,12 +4999,12 @@ fn invocation_identity_matches(required: &BTreeMap<String, Value>, context: &Val
         .all(|(pointer, expected)| context.pointer(pointer).unwrap_or(&Value::Null) == expected)
 }
 
-/// Forget an expired approval as soon as RyeOS has acknowledged the
+/// Forget an expired approval as soon as ryeos has acknowledged the
 /// observation batch carrying its expiry event, and never before. Until then
 /// the daemon may still hold the approval as pending and deliver a late
-/// decision, which gets the typed `expired` outcome. After it, RyeOS has
+/// decision, which gets the typed `expired` outcome. After it, ryeos has
 /// recorded the expiry: a decision it reserved earlier that arrives now gets
-/// the typed `absent` outcome, which RyeOS explains from that recorded expiry.
+/// the typed `absent` outcome, which ryeos explains from that recorded expiry.
 fn prune_expired_server_requests(
     expired: &mut VecDeque<ExpiredServerRequest>,
     acknowledged_through: u64,
@@ -5949,7 +5949,7 @@ fn require_absolute_normalized(label: &str, value: &str) -> Result<()> {
 
 fn validate_incoming_frame(frame: &Frame) -> Result<()> {
     if frame.protocol != WIRE_PROTOCOL || frame.version != WIRE_VERSION {
-        bail!("RyeOS dedicated-session wire identity mismatch");
+        bail!("Ryeos dedicated-session wire identity mismatch");
     }
     match frame.kind {
         FrameKind::Request | FrameKind::Control
@@ -5986,26 +5986,26 @@ fn read_frame(stream: &mut lillux::InheritedDuplexChannel) -> Result<Frame> {
     let mut length = [0u8; 4];
     stream
         .read_exact(&mut length)
-        .context("read RyeOS frame length")?;
+        .context("read ryeos frame length")?;
     let length = u32::from_be_bytes(length) as usize;
     if length == 0 || length > MAX_FRAME_BYTES {
-        bail!("RyeOS frame exceeds bound");
+        bail!("Ryeos frame exceeds bound");
     }
     let mut body = vec![0u8; length];
     stream
         .read_exact(&mut body)
-        .context("read RyeOS frame body")?;
-    serde_json::from_slice(&body).context("decode RyeOS frame")
+        .context("read ryeos frame body")?;
+    serde_json::from_slice(&body).context("decode ryeos frame")
 }
 
 fn write_frame(stream: &mut lillux::InheritedDuplexChannel, frame: &Frame) -> Result<()> {
-    let encoded = serde_json::to_vec(frame).context("encode RyeOS frame")?;
+    let encoded = serde_json::to_vec(frame).context("encode ryeos frame")?;
     if encoded.is_empty() || encoded.len() > MAX_FRAME_BYTES {
-        bail!("RyeOS output frame exceeds bound");
+        bail!("Ryeos output frame exceeds bound");
     }
     stream.write_all(&(encoded.len() as u32).to_be_bytes())?;
     stream.write_all(&encoded)?;
-    stream.flush().context("flush RyeOS frame")
+    stream.flush().context("flush ryeos frame")
 }
 
 fn write_final(
@@ -7255,7 +7255,7 @@ mod tests {
         assert_eq!(cancel_id, "control-0");
         assert_eq!(
             cancel.unwrap_err(),
-            "approval decision `cancel` is not a RyeOS-recorded decision"
+            "approval decision `cancel` is not a ryeos-recorded decision"
         );
         // The refused decision left the request pending: the later accept
         // still found and resolved it.
@@ -7283,7 +7283,7 @@ mod tests {
         assert!(
             refused
                 .to_string()
-                .contains("approval decision `cancel` is not a RyeOS-recorded decision")
+                .contains("approval decision `cancel` is not a ryeos-recorded decision")
         );
     }
 
@@ -7906,7 +7906,7 @@ mod tests {
                 "request_digest":expired_digest,
             })
         );
-        // As soon as RyeOS acknowledges an expiry event, that entry is
+        // As soon as ryeos acknowledges an expiry event, that entry is
         // forgotten: a late decision for it gets the typed `absent` answer,
         // while expiries not yet acknowledged still answer `expired`.
         workload
@@ -10438,8 +10438,8 @@ server.serve_forever()
         );
         fixture.start_turn().unwrap();
         let minted = fixture.held_turn().unwrap();
-        // The session's one exit after its RyeOS reader disconnected.
-        let disconnected: Result<()> = Err(anyhow!("RyeOS session reader disconnected"));
+        // The session's one exit after its ryeos reader disconnected.
+        let disconnected: Result<()> = Err(anyhow!("Ryeos session reader disconnected"));
         close_session_turn(&fixture.workload.held_turn, &fixture.events, &disconnected);
         assert!(fixture.held_turn().is_none());
         let failed = fixture.events_of("turn.failed");

@@ -1,4 +1,4 @@
-//! `web` — mints a RyeOS RyeOs launch token and opens the browser.
+//! `web` — mints a ryeos RyeOs launch token and opens the browser.
 //!
 //! This binary is the `cli_exec` target for `client:ryeos/web`. It:
 //! 1. Parses an explicit Config or Surface selection and project.
@@ -17,7 +17,7 @@ use ryeos_client_transport::discovery::discover_audience;
 use serde::Deserialize;
 
 #[derive(Parser)]
-#[command(name = "web", about = "Launch RyeOS in the browser")]
+#[command(name = "web", about = "Launch ryeos in the browser")]
 struct Cli {
     /// Signed shared presentation Config. Command descriptors select it.
     #[arg(

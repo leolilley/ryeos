@@ -3063,7 +3063,7 @@ pub struct ObservedApprovalExpiry {
 
 /// Explain a worker's typed `absent` answer to a reserved owner decision.
 ///
-/// The bridge forgets an expired approval once RyeOS acknowledges the batch
+/// The bridge forgets an expired approval once ryeos acknowledges the batch
 /// carrying its expiry, so a decision reserved before that expiry was
 /// projected can reach the worker after it is forgotten. That answer is
 /// explained only by this exact worker incarnation's own acknowledged

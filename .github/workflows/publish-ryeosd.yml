@@ -1,4 +1,4 @@
-name: Publish RyeOS release artifacts
+name: Publish ryeos release artifacts
 
 # Outputs are official: built from the tag push through the release environment
 # (dry runs use the dev key and never name the environment).

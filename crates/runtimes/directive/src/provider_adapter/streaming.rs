@@ -254,7 +254,7 @@ fn safe_error_body(body: &str) -> String {
 /// contract. An explicit retryable status is provider failure evidence and a
 /// connect-phase `Send` did not establish a connection. `Timeout`, non-connect
 /// `Send`, and `MidStream` can all follow provider acceptance; the cut state
-/// preserves what RyeOS observed, but identical message bytes do not make the
+/// preserves what ryeos observed, but identical message bytes do not make the
 /// provider effect idempotent. The runner therefore treats them as uncertain
 /// outcomes unless a future admitted provider contract supplies deduplication or
 /// outcome lookup. Other post-open failures are likewise never retried.
@@ -321,7 +321,7 @@ impl std::fmt::Display for ProviderStreamError {
 
 impl std::error::Error for ProviderStreamError {}
 
-/// RyeOS-local byte backstop failure. Kept separate from provider usage and
+/// Ryeos-local byte backstop failure. Kept separate from provider usage and
 /// provider-native token limits so retry and diagnostic surfaces preserve the
 /// measurement's provenance.
 #[derive(Debug, Clone)]
@@ -436,7 +436,7 @@ impl std::fmt::Display for ProviderProtocolStreamError {
 
 impl std::error::Error for ProviderProtocolStreamError {}
 
-/// The provider event was accepted by RyeOS's local meter, but publication to
+/// The provider event was accepted by ryeos's local meter, but publication to
 /// the runtime callback failed. This is an infrastructure failure, not a
 /// provider/protocol failure, and it is deliberately non-retryable. Retaining
 /// the complete attempt state lets the runner settle any accounting already
@@ -484,7 +484,7 @@ pub struct CutAttemptState {
 }
 
 /// Provider-neutral partial cognition retained when an interrupt cuts a turn.
-/// This is deliberately not a provider message: RyeOS records it as
+/// This is deliberately not a provider message: ryeos records it as
 /// `cognition_out`, and only the provider rendering boundary assigns the wire
 /// role required by a later request.
 #[derive(Debug, Clone, Default)]
@@ -2090,7 +2090,7 @@ async fn send_prepared_streaming_inner(
         response = &mut send => response,
     };
     let resp = send_result.map_err(|e| {
-        // Every `.send().await` failure is pre-stream from RyeOS's point of
+        // Every `.send().await` failure is pre-stream from ryeos's point of
         // view (no SSE byte arrived), but timeout/non-connect failures do
         // not prove that the provider performed no work. Capture the
         // reqwest classifiers before wrapping, then let anyhow's alternate
@@ -3337,7 +3337,7 @@ pub(crate) fn apply_declared_output_limit(
     };
     // No runtime ceiling means "do not mutate". Some protocols require an
     // authored request limit, so removing a template/body default here would
-    // turn a disabled RyeOS ceiling into a malformed provider request.
+    // turn a disabled ryeos ceiling into a malformed provider request.
     let Some(hard_limit) = hard_limit else {
         return Ok(());
     };

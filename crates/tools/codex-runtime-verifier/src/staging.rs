@@ -1,7 +1,7 @@
 //! Descriptor-based staging of the selected Codex verifier occurrence.
 //!
 //! The destination is a unique child of the projectless Tool's private cwd.
-//! It is not a durable journal, publisher, or source realization. RyeOS owns
+//! It is not a durable journal, publisher, or source realization. Ryeos owns
 //! thread recovery and may remove this scratch after exact settlement.
 
 use crate::{Parameters, SelectedInput};

@@ -189,7 +189,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-execution/channel-attach",
     endpoint: "external-execution.channel-attach",
     availability: ServiceAvailability::DaemonOnly,
-    // The occurrence verifier grants no general RyeOS scope, so this service
+    // The occurrence verifier grants no general ryeos scope, so this service
     // has no static capability requirement. The handler independently requires
     // its exact synthetic occurrence principal; an ordinary /execute principal
     // cannot authorize attachment even if it can resolve the service item.

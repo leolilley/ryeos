@@ -3,7 +3,7 @@ category: ryeos/papers
 tags: [papers, series-map, derivation, vocabulary]
 version: "0.2.0"
 description: >
-  The spine of the RyeOS paper series: the core forcing derivation, the four
+  The spine of the ryeos paper series: the core forcing derivation, the four
   strain points, the altitude map, citation discipline, and the shared
   vocabulary with definition ownership.
 ---
@@ -23,7 +23,7 @@ security or federation follows automatically.
 
 **Step 0 (the substitution).** Represent execution as a durable object graph,
 distinct from the process currently advancing it. Existing event-sourced and
-durable-execution systems also separate logical work from processes; the RyeOS
+durable-execution systems also separate logical work from processes; the ryeos
 hypothesis concerns the integration of executable content, authority and
 consequence under cryptographic identity.
 
@@ -33,7 +33,7 @@ compatible runtimes, effect reconciliation and available retained state.
 Some executions cannot resume; some effects remain uncertain.
 
 **Step 2 (portable evidence).** Work crossing trust domains needs a way to
-establish identity and provenance under the recipient's policy. RyeOS chooses
+establish identity and provenance under the recipient's policy. Ryeos chooses
 hashes, signatures and explicit grants. Portability does not logically require
 this single architecture, and a valid signature does not confer authority.
 

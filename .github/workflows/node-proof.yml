@@ -1,4 +1,4 @@
-# Bring up one to three RyeOS nodes of host class `local` on a runner, built
+# Bring up one to three ryeos nodes of host class `local` on a runner, built
 # from the dispatched ref, and run one checked-in proof script against them.
 #
 # The trust boundary is repository write access, as for ci.yml: only someone who

@@ -1,6 +1,6 @@
 //! Canonical root-discovery for daemon, CLI, and subprocess tools.
 //!
-//! RyeOS uses one app root plus project roots:
+//! Ryeos uses one app root plus project roots:
 //!
 //!   * `app_root()`     → operator-owned `.ryeos/` tree
 //!   * `runtime_root()` → typed writable runtime/config/state view
