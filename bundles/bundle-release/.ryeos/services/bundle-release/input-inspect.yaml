@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-23T08:05:50Z:93266c93ce73eab95ae7ae5e66ad24a1b62439b5a5f343fc2acb7eab18e6d950:ed25519.kDtOUiK6U6kjN68/OBuW2o41tPXAuiXTrxtmRTN5K/l1eseskFywdOJnsxlgAy4Zi7c0y6lXFm2atLC3mQPzAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: input-inspect
+version: "1.0.0"
+description: Resolve one exact native bundle release input and its owned payloads without mutation.
+endpoint: bundle-release.input-inspect
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/input-inspect"]
+schema:
+  project_path: string
+  bundle_name: string
+  source_snapshot_hash: string
+  target: object
+  build_profile: string
+  predecessor_set_hash: string
+  catalog_namespace: string
+# Release-authority tool: reads or writes publisher authority, build products and local paths; the node operator only.
+disclosure: {}

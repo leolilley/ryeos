@@ -1,0 +1,41 @@
+# ryeos:signed:2026-12-23T08:06:00Z:314ddf21d1ce2f4b704406a5f593cbb1c2a1cc7fbb09d06f6c111b6491ffc7f7:ed25519.eDkMRT84c5cMXPd+k5Sn20CAtMxnSspU3KMl8KBFbGCuf4xJnnDhbQQaquVtZzZ2BufVD68dgtpR+HV5a0F+CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: worker-placements.adopt
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.worker-placements/adopt"]
+schema:
+  operation_id: string
+  chain_root_id: string
+  target_chain_head_hash: string
+  placement_attestation_hash: string
+  writer_grant_hash: string
+description: Adopt and attach one source-authorized configured-operator worker placement.
+disclosure:
+  principal:
+    - "/outcome"
+    - "/terminal_attestation_hash"
+    - "/response/operation_id"
+    - "/response/chain_root_id"
+    - "/response/placement_thread_id"
+    - "/response/target_chain_head_hash"
+    - "/response/delivery"
+    - "/failure/operation_id"
+    - "/failure/chain_root_id"
+    - "/failure/placement_thread_id"
+    - "/failure/target_chain_head_hash"
+    - "/failure/terminal_status"
+    - "/failure/credential_disposition"
+    - "/completion/operation_id"
+    - "/completion/chain_root_id"
+    - "/completion/placement_thread_id"
+    - "/completion/target_chain_head_hash"
+    - "/completion/terminal_status"
+    - "/completion/credential_disposition"
+    # test builds only: the target's stage timings the handoff qualification reads back
+    - "/qualification_measurements/schema"
+    - "/qualification_measurements/event_replay_ms"
+    - "/qualification_measurements/worker_attach_recovery_ms"
+    - "/qualification_measurements/adoption_path"

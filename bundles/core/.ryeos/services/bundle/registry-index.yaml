@@ -1,0 +1,52 @@
+# ryeos:signed:2026-12-24T18:47:31Z:359f8f95a5055dc029bc4287b6df40b23ea51e33be181c41a13beca52fdefded:ed25519.3wrSN06PjnslzsCwgHBJpvHFOS1Nl1K5kvumNtvrL646AEbIwte+O38Lo0eHI8JxC3kutGIU/Tu5Ynugzbn5BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.registry-index
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.bundle/registry-index"]
+# Reading from a loopback, private or metadata address is the pull's own
+# capability: the gate asks for it only when the request sets allow_internal.
+capability_by_value:
+  request_field: allow_internal
+  applies: always
+  cases:
+    - {value: true, adds: ryeos.execute.service.bundle/pull.internal, must_be_named: false}
+    - {value: false, adds: nothing}
+  other_value: refused
+  absent: nothing
+schema:
+  registry: string?
+  allow_internal: boolean?
+description: "Read what the pinned registry's signed index lists against what this node has installed, and what a pull of each entry would do now. The index is fetched and verified as a pull does, and checked against the highest index this node has seen, with the pull's refusals for one older than or forked from it; the read never advances that mark, stages nothing and fetches no publication. Each entry names the bundle, version, publisher, lane and record hash, what this node holds under the name (none, this record, another version, or a native install), and what a pull would do: fetch these bundles (with the requirements installed bundles already meet), already current, update from one version to another, or refuse with a typed code. A registry that does not answer is registry_not_reached, never an empty list; an index of more than 512 entries is refused."
+disclosure:
+  principal:
+    - "/registry"
+    - "/index_sequence"
+    - "/newer_than_seen"
+    - "/entries/*/name"
+    - "/entries/*/version"
+    - "/entries/*/publisher"
+    - "/entries/*/lane"
+    - "/entries/*/record_hash"
+    - "/entries/*/publication_id"
+    - "/entries/*/held/state"
+    - "/entries/*/held/version"
+    - "/entries/*/pull_would/action"
+    - "/entries/*/pull_would/code"
+    - "/entries/*/pull_would/message"
+    - "/entries/*/pull_would/version"
+    - "/entries/*/pull_would/from_version"
+    - "/entries/*/pull_would/to_version"
+    - "/entries/*/pull_would/fetch/*/name"
+    - "/entries/*/pull_would/fetch/*/version"
+    - "/entries/*/pull_would/fetch/*/record_hash"
+    - "/entries/*/pull_would/met_by_installed/*/name"
+    - "/entries/*/pull_would/met_by_installed/*/requires"
+    - "/entries/*/pull_would/met_by_installed/*/installed_version"
+  max_items: 512
+  max_result_bytes: 4194304

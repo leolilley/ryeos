@@ -1,0 +1,58 @@
+# ryeos:signed:2026-12-18T16:25:10Z:e65ed0dcbfa8f73dc0356f819415643dfde9c1b769584d1fb56328068f06bd34:ed25519.K2aY+o+Y7/hy8rgqCaHIDjbFqx9Ih7v1yhXtK0EVNQMe+lbD3EhxnuYNsUgqB7oa8t/8hKnrHpOhc9ipZGifBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: items-space
+title: Item Space
+version: "1.0.0"
+description: Content visible to the admitted attachment, including its project only when present
+
+widget: table
+sources:
+  default:
+    ref: service:items/list
+    params:
+      limit: 500
+    collection: rows
+    coverage: coverage
+projections:
+  columns:
+    - label: item
+      field: canonical_ref
+      role: ref
+    - label: kind
+      field: kind
+      role: kind
+    - label: space
+      field: space
+    - label: trust
+      field: trust.class
+  tone:
+    field: trust.class
+    map:
+      trusted: good
+      untrusted: danger
+      unsigned: warn
+      unknown: neutral
+    default: neutral
+selection:
+  activate: inspect
+affordances:
+  - id: inspect
+    label: Inspect
+    invoke:
+      plane: ui
+      facet: selection
+      value:
+        item: "{record.canonical_ref}"
+      open_view: view:ryeos/item/inspector
+      drill: true
+  # Explain swaps the center lens to the item's "why" read: write the selected
+  # item FIRST (the explain sources read @facet:selection.item), then open the
+  # lens — the open_view ordering guarantees the facet is set before the new
+  # lens fetches service:items/effective.
+  - id: explain
+    label: Explain
+    invoke:
+      plane: ui
+      facet: selection
+      value:
+        item: "{record.canonical_ref}"
+      open_view: view:ryeos/item/explain
