@@ -1,0 +1,334 @@
+//! Every caller of the pinned-snapshot chokepoint states how the snapshot it
+//! resolves stands to the reach check, and the set of callers is closed: a new
+//! file that resolves a pinned snapshot fails here until it is listed with its
+//! variant. `Pending` sites keep today's behaviour until their piece moves
+//! them; the count of them only goes down and must be zero when the row closes.
+
+use std::path::{Path, PathBuf};
+
+fn crates_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn squeezed(path: &Path) -> String {
+    std::fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
+/// The non-test source files under `dir`, as paths relative to `crates/`.
+fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            if !matches!(name.as_str(), "tests" | "target" | "benches" | "examples") {
+                sources(&path, out);
+            }
+        } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") && name != "tests.rs" {
+            out.push(path);
+        }
+    }
+}
+
+/// Production text: everything before a file's first `#[cfg(test)]` module
+/// (on whitespace-squeezed text).
+fn production(text: &str) -> &str {
+    text.split("#[cfg(test)]mod").next().unwrap_or(text)
+}
+
+const CALLS: [&str; 4] = [
+    "resolve_pinned_snapshot_context(",
+    "resolve_read_only_snapshot_context(",
+    "resolve_project_context(",
+    "ResolveProjectContextRequest{",
+];
+
+/// Files that call the chokepoint's wrappers, with how many of the calls in
+/// each are still `Pending` (a piece has not moved them).
+const SITES: &[(&str, usize)] = &[
+    ("bin/daemon/src/scheduler_impl.rs", 3),
+    ("daemon/ryeos-api/src/handlers/bundle_release.rs", 1),
+    (
+        "daemon/ryeos-api/src/handlers/bundle_release_execution.rs",
+        2,
+    ),
+    ("daemon/ryeos-api/src/handlers/dedicated_sessions.rs", 2),
+    (
+        "daemon/ryeos-api/src/handlers/external_content_stranded.rs",
+        1,
+    ),
+    (
+        "daemon/ryeos-api/src/handlers/product_qualification_launch.rs",
+        2,
+    ),
+    (
+        "daemon/ryeos-api/src/handlers/remote_worker_workflows.rs",
+        1,
+    ),
+    ("daemon/ryeos-api/src/handlers/threads_input.rs", 0),
+    (
+        "daemon/ryeos-api/src/routes/invokers/dispatch_invocation.rs",
+        0,
+    ),
+    (
+        "daemon/ryeos-api/src/routes/invokers/gateway_stream_invocation.rs",
+        0,
+    ),
+    (
+        "daemon/ryeos-api/src/routes/invokers/launch_invocation.rs",
+        0,
+    ),
+    (
+        "daemon/ryeos-api/src/routes/response_modes/execute_mode.rs",
+        0,
+    ),
+    ("daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs", 0),
+    ("engine/ryeos-executor/src/execution/project_source.rs", 3),
+    ("engine/ryeos-executor/src/execution/runner.rs", 0),
+    ("engine/ryeos-executor/src/execution/runtime_dispatch.rs", 0),
+    (
+        "engine/ryeos-executor/src/execution/spawn_detached_child.rs",
+        0,
+    ),
+    (
+        "engine/ryeos-executor/src/execution/spawn_follow_child.rs",
+        0,
+    ),
+];
+
+fn pending_literals(text: &str) -> usize {
+    text.matches("PinnedSnapshotNaming::Pending{piece:").count()
+        + text.matches("ReachInput::Pending{piece:").count()
+}
+
+#[test]
+fn every_caller_of_the_pinned_snapshot_wrappers_is_listed() {
+    let root = crates_root();
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    let listed: Vec<&str> = SITES.iter().map(|(file, _)| *file).collect();
+    for file in files {
+        let relative = file
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if relative.contains("snapshot_reach") {
+            continue;
+        }
+        let text = squeezed(&file);
+        let text = production(&text);
+        let calls = CALLS.iter().any(|call| {
+            text.match_indices(call).any(|(at, _)| {
+                // a definition is `fn name(` or `structName{`
+                !text[..at].ends_with("fn") && !text[..at].ends_with("struct")
+            })
+        });
+        if calls {
+            assert!(
+                listed.contains(&relative.as_str()),
+                "{relative} resolves a pinned snapshot but is not listed in SITES; state how it \
+                 stands to the reach check (RequestNamed, CurrentHeadOfCaller, CapturedByNode, \
+                 NotNamed or Pending) and list it"
+            );
+        }
+    }
+}
+
+#[test]
+fn each_listed_site_keeps_exactly_its_pending_literals() {
+    let root = crates_root();
+    for (file, expected) in SITES {
+        let text = squeezed(&root.join(file));
+        let text = production(&text);
+        assert_eq!(
+            pending_literals(text),
+            *expected,
+            "{file}: Pending literals (a site moved to the check lowers this number)"
+        );
+    }
+}
+
+#[test]
+fn the_execute_route_and_the_gateway_judge_the_caller() {
+    let root = crates_root();
+    for file in [
+        "daemon/ryeos-api/src/routes/response_modes/execute_mode.rs",
+        "daemon/ryeos-api/src/routes/invokers/gateway_stream_invocation.rs",
+    ] {
+        let text = squeezed(&root.join(file));
+        assert!(
+            text.contains("snapshot_reach_for_item("),
+            "{file} must judge the caller's reach"
+        );
+    }
+}
+
+/// The two variants that name a node-derived snapshot are constructed only in
+/// their own arm of `resolve_project_context`, so no other site can take one.
+#[test]
+fn node_derived_namings_are_built_only_in_their_own_source_arms() {
+    let root = crates_root();
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    for (variant, arm) in [(
+        "PinnedSnapshotNaming::CurrentHeadOfCaller",
+        "ProjectSource::PushedHead",
+    )] {
+        let mut found = Vec::new();
+        for file in &files {
+            let relative = file
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if relative.contains("snapshot_reach") {
+                continue;
+            }
+            let text = squeezed(file);
+            let text = production(&text);
+            for (at, _) in text.match_indices(variant) {
+                found.push((relative.clone(), text[..at].to_string()));
+            }
+        }
+        assert_eq!(found.len(), 1, "{variant} built {} times", found.len());
+        let (file, before) = &found[0];
+        assert_eq!(
+            file, "engine/ryeos-executor/src/execution/project_source.rs",
+            "{variant} built outside project_source.rs"
+        );
+        // The arm it belongs to is the last source arm opened before it.
+        let last_arm = [
+            "ProjectSource::PushedHead{",
+            "ProjectSource::Snapshot{hash}=>",
+            "ProjectSource::CaptureLiveFullProject=>",
+        ]
+        .iter()
+        .filter_map(|arm| before.rfind(arm).map(|at| (at, *arm)))
+        .max()
+        .map(|(_, arm)| arm)
+        .unwrap();
+        assert!(
+            last_arm.starts_with(arm),
+            "{variant} is built in the arm `{last_arm}`, not `{arm}`"
+        );
+    }
+}
+
+/// Sites that name a snapshot the node derived from a run it recorded. Each
+/// takes its source run from the node's own context, and is counted here so a
+/// new one is a visible change.
+const DERIVED_FROM_THREAD_SITES: &[(&str, usize)] = &[
+    ("engine/ryeos-executor/src/execution/runner.rs", 3),
+    ("engine/ryeos-executor/src/execution/runtime_dispatch.rs", 1),
+];
+
+#[test]
+fn derived_from_thread_is_built_only_at_the_listed_sites() {
+    let root = crates_root();
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    for file in files {
+        let relative = file
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if relative.contains("snapshot_reach") {
+            continue;
+        }
+        let text = squeezed(&file);
+        let built = text
+            .matches("PinnedSnapshotNaming::DerivedFromThread{source_thread_id:")
+            .count();
+        let expected = DERIVED_FROM_THREAD_SITES
+            .iter()
+            .find(|(listed, _)| *listed == relative)
+            .map_or(0, |(_, count)| *count);
+        assert_eq!(built, expected, "{relative}: DerivedFromThread literals");
+    }
+}
+
+/// `CapturedByNode` marks a hash the node's own capture or seal returned in the
+/// same call, handed straight to the chokepoint. It is built only where the
+/// capture happens: the capture arm of `resolve_project_context`, the
+/// workspace-input capture, and `spawn_naming`, which the two spawn files call
+/// with the hashes their own capture or seal calls returned.
+#[test]
+fn captured_by_node_is_built_only_where_the_node_captures() {
+    let root = crates_root();
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    for file in files {
+        let relative = file
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = squeezed(&file);
+        let text = production(&text);
+        let built = text.matches("PinnedSnapshotNaming::CapturedByNode").count();
+        let expected = match relative.as_str() {
+            "engine/ryeos-executor/src/execution/project_source.rs" => 1,
+            "engine/ryeos-executor/src/execution/runtime_dispatch.rs" => 1,
+            // its own match arm and `spawn_naming`
+            "engine/ryeos-executor/src/execution/snapshot_reach/mod.rs" => 2,
+            _ => 0,
+        };
+        if relative.contains("snapshot_reach/tests") || relative.contains("/tests/") {
+            continue;
+        }
+        assert_eq!(built, expected, "{relative}: CapturedByNode literals");
+    }
+    let dispatch = squeezed(&root.join("engine/ryeos-executor/src/execution/runtime_dispatch.rs"));
+    let capture = dispatch
+        .find("capture_runtime_workspace_input_generation(")
+        .expect("workspace-input capture call");
+    let named = dispatch
+        .find("PinnedSnapshotNaming::CapturedByNode")
+        .expect("workspace-input naming");
+    assert!(capture < named, "the naming sits after the capture call");
+    for (file, calls) in [
+        (
+            "engine/ryeos-executor/src/execution/spawn_follow_child.rs",
+            2,
+        ),
+        (
+            "engine/ryeos-executor/src/execution/spawn_detached_child.rs",
+            1,
+        ),
+    ] {
+        let text = squeezed(&root.join(file));
+        assert_eq!(
+            text.matches("snapshot_reach::spawn_naming(").count(),
+            calls,
+            "{file}: spawn_naming calls"
+        );
+    }
+}
+
+/// `spawn_naming` is the one place a `Pending` is chosen at run time. It must
+/// stay the only such source, and taking that arm must log a warning naming
+/// the parent, so gates show how often it happens.
+#[test]
+fn spawn_naming_is_the_one_runtime_pending_source_and_warns() {
+    let root = crates_root();
+    let text = squeezed(&root.join("engine/ryeos-executor/src/execution/snapshot_reach/mod.rs"));
+    let text = production(&text);
+    assert_eq!(
+        text.matches("PinnedSnapshotNaming::Pending{piece:").count(),
+        1,
+        "snapshot_reach builds Pending only in spawn_naming"
+    );
+    let warn = text
+        .find("tracing::warn!(parent_thread_id")
+        .expect("a warn line");
+    let pending = text.find("PinnedSnapshotNaming::Pending{piece:").unwrap();
+    assert!(
+        warn < pending,
+        "the warning comes before the Pending it reports"
+    );
+}

@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-23T08:05:56Z:f8e953028a5bcf3f4eaeb405f590523f035e08c7ca1c72f8fe2c631df9fcbcfb:ed25519.kNPgGf8TJQPjrtV7dpiOQPwQSgpoMrQxJQ0IRZ31stmJ0RfZ0WYIeo7AftOGjqTWBUFsPH6uqexjGqRc8aC8Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: objects.has
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.objects/has"]
+schema:
+  root: object
+  object_hashes: array
+  blob_hashes: array
+description: "Check object and blob CAS namespaces independently, answering present only for hashes reachable from the named root and absent for everything else"
+disclosure:
+  principal:
+    - "/found_object_hashes"
+    - "/missing_object_hashes"
+    - "/found_blob_hashes"
+    - "/missing_blob_hashes"
+  max_items: 4096
