@@ -1,0 +1,24 @@
+# ryeos:signed:2026-12-23T08:05:56Z:2f58ddd5d68ff94c7014dd0f33d2ad88af3edf02bacb5492b54c453495184128:ed25519.D4uCuu6HLpgIwa204MVe+nGq6V38FXl63E8IcJMEAlUI8vV16HFwOA+tIC53NcthYni5bTLYbzqnNzrC1ll4Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: node.machine.list
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+required_caps:
+  - ryeos.execute.service.node/machine/list
+description: "List the declared machines (label, member site ids, when declared) and, under invalid_machines, each record that could not be used with a stable code: unsigned, edited, signed by another key, malformed, or naming a node another record names"
+disclosure:
+  principal:
+    - "/machines/*/label"
+    - "/machines/*/members"
+    - "/machines/*/declared_at"
+    - "/invalid_machines/*/label"
+    - "/invalid_machines/*/code"
+  free_text:
+    - "/machines/*/config_path"
+    - "/invalid_machines/*/message"
