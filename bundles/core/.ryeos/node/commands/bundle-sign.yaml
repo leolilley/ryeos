@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-18T16:24:32Z:6e6332b6d2fd2733a3927922ab0b84d1aacc513e6e6361eeb8e8e092df0be9a9:ed25519.3olsazMXvgWswDH25DTWV6pfrBRZMeJ80cfG02E3fcNFTuo7lkh8yWU8gi7qGXDpCvpV0cCT+FaC1mCKTaQeCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- bundle
+- sign
+description: Sign all signable items in a bundle source tree with your operator key, in this CLI
+help:
+  usage: "ryeos bundle sign <source> [--registry-root <path>]..."
+  examples:
+    - "ryeos bundle sign ./bundles/my-bundle --registry-root ./bundles/core"
+forms:
+- slots:
+  - field: source
+    matcher: path
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: local_handler
+  handler: bundle_sign
+  bootstrap: false

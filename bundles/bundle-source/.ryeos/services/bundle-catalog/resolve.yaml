@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-18T16:24:28Z:66494c78e77941637b7c125bac35341e7d74e80c1a2fe204ce783029ac584a48:ed25519.nrCGmjLU5qYelmAzmdLySVCiOcM2SKPLceDcpiZUK0sa6b7VelCykEymjWJ5Btvj+vUDsD7ffDf+fsIlp2GQAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle-catalog.resolve
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.bundle-catalog/resolve"]
+result_retention: digest_only
+schema:
+  catalog_namespace: string
+  set_name: string
+  channel: string
+description: "Resolve one channel to an immutable verified catalog and curated-set coordinate"
+disclosure:
+  principal:
+    - "/catalog_namespace"
+    - "/catalog_publication_attestation_hash"
+    - "/catalog_snapshot_hash"
+    - "/set_name"
+    - "/channel"
+    - "/set_attestation_hash"

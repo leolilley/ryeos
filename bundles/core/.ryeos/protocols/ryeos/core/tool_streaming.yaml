@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-18T16:24:42Z:abda3a7af5277db4a4dec9a04807b0cdc450b2ec0370cfcfac4c298093526490:ed25519.oSNUCOr2eGjx7tYyn9GzP3nMip1KWCjV38ahF5Cv4OQhtFckRLnibOxQ+qTji52KUgOEEa1XK8Cyju0uWJHECg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: protocol
+name: tool_streaming
+category: ryeos/core
+abi_version: v1
+description: Tool with streaming stdout chunks; daemon reads length-prefixed JSON frames during execution.
+stdin:
+  # Input remains the ordinary signed executor plan's input_data. Framing
+  # changes stdout interpretation, not command, environment, stdin or mounts.
+  shape: opaque
+stdout:
+  shape: streaming_chunks
+  mode: streaming
+env_injections:
+  - { name: RYE_THREAD_ID, source: thread_id }
+  - { name: RYE_PROJECT_PATH, source: project_path }
+  - { name: RYEOSD_ACTING_PRINCIPAL, source: acting_principal }
+  - { name: RYEOSD_BUNDLE_STATE_HOME, source: bundle_state_home }
+capabilities:
+  allows_pushed_head: true
+  allows_target_site: true
+  allows_detached: false
+lifecycle:
+  mode: managed
+callback_channel: none
+recording_depth: opaque
