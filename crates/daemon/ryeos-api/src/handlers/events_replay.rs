@@ -16,11 +16,14 @@ use serde_json::Value;
 use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
 use crate::registry::ServiceDescriptor;
-use ryeos_app::event_store_service::EventReplayParams;
+use ryeos_app::event_store_service::{EventReplayParams, MAX_REPLAY_BYTES_LIMIT};
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 
 use super::default_replay_limit;
+
+/// The limits this handler reads from its signed item.
+pub const LIMITS: &[&str] = &[MAX_REPLAY_BYTES_LIMIT];
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,6 +52,10 @@ pub async fn handle(
         None => return Err(HandlerError::NotFound),
     }
 
+    let byte_budget =
+        usize::try_from(ctx.service_limit(MAX_REPLAY_BYTES_LIMIT)?).map_err(|_| {
+            HandlerError::Internal("the max_replay_bytes limit does not fit".to_owned())
+        })?;
     let result = state
         .events
         .replay(&EventReplayParams {
@@ -57,6 +64,7 @@ pub async fn handle(
             after_chain_seq: req.after_chain_seq,
             limit: req.limit,
             event_types: None,
+            byte_budget,
         })
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
 

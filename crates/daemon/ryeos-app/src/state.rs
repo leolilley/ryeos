@@ -600,6 +600,7 @@ pub mod test_support {
         let events = Arc::new(crate::event_store_service::EventStoreService::new(
             state_store.clone(),
         ));
+        events.set_shared_replay_budget(6_291_456).unwrap();
         let event_streams = Arc::new(crate::event_stream::ThreadEventHub::new(16));
         let threads = Arc::new(
             crate::thread_lifecycle::ThreadLifecycleService::new_for_test_with_site_id(

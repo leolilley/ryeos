@@ -369,6 +369,7 @@ fn read_launch_digest(
         after_chain_seq: None,
         limit: 500,
         event_types: None,
+        byte_budget: state.events.shared_replay_budget()?,
     })?;
     let launch_type = RuntimeEventType::AsLaunchedResolution.as_str();
     for record in replay.events {

@@ -74,6 +74,10 @@ pub async fn handle(
     let mut recorded_any = false;
     let mut best: Option<Value> = None;
     let mut after = None;
+    let byte_budget = state
+        .events
+        .shared_replay_budget()
+        .map_err(|unset| unset.refusal())?;
     loop {
         let page = state
             .events
@@ -83,6 +87,7 @@ pub async fn handle(
                 after_chain_seq: after,
                 limit: PAGE_LIMIT,
                 event_types: Some(vec![EVENT_TYPE.to_owned()]),
+                byte_budget,
             })
             .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
         for event in page.events {

@@ -209,6 +209,7 @@ const DECLARED_LIMITS: &[(&str, &[&str])] = &[
         events_chain_replay::DESCRIPTOR.service_ref,
         events_chain_replay::LIMITS,
     ),
+    (events_replay::DESCRIPTOR.service_ref, events_replay::LIMITS),
     (
         threads_run_chains::DESCRIPTOR.service_ref,
         threads_run_chains::LIMITS,
