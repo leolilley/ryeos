@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-23T08:05:58Z:6d7877b5065d79d543734a5f772c3998f186ae7be3b15b4c335ce92edde351af:ed25519.RWxpaiBMpb2b3+a/blIFXgGSkXlyrpApfFVL33vSjHStbhis59gU/aYMJ6Ndb6ahD+zMIstBHEJCRz2JbWRqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: sync.jobs.list
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.sync/jobs/list"]
+schema:
+  state: string?
+  limit: number?
+description: "List durable distributed sync jobs with optional state filtering"
+# Sync jobs are node-global with no owner: the handler admits only the node operator, and nothing a peer node calls reads them.
+disclosure: {}

@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-18T16:24:41Z:482db5f553dd80d830f73878575fecacf4c7d29dc52699cc1d8c3f5b33c5a6c5:ed25519.gN10h9p8A+A6Liktcrsj0jwRnmWbziDR3TrFXRQZTz4BOQ8ZcBhcLOboq8Pquiot8o533hbgCXZ8QiJhSdyZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: thread/events-stream
+path: /threads/{thread_id}/events/stream
+methods:
+  - GET
+auth: ryeos_signed
+limits:
+  body_bytes_max: 0
+  timeout_ms: 0
+  concurrent_max: 64
+response:
+  mode: event_stream
+  source: thread_events
+  source_config:
+    thread_id: "${path.thread_id}"
+    keep_alive_secs: 15
