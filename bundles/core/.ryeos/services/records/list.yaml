@@ -1,0 +1,44 @@
+# ryeos:signed:2026-12-23T08:05:57Z:edb53b296f642b11e26cc983b2aded24d499940f88426445476f97ee9191cab3:ed25519.X4sFmRRXWGEYE2pv+GWEOHk5CSefCXr65Tk4KPIF3YIcAlhYaZ1p9BtLgy+hFcn7uJvGeCzJHM1vicZSmspnAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: records.list
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: both
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.records/list"]
+schema:
+  record_kind: string
+  holder: string?
+  limit: integer?
+  cursor: string?
+  if_revision: string?
+description: "List the signed records of one declared kind, each with its key, hash, declared summary and verification"
+disclosure:
+  principal:
+    - "/rows/*/record_kind"
+    - "/rows/*/key"
+    - "/rows/*/hash"
+    - "/rows/*/verify/status"
+    - "/rows/*/verify/scheme"
+    - "/rows/*/verify/fresh"
+    - "/schema"
+    - "/as_of"
+    - "/revision"
+    - "/coverage/state"
+    - "/coverage/reason"
+    - "/signers/*/status"
+    - "/not_modified"
+    - "/page/next_cursor"
+    - "/page/total"
+    - "/page/total_basis"
+  free_text:
+    - "/rows/*/summary"
+    - "/rows/*/verify/signer"
+    - "/rows/*/verify/reason"
+    - "/rows/*/verify/detail"
+    - "/signers/*/label"
+    - "/signers/*/role"
