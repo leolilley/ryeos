@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:33Z:f93e38ae3a93b37235ae3b69bf5aff1bc08f12c5ac4d4bdab72f096926f31b82:ed25519.LwCCM3Ey85DC9N7kbhCTQzqXL+Lx0tU0FPzDlZWqmaktZy1PFzg0oSy1Gynk1xU93Db5CWVSlgmNX5n4T0bjCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [external-content, capture-product]
+description: Capture a named product from an exact retained producer
+defaults:
+  recipe_binding: product_recipe
+forms:
+  - slots:
+      - field: chain_root_id
+      - field: thread_id
+      - field: product_name
+help:
+  usage: ryeos external-content capture-product <chain-root> <terminal-thread> <product-name>
+dispatch:
+  kind: execute_ref
+  execute: service:external-content/capture-product

@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-25T02:04:41Z:329b4a1b6276f5d699cf45ca46d52a06379f47877bd6ab891b154f327dbcfd87:ed25519.2IzyR1BfNkVP6CmcMtnZZijnNc6DvaeWEBT8eDEYcZYKXOTgbnyppJC1n+mGkAE3LKkVUkWnS+cLdh/kKBdvAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [identity]
+description: "Print the local node public identity"
+help:
+  usage: "ryeos identity [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos identity"
+    - "ryeos identity --json"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --json
+      summary: "Emit the exact structured identity document"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_identity
+  resolve: package
+  availability: any
