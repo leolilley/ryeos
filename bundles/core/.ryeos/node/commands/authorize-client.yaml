@@ -1,0 +1,12 @@
+# ryeos:signed:2026-12-18T16:24:32Z:8ae304ba1f10022c4b437a0c82c930d4e132c079da2724f441ad205f54fd9ea4:ed25519.pFj9sKzK7WVyKdQFIl9wveRXl30v11I5CLZksh6zMJN53qnhJ7j0IOdHZ1lB6HgJsNGmkGswPj4lsAWitpLdDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- authorize-client
+description: "Reconcile one authorized client grant with local node authority. The grant's holder can read the label through identity/grants/list, so put nothing in a label you would not show that person."
+help:
+  usage: "ryeos authorize-client --public-key <raw-ed25519-base64> --scopes <scope,...> [--label <label>] [--origin-site-id <site:id> | --remote-node-origin-site-id <site:id>] [--allow-semantic-conversion] [--merge-scopes] [--lifetime-secs <seconds>] [--custody <file|hardware_store|browser_non_extractable>]"
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: execute_ref
+  execute: service:identity/authorize-client

@@ -1,0 +1,6 @@
+# path<TAB>count<TAB>what the reader does with the signer's claimed time
+crates/engine/ryeos-engine/src/authority/trust/registry.rs	1	carries the succession statement's signed time as the signer's claim
+crates/engine/ryeos-runtime/src/verified_loader.rs	1	copies the signed time into the loaded item's signature header
+crates/engine/ryeos-engine/src/item_resolution.rs	1	copies the signed time into the resolved item's signature header
+crates/engine/ryeos-engine/src/registry/executor_resolution.rs	1	checks the shape of the claimed time; no decision rests on its value
+crates/engine/ryeos-engine/src/registry/binary_resolver.rs	1	checks the shape of the claimed time; no decision rests on its value

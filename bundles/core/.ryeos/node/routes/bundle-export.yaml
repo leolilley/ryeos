@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:39Z:4f612a645ad7b2a7de4a8df0fb07f0d81c46b7da97bcd5c8c468ab671f67d93d:ed25519.eKXM9QFgQE4eKUIClPseNdWWZ+HXDYe5zDK+77N0+680DECpV8xvnuuiD8bQkNG7xu7HifXbXLNEVCGGWUgIDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: bundle/export
+path: /bundle/export
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1048576
+  timeout_ms: 30000
+  concurrent_max: 16
+response:
+  mode: json
+  source: service:bundle/export

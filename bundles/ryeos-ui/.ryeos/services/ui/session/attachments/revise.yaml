@@ -1,0 +1,28 @@
+# ryeos:signed:2026-12-18T16:25:08Z:f79a38f0831d9b0cd25175c2c48500635e8ff99fe6020e3502d19b25904b7b95:ed25519.ZzREVSvdY5xPc9feuGDC6vs/HrGzWH6Y5Tp+V6o/YI2I/kp7je1d+zwAg4yBv1LrWBQVOkQGKr30n0gQqXc6Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: session-attachment-revise
+version: "1.0.0"
+description: Recompile one presentation-owned non-root binding attachment from its own origin and publish its successor beside it.
+endpoint: ui.session.attachments.revise
+owner:
+  none: true
+issues_authority: false
+# Lifecycle routes preserve the authenticated browser context directly.
+ui_dispatch: verified
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/revised"
+    - "/from"
+    - "/ui_transition/kind"
+    - "/ui_transition/presentation_id"
+    - "/ui_transition/creation_request_id"
+  interim_free_text:
+    - "/attachment"  # removed by: m4
+    - "/ui_transition/surface"  # removed by: m4
+    - "/ui_transition/attachment"  # removed by: m4
+    - "/ui_transition/opening"  # removed by: m4
+    - "/ui_transition/tab_attachments"  # removed by: m4
+    - "/ui_transition/prepared"  # removed by: m4
+  max_result_bytes: 1048576
