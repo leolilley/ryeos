@@ -7218,9 +7218,29 @@ pub async fn run_and_wait(
         }
         Err(join_err) => {
             tracing::error!(error = %join_err, "task panic while spawning waited execution");
+            // The panic text is the operator-side reason; the answer names
+            // the step only.
+            let reason = match join_err.try_into_panic() {
+                Ok(payload) => payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| {
+                        payload
+                            .downcast_ref::<&str>()
+                            .map(|text| (*text).to_owned())
+                    })
+                    .unwrap_or_else(|| "spawn task panicked".to_owned()),
+                Err(other) => other.to_string(),
+            };
+            record_anyhow_diagnostics(
+                &state,
+                &created.thread_id,
+                "spawn",
+                &anyhow::anyhow!("spawn task panic: {reason}"),
+            );
             guard.fail_thread("task_panic");
             guard.cleanup();
-            return Err(anyhow::anyhow!("spawn task panic: {join_err}"));
+            return Err(anyhow::anyhow!("spawn task failed").context(RunStep("spawn")));
         }
     };
     let wait_coord = LaunchOwnerCoordinate::thread(&created.thread_id, &wait_launch_owner);
