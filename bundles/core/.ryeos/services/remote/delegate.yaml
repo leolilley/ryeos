@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-24T09:38:29Z:f345e735f199877506abdf3c149659b32b83fb29bdcae56ecdf98b7206cccd54:ed25519.2aOdjtoTrzs6o1WawwwxfV2W6a8M1UoSAVvV44ETNZn36AWcEIGsrhSWn4oBbbD/BiaUn3+M7rMn1ioQ5nz3BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.delegate
+owner:
+  none: true
+issues_authority: true
+requires_fresh_act: true
+required_caps: ["ryeos.execute.service.remote/delegate"]
+schema:
+  remote: string?
+  delegation: object?
+description: "Store a bounded delegation the caller signed with its own key, so this node may act for the caller on one remote. Without a delegation the response carries the facts the caller needs to build one."
+disclosure:
+  principal:
+    - "/remote"
+    - "/template/delegator"
+    - "/template/delegate_site"
+    - "/template/delegate_node"
+    - "/template/audience_site"
+    - "/template/audience_node"
+    - "/max_lifetime_secs"
+    - "/limit_role"
+    - "/delegation_digest"
+    - "/delegator"
+    - "/scopes/*"
+    - "/not_after"
