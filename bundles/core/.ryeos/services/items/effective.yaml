@@ -1,0 +1,47 @@
+# ryeos:signed:2026-12-23T08:05:55Z:7670a5d3125283932a60b9eb08c21ad397eb390cd6330e0b8a22af1abc1ade1b:ed25519.5XBd7pyycAugz5z06E8Y4w3WBgae/Pcfhb5ar4LVgx7wF9nvHMszgx3ptrYDwq0F+8KEZbQ1xDu6TAqTgCB6DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: effective
+version: "1.0.0"
+description: Resolve, verify, compose, and return an effective item.
+endpoint: items.effective
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: both
+required_caps: []
+schema:
+  canonical_ref: string
+  expected_kind: string?
+  project_path: string?
+disclosure:
+  principal:
+    - "/requested_ref"
+    - "/canonical_ref"
+    - "/kind"
+    - "/trusted"
+    - "/trust_class"
+    - "/root_trust_class"
+    - "/shadows_bundle_item"
+    - "/policy_facts"
+    - "/provenance/root/requested_id"
+    - "/provenance/root/resolved_ref"
+    - "/provenance/root/source_space"
+    - "/provenance/root/trust_class"
+    - "/provenance/root/signer_fingerprint"
+    - "/provenance/root/raw_content_digest"
+    - "/provenance/ancestors/*/requested_id"
+    - "/provenance/ancestors/*/resolved_ref"
+    - "/provenance/ancestors/*/source_space"
+    - "/provenance/ancestors/*/trust_class"
+    - "/provenance/ancestors/*/signer_fingerprint"
+    - "/provenance/ancestors/*/raw_content_digest"
+    - "/authorship"
+    - "/as_launched"
+  free_text:
+    - "/diagnostics"
+  max_items: 2048
+  max_result_bytes: 1048576

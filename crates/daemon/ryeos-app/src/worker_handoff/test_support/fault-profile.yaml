@@ -1,0 +1,2175 @@
+points:
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: absent
+      result:
+        kind: absent
+      state: absent
+    source_phase: null
+    source_placement: current_writer
+    source_staging_roots: none
+    successor_placement: absent
+    target_credential: not_reserved
+    target_job:
+      active_attempt: false
+      phase: absent
+      result:
+        kind: absent
+      state: absent
+    target_phase: null
+    target_staging_roots: none
+    workspace: none
+  boundary: source_before_export_publication
+  case_id: source_before_export
+  interrupted_node: source
+  operator_outcome: completed
+  recovery_trigger: retry_original_request
+  request_outcome_at_cut: failed_before_response
+  retry_disposition: reuses_exact_operation
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: not_reserved
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: source_exported
+      result:
+        kind: progress
+        phase: source_exported
+      state: running
+    source_phase: source_exported
+    source_placement: current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: absent
+    target_credential: not_reserved
+    target_job:
+      active_attempt: false
+      phase: absent
+      result:
+        kind: absent
+      state: absent
+    target_phase: null
+    target_staging_roots: none
+    workspace: none
+  boundary: source_export_published
+  case_id: source_export_published
+  interrupted_node: source
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_prepare
+      result:
+        kind: progress
+        phase: source_exported
+      state: running
+    source_phase: source_exported
+    source_placement: current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: prepared_only
+    target_credential: reserved
+    target_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    target_phase: target_prepared
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: source_before_prepared_evidence_projection
+  case_id: source_before_prepared_projection
+  interrupted_node: source
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    source_phase: target_prepared
+    source_placement: current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: prepared_only
+    target_credential: reserved
+    target_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    target_phase: target_prepared
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: source_prepared_evidence_projected
+  case_id: source_prepared_projected
+  interrupted_node: source
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    source_phase: target_prepared
+    source_placement: current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: prepared_only
+    target_credential: reserved
+    target_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    target_phase: target_prepared
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: source_before_writer_cut
+  case_id: source_before_writer_cut
+  interrupted_node: source
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    source_phase: target_prepared
+    source_placement: current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: prepared_only
+    target_credential: reserved
+    target_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    target_phase: target_prepared
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: source_allowance_exported
+  case_id: source_allowance_exported
+  interrupted_node: source
+  operator_outcome: completed
+  recovery_trigger: restart_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    source_phase: target_prepared
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: authorized_unadopted
+    target_credential: reserved
+    target_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    target_phase: target_prepared
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: source_writer_cut_published
+  case_id: source_writer_cut_published
+  interrupted_node: source
+  operator_outcome: completed
+  recovery_trigger: restart_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: source_committed
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: authorized_unadopted
+    target_credential: reserved
+    target_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    target_phase: target_prepared
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: source_commit_projected
+  case_id: source_commit_projected
+  interrupted_node: source
+  operator_outcome: completed
+  recovery_trigger: restart_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: not_reserved
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: source_exported
+      result:
+        kind: progress
+        phase: source_exported
+      state: running
+    source_phase: source_exported
+    source_placement: current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: absent
+    target_credential: not_reserved
+    target_job:
+      active_attempt: false
+      phase: absent
+      result:
+        kind: absent
+      state: absent
+    target_phase: null
+    target_staging_roots: none
+    workspace: none
+  boundary: source_before_abort_publication
+  case_id: source_abort_before_no_target
+  interrupted_node: source
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_source
+  request_outcome_at_cut: recovery_interrupted
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    source_phase: target_prepared
+    source_placement: current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: prepared_only
+    target_credential: reserved
+    target_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    target_phase: target_prepared
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: source_before_abort_publication
+  case_id: source_abort_before_with_target
+  interrupted_node: source
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_source
+  request_outcome_at_cut: recovery_interrupted
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: not_reserved
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: source_exported
+      result:
+        kind: progress
+        phase: source_exported
+      state: running
+    source_phase: source_exported
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: absent
+    target_credential: not_reserved
+    target_job:
+      active_attempt: false
+      phase: absent
+      result:
+        kind: absent
+      state: absent
+    target_phase: null
+    target_staging_roots: none
+    workspace: none
+  boundary: source_abort_published
+  case_id: source_abort_published_no_target
+  interrupted_node: source
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_source
+  request_outcome_at_cut: recovery_interrupted
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    source_phase: target_prepared
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: prepared_only
+    target_credential: reserved
+    target_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    target_phase: target_prepared
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: source_abort_published
+  case_id: source_abort_published_with_target
+  interrupted_node: source
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_source
+  request_outcome_at_cut: recovery_interrupted
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: not_reserved
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: abort_authorized
+      result:
+        kind: progress
+        phase: abort_authorized
+      state: running
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: absent
+    target_credential: not_reserved
+    target_job:
+      active_attempt: false
+      phase: absent
+      result:
+        kind: absent
+      state: absent
+    target_phase: null
+    target_staging_roots: none
+    workspace: none
+  boundary: source_abort_projected
+  case_id: source_abort_projected_no_target
+  interrupted_node: source
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_source
+  request_outcome_at_cut: recovery_interrupted
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: abort_authorized
+      result:
+        kind: progress
+        phase: abort_authorized
+      state: running
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: prepared_only
+    target_credential: reserved
+    target_job:
+      active_attempt: false
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    target_phase: target_prepared
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: source_abort_projected
+  case_id: source_abort_projected_with_target
+  interrupted_node: source
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_source
+  request_outcome_at_cut: recovery_interrupted
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: true
+      phase: source_committed
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  boundary: source_before_completion
+  case_id: source_before_completion
+  interrupted_node: source
+  operator_outcome: completed
+  recovery_trigger: restart_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: observes_completed_receipt
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  boundary: source_completed_before_response
+  case_id: source_completed_before_response
+  interrupted_node: source
+  operator_outcome: completed
+  recovery_trigger: observe_only
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: observes_completed_receipt
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_prepare
+      result:
+        kind: progress
+        phase: source_exported
+      state: running
+    source_phase: source_exported
+    source_placement: current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: prepared_only
+    target_credential: reserved
+    target_job:
+      active_attempt: true
+      phase: placement_admission
+      result:
+        kind: absent
+      state: running
+    target_phase: planned
+    target_staging_roots: active_job_owned
+    workspace: ephemeral_preparation
+  boundary: target_before_preparation_publication
+  case_id: target_before_preparation_publication
+  interrupted_node: target
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_target_then_source_recovery
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_prepare
+      result:
+        kind: progress
+        phase: source_exported
+      state: running
+    source_phase: source_exported
+    source_placement: current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: prepared_only
+    target_credential: reserved
+    target_job:
+      active_attempt: true
+      phase: target_prepared
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    target_phase: target_prepared
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_preparation_published
+  case_id: target_preparation_published
+  interrupted_node: target
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_target_then_source_recovery
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_abort
+      result:
+        kind: progress
+        phase: abort_authorized
+      state: running
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: prepared_only
+    target_credential: reserved
+    target_job:
+      active_attempt: false
+      phase: target_abort_claimed
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    target_phase: target_prepared
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_before_abort_evidence_stage
+  case_id: target_before_abort_stage
+  interrupted_node: target
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_target_then_source_recovery
+  request_outcome_at_cut: recovery_interrupted
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_abort
+      result:
+        kind: progress
+        phase: abort_authorized
+      state: running
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: prepared_only
+    target_credential: reserved
+    target_job:
+      active_attempt: false
+      phase: abort_authorized
+      result:
+        kind: progress
+        phase: abort_authorized
+      state: running
+    target_phase: abort_authorized
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_abort_evidence_staged
+  case_id: target_abort_staged
+  interrupted_node: target
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_target_then_source_recovery
+  request_outcome_at_cut: recovery_interrupted
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_abort
+      result:
+        kind: progress
+        phase: abort_authorized
+      state: running
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: prepared_only
+    target_credential: reserved
+    target_job:
+      active_attempt: false
+      phase: abort_authorized
+      result:
+        kind: progress
+        phase: abort_authorized
+      state: running
+    target_phase: abort_authorized
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_abort_evidence_verified
+  case_id: target_abort_verified
+  interrupted_node: target
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_target_then_source_recovery
+  request_outcome_at_cut: recovery_interrupted
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_abort
+      result:
+        kind: progress
+        phase: abort_authorized
+      state: running
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: abort_authorized
+      result:
+        kind: progress
+        phase: abort_authorized
+      state: running
+    target_phase: abort_authorized
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_abort_reservation_released
+  case_id: target_abort_reservation_released
+  interrupted_node: target
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_target_then_source_recovery
+  request_outcome_at_cut: recovery_interrupted
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_abort
+      result:
+        kind: progress
+        phase: abort_authorized
+      state: running
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: abort_authorized
+      result:
+        kind: progress
+        phase: abort_authorized
+      state: running
+    target_phase: abort_authorized
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_abort_receipt_published
+  case_id: target_abort_receipt_published
+  interrupted_node: target
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_target_then_source_recovery
+  request_outcome_at_cut: recovery_interrupted
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: terminal_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  at_cut:
+    append_authority: source_placement
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_abort
+      result:
+        kind: progress
+        phase: abort_authorized
+      state: running
+    source_phase: abort_authorized
+    source_placement: abort_recorded_current_writer
+    source_staging_roots: active_job_owned
+    successor_placement: absent
+    target_credential: released
+    target_job:
+      active_attempt: false
+      phase: aborted
+      result:
+        kind: abort_receipt
+      state: cancelled
+    target_phase: abort_authorized
+    target_staging_roots: terminal_job_owned
+    workspace: none
+  boundary: target_abort_completed_before_response
+  case_id: target_abort_completed
+  interrupted_node: target
+  operator_outcome: aborted_source_continues
+  recovery_trigger: restart_target_then_source_recovery
+  request_outcome_at_cut: recovery_interrupted
+  retry_disposition: rejected_by_abort_authority
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: authorized_unadopted
+    target_credential: reserved
+    target_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: target_prepared
+      state: running
+    target_phase: target_prepared
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_before_source_commit_evidence_stage
+  case_id: target_before_source_commit_stage
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: authorized_unadopted
+    target_credential: reserved
+    target_job:
+      active_attempt: true
+      phase: source_committed
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    target_phase: source_committed
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_source_commit_evidence_staged
+  case_id: target_source_commit_staged
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: authorized_unadopted
+    target_credential: reserved
+    target_job:
+      active_attempt: true
+      phase: source_committed
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    target_phase: source_committed
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_source_commit_evidence_verified
+  case_id: target_source_commit_verified
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: source_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: authorized_unadopted
+    target_credential: reserved
+    target_job:
+      active_attempt: true
+      phase: source_committed
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    target_phase: source_committed
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_before_adoption_publication
+  case_id: target_before_adoption_publication
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: adopted_unattached
+    target_credential: reserved
+    target_job:
+      active_attempt: true
+      phase: source_committed
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    target_phase: source_committed
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_adoption_published
+  case_id: target_adoption_published
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: adopted_unattached
+    target_credential: reserved
+    target_job:
+      active_attempt: true
+      phase: target_adopted
+      result:
+        kind: progress
+        phase: target_adopted
+      state: running
+    target_phase: target_adopted
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_adoption_projected
+  case_id: target_adoption_projected
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: absent
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: adopted_unattached
+    target_credential: reserved
+    target_job:
+      active_attempt: true
+      phase: target_adopted
+      result:
+        kind: progress
+        phase: target_adopted
+      state: running
+    target_phase: target_adopted
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_before_state_install
+  case_id: target_before_state_install
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: adopted_unattached
+    target_credential: reserved
+    target_job:
+      active_attempt: true
+      phase: target_adopted
+      result:
+        kind: progress
+        phase: target_adopted
+      state: running
+    target_phase: target_adopted
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_state_installed
+  case_id: target_state_installed
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: none
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: adopted_unattached
+    target_credential: reserved
+    target_job:
+      active_attempt: true
+      phase: state_installed
+      result:
+        kind: progress
+        phase: state_installed
+      state: running
+    target_phase: state_installed
+    target_staging_roots: active_job_owned
+    workspace: prepared_reconstructible
+  boundary: target_state_install_projected
+  case_id: target_state_install_projected
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: true
+      phase: state_installed
+      result:
+        kind: progress
+        phase: state_installed
+      state: running
+    target_phase: state_installed
+    target_staging_roots: active_job_owned
+    workspace: attached
+  boundary: target_process_attachment_observed
+  case_id: target_attachment_observed
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: true
+      phase: process_attached
+      result:
+        kind: progress
+        phase: process_attached
+      state: running
+    target_phase: process_attached
+    target_staging_roots: active_job_owned
+    workspace: attached
+  boundary: target_process_attachment_projected
+  case_id: target_attachment_projected
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_exact_operation
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: true
+      phase: process_attached
+      result:
+        kind: progress
+        phase: process_attached
+      state: running
+    target_phase: process_attached
+    target_staging_roots: active_job_owned
+    workspace: attached
+  boundary: target_before_completion
+  case_id: target_before_completion
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_source_from_target_receipt
+- after_recovery:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    source_phase: completed
+    source_placement: fenced
+    source_staging_roots: terminal_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  at_cut:
+    append_authority: exact_successor_grant
+    head_signer: target_node
+    portable_state: installed
+    process: exact_target_attached
+    source_job:
+      active_attempt: true
+      phase: target_adopt
+      result:
+        kind: progress
+        phase: source_committed
+      state: running
+    source_phase: source_committed
+    source_placement: fenced
+    source_staging_roots: active_job_owned
+    successor_placement: attached
+    target_credential: consumed
+    target_job:
+      active_attempt: false
+      phase: completed
+      result:
+        kind: adoption_receipt
+      state: completed
+    target_phase: completed
+    target_staging_roots: terminal_job_owned
+    workspace: attached
+  boundary: target_completed_before_response
+  case_id: target_completed_before_response
+  interrupted_node: target
+  operator_outcome: completed
+  recovery_trigger: restart_target_then_retry_source
+  request_outcome_at_cut: ambiguous_response
+  retry_disposition: resumes_source_from_target_receipt
+schema: ryeos.handoff_fault_profile.v1
+workload_profiles:
+- worker:handoff-fixture/portable
