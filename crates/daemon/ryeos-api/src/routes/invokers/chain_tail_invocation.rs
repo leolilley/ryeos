@@ -149,6 +149,7 @@ impl CompiledChainTailInvocation {
 
         let hub = ctx.state.event_streams.clone();
         let events_svc = ctx.state.events.clone();
+        let byte_budget = super::stream_helpers::shared_replay_budget(&ctx.state.events)?;
         let keep_alive_secs = self.keep_alive_secs;
 
         let stream = async_stream::stream! {
@@ -183,6 +184,7 @@ impl CompiledChainTailInvocation {
                         after_chain_seq: Some(cursor),
                         limit: REPLAY_BATCH_SIZE,
                         event_types: None,
+                        byte_budget,
                     });
                     match page {
                         Ok(page) => {

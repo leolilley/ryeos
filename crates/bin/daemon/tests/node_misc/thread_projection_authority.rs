@@ -78,6 +78,7 @@ fn lifecycle_with_real_kinds() -> (TempDir, TestStateStore, Arc<ThreadLifecycleS
     let store_owner = TestStateStore::open(tmp.path(), signer, Arc::new(head_trust)).unwrap();
     let state_store = std::sync::Arc::clone(store_owner.store());
     let events = Arc::new(EventStoreService::new(state_store.clone()));
+    events.set_shared_replay_budget(6_291_456).unwrap();
     let event_streams = Arc::new(ThreadEventHub::new(DEFAULT_EVENT_STREAM_CAPACITY));
     let engine = Arc::new(
         ryeos_engine::engine::Engine::new(

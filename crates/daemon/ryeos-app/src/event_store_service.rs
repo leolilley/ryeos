@@ -79,6 +79,49 @@ pub struct EventStoreService {
     /// by an event of that chain, so a later read of the same attachment skips
     /// the scan.
     named_attachments: Arc<Mutex<BTreeSet<(String, String)>>>,
+    /// The byte budget of a replay no replay service asks for (trace,
+    /// items/effective, run chains, the timeline, the stream invokers and the
+    /// attachment scan): `service:events/replay`'s signed `max_replay_bytes`,
+    /// set once at start from the verified catalog. The catalog is fixed for
+    /// the daemon's life (a bundle installs on a stopped node), so a changed
+    /// item moves these replays at the next start. Unset, they are refused.
+    shared_replay_budget: Arc<std::sync::OnceLock<usize>>,
+}
+
+/// The `limits:` name a replay service's item declares its byte budget
+/// under.
+pub const MAX_REPLAY_BYTES_LIMIT: &str = "max_replay_bytes";
+
+/// The service whose item's byte budget the replays no service asks for
+/// take.
+pub const SHARED_REPLAY_BUDGET_SERVICE: &str = "service:events/replay";
+
+/// A replay asked for before the start set the shared byte budget: the
+/// node's fault, not the caller's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayBudgetUnset;
+
+impl ReplayBudgetUnset {
+    pub const CODE: &'static str = "event_replay_budget_unset";
+}
+
+impl std::fmt::Display for ReplayBudgetUnset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: the node has not read `{MAX_REPLAY_BYTES_LIMIT}` from `{SHARED_REPLAY_BUDGET_SERVICE}` yet",
+            Self::CODE
+        )
+    }
+}
+
+impl std::error::Error for ReplayBudgetUnset {}
+
+impl ReplayBudgetUnset {
+    /// The refusal a handler answers with: 503, naming the item and field.
+    pub fn refusal(&self) -> crate::handler_error::HandlerError {
+        crate::handler_error::typed_refusal(Self::CODE, 503, self.to_string())
+    }
 }
 
 /// One runtime-appended event. It carries no storage class: the daemon
@@ -145,6 +188,10 @@ pub struct EventReplayParams {
     /// only the events that match.
     #[serde(default)]
     pub event_types: Option<Vec<String>>,
+    /// The most serialized bytes one page returns: the asking replay
+    /// service's signed `max_replay_bytes`, or [`EventStoreService::shared_replay_budget`]
+    /// for any other reader. The store holds no number of its own.
+    pub byte_budget: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -158,7 +205,6 @@ const DEFAULT_REPLAY_LIMIT: usize = 32;
 // few bounded internal 500-record scans. Runtime callbacks apply their tighter
 // trust-boundary limit before entering this service.
 const MAX_REPLAY_LIMIT: usize = 500;
-pub const MAX_REPLAY_SERIALIZED_BYTES: usize = 6 * 1024 * 1024;
 
 fn default_replay_limit() -> usize {
     DEFAULT_REPLAY_LIMIT
@@ -170,7 +216,26 @@ impl EventStoreService {
             state_store,
             receipts: Arc::new(Mutex::new(VecDeque::new())),
             named_attachments: Arc::new(Mutex::new(BTreeSet::new())),
+            shared_replay_budget: Arc::new(std::sync::OnceLock::new()),
         }
+    }
+
+    /// Set the shared replay byte budget from the verified
+    /// `service:events/replay` item, once, at start. The catalog is fixed
+    /// for the daemon's life today; any way of installing or updating a
+    /// bundle on a running node must refresh this value in the same step.
+    pub fn set_shared_replay_budget(&self, bytes: usize) -> Result<()> {
+        self.shared_replay_budget
+            .set(bytes)
+            .map_err(|_| anyhow::anyhow!("the shared replay byte budget is already set"))
+    }
+
+    /// The byte budget of a replay no replay service asks for.
+    pub fn shared_replay_budget(&self) -> std::result::Result<usize, ReplayBudgetUnset> {
+        self.shared_replay_budget
+            .get()
+            .copied()
+            .ok_or(ReplayBudgetUnset)
     }
 
     /// One stored attachment, for a caller that holds a thread of the chain
@@ -221,6 +286,11 @@ impl EventStoreService {
             .iter()
             .map(|name| (*name).to_owned())
             .collect();
+        let byte_budget = self.shared_replay_budget()?;
+        // A budget of zero reads nothing, so no event names the attachment.
+        if byte_budget == 0 {
+            return Ok(false);
+        }
         let mut after = None;
         loop {
             let page = self.state_store.replay_events_of_types(
@@ -228,7 +298,7 @@ impl EventStoreService {
                 None,
                 after,
                 MAX_REPLAY_LIMIT,
-                MAX_REPLAY_SERIALIZED_BYTES,
+                byte_budget,
                 Some(&types),
             )?;
             if events_name_attachment(&page.events, attachment)? {
@@ -425,12 +495,20 @@ impl EventStoreService {
             (None, None) => bail!("events.replay requires chain_root_id or thread_id"),
         };
 
+        // A budget of zero returns no event, and the cursor stays where the
+        // caller asked from.
+        if params.byte_budget == 0 {
+            return Ok(EventReplayResult {
+                events: Vec::new(),
+                next_cursor: Some(params.after_chain_seq.unwrap_or(0)),
+            });
+        }
         let page = self.state_store.replay_events_of_types(
             &chain_root_id,
             thread_id.as_deref(),
             params.after_chain_seq,
             params.limit,
-            MAX_REPLAY_SERIALIZED_BYTES,
+            params.byte_budget,
             event_types.as_deref(),
         )?;
         let next_cursor = if page.has_more {

@@ -515,6 +515,7 @@ pub fn visible_page(
             after_chain_seq: after,
             limit: REPLAY_PAGE_EVENTS,
             event_types: None,
+            byte_budget: state.events.shared_replay_budget()?,
         })?;
         let mut events = Vec::with_capacity(page.events.len());
         for event in &page.events {

@@ -69,6 +69,7 @@ fn events_in_range(
         after_chain_seq: Some(from - 1),
         limit: MAX_EVENTS,
         event_types: None,
+        byte_budget: state.events.shared_replay_budget()?,
     })?;
     let mut events = Vec::new();
     for record in &page.events {

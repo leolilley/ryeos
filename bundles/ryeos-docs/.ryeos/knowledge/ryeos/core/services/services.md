@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:00Z:475c59091b9b699178d957e0b54bb3ed8a17b2043ef58315306706adce876871:ed25519.Pa3+TEtHpr/zBKgfB+carj30aQNBP+YvOQLD+hXYUltGJFgvPOsR4DobNd5pbb9G5nliLFSY27kIgXXGINWfDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-21T18:32:35Z:dc8b805ea5f19ee93c4a0106d43d5f4db73ce1252fc072b13fbb14ade434d056:ed25519.AloOBA90SWJWlFf77Mm4afCAXsjoEp5r1r7dN3lE1oJuE4kCfliMdYBShOxdcJYArugL80DJVRz1D8bYP0AECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -361,6 +361,14 @@ ids only, and not walked. The walk stops at the service's own signed
 `limits.max_chains` and says `truncated`; a request cannot raise it. A
 service item may declare such positive-integer `limits`; its handler reads
 them and refuses to run when one it needs is absent.
+
+`events/replay` and `events/chain_replay` each return at most their own
+item's `limits.max_replay_bytes` of serialized events a page. The node also
+reads `events/replay`'s value once, at start, as the bound of every replay
+it makes for itself: trace, `items/effective`, run chains, the timeline,
+the event stream routes and the attachment scan. A change takes effect at
+the next start; until the node holds a value, those replays answer 503
+`event_replay_budget_unset`.
 
 Scheduler support is a node/runtime surface, not part of HTTP route
 handling. Schedules are represented as signed node config records under
