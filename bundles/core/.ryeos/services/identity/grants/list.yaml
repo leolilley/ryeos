@@ -1,0 +1,40 @@
+# ryeos:signed:2026-12-23T08:05:55Z:cdc8a603433b8c91af9c4960f8b6ef1e1bb9fdcc14c4479374c7c77093d8b2a7:ed25519.ZC2SXsWun/Dtimlu16aBIxVvapnzj+FHORM9XD2lEl7a6G++7YMFjq+X60Ou6QUk3cYb+6z35HwTULBO7p+bAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.grants.list
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: both
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.identity/grants/list"]
+schema:
+  limit: integer?
+  cursor: string?
+  if_revision: string?
+description: "List the node's authorized-key grants, ordered by fingerprint. The operator sees every grant; any other key sees only the grants of keys with its own owner, its own grant and those of the other keys its owner's principal record adds. Each row names the roles its grant holds."
+disclosure:
+  max_result_bytes: 1048576
+  principal:
+    - "/rows/*/fingerprint"
+    - "/rows/*/label"
+    - "/rows/*/principal_class"
+    - "/rows/*/roles"
+    - "/rows/*/scopes"
+    - "/rows/*/created_at"
+    - "/rows/*/expires_at"
+    - "/rows/*/state"
+    - "/schema"
+    - "/as_of"
+    - "/revision"
+    - "/coverage/state"
+    - "/coverage/reason"
+    - "/signers/*/status"
+    - "/not_modified"
+    - "/page/next_cursor"
+    - "/page/total"
+    - "/page/total_basis"
+  free_text:
+    - "/signers/*/label"
+    - "/signers/*/role"
