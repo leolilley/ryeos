@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:24:36Z:a951da815c3e3f3f8c5345b27c704d42e926c42c1babd00c3b721f84e8d01388:ed25519.J7u9QRAF+K59v2BDNojxgtVGg1H+YwxHuwSgLeiRFlnryNHmcTeGV3OhwtTI7RIbFS8UwIxV4QtjfNOI0j1EAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- threads
+description: List threads on a remote node
+forms:
+- slots:
+  - field: remote
+dispatch:
+  kind: execute_ref
+  execute: service:remote/threads

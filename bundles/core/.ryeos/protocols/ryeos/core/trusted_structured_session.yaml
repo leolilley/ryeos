@@ -1,0 +1,47 @@
+# ryeos:signed:2026-12-18T16:24:42Z:d39f7b3b7bfce9d69ada347622465e2569b36a0c473047a94979a3f75f051e5b:ed25519.zNobbp1DtmorUIB3LykR7NzvQlsvZK8F6HvfU7M+jLtZh4wyLPxbbJewYsxIpOg8VMjefhW7P6pNBoqpOdoSDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: protocol
+name: trusted_structured_session
+category: ryeos/core
+abi_version: v1
+description: Session-bound structured subprocess for a node-authorized trusted process-group placement.
+stdin:
+  shape: opaque
+stdout:
+  shape: opaque_bytes
+  mode: terminal
+env_injections: []
+capabilities:
+  allows_pushed_head: false
+  allows_target_site: false
+  allows_detached: false
+lifecycle:
+  mode: managed
+callback_channel: none
+recording_depth: structured
+session:
+  process_mode: exclusive_session
+  cleanup_authority: trusted_process_group
+  workspace_authority: runtime_workspace
+  network_authority: node_policy
+  runtime_env_allowlist:
+    - RYEOS_WORKLOAD_HOME
+    - RYEOS_WORKLOAD_EXECUTABLE
+    - RYEOS_WORKSPACE
+    - RYEOS_STRUCTURED_SESSION_ROUTE_SET
+    - RYEOS_STRUCTURED_SESSION_EFFECT_CLASSES
+    - RYEOS_STRUCTURED_SESSION_PROFILE_HASH
+    - RYEOS_STRUCTURED_SESSION_ROUTE_FIXED_PARAMS
+    - RYEOS_SESSION_PROCESS_ENVIRONMENT
+    - RYEOS_SESSION_SECRET_FD
+  readiness_identity_env: RYEOS_SESSION_BOOT_IDENTITY
+  channel: inherited_unix_socket
+  channel_env: RYEOS_SESSION_FD
+  framing: u32_be_json
+  wire_protocol: ryeos.structured-session
+  wire_version: 2
+  max_frame_bytes: 16777216
+holding:
+  requires_guarantees:
+    - { name: sessions:trusted_process_group, accept: [trusted] }
+  filesystem_authority: node_policy
+  root_settlement: trusted_process_group_absent
