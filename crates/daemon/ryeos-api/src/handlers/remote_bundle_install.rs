@@ -274,6 +274,13 @@ pub(crate) async fn stage_entries<S: BlobSource>(
     let verifying = node_key.public_key();
     let caps = stage_caps(&state.node_policy)?;
     let requested_by = actor.strip_prefix("fp:").unwrap_or(actor).to_owned();
+    // The identity the staging key acts for now, sealed into the record: a
+    // stage is owned by it, and a later change to the key does not move it.
+    let requested_by_identity = ryeos_app::handler_context::acting_identity_of_key(
+        &state.engine.trust_store,
+        &format!("fp:{requested_by}"),
+    )?
+    .to_string();
     let declared_bytes = entries
         .iter()
         .fold(0u64, |sum, entry| sum.saturating_add(entry.size));
@@ -345,6 +352,7 @@ pub(crate) async fn stage_entries<S: BlobSource>(
         tree_digest: tree_digest.clone(),
         source: origin.source,
         requested_by,
+        requested_by_identity: Some(requested_by_identity),
         policy_generation: state.node_policy.generation_digest().to_owned(),
         declared: declared.clone(),
         file_count: u64::try_from(files_staged).unwrap_or(u64::MAX),
@@ -1122,6 +1130,7 @@ mod tests {
                 index_sequence: None,
             },
             requested_by: "aa".to_owned(),
+            requested_by_identity: None,
             policy_generation: "4".repeat(64),
             declared: staging::DeclaredFacets::default(),
             file_count: 1,

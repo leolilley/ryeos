@@ -251,6 +251,12 @@ pub struct StagingRecord {
     pub source: StagedSource,
     /// Fingerprint of the key whose request caused this stage, without `fp:`.
     pub requested_by: String,
+    /// The identity that key acted for when the stage was made
+    /// (`pid:v1:<hex>`), sealed here so ownership does not move when the key
+    /// is later retired or re-pinned. A stage made before this field was
+    /// written has none, and its owner is derived from `requested_by` once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_by_identity: Option<String>,
     /// The node's own policy generation digest when the stage was verified.
     pub policy_generation: String,
     pub declared: DeclaredFacets,
@@ -691,6 +697,15 @@ impl StagingArea {
         Ok(VerifiedStage { bundle, evidence })
     }
 
+    /// One stage's signed record by digest, without reading its evidence.
+    pub fn read_stage(
+        &self,
+        tree_digest: &str,
+        node_key: &PublicKey,
+    ) -> Result<StagedBundle, StagingRefusal> {
+        self.read_record(tree_digest, node_key)
+    }
+
     fn read_record(
         &self,
         tree_digest: &str,
@@ -930,6 +945,7 @@ mod tests {
                 index_sequence: None,
             },
             requested_by: requester.to_owned(),
+            requested_by_identity: None,
             policy_generation: "4".repeat(64),
             declared: DeclaredFacets::default(),
             file_count: 1,

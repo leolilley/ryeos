@@ -520,12 +520,6 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/bundle_stage_clear.rs
-  function: handle
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/bundle_verify.rs
   function: handle
   term: require_local_configured_operator(

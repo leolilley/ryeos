@@ -139,6 +139,41 @@ fn project(state: &AppState, path: &str) -> Result<RecordOwner, String> {
     )
 }
 
+/// A staged bundle, named by its tree digest: the identity sealed into its
+/// record when it was staged. A stage made before that field existed is owned
+/// by the identity its staging key acts for now, read once here; a key that
+/// acts for none leaves the stage unowned, so only scope any reaches it. A
+/// digest with no stage is absent.
+fn bundle_stage(state: &AppState, digest: &str) -> Result<RecordOwner, String> {
+    use ryeos_node::bundle_staging::StagingArea;
+    if !lillux::valid_hash(digest) {
+        return Ok(RecordOwner::Absent);
+    }
+    let Some(area) = StagingArea::open_if_present(&state.config.app_root).map_err(internal)? else {
+        return Ok(RecordOwner::Absent);
+    };
+    let Ok(stage) = area.read_stage(digest, &state.identity.signing_key().public_key()) else {
+        return Ok(RecordOwner::Absent);
+    };
+    Ok(stage_owner(state, &stage.record).map_or(RecordOwner::Unowned, RecordOwner::Owned))
+}
+
+/// The identity that owns a staging record: the one sealed in it, else the
+/// one its staging key acts for now.
+pub fn stage_owner(
+    state: &AppState,
+    record: &ryeos_node::bundle_staging::StagingRecord,
+) -> Option<ryeos_state::principal_id::PrincipalId> {
+    match &record.requested_by_identity {
+        Some(identity) => identity.parse().ok(),
+        None => ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            &format!("fp:{}", record.requested_by),
+        )
+        .ok(),
+    }
+}
+
 #[cfg(feature = "scheduling")]
 /// A schedule: the identity sealed into its execution when it was
 /// registered.
@@ -180,6 +215,7 @@ pub fn registry() -> OwnerResolvers {
             "bootstrap_termination",
             bootstrap_termination as ResolveOwner,
         ),
+        ("bundle_stage", bundle_stage as ResolveOwner),
         ("command", command as ResolveOwner),
         ("producing_key", producing_key as ResolveOwner),
         ("project", project as ResolveOwner),
@@ -243,6 +279,7 @@ mod tests {
             "bootstrap_termination",
             "command",
             "producing_key",
+            "bundle_stage",
             "project",
             "qualification_operation",
             "qualification_termination",

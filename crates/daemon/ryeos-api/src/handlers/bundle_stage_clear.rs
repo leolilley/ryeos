@@ -1,14 +1,15 @@
 //! `bundle.stage-clear` — remove staged bundles from the node's staging area.
 //!
-//! A stage is inert bytes, so clearing one is safe while the node runs. Only
-//! the node's admitted operator may clear: the capability names the action,
-//! but the key that requested a stage must never be able to delete another
-//! key's stage, nor free its own share of the caps.
+//! A stage is inert bytes, so clearing one is safe while the node runs. The
+//! capability names the action and the stage's owner (the identity that
+//! staged it) bounds it: a holder at scope own clears its own stages, a
+//! holder at scope any clears every stage, and another identity's stage is
+//! not found to a scope-own holder.
 //!
 //! Stages are chosen by digest, by a refused apply, or all of them. There is
 //! no age selector. The clear is not an offline operation and writes no
 //! ledger receipt: it answers with what was removed and logs one line per
-//! removed stage naming the operator.
+//! removed stage naming the caller.
 
 use std::sync::Arc;
 
@@ -66,19 +67,44 @@ fn into_error(refusal: &ryeos_node::bundle_staging::StagingRefusal) -> anyhow::E
     ))
 }
 
-pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    let operator = ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+pub async fn handle(
+    req: Request,
+    ctx: HandlerContext,
+    proof: ryeos_runtime::grant_check::Proof,
+    state: Arc<AppState>,
+) -> Result<Value> {
     let selector = req.selector()?;
+    let reach_filter = crate::owner_filter::OwnerFilter::for_call(
+        &ctx,
+        &state.engine.trust_store,
+        &proof,
+        "ryeos.execute.service.bundle/stage-clear",
+    );
+    let caller = ctx.fingerprint.clone();
 
     let app_root = state.config.app_root.clone();
     let node_key = state.identity.signing_key().public_key();
     let cleared = {
         let selector = selector.clone();
+        let state = state.clone();
         tokio::task::spawn_blocking(move || -> Result<Cleared> {
             match StagingArea::open_if_present(&app_root).map_err(|e| into_error(&e))? {
-                Some(area) => area
-                    .remove_matching(&selector, &node_key)
-                    .map_err(|e| into_error(&e)),
+                Some(area) => {
+                    let reaches = |stage: &ryeos_node::bundle_staging::StagedBundle| {
+                        reach_filter.admits(
+                            crate::owner_resolvers::stage_owner(&state, &stage.record).as_ref(),
+                        )
+                    };
+                    area.remove_matching_reaching(
+                        &selector,
+                        &node_key,
+                        &ryeos_node::bundle_staging::clear::Reach {
+                            stage: &reaches,
+                            remnants: reach_filter == crate::owner_filter::OwnerFilter::Every,
+                        },
+                    )
+                    .map_err(|e| into_error(&e))
+                }
                 // A node that never staged has no area: there is nothing to
                 // remove, and naming a stage it does not hold is not found.
                 None => match &selector {
@@ -97,7 +123,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
 
     for stage in &cleared.removed {
         tracing::info!(
-            operator = %operator,
+            caller = %caller,
             tree_digest = %stage.tree_digest,
             bundle = %stage.name,
             requested_by = %stage.requested_by,
@@ -107,7 +133,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     }
     if cleared.remnants > 0 {
         tracing::info!(
-            operator = %operator,
+            caller = %caller,
             remnants = cleared.remnants,
             "cleared remnants of the bundle staging area"
         );
@@ -119,14 +145,14 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/stage-clear",
     endpoint: "bundle.stage-clear",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {
                 Request::default()
             } else {
                 crate::handler_error::parse_request(params)?
             };
-            handle(req, ctx, state).await
+            handle(req, ctx, proof, state).await
         })
     },
 };

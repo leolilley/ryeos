@@ -1,14 +1,16 @@
-# ryeos:signed:2026-12-18T16:24:43Z:f2e941b5155132f46229113c310a8986ec2bf4f081e4b85688194d5552fc13e5:ed25519.Zo69PjYUk+yYBQxZ4vHYvEhwHKasCVb0Rfe/0BUHSTkvZQ00t46nms5TfV84QnrQxMajn+3C1qO+r/qouDdPCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T12:46:19Z:caea338c8c150758c69d2cb665bfa002ad6995248919513d614d357af91f2845:ed25519.L3UJdf7EMKRgjAAUxSehW+gp+A7QcPKX9rb0LOpNcZva1WZfEF2GePMo2Lf07Z7djdt6KXvC8f912rb3FaIeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.stage-clear
 owner:
-  none: true
+  record_kind: bundle_stage
+  request_field: [digests]
+  when_absent: collection
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.bundle/stage-clear"]
 schema:
   digests: string[]?
   apply_refused: boolean?
   all: boolean?
-description: "Remove staged bundles while the node runs: the stages named by `digests`, every stage whose signed apply was refused (`apply_refused`), or every stage plus the crash remnants and stale temporary directories of the staging area (`all`; a younger temporary directory may be a transfer in flight and is never touched). Exactly one selector. There is no age selector. Only the node's admitted operator may clear, whatever capability another key holds. The answer lists what was removed and what stays; nothing is written to the offline ledger."
-# Clearing is an operator act; a principal or unauthenticated caller is shaped to an empty answer.
+description: "Remove staged bundles while the node runs: the stages named by `digests`, every stage whose signed apply was refused (`apply_refused`), or every stage plus the crash remnants and stale temporary directories of the staging area (`all`; a younger temporary directory may be a transfer in flight and is never touched). Exactly one selector. There is no age selector. A holder at scope own clears only the stages its identity staged, and the `apply_refused` and `all` selectors reach only those; a holder at scope any clears every stage and, with `all`, the crash remnants and stale temporary directories that belong to no one. The answer lists what was removed and what stays; nothing is written to the offline ledger."
 disclosure: {}
