@@ -1,5 +1,6 @@
-//! Node-space role files changed on a stopped node, judged at the next
-//! start before the daemon serves.
+//! Node-space role and policy files changed on a stopped node, judged at
+//! the next start before the daemon serves ([`policy`] for the policy
+//! generation).
 //!
 //! The log's signed head records the node-space role files as the node last
 //! wrote them. At start every role file must be the one the head records,
@@ -12,6 +13,9 @@
 //! the file. There is no path that accepts a change and only marks it.
 
 pub mod line;
+pub mod policy;
+#[cfg(test)]
+mod policy_tests;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -58,6 +62,12 @@ pub enum EditRefusal {
         capability: String,
         detail: String,
     },
+    /// Policy files that are not the ones the log's head records: edited
+    /// with no request the node took, put back from an older generation,
+    /// added or removed.
+    PolicyNotLogged {
+        files: Vec<String>,
+    },
 }
 
 impl std::fmt::Display for EditRefusal {
@@ -66,6 +76,12 @@ impl std::fmt::Display for EditRefusal {
             Self::NotLogged { files } => write!(
                 f,
                 "{}: {} differ from the role files the node's authority log records, and carry no holder's edit line: sign an edit with `ryeos node sign-edit`, or restore the file the node last wrote (a file that is missing is one the log records)",
+                self.code(),
+                files.join(", ")
+            ),
+            Self::PolicyNotLogged { files } => write!(
+                f,
+                "{}: {} differ from the policy files the node's authority log records: queue an edit of a member with `ryeos node sign-edit` (a policy-apply request the start judges), or restore the file the node last published (a file that is missing is one the log records)",
                 self.code(),
                 files.join(", ")
             ),
@@ -91,6 +107,7 @@ impl EditRefusal {
             Self::NotLogged { .. } => "node_space_role_not_logged",
             Self::Invalid { .. } => "node_space_edit_invalid",
             Self::NotGranted { .. } => "node_space_edit_not_granted",
+            Self::PolicyNotLogged { .. } => "node_space_policy_not_logged",
         }
     }
 }
@@ -127,6 +144,7 @@ pub(crate) fn settle_edits(
     // The one read of the head: verified under the node key and against the
     // stored chain. A head that does not verify stops the start here.
     let verified = applier.head()?;
+    policy::check_policy_files(app_root, verified.as_ref())?;
     let logged = verified
         .as_ref()
         .and_then(|head| head.body.node_roles.clone())

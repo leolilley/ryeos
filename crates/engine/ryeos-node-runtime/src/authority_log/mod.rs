@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use crate::grant_body::PrincipalId;
 
+pub mod node_policies;
 pub mod node_roles;
 pub mod pin;
 mod store;
@@ -158,6 +159,11 @@ pub struct HeadBody {
     /// a head that records them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_roles: Option<std::collections::BTreeMap<String, String>>,
+    /// The node policy generation's files as they stand once the head's acts
+    /// are published, by name and digest ([`node_policies`]). Absent only on
+    /// a head signed before the node recorded them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_policies: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

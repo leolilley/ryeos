@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use ryeos_node::offline_operation::facts::MANDATORY_FACTS;
-use ryeos_node::offline_operation::sign::{Delivery, RemoteSigner, SignDraft, sign_request_now};
+use ryeos_node::offline_operation::sign::{
+    Delivery, SignDraft, sign_request_now, signer_authority,
+};
 use ryeos_node::offline_operation::table::lookup;
 use serde_json::{Value, json};
 
@@ -244,60 +246,6 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     }
     console.status(&banner)?;
     Ok(())
-}
-
-/// Facts that name no signer: read before signers were reported, or taken
-/// from a startup log.
-pub const FACTS_WITHOUT_SIGNER: &str = "offline_operation_facts_without_signer";
-/// Facts read for another key than the one signing.
-pub const FACTS_FOR_ANOTHER_SIGNER: &str = "offline_operation_facts_for_another_signer";
-/// The node holds no usable grant for the signing key.
-pub const SIGNER_UNGRANTED: &str = "offline_operation_signer_ungranted";
-
-/// The authority the signing key holds on the node, from the facts read for
-/// it: `None` for the node's local operator, who names no grant, or the grant
-/// digest and origin site a remote operator's request names. Every other case
-/// is refused with its code and cure; nothing is assumed.
-fn signer_authority(report: &Value, fingerprint: &str) -> Result<Option<RemoteSigner>> {
-    let read_again = "read them again for this key: `ryeos node offline-operation facts --json \
-                      [--signing-key <key>]` on the node's machine, or `ryeos node \
-                      offline-operation facts --remote <name> --json` through your own node";
-    let Some(signer) = report.get("signer").filter(|value| value.is_object()) else {
-        bail!(
-            "{FACTS_WITHOUT_SIGNER}: the facts do not say what authority the signing key holds on the node; {read_again}"
-        );
-    };
-    let text = |field: &str| signer.get(field).and_then(Value::as_str);
-    if text("fingerprint") != Some(fingerprint) {
-        bail!(
-            "{FACTS_FOR_ANOTHER_SIGNER}: the facts were read for {}, but the signing key is {fingerprint}; {read_again}",
-            text("fingerprint").unwrap_or("no key")
-        );
-    }
-    if signer.get("local_operator") == Some(&Value::Bool(true)) {
-        return Ok(None);
-    }
-    let Some(grant_digest) = text("grant_digest") else {
-        // The free-text reason reaches only the operator; any other reader
-        // gets the closed code.
-        let reason = text("grant_error")
-            .or_else(|| text("grant_error_code"))
-            .map(|error| format!(" ({error})"))
-            .unwrap_or_default();
-        bail!(
-            "{SIGNER_UNGRANTED}: the node holds no usable grant for {fingerprint}{reason}; its local operator grants it a remote_principal grant bound to your origin site with the exact `ryeos.offline.<operation>` scope"
-        );
-    };
-    let Some(origin_site_id) = text("origin_site_id") else {
-        bail!(
-            "{SIGNER_UNGRANTED}: the node's grant for {fingerprint} is a `{}` grant bound to no origin site; only a remote_principal grant may sign offline operations from outside the node",
-            text("principal_class").unwrap_or("unknown")
-        );
-    };
-    Ok(Some(RemoteSigner {
-        grant_digest: grant_digest.to_owned(),
-        origin_site_id: origin_site_id.to_owned(),
-    }))
 }
 
 /// Write the request and its inputs as a platform delivers them to a node
@@ -762,6 +710,9 @@ fn receipt_line(item: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ryeos_node::offline_operation::sign::{
+        FACTS_FOR_ANOTHER_SIGNER, FACTS_WITHOUT_SIGNER, SIGNER_UNGRANTED,
+    };
 
     #[test]
     fn a_refused_receipt_prints_its_outcome_and_code() {
@@ -856,14 +807,15 @@ mod tests {
         }}));
         assert!(ungranted.starts_with(SIGNER_UNGRANTED), "{ungranted}");
         assert!(ungranted.contains("the grant expired"), "{ungranted}");
-        let unbound = refused(json!({ "signer": {
+        // A grant bound to no origin site is a key on the node's machine: the
+        // request names no grant, and the node's one check judges it.
+        let unbound = json!({ "signer": {
             "fingerprint": key,
             "local_operator": false,
-            "principal_class": "local_client",
             "grant_digest": "b".repeat(64),
             "origin_site_id": null,
-        }}));
-        assert!(unbound.starts_with(SIGNER_UNGRANTED), "{unbound}");
+        }});
+        assert!(signer_authority(&unbound, &key).unwrap().is_none());
     }
 
     #[test]

@@ -1075,19 +1075,48 @@ fn plan_policy_apply(
     if section == ryeos_node_runtime::node_policy::sections::host_access::SECTION_NAME {
         check_host_access_signers(app_root, &trust_store, &body)?;
     }
+    // Every member but this section's must be the file the authority log's
+    // head records (the files on disk, before the log records any) and keep
+    // its signature; this section's own file is replaced whole.
+    let live = ryeos_node_runtime::act_applier::tree_members(
+        &app_root.join(super::node_space_edit::policy::NODE_POLICIES_DIR),
+    )?
+    .unwrap_or_default();
+    let head = super::node_space_edit::policy::logged_node_policies(app_root)?;
+    let member = format!("{section}.yaml");
+    // This section's file is a hand edit when it is not the file the head
+    // records or, before the log records any, when it reads unsigned.
+    let hand_edit = match &head {
+        Some(logged) => live.get(&member) != logged.get(&member),
+        None => !ryeos_node_runtime::node_policy::generation::policy_members_all_signed(
+            app_root,
+            &trust_store,
+        ),
+    };
+    let logged = head.unwrap_or_else(|| live.clone());
     // The replacement generation must stay the isolation policy of the host
-    // class the node's signed substrate identity binds.
-    let substrate = crate::load_verified_substrate_identity(app_root)
-        .context("verify the node's substrate identity for policy apply")?;
-    let update = ryeos_node_runtime::node_policy::generation::prepare_policy_member_replacement(
-        app_root,
-        &trust_store,
-        &table,
-        substrate.bound_host_class()?,
-        section,
-        body,
-        Path::new("offline-operation-input/policy"),
-    )?;
+    // class the node's substrate identity binds, read from the fully verified
+    // completion (registrations, capacity and the live generation included).
+    // Only when this section's file is the hand edit `ryeos node sign-edit`
+    // queued this request for, which the generation loader refuses, is it
+    // read from the sealed completion alone.
+    let substrate = if hand_edit {
+        crate::init::sealed_substrate_identity(app_root)
+    } else {
+        crate::load_verified_substrate_identity(app_root)
+    }
+    .context("verify the node's substrate identity for policy apply")?;
+    let update =
+        ryeos_node_runtime::node_policy::generation::prepare_logged_policy_member_replacement(
+            app_root,
+            &trust_store,
+            &table,
+            substrate.bound_host_class()?,
+            section,
+            body,
+            Path::new("offline-operation-input/policy"),
+            &logged,
+        )?;
     Ok((trust_store, update))
 }
 
