@@ -1,0 +1,12 @@
+# ryeos:signed:2026-12-18T16:24:45Z:c1fb9ed349c3c03ca39b56fdeb9ff6583fac64e2ee9bc3a38a9c5f7068d98209:ed25519.+VsurAndf7QVLnCiaYa4UElTjGYhmb2/RYtMVQIiRB9+jfYRHAPrBmN2e+uZejsT3MW2dEnr74UpeiMtQQqbBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-execution.provider-inventory
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-execution/provider-inventory"]
+schema:
+  binding: string
+description: "List, read only, the sandboxes and snapshots the provider holds for one installed binding's owner scope (binding is <section>/<id>, an external_execution or runtime_snapshot_production binding), using its adapter and vault credential. Each row is joined with the node's journals and classed known_live, leaked (the node's record ended, the provider still runs it), unknown (no node record) or gone (the node holds it open, the provider no longer runs it). Nothing is deleted. The result is stored as a node-signed receipt whose digest settle-unknown-allocation cites."
+# Provider inventory uses the operator's adapter and vault credential; requires an admitted operator.
+disclosure: {}

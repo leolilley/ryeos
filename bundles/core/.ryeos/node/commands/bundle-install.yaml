@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-18T16:24:32Z:c1500d75005e7a3beea643ffa602db64bc2d4ee52cb2024b5c76aaaafdc71d2a:ed25519.UOXOdQldK72FOZphdm5BdKlKlehdLWBbMOOaHS/Sc/6s1KwCPuQIVUDe78qmiWJPkxELcITPhCHdQ7RBl2EcCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- bundle
+- install
+description: Install a bundle into the daemon's state
+forms:
+- slots:
+  - field: name
+  - field: source_path
+    matcher: path
+dispatch:
+  kind: execute_ref
+  execute: service:bundle/install

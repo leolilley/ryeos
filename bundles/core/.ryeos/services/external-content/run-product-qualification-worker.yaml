@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-18T16:24:45Z:d3790199444cc3a24d459cb62244464c917b4d62e3d123b9e806a8e894a02980:ed25519.IopQTYFmq9CgtITStWGW6TCp/57j2H38VbZ7TK4Xqtq5qKkTtzjMUQ9R70XCGbT4gAx8oRT7hDcTn0HECthiCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.run-product-qualification-worker
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.external-content/run-product-qualification-worker"]
+schema:
+  qualification_operation_id: string
+  coordinate: object
+description: Run one signed qualification Worker under its accepted root and exact restored occurrence; transport completion does not publish a product qualification claim
+# The handler requires the admitted node operator (external content acquisition and qualification).
+disclosure: {}
