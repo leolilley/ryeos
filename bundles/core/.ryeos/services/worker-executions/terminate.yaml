@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-23T08:06:00Z:04af9a6715dde551ec101125ca264364e1c0a235aeefb3ea3e4cc7ff3ece596f:ed25519.1yC9f2dsmVET8yEkbNnUkpuvSgo3glJP1NUSGzK6xWGNRe0M/PNSOki3SsjTXuzgelgkZ1SrTpSd65gV8jhEBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: worker-executions
+name: terminate
+kind: service
+endpoint: worker-executions.terminate
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+description: Stop, reap, and settle one owner-authorized session worker execution.
+required_caps: ["ryeos.execute.service.worker-executions/terminate"]
+schema: {chain_root_id: string, reason: string, completion: object?}
+disclosure:
+  principal:
+    - "/chain_root_id"
+    - "/placement_thread_id"
+    - "/state"
+    - "/reason"
+    - "/idempotent"
+    - "/prior_outcome"
