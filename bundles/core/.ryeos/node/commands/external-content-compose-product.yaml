@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-18T16:24:33Z:861573b78b71cf90a59721edb22263b4a0f7734295173c06c9a18da8179b3d17:ed25519.ULQt2FhykFX3qw6OhwhuO5xdntf87L5YDQOmU7x64NHP2Dk1qe0QoQA8xPWeDlnFr8Lx1N8tG9wMpycRmraJBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [external-content, compose-product]
+description: Compose a complete exact product selection into one signed consumer
+parameter_binding:
+  mode: tail_object
+  input_flag: input
+  single_json_object_arg: true
+  flag_key_normalization: hyphen_to_underscore
+help:
+  usage: "Pinned consumer: ryeos external-content compose-product '{\"consumer_ref\":\"tool:example/verify\",\"project_context\":{\"snapshot_hash\":\"<exact-lowercase-project-snapshot-hash>\"},\"selections\":[...],\"maximum_bytes\":1048576}'; projectless consumer: use the same request with \"project_context\":null"
+dispatch:
+  kind: execute_ref
+  execute: service:external-content/compose-product

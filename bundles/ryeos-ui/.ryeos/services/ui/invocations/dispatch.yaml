@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-18T16:25:06Z:9ba41ac7fd0a6a1f1f07d2d198dddb2f6117567f7f1dbf663af61b41f1e5e7ff:ed25519.Epopbzo2NaQHAI40mC6ql62NhH7waYas4AH9B06AdkGucQCZ0Te4xbS/jNQUApnlEntqd7u2K8CIz8FvMdkICQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: invocations/dispatch
+version: "1.0.0"
+description: Resolve a session-bound signed UI coordinate and dispatch its compiled target.
+endpoint: ui.invocations.dispatch
+owner:
+  none: true
+issues_authority: false
+availability: daemon_only
+required_caps: []
+record_thread: false
+disclosure:
+  principal:
+    - "/status"
+    - "/target/kind"
+    - "/target/ref"
+    - "/invocation_id"
+    - "/binding_attachment_id"
+    - "/binding_generation"
+    - "/binding_digest"
+  interim_free_text:
+    - "/result"  # removed by: per-chain publication
+  max_items: 12000
+  max_result_bytes: 8388608

@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-18T16:24:48Z:e1e32bf73f29f6870cb2a902a8fadd776a9f84b41f245091de7e669865972a45:ed25519.rX016B/e/OfZ/VukdrBvnUcbnrcbU/clB5yr8cY6cx+ECTOA0QyknOlfg06RJPebbAjSQ8aAEhc5QFNFtFVGAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote-worker-workflows.start
+owner:
+  none: true
+issues_authority: false
+availability: daemon_only
+record_thread: true
+result_retention: full
+required_caps: ["ryeos.execute.service.remote/admin"]
+schema:
+  remote: string?
+  workflow_ref: string
+  credential_profile_id: string
+  task: object
+  source_snapshot_hash: string?
+  target_product_selections: array
+description: "Start one source-owned bounded remote-worker workflow through target launch acceptance using an optional already-pushed source snapshot that must exactly match the project tree and policy independently captured at admission, plus an explicit canonical destination-local product-selection batch. Returns source_work_id and allowed_next_action=resume; it does not discover products, infer target completion, or pull a candidate."
+# Starting a remote-worker workflow requires the local configured operator; no principal is served.
+disclosure: {}
