@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-25T01:39:48Z:4ae4d70db41e056a582527650f4809a264121b00219a44bd17a52062ffcf9f9a:ed25519.Xk4ZN4g0rG1tu89OzYD37C9VFsUuJygeHInBH24fhgMe6usiYBzfKqxgG93lw98S46feoJgKokwNCNriZc1IAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [trust, retire]
+description: "Retire a pinned signer on a stopped node; it still verifies existing items"
+help:
+  usage: "ryeos trust retire [OPTIONS] <FINGERPRINT>"
+  examples:
+    - "ryeos trust retire"
+  options:
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_trust_retire
+  resolve: package
+  availability: any

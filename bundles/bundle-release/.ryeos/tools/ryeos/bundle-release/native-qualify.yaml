@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-18T16:24:27Z:e5dabb759b7e20b25b200d29afd091d05b1d0142a1e9a6a02c487c0a750f60fa:ed25519.ELkSRm2i66DksxLDvPHagx4Pp3Z13QtaOIRXrcYwZlkHQWBizTphwyjqU1AVoSnKKYtUPz2qX2+eFwJilmf/BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/bundle-release
+name: native-qualify
+version: "1.0.0"
+description: Verify the exact captured native bundle tree and its executable payloads without mutating it.
+executor_id: tool:ryeos/bundle-release/runtime
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+filesystem_authority: captured_execution
+network_authority: isolated
+external_product_slots:
+  - {id: python, relationship_ref: config:bundle-release/execution-environment-products, relationship: python_to_native_qualify, kind: tree, mount_root: execution_runtime, mount: python-gnu}
+  - id: subject
+    relationship_ref: config:release-execution/signed-capture-products
+    relationship: signed_native_bundle_to_qualifier_input
+    kind: tree
+    mount_root: execution_runtime
+    mount: native-bundle
+env_config:
+  interpreter: {type: realization_member, realization_id: python, relative_path: python/bin/python3.14}
+config:
+  command: "${interpreter}"
+  args: ["-I", "-B", {source_member: "lib/native-qualify.py"}]
+  input_data: "${params_json}"
+  timeout_secs: 300
