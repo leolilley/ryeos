@@ -1,0 +1,104 @@
+# ryeos:signed:2026-12-22T17:43:12Z:46b472af9b9416774fbd9e8eb389c6ada2c29b92f02573b2c96df0773cb70166:ed25519.HdJtu2/bgdmti/LcDj0eqIKJv7RoNt89kYnMty8eLkHH0EhvUNRZF3lRDJ3pOvq54cNVrlrYYlruCSDo+DzlAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The JavaScript snippet modules the pinned Rune renderer links, as {crate, path}: `crate` is
+# the Rune package name and `path` is relative to that package's root. Rune is several
+# packages, and each can declare snippets. This is the one declared list: build-rune-web.sh
+# refuses any snippet outside it (wasm-bindgen emits ./snippets/<crate>-<hash>/<path>) and
+# flattens each to <crate with - as _>_<file stem>.js, refusing a build in which two entries
+# flatten to one name; check-rune-snippets.py compares it with the pinned Rune source;
+# publish.sh derives its inventory from the registry built from it; and
+# generate_asset_registry.py requires the registry to carry exactly these. A Rune pin bump
+# that adds or drops a snippet changes this list and nothing else by hand.
+
+# Snippet modules Rune packages declare that this renderer does not link; none today.
+unlinked = [
+  { crate = "rune", path = "src/platform/web/dev_state.js" },
+  { crate = "rune", path = "src/platform/web/native_surfaces.js" },
+  { crate = "rune", path = "src/platform/web/wasm_worker.js" },
+  { crate = "rune-image", path = "src/persistent/idb.js" },
+  { crate = "rune-image", path = "src/transform/web.js" },
+  { crate = "rune-text-fonts", path = "src/fonts/collate/web.js" },
+]
+
+[[snippets]]
+crate = "rune"
+path = "src/platform/web/bridge.js"
+
+[[snippets]]
+crate = "rune"
+path = "src/platform/web/cpu_canvas.js"
+
+[[snippets]]
+crate = "rune"
+path = "src/platform/web/cpu_canvas_gl.js"
+
+[[snippets]]
+crate = "rune"
+path = "src/platform/web/health.js"
+
+[[snippets]]
+crate = "rune"
+path = "src/platform/web/islands/js_bridge.js"
+
+[[snippets]]
+crate = "rune"
+path = "src/platform/web/pipelines.js"
+
+[[snippets]]
+crate = "rune"
+path = "src/platform/web/platform.js"
+
+[[snippets]]
+crate = "rune"
+path = "src/platform/web/service_worker.js"
+
+[[snippets]]
+crate = "rune-gpu"
+path = "src/webgpu/hot.js"
+
+[[snippets]]
+crate = "rune-image"
+path = "src/from_url.js"
+
+[[snippets]]
+crate = "rune-text"
+path = "src/segmenter/web.js"
+
+[[snippets]]
+crate = "rune-text-fonts"
+path = "src/fonts/platform_text.js"
+
+[[snippets]]
+crate = "rune-text-raster"
+path = "src/raster/browser_platform.js"
+
+[[snippets]]
+crate = "rune-window"
+path = "inline0.js"
+# The module wasm-bindgen emits for the one `inline_js` this crate declares; check-rune-snippets.py
+# holds the literal in the Rust source to this digest.
+body_sha256 = "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2"
+
+# Snippet modules Rune packages declare that this renderer does not link, so wasm-bindgen emits
+# none for them (the declaring function is never called). check-rune-snippets.py requires
+# every module the pinned source declares to be in `snippets` or here; the build still refuses
+# an emitted module that is not in `snippets`, so linking one of these fails until it moves up.
+
+# The files the pinned Rune renderer fetches at runtime beside its bindings module, as
+# {crate, path} with `path` relative to that Rune package's root; each is served under its
+# file name. With `embedded-fonts` Rune compiles in Inter cut to Latin, Greek and Cyrillic text
+# and fetches these full faces after its first frame (rune-text names them; the faces ship in
+# the rune package). build-rune-web.sh packages exactly these from the pinned Rune source,
+# check-rune-snippets.py compares them with that source, and generate_asset_registry.py
+# requires the registry to carry them.
+
+[[fetched]]
+crate = "rune"
+path = "assets/web/Inter-Regular.ttf"
+
+[[fetched]]
+crate = "rune"
+path = "assets/web/Inter-Medium.ttf"
+
+[[fetched]]
+crate = "rune"
+path = "assets/web/Inter-SemiBold.ttf"

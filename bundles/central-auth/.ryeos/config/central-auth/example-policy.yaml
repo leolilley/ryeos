@@ -1,0 +1,34 @@
+# ryeos:signed:2026-12-18T16:24:28Z:9da26755aa9da1b2a3a3affa4dbd11579c24de81a6dc05334560f76858661bc8:ed25519.gibkjDh1zCKVqUTv0qDv9k98rUmjdxkZDXfwC6zXTezfzx54t6Z6txjMe6/83uG1WM+xl2p1Fmt43te/fvFIAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "central-auth"
+version: "0.1.0"
+description: "Example central-auth policy for a sample application."
+
+realm_id: example-app
+policy:
+  roles:
+    viewer:
+      capabilities:
+        - example-app.ratings.read
+    analyst:
+      capabilities:
+        - example-app.ratings.read
+        - example-app.ai.chat
+    admin:
+      capabilities:
+        - example-app.ratings.read
+        - example-app.ratings.write
+        - example-app.ai.chat
+        - example-app.admin
+  allowed_capabilities:
+    - example-app.ratings.read
+    - example-app.ratings.write
+    - example-app.ai.chat
+    - example-app.admin
+  login_throttle:
+    max_failures: 5
+    window_secs: 900
+    lockout_secs: 900
+  principal_management:
+    operator_capability: example-app.admin
+    managed_roles: [viewer, analyst]
+    protected_capabilities: []
