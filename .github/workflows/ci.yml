@@ -280,6 +280,7 @@ jobs:
         with:
           # The release-notes check below reads the tags to find the last release.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install checksum-pinned workflow and shell linters
         run: ./scripts/ci/install-static-linters.sh "$RUNNER_TEMP/ryeos-linters"
@@ -560,6 +561,9 @@ jobs:
       - name: Check supervised smoke tool
         run: python3 -I -B tests/development/supervised_smoke_tests.py
 
+      - name: Check that only a job with no checkout may write to the repository's actions
+        run: python3 -I -B tests/development/ci_permissions_check.py
+
       - name: Check bundle-set membership
         run: ./scripts/pkg/test-bundle-sets.sh
 
@@ -754,6 +758,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
 
       - name: Install system dependencies
         run: |
@@ -4344,6 +4350,39 @@ jobs:
             fi
           done
           exit "$failed"
+
+  # A merge gate whose static policy or lint job fails can never be green: its branch is fixed and
+  # gated again. These two jobs stop the run then, so jobs not yet started do not start and the
+  # running ones end. They hold the only write permission in the workflow, check nothing out and
+  # run nothing from the branch; `tests/development/ci_permissions_check.py` keeps it so. A red in
+  # any other job stops nothing, so a builder still sees every failing test of a run.
+  stop-after-static-policy:
+    name: Stop the run after a red static policy
+    needs: [reuse, static-policy]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && needs.static-policy.result == 'failure' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+    steps:
+      - name: Cancel this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
+
+  stop-after-rust-policy:
+    name: Stop the run after a red lint
+    needs: [reuse, rust-policy]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    timeout-minutes: 5
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && needs.rust-policy.result == 'failure' && github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+    steps:
+      - name: Cancel this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
 
   # The one check a merge into next waits on. A merge_gates dispatch on the staging tip runs the jobs its
   # classification selects; this job fails when any of them failed or was cancelled, or when a job that every

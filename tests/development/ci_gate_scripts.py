@@ -3336,9 +3336,14 @@ class MergeGateJob(unittest.TestCase):
 
     CI = TOP / ".github/workflows/ci.yml"
 
-    @staticmethod
-    def job_ids(text: str) -> list[str]:
-        return re.findall(r"^  ([a-z0-9_-]+):\n", text[text.index("\njobs:"):], re.M)
+    # Jobs that only cancel the run after a red policy job. They are not in the gate's needs on purpose:
+    # the gate already fails on the red job they react to, and a cancelled stopper must not add a second
+    # reason. `ci_permissions_check.py` holds what they may do.
+    STOPPERS = {"stop-after-static-policy", "stop-after-rust-policy"}
+
+    @classmethod
+    def job_ids(cls, text: str) -> list[str]:
+        return [j for j in re.findall(r"^  ([a-z0-9_-]+):\n", text[text.index("\njobs:"):], re.M) if j not in cls.STOPPERS]
 
     @staticmethod
     def gate_needs(text: str) -> set[str]:
