@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T13:40:45Z:95c90d24f51b2663d0ca8d7dce362b0bc1ce14ed268cff82473b49834620d778:ed25519.V1Drkn8kbiA79kdFem6tGPvhf9sN03A4YaYJ7CfxEH7K7BlhVveHCvhFHfXCD2D1q08++cQO9/sYAIpol9TcCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.bindings
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/bindings"]
+exact_grant: true
+schema:
+  consumer_ref: string
+  consumer_kind: string
+  project_snapshot_hash: string?
+  project_path: string?
+  product_selections: array?
+  product_owner_principal: string?
+description: "List one consumer's content bindings, say whether each still authorizes the consumer resolved at the given generation, and name the prior binding for each declaration that has none; read only"
+# Local only: an exact grant, held over the node's local socket.
+disclosure: {}
