@@ -1,0 +1,35 @@
+# ryeos:signed:2026-12-28T18:20:55Z:0da92716757e1f5731bbfaebd2af78aed7a11bdde056bfe9a960ce9e18f90845:ed25519.zo40nVU2yTpeFdJb3S1fKO0rjMr6+Hf/0UnuTeLwslXLF2cCCChpeXhZfda1SSC72CqDTUc1+IV93tIV2queDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.revoke-key
+owner:
+  none: true
+issues_authority: true
+requires_fresh_act: true
+required_caps: ["ryeos.execute.service.identity/revoke-key"]
+schema:
+  fingerprint: string
+  reason: string
+  leave_running: boolean?
+  keep_delegates: boolean?
+  seal: boolean?
+description: "Revoke an authorized-key grant, leaving a node-signed tombstone. Only the principal that granted the key, or a holder of ryeos.key.revoke at scope any, may revoke it; the configured operator's own grant is revoked offline only. By default it also revokes the grants the key granted, pauses schedules pinned to the revoked grants, and cancels live threads running under them."
+disclosure:
+  principal:
+    - "/fingerprint"
+    - "/revoked/*/fingerprint"
+    - "/revoked/*/grant_digest"
+    - "/revoked/*/revoked_at"
+    - "/revoked/*/already_revoked"
+    - "/revoked/*/cascaded_from"
+    - "/delegates_kept"
+    - "/schedules/resealed"
+    - "/schedules/paused/*/schedule_id"
+    - "/schedules/paused/*/reason"
+    - "/schedules/paused/*/already_paused"
+    - "/live_work/left_running"
+    - "/live_work/cancelled"
+    - "/live_work/failed/*/thread_id"
+  free_text:
+    - "/revoked/*/revoked_by"
+    - "/revoked/*/reason"
+    - "/live_work/failed/*/error"
