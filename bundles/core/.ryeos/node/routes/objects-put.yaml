@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:40Z:3361cdec8262e0037ec3eb584c683c2ea705548b07be022fc04b42baf5cc345a:ed25519.GOv+kttTVwOmhTOC4h8oJXLEhtg08FGb1DpZhU0yVc80yBI+Y5r6ZQbSmwp8K79YB5tskS/vCLgzm0kJNoySCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: objects/put
+path: /objects/put
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: objects_put_v1
+limits:
+  body_bytes_max: 104857600
+  timeout_ms: 60000
+  concurrent_max: 16
+response:
+  mode: json
+  source: service:objects/put
