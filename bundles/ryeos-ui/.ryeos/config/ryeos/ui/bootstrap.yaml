@@ -1,0 +1,9 @@
+# ryeos:signed:2026-12-22T02:04:01Z:05e00623df93d270a84bd6393e53c150ad210ee7d3ed1a1ee00d6682feb7b611:ed25519.87lh23gdYK91PizxkAyoHQRBeuNrgWITDvsJixVun+lgUg4B0IMqix1wzLhQPfIE+3VCm//lt7LeSUa8qUCRAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/ui
+version: "1.0.0"
+description: The items the shell boots from. Each ref is judged as items/effective judges it; the list's size is bounded by max_refs.
+max_refs: 16
+refs:
+  - "config:ryeos/ui/presentation"
+  - "config:ryeos/ui/themes"
+  - "surface:ryeos/ui/base-observe"
