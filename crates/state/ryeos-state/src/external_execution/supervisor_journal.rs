@@ -1081,7 +1081,7 @@ impl SupervisorStore {
                 && loaded_capture == self.transport_capture
                 && loaded_request.canonical_bytes()?
                     == self.attachment_request.canonical_bytes()?
-                && *loaded_key.expose_seed() == *self.supervisor_signing_key.expose_seed()
+                && loaded_key.public_key() == self.supervisor_signing_key.public_key()
                 && loaded_binding == self.binding
                 && loaded_launch == self.launch_intent,
             "external supervisor database changed its retained content"
