@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T02:04:41Z:54fa19c0f8f0d07eaaf99cbe9eaebcbce4ab3b0483fa2461ac4107909390beb8:ed25519.oUhFVCBP+lBfQkvZHiPiow9Ne3um8oLqRSPLggghoRTGhWy91CVpXGWFYljrYbjLrfGObMjF+SpdzQdZn5RbAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, operator, rotate]
+description: "Rotate the operator key on a stopped node: the old key is retired and the new key takes over its grant"
+help:
+  usage: "ryeos node operator rotate [--custody file|hardware_store|browser_non_extractable] [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node operator rotate"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --custody
+      summary: "Where the new operator key is held (`file`, `hardware_store`, `browser_non_extractable`). Needed when the operator's grant states where its key is held"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_operator_rotate
+  resolve: package
+  availability: any
