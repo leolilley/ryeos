@@ -1,0 +1,24 @@
+# ryeos:signed:2026-12-24T23:40:58Z:e2b6a6f737b6ba4ed0cd072aea3540de8b0caec16bba0757f5c106b25d2ce160:ed25519.Z0qih4CTzPGHA+wqAbX4fGIm9eIIh2FdhqfkXQyWlJHYV3jAYH/OK4ccMk4YjjTe4bQfrLTx+zNeqw3q9vl2DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, policy-apply]
+description: Validate and install a node-owned policy
+help:
+  usage: "ryeos node policy-apply (<section> <source.yaml> | --accept-shipped <section>...) [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node policy-apply ui_browser_sessions ./ui_browser_sessions.yaml"
+    - "ryeos node policy-apply --accept-shipped ui_browser_sessions"
+  options:
+    - flag: --accept-shipped
+      summary: "Accept the shipped profile's current value for a section an upgrade reset (repeatable)"
+    - flag: --source
+      summary: "With --accept-shipped, the bundle tree whose shipped profile is read"
+    - flag: --json
+      summary: "Print the result as JSON"
+    - flag: --app-root
+      summary: "Application root (default: RYEOS_APP_ROOT, else the platform data directory)"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_policy_apply
+  resolve: package
+  availability: node
+  settings:
+    source_max_bytes: 262144

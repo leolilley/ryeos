@@ -1,0 +1,9 @@
+# ryeos:signed:2026-12-22T07:10:01Z:12d1374bbeff150c2c63b83647689efd15681031b1c54f38db292f9b7d5ea615:ed25519.UbMPqa1Y8Pu14DDhJG1c6RStUDPjkuwe+wdODYTPn2k9C7BY5ulQeRV0c3O2B6n6l2ppPI7jJzrYh6EpOC6LAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: core/sync-table
+path: /sync-table
+methods:
+  - GET
+auth: ryeos_signed
+response:
+  mode: json
+  source: service:system/sync-table
