@@ -1501,6 +1501,42 @@ pub fn plan_authorized_key_reconcile_for_subject(
     subject: AuthorizedKeySubject<'_>,
     allow_semantic_conversion: bool,
 ) -> Result<AuthorizedKeyReconcilePlan> {
+    let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
+    let _lock = directory.lock_exclusive()?;
+    plan_authorized_key_reconcile_locked(
+        &directory,
+        auth_dir,
+        fingerprint,
+        public_key_b64,
+        requested,
+        created_at,
+        terms,
+        node_identity,
+        wildcard,
+        merge,
+        subject,
+        allow_semantic_conversion,
+    )
+}
+
+/// [`plan_authorized_key_reconcile_for_subject`] with `directory`'s
+/// exclusive lock already held by the caller, so a caller that publishes
+/// the plan does so under the same lock the incumbent was read under.
+#[allow(clippy::too_many_arguments)]
+fn plan_authorized_key_reconcile_locked(
+    directory: &lillux::PinnedDirectory,
+    auth_dir: &Path,
+    fingerprint: &str,
+    public_key_b64: &str,
+    requested: &GrantContent,
+    created_at: &str,
+    terms: &GrantTerms,
+    node_identity: &NodeIdentity,
+    wildcard: WildcardPolicy,
+    merge: bool,
+    subject: AuthorizedKeySubject<'_>,
+    allow_semantic_conversion: bool,
+) -> Result<AuthorizedKeyReconcilePlan> {
     let requested_origin_site_id = match subject {
         AuthorizedKeySubject::LocalClient => None,
         AuthorizedKeySubject::RemoteNode { origin_site_id } => Some(origin_site_id),
@@ -1513,13 +1549,11 @@ pub fn plan_authorized_key_reconcile_for_subject(
             bail!("remote grants require exact, non-wildcard scopes");
         }
     }
-    let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
-    let _lock = directory.lock_exclusive()?;
     directory.ensure_path_binding()?;
     let existing = load_verified_authorized_key_from_directory(
         fingerprint,
         auth_dir,
-        &directory,
+        directory,
         node_identity,
     )?;
     let requested_class = match subject {
@@ -1616,7 +1650,12 @@ pub fn reconcile_authorized_key_toml_scopes_for_subject(
     subject: AuthorizedKeySubject<'_>,
     allow_semantic_conversion: bool,
 ) -> Result<(std::path::PathBuf, Vec<String>, AuthorizedKeyTransition)> {
-    let plan = plan_authorized_key_reconcile_for_subject(
+    // The incumbent is read and the grant published under one lock, so a
+    // concurrent merge waits for this one and then merges over it.
+    let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
+    let _lock = directory.lock_exclusive()?;
+    let plan = plan_authorized_key_reconcile_locked(
+        &directory,
         auth_dir,
         fingerprint,
         public_key_b64,
@@ -1629,8 +1668,6 @@ pub fn reconcile_authorized_key_toml_scopes_for_subject(
         subject,
         allow_semantic_conversion,
     )?;
-    let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
-    let _lock = directory.lock_exclusive()?;
     directory.ensure_path_binding()?;
     publish_authorized_key_bytes(
         &directory,
