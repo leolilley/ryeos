@@ -1,0 +1,151 @@
+name: Clean host first run
+
+# The first five steps of a first run on a machine that has nothing of this
+# repository: no checkout, no toolchain, only the archives another run staged.
+# The result is one pass or fail line per step in the job summary. The job
+# reads one other run's artifacts and writes nothing anywhere: no secrets, no
+# repository access.
+#
+# Dispatched with a run id, or, before this workflow exists on the default
+# branch (a dispatch needs it there), by a push to the opt-in branch below
+# whose head commit message has "rehearsal-run: <id>" as a line. A push
+# without that line runs nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id of a publish-ryeosd rehearsal whose staged archives are checked
+        required: true
+        type: string
+  push:
+    branches: [work/d28-clean-host-steps]
+
+permissions:
+  contents: none
+  actions: read
+
+concurrency:
+  group: clean-host-first-run-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  steps-1-to-5:
+    name: Steps 1 to 5 on a clean host
+    if: "${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'rehearsal-run:') }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Read the rehearsal run id
+        id: run
+        env:
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          id="$INPUT_RUN_ID"
+          if [ -z "$id" ]; then
+            id="$(printf '%s\n' "$HEAD_MESSAGE" | sed -n 's/^rehearsal-run: \([0-9]\{1,20\}\)$/\1/p' | head -n 1)"
+          fi
+          case "$id" in
+            ''|*[!0-9]*) echo "::error::no rehearsal run id: pass run_id or put 'rehearsal-run: <id>' on a line of the head commit message"; exit 1 ;;
+          esac
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Download the run's artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          run-id: ${{ steps.run.outputs.id }}
+          pattern: rehearsal-staged-*
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/archives
+
+      - name: Record steps 1 to 5
+        env:
+          RUN_ID: ${{ steps.run.outputs.id }}
+          ARCHIVES: ${{ runner.temp }}/archives
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          fail=0
+          line() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          pass() { line "step $1: PASS $2"; }
+          bad() { line "step $1: FAIL $2"; fail=1; }
+
+          line "### Clean host first run, steps 1 to 5 (rehearsal run $RUN_ID)"
+
+          # 1. Find the release: the run must be a successful publish-ryeosd
+          # rehearsal and its artifacts must be the staged rehearsal archives.
+          meta="$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '[.name, .path, .head_sha, .event, .status, .conclusion] | @tsv' 2>&1)"
+          IFS=$'\t' read -r rname rpath rsha revent rstatus rconclusion <<< "$meta"
+          staged="$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --jq '.artifacts[] | select(.expired == false and (.name | startswith("rehearsal-staged-"))) | .name' 2>/dev/null | head -n 1)"
+          files="$(cd "$ARCHIVES" && find . -type f | sed 's|^\./||' | sort | tr '\n' ' ')"
+          if [ "${rpath:-}" = ".github/workflows/publish-ryeosd.yml" ] && [ "${rstatus:-}" = completed ] \
+             && [ "${rconclusion:-}" = success ] && [ -n "$staged" ] && [ "$staged" = "rehearsal-staged-${rsha:-none}" ]; then
+            pass 1 "run $RUN_ID is a successful publish-ryeosd rehearsal at ${rsha}, event ${revent}; artifacts: $files"
+          else
+            bad 1 "run $RUN_ID is not a successful publish-ryeosd rehearsal with its staged artifacts (workflow '${rname:-?}', path '${rpath:-?}', status '${rstatus:-?}', conclusion '${rconclusion:-?}', head '${rsha:-?}', staged dir '${staged:-none}'): $meta; files: $files"
+          fi
+
+          # 2. Each archive has its own .sha256 and it verifies. This is
+          # transfer integrity only; signatures are checked at step 6.
+          bundles=""; node=""; n_archives=0; unverified=""
+          while IFS= read -r f; do
+            n_archives=$((n_archives + 1))
+            case "$f" in *ryeos-bundles-*) bundles="$f" ;; esac
+            case "$f" in *ryeosd*|*ryeos-node*) node="$f" ;; esac
+            if [ ! -f "$f.sha256" ] || ! (cd "$(dirname "$f")" && sha256sum -c "$(basename "$f").sha256" >/dev/null 2>&1); then
+              unverified="$unverified $(basename "$f")"
+            fi
+          done < <(find "$ARCHIVES" -type f \( -name '*.tar.gz' -o -name '*.tar.zst' -o -name '*.tgz' \) | sort)
+          if [ -n "$bundles" ] && [ -n "$node" ] && [ -z "$unverified" ]; then
+            pass 2 "$n_archives archive(s), each verified against its own .sha256 (transfer integrity only; signatures are checked at step 6)"
+          else
+            bad 2 "bundles archive: ${bundles:-missing}; node archive: ${node:-missing}; archives: $n_archives; without a verifying .sha256:${unverified:- none}"
+          fi
+          line "step 2 note: where a host without the AUR package places the bundles archive is not stated by the archive; recorded as found"
+
+          # 3. Linux 6.9 or later on x86-64, glibc at the node's floor. The
+          # numbers below (kernel 6.9, glibc 2.34) are a copy of KERNEL_FLOOR
+          # and GLIBC_FLOOR in crates/kernel/lillux/src/host_floor.rs: change
+          # them together.
+          kernel="$(uname -r)"
+          arch="$(uname -m)"
+          glibc="$(getconf GNU_LIBC_VERSION 2>&1)"
+          gv="${glibc#glibc }"; gmajor="${gv%%.*}"; grest="${gv#*.}"; gminor="${grest%%[!0-9]*}"
+          major="${kernel%%.*}"; rest="${kernel#*.}"; minor="${rest%%[!0-9]*}"
+          kok=0; gok=0
+          if [ "$major" -gt 6 ] || { [ "$major" -eq 6 ] && [ "$minor" -ge 9 ]; }; then kok=1; fi
+          if [ "$gmajor" -gt 2 ] || { [ "$gmajor" -eq 2 ] && [ "$gminor" -ge 34 ]; }; then gok=1; fi
+          if [ "$arch" = x86_64 ] && [ "$kok" = 1 ] && [ "$gok" = 1 ]; then
+            pass 3 "kernel $kernel (floor 6.9), $arch, $glibc (floor 2.34)"
+          else
+            bad 3 "kernel $kernel (floor 6.9, ok=$kok), $arch (x86_64 needed), $glibc (floor 2.34, ok=$gok)"
+          fi
+
+          # 4. python3 on PATH.
+          if py="$(command -v python3)"; then
+            pass 4 "$py: $(python3 --version 2>&1)"
+          else
+            bad 4 "python3 is not on PATH"
+          fi
+
+          # 5. A pty at 40x12 can be made, the user is unprivileged, and
+          # unprivileged user, mount and pid namespaces are allowed.
+          size="$(script -qec 'stty cols 40 rows 12; stty size' /dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+          if [ "$size" = "12 40" ] && [ "$(id -u)" -ne 0 ]; then
+            term=ok
+          else
+            term="pty at 40x12 reports '${size:-none}', uid $(id -u)"
+          fi
+          nserr="$(unshare --user --map-root-user --mount --pid --fork true 2>&1)" && ns=ok || ns="refused: ${nserr:-no message}"
+          apparmor="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>&1)"
+          maxns="$(sysctl -n user.max_user_namespaces 2>&1)"
+          if [ "$term" = ok ] && [ "$ns" = ok ]; then
+            pass 5 "a pty can be made at 40x12 (not a user's terminal), unprivileged user, user/mount/pid namespaces allowed; kernel.apparmor_restrict_unprivileged_userns=$apparmor, user.max_user_namespaces=$maxns; the new mount API is probed by the archive's own init at step 6"
+          else
+            bad 5 "pty: $term; namespaces: $ns; kernel.apparmor_restrict_unprivileged_userns=$apparmor, user.max_user_namespaces=$maxns"
+          fi
+
+          line "steps 6 to 12 are not run here"
+          exit "$fail"

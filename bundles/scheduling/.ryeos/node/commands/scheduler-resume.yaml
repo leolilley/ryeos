@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:25:12Z:bf162df6c7da5165086140b0acb442b0af27871a88b1f053c4321eb6467cb20d:ed25519.C00zwRvhMOdS8olZg15lZaqp0WWSuXmHxSUyXXC5ZkMN7OMmriJTJS4ukHcHlJsf3maB+2dq9G5ipwScaQwDDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- scheduler
+- resume
+description: Resume a paused schedule
+forms:
+- slots:
+  - field: schedule_id
+dispatch:
+  kind: execute_ref
+  execute: service:scheduler/resume

@@ -1,0 +1,32 @@
+# ryeos:signed:2026-12-18T16:24:54Z:da1587f8ec2c3933e6e9a8f63ca31f489f70991908ccdace0fc21243b957df85:ed25519.mU9DAE6oUCP7w/CPG3V7VWYAoogB5OBSrL1ZycvskYn+34+TKBfWj8PDjqDk2k4IKx+tCUF8eDHoTEC1MjeVDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "1.0.0"
+category: "ryeos/core/markdown"
+description: "Directive parser: extracts YAML header (frontmatter or fenced block) and body from markdown"
+handler: "handler:ryeos/core/yaml-header-document"
+parser_api_version: 1
+parser_config:
+  require_header: true
+  body_field: body
+  forms:
+    - kind: frontmatter
+      delimiter: "---"
+    - kind: fenced_block
+      language: yaml
+cache:
+  mode: content_addressed
+output_schema:
+  root_type: mapping
+  required:
+    body:
+      type: single
+      prim: string
+  optional:
+    extends:
+      type: union
+      prims: [string, "null"]
+    requires:
+      type: single
+      prim: mapping
+    context:
+      type: single
+      prim: mapping
