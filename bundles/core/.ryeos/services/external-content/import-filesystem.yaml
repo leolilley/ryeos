@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-24T09:38:27Z:2795d3c2786c07598007d3c4a9978d9aa066ca9cfe421d8c45561173fee7b36f:ed25519.jNmGIdR5UVLdcoZkpYHzEaFTz/ZR8OjFCoudMbDTeDOv7BmNhUYKws5chPgFu2pn6Hthcy8wEvxg/L3tBXygAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.import-filesystem
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/import-filesystem"]
+exact_grant: true
+schema:
+  root: string
+  path: string
+  shape: string
+  storage: string
+  maximum_bytes: integer
+  expected_file_sha256: string?
+  hold: string?
+description: "Stage bounded content from a root the node's policy admits on its own disk; a host path is node data, so the call needs the capability named exactly, held at scope any and counted only for a request on the node's own machine"
+disclosure: {}

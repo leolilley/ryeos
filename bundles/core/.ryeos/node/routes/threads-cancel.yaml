@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:41Z:31cbcee73ec88a9ddd5ec471b4026c06d6b6498a4b3dbe380d7602ecf50f7eee:ed25519.jF2Yy2ja0Kb/YkxOnF5PsNyHTCKhU1vwdzzIKaa/yMPn6QctDuq0G2G4ff51w1CLmi27NnJ6kRCZLkCm+rAiBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: threads/cancel
+path: /threads/{thread_id}/cancel
+methods:
+  - POST
+auth: ryeos_signed
+limits:
+  body_bytes_max: 0
+  timeout_ms: 30000
+  concurrent_max: 64
+response:
+  mode: json
+  source: service:threads/cancel
+  source_config:
+    thread_id: "${path.thread_id}"
