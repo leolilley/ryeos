@@ -1,0 +1,52 @@
+# ryeos:signed:2026-12-23T08:06:04Z:07c6a26e599a344ab406b526172e17b619a9786831dad195d39715320c01a4b9:ed25519.LeM9uHSxcQ262QwZki2dgiJGVFYVlPIKDWH+e0zbNVFGiV28znWqiRtfYtI8SoWH7gL+mH8jMCnjxxZJDIoqCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "scheduler"
+name: "list"
+kind: service
+endpoint: scheduler.list
+owner:
+  record_kind: schedule
+  of: caller
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.scheduler/list"]
+description: "List all registered schedules"
+disclosure:
+  principal:
+    - "/identity_filtered"
+    - "/node_owned_included"
+    - "/anonymous"
+    - "/schedules/*/schedule_id"
+    - "/schedules/*/item_ref"
+    - "/schedules/*/schedule_type"
+    - "/schedules/*/expression"
+    - "/schedules/*/timezone"
+    - "/schedules/*/enabled"
+    - "/schedules/*/registered_at"
+    - "/schedules/*/misfire_policy"
+    - "/schedules/*/overlap_policy"
+    - "/schedules/*/lateness_grace_secs"
+    - "/schedules/*/last_scheduled_at"
+    - "/schedules/*/last_reserved_at"
+    - "/schedules/*/last_dispatched_at"
+    - "/schedules/*/last_fire_status"
+    - "/schedules/*/last_fire_outcome"
+    - "/schedules/*/current_due_at"
+    - "/schedules/*/current_due_within_grace"
+    - "/schedules/*/misfire_horizon_exclusive"
+    - "/schedules/*/next_fire_at"
+    - "/schedules/*/cursor_last_scheduled_at"
+    - "/schedules/*/cursor_next_fire_at"
+    - "/schedules/*/cursor_updated_at"
+    - "/schedules/*/cursor_fresh"
+    - "/schedules/*/decision"
+    - "/schedules/*/lifetime_exhausted"
+    - "/schedules/*/total_fires"
+  free_text:
+    - "/note"
+    - "/schedules/*/last_fire_reason"
+    - "/schedules/*/decision_reason"
+  max_items: 2048
+  max_result_bytes: 1048576

@@ -1,0 +1,18 @@
+# The variables systemd itself puts in a service's environment (systemd.exec(5),
+# "Environment Variables in Spawned Processes", for the floor version, 254),
+# beyond the ones a unit lists. One name per line. The unit test in systemd.rs
+# and the installed smoke (tests/e2e/installed-resume/smoke.sh) both read this
+# file, so there is one list.
+PATH
+LANG
+INVOCATION_ID
+JOURNAL_STREAM
+SYSLOG_IDENTIFIER
+SYSTEMD_EXEC_PID
+MANAGERPID
+NOTIFY_SOCKET
+LISTEN_PID
+LISTEN_FDS
+LISTEN_FDNAMES
+MEMORY_PRESSURE_WATCH
+MEMORY_PRESSURE_WRITE

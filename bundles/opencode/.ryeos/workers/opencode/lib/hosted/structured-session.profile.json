@@ -1,0 +1,785 @@
+{
+  "schema_version": 13,
+  "external_candidate": null,
+  "transport": "http_sse",
+  "http_sse": {
+    "username_env": "OPENCODE_SERVER_USERNAME",
+    "password_env": "OPENCODE_SERVER_PASSWORD",
+    "seed_path_env": "OPENCODE_CONFIG",
+    "listener_stdout_prefix": "opencode server listening on http://127.0.0.1:",
+    "readiness_path": "/global/health",
+    "readiness_schema": "schema/EmptyRequest.json",
+    "event_path": "/event",
+    "event_type_pointer": "/type",
+    "event_properties_pointer": "/properties",
+    "ignored_notification_projection": "envelope"
+  },
+  "configuration_authority": "immutable_argv",
+  "workload_realization_id": "opencode",
+  "workload_executable": "opencode",
+  "workload_args": [
+    "serve",
+    "--pure",
+    "--hostname",
+    "127.0.0.1",
+    "--port",
+    "0"
+  ],
+  "workload_home_env": "RYEOS_WORKLOAD_HOME",
+  "required_process_environment": [
+    "OPENCODE_CONFIG_CONTENT"
+  ],
+  "workload_client": null,
+  "baseline_config": "opencode.baseline.json",
+  "baseline_destination": "opencode.json",
+  "auxiliary_configs": [],
+  "runtime_configs": [],
+  "configuration_absence": {
+    "absolute_paths": [],
+    "startup_ancestor_paths": [],
+    "route_ancestor_paths": []
+  },
+  "portable_state": null,
+  "credential_subject": null,
+  "initialization": [],
+  "recovery": {
+    "resume_route": "session.resume",
+    "inspect_route": "session.read",
+    "route_sets": [
+      "session"
+    ]
+  },
+  "route_sets": {
+    "enrollment": [
+      "credential.auth.remove",
+      "credential.providers.read"
+    ],
+    "session": [
+      "credential.providers.read",
+      "session.persist",
+      "session.read",
+      "session.resume",
+      "session.start",
+      "turn.interrupt",
+      "turn.start"
+    ]
+  },
+  "routes": [
+    {
+      "id": "credential.auth.remove",
+      "method": "credential.auth.remove",
+      "effect_class": "credential_delete",
+      "http_method": "DELETE",
+      "http_path": "/auth/{provider}",
+      "http_body_schema": "schema/EmptyRequest.json",
+      "http_path_parameters": {
+        "provider": {"source": "input", "field": "provider"}
+      },
+      "request_schema": "schema/ProviderInput.json",
+      "response_schema": "schema/AuthRemoveResponse.json",
+      "fixed_params": {},
+      "workspace_fields": [],
+      "forbidden_non_null_fields": [],
+      "response_predicates": [],
+      "observations": [],
+      "result_retention": "ephemeral",
+      "ceremony": "clear",
+      "forbidden_fields": [],
+      "post_success_routes": [],
+      "progress_notifications": [],
+      "audience": "public"
+    },
+    {
+      "id": "credential.providers.read",
+      "method": "credential.providers.read",
+      "effect_class": "credential_read",
+      "http_method": "GET",
+      "http_path": "/provider",
+      "http_body_schema": "schema/EmptyRequest.json",
+      "http_path_parameters": {},
+      "request_schema": "schema/EmptyRequest.json",
+      "response_schema": "schema/ProviderListResponse.json",
+      "fixed_params": {},
+      "workspace_fields": [],
+      "forbidden_non_null_fields": [],
+      "response_predicates": [],
+      "observations": [],
+      "result_retention": "ephemeral",
+      "ceremony": null,
+      "forbidden_fields": [],
+      "post_success_routes": [],
+      "progress_notifications": [],
+      "audience": "public"
+    },
+    {
+      "id": "session.start",
+      "method": "session.start",
+      "effect_class": "external_effect",
+      "http_method": "POST",
+      "http_path": "/session",
+      "http_body_schema": "schema/SessionCreateRequest.json",
+      "http_path_parameters": {},
+      "request_schema": "schema/SessionCreateRequest.json",
+      "response_schema": "schema/SessionCreateResponse.json",
+      "fixed_params": {},
+      "workspace_fields": [],
+      "forbidden_non_null_fields": [
+        "parentID"
+      ],
+      "forbidden_fields": [
+        "agent",
+        "model"
+      ],
+      "response_predicates": [],
+      "observations": [
+        {
+          "when": [],
+          "value": {
+            "op": "object",
+            "fields": {
+              "kind": {
+                "op": "literal",
+                "value": "remote_thread"
+              },
+              "id": {
+                "op": "pointer",
+                "pointer": "/response/result/id",
+                "max_string_bytes": 256
+              }
+            }
+          }
+        }
+      ],
+      "result_retention": "ephemeral",
+      "ceremony": null,
+      "session_binding": {
+        "action": "bind_new",
+        "request_field": null,
+        "response_pointer": "/result/id"
+      },
+      "post_success_routes": [
+        "session.persist"
+      ],
+      "progress_notifications": [],
+      "audience": "public"
+    },
+    {
+      "id": "session.persist",
+      "method": "session.persist",
+      "audience": "runtime",
+      "effect_class": "session_mutation",
+      "http_method": "PATCH",
+      "http_path": "/session/{session_id}",
+      "http_body_schema": "schema/SessionUpdateRequest.json",
+      "http_path_parameters": {
+        "session_id": {"source": "bound_session"}
+      },
+      "request_schema": "schema/EmptyRequest.json",
+      "response_schema": "schema/SessionUpdateResponse.json",
+      "fixed_params": {
+        "title": "RyeOS hosted session"
+      },
+      "workspace_fields": [],
+      "forbidden_non_null_fields": [],
+      "forbidden_fields": [],
+      "response_predicates": [],
+      "observations": [],
+      "result_retention": "ephemeral",
+      "ceremony": null,
+      "session_binding": {
+        "action": "require",
+        "request_field": "sessionID",
+        "response_pointer": null
+      },
+      "post_success_routes": [],
+      "progress_notifications": []
+    },
+    {
+      "id": "session.read",
+      "method": "session.read",
+      "audience": "runtime",
+      "effect_class": "pure_read",
+      "http_method": "GET",
+      "http_path": "/session/{session_id}",
+      "http_body_schema": "schema/EmptyRequest.json",
+      "http_path_parameters": {
+        "session_id": {"source": "bound_session"}
+      },
+      "request_schema": "schema/EmptyRequest.json",
+      "response_schema": "schema/SessionGetResponse.json",
+      "fixed_params": {},
+      "workspace_fields": [],
+      "forbidden_non_null_fields": [],
+      "response_predicates": [],
+      "observations": [],
+      "result_retention": "ephemeral",
+      "ceremony": null,
+      "session_binding": {
+        "action": "require",
+        "request_field": "sessionID",
+        "response_pointer": null
+      },
+      "forbidden_fields": [],
+      "post_success_routes": [],
+      "progress_notifications": []
+    },
+    {
+      "id": "session.resume",
+      "method": "session.resume",
+      "audience": "runtime",
+      "effect_class": "session_mutation",
+      "http_method": "GET",
+      "http_path": "/session/{session_id}",
+      "http_body_schema": "schema/EmptyRequest.json",
+      "http_path_parameters": {
+        "session_id": {"source": "input", "field": "sessionID"}
+      },
+      "request_schema": "schema/SessionIdInput.json",
+      "response_schema": "schema/SessionGetResponse.json",
+      "fixed_params": {},
+      "workspace_fields": [],
+      "forbidden_non_null_fields": [],
+      "response_predicates": [],
+      "observations": [
+        {
+          "when": [],
+          "value": {
+            "op": "object",
+            "fields": {
+              "kind": {
+                "op": "literal",
+                "value": "remote_thread_recovered"
+              },
+              "id": {
+                "op": "pointer",
+                "pointer": "/response/result/id",
+                "max_string_bytes": 256
+              }
+            }
+          }
+        }
+      ],
+      "result_retention": "ephemeral",
+      "ceremony": null,
+      "session_binding": {
+        "action": "bind_expected",
+        "request_field": "sessionID",
+        "response_pointer": "/result/id"
+      },
+      "forbidden_fields": [],
+      "post_success_routes": [],
+      "progress_notifications": []
+    },
+    {
+      "id": "turn.start",
+      "method": "turn.start",
+      "turn_start": true,
+      "effect_class": "external_effect",
+      "http_method": "POST",
+      "http_path": "/session/{session_id}/prompt_async",
+      "http_body_schema": "schema/PromptAsyncRequest.json",
+      "http_path_parameters": {
+        "session_id": {"source": "bound_session"}
+      },
+      "request_schema": "schema/PromptAsyncRequest.json",
+      "response_schema": "schema/SessionGetResponse.json",
+      "fixed_params": {
+        "agent": "build"
+      },
+      "workspace_fields": [],
+      "forbidden_non_null_fields": [],
+      "forbidden_fields": [
+        "command",
+        "model",
+        "system",
+        "tools",
+        "variant"
+      ],
+      "response_predicates": [],
+      "observations": [],
+      "result_retention": "ephemeral",
+      "ceremony": null,
+      "session_binding": {
+        "action": "require",
+        "request_field": "sessionID",
+        "response_pointer": null
+      },
+      "post_success_routes": [],
+      "progress_notifications": [],
+      "audience": "public"
+    },
+    {
+      "id": "turn.interrupt",
+      "method": "turn.interrupt",
+      "effect_class": "external_effect",
+      "http_method": "POST",
+      "http_path": "/session/{session_id}/abort",
+      "http_body_schema": "schema/EmptyRequest.json",
+      "http_path_parameters": {
+        "session_id": {"source": "bound_session"}
+      },
+      "request_schema": "schema/EmptyRequest.json",
+      "response_schema": "schema/SessionAbortResponse.json",
+      "fixed_params": {},
+      "workspace_fields": [],
+      "forbidden_non_null_fields": [],
+      "response_predicates": [],
+      "observations": [],
+      "result_retention": "ephemeral",
+      "ceremony": null,
+      "session_binding": {
+        "action": "require",
+        "request_field": "sessionID",
+        "response_pointer": null
+      },
+      "forbidden_fields": [],
+      "post_success_routes": [],
+      "progress_notifications": [],
+      "audience": "public"
+    }
+  ],
+  "notifications": [
+    {
+      "method": "session.created",
+      "schema": "schema/SessionCreatedParams.json",
+      "upstream_session_pointer": "/message/params/sessionID",
+      "event_type": "session.created",
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "session_id": {
+            "op": "pointer",
+            "pointer": "/message/params/sessionID"
+          }
+        }
+      },
+      "observations": [],
+      "ceremony_clear": false,
+      "result": false,
+      "result_cost": null,
+      "result_status": null
+    },
+    {
+      "method": "session.idle",
+      "schema": "schema/SessionIdleParams.json",
+      "upstream_session_pointer": "/message/params/sessionID",
+      "ends_unstarted_turn": true,
+      "event_type": "session.idle",
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "session_id": {
+            "op": "pointer",
+            "pointer": "/message/params/sessionID",
+            "max_string_bytes": 256
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "optional": true,
+            "max_string_bytes": 256
+          }
+        }
+      },
+      "observations": [
+        {
+          "when": [
+            {
+              "pointer": "/bridge/turn",
+              "equals": "running"
+            }
+          ],
+          "value": {
+            "op": "object",
+            "fields": {
+              "kind": {
+                "op": "literal",
+                "value": "state"
+              },
+              "expected": {
+                "op": "literal",
+                "value": "turn_running"
+              },
+              "next": {
+                "op": "literal",
+                "value": "idle"
+              },
+              "completed_turn_id": {
+                "op": "pointer",
+                "pointer": "/bridge/turn_id",
+                "max_string_bytes": 256
+              }
+            }
+          }
+        }
+      ],
+      "ceremony_clear": false,
+      "result": true,
+      "result_cost": null,
+      "result_status": null
+    },
+    {
+      "method": "session.next.prompted",
+      "schema": "schema/SessionNextPromptedParams.json",
+      "upstream_session_pointer": "/message/params/sessionID",
+      "event_type": "session.next.prompted",
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "session_id": {
+            "op": "pointer",
+            "pointer": "/message/params/sessionID"
+          },
+          "message_id": {
+            "op": "pointer",
+            "pointer": "/message/params/messageID"
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          }
+        }
+      },
+      "observations": [
+        {
+          "when": [
+            {
+              "pointer": "/bridge/turn",
+              "equals": "starting"
+            }
+          ],
+          "value": {
+            "op": "object",
+            "fields": {
+              "kind": {
+                "op": "literal",
+                "value": "state"
+              },
+              "expected": {
+                "op": "literal",
+                "value": "idle"
+              },
+              "next": {
+                "op": "literal",
+                "value": "turn_running"
+              },
+              "turn_id": {
+                "op": "pointer",
+                "pointer": "/bridge/turn_id",
+                "max_string_bytes": 256
+              }
+            }
+          }
+        }
+      ],
+      "ceremony_clear": false,
+      "result": false,
+      "result_cost": null,
+      "result_status": null
+    },
+    {
+      "method": "session.next.text.delta",
+      "schema": "schema/SessionNextTextDeltaParams.json",
+      "upstream_session_pointer": "/message/params/sessionID",
+      "event_type": "session.next.text.delta",
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "session_id": {
+            "op": "pointer",
+            "pointer": "/message/params/sessionID"
+          },
+          "delta_digest": {
+            "op": "digest",
+            "pointer": "/message/params/delta"
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          }
+        }
+      },
+      "observations": [],
+      "ceremony_clear": false,
+      "result": false,
+      "result_cost": null,
+      "result_status": null
+    },
+    {
+      "method": "session.next.tool.called",
+      "schema": "schema/SessionNextToolCalledParams.json",
+      "upstream_session_pointer": "/message/params/sessionID",
+      "event_type": "session.next.tool.called",
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "session_id": {
+            "op": "pointer",
+            "pointer": "/message/params/sessionID"
+          },
+          "tool": {
+            "op": "pointer",
+            "pointer": "/message/params/tool",
+            "optional": true,
+            "max_string_bytes": 256
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          }
+        }
+      },
+      "observations": [],
+      "ceremony_clear": false,
+      "result": false,
+      "result_cost": null,
+      "result_status": null
+    },
+    {
+      "method": "session.error",
+      "schema": "schema/SessionErrorParams.json",
+      "event_type": "session.error",
+      "ends_unstarted_turn": true,
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "observed": {
+            "op": "literal",
+            "value": true
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "optional": true,
+            "max_string_bytes": 256
+          }
+        }
+      },
+      "observations": [
+        {
+          "when": [
+            {
+              "pointer": "/bridge/turn",
+              "equals": "running"
+            }
+          ],
+          "value": {
+            "op": "object",
+            "fields": {
+              "kind": {
+                "op": "literal",
+                "value": "state"
+              },
+              "expected": {
+                "op": "literal",
+                "value": "turn_running"
+              },
+              "next": {
+                "op": "literal",
+                "value": "idle"
+              },
+              "completed_turn_id": {
+                "op": "pointer",
+                "pointer": "/bridge/turn_id",
+                "max_string_bytes": 256
+              }
+            }
+          }
+        }
+      ],
+      "ceremony_clear": false,
+      "result": false,
+      "result_cost": null,
+      "result_status": null
+    },
+    {
+      "method": "installation.update-available",
+      "schema": "schema/InstallationUpdateAvailableParams.json",
+      "event_type": "installation.update-available",
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "observed": {
+            "op": "literal",
+            "value": true
+          }
+        }
+      },
+      "observations": [],
+      "ceremony_clear": false,
+      "result": false,
+      "result_cost": null,
+      "result_status": null
+    }
+  ],
+  "ignored_notifications": [
+    {"method": "catalog.updated", "schema": "schema/EventCatalogUpdated.json"},
+    {"method": "command.executed", "schema": "schema/EventCommandExecuted.json"},
+    {"method": "file.edited", "schema": "schema/EventFileEdited.json"},
+    {"method": "file.watcher.updated", "schema": "schema/EventFileWatcherUpdated.json"},
+    {"method": "global.disposed", "schema": "schema/EventGlobalDisposed.json"},
+    {"method": "installation.updated", "schema": "schema/EventInstallationUpdated.json"},
+    {"method": "integration.connection.updated", "schema": "schema/EventIntegrationConnectionUpdated.json"},
+    {"method": "integration.updated", "schema": "schema/EventIntegrationUpdated.json"},
+    {"method": "lsp.updated", "schema": "schema/EventLspUpdated.json"},
+    {"method": "mcp.browser.open.failed", "schema": "schema/EventMcpBrowserOpenFailed.json"},
+    {"method": "mcp.tools.changed", "schema": "schema/EventMcpToolsChanged.json"},
+    {"method": "message.part.delta", "schema": "schema/EventMessagePartDelta.json"},
+    {"method": "message.part.removed", "schema": "schema/EventMessagePartRemoved.json"},
+    {"method": "message.part.updated", "schema": "schema/EventMessagePartUpdated.json"},
+    {"method": "message.removed", "schema": "schema/EventMessageRemoved.json"},
+    {"method": "message.updated", "schema": "schema/EventMessageUpdated.json"},
+    {"method": "models-dev.refreshed", "schema": "schema/EventModels-devRefreshed.json"},
+    {"method": "permission.asked", "schema": "schema/EventPermissionAsked.json"},
+    {"method": "permission.replied", "schema": "schema/EventPermissionReplied.json"},
+    {"method": "permission.v2.replied", "schema": "schema/EventPermissionV2Replied.json"},
+    {"method": "plugin.added", "schema": "schema/EventPluginAdded.json"},
+    {"method": "project.directories.updated", "schema": "schema/EventProjectDirectoriesUpdated.json"},
+    {"method": "project.updated", "schema": "schema/EventProjectUpdated.json"},
+    {"method": "pty.created", "schema": "schema/EventPtyCreated.json"},
+    {"method": "pty.deleted", "schema": "schema/EventPtyDeleted.json"},
+    {"method": "pty.exited", "schema": "schema/EventPtyExited.json"},
+    {"method": "pty.updated", "schema": "schema/EventPtyUpdated.json"},
+    {"method": "question.asked", "schema": "schema/EventQuestionAsked.json"},
+    {"method": "question.rejected", "schema": "schema/EventQuestionRejected.json"},
+    {"method": "question.replied", "schema": "schema/EventQuestionReplied.json"},
+    {"method": "question.v2.asked", "schema": "schema/EventQuestionV2Asked.json"},
+    {"method": "question.v2.rejected", "schema": "schema/EventQuestionV2Rejected.json"},
+    {"method": "question.v2.replied", "schema": "schema/EventQuestionV2Replied.json"},
+    {"method": "reference.updated", "schema": "schema/EventReferenceUpdated.json"},
+    {"method": "server.connected", "schema": "schema/EventServerConnected.json"},
+    {"method": "server.instance.disposed", "schema": "schema/EventServerInstanceDisposed.json"},
+    {"method": "session.compacted", "schema": "schema/EventSessionCompacted.json"},
+    {"method": "session.deleted", "schema": "schema/EventSessionDeleted.json"},
+    {"method": "session.diff", "schema": "schema/EventSessionDiff.json"},
+    {"method": "session.next.agent.switched", "schema": "schema/EventSessionNextAgentSwitched.json"},
+    {"method": "session.next.compaction.delta", "schema": "schema/EventSessionNextCompactionDelta.json"},
+    {"method": "session.next.compaction.ended", "schema": "schema/EventSessionNextCompactionEnded.json"},
+    {"method": "session.next.compaction.started", "schema": "schema/EventSessionNextCompactionStarted.json"},
+    {"method": "session.next.context.updated", "schema": "schema/EventSessionNextContextUpdated.json"},
+    {"method": "session.next.model.switched", "schema": "schema/EventSessionNextModelSwitched.json"},
+    {"method": "session.next.moved", "schema": "schema/EventSessionNextMoved.json"},
+    {"method": "session.next.prompt.admitted", "schema": "schema/EventSessionNextPromptAdmitted.json"},
+    {"method": "session.next.reasoning.delta", "schema": "schema/EventSessionNextReasoningDelta.json"},
+    {"method": "session.next.reasoning.ended", "schema": "schema/EventSessionNextReasoningEnded.json"},
+    {"method": "session.next.reasoning.started", "schema": "schema/EventSessionNextReasoningStarted.json"},
+    {"method": "session.next.retried", "schema": "schema/EventSessionNextRetried.json"},
+    {"method": "session.next.revert.cleared", "schema": "schema/EventSessionNextRevertCleared.json"},
+    {"method": "session.next.revert.committed", "schema": "schema/EventSessionNextRevertCommitted.json"},
+    {"method": "session.next.revert.staged", "schema": "schema/EventSessionNextRevertStaged.json"},
+    {"method": "session.next.shell.ended", "schema": "schema/EventSessionNextShellEnded.json"},
+    {"method": "session.next.shell.started", "schema": "schema/EventSessionNextShellStarted.json"},
+    {"method": "session.next.step.ended", "schema": "schema/EventSessionNextStepEnded.json"},
+    {"method": "session.next.step.failed", "schema": "schema/EventSessionNextStepFailed.json"},
+    {"method": "session.next.step.started", "schema": "schema/EventSessionNextStepStarted.json"},
+    {"method": "session.next.synthetic", "schema": "schema/EventSessionNextSynthetic.json"},
+    {"method": "session.next.text.ended", "schema": "schema/EventSessionNextTextEnded.json"},
+    {"method": "session.next.text.started", "schema": "schema/EventSessionNextTextStarted.json"},
+    {"method": "session.next.tool.failed", "schema": "schema/EventSessionNextToolFailed.json"},
+    {"method": "session.next.tool.input.delta", "schema": "schema/EventSessionNextToolInputDelta.json"},
+    {"method": "session.next.tool.input.ended", "schema": "schema/EventSessionNextToolInputEnded.json"},
+    {"method": "session.next.tool.input.started", "schema": "schema/EventSessionNextToolInputStarted.json"},
+    {"method": "session.next.tool.progress", "schema": "schema/EventSessionNextToolProgress.json"},
+    {"method": "session.next.tool.success", "schema": "schema/EventSessionNextToolSuccess.json"},
+    {"method": "session.status", "schema": "schema/EventSessionStatus.json"},
+    {"method": "session.updated", "schema": "schema/EventSessionUpdated.json"},
+    {"method": "todo.updated", "schema": "schema/EventTodoUpdated.json"},
+    {"method": "tui.command.execute", "schema": "schema/EventTuiCommandExecute.json"},
+    {"method": "tui.prompt.append", "schema": "schema/EventTuiPromptAppend.json"},
+    {"method": "tui.session.select", "schema": "schema/EventTuiSessionSelect.json"},
+    {"method": "tui.toast.show", "schema": "schema/EventTuiToastShow.json"},
+    {"method": "vcs.branch.updated", "schema": "schema/EventVcsBranchUpdated.json"},
+    {"method": "workspace.failed", "schema": "schema/EventWorkspaceFailed.json"},
+    {"method": "workspace.ready", "schema": "schema/EventWorkspaceReady.json"},
+    {"method": "workspace.status", "schema": "schema/EventWorkspaceStatus.json"},
+    {"method": "worktree.failed", "schema": "schema/EventWorktreeFailed.json"},
+    {"method": "worktree.ready", "schema": "schema/EventWorktreeReady.json"}
+  ],
+  "server_requests": [
+    {
+      "method": "permission.v2.asked",
+      "schema": "schema/PermissionV2AskedParams.json",
+      "operation_class": "additional_permissions",
+      "correlation": {
+        "upstream_session_pointer": "/message/params/sessionID",
+        "operation_pointer": "/message/params/id"
+      },
+      "responses": {
+        "accept": {
+          "reply": {
+            "op": "literal",
+            "value": {
+              "response": "once"
+            }
+          },
+          "worker_option_label": "once",
+          "worker_option_scope": "once"
+        },
+        "decline": {
+          "reply": {
+            "op": "literal",
+            "value": {
+              "response": "reject"
+            }
+          },
+          "worker_option_label": "reject",
+          "worker_option_scope": "once"
+        },
+        "expire": {
+          "reply": {
+            "op": "literal",
+            "value": {
+              "response": "reject"
+            }
+          },
+          "worker_option_label": "reject",
+          "worker_option_scope": "once"
+        }
+      },
+      "deny_only": true,
+      "permission_delta_fields": [
+        "/message/params/resources",
+        "/message/params/save"
+      ],
+      "required_review_fields": [
+        "/message/params/action",
+        "/message/params/resources"
+      ],
+      "reply_http_path": "/session/{session_id}/permissions/{request_id}",
+      "display": {
+        "op": "object",
+        "fields": {
+          "thread_id": {
+            "op": "pointer",
+            "pointer": "/message/params/sessionID",
+            "max_string_bytes": 256
+          },
+          "request_id": {
+            "op": "pointer",
+            "pointer": "/message/params/id",
+            "max_string_bytes": 256
+          },
+          "action": {
+            "op": "pointer",
+            "pointer": "/message/params/action",
+            "max_string_bytes": 256
+          },
+          "resources_digest": {
+            "op": "digest",
+            "pointer": "/message/params/resources"
+          }
+        }
+      }
+    }
+  ]
+}
