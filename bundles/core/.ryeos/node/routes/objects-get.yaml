@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:40Z:fb9e64c6a7672d3c5889f794f5bfe8722abb05cfd2906cbe3a5fa45663c60a7e:ed25519.R+EeTTwig46K4y+MkGasimSK7w4Q7H9eJCAqt7FXfjsD44XLmnwjKTfs9ta1cjdkF7qkGBRwI/ZD2KkU+WUlCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: objects/get
+path: /objects/get
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1048576
+  timeout_ms: 30000
+  concurrent_max: 64
+response:
+  mode: json
+  source: service:objects/get
