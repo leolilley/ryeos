@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:05:54Z:2321915a3f0224e0fcf4f29a5bbab146ca087c5df95d82907bdc887d15f916d2:ed25519.8hPcm+joZoV79f3RTdU5J0G6B4UmEgURWMxJvhR3ZzUC/yYVOSjQx5TR7BbqVgjL0j2wlXPNYLV4+DSn+Jr4Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.runtime-snapshot-qualification
+owner:
+  record_kind: qualification_operation
+  request_field: operation_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/runtime-snapshot-qualification"]
+schema:
+  operation_id: string
+description: Read one exact restored qualification operation without provider contact
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
+disclosure: {}

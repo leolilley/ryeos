@@ -1,0 +1,35 @@
+# ryeos:signed:2026-12-25T00:50:32Z:9161c68e6bf8515da44f8bf0002eb1490583166f6a2d30908c534028c9c09c6a:ed25519.sG3yTDEq41F6wd3fBq1/+3iNMoMiu/vWpvqZuyAHKHRNBFyPWTYV8Vd8N1vExm/Vi8nSuXS0pFs3B/J+r1BTBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, reset, policy-generation]
+description: "Replace an obsolete node-policy generation"
+help:
+  usage: "ryeos node reset policy-generation --node-profile <NAME> --host-class <NAME> --confirm [--source <DIR>] [--trust-file <FILE>]... [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node reset policy-generation"
+  options:
+    - flag: --source
+      summary: "Image seed root containing the bundles and `.ryeos/node/init/profiles/`. It is measured; the request pins its digest. Defaults to the bundle tree beside the running binary (`<prefix>/share/ryeos`)"
+    - flag: --node-profile
+      summary: "Exact publisher-signed profile to install (for example `standard`)"
+    - flag: --host-class
+      summary: "Host class the node was initialized under; the replacement profile must declare it. A node's host class does not change"
+    - flag: --trust-file
+      summary: "Additional publisher trust doc(s) needed to verify the replacement profile and selected source bundles. Each must lie inside `--source`: the seed digest is what vouches for it"
+    - flag: --substrate-image-digest
+      summary: "Digest (`sha256:<hex>`) of the substrate image the seed belongs to. Defaults to the image the node recorded when it was initialized"
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --keep-section
+      summary: "Keep this section's installed policy (repeatable). Needed only for a node whose generation predates the operator record, or to keep a section the record does not name; recorded operator sections carry forward on their own"
+    - flag: --reset-section
+      summary: "Take this section from the new profile even if an operator applied it (repeatable)"
+    - flag: --invalidate-binding
+      summary: "Installed binding (`<section>/<id>`) the bundle replacement may leave pinning an artifact it removes (repeatable). A replacement that strands a binding is refused unless each one is named here, and naming one it does not strand is refused too. The binding stays installed and `ryeos node doctor` fails it until it is recomposed"
+    - flag: --confirm
+      summary: "Required acknowledgement that the node's policy generation is replaced: profile sections are taken from the seed, operator-applied sections carry forward unless reset"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_reset_policy_generation
+  resolve: package
+  availability: any
