@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-23T20:00:59Z:848c930edaa90021518528090bb125dced3361548f3dddc17f63a3024c7892fa:ed25519.cF46XHPrj7NG/e7uepl4iboRJsQdrbHPpNoRtky5EHH2pnER3HQzor5dLjEwP/CtfPJVU8Ds+xlrxpoPc68cAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: publication.publish
+owner:
+  record_kind: publication_root
+  request_field: [record.root.manifest_hash, record.root.chain_root_id]
+  when_absent: refused
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.publication/publish"]
+schema:
+  record: object
+  signature: string
+  signer: string
+description: "Record a publication its owner signed with their own key: the node checks the signing key acts for the identity that froze the manifest and the manifest is frozen, then countersigns and stores it. Anything published can be copied and cannot be recalled."
+disclosure:
+  principal:
+    - "/id"
+    - "/record_hash"
+    - "/node_fingerprint"
+    - "/bundle_name"
+    - "/version"
+    - "/not_after"
+    - "/path"
+
