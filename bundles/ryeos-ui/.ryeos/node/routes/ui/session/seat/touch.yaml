@@ -1,0 +1,8 @@
+# ryeos:signed:2026-12-18T16:25:05Z:f66d347b9d525266ed0e2b53126033bcd9508e1255970e4b06a4eef3d0cff701:ed25519.XXbyRedaUeAR2+kXL6O5Gr7Q2105Oyyw8SpUcS+6DK9CoLxBxJXv83wLRs3ARAMEn6SeewEUFKrzpeN/SuuODQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: ui/api/session/seat/touch
+path: /ui/api/session/seat/touch
+methods: [POST]
+auth: browser_session
+limits: { body_bytes_max: 16384, timeout_ms: 10000, concurrent_max: 32 }
+request: { body: json }
+response: { mode: json, source: "service:ui/seat/touch" }
