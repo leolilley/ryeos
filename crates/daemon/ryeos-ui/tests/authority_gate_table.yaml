@@ -1574,21 +1574,9 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
   function: authorize_terminal_publication
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
-  function: authorize_terminal_publication
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
-  function: preauthorize_execution_policy_with
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/bundle_event_service.rs
   function: authorize_bundle_event
