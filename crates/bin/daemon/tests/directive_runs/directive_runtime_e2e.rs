@@ -320,6 +320,22 @@ async fn e2e_directive_runtime_hello_world_succeeds() {
         bodies[0]
     );
 
+    // A directive launch with no stated title stores one derived from its
+    // item ref.
+    let thread_id = body["thread"]["thread_id"]
+        .as_str()
+        .expect("the directive run's thread id");
+    let (status, read) = h
+        .post_execute(
+            "service:threads/get",
+            ".",
+            serde_json::json!({"thread_id": thread_id}),
+        )
+        .await
+        .expect("threads/get");
+    assert!(status.is_success(), "threads/get: {status} {read:#}");
+    assert_eq!(read["result"]["thread"]["title"], "hello", "{read:#}");
+
     drop(project);
     drop(mock);
 }

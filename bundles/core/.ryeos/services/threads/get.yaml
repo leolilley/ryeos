@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:35:14Z:4623c5f7180a3fcede0de728c00c2faedfdd21eb4beb399eabbc73aa4edd1c5a:ed25519./bq0OfX4UtNb3B2hjUYQOmJSO08HFe13qy36zEAlhp1hItTLlu8Tuq3pfJJLe4jG1xFTmvdx7OMciGpzCWUhDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:14:47Z:45bd8d7887f2508e9db5412933441bf9f36de0c86254bd7f86e9493a5250eaa6:ed25519.von9xbPAX+fJUc5EqgjV/t86PqIvwl4f8ReiMVcWkC8Q+MLWd3gyd+74OtJJtxAkFhB0bh7gIuL5bKwERV0TAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "get"
 kind: service
@@ -19,6 +19,7 @@ disclosure:
     - "/thread/chain_root_id"
     - "/thread/kind"
     - "/thread/status"
+    - "/thread/title"
     - "/thread/item_ref"
     - "/thread/executor_ref"
     - "/thread/launch_mode"

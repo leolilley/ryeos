@@ -6805,7 +6805,12 @@ pub async fn run_and_wait(
         params.parent_hook_owned,
         &params.resolved,
         wait_project_authority.clone(),
-        ryeos_app::state_store::NewEventRecord::thread_facet_set_events(&params.initial_facets),
+        ryeos_app::state_store::NewEventRecord::thread_facet_set_events(
+            &ryeos_app::thread_lifecycle::facets_with_default_title(
+                &params.initial_facets,
+                &params.resolved.item_ref,
+            ),
+        ),
         &wait_launch_metadata,
     )
     .map_err(|error| {
@@ -7979,7 +7984,12 @@ pub async fn run_detached(
         params.parent_hook_owned,
         &params.resolved,
         bg_project_authority.clone(),
-        ryeos_app::state_store::NewEventRecord::thread_facet_set_events(&params.initial_facets),
+        ryeos_app::state_store::NewEventRecord::thread_facet_set_events(
+            &ryeos_app::thread_lifecycle::facets_with_default_title(
+                &params.initial_facets,
+                &params.resolved.item_ref,
+            ),
+        ),
         &bg_launch_metadata,
     )
     .map_err(|error| {

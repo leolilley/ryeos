@@ -16,4 +16,5 @@ mod graph_replay_report_e2e;
 mod graph_segment_continuation_e2e;
 mod graph_spawn_smoke;
 mod staged_cache_prefix_e2e;
+mod thread_title_e2e;
 mod walkthrough_e2e;

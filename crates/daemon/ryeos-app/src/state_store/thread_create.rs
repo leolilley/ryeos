@@ -377,8 +377,14 @@ impl StateStore {
         {
             bail!("in-process child initial events must be durable");
         }
-        if initial_events.len() != 1
-            || initial_events[0].event_type != ryeos_state::event_types::THREAD_STARTED
+        // The started event, then at most facet events (a birth title).
+        if initial_events
+            .first()
+            .map(|event| event.event_type.as_str())
+            != Some(ryeos_state::event_types::THREAD_STARTED)
+            || initial_events[1..]
+                .iter()
+                .any(|event| event.event_type != ryeos_state::event_types::THREAD_FACET_SET)
         {
             bail!("in-process child birth requires exactly one thread_started successor event");
         }
@@ -806,7 +812,12 @@ impl StateStore {
             .and_then(|metadata| metadata.launch_driver)
             == Some(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler)
         {
-            if events.len() != 2 || events[1].event_type != ryeos_state::event_types::THREAD_STARTED
+            // The started event, then at most facet events (a birth title).
+            if events.get(1).map(|event| event.event_type.as_str())
+                != Some(ryeos_state::event_types::THREAD_STARTED)
+                || events[2..]
+                    .iter()
+                    .any(|event| event.event_type != ryeos_state::event_types::THREAD_FACET_SET)
             {
                 bail!("in-process root birth requires exactly one thread_started successor event");
             }
