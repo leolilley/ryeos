@@ -1,0 +1,12 @@
+# ryeos:signed:2026-12-18T16:24:25Z:489422db049c855806e76c3cc57ac55d299e034b06fc4b1759cc6515a8ea6369:ed25519.aFjzHPcYnfaWcPILS3QzMylSb+2SUENWdTyyl3iGQmIObRHUp/OXdSCyrgQKXrfOHoFN9PR3YREdS9OHW0C5Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+schema: ryeos.bundle-set-update-request.v1
+category: bundle-release
+operation: stopped_exact_set_update
+catalog_remote: production-bundle-source
+catalog_namespace: ryeos-official
+selection:
+  mode: channel
+  set_name: full
+  channel: stable
+  expected_catalog_publication_attestation_hash: null
+operator_signing_key: /run/ryeos-operator/signing-key.pem
