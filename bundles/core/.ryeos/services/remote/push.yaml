@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:5a1679db16353a2ea2f55f24dcd1eedd482a20d75fab8c8cce82d1f62d4e4905:Jqx/OBERpEx+UTcJ2mNjkRQF+Td9jcHnZdlOFYrLjcbSd5T9FHRD6OwJ69sXtNRXYgW2tRDqfLDMVDX/hS0VDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:49Z:5a1679db16353a2ea2f55f24dcd1eedd482a20d75fab8c8cce82d1f62d4e4905:ed25519.wX5ERKHbo0X7QrG35WohaDba1/syExS1ZtGhnDce95a1cRyb9NkxUT7n6dRRua0dRu4FSeG8khjmTE5SG/BPCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.push
 owner:

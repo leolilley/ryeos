@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-22T11:43:18Z:663265b59e6575bb4855076290611bc173540391bec3128c54386d1f270bafe0:QBAlYjFe0bX1Z7VR6VHku3VFrIqvWd6wvAsm9FzUEPZpvX3/JdVTRdbfonCSKJT4XJi4pMdWF2/UYOj3kojtAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:663265b59e6575bb4855076290611bc173540391bec3128c54386d1f270bafe0:ed25519.YyDtAp9aWFienpaPY68+c+j0kSOt9XK7iVInTLPtM+WGFgI6ebZBWfHl7/pdDGS7xVicdGw8927Zjq+OcELNAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/runtimes
 tags: [runtime, directive, llm, callbacks]

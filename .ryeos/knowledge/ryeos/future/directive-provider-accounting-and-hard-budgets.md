@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:991fadfad9d62758027eb4232ca1ffb1baaef04c8afabb066830d49e9791803b:TgKsZL1m6woAnMqRSEDjk8KcOkbjR6Hk1nPIviAHNV3ZfPOVISc5U7eIRxe+nSWndjq7G1WXngNPyYPMVGLqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:991fadfad9d62758027eb4232ca1ffb1baaef04c8afabb066830d49e9791803b:ed25519.Zs2uJbXD4/aw64en+xVJXrQq8vlDR2CSQ/1OAIfVZ7uhBKfdoUvAc2VF3Wh6JGf1X8+k0XugkhO1IQEG4HLbAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Directive provider accounting and hard budgets
 
 ## Status

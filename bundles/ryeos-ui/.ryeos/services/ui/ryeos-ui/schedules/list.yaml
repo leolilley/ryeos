@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T06:01:08Z:63b4d1b543eebf48ad987c8db486d1f348b2ca4f8ac4d48e2be99d2bc39abac8:f8+3BaWX+Qt7Nd0zAsh/pVI1+6ggk/MPrxHrHjIH0MiSV4/g2el0P5IFxGqpX/LlLBD2jX79bX3i44sfNsp9BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:63b4d1b543eebf48ad987c8db486d1f348b2ca4f8ac4d48e2be99d2bc39abac8:ed25519.rmkw0UnX6R6aRMn4C8yGMnB6TAAXpfJLNWvm8IGPaVaQb+YxRBIh6mm6yXPHv77He1f1JxU67XyMGP0B2a+kDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/schedules/list"]
 name: ryeos-ui/schedules/list

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-07-21T00:24:56Z:30cfeb2bc7699c5cae58b38a2a175215c3e319fc1c79d3a5afd2991cb82fdc63:AYSb5QONtT9VmXmIXKtl4ELJJ8B3k3vY3ubDc9Jdfuq9zyonMycyfP+NLDwrT2GkkD1KQWAfLt2oVSJHIrIGCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:30cfeb2bc7699c5cae58b38a2a175215c3e319fc1c79d3a5afd2991cb82fdc63:ed25519.njYS06+AA82WJYtlnpuNoyvkKkN7Vm9OGkwe+4tN6/q21+kOqpbgKF5ScFvl4eR/+vgSdjG5AgPVOcR4X/9xDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: resolution-pipeline-advanced

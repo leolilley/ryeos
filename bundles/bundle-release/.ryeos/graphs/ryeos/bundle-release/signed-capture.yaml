@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T22:16:49Z:c669715ad866f2023a0a03dd33a4a512243719c7a61bbbf451fe4dd325ab3337:1rFM95qtqK1grVIpJv4yxj65TEIw5XUzYXlE5BfYS8+iFv2a0i0OEu7E31H0uEaHX9hfz22lGAw+ag8IeklzBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:c669715ad866f2023a0a03dd33a4a512243719c7a61bbbf451fe4dd325ab3337:ed25519.RzQ7C4Lx8usPxY8APAlCKFocMaWA0vR7VMGN+vvypJT4zwAaH1bw6qsx676l+ynkPBRD/giygTsCiiCARMZADA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/bundle-release
 description: Materialize the publisher-signed bundle tree as a second admitted product.

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:17:39Z:54a882d758ae64435a2c50cccb7fc6e1fc09a0c065e5812dc3d6329def60e003:8asM9dDRHaLK26G8LgX8gHcI/NmAyPd52ZDRPku3RtavaFgfefIhTht/Rfp8IzJwZNaJCgVrkoASjP9eDVlaDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:01Z:54a882d758ae64435a2c50cccb7fc6e1fc09a0c065e5812dc3d6329def60e003:ed25519.chXtmNJEdtabqUx3mlWW/2T6Sd45PNE41MNWtwTQstBsPUc8mQdzJqpEZmPu7eEPkwLvcCsSvfu0SzBSeSl6Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core

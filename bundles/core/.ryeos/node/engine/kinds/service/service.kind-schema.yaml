@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-15T20:24:28Z:a2eacab5c1b1b43e60f68bcd06a2f12c1fa9b552567e7ba6ea008365e2a9f30d:+4PC76sdfznMR1XRzLKmP3i/RxygveAdqpluZo4lAJAvcGSXHNKYAdw9gGjhwjfc7o6NxWPT6qQCeQ35IBSJDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:39Z:a2eacab5c1b1b43e60f68bcd06a2f12c1fa9b552567e7ba6ea008365e2a9f30d:ed25519.znAl/xqH8o+F/jTG1uCDpoK72QSf/adgHQ3pzNl3KfDuxjIRoj9dzY39ga1U0twMaefaff9eEdAQnqmpsuZxCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/service"
 inventory_policy:
   admission:

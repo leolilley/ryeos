@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:14151d8874ebae2a87688e7df1fb35151b19e33bac1416b2627ca9294eca7b74:ZWeoW/AqBdGBiAZgudrctlpmquhS7Jaz2LXphJgx1wZdLYEPn4ft8Nx4pkxp9+3jjIwjck1jpFlroXLfVkqSAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:14151d8874ebae2a87688e7df1fb35151b19e33bac1416b2627ca9294eca7b74:ed25519.pWlP6cPiQULnHnHyeQiNo0EPwOH1OO33/VxbuWkQLrKXRFCamtijBx+S5YwYzXRI/VKZ6O2Lof0OGi8aZZWODQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future/creative-code-spaces
 name: world-protocol-endgame

@@ -1409,6 +1409,8 @@ fn is_already_validly_signed_operator(
     };
 
     lillux::signature::is_valid_signature_for(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
         &header.signature_b64,
         &header.signer_fingerprint,
@@ -1814,6 +1816,8 @@ mod tests {
         let header = header.unwrap();
         let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         assert!(lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,

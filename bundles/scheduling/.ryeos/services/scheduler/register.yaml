@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:13Z:330733d26a347a3706a24af11b5a346fbef41e1bd1fc5ee09d3ebc934a27213b:uK5taWi9nH79rEq6W3Dqpi6dSzipatw1OaA8vBVk3Y4/6BHATG045+f+/1/qsZ4qn30WGnfnxEkMcXwRFiXDCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:12Z:330733d26a347a3706a24af11b5a346fbef41e1bd1fc5ee09d3ebc934a27213b:ed25519.sJu7RRKaOLSer1AhT44XdSRNOi2mxa6V1n2OQBV9FQnD2+q1hSNef0Y3TeLn1QxK/BGuDqPoNaRAsT3LrscMBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "register"
 kind: service

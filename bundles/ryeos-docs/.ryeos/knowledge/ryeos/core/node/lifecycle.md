@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T08:34:09Z:0ec20125cadb24f3198e8473bc91ad2104e6e29f323f4d70e95d7f91b508d148:rrIuG11fo01ZzvvbIzf7JLx/ViuPQq0xOD1Rq7dI4u+LZxhLzZWmU/XZpt2QFYRcCXWugdKcD6pMaYVyNI62Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:59Z:0ec20125cadb24f3198e8473bc91ad2104e6e29f323f4d70e95d7f91b508d148:ed25519.d09EQqb9DjBkZAZDcMq7FQ2OBriatCPOxTTeHf8bMAmnX8lFdW5fijTpCPY79Et2YadA6H5iayT+Ww4oXErxAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, lifecycle, init, start, stop, status, ryeos-node]
