@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-23T02:23:54Z:2c9f07d09eb84aa69e39a4ae7d9449263045c74e824048ee3c2a4e3c0aa2a413:ed25519.r7VDJ0WmlxrjIKw8eeNthOzrFg1LKt9/hA31vFlzqujKSuItudwsf5lRKwdRNtZ/cBS49pAtSaqWFQWIdOOyAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The node's own role: the acts the node makes on itself that the one check
+# judges. Today that is the work its own maintenance schedules start, which
+# the shipped node policies name as garbage collection; a node-owned schedule
+# fire and the root thread it starts act with that capability. The node's
+# calls to peers are judged by the grant each peer gave this node, and its
+# signatures over receipts and records are not capability acts, so neither
+# is listed. The entry needs the key held on the node's own volume. An owner
+# may replace this list.
+capabilities:
+  - name: ryeos.execute.service.maintenance/gc
+    scope: any
+    conditions:
+      - fact: custody
+        accepted: [node_volume_file]
+expiry_required: false
+notice_before_end_days: 0
+data_period_days: 0
+allow_short_notice_end: false
+leaver_role: none

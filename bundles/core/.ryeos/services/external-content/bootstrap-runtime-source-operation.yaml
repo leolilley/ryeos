@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:05:53Z:5cb6c45bca544fa43b534297d2961d537425dbd14babcc36d412accdeee8c51e:ed25519.9NucMao0D9WIXL8a3dX383Parq7OHIiCDMEM8QTB4MStzrVWuXacWgaRMG7H5XD11UyDlKKOkaOb9yRf+KqOAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.bootstrap-runtime-source-operation
+owner:
+  record_kind: bootstrap_operation
+  request_field: operation_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/bootstrap-runtime-source-operation"]
+schema:
+  operation_id: string
+description: Read the exact retained one-shot bootstrap source operation without issuing provider contact
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
+disclosure: {}

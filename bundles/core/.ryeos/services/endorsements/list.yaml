@@ -1,0 +1,32 @@
+# ryeos:signed:2026-12-23T08:05:52Z:88665ce6131383cdfbc152c7ab79c064868cd0239c94fbab07a3d76fa4dbf9cf:ed25519.spi0Vh8OSFYW+qNz8dVLZmXRot75tqfPGRwR3VzZPA46jTlEaric9Pf4rAGR7SLNAtUXvnmGnKer80FN6w4OAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: endorsements.list
+owner:
+  record_kind: project
+  of: caller
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.endorsements/list"]
+schema:
+  project: string?
+description: "List the recorded endorsements with their targets, endorsers, times and whether each is in force or revoked, and the current ledger head."
+disclosure:
+  principal:
+    - "/endorsements/*/endorsement_digest"
+    # The canonical project identity (`pid:v1:<owner hex>/<validated name>`); the owner filter means a principal sees only projects it owns.
+    - "/endorsements/*/project"
+    - "/endorsements/*/endorsed_at"
+    - "/endorsements/*/received_at"
+    - "/endorsements/*/in_force"
+    - "/endorsements/*/revoked/revoked_at"
+    - "/endorsements/*/target/type"
+    - "/endorsements/*/target/kinds"
+    - "/endorsements/*/target/not_after"
+    - "/endorsements/*/target/items/*/kind"
+    - "/endorsements/*/target/items/*/digest"
+  free_text:
+    - "/endorsements/*/endorser"
+    - "/endorsements/*/via"
+    - "/endorsements/*/target/items/*/item_ref"
+    - "/endorsements/*/revoked/revoked_by"
+    - "/endorsements/*/revoked/reason"

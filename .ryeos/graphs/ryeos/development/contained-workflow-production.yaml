@@ -1,0 +1,39 @@
+# ryeos:signed:2026-12-18T16:24:11Z:2353fb8d75f0908f85f2f02bb57f3b1b99f7169bc88247311eb127f2adec548e:ed25519.zSsRa+ZciNT7TwLfyoSJfTQWeWOiiBt71ir60KJRLOEnEQpXSCnpGu8QDai/81I4KJb6l/IKKJuAr9gfh7tqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "1.0.0"
+category: ryeos/development
+description: Record exact contained-workflow image, host-hook, and signed-profile products
+effects: recorded
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.tool.ryeos/development/hosted-oci-runtime/validate-products
+config:
+  start: validate
+  max_steps: 2
+  on_error: fail
+  config_schema:
+    type: object
+    properties:
+      evidence: {type: object}
+    required: [evidence]
+    additionalProperties: false
+  nodes:
+    validate:
+      node_type: action
+      effects: live
+      cache_result: false
+      action:
+        item_id: tool:ryeos/development/hosted-oci-runtime/validate-products
+        ref_bindings: {}
+        params:
+          evidence: "${inputs.evidence}"
+        thread: inline
+      assign:
+        products: "${result}"
+      next:
+        type: unconditional
+        to: done
+    done:
+      node_type: return
+      output:
+        products: "${state.products}"
