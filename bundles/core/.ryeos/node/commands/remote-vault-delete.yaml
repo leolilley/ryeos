@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:24:36Z:f815a41c95bbdf7a120b472112d88fc932093563b61582b1a6e1dd83f2f3bc89:ed25519.1z0LSNdA2Mbh2spbVuNJezx79dxp0FH1PPwUq5kCDrij6Vd6LAjVyQVeE1wc5w7XQNWtWvOLHZ6AlQBzTcnQCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- vault-delete
+description: Delete a secret on a remote node's vault
+forms:
+- slots:
+  - field: remote
+  - field: name
+- slots:
+  - field: name
+dispatch:
+  kind: execute_ref
+  execute: service:remote/vault-delete
