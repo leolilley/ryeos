@@ -3587,10 +3587,11 @@ fn caller_capability_not_covered_error(
 pub(crate) fn admit_member_launch_gate(
     state: &AppState,
     inputs: &ryeos_app::membership_judgement::MemberLaunchInputs,
+    launch: &ryeos_app::launch_authority::LaunchInputs,
     item_ref: &str,
 ) -> Result<Option<ryeos_app::membership_judgement::MemberLaunch>, BuildAndLaunchError> {
-    ryeos_app::membership_judgement::admit_member_launch_inputs(state, inputs).map_err(|error| {
-        match error {
+    let member = ryeos_app::membership_judgement::admit_member_launch_inputs(state, inputs)
+        .map_err(|error| match error {
             ryeos_app::membership_judgement::MembershipJudgementError::Refused(refusal) => {
                 BuildAndLaunchError::LaunchPreparation(Box::new(
                     DispatchError::LaunchPolicyForbidden {
@@ -3605,8 +3606,21 @@ pub(crate) fn admit_member_launch_gate(
                     "membership launch judgement unavailable: {reason}"
                 ))
             }
+        })?;
+    // Then the one check of the acting key's live grant, for every key.
+    ryeos_app::launch_authority::admit_launch(state, launch).map_err(|refusal| match refusal {
+        ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
+            BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
+                code: code.to_owned(),
+                message: format!("launch of `{item_ref}` refused: {message}"),
+                binding: None,
+            }))
         }
-    })
+        ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
+            BuildAndLaunchError::Internal(anyhow::anyhow!("launch authority unavailable: {reason}"))
+        }
+    })?;
+    Ok(member)
 }
 
 fn caller_capability_not_covered(
@@ -4684,6 +4698,14 @@ async fn prepare_managed_launch_authority_in_mode(
             Some(&params.resolved.resolved_item.canonical_ref),
             &[],
         ),
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            params.state,
+            params.acting_principal,
+            params.handler_context,
+            Some(&params.resolved.resolved_item.canonical_ref),
+            &[],
+            &[thread_id],
+        ),
         &params.resolved.item_ref,
     )?;
     // Allocated before any reader of the state root, and only for a launch
@@ -5725,6 +5747,14 @@ async fn prepare_managed_launch_authority_in_mode(
             params.handler_context,
             Some(&params.resolved.resolved_item.canonical_ref),
             &effective_caps,
+        ),
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            params.state,
+            params.acting_principal,
+            params.handler_context,
+            Some(&params.resolved.resolved_item.canonical_ref),
+            &effective_caps,
+            &[thread_id],
         ),
         &params.resolved.item_ref,
     )?;
@@ -16794,6 +16824,14 @@ mod member_gate_tests {
                 &member,
                 None,
                 Some(&launched),
+                &[],
+            ),
+            &ryeos_app::launch_authority::LaunchInputs::for_launch(
+                &state,
+                &member,
+                None,
+                Some(&launched),
+                &[],
                 &[],
             ),
             "tool:test/job",
