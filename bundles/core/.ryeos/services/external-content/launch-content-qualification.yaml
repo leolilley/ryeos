@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:05:53Z:74850b2de67b37630c1b59ba3bcb8479d1b466c87365c3ed0c719c3c40c995c1:ed25519.69LZm1Qp4hxbyu8BhGeRcuciFfZRQjXEsjRI2IV0eyyG3Y95xeJ2MV7U0/AH49sD4ZmyM8kISG/jVsXtqROcCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.launch-content-qualification
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/launch-content-qualification"]
+schema:
+  launch_id: string
+  activation_ref: string
+  declaration_id: string
+description: Accept one exact activated-content qualification launch; the signed consumer allowance selects the policy and verifier. Acquisition and compatibility remain distinct authorities. Unsupported consumer-context qualification is refused.
+# The handler requires the admitted node operator (external content acquisition and qualification).
+disclosure: {}

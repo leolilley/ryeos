@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T02:33:47Z:21dc7188d8e1466a41fd75fb090423db67e3e7f97ec31aa8b0d29ce302708a2a:ed25519.Gg26PgcbFfmzrxckLTfWqcVxsN53zwgr9PGlcsiMh7zrh4iHidC3yD4gPV3fIa40GxOvvXBdXjX5uQOhju67AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, external-execution, retire]
+description: "Remove a stopped node's binding that is signed under a retired schema"
+help:
+  usage: "ryeos node external-execution retire <BINDING> [--dry-run] [--app-root <APP_ROOT>] [--json]"
+  examples:
+    - "ryeos node external-execution retire --help"
+  options:
+    - flag: --dry-run
+      summary: "Print what would be removed; remove nothing"
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_external_execution_retire
+  resolve: package
+  availability: any

@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-25T01:39:48Z:54848db4309e2567d74e4a219017fcef869dd3a9c378fe7ed22593dc07f481a2:ed25519.1lR2ku2N9mFq5m21GNxuBQzzuHVjH1VQ1eECi5Y3HyjiwdWMYoXZTTF0zSheWqpFHi+7z+yhxjoKbdCJ4KoZAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [trust, pin]
+description: "Pin a signer key from a PUBLISHER_TRUST.toml on a stopped node"
+help:
+  usage: "ryeos trust pin [OPTIONS] --from <FROM> --role <ROLE>"
+  examples:
+    - "ryeos trust pin"
+  options:
+    - flag: --from
+      summary: "The signer's PUBLISHER_TRUST.toml"
+    - flag: --role
+      summary: "publisher, operator, project_author or authoring"
+    - flag: --project
+      summary: "Project the signer may sign for (repeatable): pid:v1:<owner>/<name>, or own:<name> for a project the signer's own key owns"
+    - flag: --space
+      summary: "Space the signer may sign in: bundle, project or node (repeatable)"
+    - flag: --kind
+      summary: "Item kind the signer may sign (repeatable); default every kind"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_trust_pin
+  resolve: package
+  availability: any
