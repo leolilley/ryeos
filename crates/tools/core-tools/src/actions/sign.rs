@@ -1599,6 +1599,7 @@ mod tests {
 
     #[test]
     fn operator_sign_and_remove_are_recorded_as_operator_signed_revisions() {
+        ryeos_engine::skip_without_live_bundles!();
         let project_dir = tempfile::tempdir().unwrap();
         let project = project_dir.path();
         let item = project.join(".ryeos/knowledge/notes/a.yaml");
@@ -1665,6 +1666,7 @@ mod tests {
 
     #[test]
     fn revision_records_cannot_be_signed_or_removed_by_hand() {
+        ryeos_engine::skip_without_live_bundles!();
         let project_dir = tempfile::tempdir().unwrap();
         let key = Ed25519SigningKey::generate();
         let engine = live_bundle_engine(&key);
@@ -1867,6 +1869,7 @@ mod tests {
 
     #[test]
     fn batch_signs_dependency_before_source_admission_and_is_idempotent() {
+        ryeos_engine::skip_without_live_bundles!();
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path();
         let namespace = project.join(".ryeos/tools/example");

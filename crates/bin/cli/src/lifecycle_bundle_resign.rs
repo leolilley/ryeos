@@ -969,6 +969,7 @@ printf '%s\n' "$response"
     #[test]
     fn resign_succeeds_against_a_publish_shaped_registry_and_every_item_verifies_under_the_new_key()
     {
+        ryeos_engine::skip_without_live_bundles!();
         let workspace = ryeos_engine::test_support::workspace_root();
         if !workspace
             .join("bundles/core")
