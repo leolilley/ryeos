@@ -1,0 +1,34 @@
+# ryeos:signed:2026-12-18T16:24:48Z:75d0bed50374305b83d30b5284bfc09ed3ed0611851a17ce96de7373886e04d6:ed25519.x78ZblvAkj552t8/FXnvZJQh4aObKw+/ZGNWZ4Efb32Lu/gnHMeLVT9lmhlixx2d9lnAin3iVL+iwvNWKzdzCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.import-admitted-root-advanced
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.remote/admin"]
+schema:
+  remote: string?
+  subject_hash: string
+  policy: string?
+  expected_attestation_hash: string?
+  expected_signing_key: string?
+  max_objects: number?
+  max_blobs: number?
+  max_object_bytes: number?
+  max_total_object_bytes: number?
+  max_blob_bytes: number?
+  max_total_blob_bytes: number?
+  max_response_bytes: number?
+  max_links_per_object: number?
+description: "Advanced escape hatch: import a remotely admitted CAS root by hash within node object_closure policy using pinned trust; prefer remote.import-admitted-head"
+disclosure:
+  principal:
+    - "/job_id"
+    - "/attempt_id"
+    - "/subject_hash"
+    - "/policy"
+    - "/attestation_hash"
+    - "/imported"
+    - "/already_present"
+    - "/bytes_written"
+    - "/mirrored_objects"
+    - "/mirrored_blobs"

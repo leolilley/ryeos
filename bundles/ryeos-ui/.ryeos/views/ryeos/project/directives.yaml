@@ -1,0 +1,55 @@
+# ryeos:signed:2026-12-18T16:25:10Z:9c839b2d75580ec478cd0a419a938b41dd697d93cd2f69b6c57dba89f8610e62:ed25519.NPlIPHxAOxa08QVmmlZ3VqXRlZsTqmlhIg+CbcPK+EgZl/N+yTTmP6mQbwR6E+B2Jqks1y4vcC3OmZxADf/jBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: project-directives
+title: Directives
+version: "1.0.0"
+description: Signed directives visible from the active project; selecting one sets the item that Inspector and Explain read
+
+widget: table
+sources:
+  default:
+    ref: service:items/list
+    params:
+      kind: directive
+      limit: 500
+    collection: rows
+    coverage: coverage
+    requires_project: true
+projections:
+  columns:
+    - label: name
+      field: name.text
+    - label: item
+      field: canonical_ref
+      role: ref
+    - label: space
+      field: space
+    - label: trust
+      field: trust.class
+  tone:
+    field: trust.class
+    map:
+      trusted: good
+      untrusted: danger
+      unsigned: warn
+      unknown: neutral
+    default: neutral
+selection:
+  activate: inspect
+affordances:
+  - id: inspect
+    label: Inspect
+    invoke:
+      plane: ui
+      facet: selection
+      value:
+        item: "{record.canonical_ref}"
+      open_view: view:ryeos/item/inspector
+      drill: true
+  - id: explain
+    label: Explain
+    invoke:
+      plane: ui
+      facet: selection
+      value:
+        item: "{record.canonical_ref}"
+      open_view: view:ryeos/item/explain

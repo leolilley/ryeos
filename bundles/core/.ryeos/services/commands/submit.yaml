@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-18T16:24:43Z:2e4ed4de5587ddcc36e14495bf9dffd75cc0125e4d35c522ec58d96e37379717:ed25519.AaDWjChnrEIlrFKk9JC0hP+25F8Q94bkzaSkGRrCCk0NWNH1wRt6cyLUbShbcIjQpJR4L91jWmJqB1Hk8Ng0AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "commands"
+name: "submit"
+kind: service
+endpoint: commands.submit
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.commands/submit"]
+schema:
+  thread_id: string
+  command_type: string
+  params: object?
+description: "Submit a command (cancel, kill, interrupt, continue) to a thread"
+disclosure:
+  principal:
+    - "/command_id"
+    - "/thread_id"
+    - "/command_type"
+    - "/status"
+    - "/created_at"
+    - "/claimed_at"
+    - "/completed_at"
+  free_text:
+    - "/requested_by"
+    - "/params"
+    - "/result"

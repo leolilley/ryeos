@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-18T16:24:50Z:8d420cb5f2befe4d2f0e23c670881d69a24df320065d4971b3eaaa15672f3e86:ed25519.IdTtrTrmTrRHda7OhNo2C91ICM2jwXz76rIDiYk+sN2ptsxyg7IWFb7h77kTBXtkxrqh9jxvL26eN6+GepouAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: threads.cancel
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.threads/cancel"]
+schema:
+  thread_id: string
+description: "Cancel a running thread"
+disclosure:
+  principal:
+    - "/thread_id"
+    - "/requested_thread_id"
+    - "/status"
+  free_text:
+    - "/kill"
+    - "/cascade"
