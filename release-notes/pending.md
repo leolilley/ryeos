@@ -1789,3 +1789,11 @@ Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
+
+### node-policy section trace.rs
+
+The size past which the daemon's trace file (`.ryeos/state/trace-events.ndjson`) rotates is now the required `rotate_bytes` field of a new signed node-policy section `trace`, not a 32 MiB constant; the shipped profiles carry 33554432. The size is read once when the node starts, so a later policy generation changes it at the next start. The file opens after the policy loads; the first lines of start-up wait in a bounded buffer (1 MiB, 4096 lines) and are written when it opens, with one line saying how many were dropped if the buffer overflowed.
+
+Detector: D4
+Operator steps:
+- A node whose policy generation has no `trace` section refuses to load it. Run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root); a node initialised or reset on this release's profiles already carries the section. A node that wants a different size sets `rotate_bytes` (at least 1048576) in its policy and restarts.
