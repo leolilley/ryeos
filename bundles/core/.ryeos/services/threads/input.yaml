@@ -1,0 +1,48 @@
+# ryeos:signed:2026-12-26T10:06:53Z:b59bba7f5c39af57c26c3988000c7c10b74ae034c57c782c7e0e23aa7e7f14f6:ed25519.bqnJQkGuw6R16fYbH37o8wpej4qLAMUY5BMJyZ8zO+Itpab7gkiEskxl/9gfetgBixatJ21ZK2m2T8O7lqPGBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "input"
+kind: service
+endpoint: threads.input
+owner:
+  record_kind: thread
+  request_field: [target.thread_id]
+  when_absent: creates
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.threads/input"]
+# Input to an existing thread is a follow-up, or an interrupt by its intent;
+# a fresh launch names no thread and needs the service's own capability only.
+# A request that carries `target.rebind` at all, even empty or null, also
+# needs the rebind capability at the thread's owner: the runtime contract
+# sealed with the thread says which names may be rebound, and this says who.
+capability_by_value:
+  - request_field: intent
+    applies: record_named
+    cases:
+      - {value: steer, adds: ryeos.act.thread.followup, must_be_named: false}
+      - {value: interrupt, adds: ryeos.act.thread.interrupt, must_be_named: false}
+    other_value: refused
+    absent: ryeos.act.thread.followup
+  - request_field: target.rebind
+    applies: always
+    present: {adds: ryeos.execute.service.threads/input.rebind, must_be_named: false}
+    absent: nothing
+schema:
+  input: string
+  target: object
+  intent: string?
+  title: string?
+description: "Deliver operator input to a fresh execution identity or an existing thread target"
+disclosure:
+  principal:
+    - "/thread_id"
+    - "/delivery"
+    - "/notice"
+    - "/pending"
+    - "/execution/supports_continuation"
+    - "/execution/supports_operator_followup"
+    - "/rebind/applied"
+    - "/rebind/reason"
+  free_text:
+    - "/rebind/names"
