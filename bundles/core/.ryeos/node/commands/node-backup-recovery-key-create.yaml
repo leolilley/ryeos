@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-24T23:40:58Z:160dcca777e1d8681955e641880be8a42144ff08ab6e04b1c3d5283ec3686d51:ed25519.OWr/TzWYefa87RyodX0Nzk6+UpEHsF8pA7xRk8z5Ob01Dc+XQckOELuLlD0XiHNQuk+Ws/+/dWg9LVQzSVDTCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, backup, recovery-key, create]
+description: Create the operator-held key a credential backup is sealed to, outside the app root
+help:
+  usage: "ryeos node backup recovery-key create --out <FILE> [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node backup recovery-key create --out ~/recovery.key"
+  options:
+    - flag: --out
+      summary: "The new key file, outside the node's app root"
+    - flag: --json
+      summary: "Print the result as JSON"
+    - flag: --app-root
+      summary: "Application root (default: RYEOS_APP_ROOT, else the platform data directory)"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_backup_recovery_key_create
+  resolve: package
+  availability: any
