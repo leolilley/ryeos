@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-18T16:24:46Z:748dff246a5ad0f287ee0ad6bb43a5f9bb35e104f9832141f4b2fc7cb5cf294f:ed25519.ocpRMDh/USljxm2rx/I1npkSVukkQp5WbmDvmwbibG9jM0qt3cJiMIOZGvlv9KyK6iqvPzp7Kqe+GcJCoauLCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.mint-admission-token
+owner:
+  none: true
+issues_authority: true
+availability: both
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.identity/mint-admission-token"]
+schema:
+  scopes: string
+  label: string?
+  ttl_secs: number?
+  class: string
+  role: string
+  origin_site_id: string?
+  grant_lifetime_secs: number?
+description: "Mint one bounded target-local remote-admission token, whose grant gives a role installed on this node, through retained node policy authority"
+# Minting an admission token requires the local configured operator; no principal is served.
+disclosure: {}
