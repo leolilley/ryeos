@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-25T01:39:48Z:fb95c48260fa7de2674abc76e173f84953974aaadc27bd27ac2d983171745e9e:ed25519.OFH1rgMlENpYxPjkvoLKqYBQR50bZKWvb7Tmhy9gvvwJ3je10bAlUchwsjjh4YQDXGY19CaGyakuYz52TtuCCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, bundle-state, remove]
+description: "Delete a bundle's state home, or one namespace, from a stopped node"
+help:
+  usage: "ryeos node bundle-state remove [OPTIONS] --bundle <BUNDLE>"
+  examples:
+    - "ryeos node bundle-state remove"
+  options:
+    - flag: --bundle
+      summary: "Bundle whose state to delete"
+    - flag: --namespace
+      summary: "Delete only this namespace"
+    - flag: --confirm
+      summary: "Required acknowledgement that the state is deleted"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_bundle_state_remove
+  resolve: package
+  availability: any
