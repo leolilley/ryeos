@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:05:53Z:5bf15156a125e0389bfd2df7076a27100d334429fd72cf56a33949a78b29b2dc:ed25519.GrG986SzwJCZuy9zszbyDez1U32z6yzA2XoHRjf0MwbR/MRn0dSYmWvhnwH0+JKk5tbrzmu1uQdUnfaYzX6MBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.observe-runtime-snapshot-qualification
+owner:
+  record_kind: qualification_operation
+  request_field: qualification_operation_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/observe-runtime-snapshot-qualification"]
+schema:
+  qualification_operation_id: string
+description: Observe through one bounded read-only provider request whether the exact restored qualification Sandbox is running; claims no verifier attempt
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
+disclosure: {}
