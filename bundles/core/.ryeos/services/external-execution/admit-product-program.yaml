@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-23T08:05:54Z:dc8f46ef8037f7b7d83b7ddfff0a3173d819eb3a02cea581cc0120d29b590a83:ed25519.nfZCOz2gK5BPMjxzNUvfL8VobMzZE39R2xNFcEwWoxVNRNtI5RU3dpEzyjVWmKjO4X1L2gvslV5aGieXakL2BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-execution.admit-product-program
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-execution/admit-product-program"]
+schema:
+  consumer_ref: string
+  product_selections: array
+description: Derive the admitted external candidate program of a captured-product worker from the product selections its signed slots require, exactly as launch derives it; read-only, requires an admitted operator, and writes no state
+# Operator-only: the handler requires the admitted operator.
+disclosure: {}
