@@ -1,0 +1,27 @@
+# ryeos:signed:2026-12-18T16:24:30Z:92bb421c70bf9eba55e6c29deaa70167d5daf7bd7928f2041c7c25a46a375da3:ed25519.J+dgpFMZj7GB98NX/c6TA5jaQNmY4xd5uhILnbpE2iOx8zzq8u8IUATxiT5N7FJOQs/lwDmMlxsWjRPMtgtJBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: codex
+version: 1.0.0
+description: Supported RyeOS-hosted Codex structured-session worker and remote session surfaces
+provides_kinds: []
+requires_kinds:
+- config
+- graph
+- handler
+- knowledge
+- protocol
+- runtime
+- tool
+- worker
+- worker_execution
+uses_kinds: []
+external_providers:
+- id: codex-hosted
+  protocol: ryeos.external-execution.provider-declaration.v2
+  targets:
+  - x86_64-unknown-linux-gnu
+  - aarch64-unknown-linux-gnu
+  connector: ryeos-external-candidate-connector
+  connector_descendants: contained
+  configuration_adapter: ryeos-codex-external-configuration
+  configuration_destination: environments.toml
+  qualification_request_binding_protocol: ryeos.external-execution.qualification-request-binding.v1

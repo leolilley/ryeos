@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-26T18:29:14Z:324daec5eab7ee93e323b00008014488f9d771d8cfee77f193588caabd17b08b:ed25519.vi5OIPkoHx/S9H6spkl8dRoaTpxKm56FBlL4R0lA/qqB8ab7WG3ePmRppQbnQtBSFOwe6iAP5aeufV4pm3d6Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [help]
+description: Open the compact command browser
+help:
+  usage: "ryeos help [command...] [--plain]"
+  examples:
+    - "ryeos help"
+    - "ryeos help node status"
+    - "ryeos help --all"
+  options:
+    - flag: --all
+      summary: "Print the exhaustive CLI reference"
+    - flag: --plain
+      summary: "Print deterministic text instead of the interactive browser"
+    - flag: --app-root
+      summary: "Application root whose node help also describes (default: none; RYEOS_APP_ROOT when readable)"
+dispatch:
+  kind: local_handler
+  handler: help_screen
+  resolve: package
+  availability: any

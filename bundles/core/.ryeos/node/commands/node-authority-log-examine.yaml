@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-26T01:31:28Z:89563aeb7d1758bcf06dc4a19511a98b232450eaf7e7fb49a9c3f64d07af2c14:ed25519.EVWk9lNuTaAzqLgn29232gntdx3MjylYR8puMNKpPhhR74mbB/Z8XIdWJL7rT1klwvT8EC+PZvZRwNKmLSlODA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, authority-log, examine]
+description: "On a stopped node, name where the authority log breaks, what before it is kept and what a repair would drop"
+help:
+  usage: "ryeos node authority-log examine [OPTIONS]"
+  examples:
+    - "ryeos node authority-log examine"
+    - "ryeos node authority-log examine --json"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --json
+      summary: "Print the result as JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_authority_log_examine
+  resolve: package
+  availability: any

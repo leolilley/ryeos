@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:24:36Z:b48a0acddde23b2798a9a9fbe7f07cfd5b64abf84f5bc6c93e9a07337e1efa3e:ed25519.UpOrP6m/4tr32AK24Wz4zMOQxRZNoQvOBMntY7hgEKI7nZvFvl1FB5Q9/xRM2sGFPu0XkHrJaSncib04IHPKAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- thread-status
+description: Get thread detail on a remote node
+forms:
+- slots:
+  - field: remote
+  - field: thread_id
+- slots:
+  - field: thread_id
+dispatch:
+  kind: execute_ref
+  execute: service:remote/thread-status
