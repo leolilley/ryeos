@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-22T09:52:58Z:2be2b8ff92635bbab08ee581223f7ff3a1933aafa93f9637c4f249c82834b8f6:ed25519.4mReUyCwO7CXfka7ze3qaDHGnTVsGY2NMaUdIScFFOz8fmMGv1Bo1jT4oPAgQjy+Vsqp7g3TEhtvKrBrzgnuDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: models.set-routing
+owner:
+  none: true
+issues_authority: false
+state_access: read_write
+required_caps: ["ryeos.execute.service.models/set-routing"]
+schema:
+  body: string
+  expected_hash: string
+limits:
+  max_body_bytes: 65536
+description: "Change the node's tier-to-model mapping. The caller sends the whole new model_routing.yaml signed with the caller's own key and the content hash models/routing answered; another change since then is refused. The node's copy merges over the bundle's tiers key by key: a tier the bundle declares stays unless the body sets it. A change replaces a node copy written by hand, and onboarding's route setup then leaves the file alone. The call's audit thread records one routing_change facet: the caller, the hash before and after, and the new signer; models/routing answers the latest one to its holders"
+disclosure:
+  principal:
+    - "/before"
+    - "/after"
+    - "/signer"

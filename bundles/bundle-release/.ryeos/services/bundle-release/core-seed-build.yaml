@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-18T16:24:26Z:48290c6d15bd052242ce40a45c507f672a8a7e1ea66dbd59bf3a4bae341e85f8:ed25519.smrmgDCyBtMo+yNwOboZwNCweiMWpiWRqm0vv+lrb4ytj4mmFSz4INrbdSFysaSbvVEb8Gp+9DbnC5jSJqbOBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: core-seed-build
+version: "1.0.0"
+description: Build the exact Core generation that will be bound into the first substrate release.
+endpoint: bundle-release.core-seed-build
+owner:
+  none: true
+issues_authority: false
+ui_read_only: false
+state_access: read_write
+record_thread: true
+availability: daemon_only
+required_caps:
+  - ryeos.execute.config.bundle-release/execution-environment-products
+  - ryeos.execute.config.bundle-release/execution-tool-products
+  - ryeos.execute.config.release-execution/core-seed-build-products
+  - ryeos.execute.service.bundle-release/core-seed-build
+  - ryeos.execute.tool.ryeos/bundle-release/core-seed-build
+schema:
+  catalog_namespace: string
+  bundle_publication_policy_section_digest: string
+  trust_epoch: integer
+  release_input: object
+# Release build tool: only the node operator builds the Core seed generation.
+disclosure: {}

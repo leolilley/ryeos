@@ -1,0 +1,36 @@
+# ryeos:signed:2026-12-18T16:24:51Z:9c69dc811df80070d365f5e895c1b3d3ed978da4320c299df8efbebd25126904:ed25519.0EM0RE5us+Ad74XX4VlbJb2BQw/osS5B/659qPRCsAIpzH54kVpQcrgpLS69WLzvBgDWVsRz2vgsB/OkraTeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: worker-executions.handoff
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.worker-executions/handoff"]
+schema:
+  chain_root_id: string
+  manifest_ref: string
+  remote: string
+  target_credential_profile_id: string
+  preflight_id: string
+description: Transfer one frozen portable worker execution using an exact completed target preflight.
+disclosure:
+  principal:
+    - "/operation_id"
+    - "/chain_root_id"
+    - "/source_placement_thread_id"
+    - "/placement_thread_id"
+    - "/current_site_id"
+    - "/target_chain_head_hash"
+    - "/delivery"
+    - "/terminal_status"
+    # test builds only: the stage timings the handoff qualification reads back
+    - "/qualification_measurements/schema"
+    - "/qualification_measurements/checkpoint_load_ms"
+    - "/qualification_measurements/closure_verification_ms"
+    - "/qualification_measurements/target_prepare_ms"
+    - "/qualification_measurements/source_publication_ms"
+    - "/qualification_measurements/target_adoption_ms"
+    - "/qualification_measurements/event_replay_ms"
+    - "/qualification_measurements/project_materialization_ms"
+    - "/qualification_measurements/worker_attach_recovery_ms"
+    - "/qualification_measurements/adoption_path"
+    - "/qualification_measurements/total_handoff_ms"
