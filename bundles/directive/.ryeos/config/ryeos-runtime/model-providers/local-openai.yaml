@@ -1,0 +1,80 @@
+# ryeos:signed:2026-12-23T07:43:33Z:7beab78ec245e3129001c74ab13b87ef4bef8284e6e442b3d5e8487a9936818d:ed25519.AEsEb8kWvroUAYCRMhQqX+4u34uSJqgO+NvDDHYOjLPrqfW9e8EC8nwa46L0P4EEQYCjvbmY/gfqy52OTiwBDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "ryeos-runtime/model-providers"
+family: chat_completions
+capabilities: {seed: true, temperature: true}
+reviewed: unreviewed
+# Offline/eval target: a local OpenAI-compatible server (vLLM, llama.cpp,
+# etc.). `auth: {}` means no credential header is sent, so this provider
+# works with internet disabled and no API key set.
+transport:
+  kind: remote_http
+  base_url: "http://127.0.0.1:8000/v1"
+auth: {}
+headers:
+  Content-Type: application/json
+schemas:
+  messages:
+    role_map: {user: user, assistant: assistant, system: system, tool: tool}
+    content_key: content
+    system_message: {mode: message_role}
+    tool_result:
+      role: tool
+      wrap_mode: direct
+      block_template:
+        tool_call_id: "{tool_call_id}"
+        content: "{content}"
+    tool_call_block_template:
+      id: "{id}"
+      type: function
+      function:
+        name: "{name}"
+        arguments: "{input_json}"
+  tools:
+    template:
+      type: function
+      function:
+        name: "{name}"
+        description: "{description}"
+        parameters: "{schema}"
+  tool_choice:
+    any: {tool_choice: required}
+    named: {tool_choice: {type: function, function: {name: "{name}"}}}
+  streaming:
+    mode: delta_merge
+    metadata:
+      finish_reason_path: choices.0.finish_reason
+      response_id_path: id
+      error:
+        path: error
+        message_path: message
+        code_path: code
+  reasoning:
+    capture:
+      - {id: text, kind: text_delta, fields: [reasoning_content, reasoning]}
+    replay:
+      placements:
+        - from: text
+          into: {message_field: reasoning_content}
+          scope: all
+  output_limit: {path: max_tokens, semantics: provider_native_output_tokens}
+body_template:
+  model: "{model}"
+  messages: "{messages}"
+  tools: "{tools}"
+  stream: "{stream}"
+  stream_options:
+    include_usage: true
+# Local open-weights models are free to run; report zero spend so cost
+# accounting still records token counts without inventing a dollar figure.
+pricing:
+  explicitly_free: true
+  input_per_million: "0"
+  output_per_million: "0"
+extra:
+  stream_url: "/chat/completions"
+  setup:
+    display_name: Local OpenAI-compatible
+    priority: 90
+    credential: null
+    validation: {ref: "service:model-providers/validate", url: "http://127.0.0.1:8000/v1/models", timeout_seconds: 5}
+    models: []
