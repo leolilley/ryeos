@@ -1,0 +1,42 @@
+# ryeos:signed:2026-12-23T08:06:03Z:f1e8862ce2de70290997cfd2bd1f34b855bbd459288ddf31b1a2dbc164a5112b:ed25519.8dWXdhi68tQAYuTDwoBevKo/qZoRN46O5NWhzMO0vS2WdNsZTO62tJsIvcmTtuZlhRnjL8QFT+MkNhIDDqZaBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: seat-append
+version: "1.0.0"
+description: Append seat.* events to the session's running seat braid
+endpoint: ui.seat.append
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+requires_fresh_act: false
+# Lifecycle routes preserve the authenticated browser context directly.
+# session_local is reserved for invocation through a compiled UI binding.
+ui_dispatch: verified
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/producer_incarnation"
+    - "/operation_id"
+    - "/first_engine_seq"
+    - "/last_engine_seq"
+    - "/event_count"
+    - "/payload_digest"
+    - "/appended"
+    - "/chain_seq"
+    - "/receipt_thread_seq"
+    - "/receipt_event_hash"
+    - "/events_authority"
+    - "/events/*/event_hash"
+    - "/events/*/chain_root_id"
+    - "/events/*/chain_seq"
+    - "/events/*/thread_id"
+    - "/events/*/thread_seq"
+    - "/events/*/event_type"
+    - "/events/*/durability"
+    - "/events/*/ts"
+    - "/events/*/prev_chain_event_hash"
+    - "/events/*/prev_thread_event_hash"
+  interim_free_text:
+    - "/events/*/payload"  # removed by: m4
+  max_result_bytes: 1048576

@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:05:53Z:582f0c6ff2a77448e2d46a3ba49c2e04aa8915fe34647b603acc8e39e93e0fda:ed25519.jKGgBrsYE85z0HsDzKFNq9xB1IN2XlbPPuVwRApWmzjW8jLTkS7oBKYSioVTPC/myzOwIBxuzWS4urv9fer7Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.bootstrap-runtime-source
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/bootstrap-runtime-source"]
+schema:
+  binding_id: string
+  source: object
+  maximum_lifetime_seconds: integer
+description: "Create one bounded source sandbox for the current retained snapshot source: source {kind: captured_product, witness_hash, witness_source} or {kind: bundle_materialization, materialization_binding_id, coordinate_digest, attestation_hash}; this does not grant upload, snapshot, or worker authority"
+# Requires the admitted or local configured operator; no principal is served.
+disclosure: {}
