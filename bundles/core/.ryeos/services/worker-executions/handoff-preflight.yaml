@@ -1,0 +1,24 @@
+# ryeos:signed:2026-12-23T08:06:00Z:a744889044d41f71e3224122109bb83d558bdb6b3d75788d45e436f40800fa4e:ed25519.su6SRIp1D2KnoZ3RDCebxqLsFs3jmAjJdyJUNrzlsBIxRH4XDxbWZ3gZ2Y3UU0jB5G4U3b4zd31uVV62e/CzCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: worker-executions.handoff-preflight
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.worker-executions/handoff-preflight"]
+schema:
+  chain_root_id: string
+  remote: string
+  target_credential_profile_id: string
+description: Obtain and durably retain a target-signed non-final preflight after the source worker is frozen, reaped, and checkpoint-published.
+disclosure:
+  principal:
+    - "/preflight_id"
+    - "/preflight_attestation_hash"
+    - "/chain_root_id"
+    - "/source_placement_thread_id"
+    - "/successor_placement_thread_id"
+    - "/target_site_id"
+    - "/target_project_head_hash"
+    - "/target_credential_generation"
+    - "/status"

@@ -1,0 +1,47 @@
+# ryeos:signed:2026-12-28T23:25:06Z:abc593c477d7ebc498f08e473bee4fd5da34fd4a08c56418a807447a78e4aeee:ed25519.P8LuhVxLQ/9dRmHrkWofxPJjxbAD2kje/LjT9JFsLUTOH9aQDL067hGe9DgZaB/M9WwE4JabyebQMcTOezTVAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Seconds of each handoff acceptance matrix case on a real-isolation
+# runner, read by handoff-matrix-shards.py plan to balance the shards: the mean
+# of two runs' report-job timings, ci.yml 46537921312 (456847d15) and
+# 46589167816 (973abce3d). One case's time varies up to about twofold between
+# runners, so the shard count leaves margin rather than trusting one run.
+# Each case now runs under three workload profiles (about 2.7 min a pair
+# in ci.yml 52333848146), so the earlier one-profile figures are scaled by 4.5;
+# refresh from later report jobs when the matrix or its cases change.
+seconds:
+  source_before_export: 468
+  source_export_published: 657
+  source_before_prepared_projection: 405
+  source_prepared_projected: 558
+  source_before_writer_cut: 558
+  source_allowance_exported: 405
+  source_writer_cut_published: 450
+  source_commit_projected: 567
+  source_abort_before_no_target: 540
+  source_abort_before_with_target: 603
+  source_abort_published_no_target: 585
+  source_abort_published_with_target: 432
+  source_abort_projected_no_target: 464
+  source_abort_projected_with_target: 603
+  source_before_completion: 405
+  source_completed_before_response: 567
+  target_before_preparation_publication: 540
+  target_preparation_published: 504
+  target_before_abort_stage: 513
+  target_abort_staged: 765
+  target_abort_verified: 612
+  target_abort_reservation_released: 513
+  target_abort_receipt_published: 616
+  target_abort_completed: 459
+  target_before_source_commit_stage: 450
+  target_source_commit_staged: 522
+  target_source_commit_verified: 513
+  target_before_adoption_publication: 436
+  target_adoption_published: 639
+  target_adoption_projected: 387
+  target_before_state_install: 436
+  target_state_installed: 513
+  target_state_install_projected: 387
+  target_attachment_observed: 441
+  target_attachment_projected: 513
+  target_before_completion: 396
+  target_completed_before_response: 450

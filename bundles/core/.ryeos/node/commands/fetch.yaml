@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-18T16:24:35Z:002f74c1f00bc3dbc8a4e6b2b0a596634cd435fdc13e8b5dc5437b1949ba3bcc:ed25519.uPWxx6LNaIpxIXL69l9qco9Ot1NJBRegOK/YJTSbSz5e1D8p/hkZkFmS1EcLfsAFIgD1FRE70/upPyVmzO61Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- f
+description: Fetch/resolve an item (read-only)
+aliases:
+- tokens:
+  - fetch
+  description: Fetch a resource from the daemon
+forms:
+- slots:
+  - field: item_ref
+    matcher: canonical_ref
+project:
+  resolution: optional
+  bind_parameter: project_path
+  no_project_flag: true
+dispatch:
+  kind: execute_ref
+  execute: tool:ryeos/core/fetch
