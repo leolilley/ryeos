@@ -1,0 +1,54 @@
+# ryeos:signed:2026-12-23T08:06:02Z:8b0bc3202bcd8eee6acad4af0ca640cc4143bee4e399974892f43b8f1573d274:ed25519.xUOVWh9O6bQpvNQjr8qxiCEHJW22Pe3RUWidmSWUnyNZVyu7esu2w4BNPydWxBvEgebdq3ar18niDO/d25nnCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/definition"]
+name: ryeos-ui/field/definition
+version: "1.0.0"
+description: Returns exact graph-definition facts proven by a thread's CAS-rooted admitted program.
+endpoint: ui.ryeos.field.definition
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/schema_version"
+    - "/source"
+    - "/subject"
+    - "/revision"
+    - "/cursor"
+    - "/replay"
+    - "/truncated"
+    - "/expansions"
+    - "/entities/*/id"
+    - "/entities/*/kind"
+    - "/entities/*/label"
+    - "/entities/*/parent_id"
+    - "/entities/*/status"
+    - "/entities/*/canonical_ref"
+    - "/entities/*/source_content_digest"
+    - "/entities/*/effective_definition_digest"
+    - "/entities/*/admitted_launch_capsule_hash"
+    - "/entities/*/event_ref"
+    - "/entities/*/artifact_ref"
+    - "/entities/*/provenance"
+    - "/relations/*/id"
+    - "/relations/*/kind"
+    - "/relations/*/source_id"
+    - "/relations/*/target_id"
+    - "/relations/*/status"
+    - "/relations/*/directed"
+    - "/relations/*/provenance"
+  free_text:
+    - "/entities/*/attributes"
+    - "/relations/*/attributes"
+    - "/previews"
+    - "/metrics"
+    - "/warnings"
+  max_items: 12000
+  max_result_bytes: 4194304

@@ -1,0 +1,59 @@
+# ryeos:signed:2026-12-18T16:25:12Z:0b7ed2b2d3a3c2b68e63628acb645fe194ff09a5877284993ae84c00faa4bf41:ed25519.PX4udFoV6+8XPoOfIbKX3Buvjdi0atRg3Udxex+96S0486mP/Co54OcDkB0iTJn8HIXx9D96pGQoJ0fMcQSECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "rye/web"
+version: "1.0.0"
+tool_type: "subprocess"
+executor_id: "@subprocess"
+execution_protocol: "protocol:ryeos/core/tool_callback"
+description: "Fetch an HTTP(S) page and return markdown, text, or HTML"
+
+# How the timeline draws a call: the URL as the headline, the requested format
+# as the detail, and an excerpt of the page as the body.
+presentation:
+  counts_as: fetch
+  headline: [arguments.url]
+  detail: [arguments.format]
+  body: [result.output]
+
+config_resolve:
+  type: trusted_node_over_bundle
+  config_path: web/fetch.yaml
+
+config:
+  command: "bin:ryeos-web-tools"
+  args:
+    - "fetch"
+    - "--stdin-json"
+  input_data: "${params_json}"
+  timeout_secs: 60
+
+config_schema:
+  type: object
+  properties:
+    url:
+      type: string
+      minLength: 1
+      description: "HTTP(S) URL to fetch"
+    format:
+      type: string
+      enum: ["markdown", "text", "html"]
+      default: "markdown"
+    timeout_secs:
+      type: integer
+      minimum: 1
+      maximum: 50
+      default: 30
+    max_bytes:
+      type: integer
+      minimum: 1
+      maximum: 5000000
+      default: 1000000
+    max_output_chars:
+      type: integer
+      minimum: 1000
+      maximum: 200000
+      default: 50000
+    block_private_networks:
+      type: boolean
+      default: true
+      description: "May tighten fetch policy. Private/local targets remain blocked unless the node's signed fetch config allows opt-out."
+  required: [url]
