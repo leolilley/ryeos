@@ -2340,12 +2340,6 @@ sites:
   calls: 1
   callee: TrustStore::speaks_for
   changes_with: ''
-- file: crates/engine/ryeos-executor/src/dispatch.rs
-  function: dispatch_inner
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/engine/ryeos-executor/src/dispatch/subprocess_policy.rs
   function: enforce_runtime_caps
   term: .authorize(
