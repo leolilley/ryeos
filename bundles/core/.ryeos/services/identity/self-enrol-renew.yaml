@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-24T22:33:14Z:5ed627ce4349b085a1037fc6b880a3e34ac6eb5065ad61441cdfe96b0bc43cf9:ed25519.23B2kPv1tYZ+N2FAAhdhWVRhxal2QKNM+n9lEbjHZukGxN07MnMbCWW2E7fbFDbReWKcXtN0dV+zqzsVCnHrDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.self-enrol-renew
+owner:
+  none: true
+issues_authority: true
+requires_fresh_act: true
+record_thread: false
+required_caps: []
+schema:
+  public_key: string
+description: "Renew a self-enrolled grant of the listed role: the same eligibility is judged again, and the grant is re-dated, only within the policy's renew_before_secs of its end. An open-path grant never renews. Reached only through the self-certified route, never by grant scope."
+disclosure:
+  principal:
+    - "/fingerprint"
+    - "/path"
+    - "/role"
+    - "/scopes"
+    - "/expires_at"
+    - "/owner"
+    - "/policy_generation"
