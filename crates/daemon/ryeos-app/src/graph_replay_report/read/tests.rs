@@ -163,3 +163,24 @@ fn the_report_echoes_the_bounds_it_was_judged_under() {
     assert_eq!(report.unreadable_threads, 1);
     assert_eq!(report.runs_with_receipts, 1);
 }
+
+#[test]
+fn a_run_whose_receipts_name_no_graph_is_counted_and_never_judged() {
+    let mut nameless = miss("fetch");
+    nameless
+        .metadata
+        .as_mut()
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("definition_ref");
+    let runs = [
+        run_from_artifacts("T-3", std::slice::from_ref(&nameless)),
+        run_from_artifacts("T-2", std::slice::from_ref(&nameless)),
+        run_from_artifacts("T-1", std::slice::from_ref(&nameless)),
+    ];
+    assert!(runs.iter().all(|run| run.graph_ref.is_empty()));
+    let report = build_report(&config(3), 3, 0, &runs);
+    assert_eq!(report.runs_without_graph_name, 3);
+    assert!(report.nodes.is_empty());
+}
