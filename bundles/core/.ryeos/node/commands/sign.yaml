@@ -1,0 +1,25 @@
+# ryeos:signed:2026-12-22T00:04:33Z:10d36410838c1fefa9b5d13caeaa91451e93102d2de120f45c4e72defe730c51:ed25519.KouZNcJUMFg2rM65FT2XlH//zQa4arqydoAhnJQCHGYej/KK1jzHG5Sk/92566VPWg1D0R3ZGqYxZjsR0YhfBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- s
+description: Cryptographically sign one or more items or item globs by canonical ref or .ryeos path with your operator key, in this CLI
+aliases:
+- tokens:
+  - sign
+arguments:
+- name: item_refs
+  kind: string
+  positional: 1
+  required: true
+  arity: variadic
+forms:
+- slots:
+  - field: item_refs
+    matcher: string
+project:
+  resolution: required
+  default: discover_upward_ai
+  bind_parameter: project_path
+dispatch:
+  kind: local_handler
+  handler: sign_items
+  resolve: node
