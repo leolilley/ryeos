@@ -1,0 +1,158 @@
+[package]
+name = "ryeos-ui"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Ryeos UI/browser session handlers and session event substrate"
+
+[features]
+default = []
+scheduling = ["dep:ryeos-scheduler-service", "ryeos-api/scheduling"]
+# A development build serves browser assets from the directory named by
+# `RYEOS_UI_ASSET_DIR`. Never enabled in a release build: without it the
+# variable is ignored and only the embedded, manifest-pinned assets are served.
+dev-ui-assets = []
+# Exposes `ryeos_ui::test_support`, the shared state builder and presentation
+# fixtures used by this crate's tests.
+test-support = [
+  "dep:tempfile",
+  "ryeos-api/test-support",
+  "ryeos-app/test-support",
+  "ryeos-engine/test-support",
+  "ryeos-node-runtime/test-support",
+]
+
+[dependencies]
+ryeos-node-runtime = { workspace = true }
+anyhow = { workspace = true }
+async-stream = { workspace = true }
+axum = { workspace = true, features = ["default"] }
+base64 = { workspace = true }
+lillux = { workspace = true }
+rand = { workspace = true }
+ryeos-api = { workspace = true }
+ryeos-app = { workspace = true }
+ryeos-bundle = { workspace = true }
+ryeos-client-base = { workspace = true }
+ryeos-effect-contract = { workspace = true }
+ryeos-engine = { workspace = true }
+ryeos-executor = { workspace = true }
+ryeos-node = { workspace = true }
+ryeos-runtime = { workspace = true }
+ryeos-scheduler-service = { workspace = true, optional = true }
+ryeos-state = { workspace = true }
+ryeos-ui-presentation-contract = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
+tokio-stream = { workspace = true }
+tempfile = { workspace = true, optional = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+ryeos-ui = { workspace = true, features = ["test-support", "scheduling"] }
+ryeos-api = { workspace = true, features = ["model-provider-setup", "scheduling"] }
+ryeos-node-runtime = { workspace = true, features = ["test-support"] }
+ryeos-accounting = { workspace = true }
+ryeos-app = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }
+ryeos-engine = { workspace = true, features = ["test-support"] }
+ryeos-runtime = { workspace = true }
+ryeos-scheduler = { workspace = true }
+
+# Integration tests live in family directories (seat, session, project, view),
+# each one binary with a main.rs. The files below stay their own binaries.
+
+# Reads its table and shared probe modules by path beside it.
+[[test]]
+name = "authority_answer_table"
+path = "tests/authority_answer_table.rs"
+
+# Reads its table and shared probe modules by path beside it.
+[[test]]
+name = "authority_gate_table"
+path = "tests/authority_gate_table.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_ui_seat"
+path = "tests/authority_family_ui_seat.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_threads"
+path = "tests/authority_family_threads.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_thread_acts"
+path = "tests/authority_family_thread_acts.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_operations"
+path = "tests/authority_family_operations.rs"
+
+[[test]]
+name = "authority_family_products"
+path = "tests/authority_family_products.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_projects"
+path = "tests/authority_family_projects.rs"
+
+[[test]]
+name = "authority_family_publication"
+path = "tests/authority_family_publication.rs"
+
+# Reads the guard's classification in ryeos-api's tests and the shared probe
+# modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_path_services"
+path = "tests/authority_family_path_services.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_bundles"
+path = "tests/authority_family_bundles.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_remote"
+path = "tests/authority_family_remote.rs"
+
+# Reads the shared probe modules in authority_tables by path beside it.
+[[test]]
+name = "authority_family_worker_workflows"
+path = "tests/authority_family_worker_workflows.rs"
+
+# Source guard that names its own file path.
+[[test]]
+name = "item_titles_retired_guard"
+path = "tests/item_titles_retired_guard.rs"
+
+# Source guard that names its own file path.
+[[test]]
+name = "project_identity_sites_guard"
+path = "tests/project_identity_sites_guard.rs"
+
+# Source guard that walks the crate source and skips its own file.
+[[test]]
+name = "live_path_sites_guard"
+path = "tests/live_path_sites_guard.rs"
+
+# Source guard that walks the crate source and skips the tests directory.
+[[test]]
+name = "signature_wording_guard"
+path = "tests/signature_wording_guard.rs"
+
+[lints]
+workspace = true
+
+[[test]]
+name = "shipped_bindings_no_free_path"
+path = "tests/shipped_bindings_no_free_path.rs"

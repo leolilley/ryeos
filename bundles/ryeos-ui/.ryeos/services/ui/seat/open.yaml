@@ -1,0 +1,28 @@
+# ryeos:signed:2026-12-18T16:25:08Z:593871966c7e43e33fbed5e0892230d5e40bd9c9dfdbd0fe44de5a1a6f46c756:ed25519.yo5ySt6d0sdij29vGdDj26cR0DD7ux5p+uTLqwE2v3MBMuDq4+KeJ2YHaBIO3/qxK8pJrFZ4lkd3p9zTX/NpAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: seat-open
+version: "1.0.0"
+description: Prepare an independent presentation seat, observe its retained writer without renewal, or explicitly claim a producer
+endpoint: ui.seat.open
+owner:
+  record_kind: thread
+  of: caller
+issues_authority: false
+# Lifecycle routes preserve the authenticated browser context directly.
+# session_local is reserved for invocation through a compiled UI binding.
+ui_dispatch: verified
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/presentation_id"
+    - "/thread_id"
+    - "/chain_root_id"
+    - "/operation_id"
+    - "/producer_incarnation"
+    - "/state"
+    - "/next_engine_seq"
+    - "/root_binding"
+    - "/control_predecessor"
+    - "/producer"
+    - "/revision"

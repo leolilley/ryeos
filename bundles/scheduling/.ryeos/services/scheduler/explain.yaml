@@ -1,0 +1,64 @@
+# ryeos:signed:2026-12-19T12:36:42Z:46351c4162e5d36b30f868f8f873c2abae60091331ff656acc516a90108e0898:ed25519.dUKAqLvguWzov0/Tg9E58ADTJZ/HiHD5/wAb0HI8iLZunoEgIYkUGIbhI/vK2l33GXHk188JV1yVeIt4QMe2Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "scheduler"
+name: "explain"
+kind: service
+endpoint: scheduler.explain
+owner:
+  record_kind: schedule
+  request_field: schedule_id
+non_owner_refusal: not_found
+issues_authority: false
+required_caps: ["ryeos.execute.service.scheduler/explain"]
+description: "Explain a schedule's current planning state"
+disclosure:
+  principal:
+    - /schedule_id
+    - /item_ref
+    - /schedule_type
+    - /expression
+    - /timezone
+    - /enabled
+    - /registered_at
+    - /misfire_policy
+    - /overlap_policy
+    - /lateness_grace_secs
+    - /now
+    - /last_scheduled_at
+    - /last_dispatched_at
+    - /current_due_at
+    - /current_due_within_grace
+    - /misfire_horizon_exclusive
+    - /next_fire_at
+    - /cursor_last_scheduled_at
+    - /cursor_next_fire_at
+    - /cursor_updated_at
+    - /cursor_fresh
+    - /decision
+    - /decision_reason
+    - /paused_reason
+    - /total_fires
+    - /lifetime
+    - /authority/valid
+    - /authority/refusal
+    - /authority/outcome
+    - /authority/expires_at
+    - /last_fire/fire_id
+    - /last_fire/scheduled_at
+    - /last_fire/reserved_at
+    - /last_fire/dispatched_at
+    - /last_fire/completed_at
+    - /last_fire/thread_id
+    - /last_fire/status
+    - /last_fire/trigger_reason
+    - /last_fire/outcome
+    - /last_fire/schedule_spec_hash
+    - /last_fire/admitted_capsule_hash
+  free_text:
+    - /ref_bindings
+    - /signer_fingerprint
+    - /execution
+    - /limits
+    - /authority/detail
+    - /authority/error
+    - /last_fire/signer_fingerprint
+    - /last_fire/project_authority
