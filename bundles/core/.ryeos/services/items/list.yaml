@@ -1,0 +1,56 @@
+# ryeos:signed:2026-12-23T08:05:55Z:7255e5c9cfd4208e57cb8430485f0bc90f071c9b1888744093ae2a7a272f9ae7:ed25519.OpG5xqMo7k935ESQNTMzzXDSUsvoCuupvNZsa75jV9oZTacfzp6JEvnMvXqed5atO4WNLWGr1pH1Yyhm/A6KAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "items"
+name: "list"
+kind: service
+endpoint: items.list
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: []
+schema:
+  limit: integer?
+  cursor: string?
+  if_revision: string?
+  kind: string?
+  space: string?
+  query: string?
+  include_shadowed: boolean?
+  project: string?
+description: "List the items the caller's reader may resolve, on the shared read envelope: the bundle spaces and the caller's project space (a project named by identity, never a path), ordered by kind then canonical ref; each name is computed from the item's kind declaration and read from the item only when the item is trusted; space: project | bundle"
+disclosure:
+  principal:
+    - "/rows/*/canonical_ref"
+    - "/rows/*/kind"
+    - "/rows/*/bare_id"
+    - "/rows/*/namespace"
+    - "/rows/*/space"
+    - "/rows/*/executable"
+    - "/rows/*/trust/class"
+    - "/rows/*/name/source"
+    - "/schema"
+    - "/as_of"
+    - "/revision"
+    - "/coverage/state"
+    - "/coverage/reason"
+    - "/coverage/by_kind"
+    - "/coverage/by_space"
+    - "/coverage/refs_scanned_max"
+    - "/coverage/unenumerated_kinds"
+    - "/coverage/unresolved"
+    - "/signers/*/status"
+    - "/not_modified"
+    - "/page/next_cursor"
+    - "/page/total"
+    - "/page/total_basis"
+  free_text:
+    - "/rows/*/name/text"
+    - "/rows/*/label"
+    - "/rows/*/trust/reason"
+    - "/signers/*/label"
+    - "/signers/*/role"
+  max_items: 2048
+  max_result_bytes: 4194304

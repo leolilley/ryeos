@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T00:50:32Z:1c1edd7bdf3b10c1f274078e457aa1faba70b56707cace647d8e36d4ce4f1560:ed25519.P1eSvNmydZuFjAO7nAJQh5pmaF/gih8A7JaMwp6VbWszs1VaImBtUeqb7lWiy9r1wpKJPM0XNa7x7gNaKhs/DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, reset, accounting-ledger]
+description: "Remove an older-format accounting ledger and its anchor under a signed record"
+help:
+  usage: "ryeos node reset accounting-ledger --confirm [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node reset accounting-ledger"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --confirm
+      summary: "Required acknowledgement that unsettled reservations and spend in the old ledger are lost"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_reset_accounting_ledger
+  resolve: package
+  availability: any
