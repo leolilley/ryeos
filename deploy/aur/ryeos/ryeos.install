@@ -1,0 +1,28 @@
+post_install() {
+    if [[ ! -d /usr/share/ryeos/.ryeos ]]; then
+        echo "ERROR: /usr/share/ryeos/.ryeos missing — signed source-root data unavailable" >&2
+        return 1
+    fi
+    for bundle_path in /usr/share/ryeos/*/; do
+        if [[ ! -d "$bundle_path/.ryeos" ]]; then
+            echo "ERROR: $bundle_path/.ryeos missing — bundle structure incorrect" >&2
+            return 1
+        fi
+    done
+
+    echo "ryeos bundles installed to /usr/share/ryeos"
+    echo
+    echo "Initialize with:"
+    echo "  ryeos init --node-profile standard --host-class local"
+    echo
+    echo "The packaged bundle artifact is signed by the official publisher."
+    echo "ryeos init verifies it against the publisher key built into the binary;"
+    echo "no packaged trust-file override is used."
+    echo
+    echo "The signed standard init profile explicitly owns isolation and every other"
+    echo "required node policy; init never invents an absent policy generation."
+}
+
+post_upgrade() {
+    post_install
+}

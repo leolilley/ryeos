@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-22T00:04:33Z:a3885ad1950171c0c4db17ee419d72edfa54b536177b6ab4fb4bdf43dfe07898:ed25519.Cju1kIp4MsTeANnGhU8ckcjwjDtbuXds1k+jTvy8J/AH0LjUNk3N82BrN1ru0qq5F1CEGCr+ExWaX3qhx/GXCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [external-content, runtime-snapshot-run]
+description: "Produce and qualify one runtime snapshot through the node's own services: bootstrap source, produce, snapshot readiness, source termination, restored occurrence, readiness, verify, occurrence termination. No state file: a rerun reads the node's journals and continues; an unsettled step stops the run and names its read verb"
+parameter_binding:
+  mode: tail_object
+  input_flag: input
+  single_json_object_arg: true
+  flag_key_normalization: hyphen_to_underscore
+help:
+  usage: "ryeos external-content runtime-snapshot-run '{\"production_binding\":\"render-snapshot\",\"qualification_binding\":\"render-snapshot-qualification\",\"source\":{\"kind\":\"captured_product\",\"witness_hash\":\"<exact-witness>\",\"witness_source\":{\"kind\":\"local_capture\"}},\"maximum_lifetime_seconds\":600,\"keep_occurrence\":false}'"
+dispatch:
+  kind: local_handler
+  handler: runtime_snapshot_run
+  resolve: node
