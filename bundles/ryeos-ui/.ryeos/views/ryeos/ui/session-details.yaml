@@ -1,0 +1,7 @@
+# ryeos:signed:2026-12-18T16:25:11Z:45580a0a86f534b35a469710fc221569516359dfe32bf34edaff1e50d9e4ddb9:ed25519.VsWn4XucZdwFNd+vgeGwLzEZwNnm5JCPHUP4db0G0p39N8XqbrXXZzP/UD7FRoOUI64vH2cY/KnXBfEzZIvSCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: presentation-session-details
+title: Session details
+version: "1.0.0"
+description: Retained acting principal and presentation membership; no credentials, grants or inferred remote identity.
+widget: rows
+local_projection: session_details
