@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-23T08:05:50Z:fc7b4faa9f308eee76a44f9b14137b34c75d812c2a0ce93a438fbe784fd2772b:ed25519.cQNlmjqr6wqf9xwcAEPMwQljMYwcpreOI76P8UJvbKRxfOYQ/zarBkX8z9+uJ5dmQ/Zfkrg/WVDaLm82X9yCBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: generation-build
+version: "1.0.0"
+description: Build exactly the payloads selected by a verified release-input plan into a new clean tree.
+endpoint: bundle-release.generation-build
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+required_caps:
+  - ryeos.execute.config.bundle-release/execution-environment-products
+  - ryeos.execute.config.bundle-release/execution-tool-products
+  - ryeos.execute.config.release-execution/native-build-products
+  - ryeos.execute.config.release-execution/portable-build-products
+  - ryeos.execute.service.bundle-release/generation-build
+  - ryeos.execute.tool.ryeos/bundle-release/native-build
+  - ryeos.execute.tool.ryeos/bundle-release/portable-build
+schema:
+  release_input: object
+  catalog_namespace: string
+  bundle_publication_policy_section_digest: string
+  trust_epoch: integer
+# Release build tool: only the node operator builds a generation.
+disclosure: {}
