@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:05:54Z:44de1076ab4141ec1902440b616fedc6918749799624a016ef5befb1a88ec548:ed25519.qgK4b/p59T/Y6c7rxji2ugXAYZuSegbfRV57U7wrZa+QfD8J0Wur/vVWUJbgDXqoB+KHNbMb8n31JNIrWQToDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.terminate-runtime-snapshot-qualification
+owner:
+  record_kind: qualification_operation
+  request_field: qualification_operation_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/terminate-runtime-snapshot-qualification"]
+schema:
+  qualification_operation_id: string
+description: Terminate one exact restored qualification Sandbox; replay observes only and provider terminal status is not guest-writer proof
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
+disclosure: {}

@@ -1,0 +1,586 @@
+//! Two-daemon end-to-end proof of principal-signed remote delegation.
+//!
+//! ORIGIN (node A) holds two local principals, U1 (its operator) and U2. HOSTED
+//! (node B) admits ORIGIN's node key as `remote_node` for ORIGIN's site, and
+//! admits U1 and U2 as `remote_principal` grants bound to that site with
+//! different scopes. ORIGIN holds a remote named `hosted`.
+//!
+//! Scenarios through ORIGIN's services prove the delegated path: a call runs on
+//! HOSTED as the delegating principal, its scopes are the grant intersected
+//! with the delegation, a principal with no delegation is refused on ORIGIN,
+//! and revoking a delegation records a tombstone on HOSTED that refuses it.
+//! Scenarios that drive HOSTED directly forge requests the way a compromised or
+//! mistaken origin could, signing with ORIGIN's node key, and prove HOSTED
+//! refuses wrong-audience, expired, tampered and transitive delegations.
+//!
+//! Run it under nextest (one process per test), or with `-- --test-threads 1`.
+//! The tests start two daemons each and set up their node policy in the test
+//! process, where the native SQLite host's process-wide guard
+//! (`ryeos_native_process_matches`) refuses a check made while another thread
+//! installs or closes the native region. Plain `cargo test` runs the tests as
+//! threads of one process and can hit "inherited native process authority
+//! refused" during setup; that is the suite sharing the guard, not a fault in
+//! the code under test.
+
+use ryeosd::test_support as common;
+
+use std::path::Path;
+
+use anyhow::{Context, Result, ensure};
+use base64::Engine as _;
+use lillux::crypto::Ed25519SigningKey;
+use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties, SignedDelegation};
+use serde_json::{Value, json};
+
+pub(super) use crate::remote_pair::*;
+
+impl Pair {
+    /// A delegation signed by `key` for HOSTED with explicit parties, for the
+    /// forged-request scenarios.
+    fn forged_delegation(
+        &self,
+        key: &Ed25519SigningKey,
+        audience_site: &str,
+        not_after: u64,
+        scopes: &[&str],
+    ) -> SignedDelegation {
+        let origin_node = common::fast_fixture::node_signing_key();
+        let body = DelegationBody::new(
+            &format!("fp:{}", fingerprint(key)),
+            DelegationParties {
+                delegate_site: &self.origin_fixture.site_id(),
+                delegate_node: &format!("fp:{}", fingerprint(&origin_node)),
+                audience_site,
+                audience_node: &format!("fp:{}", self.hosted_fixture.node_fp()),
+            },
+            &strings(scopes),
+            not_after,
+        );
+        SignedDelegation::sign(body, key).expect("sign forged delegation")
+    }
+
+    /// POST to HOSTED's `/revoke-delegation`, signed by `primary` and
+    /// co-signed by ORIGIN's node key as the forwarding authority.
+    async fn hosted_post(
+        &self,
+        primary: &Ed25519SigningKey,
+        delegation: Option<&SignedDelegation>,
+        body: &Value,
+    ) -> Result<(reqwest::StatusCode, String)> {
+        let path = "/revoke-delegation";
+        let origin_node = common::fast_fixture::node_signing_key();
+        let audience = format!("fp:{}", self.hosted_fixture.node_fp());
+        let bytes = serde_json::to_vec(body)?;
+        let timestamp = now().to_string();
+        let nonce = format!("{:016x}", rand::random::<u64>());
+        let body_hash = lillux::cas::sha256_hex(&bytes);
+        let to_sign = format!(
+            "ryeos-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}"
+        );
+        let signature = primary.sign(lillux::cas::sha256_hex(to_sign.as_bytes()).as_bytes());
+        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
+        let key_id = format!("fp:{}", fingerprint(primary));
+        let forwarding_key_id = format!("fp:{}", fingerprint(&origin_node));
+        let site = self.origin_fixture.site_id();
+        let forwarded = format!(
+            "ryeos-forwarded-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}\n{key_id}\n{signature_b64}\n{forwarding_key_id}\n{site}"
+        );
+        let forwarding_signature =
+            origin_node.sign(lillux::cas::sha256_hex(forwarded.as_bytes()).as_bytes());
+        let mut request = self
+            .http
+            .post(format!("http://{}{path}", self.hosted.bind))
+            .header("content-type", "application/json")
+            .header("x-ryeos-key-id", key_id)
+            .header("x-ryeos-timestamp", timestamp)
+            .header("x-ryeos-nonce", nonce)
+            .header("x-ryeos-signature", signature_b64)
+            .header("x-ryeos-forwarding-key-id", forwarding_key_id)
+            .header("x-ryeos-forwarding-site-id", &site)
+            .header(
+                "x-ryeos-forwarding-signature",
+                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.as_bytes()),
+            )
+            .body(bytes);
+        if let Some(delegation) = delegation {
+            request = request.header(
+                ryeos_node_runtime::remote_delegation::DELEGATION_HEADER,
+                delegation.to_header_value()?,
+            );
+        }
+        let response = request.send().await?;
+        let status = response.status();
+        Ok((status, response.text().await?))
+    }
+
+    /// POST to HOSTED signed by ORIGIN's node key, carrying `delegation`.
+    async fn hosted_as_node(
+        &self,
+        delegation: &SignedDelegation,
+        digest: &str,
+    ) -> Result<(reqwest::StatusCode, String)> {
+        self.hosted_post(
+            &common::fast_fixture::node_signing_key(),
+            Some(delegation),
+            &json!({"delegator": delegation.body.delegator, "delegation_digest": digest}),
+        )
+        .await
+    }
+
+    fn tombstone_path(&self, digest: &str) -> std::path::PathBuf {
+        self.hosted
+            .state_path
+            .join(ryeos_engine::AI_DIR)
+            .join("node/auth/delegation_revocations")
+            .join(format!("{digest}.toml"))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delegated_call_is_recorded_on_hosted_as_the_principal_and_revocation_sticks()
+-> Result<()> {
+    let pair = start_pair().await?;
+    let u1 = common::fast_fixture::user_signing_key();
+    let u1_principal = format!("fp:{}", fingerprint(&u1));
+    let delegation = pair
+        .delegate(&u1, &[THREADS_CAP, THREADS_LIST, VAULT_LIST, REVOKE_CAP])
+        .await?;
+    let digest = delegation.digest()?;
+
+    // The delegated call reaches HOSTED and is admitted as U1.
+    let (status, body) = pair
+        .origin_service(
+            &u1,
+            "service:remote/threads",
+            json!({"remote": HOSTED_REMOTE}),
+        )
+        .await?;
+    ensure!(
+        status.is_success(),
+        "delegated threads call: {status} {body}"
+    );
+
+    // A forwarded request carrying the delegation is recorded as the
+    // delegating principal, with the forwarding site named.
+    let probe = lillux::sha256_hex(b"recorded-as-the-principal");
+    let (status, text) = pair.hosted_as_node(&delegation, &probe).await?;
+    ensure!(status.is_success(), "forwarded request: {status} {text}");
+    // The forwarded principal is not the hosted node's operator, so the
+    // response discloses only the digest and time; the ledger holds who revoked
+    // and through which site.
+    let ledger = std::fs::read_to_string(pair.tombstone_path(&probe))
+        .context("hosted holds no tombstone for the forwarded request")?;
+    assert!(
+        ledger.contains(&format!("revoked_by = \"{u1_principal}\"")),
+        "{ledger}"
+    );
+    assert!(
+        ledger.contains(&format!(
+            "delegated_via = \"{}\"",
+            pair.origin_fixture.site_id()
+        )),
+        "{ledger}"
+    );
+
+    // Revoking from ORIGIN tombstones the digest on HOSTED and drops the local
+    // record.
+    let (status, body) = pair
+        .origin_service(
+            &u1,
+            "service:remote/delegation-revoke",
+            json!({"remote": HOSTED_REMOTE}),
+        )
+        .await?;
+    ensure!(status.is_success(), "revoke: {status} {body}");
+    assert_eq!(body["result"]["remote_tombstoned"], true);
+    let ledger = std::fs::read_to_string(pair.tombstone_path(&digest))
+        .context("hosted holds no tombstone for the revoked delegation")?;
+    assert!(
+        ledger.contains(&format!("revoked_by = \"{u1_principal}\"")),
+        "{ledger}"
+    );
+    assert!(ledger.contains("delegated_via = "), "{ledger}");
+
+    let (status, body) = pair
+        .origin_service(
+            &u1,
+            "service:remote/threads",
+            json!({"remote": HOSTED_REMOTE}),
+        )
+        .await?;
+    assert!(!status.is_success());
+    assert!(
+        body.to_string().contains("remote_delegation_missing"),
+        "{body}"
+    );
+
+    // Storing the same signed delegation again does not resurrect it: HOSTED
+    // refuses the tombstoned digest.
+    pair.store(&u1, &delegation).await?;
+    let (status, body) = pair
+        .origin_service(
+            &u1,
+            "service:remote/threads",
+            json!({"remote": HOSTED_REMOTE}),
+        )
+        .await?;
+    assert!(!status.is_success());
+    assert!(
+        body.to_string().contains("remote_delegation_revoked"),
+        "{body}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn effective_scopes_are_the_grant_intersected_with_the_delegation() -> Result<()> {
+    let pair = start_pair().await?;
+    let u1 = common::fast_fixture::user_signing_key();
+    // U1's grant on HOSTED holds vault/list, vault/set and revoke; the
+    // delegation lends vault/list (granted) and vault/delete (not granted).
+    pair.delegate(&u1, &[THREADS_CAP, THREADS_LIST, VAULT_LIST, VAULT_DELETE])
+        .await?;
+
+    // Granted but not lent.
+    let (status, body) = pair
+        .origin_service(
+            &u1,
+            "service:remote/vault-set",
+            json!({"remote": HOSTED_REMOTE, "name": "N", "value": "v"}),
+        )
+        .await?;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+    // Lent but not granted.
+    let (status, body) = pair
+        .origin_service(
+            &u1,
+            "service:remote/vault-delete",
+            json!({"remote": HOSTED_REMOTE, "name": "N"}),
+        )
+        .await?;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+    // Both granted and lent: not refused for authority.
+    let (status, body) = pair
+        .origin_service(
+            &u1,
+            "service:remote/vault-list",
+            json!({"remote": HOSTED_REMOTE}),
+        )
+        .await?;
+    assert_ne!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+    assert_ne!(status, reqwest::StatusCode::UNAUTHORIZED, "{body}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_principal_without_a_delegation_is_refused_on_origin_and_capped_on_hosted() -> Result<()>
+{
+    let pair = start_pair().await?;
+    let u2 = u2_key();
+    let (status, body) = pair
+        .origin_service(
+            &u2,
+            "service:remote/threads",
+            json!({"remote": HOSTED_REMOTE}),
+        )
+        .await?;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+    assert!(
+        body.to_string().contains("remote_delegation_missing"),
+        "{body}"
+    );
+    // The cure sentence is for the operator; a principal without a delegation
+    // reads only the stable code above.
+
+    // With a delegation that lends more than U2's grant on HOSTED holds, HOSTED
+    // still refuses the capability outside the grant.
+    pair.delegate(&u2, &[THREADS_CAP, THREADS_LIST, VAULT_LIST, VAULT_SET])
+        .await?;
+    let (status, body) = pair
+        .origin_service(
+            &u2,
+            "service:remote/vault-set",
+            json!({"remote": HOSTED_REMOTE, "name": "N", "value": "v"}),
+        )
+        .await?;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn authorize_bundle_install_and_pull_go_out_as_the_caller() -> Result<()> {
+    let pair = start_pair().await?;
+    let u2 = u2_key();
+    let pull = json!({
+        "remote": HOSTED_REMOTE,
+        "root": {"kind": "thread_result", "thread_id": "T-x"},
+        "object_hashes": ["object:00"],
+        "output_dir": "/nonexistent/out",
+    });
+    let calls = [
+        (
+            "service:remote/authorize",
+            json!({
+                "remote": HOSTED_REMOTE,
+                "public_key": format!("ed25519:{}", public_b64(&hosted_operator_key())),
+                "label": "x",
+                "scopes": ["ryeos.execute.service.threads/list"],
+            }),
+        ),
+        (
+            "service:remote/bundle-install",
+            json!({"remote": HOSTED_REMOTE, "bundle_name": "knowledge"}),
+        ),
+        // A pull writes into a host directory it names; its item declares no
+        // owner, so a caller holding it at scope any is let through and goes
+        // out as itself.
+        ("service:remote/pull", pull),
+    ];
+    for (service, params) in calls {
+        let (status, body) = pair.origin_service(&u2, service, params).await?;
+        assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{service}: {body}");
+        assert!(
+            body.to_string().contains("remote_delegation_missing"),
+            "{service}: {body}"
+        );
+    }
+    Ok(())
+}
+
+/// A key the operator's principal record adds, holding the pull at scope
+/// any, is judged by its grant alone: it goes out as itself and, with no
+/// delegation of its own, is refused for that, not for being another key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_the_operators_record_adds_pulls_as_itself() -> Result<()> {
+    let pair = start_pair().await?;
+    let (status, body) = pair
+        .origin_service(
+            &added_key(),
+            "service:remote/pull",
+            json!({
+                "remote": HOSTED_REMOTE,
+                "root": {"kind": "thread_result", "thread_id": "T-x"},
+                "object_hashes": ["object:00"],
+                "output_dir": "/nonexistent/out",
+            }),
+        )
+        .await?;
+    assert_eq!(
+        status,
+        reqwest::StatusCode::FORBIDDEN,
+        "remote/pull: {body}"
+    );
+    assert!(
+        body.to_string().contains("remote_delegation_missing"),
+        "a key the record adds pulls under its own delegation: {body}"
+    );
+    Ok(())
+}
+
+/// A caller the origin authorizes (a stored delegation for the remote) has the
+/// bundle fetched, verified and staged on ORIGIN: nothing is registered or put
+/// in a bundle root, ORIGIN boots again, bundle/list shows it as staged and
+/// not installed, an operator sees the stage's detail and another principal
+/// sees the status only.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_authorized_remote_bundle_install_stages_and_registers_nothing() -> Result<()> {
+    let mut pair = start_pair().await?;
+    let u1 = common::fast_fixture::user_signing_key();
+    let u2 = u2_key();
+    pair.delegate(&u1, &[VAULT_LIST, BUNDLE_EXPORT, OBJECTS_GET])
+        .await?;
+    let bundle = STAGED_BUNDLE;
+    let journal = pair.origin.state_path.join(".ryeos/state/node-journal");
+    let journal_before = listing(&journal);
+
+    let (status, body) = pair
+        .origin_service(
+            &u1,
+            "service:remote/bundle-install",
+            json!({"remote": HOSTED_REMOTE, "bundle_name": bundle}),
+        )
+        .await?;
+    assert_eq!(status.as_u16(), 200, "{body}");
+    let result = &body["result"];
+    assert_eq!(result["status"], "staged", "{body}");
+    assert_eq!(result["installed"], false, "{body}");
+    assert_eq!(
+        result["receipt"],
+        "fetched and verified; staged; takes effect at the next start by a signed operation",
+        "{body}"
+    );
+    let digest = result["tree_digest"]
+        .as_str()
+        .context("tree digest")?
+        .to_owned();
+    assert!(
+        !pair
+            .origin
+            .state_path
+            .join(".ryeos/bundles")
+            .join(bundle)
+            .exists(),
+        "a staged install put a bundle in the bundle root"
+    );
+    assert!(
+        !pair
+            .origin
+            .state_path
+            .join(".ryeos/node/bundles")
+            .join(format!("{bundle}.yaml"))
+            .exists(),
+        "a staged install registered a bundle"
+    );
+    assert_eq!(
+        listing(&journal),
+        journal_before,
+        "staging wrote to the ledger"
+    );
+    assert!(
+        pair.origin
+            .state_path
+            .join(".ryeos/state/bundle-staging")
+            .join(&digest)
+            .join("stage.record")
+            .is_file()
+    );
+
+    pair.origin.restart().await?;
+    for (key, operator) in [(&u1, true), (&u2, false)] {
+        let (status, listed) = pair
+            .origin_service(key, "service:bundle/list", json!({}))
+            .await?;
+        assert_eq!(status.as_u16(), 200, "{listed}");
+        assert!(
+            !listed["result"]["bundles"]
+                .as_array()
+                .context("bundles")?
+                .iter()
+                .any(|entry| entry["name"] == bundle),
+            "a staged bundle is listed as installed: {listed}"
+        );
+        let entry = listed["result"]["staged"]
+            .as_array()
+            .context("staged")?
+            .iter()
+            .find(|entry| entry["name"] == bundle)
+            .with_context(|| format!("the stage is not listed: {listed}"))?;
+        assert_eq!(entry["status"], "staged", "{listed}");
+        if operator {
+            assert_eq!(entry["tree_digest"], digest, "{listed}");
+            assert!(entry["declared"].is_object(), "{listed}");
+        } else {
+            let keys: Vec<&String> = entry.as_object().context("entry")?.keys().collect();
+            assert_eq!(
+                keys.len(),
+                2,
+                "a principal sees the name and status only: {listed}"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn listing(dir: &Path) -> Vec<(String, u64)> {
+    let mut entries: Vec<(String, u64)> = std::fs::read_dir(dir)
+        .map(|read| {
+            read.map(|entry| {
+                let entry = entry.unwrap();
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    entry.metadata().unwrap().len(),
+                )
+            })
+            .collect()
+        })
+        .unwrap_or_default();
+    entries.sort();
+    entries
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hosted_refuses_wrong_audience_expired_tampered_and_transitive_delegations() -> Result<()> {
+    let pair = start_pair().await?;
+    let u1 = common::fast_fixture::user_signing_key();
+    let hosted_site = pair.hosted_fixture.site_id();
+    let probe = lillux::sha256_hex(b"refusal-probe");
+    let scopes = [REVOKE_CAP];
+
+    let wrong_audience = pair.forged_delegation(&u1, "site:elsewhere", now() + 600, &scopes);
+    let (status, text) = pair.hosted_as_node(&wrong_audience, &probe).await?;
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    assert!(text.contains("remote_delegation_wrong_audience"), "{text}");
+
+    let expired = pair.forged_delegation(&u1, &hosted_site, now() - 10, &scopes);
+    let (status, text) = pair.hosted_as_node(&expired, &probe).await?;
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    assert!(text.contains("remote_delegation_expired"), "{text}");
+
+    let mut tampered = pair.forged_delegation(&u1, &hosted_site, now() + 600, &scopes);
+    tampered.body.scopes = strings(&[REVOKE_CAP, VAULT_SET]);
+    let (status, text) = pair.hosted_as_node(&tampered, &probe).await?;
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    assert!(text.contains("remote_delegation_bad_signature"), "{text}");
+
+    // A request already forwarded once, signed by the principal's own key,
+    // cannot also carry a delegation.
+    let good = pair.forged_delegation(&u1, &hosted_site, now() + 600, &scopes);
+    let (status, text) = pair
+        .hosted_post(
+            &u1,
+            Some(&good),
+            &json!({"delegator": good.body.delegator, "delegation_digest": probe}),
+        )
+        .await?;
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    assert!(text.contains("remote_delegation_not_transitive"), "{text}");
+
+    // Positive control: the untampered delegation is admitted.
+    let (status, text) = pair.hosted_as_node(&good, &probe).await?;
+    ensure!(status.is_success(), "control request: {status} {text}");
+    Ok(())
+}
+
+/// `remote configure` and `remote status` run against a live peer, not a
+/// config written by the fixture: the peer's public-key document is read
+/// through its service tier as the public reads it, and it must carry the
+/// vault fingerprint the pin binds.
+#[tokio::test(flavor = "multi_thread")]
+async fn configure_and_status_read_a_live_peers_public_key_document() -> Result<()> {
+    let pair = start_pair().await?;
+    let operator = common::fast_fixture::user_signing_key();
+    let hosted_node = hosted_node_key();
+    let (status, configured) = pair
+        .origin_service(
+            &operator,
+            "service:remote/configure",
+            json!({
+                "remote": "live",
+                "url": format!("http://{}", pair.hosted.bind),
+                "expect_fingerprint": fingerprint(&hosted_node),
+            }),
+        )
+        .await?;
+    ensure!(
+        status.is_success(),
+        "remote configure: {status} {configured}"
+    );
+    let vault = configured["result"]["vault_fingerprint"]
+        .as_str()
+        .with_context(|| format!("configure returned no vault fingerprint: {configured}"))?;
+    ensure!(!vault.is_empty(), "empty vault fingerprint: {configured}");
+
+    let (status, report) = pair
+        .origin_service(
+            &operator,
+            "service:remote/status",
+            json!({"remote": "live"}),
+        )
+        .await?;
+    ensure!(status.is_success(), "remote status: {status} {report}");
+    ensure!(
+        report["result"]["remote"]["configured_vault_matches"] == json!(true),
+        "the live peer's vault fingerprint is not the pinned one: {report}"
+    );
+    Ok(())
+}
