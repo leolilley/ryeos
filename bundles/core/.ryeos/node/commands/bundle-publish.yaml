@@ -1,0 +1,12 @@
+# ryeos:signed:2026-12-18T16:24:32Z:601f229519f93ed4c488f49404ffa7bc0fa72dd70b739794e1648662b33f9173:ed25519.z9mydOlupqqE8oV00sSBdf5UgmZ57aklKqRj/ODEsK05AHMMtipJDXLwdgRm9iXcIiSoH8rqfKT9hxJCu+60DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- bundle
+- publish
+description: Full bundle release pipeline (sign, manifest, trust doc)
+forms:
+- slots:
+  - field: source
+    matcher: path
+dispatch:
+  kind: execute_ref
+  execute: service:bundle/publish

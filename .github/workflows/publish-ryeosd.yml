@@ -1,0 +1,1349 @@
+name: Publish ryeos release artifacts
+
+# Outputs are official: built from the tag push through the release environment
+# (dry runs use the dev key and never name the environment).
+# Triggered by project release tags. Publishes signed GHCR images plus the
+# officially signed bundle archive consumed by native packages.
+# Qualification belongs to CI and deliberately does not gate this workflow; the
+# one gate here is the rollover gate (a real service window of the staged
+# archive), which the release job needs.
+# Artifact identity, integrity, attestation, and publication checks remain
+# fail-closed.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (without `v` prefix), e.g. 0.5.0"
+        required: true
+        type: string
+      dry_run:
+        description: "Rehearse without publishing. Defaults to true; a dispatch with false is refused in the first step, and a real publish comes only from the tag push, which carries no inputs."
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ryeos-release-publish
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    name: Resolve release source
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      prerelease: ${{ steps.release.outputs.prerelease }}
+      build_date: ${{ steps.source.outputs.build_date }}
+      source_sha: ${{ steps.source.outputs.sha }}
+      source_date_epoch: ${{ steps.source.outputs.source_date_epoch }}
+    steps:
+      # A dispatch publishes nothing: a real release comes only from the tag
+      # push, which carries no inputs. This is the first step, before anything
+      # reads a secret.
+      - name: Refuse a real publish by dispatch
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run }}
+        run: |
+          echo "::error::A dispatch only rehearses (dry_run=true). A real release comes from the tag push."
+          exit 1
+
+      # On manual recovery, begin with the workflow revision selected by the
+      # operator so version validation cannot execute code from an unvalidated
+      # input ref. The immutable release tag is checked out below only after
+      # the requested version passes the repository's strict resolver.
+      - name: Check out release workflow source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve and validate version
+        id: release
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          VERSION="$(scripts/release/resolve-version.sh \
+            "$EVENT_NAME" "$REF_NAME" "$REQUESTED_VERSION")"
+          PRERELEASE="$(scripts/release/resolve-version.sh \
+            "$EVENT_NAME" "$REF_NAME" "$REQUESTED_VERSION" --prerelease)"
+          # A rehearsal is never a stable release, whatever version it builds.
+          if [[ "$DRY_RUN" == true ]]; then
+            PRERELEASE=true
+          fi
+          {
+            echo "version=$VERSION"
+            echo "prerelease=$PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved version: $VERSION (prerelease=$PRERELEASE)"
+
+      - name: Check out immutable release tag
+        if: ${{ !inputs.dry_run }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: refs/tags/v${{ steps.release.outputs.version }}
+
+      - name: Check workspace crate versions match the release version
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          python3 -B scripts/release/check-workspace-versions.py "$VERSION" \
+            --manifests scripts/release/versioned-crates.txt
+
+      - name: Resolve and verify source revision
+        id: source
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          git fetch --force --tags
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          TAG="v${VERSION}"
+          if [[ "$DRY_RUN" == true ]]; then
+            # A rehearsal builds the dispatched revision itself; no tag is
+            # required, and none is ever created.
+            TAG_COMMIT="$SOURCE_SHA"
+          else
+            if ! TAG_COMMIT="$(git rev-parse --verify "${TAG}^{commit}")"; then
+              echo "::error::Release tag $TAG does not exist"
+              exit 1
+            fi
+            if [ "$SOURCE_SHA" != "$TAG_COMMIT" ]; then
+              echo "::error::Release source mismatch: checked-out HEAD $SOURCE_SHA != $TAG $TAG_COMMIT"
+              exit 1
+            fi
+          fi
+          SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$TAG_COMMIT")"
+          BUILD_DATE="$(date --utc --date="@$SOURCE_DATE_EPOCH" '+%Y-%m-%dT%H:%M:%SZ')"
+
+          {
+            echo "sha=$SOURCE_SHA"
+            echo "build_date=$BUILD_DATE"
+            echo "source_date_epoch=$SOURCE_DATE_EPOCH"
+          } >> "$GITHUB_OUTPUT"
+          echo "Source SHA: $SOURCE_SHA"
+          echo "Tag commit: $TAG_COMMIT"
+          echo "Build date: $BUILD_DATE"
+
+      # Every cut since the last release (a runtime epoch or schema/format
+      # version, a kind schema, a node-policy profile or section, a bundle
+      # re-sign) must have a release-notes entry with the operator's steps.
+      # It runs on rehearsals too, so a dry run shows the same refusal.
+      - name: Every cut since the last release has a release-notes entry
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+            check --to "$SOURCE_SHA" --version "$VERSION"
+
+      # A tree that ships an official publisher-claims document must carry one
+      # that verifies under the official key compiled into the node, so no tag
+      # ships a tree whose node init would abort. Rehearsals run it too.
+      - name: The official publisher claims document verifies under the official key
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/test-official-claims-check.py
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/official-claims-check.py check --root .
+      # The release page body is the tagged tree's release notes, never
+      # GitHub's generated notes. A rehearsal shows the body here, and a tree
+      # with nothing to publish fails the job.
+      - name: Release notes body
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+            notes-body --to "$SOURCE_SHA" --version "$VERSION" > "$RUNNER_TEMP/release-body.md"
+          {
+            echo "## Release body (as it will be published)"
+            echo
+            cat "$RUNNER_TEMP/release-body.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The real release. It never runs in a rehearsal, and it is the only job that
+  # names the official publisher key: a job that is not scheduled is never sent
+  # to a runner, so a dry run cannot be handed the secret.
+  publish:
+    name: Publish release artifacts
+    needs: qualify
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    # The job names environment: release for its secrets; no reviewer or approval.
+    environment: release
+    permissions:
+      contents: write # reads the release's existing assets to plan a retry
+      packages: write # candidate tags only; promotion is the release job's
+      id-token: write # for cosign keyless signing of the candidates
+    outputs:
+      staged_digest: ${{ steps.staged.outputs.digest }}
+      baked_digests_standard: ${{ steps.baked-digests.outputs.standard }}
+      baked_digests_central: ${{ steps.baked-digests.outputs.central }}
+      baked_digests_hosted_workflow: ${{ steps.baked-digests.outputs.hosted_workflow }}
+      bundle_assets_archive_exists: ${{ steps.bundle-assets.outputs.archive_exists }}
+      bundle_assets_checksum_exists: ${{ steps.bundle-assets.outputs.checksum_exists }}
+      workload_client_assets_archive_exists: ${{ steps.workload-client-assets.outputs.archive_exists }}
+      workload_client_assets_checksum_exists: ${{ steps.workload-client-assets.outputs.checksum_exists }}
+      node_binary_assets_archive_exists: ${{ steps.node-binary-assets.outputs.archive_exists }}
+      node_binary_assets_checksum_exists: ${{ steps.node-binary-assets.outputs.checksum_exists }}
+      resolve_images_standard_digest: ${{ steps.resolve-images.outputs.standard_digest }}
+      resolve_images_standard_exists: ${{ steps.resolve-images.outputs.standard_exists }}
+      resolve_images_central_digest: ${{ steps.resolve-images.outputs.central_digest }}
+      resolve_images_central_exists: ${{ steps.resolve-images.outputs.central_exists }}
+      resolve_images_hosted_workflow_digest: ${{ steps.resolve-images.outputs.hosted_workflow_digest }}
+      resolve_images_hosted_workflow_exists: ${{ steps.resolve-images.outputs.hosted_workflow_exists }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.qualify.outputs.source_sha }}
+
+      - name: Verify release source revision
+        env:
+          EXPECTED_SHA: ${{ needs.qualify.outputs.source_sha }}
+        run: |
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          if [ "$SOURCE_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Publish source $SOURCE_SHA differs from release source $EXPECTED_SHA"
+            exit 1
+          fi
+
+      - name: Resolve immutable bundle assets
+        if: ${{ !inputs.dry_run }}
+        id: bundle-assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.qualify.outputs.version }}
+        run: |
+          TAG="v${VERSION}"
+          ARCHIVE="ryeos-bundles-${VERSION}-x86_64.tar.gz"
+          CHECKSUM="${ARCHIVE}.sha256"
+          ARTIFACT_DIR="$RUNNER_TEMP/ryeos-release-artifacts"
+          ARCHIVE_EXISTS=false
+          CHECKSUM_EXISTS=false
+          [[ ! -e "$ARTIFACT_DIR" ]] || {
+            echo "::error::Bundle artifact workspace already exists: $ARTIFACT_DIR"
+            exit 1
+          }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            EXISTING_ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+            ARCHIVE_COUNT="$(grep -Fxc "$ARCHIVE" <<<"$EXISTING_ASSETS" || true)"
+            CHECKSUM_COUNT="$(grep -Fxc "$CHECKSUM" <<<"$EXISTING_ASSETS" || true)"
+            if (( ARCHIVE_COUNT > 1 || CHECKSUM_COUNT > 1 )); then
+              echo "::error::Duplicate immutable bundle assets exist for $TAG"
+              exit 1
+            fi
+            if (( ARCHIVE_COUNT == 1 )); then ARCHIVE_EXISTS=true; fi
+            if (( CHECKSUM_COUNT == 1 )); then CHECKSUM_EXISTS=true; fi
+          fi
+          if [[ "$CHECKSUM_EXISTS" == true && "$ARCHIVE_EXISTS" != true ]]; then
+            echo "::error::Unsafe checksum-only bundle release state for $TAG; refusing regeneration"
+            echo "::error::Follow .ryeos/knowledge/ryeos/development/release-process.md#interrupted-release-recovery; never guess which archive an orphan checksum described."
+            exit 1
+          fi
+          if [[ "$ARCHIVE_EXISTS" == true ]]; then
+            mkdir "$ARTIFACT_DIR"
+            gh release download "$TAG" --dir "$ARTIFACT_DIR" --pattern "$ARCHIVE"
+            if [[ "$CHECKSUM_EXISTS" == true ]]; then
+              gh release download "$TAG" --dir "$ARTIFACT_DIR" --pattern "$CHECKSUM"
+              scripts/release/verify-bundle-artifact.sh \
+                --version "$VERSION" \
+                --archive "$ARTIFACT_DIR/$ARCHIVE" \
+                --checksum "$ARTIFACT_DIR/$CHECKSUM"
+            else
+              # Archive-first publication is recoverable despite nondeterministic
+              # authoring timestamps: keep the existing archive canonical and
+              # derive its missing checksum instead of re-signing content.
+              scripts/release/verify-bundle-artifact.sh \
+                --version "$VERSION" \
+                --archive "$ARTIFACT_DIR/$ARCHIVE"
+              (
+                cd "$ARTIFACT_DIR"
+                sha256sum "$ARCHIVE" > "$CHECKSUM"
+              )
+            fi
+          fi
+          echo "archive_exists=$ARCHIVE_EXISTS" >> "$GITHUB_OUTPUT"
+          echo "checksum_exists=$CHECKSUM_EXISTS" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve immutable workload-client realization assets
+        if: ${{ !inputs.dry_run }}
+        id: workload-client-assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.qualify.outputs.version }}
+          SOURCE_SHA: ${{ needs.qualify.outputs.source_sha }}
+          BUILD_DATE: ${{ needs.qualify.outputs.build_date }}
+          SOURCE_DATE_EPOCH: ${{ needs.qualify.outputs.source_date_epoch }}
+        run: |
+          TAG="v${VERSION}"
+          ARCHIVE="ryeos-workload-client-${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          CHECKSUM="${ARCHIVE}.sha256"
+          ARTIFACT_DIR="$RUNNER_TEMP/ryeos-workload-client-artifacts"
+          ARCHIVE_EXISTS=false
+          CHECKSUM_EXISTS=false
+          [[ ! -e "$ARTIFACT_DIR" ]] || {
+            echo "::error::Workload-client artifact workspace already exists: $ARTIFACT_DIR"
+            exit 1
+          }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            EXISTING_ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+            ARCHIVE_COUNT="$(grep -Fxc "$ARCHIVE" <<<"$EXISTING_ASSETS" || true)"
+            CHECKSUM_COUNT="$(grep -Fxc "$CHECKSUM" <<<"$EXISTING_ASSETS" || true)"
+            if (( ARCHIVE_COUNT > 1 || CHECKSUM_COUNT > 1 )); then
+              echo "::error::Duplicate immutable workload-client assets exist for $TAG"
+              exit 1
+            fi
+            if (( ARCHIVE_COUNT == 1 )); then ARCHIVE_EXISTS=true; fi
+            if (( CHECKSUM_COUNT == 1 )); then CHECKSUM_EXISTS=true; fi
+          fi
+          if [[ "$CHECKSUM_EXISTS" != "$ARCHIVE_EXISTS" ]]; then
+            echo "::error::Unsafe partial workload-client release state for $TAG"
+            echo "::error::The workload-client archive is not internally signed, so neither half of the pair can recover the other."
+            exit 1
+          fi
+          if [[ "$ARCHIVE_EXISTS" == true ]]; then
+            mkdir "$ARTIFACT_DIR"
+            gh release download "$TAG" --dir "$ARTIFACT_DIR" --pattern "$ARCHIVE"
+            gh release download "$TAG" --dir "$ARTIFACT_DIR" --pattern "$CHECKSUM"
+            scripts/release/verify-workload-client-realization.sh \
+              --version "$VERSION" \
+              --source-revision "$SOURCE_SHA" \
+              --build-date "$BUILD_DATE" \
+              --source-date-epoch "$SOURCE_DATE_EPOCH" \
+              --archive "$ARTIFACT_DIR/$ARCHIVE" \
+              --checksum "$ARTIFACT_DIR/$CHECKSUM"
+          fi
+          echo "archive_exists=$ARCHIVE_EXISTS" >> "$GITHUB_OUTPUT"
+          echo "checksum_exists=$CHECKSUM_EXISTS" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve immutable node binary assets
+        if: ${{ !inputs.dry_run }}
+        id: node-binary-assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.qualify.outputs.version }}
+        run: |
+          TAG="v${VERSION}"
+          ARCHIVE="ryeos-node-${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          CHECKSUM="${ARCHIVE}.sha256"
+          ARTIFACT_DIR="$RUNNER_TEMP/ryeos-node-binaries-artifacts"
+          ARCHIVE_EXISTS=false
+          CHECKSUM_EXISTS=false
+          [[ ! -e "$ARTIFACT_DIR" ]] || {
+            echo "::error::Node binary artifact workspace already exists: $ARTIFACT_DIR"
+            exit 1
+          }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            EXISTING_ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+            ARCHIVE_COUNT="$(grep -Fxc "$ARCHIVE" <<<"$EXISTING_ASSETS" || true)"
+            CHECKSUM_COUNT="$(grep -Fxc "$CHECKSUM" <<<"$EXISTING_ASSETS" || true)"
+            if (( ARCHIVE_COUNT > 1 || CHECKSUM_COUNT > 1 )); then
+              echo "::error::Duplicate immutable node binary assets exist for $TAG"
+              exit 1
+            fi
+            if (( ARCHIVE_COUNT == 1 )); then ARCHIVE_EXISTS=true; fi
+            if (( CHECKSUM_COUNT == 1 )); then CHECKSUM_EXISTS=true; fi
+          fi
+          if [[ "$CHECKSUM_EXISTS" != "$ARCHIVE_EXISTS" ]]; then
+            echo "::error::Unsafe partial node binary release state for $TAG; refusing regeneration"
+            exit 1
+          fi
+          if [[ "$ARCHIVE_EXISTS" == true ]]; then
+            mkdir "$ARTIFACT_DIR"
+            gh release download "$TAG" --dir "$ARTIFACT_DIR" --pattern "$ARCHIVE"
+            gh release download "$TAG" --dir "$ARTIFACT_DIR" --pattern "$CHECKSUM"
+            (cd "$ARTIFACT_DIR" && sha256sum --check "$CHECKSUM")
+          fi
+          echo "archive_exists=$ARCHIVE_EXISTS" >> "$GITHUB_OUTPUT"
+          echo "checksum_exists=$CHECKSUM_EXISTS" >> "$GITHUB_OUTPUT"
+
+      - name: Assert publisher key secret exists
+        if: ${{ !inputs.dry_run }}
+        env:
+          PUBLISHER_KEY: ${{ secrets.RYEOS_PUBLISHER_KEY }}
+        run: |
+          test -n "$PUBLISHER_KEY" || \
+            { echo "ERROR: RYEOS_PUBLISHER_KEY secret is not set"; exit 1; }
+
+      - name: Verify publisher key matches OFFICIAL_PUBLISHER_FP
+        if: ${{ !inputs.dry_run }}
+        env:
+          PUBLISHER_KEY: ${{ secrets.RYEOS_PUBLISHER_KEY }}
+        run: |
+          EXPECTED="$(scripts/release/official-publisher-fingerprint.sh)"
+          echo "Compiled-in OFFICIAL_PUBLISHER_FP: $EXPECTED"
+
+          # Write the secret to a temp file so openssl can read it.
+          KEY_FILE="$(mktemp)"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$PUBLISHER_KEY" > "$KEY_FILE"
+
+          # Compute the fingerprint: sha256 of the raw 32-byte Ed25519
+          # verifying key (last 32 bytes of the DER-encoded public key).
+          ACTUAL=$(openssl pkey -in "$KEY_FILE" -pubout -outform DER 2>/dev/null \
+            | tail -c 32 \
+            | sha256sum \
+            | cut -d' ' -f1)
+          echo "Secret key fingerprint:          $ACTUAL"
+
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "::error::Publisher key fingerprint mismatch: secret=$ACTUAL compiled=$EXPECTED"
+            echo "The RYEOS_PUBLISHER_KEY secret does not match the OFFICIAL_PUBLISHER_FP"
+            echo "compiled into crates/daemon/ryeos-node/src/init.rs."
+            echo "Either update the secret or update the source constant."
+            exit 1
+          fi
+          echo "Publisher key fingerprint matches."
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      # The archive and all image candidates are one BuildKit solve. Registry
+      # credentials are needed before that solve can publish image outputs;
+      # provenance and signatures are checked against the pushed digests below.
+      - name: Log in to GHCR
+        if: ${{ !inputs.dry_run }}
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install cosign
+        if: ${{ !inputs.dry_run }}
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      - name: Resolve immutable image tags
+        id: resolve-images
+        env:
+          VERSION: ${{ needs.qualify.outputs.version }}
+          SOURCE_SHA: ${{ needs.qualify.outputs.source_sha }}
+          BUILD_DATE: ${{ needs.qualify.outputs.build_date }}
+        run: |
+          resolve_tag() {
+            local tag="$1"
+            local output_prefix="$2"
+            local error_file inspection digest
+            error_file="$(mktemp)"
+            if inspection="$(docker buildx imagetools inspect "$tag" 2>"$error_file")"; then
+              digest="$(awk '$1 == "Digest:" { print $2; exit }' <<<"$inspection")"
+              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+                echo "::error::Could not resolve immutable digest for $tag"
+                exit 1
+              }
+              {
+                echo "${output_prefix}_exists=true"
+                echo "${output_prefix}_digest=$digest"
+              } >> "$GITHUB_OUTPUT"
+              echo "Reusing $tag at $digest"
+            elif grep -Eqi 'manifest unknown|not found|no such manifest|404' "$error_file"; then
+              {
+                echo "${output_prefix}_exists=false"
+                echo "${output_prefix}_digest="
+              } >> "$GITHUB_OUTPUT"
+              echo "No immutable tag exists yet: $tag"
+            else
+              cat "$error_file" >&2
+              echo "::error::Unable to determine whether immutable tag exists: $tag"
+              exit 1
+            fi
+            rm -f "$error_file"
+          }
+          BUILD_DATE_KEY="$(printf '%s' "$BUILD_DATE" | sha256sum | cut -c1-12)"
+          CANDIDATE_SUFFIX="candidate-${VERSION}-${SOURCE_SHA}-${BUILD_DATE_KEY}"
+          STANDARD_VERSION="ghcr.io/leolilley/ryeos-standard:${VERSION}"
+          CENTRAL_VERSION="ghcr.io/leolilley/ryeos-central-host:${VERSION}"
+          HOSTED_WORKFLOW_VERSION="ghcr.io/leolilley/ryeos-hosted-workflow:${VERSION}"
+          STANDARD_CANDIDATE="ghcr.io/leolilley/ryeos-standard:${CANDIDATE_SUFFIX}"
+          CENTRAL_CANDIDATE="ghcr.io/leolilley/ryeos-central-host:${CANDIDATE_SUFFIX}"
+          HOSTED_WORKFLOW_CANDIDATE="ghcr.io/leolilley/ryeos-hosted-workflow:${CANDIDATE_SUFFIX}"
+          {
+            echo "standard_candidate_tag=$STANDARD_CANDIDATE"
+            echo "central_candidate_tag=$CENTRAL_CANDIDATE"
+            echo "hosted_workflow_candidate_tag=$HOSTED_WORKFLOW_CANDIDATE"
+          } >> "$GITHUB_OUTPUT"
+          resolve_tag "$STANDARD_VERSION" standard
+          resolve_tag "$CENTRAL_VERSION" central
+          resolve_tag "$HOSTED_WORKFLOW_VERSION" hosted_workflow
+
+      - name: Plan one release construction solve
+        id: release-plan
+        env:
+          ARCHIVE_EXISTS: ${{ steps.bundle-assets.outputs.archive_exists }}
+          WORKLOAD_CLIENT_ARCHIVE_EXISTS: ${{ steps.workload-client-assets.outputs.archive_exists }}
+          NODE_BINARIES_ARCHIVE_EXISTS: ${{ steps.node-binary-assets.outputs.archive_exists }}
+          STANDARD_EXISTS: ${{ steps.resolve-images.outputs.standard_exists }}
+          CENTRAL_EXISTS: ${{ steps.resolve-images.outputs.central_exists }}
+          HOSTED_WORKFLOW_EXISTS: ${{ steps.resolve-images.outputs.hosted_workflow_exists }}
+        run: |
+          targets=()
+          [[ "$ARCHIVE_EXISTS" == true ]] || targets+=(bundle-artifact)
+          [[ "$WORKLOAD_CLIENT_ARCHIVE_EXISTS" == true ]] || targets+=(workload-client-artifact)
+          [[ "$NODE_BINARIES_ARCHIVE_EXISTS" == true ]] || targets+=(node-binaries-artifact)
+          [[ "$STANDARD_EXISTS" == true ]] || targets+=(standard)
+          [[ "$CENTRAL_EXISTS" == true ]] || targets+=(central-host)
+          [[ "$HOSTED_WORKFLOW_EXISTS" == true ]] || targets+=(hosted-workflow)
+          TARGETS="$(IFS=,; printf '%s' "${targets[*]}")"
+          echo "targets=$TARGETS" >> "$GITHUB_OUTPUT"
+          echo "Release construction targets: ${TARGETS:-none}"
+
+      # Bake evaluates all requested targets in one BuildKit solve. Their
+      # shared `published` stage therefore compiles and signs exactly once.
+      - name: Build release archive and attested image candidates once
+        id: release-build
+        if: steps.release-plan.outputs.targets != ''
+        uses: docker/bake-action@d3418bd7d0e9324001bca92fa8ba175ea7e6dc9b # v7.3.0
+        env:
+          # Image targets declare max provenance explicitly. Suppress the
+          # action's implicit attestation on the local archive exporter.
+          BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
+          RYEOS_PUBLISHER_KEY: ${{ secrets.RYEOS_PUBLISHER_KEY }}
+        with:
+          source: .
+          files: ./docker-bake.release.hcl
+          targets: ${{ steps.release-plan.outputs.targets }}
+          vars: |
+            VERSION=${{ needs.qualify.outputs.version }}
+            SOURCE_DATE_EPOCH=${{ needs.qualify.outputs.source_date_epoch }}
+            VCS_REF=${{ needs.qualify.outputs.source_sha }}
+            BUILD_DATE=${{ needs.qualify.outputs.build_date }}
+            ARTIFACT_DIR=${{ runner.temp }}/ryeos-release-artifacts
+            WORKLOAD_CLIENT_ARTIFACT_DIR=${{ runner.temp }}/ryeos-workload-client-artifacts
+            NODE_BINARIES_ARTIFACT_DIR=${{ runner.temp }}/ryeos-node-binaries-artifacts
+            STANDARD_TAG=${{ steps.resolve-images.outputs.standard_candidate_tag }}
+            CENTRAL_HOST_TAG=${{ steps.resolve-images.outputs.central_candidate_tag }}
+            HOSTED_WORKFLOW_TAG=${{ steps.resolve-images.outputs.hosted_workflow_candidate_tag }}
+
+      - name: Resolve newly baked candidate digests
+        if: ${{ !inputs.dry_run }}
+        id: baked-digests
+        env:
+          BAKE_METADATA: ${{ steps.release-build.outputs.metadata }}
+        run: |
+          METADATA="$BAKE_METADATA"
+          [[ -n "$METADATA" ]] || METADATA='{}'
+          {
+            echo "standard=$(jq -r '.standard["containerimage.digest"] // empty' <<<"$METADATA")"
+            echo "central=$(jq -r '.["central-host"]["containerimage.digest"] // empty' <<<"$METADATA")"
+            echo "hosted_workflow=$(jq -r '.["hosted-workflow"]["containerimage.digest"] // empty' <<<"$METADATA")"
+          } >> "$GITHUB_OUTPUT"
+
+      # Sign the exact digests returned by this authorized solve before any
+      # later publication step. Candidate tags are mutable staging locations,
+      # never recovery authority: every retry whose immutable image is absent
+      # overwrites the candidate and uses only the current Bake's digest.
+      - name: Cosign newly baked image candidates
+        if: ${{ !inputs.dry_run }}
+        env:
+          COSIGN_EXPERIMENTAL: "true"
+          STANDARD_DIGEST: ${{ steps.baked-digests.outputs.standard }}
+          CENTRAL_DIGEST: ${{ steps.baked-digests.outputs.central }}
+          HOSTED_WORKFLOW_DIGEST: ${{ steps.baked-digests.outputs.hosted_workflow }}
+        run: |
+          for spec in \
+            "ryeos-standard $STANDARD_DIGEST" \
+            "ryeos-central-host $CENTRAL_DIGEST" \
+            "ryeos-hosted-workflow $HOSTED_WORKFLOW_DIGEST"
+          do
+            read -r image digest <<<"$spec"
+            [[ -n "$digest" ]] || continue
+            cosign sign --yes "ghcr.io/leolilley/${image}@${digest}"
+          done
+
+      # The three archives, staged for the rollover gate and the release job.
+      # Nothing below this job publishes them before the gate passes; a failed
+      # gate leaves only these unpromoted candidates.
+      - name: Stage the release archives
+        if: ${{ !inputs.dry_run }}
+        id: staged
+        run: |
+          digest="$(./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh stage "$RUNNER_TEMP/staged" \
+            "$RUNNER_TEMP/ryeos-release-artifacts" \
+            "$RUNNER_TEMP/ryeos-workload-client-artifacts" \
+            "$RUNNER_TEMP/ryeos-node-binaries-artifacts")"
+          echo "Staged release archives: $digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the staged release archives
+        if: ${{ !inputs.dry_run }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-staged-${{ needs.qualify.outputs.source_sha }}
+          path: ${{ runner.temp }}/staged
+          if-no-files-found: error
+          retention-days: 7
+
+  # The rollover gate: the staged archive, initialised
+  # with the node archive's own release binaries on their compiled-in pin,
+  # runs one real two-hour service window, exits 75 within 2 h 10 min and
+  # restarts as the same node. It holds no secret and reads only.
+  rollover:
+    name: Rollover gate on the staged release
+    needs: [qualify, publish]
+    if: ${{ !inputs.dry_run }}
+    # Pinned like every host-service and process-scope job: ubuntu-latest's
+    # Rust coreutils `install` is a multi-call link that host setup's
+    # root-owned executable check refuses.
+    runs-on: ubuntu-24.04
+    # Download, init, a window of at most 2 h 10 min, restart, doctor, teardown.
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.qualify.outputs.source_sha }}
+
+      - name: Verify release source revision
+        env:
+          EXPECTED_SHA: ${{ needs.qualify.outputs.source_sha }}
+        run: |
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          if [ "$SOURCE_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Rollover gate source $SOURCE_SHA differs from release source $EXPECTED_SHA"
+            exit 1
+          fi
+
+      - name: Download the staged archives
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-staged-${{ needs.qualify.outputs.source_sha }}
+          path: ${{ runner.temp }}/staged
+
+      - name: Check the staged archives against the building job's digest
+        env:
+          STAGED_DIGEST: ${{ needs.publish.outputs.staged_digest }}
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
+
+      - name: Prepare the runner
+        # A separate loop-mounted volume for the node's durable root.
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
+
+      - name: Run one service window of the staged node and its rollover
+        run: |
+          input="$TMPDIR/rollover-input"
+          mkdir -p "$input" "$TMPDIR/rollover"
+          bundle="$(find "$RUNNER_TEMP/staged/ryeos-release-artifacts" -maxdepth 1 -name 'ryeos-bundles-*.tar.gz')"
+          node="$(find "$RUNNER_TEMP/staged/ryeos-node-binaries-artifacts" -maxdepth 1 -name 'ryeos-node-*.tar.gz')"
+          [[ "$(wc -l <<<"$bundle")" == 1 && -n "$bundle" && "$(wc -l <<<"$node")" == 1 && -n "$node" ]] || {
+            echo "::error::expected one bundle archive and one node archive in the staged artifacts"; exit 1; }
+          tar -xzf "$bundle" -C "$input"
+          tar -xzf "$node" -C "$input"
+          source_root="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name 'ryeos-bundles-*')"
+          bin_dir="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name 'ryeos-node-*')/bin"
+          ./.ryeos/tools/ryeos/development/release-rollover/lib/rollover-check.sh \
+            --ryeos "$bin_dir/ryeos" \
+            --ryeosd "$bin_dir/ryeosd" \
+            --source "$source_root" \
+            --work "$TMPDIR/rollover" \
+            --bind 127.0.0.1:7499 \
+            --bound-seconds 7800
+
+  # Everything that publishes: the release assets, image verification and
+  # promotion. It runs only after the gate, on the bytes the gate tested, and
+  # holds no signing key.
+  release:
+    name: Publish the gated release
+    needs: [qualify, publish, rollover]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    # The job names environment: release for its secrets; no reviewer or approval.
+    environment: release
+    permissions:
+      contents: write # immutable bundle assets on the GitHub release
+      packages: write # promotion to the version and latest tags
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.qualify.outputs.source_sha }}
+
+      - name: Verify release source revision
+        env:
+          EXPECTED_SHA: ${{ needs.qualify.outputs.source_sha }}
+        run: |
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          if [ "$SOURCE_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Release source $SOURCE_SHA differs from release source $EXPECTED_SHA"
+            exit 1
+          fi
+
+      - name: Download the staged archives
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-staged-${{ needs.qualify.outputs.source_sha }}
+          path: ${{ runner.temp }}/staged
+
+      - name: Check the staged archives against the building job's digest
+        env:
+          STAGED_DIGEST: ${{ needs.publish.outputs.staged_digest }}
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
+
+      - name: Restore the staged archive directories
+        run: |
+          for dir in ryeos-release-artifacts ryeos-workload-client-artifacts ryeos-node-binaries-artifacts; do
+            cp -a "$RUNNER_TEMP/staged/$dir" "$RUNNER_TEMP/$dir"
+          done
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      - name: Publish immutable official bundle assets
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.qualify.outputs.version }}
+          SOURCE_SHA: ${{ needs.qualify.outputs.source_sha }}
+          PRERELEASE: ${{ needs.qualify.outputs.prerelease }}
+          ARCHIVE_EXISTS: ${{ needs.publish.outputs.bundle_assets_archive_exists }}
+          CHECKSUM_EXISTS: ${{ needs.publish.outputs.bundle_assets_checksum_exists }}
+        run: |
+          TAG="v${VERSION}"
+          ARTIFACT_DIR="$RUNNER_TEMP/ryeos-release-artifacts"
+          ARCHIVE="$ARTIFACT_DIR/ryeos-bundles-${VERSION}-x86_64.tar.gz"
+          CHECKSUM="${ARCHIVE}.sha256"
+          test -s "$ARCHIVE"
+          test -s "$CHECKSUM"
+          scripts/release/verify-bundle-artifact.sh \
+            --version "$VERSION" \
+            --archive "$ARCHIVE" \
+            --checksum "$CHECKSUM"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            PRERELEASE_FLAG=()
+            if [[ "$PRERELEASE" == true ]]; then
+              PRERELEASE_FLAG=(--prerelease)
+            fi
+            python3 -I -B .ryeos/tools/ryeos/development/repository-validation/lib/release-cuts.py \
+              notes-body --to "$SOURCE_SHA" --version "$VERSION" > "$RUNNER_TEMP/release-body.md"
+            gh release create "$TAG" \
+              --verify-tag \
+              --title "ryeos ${VERSION}" \
+              --notes-file "$RUNNER_TEMP/release-body.md" \
+              "${PRERELEASE_FLAG[@]}"
+          fi
+          # Archive-first publication keeps interrupted upload recovery safe.
+          # Existing canonical bytes are never overwritten.
+          if [[ "$ARCHIVE_EXISTS" != true ]]; then
+            gh release upload "$TAG" "$ARCHIVE"
+          fi
+          if [[ "$CHECKSUM_EXISTS" != true ]]; then
+            gh release upload "$TAG" "$CHECKSUM"
+          fi
+
+          PUBLISHED_DIR="$RUNNER_TEMP/verified-published-bundle"
+          [[ ! -e "$PUBLISHED_DIR" ]]
+          mkdir "$PUBLISHED_DIR"
+          gh release download "$TAG" --dir "$PUBLISHED_DIR" \
+            --pattern "$(basename "$ARCHIVE")" \
+            --pattern "$(basename "$CHECKSUM")"
+          scripts/release/verify-bundle-artifact.sh \
+            --version "$VERSION" \
+            --archive "$PUBLISHED_DIR/$(basename "$ARCHIVE")" \
+            --checksum "$PUBLISHED_DIR/$(basename "$CHECKSUM")"
+
+      - name: Publish immutable workload-client realization assets
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.qualify.outputs.version }}
+          SOURCE_SHA: ${{ needs.qualify.outputs.source_sha }}
+          BUILD_DATE: ${{ needs.qualify.outputs.build_date }}
+          SOURCE_DATE_EPOCH: ${{ needs.qualify.outputs.source_date_epoch }}
+          ARCHIVE_EXISTS: ${{ needs.publish.outputs.workload_client_assets_archive_exists }}
+          CHECKSUM_EXISTS: ${{ needs.publish.outputs.workload_client_assets_checksum_exists }}
+        run: |
+          TAG="v${VERSION}"
+          ARTIFACT_DIR="$RUNNER_TEMP/ryeos-workload-client-artifacts"
+          ARCHIVE="$ARTIFACT_DIR/ryeos-workload-client-${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          CHECKSUM="${ARCHIVE}.sha256"
+          test -s "$ARCHIVE"
+          test -s "$CHECKSUM"
+          scripts/release/verify-workload-client-realization.sh \
+            --version "$VERSION" \
+            --source-revision "$SOURCE_SHA" \
+            --build-date "$BUILD_DATE" \
+            --source-date-epoch "$SOURCE_DATE_EPOCH" \
+            --archive "$ARCHIVE" \
+            --checksum "$CHECKSUM"
+          if [[ "$ARCHIVE_EXISTS" != true ]]; then
+            gh release upload "$TAG" "$ARCHIVE"
+          fi
+          if [[ "$CHECKSUM_EXISTS" != true ]]; then
+            gh release upload "$TAG" "$CHECKSUM"
+          fi
+
+          PUBLISHED_DIR="$RUNNER_TEMP/verified-published-workload-client"
+          [[ ! -e "$PUBLISHED_DIR" ]]
+          mkdir "$PUBLISHED_DIR"
+          gh release download "$TAG" --dir "$PUBLISHED_DIR" \
+            --pattern "$(basename "$ARCHIVE")" \
+            --pattern "$(basename "$CHECKSUM")"
+          scripts/release/verify-workload-client-realization.sh \
+            --version "$VERSION" \
+            --source-revision "$SOURCE_SHA" \
+            --build-date "$BUILD_DATE" \
+            --source-date-epoch "$SOURCE_DATE_EPOCH" \
+            --archive "$PUBLISHED_DIR/$(basename "$ARCHIVE")" \
+            --checksum "$PUBLISHED_DIR/$(basename "$CHECKSUM")"
+
+      - name: Publish immutable node binary assets
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.qualify.outputs.version }}
+          ARCHIVE_EXISTS: ${{ needs.publish.outputs.node_binary_assets_archive_exists }}
+          CHECKSUM_EXISTS: ${{ needs.publish.outputs.node_binary_assets_checksum_exists }}
+        run: |
+          TAG="v${VERSION}"
+          ARTIFACT_DIR="$RUNNER_TEMP/ryeos-node-binaries-artifacts"
+          NAME="ryeos-node-${VERSION}-x86_64-unknown-linux-gnu"
+          ARCHIVE="$ARTIFACT_DIR/${NAME}.tar.gz"
+          CHECKSUM="${ARCHIVE}.sha256"
+          test -s "$ARCHIVE"
+          test -s "$CHECKSUM"
+          # The archive holds exactly the node pair and the license, under one
+          # versioned directory, and the checksum names the archive it sits by.
+          EXPECTED_LISTING="$(printf '%s\n' "${NAME}/" "${NAME}/LICENSE" "${NAME}/bin/" "${NAME}/bin/ryeos" "${NAME}/bin/ryeosd")"
+          [[ "$(tar -tzf "$ARCHIVE" | LC_ALL=C sort)" == "$(LC_ALL=C sort <<<"$EXPECTED_LISTING")" ]] || {
+            echo "::error::Node binary archive has unexpected contents"
+            exit 1
+          }
+          (cd "$ARTIFACT_DIR" && sha256sum --check "$(basename "$CHECKSUM")")
+          if [[ "$ARCHIVE_EXISTS" != true ]]; then
+            gh release upload "$TAG" "$ARCHIVE"
+          fi
+          if [[ "$CHECKSUM_EXISTS" != true ]]; then
+            gh release upload "$TAG" "$CHECKSUM"
+          fi
+
+          PUBLISHED_DIR="$RUNNER_TEMP/verified-published-node-binaries"
+          [[ ! -e "$PUBLISHED_DIR" ]]
+          mkdir "$PUBLISHED_DIR"
+          gh release download "$TAG" --dir "$PUBLISHED_DIR" \
+            --pattern "$(basename "$ARCHIVE")" \
+            --pattern "$(basename "$CHECKSUM")"
+          (cd "$PUBLISHED_DIR" && sha256sum --check "$(basename "$CHECKSUM")")
+          cmp "$ARCHIVE" "$PUBLISHED_DIR/$(basename "$ARCHIVE")"
+
+      - name: Resolve release image digests
+        if: ${{ !inputs.dry_run }}
+        id: release-digests
+        env:
+          EXISTING_STANDARD: ${{ needs.publish.outputs.resolve_images_standard_digest }}
+          PUSHED_STANDARD: ${{ needs.publish.outputs.baked_digests_standard }}
+          EXISTING_CENTRAL: ${{ needs.publish.outputs.resolve_images_central_digest }}
+          PUSHED_CENTRAL: ${{ needs.publish.outputs.baked_digests_central }}
+          EXISTING_HOSTED_WORKFLOW: ${{ needs.publish.outputs.resolve_images_hosted_workflow_digest }}
+          PUSHED_HOSTED_WORKFLOW: ${{ needs.publish.outputs.baked_digests_hosted_workflow }}
+        run: |
+          STANDARD_DIGEST="${EXISTING_STANDARD:-$PUSHED_STANDARD}"
+          CENTRAL_DIGEST="${EXISTING_CENTRAL:-$PUSHED_CENTRAL}"
+          HOSTED_WORKFLOW_DIGEST="${EXISTING_HOSTED_WORKFLOW:-$PUSHED_HOSTED_WORKFLOW}"
+          [[ "$STANDARD_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$CENTRAL_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$HOSTED_WORKFLOW_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ -z "$EXISTING_STANDARD" ]] && STANDARD_CURRENT=true || STANDARD_CURRENT=false
+          [[ -z "$EXISTING_CENTRAL" ]] && CENTRAL_CURRENT=true || CENTRAL_CURRENT=false
+          [[ -z "$EXISTING_HOSTED_WORKFLOW" ]] && HOSTED_WORKFLOW_CURRENT=true || HOSTED_WORKFLOW_CURRENT=false
+          {
+            echo "standard=$STANDARD_DIGEST"
+            echo "central=$CENTRAL_DIGEST"
+            echo "hosted_workflow=$HOSTED_WORKFLOW_DIGEST"
+            echo "standard_current=$STANDARD_CURRENT"
+            echo "central_current=$CENTRAL_CURRENT"
+            echo "hosted_workflow_current=$HOSTED_WORKFLOW_CURRENT"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate recovered immutable image digests before inspection
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ needs.qualify.outputs.version }}
+          STANDARD_DIGEST: ${{ steps.release-digests.outputs.standard }}
+          CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
+          HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
+          STANDARD_CURRENT: ${{ steps.release-digests.outputs.standard_current }}
+          CENTRAL_CURRENT: ${{ steps.release-digests.outputs.central_current }}
+          HOSTED_WORKFLOW_CURRENT: ${{ steps.release-digests.outputs.hosted_workflow_current }}
+          CURRENT_IDENTITY: https://github.com/${{ github.workflow_ref }}
+          TAG_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/publish-ryeosd.yml@refs/tags/v${{ needs.qualify.outputs.version }}
+          CERTIFICATE_OIDC_ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          authenticate_recovered() {
+            local image="$1"
+            local current="$2"
+            [[ "$current" != true ]] || return 0
+            if cosign verify \
+              --certificate-identity "$TAG_IDENTITY" \
+              --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER" \
+              "$image" >/dev/null 2>&1; then
+              return 0
+            fi
+            if cosign verify \
+              --certificate-identity "$CURRENT_IDENTITY" \
+              --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER" \
+              "$image" >/dev/null 2>&1; then
+              return 0
+            fi
+            echo "::error::Recovered image lacks an allowed workflow-identity signature: $image"
+            exit 1
+          }
+          authenticate_recovered "ghcr.io/leolilley/ryeos-standard@${STANDARD_DIGEST}" "$STANDARD_CURRENT"
+          authenticate_recovered "ghcr.io/leolilley/ryeos-central-host@${CENTRAL_DIGEST}" "$CENTRAL_CURRENT"
+          authenticate_recovered "ghcr.io/leolilley/ryeos-hosted-workflow@${HOSTED_WORKFLOW_DIGEST}" "$HOSTED_WORKFLOW_CURRENT"
+
+      - name: Verify release image provenance and SBOM attestations
+        if: ${{ !inputs.dry_run }}
+        env:
+          STANDARD_DIGEST: ${{ steps.release-digests.outputs.standard }}
+          CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
+          HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
+          SOURCE_SHA: ${{ needs.qualify.outputs.source_sha }}
+        run: |
+          for spec in \
+            "standard ryeos-standard $STANDARD_DIGEST" \
+            "central ryeos-central-host $CENTRAL_DIGEST" \
+            "hosted-workflow ryeos-hosted-workflow $HOSTED_WORKFLOW_DIGEST"
+          do
+            read -r label image digest <<<"$spec"
+            immutable="ghcr.io/leolilley/${image}@${digest}"
+            docker buildx imagetools inspect "$immutable" \
+              --format '{{ json .Provenance }}' > "$RUNNER_TEMP/${label}-provenance.json"
+            jq -e 'type == "object" and length > 0' "$RUNNER_TEMP/${label}-provenance.json"
+            jq -e --arg sha "$SOURCE_SHA" \
+              '.. | strings | select(. == $sha)' "$RUNNER_TEMP/${label}-provenance.json"
+            docker buildx imagetools inspect "$immutable" \
+              --format '{{ json .SBOM }}' > "$RUNNER_TEMP/${label}-sbom.json"
+            jq -e 'type == "object" and length > 0' "$RUNNER_TEMP/${label}-sbom.json"
+          done
+
+      - name: Verify release image signatures
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ needs.qualify.outputs.version }}
+          STANDARD_DIGEST: ${{ steps.release-digests.outputs.standard }}
+          CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
+          HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
+          CURRENT_IDENTITY: https://github.com/${{ github.workflow_ref }}
+          TAG_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/publish-ryeosd.yml@refs/tags/v${{ needs.qualify.outputs.version }}
+          CERTIFICATE_OIDC_ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          verify_release_signature() {
+            local image="$1"
+            if cosign verify \
+              --certificate-identity "$TAG_IDENTITY" \
+              --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER" \
+              "$image" >/dev/null 2>&1; then
+              return 0
+            fi
+            cosign verify \
+              --certificate-identity "$CURRENT_IDENTITY" \
+              --certificate-oidc-issuer "$CERTIFICATE_OIDC_ISSUER" \
+              "$image"
+          }
+          for spec in \
+            "ryeos-standard $STANDARD_DIGEST" \
+            "ryeos-central-host $CENTRAL_DIGEST" \
+            "ryeos-hosted-workflow $HOSTED_WORKFLOW_DIGEST"
+          do
+            read -r image digest <<<"$spec"
+            verify_release_signature "ghcr.io/leolilley/${image}@${digest}"
+          done
+
+      # Re-resolve immediately before each create. GHCR does not expose a
+      # conditional create-tag API, so registry-level tag immutability remains
+      # the strict cross-workflow guarantee; this closes the long
+      # build/verification check-use window and fails rather than overwriting
+      # any version tag observed here.
+      - name: Promote verified digests to immutable versions
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ needs.qualify.outputs.version }}
+          STANDARD_DIGEST: ${{ steps.release-digests.outputs.standard }}
+          CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
+          HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
+          STANDARD_EXISTED: ${{ needs.publish.outputs.resolve_images_standard_exists }}
+          CENTRAL_EXISTED: ${{ needs.publish.outputs.resolve_images_central_exists }}
+          HOSTED_WORKFLOW_EXISTED: ${{ needs.publish.outputs.resolve_images_hosted_workflow_exists }}
+        run: |
+          promote_immutable() {
+            local image="$1"
+            local digest="$2"
+            local existed="$3"
+            local tag="ghcr.io/leolilley/${image}:${VERSION}"
+            local error_file
+            [[ "$existed" != true ]] || return 0
+            error_file="$(mktemp)"
+            if docker buildx imagetools inspect "$tag" >/dev/null 2>"$error_file"; then
+              echo "::error::Refusing to overwrite immutable tag created during verification: $tag"
+              exit 1
+            fi
+            if ! grep -Eqi 'manifest unknown|not found|no such manifest|404' "$error_file"; then
+              cat "$error_file" >&2
+              echo "::error::Unable to recheck immutable tag immediately before promotion: $tag"
+              exit 1
+            fi
+            rm -f "$error_file"
+            docker buildx imagetools create \
+              --tag "$tag" \
+              "ghcr.io/leolilley/${image}@${digest}"
+          }
+          promote_immutable ryeos-standard "$STANDARD_DIGEST" "$STANDARD_EXISTED"
+          promote_immutable ryeos-central-host "$CENTRAL_DIGEST" "$CENTRAL_EXISTED"
+          promote_immutable ryeos-hosted-workflow "$HOSTED_WORKFLOW_DIGEST" "$HOSTED_WORKFLOW_EXISTED"
+
+      - name: Verify immutable tag bindings
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ needs.qualify.outputs.version }}
+          STANDARD_DIGEST: ${{ steps.release-digests.outputs.standard }}
+          CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
+          HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
+        run: |
+          for spec in \
+            "ryeos-standard $STANDARD_DIGEST" \
+            "ryeos-central-host $CENTRAL_DIGEST" \
+            "ryeos-hosted-workflow $HOSTED_WORKFLOW_DIGEST"
+          do
+            read -r image digest <<<"$spec"
+            inspection="$(docker buildx imagetools inspect \
+              "ghcr.io/leolilley/${image}:${VERSION}")"
+            bound_digest="$(awk '$1 == "Digest:" { print $2; exit }' <<<"$inspection")"
+            [[ "$bound_digest" == "$digest" ]] || {
+              echo "::error::Immutable tag does not bind the verified digest: $image:$VERSION"
+              exit 1
+            }
+          done
+
+      # Mutable image tags move only after all immutable images and the native
+      # bundle artifact have passed verification and publication.
+      - name: Promote verified images to latest
+        if: ${{ !inputs.dry_run && needs.qualify.outputs.prerelease != 'true' }}
+        env:
+          STANDARD_DIGEST: ${{ steps.release-digests.outputs.standard }}
+          CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
+          HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
+        run: |
+          resolve_latest() {
+            local image="$1"
+            local inspection error_file digest
+            error_file="$(mktemp)"
+            if inspection="$(docker buildx imagetools inspect \
+              "ghcr.io/leolilley/${image}:latest" 2>"$error_file")"; then
+              digest="$(awk '$1 == "Digest:" { print $2; exit }' <<<"$inspection")"
+              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+                echo "::error::Could not resolve previous latest digest for $image"
+                exit 1
+              }
+              rm -f "$error_file"
+              printf '%s' "$digest"
+              return 0
+            fi
+            if grep -Eqi 'manifest unknown|not found|no such manifest|404' "$error_file"; then
+              rm -f "$error_file"
+              return 0
+            fi
+            cat "$error_file" >&2
+            echo "::error::Unable to resolve previous latest digest for $image"
+            exit 1
+          }
+          restore_latest() {
+            local image="$1"
+            local digest="$2"
+            local inspection restored_digest
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+              echo "::error::No previous latest digest exists for $image"
+              return 1
+            }
+            docker buildx imagetools create \
+              --tag "ghcr.io/leolilley/${image}:latest" \
+              "ghcr.io/leolilley/${image}@${digest}" || return 1
+            inspection="$(docker buildx imagetools inspect \
+              "ghcr.io/leolilley/${image}:latest")"
+            restored_digest="$(awk '$1 == "Digest:" { print $2; exit }' <<<"$inspection")"
+            [[ "$restored_digest" == "$digest" ]]
+          }
+          PREVIOUS_STANDARD="$(resolve_latest ryeos-standard)"
+          PREVIOUS_CENTRAL="$(resolve_latest ryeos-central-host)"
+          PREVIOUS_HOSTED_WORKFLOW="$(resolve_latest ryeos-hosted-workflow)"
+          docker buildx imagetools create \
+            --tag ghcr.io/leolilley/ryeos-standard:latest \
+            "ghcr.io/leolilley/ryeos-standard@${STANDARD_DIGEST}"
+          if ! docker buildx imagetools create \
+              --tag ghcr.io/leolilley/ryeos-central-host:latest \
+              "ghcr.io/leolilley/ryeos-central-host@${CENTRAL_DIGEST}"; then
+            restore_latest ryeos-standard "$PREVIOUS_STANDARD" || \
+              echo "::error::Central-host latest promotion failed and standard rollback failed"
+            echo "::error::Previous central latest digest was ${PREVIOUS_CENTRAL:-absent}"
+            exit 1
+          fi
+          if ! docker buildx imagetools create \
+              --tag ghcr.io/leolilley/ryeos-hosted-workflow:latest \
+              "ghcr.io/leolilley/ryeos-hosted-workflow@${HOSTED_WORKFLOW_DIGEST}"; then
+            ROLLBACK_FAILED=false
+            restore_latest ryeos-standard "$PREVIOUS_STANDARD" || ROLLBACK_FAILED=true
+            restore_latest ryeos-central-host "$PREVIOUS_CENTRAL" || ROLLBACK_FAILED=true
+            if [[ -n "$PREVIOUS_HOSTED_WORKFLOW" ]]; then
+              restore_latest ryeos-hosted-workflow "$PREVIOUS_HOSTED_WORKFLOW" || \
+                ROLLBACK_FAILED=true
+            fi
+            if [[ "$ROLLBACK_FAILED" == true ]]; then
+              echo "::error::Hosted-workflow latest promotion failed and prior latest rollback was incomplete"
+            else
+              echo "::error::Hosted-workflow latest promotion failed; prior latest tags were restored"
+            fi
+            echo "::error::Previous hosted-workflow latest digest was ${PREVIOUS_HOSTED_WORKFLOW:-absent}"
+            exit 1
+          fi
+          for spec in \
+            "ryeos-standard $STANDARD_DIGEST" \
+            "ryeos-central-host $CENTRAL_DIGEST" \
+            "ryeos-hosted-workflow $HOSTED_WORKFLOW_DIGEST"
+          do
+            read -r image digest <<<"$spec"
+            inspection="$(docker buildx imagetools inspect \
+              "ghcr.io/leolilley/${image}:latest")"
+            bound_digest="$(awk '$1 == "Digest:" { print $2; exit }' <<<"$inspection")"
+            [[ "$bound_digest" == "$digest" ]] || {
+              echo "::error::Latest channel does not bind the published digest: $image"
+              exit 1
+            }
+          done
+
+  # The rehearsal (dry_run: a dispatch, which is always a dry run). It names no
+  # secret and cannot be handed one: it signs with the development key, which is
+  # a tracked file, builds the three images from the development publication
+  # stage (checked against the development trust document) and pushes none. It
+  # packages the development-signed bundle archive with `--rehearsal` (the
+  # development publisher only, the rehearsal archive name) and the node
+  # archive, stages them, and hands them to the same rollover gate and to the
+  # rehearsal verifier, in the shape of the real release.
+  rehearse:
+    name: Rehearse the release with the development key
+    needs: qualify
+    if: ${{ inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      staged_digest: ${{ steps.staged.outputs.digest }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.qualify.outputs.source_sha }}
+
+      - name: Verify release source revision
+        env:
+          EXPECTED_SHA: ${{ needs.qualify.outputs.source_sha }}
+        run: |
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          if [ "$SOURCE_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Rehearsal source $SOURCE_SHA differs from release source $EXPECTED_SHA"
+            exit 1
+          fi
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Select the development signing key and the candidate tags
+        id: rehearsal
+        env:
+          VERSION: ${{ needs.qualify.outputs.version }}
+          SOURCE_SHA: ${{ needs.qualify.outputs.source_sha }}
+          BUILD_DATE: ${{ needs.qualify.outputs.build_date }}
+        run: |
+          BUILD_DATE_KEY="$(printf '%s' "$BUILD_DATE" | sha256sum | cut -c1-12)"
+          SUFFIX="candidate-${VERSION}-${SOURCE_SHA}-${BUILD_DATE_KEY}"
+          {
+            echo "standard_tag=ghcr.io/leolilley/ryeos-standard:${SUFFIX}"
+            echo "central_tag=ghcr.io/leolilley/ryeos-central-host:${SUFFIX}"
+            echo "hosted_workflow_tag=ghcr.io/leolilley/ryeos-hosted-workflow:${SUFFIX}"
+            echo 'pem<<RYEOS_DEV_KEY_EOF'
+            cat .dev-keys/PUBLISHER_DEV.pem
+            echo 'RYEOS_DEV_KEY_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Rehearse the image builds with the development key
+        uses: docker/bake-action@d3418bd7d0e9324001bca92fa8ba175ea7e6dc9b # v7.3.0
+        env:
+          BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
+          RYEOS_PUBLISHER_KEY: ${{ steps.rehearsal.outputs.pem }}
+        with:
+          source: .
+          files: ./docker-bake.release.hcl
+          targets: standard,central-host,hosted-workflow,rehearsal-bundle-artifact,node-binaries-artifact
+          set: |
+            standard.output=type=cacheonly
+            central-host.output=type=cacheonly
+            hosted-workflow.output=type=cacheonly
+            *.args.PUBLICATION_STAGE=development-publication
+            *.args.CONTAINED_PUBLICATION_STAGE=development-publication
+            *.args.PUBLISHER_OWNER=RyeOS Development
+          vars: |
+            VERSION=${{ needs.qualify.outputs.version }}
+            SOURCE_DATE_EPOCH=${{ needs.qualify.outputs.source_date_epoch }}
+            VCS_REF=${{ needs.qualify.outputs.source_sha }}
+            BUILD_DATE=${{ needs.qualify.outputs.build_date }}
+            ARTIFACT_DIR=${{ runner.temp }}/ryeos-release-artifacts
+            WORKLOAD_CLIENT_ARTIFACT_DIR=${{ runner.temp }}/ryeos-workload-client-artifacts
+            NODE_BINARIES_ARTIFACT_DIR=${{ runner.temp }}/ryeos-node-binaries-artifacts
+            STANDARD_TAG=${{ steps.rehearsal.outputs.standard_tag }}
+            CENTRAL_HOST_TAG=${{ steps.rehearsal.outputs.central_tag }}
+            HOSTED_WORKFLOW_TAG=${{ steps.rehearsal.outputs.hosted_workflow_tag }}
+
+      - name: Stage the rehearsal archives
+        id: staged
+        run: |
+          digest="$(./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh stage "$RUNNER_TEMP/staged" \
+            "$RUNNER_TEMP/ryeos-release-artifacts" \
+            "$RUNNER_TEMP/ryeos-node-binaries-artifacts")"
+          echo "Staged rehearsal archives: $digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the staged rehearsal archives
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: rehearsal-staged-${{ needs.qualify.outputs.source_sha }}
+          path: ${{ runner.temp }}/staged
+          if-no-files-found: error
+          retention-days: 7
+
+  # The rehearsal's rollover gate: the same helper on the development-signed
+  # archive, trusting the development document.
+  rehearse-rollover:
+    name: Rehearse the rollover gate
+    needs: [qualify, rehearse]
+    if: ${{ inputs.dry_run }}
+    # Pinned like every host-service and process-scope job: ubuntu-latest's
+    # Rust coreutils `install` is a multi-call link that host setup's
+    # root-owned executable check refuses.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.qualify.outputs.source_sha }}
+
+      - name: Verify release source revision
+        env:
+          EXPECTED_SHA: ${{ needs.qualify.outputs.source_sha }}
+        run: |
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          if [ "$SOURCE_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Rehearsal rollover source $SOURCE_SHA differs from release source $EXPECTED_SHA"
+            exit 1
+          fi
+
+      - name: Download the staged archives
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: rehearsal-staged-${{ needs.qualify.outputs.source_sha }}
+          path: ${{ runner.temp }}/staged
+
+      - name: Check the staged archives against the building job's digest
+        env:
+          STAGED_DIGEST: ${{ needs.rehearse.outputs.staged_digest }}
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
+
+      - name: Prepare the runner
+        # A separate loop-mounted volume for the node's durable root.
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
+
+      - name: Run one service window of the staged node and its rollover
+        run: |
+          input="$TMPDIR/rollover-input"
+          mkdir -p "$input" "$TMPDIR/rollover"
+          bundle="$(find "$RUNNER_TEMP/staged/ryeos-release-artifacts" -maxdepth 1 -name 'ryeos-bundles-*.tar.gz')"
+          node="$(find "$RUNNER_TEMP/staged/ryeos-node-binaries-artifacts" -maxdepth 1 -name 'ryeos-node-*.tar.gz')"
+          [[ "$(wc -l <<<"$bundle")" == 1 && -n "$bundle" && "$(wc -l <<<"$node")" == 1 && -n "$node" ]] || {
+            echo "::error::expected one bundle archive and one node archive in the staged artifacts"; exit 1; }
+          tar -xzf "$bundle" -C "$input"
+          tar -xzf "$node" -C "$input"
+          source_root="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name 'ryeos-bundles-*')"
+          bin_dir="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name 'ryeos-node-*')/bin"
+          ./.ryeos/tools/ryeos/development/release-rollover/lib/rollover-check.sh \
+            --ryeos "$bin_dir/ryeos" \
+            --ryeosd "$bin_dir/ryeosd" \
+            --source "$source_root" \
+            --work "$TMPDIR/rollover" \
+            --bind 127.0.0.1:7499 \
+            --bound-seconds 7800 \
+            --trust-file "$PWD/.dev-keys/PUBLISHER_DEV_TRUST.toml"
+
+  # The rehearsal's last job checks what the real release would publish, and
+  # publishes nothing.
+  rehearse-verify:
+    name: Verify the rehearsal archives
+    needs: [qualify, rehearse, rehearse-rollover]
+    if: ${{ inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.qualify.outputs.source_sha }}
+
+      - name: Verify release source revision
+        env:
+          EXPECTED_SHA: ${{ needs.qualify.outputs.source_sha }}
+        run: |
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          if [ "$SOURCE_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Rehearsal verify source $SOURCE_SHA differs from release source $EXPECTED_SHA"
+            exit 1
+          fi
+
+      - name: Download the staged archives
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: rehearsal-staged-${{ needs.qualify.outputs.source_sha }}
+          path: ${{ runner.temp }}/staged
+
+      - name: Check the staged archives against the building job's digest
+        env:
+          STAGED_DIGEST: ${{ needs.rehearse.outputs.staged_digest }}
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
+
+      - name: Verify the rehearsal bundle archive
+        env:
+          VERSION: ${{ needs.qualify.outputs.version }}
+        run: |
+          dir="$RUNNER_TEMP/staged/ryeos-release-artifacts"
+          ./scripts/release/verify-bundle-artifact.sh --rehearsal \
+            --version "$VERSION" \
+            --archive "$dir/ryeos-bundles-${VERSION}-x86_64.rehearsal.tar.gz" \
+            --checksum "$dir/ryeos-bundles-${VERSION}-x86_64.rehearsal.tar.gz.sha256"
