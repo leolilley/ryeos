@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-23T08:05:50Z:7be7967f138fd7c6eef0c6d2c06dec64ebf1029b7c8afd7bc694df210e89119f:ed25519.kKmMxf/iW3bf+0gSsGLqcLD9lGaQxAiM1pADiYlnGK+qa7gwuK6uI2DCChxJBNqj4+cViqgn6UfD69//NN9cAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: generation-finalize
+version: "1.0.0"
+description: Finalize a structurally and semantically verified immutable native generation.
+endpoint: bundle-release.generation-finalize
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/generation-finalize"]
+schema:
+  generation: object
+  catalog_namespace: string
+  bundle_publication_policy_section_digest: string
+  trust_epoch: integer
+# Release tooling that builds, signs or publishes with the node's publishing authority and reads source paths; only the node operator runs it.
+disclosure: {}
