@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T01:39:48Z:59b133b66e4d06f7065948cd3e0e5ba156edbfb134261a931b3c97f93a76b654:ed25519.pYTbPUGmV0csE57xUNTDe8MZDjbx9sool4R+VLHBA3KDy02NVh/cGSjhIw7FLQadqJCrIRCex3EqPgmDDSvXCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, bundle-release, abandon-record]
+description: "Move one bundle-release operation record aside so it no longer roots CAS objects"
+help:
+  usage: "ryeos node bundle-release abandon-record [OPTIONS] --reason <REASON> <RECORD>"
+  examples:
+    - "ryeos node bundle-release abandon-record"
+  options:
+    - flag: --reason
+      summary: "reason"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_bundle_release_abandon_record
+  resolve: package
+  availability: any

@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-18T16:24:36Z:b9c190437e2f8b626b148b6100c034bef53acca8d2d828c96df13f9d8788009b:ed25519.x6nS8GItcJJbxD1Bs2nLNFFpLpU6jfp3MLhcpXBQNEGV1xbpZK8LgdPypAFMe2RoSmfSQ36qPB2hza3dOeIOCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- project-status
+description: Report deployed status for a bound remote project
+forms:
+- slots:
+  - field: remote
+project:
+  resolution: required
+  bind_parameter: project
+dispatch:
+  kind: execute_ref
+  execute: service:remote/project-status
