@@ -1126,6 +1126,7 @@ mod tests {
         "cognition_reasoning",
         "cognition_frame",
         "cognition_compaction",
+        "cognition_input_dropped",
         "tool_call_start",
         "tool_call_result",
         "graph_started",

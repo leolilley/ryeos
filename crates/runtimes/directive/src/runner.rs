@@ -1062,6 +1062,10 @@ pub struct Runner {
     /// later reply answers it, the conversation is rebuilt from the record,
     /// which leaves the answered correction out.
     empty_correction_carried: bool,
+    /// Kinds of answered empty-reply corrections whose
+    /// `cognition_input_dropped` record is not written yet. Written before the
+    /// next turn, then cleared, so a record is written once.
+    pending_input_drops: Vec<String>,
     /// Finishes a signed finish check has rejected in this run (a total).
     finish_check_rejections: u32,
     /// Signed reminders given in this run.
@@ -2266,6 +2270,7 @@ impl Runner {
             zero_token_empty_streak: 0,
             last_turn_output_tokens: None,
             empty_correction_carried: false,
+            pending_input_drops: Vec::new(),
             finish_check_rejections: 0,
             notices_given: 0,
             last_reply_stopped: false,
@@ -2346,6 +2351,7 @@ impl Runner {
         let trailing_empty_replies = resume.trailing_empty_replies;
         let trailing_zero_token_empties = resume.trailing_zero_token_empties;
         let carries_empty_correction = resume.carries_empty_correction;
+        let pending_input_drops = resume.unrecorded_answered_corrections.clone();
         let finish_check_rejections = resume.finish_check_rejections;
         let tool_required_after_rejection = resume.tool_required_after_rejection;
         let notices_given = resume.notices_given;
@@ -2480,6 +2486,7 @@ impl Runner {
         runner.consecutive_empty_replies = trailing_empty_replies;
         runner.zero_token_empty_streak = trailing_zero_token_empties;
         runner.empty_correction_carried = carries_empty_correction;
+        runner.pending_input_drops = pending_input_drops;
         runner.finish_check_rejections = finish_check_rejections;
         runner.tool_required_after_rejection = tool_required_after_rejection;
         runner.notices_given = notices_given;
@@ -3036,9 +3043,27 @@ impl Runner {
         Ok(CompactionOutcome::Compacted)
     }
 
-    /// Rebuild the conversation from the record, which leaves an answered
-    /// empty-reply correction out. The system message stays in front.
-    async fn rebuild_without_answered_corrections(&mut self) -> Result<bool, String> {
+    /// Record, once each, the corrections the conversation stopped carrying.
+    /// The kinds come from the resume fold's own answered set, so the record
+    /// reports that fold's decision and decides nothing itself.
+    async fn record_input_drops(&mut self) -> Result<(), String> {
+        while let Some(kind) = self.pending_input_drops.first().cloned() {
+            let dropped = ryeos_runtime::cognition_dropped::CognitionInputDropped::answered(&kind);
+            let payload = ryeos_runtime::cognition::to_payload(&dropped)
+                .map_err(|error| format!("resume-critical input drop record failed: {error:#}"))?;
+            self.callback
+                .append_runtime_event(RuntimeEventType::CognitionInputDropped, payload)
+                .await
+                .map_err(|error| {
+                    format!("resume-critical input drop record append failed: {error:#}")
+                })?;
+            self.pending_input_drops.remove(0);
+        }
+        Ok(())
+    }
+
+    /// The run's own record, folded as a same-thread resume folds it.
+    async fn load_own_record(&mut self) -> Result<crate::resume::ResumeState, String> {
         let rebuilt = crate::resume::load_resume_state(
             &self.callback,
             &self.thread_id,
@@ -3054,6 +3079,30 @@ impl Runner {
         .map_err(|error| {
             format!("resume-critical conversation rebuild after an answered correction failed: {error:#}")
         })?;
+        for kind in &rebuilt.unrecorded_answered_corrections {
+            if !self.pending_input_drops.contains(kind) {
+                self.pending_input_drops.push(kind.clone());
+            }
+        }
+        Ok(rebuilt)
+    }
+
+    /// Before the run settles: a reply that answered a correction and ended
+    /// the run leaves no next turn to write its drop record before, so the
+    /// owed records are written here, ahead of the terminal event. A run that
+    /// carries no correction reads nothing.
+    async fn settle_input_drops(&mut self) -> Result<(), String> {
+        if self.empty_correction_carried || !self.pending_input_drops.is_empty() {
+            self.load_own_record().await?;
+            self.record_input_drops().await?;
+        }
+        Ok(())
+    }
+
+    /// Rebuild the conversation from the record, which leaves an answered
+    /// empty-reply correction out. The system message stays in front.
+    async fn rebuild_without_answered_corrections(&mut self) -> Result<bool, String> {
+        let rebuilt = self.load_own_record().await?;
         let system = self
             .messages
             .first()
@@ -3747,6 +3796,10 @@ impl Runner {
                                 continue;
                             }
                         }
+                    }
+                    if let Err(error) = self.record_input_drops().await {
+                        state = State::RecoveryRequired { error };
+                        continue;
                     }
                     State::CallingProvider
                 }
@@ -6954,6 +7007,10 @@ impl Runner {
                 }
 
                 State::Finalizing { result } => {
+                    if let Err(error) = self.settle_input_drops().await {
+                        state = State::RecoveryRequired { error };
+                        continue;
+                    }
                     // Reaching Finalizing means no successful `directive_return`
                     // this segment. When outputs are declared:
                     // with `return_nudge: true`, grant ONE corrective turn
@@ -7028,6 +7085,10 @@ impl Runner {
                 }
 
                 State::FinalizingDirectiveReturn { outputs } => {
+                    if let Err(error) = self.settle_input_drops().await {
+                        state = State::RecoveryRequired { error };
+                        continue;
+                    }
                     let completion = TerminalCompletion {
                         status: ThreadTerminalStatus::Completed,
                         outcome_code: Some("success".to_string()),
@@ -12066,6 +12127,83 @@ mod tests {
 
     fn conversation_turns(runner: &Runner) -> usize {
         crate::loop_guards::digests_from_messages(&runner.messages).len()
+    }
+
+    /// A task, an empty reply, its correction and a reply that answers it.
+    fn record_answered_empty_correction(store: &EventStore, runner: &mut Runner) -> String {
+        let kind = ryeos_runtime::cognition::empty_reply_kind(1, 1);
+        store.push_input(&ryeos_runtime::CognitionInput::text("launch", "THE TASK").pinned());
+        runner.messages.push(ProviderMessage::user("THE TASK"));
+        store.push("cognition_in", json!({"turn": 1, "purpose": "turn"}));
+        store.push(
+            "cognition_out",
+            json!({"turn": 1, "parts": [], "finish": "stop", "provider_accounting": {"replayed_from": "ab".repeat(32)}}),
+        );
+        store.push_input(
+            &ryeos_runtime::CognitionInput::text("harness", "answer or call").with_kind(&kind),
+        );
+        store.push("cognition_in", json!({"turn": 2, "purpose": "turn"}));
+        store.push(
+            "cognition_out",
+            json!({"turn": 2, "parts": [{"type": "text", "text": "the answer"}], "finish": "stop", "provider_accounting": {"replayed_from": "ab".repeat(32)}}),
+        );
+        runner.empty_correction_carried = true;
+        kind
+    }
+
+    fn drop_records(store: &EventStore) -> Vec<Value> {
+        store
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(event_type, _)| event_type == "cognition_input_dropped")
+            .map(|(_, payload)| payload.clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_answered_correction_is_recorded_once_before_the_next_turn() {
+        let store = Arc::new(EventStore::default());
+        let mut runner = ledger_runner_with_policy(store.clone(), make_policy());
+        let kind = record_answered_empty_correction(&store, &mut runner);
+        // What the boundary before the next turn does.
+        let still = runner.rebuild_without_answered_corrections().await.unwrap();
+        runner.empty_correction_carried = still;
+        runner.record_input_drops().await.unwrap();
+        assert_eq!(
+            drop_records(&store),
+            vec![json!({"kind": kind, "reason": "answered"})]
+        );
+        // The next boundary, and a settle after it, add nothing.
+        runner.record_input_drops().await.unwrap();
+        runner.empty_correction_carried = true;
+        runner.settle_input_drops().await.unwrap();
+        assert_eq!(drop_records(&store).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_ends_the_run_is_recorded_once_before_it_settles() {
+        let store = Arc::new(EventStore::default());
+        let mut runner = ledger_runner_with_policy(store.clone(), make_policy());
+        let kind = record_answered_empty_correction(&store, &mut runner);
+        // No boundary ran: the answering reply is the run's last. Settling
+        // finds the owed record in the run's own record and writes it.
+        runner.settle_input_drops().await.unwrap();
+        assert_eq!(
+            drop_records(&store),
+            vec![json!({"kind": kind, "reason": "answered"})]
+        );
+        runner.settle_input_drops().await.unwrap();
+        assert_eq!(drop_records(&store).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_run_that_carries_no_correction_reads_and_writes_nothing_at_settle() {
+        let store = Arc::new(EventStore::default());
+        let mut runner = ledger_runner_with_policy(store.clone(), make_policy());
+        runner.settle_input_drops().await.unwrap();
+        assert!(store.events.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

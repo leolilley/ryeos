@@ -405,6 +405,10 @@ What a launch needs beyond its item (each ref binding's execute capability, the 
 
 A signed direct call to a UI seat service that names a project by path (such as `ui/ryeos-ui/files/list` and `ui/ryeos-ui/files/tree`) must name the checkout's canonical path. A path that resolves elsewhere, such as one through a symlink, is now refused with code `project_path_not_canonical` (400) instead of being followed. Callers that pass the path `ryeos` registered, or the path `realpath` prints, are unaffected.
 
+## An answered empty-reply correction is recorded as no longer carried
+
+A directive run now records a `cognition_input_dropped` event, naming the recorded kind of the correction and the reason `answered`, when a later reply answers an empty-reply correction and the conversation stops carrying it. Threads recorded before this release have no such event, so an answered correction in an old thread reads as carried in any view that depends on it. That is not true of the old thread: the run did drop it. Nothing is backfilled and nothing reads the old shape.
+
 ## Cuts
 
 ### clean-cut
