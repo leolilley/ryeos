@@ -1,0 +1,8 @@
+# ryeos:signed:2026-12-18T16:24:36Z:f30b678ad17517f0bf5fe3950e05ed0c300a4f35c1d436981dad3e09c27f8229:ed25519.MAODyLOrQ7hroIjsh6aMwj2DN6srXl8azRbO890CNIMCGKWsqb9WKA25ShmxRdA80ro0swnX7weXcXakxo2eAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- list
+description: List configured remote nodes
+dispatch:
+  kind: execute_ref
+  execute: service:remote/list

@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:25:04Z:c647b12737dada5e582973f8cb027407bc631056a1f82099133fa658b1b353b4:ed25519.onSjQEXl/Wz62yfqWGvnnFdWjRYYCvi6uR1ml9M/5TibDimRbls3OEjDiTCtinarVJ/Ew6Z499tU311ccNejAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: ui/api/launch/mint
+path: /ui/api/launch/mint
+methods:
+  - POST
+auth: ryeos_signed
+limits:
+  body_bytes_max: 4096
+  timeout_ms: 10000
+  concurrent_max: 16
+request:
+  body: json
+response:
+  mode: json
+  source: "service:ui/launch/mint"
