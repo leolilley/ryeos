@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-23T08:05:55Z:defc820508447c39e949bd411b0e17cd3834792fb265661a9ffa67ea7c8dc3e3:ed25519.4HYLh5/FI/qgphP58tx9OnQ580cVSwuiY5e5JHesY3M+Mvtm074ggjpKdjiDjvBhHYRg/PQKXR31BNYiD9nsBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: identity.revoke-delegation
+owner:
+  none: true
+issues_authority: true
+requires_fresh_act: true
+required_caps: ["ryeos.execute.service.identity/revoke-delegation"]
+schema:
+  delegator: string
+  delegation_digest: string
+description: "Record a tombstone for one remote delegation digest on this node. Only the delegating principal or this node's operator may revoke a delegation."
+disclosure:
+  principal:
+    - "/delegation_digest"
+    - "/revoked_at"
+  free_text:
+    - "/delegator"
+    - "/revoked_by"
+    - "/delegated_via"

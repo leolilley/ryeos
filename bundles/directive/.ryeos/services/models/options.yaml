@@ -1,0 +1,33 @@
+# ryeos:signed:2026-12-26T10:06:53Z:f3963e65f97b47bc3223c2a6440c718ed1297770d5ee6b0cbd2a1fd5d446cb74:ed25519.t8TISvBdIKE+oI6lY0A2svLcmvehA8ruXfF4i67vH9tskHM9Jrj9M+o2LYoUl5zVIA4W8+Y9Otobu8huXnnbCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: models.options
+owner:
+  record_kind: thread
+  request_field: [thread_id]
+  when_absent: node_wide
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.models/options"]
+schema:
+  thread_id: string?
+  item_ref: string?
+description: "The model a thread (from its sealed launch) or an item runs with, and the model choices that can be rebound; every caller sees the same typed reasons, and the rebind capability is judged when a rebind is asked for"
+disclosure:
+  principal:
+    - "/target"
+    - "/rebindable"
+    - "/applies"
+    - "/carry_minimum"
+    - "/current"
+    - "/current_option_id"
+    - "/current_unavailable"
+    - "/choices/*/option_id"
+    - "/choices/*/tier"
+    - "/choices/*/provider"
+    - "/choices/*/model"
+    - "/choices/*/context_window"
+    - "/choices/*/enabled"
+    - "/choices/*/reason"
+    - "/choices/*/reason_detail"
+  max_items: 256
