@@ -1,0 +1,60 @@
+# ryeos:signed:2026-12-18T16:24:49Z:2f7f7f76a25027db01bad2bf781bc812a3bf455954bfb9f64ff27c3f2189ed78:ed25519.dg5qjCPZn9PiqhdlUIjbxdsJ2YrdQfc8Jz29bXE4UexN6Xlbt9MBsYDwdpq7XmzwMBHkVa881NUlZ4omBKIDBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+---
+kind: service
+endpoint: remote.thread-status
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.remote/admin"]
+schema:
+  remote: string?
+  thread_id: string
+description: "Get thread detail on a remote node"
+disclosure:
+  principal:
+    - "/thread/thread_id"
+    - "/thread/chain_root_id"
+    - "/thread/kind"
+    - "/thread/status"
+    - "/thread/item_ref"
+    - "/thread/executor_ref"
+    - "/thread/launch_mode"
+    - "/thread/current_site_id"
+    - "/thread/origin_site_id"
+    - "/thread/upstream_thread_id"
+    - "/thread/successor_thread_id"
+    - "/thread/created_at"
+    - "/thread/updated_at"
+    - "/thread/started_at"
+    - "/thread/finished_at"
+    - "/thread/pending"
+    - "/thread/execution/supports_continuation"
+    - "/thread/execution/supports_operator_followup"
+    - "/thread/follow/role"
+    - "/thread/follow/display_state"
+    - "/thread/follow/phase"
+    - "/thread/follow/child_thread_id"
+    - "/thread/follow/child_chain_root_id"
+    - "/thread/follow/child_terminal_status"
+    - "/result/outcome_code"
+    - "/artifacts/*/artifact_id"
+    - "/artifacts/*/artifact_type"
+    - "/artifacts/*/content_hash"
+  free_text:
+    - "/thread/requested_by"
+    - "/thread/project_root"
+    - "/thread/project/path"
+    - "/thread/project/name"
+    - "/thread/project_authority"
+    - "/thread/lifecycle_authority"
+    - "/thread/admitted_launch_capsule_hash"
+    - "/thread/result_project_snapshot_hash"
+    - "/thread/result_workspace_output_capture_hash"
+    - "/thread/runtime"
+    - "/thread/follow/follow_node"
+    - "/result/result"
+    - "/result/error"
+    - "/result/metadata"
+    - "/artifacts/*/uri"
+    - "/artifacts/*/metadata"
+    - "/facets"

@@ -1,0 +1,62 @@
+# ryeos:signed:2026-12-19T12:35:13Z:fc5462760bd0452199745dc942bf0f079cfd83e2558c031c32b2033b4b754e8b:ed25519.Y5COGCNEDTcadGXkmXYfqki5UHZPftMnWCZWP5ruHAIRVZUxU3K0/sJ79YvsyM6A0ArT+JTTTjbVoV8LigcZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "chain"
+kind: service
+endpoint: threads.chain
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+record_thread: false
+required_caps: ["ryeos.execute.service.threads/chain"]
+schema:
+  thread_id: string
+description: "Get the chain (thread tree + edges) rooted at a thread"
+disclosure:
+  principal:
+    - "/threads/*/thread_id"
+    - "/threads/*/chain_root_id"
+    - "/threads/*/kind"
+    - "/threads/*/status"
+    - "/threads/*/item_ref"
+    - "/threads/*/executor_ref"
+    - "/threads/*/launch_mode"
+    - "/threads/*/current_site_id"
+    - "/threads/*/origin_site_id"
+    - "/threads/*/upstream_thread_id"
+    - "/threads/*/successor_thread_id"
+    - "/threads/*/created_at"
+    - "/threads/*/updated_at"
+    - "/threads/*/started_at"
+    - "/threads/*/finished_at"
+    - "/threads/*/pending"
+    - "/threads/*/execution/supports_continuation"
+    - "/threads/*/execution/supports_operator_followup"
+    - "/threads/*/follow/role"
+    - "/threads/*/follow/display_state"
+    - "/threads/*/follow/phase"
+    - "/threads/*/follow/child_thread_id"
+    - "/threads/*/follow/child_chain_root_id"
+    - "/threads/*/follow/child_terminal_status"
+    - "/edges/*/edge_id"
+    - "/edges/*/chain_root_id"
+    - "/edges/*/source_thread_id"
+    - "/edges/*/target_thread_id"
+    - "/edges/*/edge_type"
+    - "/edges/*/created_at"
+  free_text:
+    - "/threads/*/requested_by"
+    - "/threads/*/project_root"
+    - "/threads/*/project/path"
+    - "/threads/*/project/name"
+    - "/threads/*/project_authority"
+    - "/threads/*/lifecycle_authority"
+    - "/threads/*/admitted_launch_capsule_hash"
+    - "/threads/*/result_project_snapshot_hash"
+    - "/threads/*/result_workspace_output_capture_hash"
+    - "/threads/*/runtime"
+    - "/threads/*/follow/follow_node"
+    - "/edges/*/metadata"
+  max_items: 512
+  max_result_bytes: 2097152

@@ -1,0 +1,68 @@
+# ryeos:signed:2026-12-21T17:14:47Z:45bd8d7887f2508e9db5412933441bf9f36de0c86254bd7f86e9493a5250eaa6:ed25519.von9xbPAX+fJUc5EqgjV/t86PqIvwl4f8ReiMVcWkC8Q+MLWd3gyd+74OtJJtxAkFhB0bh7gIuL5bKwERV0TAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "get"
+kind: service
+endpoint: threads.get
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+record_thread: false
+required_caps: ["ryeos.execute.service.threads/get"]
+schema:
+  thread_id: string
+description: "Get thread detail, result, artifacts, and facets"
+disclosure:
+  principal:
+    - "/thread/thread_id"
+    - "/thread/chain_root_id"
+    - "/thread/kind"
+    - "/thread/status"
+    - "/thread/title"
+    - "/thread/item_ref"
+    - "/thread/executor_ref"
+    - "/thread/launch_mode"
+    - "/thread/current_site_id"
+    - "/thread/origin_site_id"
+    - "/thread/upstream_thread_id"
+    - "/thread/successor_thread_id"
+    - "/thread/created_at"
+    - "/thread/updated_at"
+    - "/thread/started_at"
+    - "/thread/finished_at"
+    - "/thread/pending"
+    - "/thread/execution/supports_continuation"
+    - "/thread/execution/supports_operator_followup"
+    - "/thread/follow/role"
+    - "/thread/follow/display_state"
+    - "/thread/follow/phase"
+    - "/thread/follow/child_thread_id"
+    - "/thread/follow/child_chain_root_id"
+    - "/thread/follow/child_terminal_status"
+    - "/thread/project_authority/base_snapshot_hash"
+    - "/thread/admitted_launch_capsule_hash"
+    - "/thread/turn_metrics/*"
+    - "/edit_counts/*"
+    - "/edit_counts_unavailable"
+    - "/result/outcome_code"
+    - "/result_digest"
+    - "/artifacts/*/artifact_id"
+    - "/artifacts/*/artifact_type"
+    - "/artifacts/*/content_hash"
+  free_text:
+    - "/thread/requested_by"
+    - "/thread/project_root"
+    - "/thread/project/path"
+    - "/thread/project/name"
+    - "/thread/lifecycle_authority"
+    - "/thread/result_project_snapshot_hash"
+    - "/thread/result_workspace_output_capture_hash"
+    - "/thread/runtime"
+    - "/thread/follow/follow_node"
+    - "/result/result"
+    - "/result/error"
+    - "/result/metadata"
+    - "/artifacts/*/uri"
+    - "/artifacts/*/metadata"
+    - "/facets"

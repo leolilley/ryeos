@@ -1,0 +1,109 @@
+# ryeos:signed:2026-12-20T01:31:57Z:cc5213890d95fdf0e51b150a3e9ff3d250917c0a0f9eb96d2f62881c5102f5bc:ed25519.+3rKubofTwXfFj6cMrS3DBkXxgvYYKx5Wb1PeWFDbz2gBS3vWB4UbBvhaqfV+7UBWbFjFQwEmVSoTM2rvYDhCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "engine/kinds/worker_execution"
+inventory_policy:
+  admission:
+    capability_template: "ryeos.execute.{kind}.{bare_id}"
+version: "1.0.0"
+location:
+  directory: worker-executions
+resolution: []
+effective_trust:
+  include_references: false
+# Which spaces and trust classes may supply a launch root of this kind.
+# Only signed bundles supply this kind; a project or node file is ignored.
+launch_trust:
+  allowed_spaces: [bundle]
+  allowed_trust: [trusted_bundle]
+  operator_may_admit: []
+execution:
+  delegate:
+    via: runtime_registry
+  thread_profile:
+    name: worker_execution
+    root_executable: true
+    supports_interrupt: false
+    supports_continuation: true
+    supports_operator_followup: false
+    # The acts a thread takes are the ones its item signed and its launch
+    # sealed (`config.thread_acts`), read per thread.
+    acts_from_item: true
+  hooks:
+    authored_path: [hooks]
+    plan_derived: effective_hook_plan
+    events:
+      worker_execution_terminal:
+        context_contract:
+          schema: ryeos.hooks.context.v1
+          allowed_roots: [event, status]
+        allowed_results: [discard, observation]
+formats:
+  - extensions: [".yaml", ".yml"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: "#"
+composer: handler:ryeos/core/identity
+composer_config:
+  policy_facts:
+    - name: effective_caps
+      path: [requires, capabilities, declared]
+      expect: array_of_strings
+composed_value_contract:
+  root_type: mapping
+  required:
+    version: {type: single, prim: string}
+    category: {type: single, prim: string}
+    config:
+      type: single
+      prim: mapping
+      contract:
+        root_type: mapping
+        required:
+          # How each act on a thread of this item is delivered, as signed
+          # data sealed with the launch. `none` says the item takes no such
+          # act; a missing field is refused here, never defaulted.
+          thread_acts:
+            type: single
+            prim: mapping
+            contract:
+              root_type: mapping
+              required:
+                interrupt:
+                  type: single
+                  prim: mapping
+                  contract:
+                    root_type: mapping
+                    required:
+                      mode: { type: single, prim: string, enum: [mid_turn, between_turns, none] }
+                followup:
+                  type: single
+                  prim: mapping
+                  contract:
+                    root_type: mapping
+                    required:
+                      mode: { type: single, prim: string, enum: [mid_turn, between_turns, none] }
+                decline:
+                  type: single
+                  prim: mapping
+                  contract:
+                    root_type: mapping
+                    required:
+                      reason: { type: single, prim: string, enum: [in_reply, next_prompt, none] }
+    requires: {type: single, prim: mapping}
+  optional:
+    description: {type: single, prim: string}
+    hooks: {type: single, prim: mapping}
+    limits: {type: single, prim: mapping}
+metadata:
+  rules:
+    name:
+      from: filename
+      required: true
+    version:
+      from: path
+      key: version
+    category:
+      from: relative_dir
+      required: true
+    description:
+      from: path
+      key: description

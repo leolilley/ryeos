@@ -1,0 +1,20 @@
+# ryeos:signed:2026-12-18T16:24:26Z:8cc088be30bf575e0fa5849522a0ef0cbb20e44840e2e6cd6add296f4bde71cc:ed25519.+4JHk+klZDts2ySHf7aDowRo1O/ETb3tOmGsCMrBgXwgzfhbcG8QJ7ly7dxww2Eq053c59rdPcSrJM2mq9aWBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: status
+version: "1.0.0"
+description: Read bounded status and immutable product coordinates for one native release operation.
+endpoint: bundle-release.status
+owner:
+  none: true
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/status"]
+schema:
+  operation_id: string
+  include_events: boolean?
+  event_limit: integer?
+# Release-authority tool: reads or writes publisher authority, build products and local paths; the node operator only.
+disclosure: {}

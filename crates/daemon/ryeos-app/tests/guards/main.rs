@@ -1,0 +1,18 @@
+//! ryeos-app integration tests: source scans of the workspace.
+//!
+//! One test binary for these former test files, each kept as a module so its
+//! tests are named `<module>::<test>`. They set no process-global state, so they
+//! share a process; a test that does stays its own binary with its reason in
+//! `Cargo.toml`.
+
+mod app_state_tasks_guard;
+mod daemon_root_from_environment_guard;
+mod launch_backend_kind_guard;
+mod node_secret_readers_guard;
+mod recording_depth_writer_guard;
+mod registered_project_outcome_guard;
+#[path = "../../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+mod seat_reader_guard;
+mod serde_depth_guard;
+mod thread_act_path_names_no_tool_guard;
