@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T01:39:48Z:77399ece9e8e66f68f13ec93e3d273d58eb2da2e21416ab7be4a08db024ec528:ed25519.Wb2M3MWE0NKaQKo7+Ezbp3IvGT7c72WmPyTQlzjdKh511XwYHDv1yMIQvWnWeU+/jBJQPAuKkqSc9342vvAbCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [project, unregister]
+description: "Remove a checkout from its project registration on a stopped node"
+help:
+  usage: "ryeos project unregister [OPTIONS] <PATH>"
+  examples:
+    - "ryeos project unregister"
+  options:
+    - flag: --name
+      summary: "The registered project name; required when the checkout no longer declares one"
+    - flag: --owner
+      summary: "The owning principal, pid:v1:<64 hex>; defaults to the node's operator"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_project_unregister
+  resolve: package
+  availability: any

@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-18T16:24:32Z:c430d8f5beb1785553ba7efbb865b053d9fa05ab76d32ad948b867c7f8da1595:ed25519.ArHXo+kBfnMg6uvTWHDudPL7dPSaWscH3t2m3i1YspoTr2Vq1e6F7r/k5en5ZXoHuyJSgG23FWaLpPqLArpMAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- bundle
+- remove
+description: Remove an installed bundle
+forms:
+- slots:
+  - field: name
+dispatch:
+  kind: execute_ref
+  execute: service:bundle/remove
