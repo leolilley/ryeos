@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-21T00:10:24Z:4fdf900f397238780587762ceaa0f34f5d6d67f7084cba7198abe0cf2e3f1073:ed25519.v7c8Ij/fihZRJM6EhaqP3XdHpFAV0AeBxZdzYVsrImmQ9/7cq2QPRHQMYifAyw6jILvQCr17/fnVbx6aOd5AAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: node.doctor
+owner:
+  none: true
+issues_authority: false
+availability: local
+local_execute: tool:ryeos/core/node/doctor
+required_caps: ["ryeos.execute.service.node/doctor"]
+schema:
+  source: string
+  registry_root: string?
+  registry_roots: array?
+description: "Local preflight checklist: manifest present/name-consistent, bundle verify, python import dry-run, advisory checks. The daemon may remain running."
+# Local preflight output is filesystem paths and probe output; the capability names who may read it.
+disclosure: {}

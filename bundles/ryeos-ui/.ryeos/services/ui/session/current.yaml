@@ -1,0 +1,24 @@
+# ryeos:signed:2026-12-18T16:25:08Z:49d6b392beebd981f48908245fd573ed085e9c15f6a18d4c3dc29163116b2a8a:ed25519.WDLX6JRz6Tie9hsMWJQPeEX+D5AJcvRDrN4MhrtHluhWfrcuixIj5HmaKkQyQm2iYUNSlhfzJXxE99pGFx+iDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: session-current
+version: "1.0.0"
+description: Returns the authenticated browser session's context fields.
+endpoint: ui.session.current
+owner:
+  none: true
+issues_authority: false
+ui_read_only: true
+record_thread: false
+availability: daemon_only
+disclosure:
+  principal:
+    - "/ui_binding_contract_revision"
+    - "/session_id"
+    - "/root_attachment_id"
+    - "/user_principal_id"
+    - "/events_url"
+  interim_free_text:
+    - "/presentations"  # removed by: m4
+    - "/binding_attachments"  # removed by: m4
+  max_items: 1024
+  max_result_bytes: 4194304
