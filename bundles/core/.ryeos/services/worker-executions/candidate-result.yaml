@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-23T08:06:00Z:3aa9b1fa448bc4df91c0d2ae23ec5540d4b1f7e25a71c84937a6d4e70803d54e:ed25519.UxXV8RtGYl2WxT6Vy8oy8hqHpSjyDYx9E2uWkU3AdAox83R9Y3ZQ9zCyt3WExRQ2vdBOgR+p7QF4inZUr8qyCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: worker-executions.candidate-result
+owner:
+  none: true
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.worker-executions/candidate-result"]
+state_access: read_only_existing
+ui_read_only: true
+schema: {chain_root_id: string, source_site_id: string}
+description: "Return target-signed closure/base testimony for one owner-bound frozen, retained hosted-worker candidate; does not qualify, publish, or reopen its worker root"
+# Hosted worker executions are a single configured-operator trust domain; the handler requires the admitted operator, so no principal is served.
+disclosure: {}
