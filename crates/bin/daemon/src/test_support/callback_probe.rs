@@ -30,7 +30,7 @@
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 use super::DaemonHarness;
@@ -103,7 +103,7 @@ impl ProbeAuthority {
 /// is the `ryeos-callback-probe` executable the tool runs.
 pub fn plant_probe_tool(
     project: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     probe_binary: &Path,
     authority: &ProbeAuthority,
 ) -> Result<()> {

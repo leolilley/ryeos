@@ -14,7 +14,7 @@
 
 use std::collections::BTreeSet;
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_api::api_state::ApiState;
 use ryeos_node_runtime::identity::GrantScope;
 use serde_json::{Value, json};
@@ -101,10 +101,10 @@ fn ui_services() -> Vec<(String, Value)> {
 
 struct Family {
     api: ApiState,
-    own_a: SigningKey,
-    own_b: SigningKey,
-    any: SigningKey,
-    none: SigningKey,
+    own_a: Ed25519SigningKey,
+    own_b: Ed25519SigningKey,
+    any: Ed25519SigningKey,
+    none: Ed25519SigningKey,
     project_of_a: tempfile::TempDir,
     project_of_b: tempfile::TempDir,
     _owner: ryeos_app::test_support::TestStateStore,
@@ -155,7 +155,7 @@ fn plant() -> Family {
 /// `node.project.register` registers one.
 fn register_project(
     state: &ryeos_app::state::AppState,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     name: &str,
 ) -> tempfile::TempDir {
     let checkout = tempfile::tempdir().expect("a checkout");
@@ -185,7 +185,7 @@ fn register_project(
     checkout
 }
 
-async fn cell(family: &Family, signer: &SigningKey, service: &str, params: Value) -> String {
+async fn cell(family: &Family, signer: &Ed25519SigningKey, service: &str, params: Value) -> String {
     let body = request_body(service, params, None);
     let (cell, detail) = call(&family.api, Some(signer), None, &body).await;
     if cell != "admit" {
@@ -212,7 +212,7 @@ fn chain_roots(value: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-async fn listed(family: &Family, signer: &SigningKey) -> BTreeSet<String> {
+async fn listed(family: &Family, signer: &Ed25519SigningKey) -> BTreeSet<String> {
     let body = request_body("ui/ryeos-ui/work/list", json!({}), None);
     let (status, answer) = send(&family.api, Some(signer), None, &body)
         .await

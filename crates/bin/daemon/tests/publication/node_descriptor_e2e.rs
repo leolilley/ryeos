@@ -1,7 +1,7 @@
 //! `GET /published/node`: a stranger fetches the descriptor the operator
 //! issued, and only that. The route reads a stored document and never signs.
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_api::remote::descriptor::{RemoteDescriptor, descriptor_id};
 use ryeosd::test_support::DaemonHarness;
 use ryeosd::test_support::fast_fixture::FastFixture;
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 /// Name `published/node` in the node-signed `public_routes` policy, before the
 /// init completion seals the generation.
-fn name_node_route(state_path: &std::path::Path, node: &SigningKey) -> anyhow::Result<()> {
+fn name_node_route(state_path: &std::path::Path, node: &Ed25519SigningKey) -> anyhow::Result<()> {
     let body = serde_yaml::to_string(&json!({
         "schema": 1,
         "routes": { "published/node": { "daily_bytes": 1_048_576, "concurrent_max": 4 } },

@@ -1,12 +1,12 @@
 use std::path::Path;
 use std::sync::{Arc, Barrier};
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use super::*;
 
-fn node_key() -> SigningKey {
-    SigningKey::from_bytes(&[7; 32])
+fn node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[7; 32])
 }
 
 fn app_root() -> tempfile::TempDir {
@@ -63,7 +63,7 @@ fn a_traversal_or_malformed_name_is_refused_before_it_forms_a_path() {
             Err(RegistryError::NameInvalid)
         );
         assert_eq!(
-            load_registry_pin_under(root.path(), name, &node_key().verifying_key()),
+            load_registry_pin_under(root.path(), name, &node_key().public_key()),
             Err(RegistryError::NameInvalid)
         );
         assert_eq!(
@@ -91,7 +91,7 @@ fn a_traversal_or_malformed_name_is_refused_before_it_forms_a_path() {
 #[test]
 fn a_pin_round_trips_and_an_absent_one_is_not_pinned() {
     let root = app_root();
-    let key = node_key().verifying_key();
+    let key = node_key().public_key();
     assert_eq!(
         load_registry_pin_under(root.path(), "pull-pub", &key)
             .unwrap_err()
@@ -120,7 +120,7 @@ fn a_pin_round_trips_and_an_absent_one_is_not_pinned() {
 #[test]
 fn the_pins_are_listed_and_a_name_form_pull_takes_the_only_one() {
     let root = app_root();
-    let key = node_key().verifying_key();
+    let key = node_key().public_key();
     let empty = list_registry_pins_under(root.path(), &key).unwrap();
     assert_eq!(empty, RegistryPinsReport::default());
     let error = choose_registry_in(&empty, None).unwrap_err();
@@ -182,7 +182,7 @@ fn the_pins_are_listed_and_a_name_form_pull_takes_the_only_one() {
 #[test]
 fn a_tampered_wrongly_signed_or_misnamed_pin_is_refused() {
     let root = app_root();
-    let key = node_key().verifying_key();
+    let key = node_key().public_key();
     let path = write_registry_pin(
         root.path(),
         &node_key(),
@@ -208,9 +208,9 @@ fn a_tampered_wrongly_signed_or_misnamed_pin_is_refused() {
     assert_eq!(error.code(), "registry_pin_invalid", "{error}");
 
     // A record another key signed.
-    let stranger = SigningKey::from_bytes(&[9; 32]);
+    let stranger = Ed25519SigningKey::from_seed(&[9; 32]);
     let error =
-        load_registry_pin_under(root.path(), "pull-pub", &stranger.verifying_key()).unwrap_err();
+        load_registry_pin_under(root.path(), "pull-pub", &stranger.public_key()).unwrap_err();
     assert_eq!(error.code(), "registry_pin_invalid", "{error}");
 
     std::fs::write(&path, &original).unwrap();

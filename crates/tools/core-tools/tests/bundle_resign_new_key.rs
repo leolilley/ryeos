@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 fn core_bundle() -> PathBuf {
     ryeos_engine::test_support::workspace_root()
@@ -42,7 +42,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) {
 
 /// A copy of the core bundle whose manifest is signed by `key`, standing in
 /// for the registry root a bundle is validated against.
-fn registry_signed_by(root: &Path, key: &SigningKey) -> PathBuf {
+fn registry_signed_by(root: &Path, key: &Ed25519SigningKey) -> PathBuf {
     let registry = root.join("core");
     copy_dir_recursive(&core_bundle(), &registry);
     let bin_dir = registry
@@ -77,11 +77,11 @@ fn registry_signed_by(root: &Path, key: &SigningKey) -> PathBuf {
     registry
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
-fn trusting(keys: &[&SigningKey]) -> ryeos_engine::trust::TrustStore {
+fn trusting(keys: &[&Ed25519SigningKey]) -> ryeos_engine::trust::TrustStore {
     let entries: Vec<ryeos_engine::trust::TrustedSignerEntry> = keys
         .iter()
         .map(|key| ryeos_engine::trust::TrustedSignerEntry {
@@ -90,7 +90,7 @@ fn trusting(keys: &[&SigningKey]) -> ryeos_engine::trust::TrustStore {
                 "ed25519:{}",
                 base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    key.verifying_key().as_bytes()
+                    key.public_key().raw_bytes()
                 )
             ),
             label: "test".to_string(),
@@ -207,10 +207,10 @@ fn a_tree_resigned_under_a_new_key_verifies_under_it_and_carries_no_old_signatur
 
     // The executor manifest verifies with B as its signer, and with B alone.
     let manifest = std::fs::read_to_string(ai.join("refs/bundles/manifest")).unwrap();
-    let verifying_b = key_b.verifying_key();
+    let verifying_b = key_b.public_key();
     let verified = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
         &manifest,
-        |candidate| (candidate == fp_b).then_some(verifying_b),
+        |candidate| (candidate == fp_b).then_some(verifying_b.clone()),
         ryeos_engine::resolution::TrustClass::TrustedBundle,
     )
     .unwrap();

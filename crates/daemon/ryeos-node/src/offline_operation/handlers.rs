@@ -417,7 +417,7 @@ impl AuthorizeClientArguments {
         Ok(())
     }
 
-    fn verifying_key(&self) -> Result<lillux::crypto::VerifyingKey> {
+    fn verifying_key(&self) -> Result<lillux::crypto::PublicKey> {
         use base64::Engine as _;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.public_key)
@@ -426,7 +426,8 @@ impl AuthorizeClientArguments {
             .as_slice()
             .try_into()
             .context("the public key is not 32 bytes (Ed25519)")?;
-        lillux::crypto::VerifyingKey::from_bytes(&bytes).context("the public key is not Ed25519")
+        lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes)
+            .context("the public key is not Ed25519")
     }
 }
 
@@ -2517,14 +2518,14 @@ pub(super) fn bundle_state_import(ctx: &HandlerContext<'_>) -> Result<Value> {
     let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
         .context("load the node trust registry")?;
     let own_fingerprint = ctx.node.principal_id();
-    let own_key = *ctx.node.verifying_key();
-    let signer_key = |signer: &str| -> Option<lillux::crypto::VerifyingKey> {
+    let own_key = ctx.node.verifying_key().clone();
+    let signer_key = |signer: &str| -> Option<lillux::crypto::PublicKey> {
         if signer == own_fingerprint {
-            return Some(own_key);
+            return Some(own_key.clone());
         }
         trust_store
             .get(signer.strip_prefix("fp:").unwrap_or(signer))
-            .map(|trusted| trusted.verifying_key)
+            .map(|trusted| trusted.verifying_key.clone())
     };
     let bootstrap = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
         app_root: ctx.app_root,
@@ -2710,7 +2711,7 @@ pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Val
     // rule is the one that role's installed item names now.
     let genesis = ryeos_node_runtime::node_genesis::read_node_genesis(
         ctx.app_root,
-        &node.signing_key().verifying_key(),
+        &node.signing_key().public_key(),
     )?
     .context(
         "reset_genesis_missing: this node has no genesis record, so the role its first \

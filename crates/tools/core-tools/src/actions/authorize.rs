@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 use rand::RngCore;
 
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
@@ -87,19 +87,11 @@ impl AuthorizeClientRequest {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.public_key)
             .context("invalid base64 public key")?;
-        let public_key = VerifyingKey::from_bytes(
-            bytes
-                .as_slice()
-                .try_into()
-                .context("public key must be 32 bytes (ed25519)")?,
-        )
-        .context("invalid ed25519 public key")?;
+        let public_key = PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes)
+            .context("invalid ed25519 public key")?;
         // The key enters the authorized-key role: judge it from the key-role
         // table, keeping the typed refusal.
-        lillux::crypto::admit_key(
-            lillux::crypto::PublicKey::from_ed25519(public_key)?,
-            lillux::crypto::role::AUTHORIZED_KEY,
-        )?;
+        lillux::crypto::admit_key(public_key.clone(), lillux::crypto::role::AUTHORIZED_KEY)?;
         let scopes: Vec<String> = self
             .scopes
             .split(',')
@@ -153,7 +145,7 @@ pub struct AuthorizeClientParams {
     /// App root directory (contains `.ryeos/node/identity/`).
     pub app_root: PathBuf,
     /// Client public key as raw 32-byte Ed25519 verifying key.
-    pub public_key: VerifyingKey,
+    pub public_key: PublicKey,
     /// Scopes to grant (e.g. `["remote.admin", "bundle.install"]`).
     /// Pass `["*"]` only with `allow_wildcard: true`.
     pub scopes: Vec<String>,
@@ -480,7 +472,7 @@ fn reconcile_client_grant(
         bail!("remote grants require exact, non-wildcard scopes");
     }
     let fp = lillux::crypto::fingerprint(&params.public_key);
-    let key_b64 = base64::engine::general_purpose::STANDARD.encode(params.public_key.as_bytes());
+    let key_b64 = base64::engine::general_purpose::STANDARD.encode(params.public_key.raw_bytes());
 
     let now = lillux::time::iso8601_from_unix_secs(params.issued_at);
     // The grant is held by the identity the authorized key acts for.
@@ -723,15 +715,13 @@ pub fn mint_admission_token_with_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::EncodePrivateKey;
-    use rand::rngs::OsRng;
     struct HostedPolicyFixture {
-        key: lillux::crypto::SigningKey,
+        key: lillux::crypto::Ed25519SigningKey,
     }
 
     impl HostedPolicyFixture {
         fn new(root: &std::path::Path) -> Self {
-            let key = lillux::crypto::SigningKey::generate(&mut OsRng);
+            let key = lillux::crypto::Ed25519SigningKey::generate();
             write_node_bootstrap(root, &key);
             Self { key }
         }
@@ -741,7 +731,7 @@ mod tests {
         app_root: &std::path::Path,
         admission_enabled: bool,
         token_ttl_secs: u64,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
     ) {
         let path = app_root.join(".ryeos/node/policies/hosted.yaml");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -760,7 +750,10 @@ admission_enabled: {admission_enabled}
         std::fs::write(path, lillux::signature::sign_content(&body, key, "#", None)).unwrap();
     }
 
-    fn write_node_bootstrap(app_root: &std::path::Path, fallback_key: &lillux::crypto::SigningKey) {
+    fn write_node_bootstrap(
+        app_root: &std::path::Path,
+        fallback_key: &lillux::crypto::Ed25519SigningKey,
+    ) {
         let identity_dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&identity_dir).unwrap();
         let identity_path = identity_dir.join("private_key.pem");
@@ -769,10 +762,7 @@ admission_enabled: {admission_enabled}
         } else {
             std::fs::write(
                 &identity_path,
-                fallback_key
-                    .to_pkcs8_pem(Default::default())
-                    .unwrap()
-                    .as_bytes(),
+                fallback_key.to_pkcs8_pem().unwrap().as_bytes(),
             )
             .unwrap();
             ryeos_node_runtime::identity::NodeIdentity::load(&identity_path).unwrap()
@@ -846,9 +836,9 @@ admission_enabled: {admission_enabled}
     /// volume and through the daemon alike (both read this request).
     #[test]
     fn a_request_asking_for_offline_bind_is_refused() {
-        let key = lillux::crypto::SigningKey::generate(&mut OsRng).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate().public_key();
         let error = serde_json::from_value::<AuthorizeClientRequest>(serde_json::json!({
-            "public_key": base64::engine::general_purpose::STANDARD.encode(key.to_bytes()),
+            "public_key": base64::engine::general_purpose::STANDARD.encode(key.raw_bytes()),
             "scopes": "ryeos.offline.node.allow-restart",
             "origin_site_id": "site:source",
             "offline_bind": "[]",
@@ -861,7 +851,7 @@ admission_enabled: {admission_enabled}
     fn authorize_client_can_emit_exact_scope_remote_principal_grant() {
         let tmp = tempfile::tempdir().unwrap();
         let _fixture = HostedPolicyFixture::new(tmp.path());
-        let client = lillux::crypto::SigningKey::generate(&mut OsRng).verifying_key();
+        let client = lillux::crypto::Ed25519SigningKey::generate().public_key();
         let result = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
@@ -891,11 +881,11 @@ admission_enabled: {admission_enabled}
     fn authorize_client_reports_and_requires_explicit_semantic_conversion() {
         let tmp = tempfile::tempdir().unwrap();
         let _fixture = HostedPolicyFixture::new(tmp.path());
-        let client = lillux::crypto::SigningKey::generate(&mut OsRng).verifying_key();
+        let client = lillux::crypto::Ed25519SigningKey::generate().public_key();
         let local = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client,
+                public_key: client.clone(),
                 scopes: vec!["ryeos.execute.service.remote/run".to_owned()],
                 label: "operator".to_owned(),
                 allow_wildcard: false,
@@ -914,7 +904,7 @@ admission_enabled: {admission_enabled}
         let denied = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client,
+                public_key: client.clone(),
                 scopes: vec!["ryeos.execute.service.remote/run".to_owned()],
                 label: "operator".to_owned(),
                 allow_wildcard: false,
@@ -937,7 +927,7 @@ admission_enabled: {admission_enabled}
         let converted = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client,
+                public_key: client.clone(),
                 scopes: vec!["ryeos.execute.service.remote/run".to_owned()],
                 label: "operator".to_owned(),
                 allow_wildcard: false,
@@ -989,14 +979,14 @@ admission_enabled: {admission_enabled}
     fn authorize_client_maintains_remote_node_subject_without_conversion() {
         let tmp = tempfile::tempdir().unwrap();
         let _fixture = HostedPolicyFixture::new(tmp.path());
-        let client = lillux::crypto::SigningKey::generate(&mut OsRng).verifying_key();
+        let client = lillux::crypto::Ed25519SigningKey::generate().public_key();
         let subject = AuthorizeClientSubject::RemoteNode {
             origin_site_id: "site:source".to_owned(),
         };
         let first = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client,
+                public_key: client.clone(),
                 scopes: vec!["ryeos.attest.request.forwarded-operator".to_owned()],
                 label: "remote node".to_owned(),
                 allow_wildcard: false,
@@ -1014,7 +1004,7 @@ admission_enabled: {admission_enabled}
         let maintained = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client,
+                public_key: client.clone(),
                 scopes: vec!["ryeos.execute.service.objects/has".to_owned()],
                 label: "remote node".to_owned(),
                 allow_wildcard: false,
@@ -1041,7 +1031,7 @@ admission_enabled: {admission_enabled}
         let wrong_origin = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client,
+                public_key: client.clone(),
                 scopes: vec!["ryeos.execute.service.objects/get".to_owned()],
                 label: "remote node".to_owned(),
                 allow_wildcard: false,
@@ -1110,10 +1100,10 @@ admission_enabled: {admission_enabled}
     }
 
     fn offline_scope_request(scopes: &str) -> AuthorizeClientRequest {
-        let key = lillux::crypto::SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         AuthorizeClientRequest {
             public_key: base64::engine::general_purpose::STANDARD
-                .encode(key.verifying_key().as_bytes()),
+                .encode(key.public_key().raw_bytes()),
             scopes: scopes.to_owned(),
             label: "remote operator".to_owned(),
             merge_scopes: false,
