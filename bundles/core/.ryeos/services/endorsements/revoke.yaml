@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-18T16:24:43Z:defe36b9817530169627fb6d7b830b896c83a1699dd14466c9688c87e94dd815:ed25519.xmvlTjj9ZdC7YEmNn2a9k6ghSSD/Nz7oZjis8kx1WLGiAtCB2mkMUsgWHSn+hLg4Vd+7/a9mTDZZfcx5dKzaDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: endorsements.revoke
+owner:
+  none: true
+issues_authority: true
+required_caps: ["ryeos.execute.service.endorsements/revoke"]
+schema:
+  endorsement: string
+  reason: string?
+description: "Withdraw one recorded endorsement by digest with a node-signed tombstone. The items it covered are untrusted again."
+disclosure:
+  principal:
+    - "/endorsement_digest"
+    - "/newly_revoked"
+    - "/revoked_at"
+    - "/revoked_by"
+    - "/ledger_head"
+    - "/index_identity"
+    - "/journal/recorded"
+    - "/journal/reason"
+  free_text:
+    - "/journal/error"

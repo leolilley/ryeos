@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:41Z:f4d4aa20e7f141bb69cd433065bc9c1722cdf35df524e69c4239d96a75a60a17:ed25519.UZeMI+bX6qS/781wU8aSN1J/npDD2Yge2/gr3IX4cgQPhkeCiMh6neNKebTsniBD5diES+pWugrmFSfKqoXDAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: project/status
+path: /project/status
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1048576
+  timeout_ms: 10000
+  concurrent_max: 32
+response:
+  mode: json
+  source: service:project/status
