@@ -219,6 +219,11 @@ path = "tests/leased_session_startup_e2e.rs"
 name = "live_root_resume_e2e"
 path = "tests/live_root_resume_e2e.rs"
 
+# process-scope suite: run by name under sudo with --test-threads 1 and an exact pass count.
+[[test]]
+name = "opencode_session_e2e"
+path = "tests/opencode_session_e2e.rs"
+
 # feature-gated (all(unix, feature = "scheduling")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
 [[test]]
 name = "project_schedule_deploy_e2e"
