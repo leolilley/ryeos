@@ -1,0 +1,22 @@
+# ryeos:signed:2026-12-18T16:24:56Z:ec6442dc7eb8dbecdeede7ce91acf70a1ff742474634451b6b753e65554071c4:ed25519.aDwT1kr60YFagqY9LbSxKC8yWyAbGgw+l9Qvu/spfc0NhxNVA22VYFKfbHHF335pwVZpDKnCvsmpVUIUIweFCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- graph
+- validate
+description: "Statically validate a graph (structure, edges, references, ${inputs.*} declarations) without executing it. Returns {valid, errors, warnings}."
+forms:
+- slots:
+  - field: item_ref
+    matcher: canonical_ref
+dispatch:
+  kind: direct_execute_item_ref
+  item_ref_arg: item_ref
+  validate_only: true
+  availability: both
+project:
+  resolution: optional
+  default: discover_upward_ai
+  no_project_flag: true
+  request_project_path: true
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore

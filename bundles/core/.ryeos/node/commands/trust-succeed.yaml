@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-25T01:39:49Z:d469bf34dc2aa625e6fe4f17ec3838fda796f202c0e0f6a38536f986a4e69fec:ed25519.Hg4uJR9uxSmdEtZZcmSFBUVnKCcxVSzJx++h0LYCPjKWVRzYFf/iKDU6cJceiMVlI89DV35rtaj4hdGNDvABDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [trust, succeed]
+description: "Replace a pinned signer by the key a signed succession statement names"
+help:
+  usage: "ryeos trust succeed [OPTIONS] --from <FROM> --old <OLD>"
+  examples:
+    - "ryeos trust succeed"
+  options:
+    - flag: --from
+      summary: "The signed succession statement"
+    - flag: --old
+      summary: "Fingerprint of the key being replaced"
+    - flag: --app-root
+      summary: "app root"
+    - flag: --json
+      summary: "json"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_trust_succeed
+  resolve: package
+  availability: any
