@@ -1,0 +1,24 @@
+# ryeos:signed:2026-12-18T16:24:46Z:4571c82919ef8ab81d94e01ad2e7341299e2bbb707377f866e74928f06103912:ed25519.fWzAZj7OSp+Dhj+zn2qKVKggkJIcClXUkWBXh25TL4O2CPQ67Y4ioOAtQKVWc2Qq0cvtNOTiV9mFnnSFnfS9BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: maintenance.gc
+owner:
+  none: true
+issues_authority: false
+availability: both
+required_caps: ["ryeos.execute.service.maintenance/gc"]
+schema:
+  dry_run: boolean?
+  compact: boolean?
+  policy: object?
+  deep: boolean?
+  purge_cache: boolean?
+  truncate_trace: boolean?
+  prune_runtime_history: boolean?
+  schedule_fire_max_age_days: integer?
+  schedule_fire_max_count: integer?
+  sync_job_retention_days: integer?
+  seat_lease_grace_seconds: integer?
+  durable_cas_upload_max_age_seconds: integer?
+description: "Run maintenance garbage collection with write-barrier quiescence and lease-aware deep cache eviction"
+# Garbage collection is a node maintenance tool; nothing for a principal.
+disclosure: {}

@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:48Z:43bbfb50127b9d8e27015bbbc9253521da8447b6c6bc7b0001a7a26005f5985d:ed25519.Fd4C09C/D3sfBXkItgBTVQJCHMhV6lrH4rbrkVe1F4H1euqa6ug1WFLQ5NlfeyjqLPw4ZQrX3CS4aIvbIF5KCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.configure
+owner:
+  none: true
+issues_authority: true
+required_caps: ["ryeos.execute.service.remote/configure"]
+schema:
+  remote: string?
+  url: string?
+  descriptor: string?
+  expect_fingerprint: string?
+description: "Add or update a remote node configuration; the remote key must be pinned by a descriptor or an expected fingerprint"
+# Remote configuration requires the local configured operator.
+disclosure: {}

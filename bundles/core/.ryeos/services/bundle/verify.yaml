@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-18T16:24:43Z:b87092959494376d17be51a3ef1aeab620e3f7cc30b45c63f198c94bf62c6a2c:ed25519.juX8P1jx4xQEvXe75KrfV6XdHg0t5o7eiDGuX8AXlYNLv5f/RMn72CrCxoPlWKS6LR71iGvoUzLHbgP7jHMACg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.verify
+owner:
+  none: true
+issues_authority: false
+availability: both
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.bundle/verify"]
+schema:
+  source: string
+  registry_root: string?
+  registry_roots: array?
+description: "Configured-local-operator bundle preflight against the retained node generation. Source and explicit registry roots must be absolute paths. Uses the live daemon or the same standalone service when stopped; does not sign, publish, or rewrite source files."
+# Bundle preflight reads absolute source paths and requires the configured local operator.
+disclosure: {}
