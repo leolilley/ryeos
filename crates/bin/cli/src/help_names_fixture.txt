@@ -1,0 +1,71 @@
+# The lifecycle verbs `ryeos --help` listed before they moved into command
+# items, one per line. A line ending in `[feature]` is listed only in a
+# build with that cargo feature.
+identity
+setup [model-provider-setup]
+node status
+node doctor
+node authority-log check
+node sign-edit
+node offline-operation facts
+node offline-operation sign
+node offline-operation submit
+node offline-operation list
+node allow-restart
+node upgrade
+node substrate-digest
+node capacity reissue
+node capacity repair-account
+node capacity reanchor
+node external-execution compose
+node external-execution provision-credential
+node external-execution qualification-session-compose
+node external-execution snapshot-compose
+node external-execution snapshot-qualification-compose
+node external-execution recompose
+node external-execution retire
+node reset execution-history
+node reset execution-history-scratch
+node reset authorization
+node authorization revoke
+node authorization export-revocations
+node backup recovery-key create
+node backup create
+node backup verify
+node reset accounting-ledger
+node reset replay-indexes
+node reissue-registrations
+node reset external-content-bindings
+node reset bundle-events
+node large-objects purge-quarantine
+node reset policy-generation
+node policy-apply
+node host-access grant
+node host-access revoke
+node host-access list
+node operator rotate
+node authoring rotate
+node bundle-state export
+node bundle-state import
+node bundle-state remove
+node bundle-staging apply
+node bundle-staging apply-plan
+registry add
+registry remove
+trust pin
+trust scope
+trust retire
+trust revoke
+trust succeed
+trust succession-statement
+trust principal pin
+trust principal unpin
+bundle resign
+bundle seal
+project register
+project unregister
+project move
+node bundle-set update
+node host retire
+external-content product publish
+codex login device

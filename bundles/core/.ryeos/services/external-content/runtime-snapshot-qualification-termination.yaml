@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-23T08:05:54Z:17a2bcf644dfe7d84647375488448ae41dce69f5af7d80b481eeb0727201a661:ed25519.OY1QHebkQBgb2q6/Ub1eIa32XWdislAt++ilo/ep4qQBzY0x5WDVjxy86kAdon/KK3zLlXR+8dOlIE1f4W6XDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.runtime-snapshot-qualification-termination
+owner:
+  record_kind: qualification_termination
+  request_field: operation_id
+non_owner_refusal: not_found
+issues_authority: false
+requires_fresh_act: false
+required_caps: ["ryeos.execute.service.external-content/runtime-snapshot-qualification-termination"]
+schema:
+  operation_id: string
+description: Read one exact qualification termination record without provider contact
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
+disclosure: {}

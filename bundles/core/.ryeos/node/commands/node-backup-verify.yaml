@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-24T23:40:58Z:4af74784cc24c9a28541611455fc1f39717f947c90d716fa755df964d6dda190:ed25519.Khu91AWOPqL5ZN7SwjcH/TaFBwFZJjUba1xp/T6iWYl4lUwrrjyXPq0K2/Vs/n3Ybdk84+yvnkRWp8nGflyoAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, backup, verify]
+description: Verify a credential backup or revocation export offline, against a pinned node
+help:
+  usage: "ryeos node backup verify <FILE> [--node <FINGERPRINT>] [--recovery-key <FILE>] [--json]"
+  examples:
+    - "ryeos node backup verify ~/node.backup --node <fingerprint>"
+  options:
+    - flag: --node
+      summary: "The node fingerprint the backup must belong to"
+    - flag: --recovery-key
+      summary: "Also open every sealed file in memory with this recovery key"
+    - flag: --json
+      summary: "Print the result as JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_backup_verify
+  resolve: package
+  availability: any
