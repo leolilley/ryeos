@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-18T16:24:37Z:c2e91116cd2b70a5b51f0926da47f3e5f6248b06b1e2e1dfabf4dd35effd5f8d:ed25519.9h91jxV+r32SpChCEruc2be0z9cjEiyze4KOganA7xdoi55y7vdG1qkZpneNu3XKVRcr+An2yOB4gNtyd2gIBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- vault-set
+description: Set a secret on a remote node's vault
+forms:
+- slots:
+  - field: remote
+  - field: name
+  - field: value
+- slots:
+  - field: name
+  - field: value
+sensitive_fields:
+- value
+dispatch:
+  kind: execute_ref
+  execute: service:remote/vault-set
