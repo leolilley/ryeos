@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-25T00:50:31Z:a874b13a69ef3521c8a43fb1185a4067e294a8e4b7ce3031891ee8419c820692:ed25519.tolfyZde9AAk3kA5fWA5pdz0L4dD1pX0I7LQlOfRgE6i5j8RhhZr35mYr7R+45YVZt3CKiTz9EBDUx43nyskCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, capacity, reanchor]
+description: "Anchor a stopped node's native-capacity account at the filesystem its data moved to, under the operator key"
+help:
+  usage: "ryeos node capacity reanchor [OPTIONS] --reason <REASON>"
+  examples:
+    - "ryeos node capacity reanchor"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --reason
+      summary: "Why the operator moves the account; recorded in the signed document and the evidence log"
+    - flag: --json
+      summary: "Emit JSON instead of human-readable text"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_capacity_reanchor
+  resolve: package
+  availability: any

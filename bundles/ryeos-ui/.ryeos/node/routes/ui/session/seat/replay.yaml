@@ -1,0 +1,8 @@
+# ryeos:signed:2026-12-18T16:25:05Z:26b75e5eadaad7ff89c26072f47cfdf60d453661e68d2ae7322d25ec4a18d3d0:ed25519.POUlOWHAzkXStw1cMFI9bVC++zaOFrnqFKSnZvJdba8ILPM1M8AdGYbAVAcakuO9B8LNDp8odaJgslZ3S3LqCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: ui/api/session/seat/replay
+path: /ui/api/session/seat/replay
+methods: [POST]
+auth: browser_session
+limits: { body_bytes_max: 16384, timeout_ms: 10000, concurrent_max: 32 }
+request: { body: json }
+response: { mode: json, source: "service:ui/seat/replay" }

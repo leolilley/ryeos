@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-22T10:47:39Z:5977e49134a1d176a31624cec3e1838ce114e9ad419f76b946dd98045ccc9b67:ed25519.6KxBH7YmHRfNDkFciDdoUUKNWxyUeFLFphS3z+0ySP+eg/rRJEDBjPv1e48NKque/yEXaQmCiXyZHoFi9gFiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [external-content, bind-project-product]
+description: Bind a staged external-content manifest to one project identity for every revision of it
+forms:
+  - slots:
+      - field: staging_id
+      - field: request_digest
+      - field: manifest_hash
+      - field: project_identity
+help:
+  usage: ryeos external-content bind-project-product <staging-id> <request-digest> <manifest-hash> <project-identity>
+  examples:
+    - ryeos external-content bind-project-product <stage> <request> <manifest> pid:v1:<owner>/<name>
+dispatch:
+  kind: execute_ref
+  execute: service:external-content/bind-project-product
