@@ -1,0 +1,34 @@
+# ryeos:signed:2026-12-18T16:24:26Z:059856551208ce1b93ac3dc186b803a71bd9e903c553d262640b36c47fe532d1:ed25519.aJCIG+LaVknhz+2DRmlXd6QjkmSaGqDyTAe2smDuCP/a3tkyxqt6t+gjp24UxJ3Y1PitVrsG9PlQpO4N4+U+DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: authority-measure
+version: "1.0.0"
+description: Re-admit exact retained qualification testimony and compose a reviewable bundle-publication policy candidate without installing policy or publishing content.
+endpoint: bundle-release.authority-measure
+owner:
+  none: true
+issues_authority: false
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/authority-measure"]
+schema:
+  calibration_run_attestation_hash: string
+  project_path: string
+  catalog_namespace: string
+  publisher_fingerprint: string
+  authorized_uploaders: array
+  trust_epoch: integer
+  portable_qualification_owner_principal: string
+  portable_qualification_attestation_hash: string
+  native_qualification_owner_principal: string
+  native_qualification_attestation_hash: string
+  substrate_qualification_owner_principal: string
+  substrate_qualification_attestation_hash: string
+  core_seed_qualification_owner_principal: string
+  core_seed_qualification_attestation_hash: string
+  substrate_build_witness_hash: string
+  substrate_build_signer_fingerprint: string
+  publisher_executable_path: string
+# Release-authority tool: reads or writes publisher authority, build products and local paths; the node operator only.
+disclosure: {}

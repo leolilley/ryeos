@@ -1,0 +1,37 @@
+# ryeos:signed:2026-12-18T16:25:09Z:7735461f44c670262cf8a9644318d81ee9edccceeda494d914d75263138843d1:ed25519.MHvlEBHdg27QMlXJ+N1k+ZSMRQiYdi4F2yZDl0GLlWX9sJ5ZNu35h8nTd2k3FVS/OHA6ZY1/paOWoFcAAN3dAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: gruvbox
+title: Gruvbox
+palette:
+  bg: "#1d2021"
+  ink: "#ebdbb2"
+  accent: "#fe8019"
+  good: "#b8bb26"
+  warn: "#fabd2f"
+  danger: "#fb4934"
+# The picture drawn behind each Surface. The daemon resolves the picture
+# ref, so a re-signed picture follows this theme without an edit here.
+surface_grounds:
+  "surface:ryeos/ui/base": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/lens": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/workbench": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/project": { picture: "picture:ryeos/youth-wide", role: hero }
+  "surface:ryeos/ui/node": { picture: "picture:ryeos/piranesi-tower", role: hero }
+  "surface:ryeos/ui/base-observe": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/lens-observe": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/member-home": { picture: "picture:ryeos/marble-youth", role: hero }
+# Pictures for a subject that has none of its own, by slot: the look study's
+# card set. A subject takes the entry at sha256(subject key) mod list length.
+grounds:
+  project:
+    - { picture: "picture:ryeos/eros-sleeping", role: card }
+    - { picture: "picture:ryeos/martin-joshua", role: card }
+    - { picture: "picture:ryeos/hokusai-wave", role: card }
+    - { picture: "picture:ryeos/piranesi-well", role: card }
+    - { picture: "picture:ryeos/martin-paradise", role: card }
+    - { picture: "picture:ryeos/marble-polykleitos", role: card }
+    - { picture: "picture:ryeos/atlas-grey", role: card }
+    - { picture: "picture:ryeos/atlas-clodion", role: card }
+    - { picture: "picture:ryeos/dionysus-torso", role: card }
+    - { picture: "picture:ryeos/nike-torso", role: card }
+    - { picture: "picture:ryeos/piranesi-platform", role: card }
+    - { picture: "picture:ryeos/martin-feast", role: card }

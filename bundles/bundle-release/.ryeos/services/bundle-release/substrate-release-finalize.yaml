@@ -1,0 +1,30 @@
+# ryeos:signed:2026-12-18T16:24:26Z:e5712ad5d2dbb0c5e9b194487e57bf7bfe5adf57a678c49a4f9ac6dd45903ca4:ed25519.Crq8iuBk67Z6y1hChiObbn1zSB0Lsqx6VUJ5SuE/b2g7YaajKAROWvfQFYTPqqLc436Xl5NOabbpacSOC528AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: substrate-release-finalize
+version: "1.0.0"
+description: Verify and retain one exact qualified substrate-release descriptor without signing it.
+endpoint: bundle-release.substrate-release-finalize
+owner:
+  none: true
+issues_authority: false
+ui_read_only: false
+state_access: read_write
+record_thread: true
+availability: daemon_only
+required_caps: ["ryeos.execute.service.bundle-release/substrate-release-finalize"]
+schema:
+  catalog_namespace: string
+  bundle_publication_policy_section_digest: string
+  trust_epoch: integer
+  substrate_image_digest: string
+  substrate_protocol: integer
+  target: object
+  substrate_build_accepted_result_hash: string
+  substrate_build_receipt_hash: string
+  selected_substrate_product_identity: string
+  selected_substrate_product_witness: string
+  qualification_evidence_hashes: array
+  core_generation_hash: string
+  core_generation_attestation_hash: string
+# Release tooling that builds, signs or publishes with the node's publishing authority and reads source paths; only the node operator runs it.
+disclosure: {}

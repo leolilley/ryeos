@@ -1,0 +1,21 @@
+# ryeos:signed:2026-12-18T16:24:47Z:f16d2df7c67eb911c9692104039710251d35f9f58b2dbe2bd94b7a56440d3c13:ed25519.ytbMjzcJECcP+6i2ryhhcFXr9urEaPipfETMqpBoP1SYH2X7qYxiiKTilgywPRxUGUNGpSlpEY5guhNouJ/9Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: offline-operations.submit
+owner:
+  none: true
+issues_authority: false
+required_caps: ["ryeos.execute.service.offline-operations/submit"]
+schema:
+  request: object
+  inputs: object
+  stop: string
+description: "Verify a signed offline-operation request exactly as the startup applier does and queue it in the node's inbox for the next startup; with stop=now, also stop the node so that startup comes at once. Never applies anything itself; returns {request_digest, operation, ledger_head, already_queued, stop, submitted_by, delegated_via}; submitted_by is the authenticated caller, the request's signer, and delegated_via the site of the node that forwarded it under the caller's delegation, or null"
+disclosure:
+  principal:
+    - "/request_digest"
+    - "/operation"
+    - "/ledger_head"
+    - "/already_queued"
+    - "/stop"
+    - "/submitted_by"
+    - "/delegated_via"
