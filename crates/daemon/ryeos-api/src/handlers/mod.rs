@@ -155,6 +155,8 @@ pub mod scheduler_explain_fire;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_list;
 #[cfg(feature = "scheduling")]
+pub mod scheduler_next_fires;
+#[cfg(feature = "scheduling")]
 pub mod scheduler_pause;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_reauthorize;
@@ -219,6 +221,11 @@ const DECLARED_LIMITS: &[(&str, &[&str])] = &[
     (
         models_set_routing::DESCRIPTOR.service_ref,
         models_set_routing::LIMITS,
+    ),
+    #[cfg(feature = "scheduling")]
+    (
+        scheduler_next_fires::DESCRIPTOR.service_ref,
+        scheduler_next_fires::LIMITS,
     ),
 ];
 
@@ -462,6 +469,8 @@ pub const ALL: &[ServiceDescriptor] = &[
     scheduler_list::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_show_fires::DESCRIPTOR,
+    #[cfg(feature = "scheduling")]
+    scheduler_next_fires::DESCRIPTOR,
     #[cfg(feature = "scheduling")]
     scheduler_pause::DESCRIPTOR,
     #[cfg(feature = "scheduling")]

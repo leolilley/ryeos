@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-21T18:32:35Z:dc8b805ea5f19ee93c4a0106d43d5f4db73ce1252fc072b13fbb14ade434d056:ed25519.AloOBA90SWJWlFf77Mm4afCAXsjoEp5r1r7dN3lE1oJuE4kCfliMdYBShOxdcJYArugL80DJVRz1D8bYP0AECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-22T18:34:45Z:e7c2e1e09c9916ff479f70e94cb7cf046e17cdc36d7ffa16ff93fbdfdba0b545:ed25519.IfGizsoDJnYYS07FhsWlD9mC8+/oU1rVGHgCC0fErDynQRUiTgThOYu2eHmW/exdn6/wboL7tdDD0aNEbIJjDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -351,6 +351,7 @@ The `threads/*`, `events/*` and `commands/*` services below are shipped by the c
 | `scheduler/resume` | `scheduler.resume` | `ryeos.execute.service.scheduler/resume` |
 | `scheduler/reauthorize` | `scheduler.reauthorize` | `ryeos.execute.service.scheduler/reauthorize` |
 | `scheduler/show_fires` | `scheduler.show_fires` | `ryeos.execute.service.scheduler/show_fires` |
+| `scheduler/next_fires` | `scheduler.next_fires` | `ryeos.execute.service.scheduler/next_fires` |
 
 `threads/run_chains` lists every chain of a run the caller owns: the root
 chain and each followed or spawned child chain at any depth, each with its
