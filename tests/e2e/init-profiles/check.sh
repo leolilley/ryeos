@@ -62,4 +62,4 @@ work="$(mktemp -d "$verify_root/init-profiles.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 ryeos_init_every_profile "$ryeos_bin" "$source_dir" "$work" "$substrate_digest" \
-    "$trust_file" skip
+    "$trust_file" skip fail
