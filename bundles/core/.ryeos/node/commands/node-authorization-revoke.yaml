@@ -1,0 +1,23 @@
+# ryeos:signed:2026-12-25T00:50:31Z:608bce5cd1253380882fb3c5de1b71de7bbfd30d313e61ae56013c635d5db05b:ed25519.s+GJjKiUx9FI+wkBOKJgu5ywwHMd/gavWcezZn3ZLViO1GvU6I4Ziwu15705o1W8j1dc31y1XkutXeTRILedDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [node, authorization, revoke]
+description: "Revoke an authorized-key grant on a stopped node, leaving a tombstone"
+help:
+  usage: "ryeos node authorization revoke --fingerprint <FINGERPRINT> --reason <TEXT> [--keep-delegates] [--json] [--app-root <DIR>]"
+  examples:
+    - "ryeos node authorization revoke"
+  options:
+    - flag: --app-root
+      summary: "App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos"
+    - flag: --fingerprint
+      summary: "Fingerprint (64 lowercase hex) of the grant to revoke"
+    - flag: --reason
+      summary: "Why the grant is revoked, recorded in the tombstone"
+    - flag: --keep-delegates
+      summary: "Revoke only the named grant, not the grants it granted"
+    - flag: --json
+      summary: "Emit structured JSON"
+dispatch:
+  kind: local_handler
+  handler: lifecycle_node_authorization_revoke
+  resolve: package
+  availability: any

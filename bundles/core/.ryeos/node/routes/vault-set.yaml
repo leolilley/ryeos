@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-18T16:24:41Z:fca1d79d16b5e12641b19577503ca61661db060edeccf22176392142e3bf28b4:ed25519.ZX9fEXVoC5Dxs3csG84exjQqXhM44WOF8jOwuuvUAOxZbV1vixkdq3vZ83BFhvzguzf1WdXOKpQ3XSJ5kvbZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: core/vault-set
+path: /vault/set
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 1048576
+  timeout_ms: 30000
+  concurrent_max: 10
+response:
+  mode: json
+  source: service:vault/set
