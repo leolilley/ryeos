@@ -336,20 +336,7 @@ fn graph_failure_value(
     failure: &ryeos_runtime::graph_result::GraphFailure,
     thread_id: &str,
 ) -> serde_json::Value {
-    let record = ryeos_runtime::RuntimeFailure {
-        kind: ryeos_runtime::RUNTIME_FAILURE_KIND.to_string(),
-        version: ryeos_runtime::RUNTIME_FAILURE_VERSION,
-        code: failure.code.clone(),
-        origin: ryeos_runtime::FailureOrigin::Author,
-        summary: failure.message.clone(),
-        diagnostic_locator: ryeos_runtime::RuntimeFailureDiagnosticLocator {
-            thread_id: thread_id.to_string(),
-            turn: None,
-            attempt_id: None,
-            event_type: "thread_failed".to_string(),
-        },
-        retryable: false,
-    };
+    let record = failure.runtime_failure(thread_id);
     record
         .validate()
         .expect("a graph fail node's code and message satisfy the runtime failure contract");
