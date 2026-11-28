@@ -178,11 +178,7 @@ impl<'a> BundleBootstrapLoader<'a> {
         // Registrations are node state, written only with the node key
         // (`bundle_transaction`). A registration signed by any other pinned
         // key, a publisher's included, is refused.
-        let node_fingerprint = if files.is_empty() {
-            String::new()
-        } else {
-            crate::identity::node_identity_fingerprint(self.app_root)?
-        };
+        let node_fingerprint = crate::identity::node_identity_fingerprint(self.app_root)?;
         for path in files {
             let verified = verify_and_parse(&path, &node_dir, "bundles", self.trust_store)?;
             ryeos_engine::trust::require_document_signer(

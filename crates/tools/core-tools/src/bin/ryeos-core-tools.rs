@@ -2158,6 +2158,47 @@ mod tests {
         let source = fixture.system.join("source");
         std::fs::create_dir_all(source.join(ryeos_engine::AI_DIR)).unwrap();
 
+        // One installed bundle, `dep`: a publisher-signed manifest, registered
+        // by the node.
+        let publisher = SigningKey::generate(&mut OsRng);
+        ryeos_engine::test_support::pin_signer(
+            &fixture.system,
+            &publisher.verifying_key(),
+            "publisher",
+            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerScope::everywhere(),
+        );
+        let dep = fixture
+            .system
+            .join(ryeos_engine::AI_DIR)
+            .join("bundles/dep");
+        std::fs::create_dir_all(dep.join(ryeos_engine::AI_DIR)).unwrap();
+        std::fs::write(
+            dep.join(ryeos_engine::AI_DIR).join("manifest.yaml"),
+            lillux::signature::sign_content(
+                "name: dep\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
+                &publisher,
+                "#",
+                None,
+            ),
+        )
+        .unwrap();
+        let registrations = fixture
+            .system
+            .join(ryeos_engine::AI_DIR)
+            .join("node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        std::fs::write(
+            registrations.join("dep.yaml"),
+            lillux::signature::sign_content(
+                &format!("kind: node\npath: {}\n", dep.display()),
+                &fixture.node_key,
+                "#",
+                None,
+            ),
+        )
+        .unwrap();
+
         let roots = bundle_publish_dependency_roots(
             &source.canonicalize().unwrap(),
             Vec::new(),
@@ -2165,7 +2206,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(roots.is_empty());
+        assert_eq!(roots, vec![dep.canonicalize().unwrap()]);
     }
 
     #[test]
