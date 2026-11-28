@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-18T02:10:57Z:dc4e61ee84d325c5682f2a85b8c75c9d087d2597e46f803772baf5db53b44ff6:8jF3Vhdz/WFPwWQfBGVlZmROJDbqjgYr3979CnF8Cax8y1SIx92ZIr4GwY4b0FgCOeYKp3t2d1dCBBu9jyDUAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-28T21:14:07Z:0a7e36411c875a61e02b464f7fb40fe1a4798a3c5455546ea5d89aae02af94cf:uu8Vwx5j/uTGGMBs4UWyOBTP1OPzzKHXIsbm/5S5dfvFfML4UNCx/aUHt8F0e7FERd2hGgW3Xv/VlWzhk6MnAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
