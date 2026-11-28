@@ -126,6 +126,19 @@ fn plant_variant(project: &Path, signer: &SigningKey, from: &str, to: &str) {
     std::fs::write(dir.join("variant.yaml"), signed).expect("write variant");
 }
 
+/// `graph_completed` is also emitted for a graph that failed, so completion is
+/// a `thread_completed` on a graph thread (one that ran a graph step).
+fn graph_completed(events: &[(String, String, Value)], parent: &str) -> bool {
+    let graph_threads: std::collections::HashSet<&String> = events
+        .iter()
+        .filter(|(_, ty, _)| ty == "graph_step_started")
+        .map(|(tid, _, _)| tid)
+        .collect();
+    events.iter().any(|(tid, ty, _)| {
+        ty == "thread_completed" && tid != parent && graph_threads.contains(tid)
+    })
+}
+
 struct Run {
     events: Vec<(String, String, Value)>,
     bodies: Vec<Value>,
@@ -133,10 +146,10 @@ struct Run {
 }
 
 impl Run {
+    /// The graph completed: a graph thread other than the first (which only
+    /// suspends at a follow) reached `thread_completed`.
     fn completed(&self) -> bool {
-        self.events
-            .iter()
-            .any(|(tid, ty, _)| ty == "graph_completed" && *tid != self.parent)
+        graph_completed(&self.events, &self.parent)
     }
 
     fn failure_text(&self) -> String {
@@ -211,9 +224,7 @@ async fn run_goal_with(
     let deadline = Instant::now() + Duration::from_secs(150);
     let events = loop {
         let events = h.principal_events().await;
-        let completed = events
-            .iter()
-            .any(|(tid, ty, _)| ty == "graph_completed" && *tid != parent);
+        let completed = graph_completed(&events, &parent);
         let failed = events
             .iter()
             .any(|(_, ty, _)| ty == "thread_failed" || ty == "graph_failed");
