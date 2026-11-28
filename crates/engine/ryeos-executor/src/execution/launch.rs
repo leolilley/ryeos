@@ -435,6 +435,20 @@ fn retained_launch_failure(error: &BuildAndLaunchError) -> Value {
     }
 }
 
+/// The typed failure a refused launch leaves on its thread: the refusal's own
+/// code, marked as the platform's, with the child's thread in the locator.
+fn launch_refusal_failure(thread_id: &str, error: &crate::dispatch_error::DispatchError) -> Value {
+    let public = error.public_error();
+    let failure = ryeos_runtime::RuntimeFailure::platform(
+        thread_id,
+        public.code(),
+        "launch_refused",
+        &public.to_string(),
+        public.retryable(),
+    );
+    serde_json::to_value(failure).expect("runtime failure serializes")
+}
+
 const MAX_RETAINED_LAUNCH_ERROR_BYTES: usize = 2048;
 
 /// Project an unexpected launch failure into the closed durable diagnostic
@@ -7240,6 +7254,27 @@ async fn run_claimed_thread_row_with_authority(
     .await;
     if let Err(ref err) = result {
         guard.error = Some(retained_launch_failure(err));
+    }
+    // A refusal raised while the launch was still being prepared has no process
+    // to stop. Settle the thread failed with the refusal's own typed failure
+    // *before* the guards drop: otherwise the lifecycle guard requests a kill
+    // on the unlaunched thread, a stop intent dominates every later finalizer,
+    // and the code is lost (the thread settles killed, no `thread_started`).
+    if let Err(BuildAndLaunchError::LaunchPreparation(dispatch_error)) = &result {
+        let failure = launch_refusal_failure(&thread_id, dispatch_error.as_ref());
+        if let Err(cleanup_error) = crate::dispatch::finalize_method_thread_if_needed(
+            state,
+            &thread_id,
+            &launch_owner,
+            "failed",
+            Some(failure),
+        ) {
+            tracing::error!(
+                thread_id = %thread_id,
+                error = %format!("{cleanup_error:#}"),
+                "could not record a refused launch's typed failure before releasing the launch"
+            );
+        }
     }
     let failure_precedes_cleanup = failure_precedes_lifecycle_cleanup(
         result.is_err(),
