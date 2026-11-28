@@ -576,6 +576,72 @@ fn member_hosted_class_matches_the_standard_hosted_class_and_follows_its_matrix(
     }
 }
 
+/// The member profile is the standard profile with only its intended
+/// differences: the host classes it declares (hosted only), the browser-session
+/// scopes (no live project access), sign-up and its membership classes. Any
+/// other section drifting from standard fails here.
+#[test]
+fn member_equals_standard_except_its_intended_differences() {
+    let member = load_profile("member");
+    let standard = load_profile("standard");
+    assert_eq!(
+        member["exact_bundles"], standard["exact_bundles"],
+        "member ships the standard bundle set"
+    );
+    let sections = |profile: &serde_yaml::Value| {
+        profile["policies"]
+            .as_mapping()
+            .expect("policies mapping")
+            .keys()
+            .map(|key| key.as_str().expect("section name").to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(sections(&member), sections(&standard), "the same sections");
+    for section in sections(&member) {
+        let mut ours = member["policies"][section.as_str()].clone();
+        let mut theirs = standard["policies"][section.as_str()].clone();
+        match section.as_str() {
+            "membership" => {
+                for value in [&mut ours, &mut theirs] {
+                    value
+                        .as_mapping_mut()
+                        .expect("membership section")
+                        .remove("classes");
+                }
+            }
+            "isolation" => {
+                for value in [&mut ours, &mut theirs] {
+                    value["policy"]
+                        .as_mapping_mut()
+                        .expect("isolation policy")
+                        .remove("host_classes");
+                }
+            }
+            "hosted" => {
+                for value in [&mut ours, &mut theirs] {
+                    value
+                        .as_mapping_mut()
+                        .expect("hosted section")
+                        .remove("admission_enabled");
+                }
+            }
+            "ui_browser_sessions" => {
+                for value in [&mut ours, &mut theirs] {
+                    value
+                        .as_mapping_mut()
+                        .expect("ui_browser_sessions section")
+                        .remove("session_scopes");
+                }
+            }
+            _ => {}
+        }
+        assert_eq!(
+            ours, theirs,
+            "section `{section}` differs between member and standard"
+        );
+    }
+}
+
 /// Sign-up and membership classes per shipped profile. A profile gaining a
 /// class, or flipping `hosted.admission_enabled`, is a reviewed edit of this
 /// table.
