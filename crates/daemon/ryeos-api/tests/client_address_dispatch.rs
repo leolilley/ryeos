@@ -78,6 +78,7 @@ async fn observed_source_address(
             body: RawRequestBody::None,
         },
         source_file: "/test/probe-source-address.yaml".into(),
+        public: false,
         authority: None,
     };
     let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
