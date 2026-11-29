@@ -20,12 +20,14 @@ pub(crate) const EXPORTED_BUNDLE_ENTRY_KIND_FILE: &str = "file";
 /// mode as exactly 0o644 or 0o755 (the executable bit is the only content);
 /// version 1 recorded the host's raw modes and is refused, never read.
 pub(crate) const BUNDLE_EXPORT_FORMAT: &str = "ryeos.bundle-export/v2";
-pub(crate) const MAX_EXPORTED_BUNDLE_FILES: usize = 10_000;
+pub(crate) const MAX_EXPORTED_BUNDLE_FILES: usize =
+    ryeos_node::bundle_staging::BUNDLE_TREE_LIMITS.max_files;
 pub(crate) const MAX_EXPORTED_BUNDLE_TREE_ENTRIES: usize = 20_000;
 pub(crate) const MAX_EXPORTED_BUNDLE_DEPTH: usize = 64;
 pub(crate) const MAX_EXPORTED_BUNDLE_PATH_BYTES: usize = 4 * 1024;
 pub(crate) const MAX_EXPORTED_BUNDLE_FILE_BYTES: u64 = 32 * 1024 * 1024;
-pub(crate) const MAX_EXPORTED_BUNDLE_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_EXPORTED_BUNDLE_TOTAL_BYTES: u64 =
+    ryeos_node::bundle_staging::BUNDLE_TREE_LIMITS.max_bytes;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]

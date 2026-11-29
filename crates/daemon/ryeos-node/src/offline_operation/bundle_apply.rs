@@ -24,6 +24,16 @@
 //! ordinary chained ledger receipt that consumes the request, after writing a
 //! node-signed marker in the stage directory. Only a fault of the environment
 //! (disk, lock, I/O) is an error, which retries at the next start.
+//!
+//! `node.bundle.apply-staged-plan` applies several stages in one start, in the
+//! order the request names them. The signed request pins the bundle set the
+//! whole plan leaves and, per stage, the publication record hash it was pulled
+//! from. The node checks every stage against the plan before it installs any;
+//! a refusal then installs nothing and writes no marker. Once installing
+//! begins, a refused install stops the plan and the receipt names the applied
+//! prefix and what is left staged. A rerun after a crash converges: a stage
+//! that is gone counts as applied when the installed bundle of its name has
+//! the plan's tree digest.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -33,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::bundle_staging::apply::{ApplyRefusal, ApplyRefusalCode};
-use crate::bundle_staging::{StagingArea, StagingRefusal};
+use crate::bundle_staging::{StagingArea, StagingRefusal, VerifiedStage, tree_digest_from_dir};
 
 use super::contract::is_digest;
 use super::host::StagedBundleApply;
@@ -41,6 +51,13 @@ use super::table::HandlerContext;
 
 /// Schema tag of the document whose digest `expected_bundle_set` carries.
 pub const BUNDLE_SET_SCHEMA: &str = "ryeos.bundle-set/v1";
+
+/// Schema tag of the document whose digest a plan's `expected_bundle_set`
+/// carries.
+pub const BUNDLE_SET_PLAN_SCHEMA: &str = "ryeos.bundle-set-plan/v1";
+
+/// Most stages one `node.bundle.apply-staged-plan` request names.
+pub const MAX_PLAN_STAGES: usize = 64;
 
 /// The arguments of `node.bundle.apply-staged`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +83,65 @@ impl BundleApplyStagedArguments {
             is_digest(&self.staged_digest),
             "`staged_digest` is not a lowercase SHA-256 digest"
         );
+        ensure!(
+            is_digest(&self.expected_bundle_set),
+            "`expected_bundle_set` is not a lowercase SHA-256 digest"
+        );
+        Ok(())
+    }
+}
+
+/// One stage a plan applies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanStage {
+    /// The bundle's name; must equal the staged record's.
+    pub name: String,
+    /// The stage's tree digest, which is also its directory name.
+    pub staged_digest: String,
+    /// The publication record hash the stage was pulled from; must equal the
+    /// one the stage's record holds.
+    pub record_hash: String,
+}
+
+/// The arguments of `node.bundle.apply-staged-plan`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundleApplyStagedPlanArguments {
+    /// The stages in apply order, dependencies first.
+    pub bundles: Vec<PlanStage>,
+    /// The digest [`bundle_set_after_plan`] gives for the set the whole plan
+    /// leaves. It is signed with the request and checked before any byte is
+    /// copied.
+    pub expected_bundle_set: String,
+}
+
+impl BundleApplyStagedPlanArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.bundles.is_empty() && self.bundles.len() <= MAX_PLAN_STAGES,
+            "`bundles` names {} stages; a plan names 1 to {MAX_PLAN_STAGES}",
+            self.bundles.len()
+        );
+        let mut seen = BTreeSet::new();
+        for stage in &self.bundles {
+            validate_bundle_name(&stage.name)?;
+            ensure!(
+                is_digest(&stage.staged_digest),
+                "`staged_digest` of `{}` is not a lowercase SHA-256 digest",
+                stage.name
+            );
+            ensure!(
+                is_digest(&stage.record_hash),
+                "`record_hash` of `{}` is not a lowercase SHA-256 digest",
+                stage.name
+            );
+            ensure!(
+                seen.insert(stage.name.as_str()),
+                "bundle `{}` is named twice in the plan",
+                stage.name
+            );
+        }
         ensure!(
             is_digest(&self.expected_bundle_set),
             "`expected_bundle_set` is not a lowercase SHA-256 digest"
@@ -137,6 +213,31 @@ pub fn bundle_set_after(
         "schema": BUNDLE_SET_SCHEMA,
         "names": names,
         "applied": { "name": name, "tree_digest": tree_digest },
+    });
+    let text = lillux::canonical_json(&document)?;
+    Ok(lillux::sha256_hex(text.as_bytes()))
+}
+
+/// The digest that names the bundle set a plan leaves: the sorted names of
+/// every installed bundle together with every bundle the plan names, and the
+/// bundles the plan applies, by name and tree digest, in plan order. The order
+/// matters: a plan that applies the same stages in another order is another
+/// plan. Like [`bundle_set_after`] it does not depend on registration
+/// timestamps.
+pub fn bundle_set_after_plan(
+    installed: &BTreeSet<String>,
+    stages: &[(&str, &str)],
+) -> Result<String> {
+    let mut names = installed.clone();
+    names.extend(stages.iter().map(|(name, _)| (*name).to_owned()));
+    let applied: Vec<Value> = stages
+        .iter()
+        .map(|(name, tree_digest)| json!({ "name": name, "tree_digest": tree_digest }))
+        .collect();
+    let document = json!({
+        "schema": BUNDLE_SET_PLAN_SCHEMA,
+        "names": names,
+        "applied": applied,
     });
     let text = lillux::canonical_json(&document)?;
     Ok(lillux::sha256_hex(text.as_bytes()))
@@ -354,6 +455,294 @@ fn apply(ctx: &HandlerContext<'_>, arguments: &BundleApplyStagedArguments) -> Re
     }))
 }
 
+/// A plan's stages as the (name, tree digest) pairs the set digest covers.
+fn plan_pairs(stages: &[PlanStage]) -> Vec<(&str, &str)> {
+    stages
+        .iter()
+        .map(|stage| (stage.name.as_str(), stage.staged_digest.as_str()))
+        .collect()
+}
+
+pub(super) fn bundle_apply_staged_plan(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: BundleApplyStagedPlanArguments = ctx.arguments()?;
+    arguments.validate()?;
+    match apply_plan(ctx, &arguments) {
+        Ok(result) => Ok(result),
+        Err(error) => match ApplyRefusal::find(&error) {
+            Some(refusal) => Ok(plan_refused_result(
+                &arguments,
+                refusal.code(),
+                refusal.detail(),
+            )),
+            None => Err(error),
+        },
+    }
+}
+
+/// The result of a plan refused before anything was installed.
+///
+/// Unlike a refused `node.bundle.apply-staged`, it writes no refusal marker in
+/// any stage directory: a plan is checked as a whole and a refusal says
+/// nothing about one stage in particular, so a rerun of the same request
+/// checks again and refuses identically.
+fn plan_refused_result(
+    arguments: &BundleApplyStagedPlanArguments,
+    code: ApplyRefusalCode,
+    detail: &str,
+) -> Value {
+    json!({
+        "outcome": "refused",
+        "code": code.as_str(),
+        "bundles": arguments.bundles.iter().map(|stage| stage.name.as_str()).collect::<Vec<_>>(),
+        "detail": detail,
+        "marker_written": false,
+        "note": "nothing was installed or registered",
+    })
+}
+
+/// Whether bundle `name` is installed with exactly the tree `digest`: a
+/// registered bundle whose installed tree hashes to it. A tree that cannot be
+/// hashed under the digest's rules is not a match; only a fault of the
+/// environment is an error.
+fn installed_tree_matches(
+    app_root: &Path,
+    installed: &BTreeSet<String>,
+    name: &str,
+    digest: &str,
+) -> Result<bool> {
+    if !installed.contains(name) {
+        return Ok(false);
+    }
+    let tree = app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("bundles")
+        .join(name);
+    if !tree.is_dir() {
+        return Ok(false);
+    }
+    match tree_digest_from_dir(name, &tree, &crate::bundle_staging::BUNDLE_TREE_LIMITS) {
+        Ok(summary) => Ok(summary.digest == digest),
+        Err(StagingRefusal::Invalid(_)) => Ok(false),
+        Err(fault) => {
+            Err(anyhow::Error::new(fault).context(format!("hash the installed bundle `{name}`")))
+        }
+    }
+}
+
+/// A stage of the plan, as the check before any install found it.
+enum PlannedStage {
+    /// No stage is present and the installed bundle already has the plan's
+    /// tree digest: an earlier run of this plan installed it and removed it.
+    AlreadyApplied,
+    /// The stage is present and verified.
+    Staged(VerifiedStage),
+}
+
+/// Check every stage against the plan, installing nothing.
+fn check_plan(
+    ctx: &HandlerContext<'_>,
+    arguments: &BundleApplyStagedPlanArguments,
+    area: Option<&StagingArea>,
+    installed: &BTreeSet<String>,
+) -> Result<Vec<PlannedStage>> {
+    let verifying = ctx.node.signing_key().verifying_key();
+    let mut planned = Vec::with_capacity(arguments.bundles.len());
+    for stage in &arguments.bundles {
+        let read = match area {
+            Some(area) => area.read_for_apply(&stage.staged_digest, &verifying),
+            None => Err(ApplyRefusal::new(
+                ApplyRefusalCode::StageNotFound,
+                "the node has no staging area",
+            )),
+        };
+        let verified = match read {
+            Ok(verified) => verified,
+            Err(refusal) if refusal.code() == ApplyRefusalCode::StageNotFound => {
+                if installed_tree_matches(
+                    ctx.app_root,
+                    installed,
+                    &stage.name,
+                    &stage.staged_digest,
+                )? {
+                    planned.push(PlannedStage::AlreadyApplied);
+                    continue;
+                }
+                return Err(anyhow::Error::new(ApplyRefusal::new(
+                    ApplyRefusalCode::StageNotFound,
+                    format!(
+                        "no stage {} for `{}`, and no installed bundle of that name has that tree: {}",
+                        stage.staged_digest,
+                        stage.name,
+                        refusal.detail()
+                    ),
+                )));
+            }
+            Err(refusal) => return Err(anyhow::Error::new(refusal)),
+        };
+        if verified.record.bundle_name != stage.name {
+            return Err(anyhow::Error::new(ApplyRefusal::new(
+                ApplyRefusalCode::StageNameMismatch,
+                format!(
+                    "the plan names `{}` and the stage {} holds `{}`",
+                    stage.name, stage.staged_digest, verified.record.bundle_name
+                ),
+            )));
+        }
+        if verified.record.source.publication_record_hash.as_deref() != Some(&stage.record_hash) {
+            return Err(anyhow::Error::new(ApplyRefusal::new(
+                ApplyRefusalCode::StageRecordHashMismatch,
+                format!(
+                    "the stage of `{}` was not pulled from the publication record {} the plan names",
+                    stage.name, stage.record_hash
+                ),
+            )));
+        }
+        // A plan never replaces: a name already installed with another tree
+        // is refused here, before any install. One installed with exactly this
+        // tree is an interrupted earlier run, which the install converges over.
+        if installed.contains(&stage.name)
+            && !installed_tree_matches(ctx.app_root, installed, &stage.name, &stage.staged_digest)?
+        {
+            return Err(anyhow::Error::new(ApplyRefusal::new(
+                ApplyRefusalCode::BundleAlreadyInstalled,
+                format!(
+                    "`{}` is already installed with another tree; a plan does not replace an installed bundle",
+                    stage.name
+                ),
+            )));
+        }
+        planned.push(PlannedStage::Staged(verified));
+    }
+    Ok(planned)
+}
+
+/// Apply a plan: check the whole plan, then install its stages in order.
+///
+/// Nothing is installed until the bundle set the plan leaves is the expected
+/// one and every stage that is still present is the stage the plan names. A
+/// refusal of one install part-way stops the plan: the stages before it stay
+/// installed, and the result names them and the stages left staged. A fault of
+/// the environment is an error, so the applier retries at the next start, and
+/// the rerun converges over what was installed.
+fn apply_plan(
+    ctx: &HandlerContext<'_>,
+    arguments: &BundleApplyStagedPlanArguments,
+) -> Result<Value> {
+    let area = open_area(ctx.app_root)?;
+    let installed = installed_bundle_names(ctx.app_root)?;
+    let pairs = plan_pairs(&arguments.bundles);
+    let after = bundle_set_after_plan(&installed, &pairs)?;
+    if after != arguments.expected_bundle_set {
+        return Err(anyhow::Error::new(ApplyRefusal::new(
+            ApplyRefusalCode::BundleSetMismatch,
+            format!(
+                "applying this plan leaves the bundle set {after}, not the {} the request names",
+                arguments.expected_bundle_set
+            ),
+        )));
+    }
+    let planned = check_plan(ctx, arguments, area.as_ref(), &installed)?;
+
+    let mut applied: Vec<Value> = Vec::with_capacity(planned.len());
+    for (index, (stage, planned)) in arguments.bundles.iter().zip(&planned).enumerate() {
+        let verified = match planned {
+            PlannedStage::AlreadyApplied => {
+                applied.push(json!({
+                    "name": stage.name,
+                    "staged_digest": stage.staged_digest,
+                    "replaced": Value::Null,
+                    "converged": true,
+                    "stage_removed": true,
+                }));
+                continue;
+            }
+            PlannedStage::Staged(verified) => verified,
+        };
+        let report = match ctx.host.apply_staged_bundle(StagedBundleApply {
+            app_root: ctx.app_root,
+            state_lock: ctx.state_lock,
+            node: ctx.node,
+            staged: &verified.bundle,
+            evidence: &verified.evidence,
+            replace: false,
+        }) {
+            Ok(report) => report,
+            Err(error) => {
+                let Some(refusal) = ApplyRefusal::find(&error) else {
+                    return Err(error);
+                };
+                return partially_applied(ctx, arguments, index, refusal);
+            }
+        };
+        // The stage has been applied; failing to remove it is reported, never
+        // a failure of the apply.
+        let stage_removed = match area.as_ref().map(|area| area.remove(&stage.staged_digest)) {
+            Some(Ok(())) | None => true,
+            Some(Err(error)) => {
+                tracing::warn!(%error, stage = %stage.staged_digest, "applied bundle stage was not removed");
+                false
+            }
+        };
+        // A rerun that found the stage already installed did not replace
+        // anything this time.
+        let converged = report.get("converged") == Some(&Value::Bool(true));
+        let replaced = if converged {
+            Value::Null
+        } else {
+            report
+                .get("replaced")
+                .cloned()
+                .unwrap_or(Value::Bool(false))
+        };
+        applied.push(json!({
+            "name": stage.name,
+            "staged_digest": stage.staged_digest,
+            "replaced": replaced,
+            "converged": converged,
+            "stage_removed": stage_removed,
+        }));
+    }
+    Ok(json!({
+        "outcome": "applied",
+        "applied": applied,
+        "bundle_set_after": after,
+        "current_policy_generation": current_policy_generation(ctx.app_root),
+        "note": APPLIED_NOTE,
+    }))
+}
+
+/// The result of a plan whose install of stage `refused_at` was refused: the
+/// stages before it stay installed, and it and the stages after it stay
+/// staged. The result claims no expected set; it reports the set as it stands.
+fn partially_applied(
+    ctx: &HandlerContext<'_>,
+    arguments: &BundleApplyStagedPlanArguments,
+    refused_at: usize,
+    refusal: &ApplyRefusal,
+) -> Result<Value> {
+    let installed = installed_bundle_names(ctx.app_root)?;
+    let prefix = plan_pairs(&arguments.bundles[..refused_at]);
+    let bundle_set_now = bundle_set_after_plan(&installed, &prefix)?;
+    Ok(json!({
+        "outcome": "partially_applied",
+        "applied": arguments.bundles[..refused_at]
+            .iter()
+            .map(|stage| stage.name.as_str())
+            .collect::<Vec<_>>(),
+        "refused": {
+            "name": arguments.bundles[refused_at].name,
+            "code": refusal.code().as_str(),
+            "detail": refusal.detail(),
+        },
+        "still_staged": arguments.bundles[refused_at..]
+            .iter()
+            .map(|stage| stage.name.as_str())
+            .collect::<Vec<_>>(),
+        "bundle_set_now": bundle_set_now,
+        "note": "the stages before the refused one stay installed; the refused one and those after it stay staged",
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,5 +850,125 @@ mod tests {
         );
         std::fs::write(registrations.join("Bad Name.yaml"), b"x").unwrap();
         assert!(installed_bundle_names(dir.path()).is_err());
+    }
+
+    fn plan_arguments() -> BundleApplyStagedPlanArguments {
+        BundleApplyStagedPlanArguments {
+            bundles: vec![
+                PlanStage {
+                    name: "base".to_owned(),
+                    staged_digest: "a".repeat(64),
+                    record_hash: "c".repeat(64),
+                },
+                PlanStage {
+                    name: "site".to_owned(),
+                    staged_digest: "b".repeat(64),
+                    record_hash: "d".repeat(64),
+                },
+            ],
+            expected_bundle_set: "e".repeat(64),
+        }
+    }
+
+    #[test]
+    fn plan_arguments_validate_count_names_digests_and_repeats() {
+        plan_arguments().validate().unwrap();
+
+        let mut args = plan_arguments();
+        args.bundles.clear();
+        assert!(args.validate().is_err());
+
+        let mut args = plan_arguments();
+        args.bundles = (0..=MAX_PLAN_STAGES)
+            .map(|index| PlanStage {
+                name: format!("bundle-{index}"),
+                staged_digest: "a".repeat(64),
+                record_hash: "c".repeat(64),
+            })
+            .collect();
+        assert!(args.validate().is_err());
+        args.bundles.pop();
+        args.validate().unwrap();
+
+        let mut args = plan_arguments();
+        args.bundles[1].name = "base".to_owned();
+        assert!(args.validate().is_err());
+
+        let mut args = plan_arguments();
+        args.bundles[0].name = "Base".to_owned();
+        assert!(args.validate().is_err());
+
+        let upper = "A".repeat(64);
+        for bad in ["", "sha256:aaaa", upper.as_str()] {
+            let mut args = plan_arguments();
+            args.bundles[0].staged_digest = bad.to_owned();
+            assert!(args.validate().is_err(), "{bad}");
+            let mut args = plan_arguments();
+            args.bundles[1].record_hash = bad.to_owned();
+            assert!(args.validate().is_err(), "{bad}");
+            let mut args = plan_arguments();
+            args.expected_bundle_set = bad.to_owned();
+            assert!(args.validate().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn unknown_plan_argument_fields_are_refused() {
+        assert!(
+            serde_json::from_value::<BundleApplyStagedPlanArguments>(json!({
+                "bundles": [], "expected_bundle_set": "b".repeat(64), "extra": 1
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<BundleApplyStagedPlanArguments>(json!({
+                "bundles": [{
+                    "name": "site", "staged_digest": "a".repeat(64),
+                    "record_hash": "c".repeat(64), "extra": 1
+                }],
+                "expected_bundle_set": "b".repeat(64)
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn the_plan_set_digest_covers_names_and_the_applied_trees_in_order() {
+        let installed: BTreeSet<String> = ["alpha", "core"].map(str::to_owned).into();
+        let (first, second) = ("c".repeat(64), "d".repeat(64));
+        let stages = [("site", first.as_str()), ("base", second.as_str())];
+        let base = bundle_set_after_plan(&installed, &stages).unwrap();
+        assert!(is_digest(&base));
+        // Insertion order of the installed names, and an already-installed
+        // plan name, do not change it.
+        let reordered: BTreeSet<String> = ["core", "alpha"].map(str::to_owned).into();
+        assert_eq!(base, bundle_set_after_plan(&reordered, &stages).unwrap());
+        let with_site: BTreeSet<String> = ["alpha", "core", "site"].map(str::to_owned).into();
+        assert_eq!(base, bundle_set_after_plan(&with_site, &stages).unwrap());
+        // The order of the applied stages does.
+        let swapped = [stages[1], stages[0]];
+        assert_ne!(base, bundle_set_after_plan(&installed, &swapped).unwrap());
+        // Another digest, another installed name and another plan length each
+        // change it.
+        let other = "e".repeat(64);
+        assert_ne!(
+            base,
+            bundle_set_after_plan(&installed, &[stages[0], ("base", other.as_str())]).unwrap()
+        );
+        let more: BTreeSet<String> = ["alpha", "core", "zed"].map(str::to_owned).into();
+        assert_ne!(base, bundle_set_after_plan(&more, &stages).unwrap());
+        assert_ne!(
+            base,
+            bundle_set_after_plan(&installed, &stages[..1]).unwrap()
+        );
+        // The pinned shape: canonical JSON of the schema, the sorted union of
+        // names and the applied list in plan order.
+        let expected = lillux::sha256_hex(
+            format!(
+                "{{\"applied\":[{{\"name\":\"site\",\"tree_digest\":\"{first}\"}},{{\"name\":\"base\",\"tree_digest\":\"{second}\"}}],\"names\":[\"alpha\",\"base\",\"core\",\"site\"],\"schema\":\"{BUNDLE_SET_PLAN_SCHEMA}\"}}"
+            )
+            .as_bytes(),
+        );
+        assert_eq!(base, expected);
     }
 }

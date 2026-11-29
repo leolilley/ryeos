@@ -887,6 +887,41 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.bundle.apply-staged-plan",
+        authority_bearing: true,
+        // Only the node's own operator key may sign it, for the reason
+        // `node.bundle.apply-staged` is: without a grant that names the exact
+        // stages, any key holding the scope could activate any staged bundle.
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: true,
+        clears_start_gate: false,
+        // The bytes come from the node's own staging area, never from the
+        // request: an input slot would be a second byte source to verify.
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_BUNDLE_REGISTRATIONS],
+        // The expected bundle set is a signed argument the handler compares
+        // before copying anything, so a refused result never claims a state.
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: bundle_apply::BundleApplyStagedPlanArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(bundle_apply::bundle_apply_staged_plan),
+        recovery: Recovery {
+            record: "the installed bundles whose tree digests equal the plan's staged digests, and the stages still present for the rest",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a rerun checks every stage that is still present against the plan before installing any, counts a stage that is gone as applied only when the installed bundle of that name has the plan's tree digest, and installs the rest in order, each finishing or undoing an interrupted install through the bundle journal and resealing only a tree equal to its stage",
+        },
+    },
+    OperationSpec {
         id: "node.bundle-state.export",
         authority_bearing: true,
         local_signer_only: true,
@@ -1662,6 +1697,7 @@ mod tests {
             "node.remote.pin",
             "node.bundle.replace",
             "node.bundle.apply-staged",
+            "node.bundle.apply-staged-plan",
             "node.bundle-state.export",
             "node.bundle-state.import",
             "node.bundle-state.remove",
@@ -1681,7 +1717,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 37);
+        assert_eq!(operations().len(), 38);
     }
 
     #[test]
@@ -1725,6 +1761,8 @@ mod tests {
                 "node.remote.pin",
                 "node.bundle.replace",
                 "node.bundle.apply-staged",
+                "node.bundle.apply-staged-plan",
+                "node.bundle.apply-staged-plan",
                 "node.bundle-state.export",
                 "node.bundle-state.import",
                 "node.bundle-state.remove",
