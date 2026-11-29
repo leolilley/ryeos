@@ -47,26 +47,23 @@ const SAFE_SITES: &[(&str, usize, &str)] = &[
     ),
     (
         "crates/daemon/ryeos-api/src/routes/launch.rs",
-        2,
-        "the abort reaper and the temp-dir keeper: each holds a JoinHandle and no application state",
+        3,
+        "the abort reaper, the temp-dir keeper and the refused-launch result carrier: each holds a JoinHandle or an error and no application state",
+    ),
+    (
+        "crates/engine/ryeos-executor/src/dispatch.rs",
+        1,
+        "the refused-dispatch result carrier: a task that holds only the ShuttingDown error",
     ),
 ];
 
-/// (file, raw `tokio::spawn(` lines in production text). Every line is an X-39
-/// part 2b site still to do: a detached task that may hold the application
+/// (file, raw `tokio::spawn(` lines in production text). Empty since X-39 part
+/// 2b: every state-holding spawn goes through the tracker. A line here is a
+/// site still to do: a detached task that may hold the application
 /// state and is not yet tracked. 2b removes a line as
 /// it routes the site through the tracker or moves it to SAFE_SITES with its
 /// reason.
-const PART_2B_SITES: &[(&str, usize)] = &[
-    (
-        "crates/daemon/ryeos-api/src/handlers/bundle_release_execution.rs",
-        2,
-    ),
-    ("crates/daemon/ryeos-api/src/routes/dispatcher.rs", 1),
-    ("crates/daemon/ryeos-api/src/routes/launch.rs", 1),
-    ("crates/engine/ryeos-executor/src/dispatch.rs", 1),
-    ("crates/engine/ryeos-executor/src/executor.rs", 1),
-];
+const PART_2B_SITES: &[(&str, usize)] = &[];
 
 /// The crates that hold or build the application state.
 const SWEPT: &[&str] = &[

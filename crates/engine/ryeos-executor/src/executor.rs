@@ -1286,6 +1286,13 @@ pub async fn execute_service_verified(
                 ))
             })
             .transpose()?;
+        // Take the handler task's place in the state-task tracker before any
+        // registration or write: a daemon that is shutting down refuses here,
+        // leaving no running root behind, and the spawn below cannot be
+        // refused once the place is held.
+        let reservation = state.state_tasks.reserve().map_err(|_| {
+            anyhow::anyhow!("the daemon is shutting down; the service was not started")
+        })?;
         // Registration precedes publication, while launch metadata and the
         // created→running transition commit atomically with the birth.
         let mut lifecycle_guard =
@@ -1351,7 +1358,7 @@ pub async fn execute_service_verified(
         let task_metadata = verified.resolved.metadata.extra.clone();
         let task_disclosure = disclosure.clone();
         let task_params = params.clone();
-        let task = tokio::spawn(async move {
+        let task = reservation.spawn(async move {
             let dispatch_result: Result<Value> = async {
                 let hctx = select_service_handler_context(
                     &task_metadata,
