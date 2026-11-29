@@ -838,7 +838,7 @@ pub fn authorize_thread_ceiling_launch_effect(
 /// | request_continuation                                          | launches own successor                  | allowed: the successor reseals the same ceiling and is judged at its launch |
 /// | append_event / append_events                                 | own-thread log                          | allowed for the event types in [`THREAD_CEILING_ALLOWED_EVENT_TYPES`] only; any other type is refused before it is written |
 /// | mark_running / finalize_thread / attach_process / poll_input / claim_commands / complete_command | own-thread lifecycle bookkeeping | allowed |
-/// | get_thread / get_thread_events / replay_events / get_facets / read_attachment / provider_attempt_get | reads | allowed |
+/// | get_thread / get_thread_events / replay_events / get_facets / get_delegate / read_attachment / provider_attempt_get | reads | allowed |
 /// | spawn_follow_child                                            | launches a child                        | refused |
 /// | start_dedicated_session / dedicated_session_command / terminate_dedicated_session | launch or drive a hosted session | refused |
 /// | dedicated_session_status / wait_dedicated_session / dedicated_session_command_observation | observe a hosted session | refused (reach only sessions this thread could not have started) |
@@ -867,6 +867,7 @@ pub const THREAD_CEILING_ALLOWED_RUNTIME_METHODS: &[&str] = &[
     "runtime.poll_input",
     "runtime.claim_commands",
     "runtime.complete_command",
+    "runtime.get_delegate",
     "runtime.get_thread",
     "runtime.get_thread_events",
     "runtime.replay_events",
