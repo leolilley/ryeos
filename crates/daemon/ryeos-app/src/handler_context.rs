@@ -199,6 +199,12 @@ pub struct HandlerContext {
     #[serde(skip)]
     pub source_address:
         Option<ryeos_node_runtime::node_policy::sections::client_address::SourceAddress>,
+    /// Scopes the forwarding node's own grant holds, for a request that node
+    /// forwarded under a delegation. `None` for a request that was not
+    /// forwarded. Local dispatch context only: never serialized and never
+    /// caller input.
+    #[serde(skip)]
+    pub forwarding_scopes: Option<Vec<String>>,
     /// Thread of the currently executing recorded service invocation: its own
     /// chain root for a direct invocation, or an inline in-process child in
     /// its callback parent's chain. The executor supplies this only after that
@@ -247,6 +253,7 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
+            forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
             original_execution_budget: None,
@@ -271,6 +278,7 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
+            forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
             original_execution_budget: None,
@@ -296,6 +304,7 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
+            forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
             original_execution_budget: None,
@@ -322,6 +331,7 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
+            forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
             original_execution_budget: None,
@@ -396,6 +406,12 @@ impl HandlerContext {
         address: Option<ryeos_node_runtime::node_policy::sections::client_address::SourceAddress>,
     ) -> Self {
         self.source_address = address;
+        self
+    }
+
+    /// Record the scopes the forwarding node's own grant holds.
+    pub fn with_forwarding_scopes(mut self, scopes: Option<Vec<String>>) -> Self {
+        self.forwarding_scopes = scopes;
         self
     }
 
@@ -970,6 +986,7 @@ pub mod budget_test_support {
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy: Some(sealed.captured_history_policy().clone()),
+            owner: None,
         };
         state
             .state_store
@@ -1119,6 +1136,7 @@ pub mod budget_test_support {
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy: Some(sealed.captured_history_policy().clone()),
+            owner: None,
         };
         state
             .state_store

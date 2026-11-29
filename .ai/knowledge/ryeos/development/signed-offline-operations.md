@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-14T14:32:55Z:42e2f5cff5f42f8c9c276b91f6072bc27911fc0ed63c90592bd1fe59ee69eade:pPgdnwdwRoL/ULgnY+k2HBDQCOO5AtuhC3RnmFcMIRShfQXWjI/uFgoc0T2cXBUy72nN1XJXp+htzmoN8T+CCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T04:59:02Z:d01cc0855f4734164cf51b8496a472982152f7a5a60fb48fb55a901b805ee268:N9N3D+tGrREBXjBcD6J6ESy3qgR0ZQmo/t1iuQWNrSXu9+I39lupPk3JIj59qs00RlHP8bCPONXd66+K8TaDCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "signed-offline-operations"
@@ -144,6 +144,25 @@ check and bundle-set recovery. Each of those can refuse, and several are what
 these operations repair. Application takes the state lock itself and releases
 it before normal startup continues. The CLI applies its own requests through
 the same code (`apply_local`).
+
+`ryeos start` refuses an inhibited node before it spawns `ryeosd`, so it first
+applies the inbox in its own process: a request that clears the inhibition is
+then in effect before that check. Two operations, `node.bundle.replace` and
+`node.bundle.apply-staged`, are applied only by the daemon's own startup,
+because they need the node's full configuration composed as the daemon
+composes it (`daemon_start_only` in the table). On any other host such a
+request stops the pass: it stays queued, it is not counted against its three
+startups, and the log line says
+`offline-operations: waits for the daemon's start: <operation> request <digest>`.
+
+One exception keeps an inhibited node startable. When the earliest ready
+request is daemon-only and a later ready request clears a gate `ryeos start`
+refuses on (`clears_start_gate`, set for `node.allow-restart`), the start pass
+applies the clear instead. The requests it passes were signed against the
+same ledger head, so they are refused `stale_ledger_head`, and the refusal
+names the clear that superseded them. Sign them again after the node has
+started. The daemon's own startup never makes this exception: it applies the
+earliest-issued request.
 
 ## Application rules
 
