@@ -1154,65 +1154,66 @@ const ENTRY_KEYS: &[&str] = &[
 const GAP_CEILING: usize = 101;
 
 /// Classifications that do not hold on this tree yet: (service, check that
-/// fails, what does not hold, the branch or item that fixes it, date listed).
-/// The list can only shrink: the guard fails when a listed gap now holds and
-/// when a check fails with no entry here. A gap without a fixing branch or
-/// item, or without a date, fails too.
+/// fails, what does not hold and what is owed, the fixing branch, date listed).
+/// The fixing branch is `work/<name>` for a branch that makes the check hold,
+/// or the literal `none` when no branch does yet. The list can only shrink:
+/// the guard fails when a listed gap now holds, when a check fails with no
+/// entry here, and when a fixing branch is neither `none` nor `work/<name>`.
 const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "admission/attestations-for-subject",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "admission/attestations-for-subject",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "admission/status",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "admission/status",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "admission/submit",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "admission/submit",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "bundle-catalog/export-recovery",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "bundle-catalog/export-recovery",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
@@ -1225,15 +1226,15 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "bundle-release/catalog-remote-publish",
         "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer",
-        "no branch yet: the generic release handler requires the admitted operator",
+        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
+        "none",
         "2026-11-29",
     ),
     (
         "bundle-release/catalog-request-publication",
         "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer",
-        "no branch yet: the generic release handler requires the admitted operator",
+        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
+        "none",
         "2026-11-29",
     ),
     (
@@ -1281,8 +1282,8 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "bundle-release/generation-finalize",
         "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer",
-        "no branch yet: the generic release handler requires the admitted operator",
+        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
+        "none",
         "2026-11-29",
     ),
     (
@@ -1295,8 +1296,8 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "bundle-release/genesis-set-compose",
         "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer",
-        "no branch yet: the generic release handler requires the admitted operator",
+        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
+        "none",
         "2026-11-29",
     ),
     (
@@ -1309,29 +1310,29 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "bundle-release/request-authorization",
         "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer",
-        "no branch yet: the generic release handler requires the admitted operator",
+        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
+        "none",
         "2026-11-29",
     ),
     (
         "bundle-release/request-tree-signing",
         "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer",
-        "no branch yet: the generic release handler requires the admitted operator",
+        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
+        "none",
         "2026-11-29",
     ),
     (
         "bundle-release/set-compose",
         "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer",
-        "no branch yet: the generic release handler requires the admitted operator",
+        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
+        "none",
         "2026-11-29",
     ),
     (
         "bundle-release/status",
         "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer",
-        "no branch yet: the generic release handler requires the admitted operator",
+        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
+        "none",
         "2026-11-29",
     ),
     (
@@ -1358,71 +1359,71 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "bundle-release/substrate-release-authorization",
         "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer",
-        "no branch yet: the generic release handler requires the admitted operator",
+        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
+        "none",
         "2026-11-29",
     ),
     (
         "bundle-release/substrate-release-finalize",
         "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer",
-        "no branch yet: the generic release handler requires the admitted operator",
+        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
+        "none",
         "2026-11-29",
     ),
     (
         "bundle/export",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "bundle/export",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "bundle/smoke",
         "no_operator_check",
-        "the handler judges disclosure_class_for only for the graph's own disclosure; no operator check precedes the smoke run",
-        "no branch yet: operator check first in the handler",
+        "the handler judges disclosure_class_for only for the graph's own disclosure; no operator check precedes the smoke run; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "commands/dispatch",
         "filter_absent:AuthorizationPolicy::require_all(",
-        "the group-token listing path has no capability filter: `AuthorizationPolicy::require_all(` (the filter commands/list applies) is not called by the handler",
-        "no branch yet: filter the group-token listing to the caller",
+        "the group-token listing path has no capability filter: `AuthorizationPolicy::require_all(` (the filter commands/list applies) is not called by the handler; owed: filter the group-token listing to the caller",
+        "none",
         "2026-11-29",
     ),
     (
         "credential-profiles/confirm",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "credential-profiles/create",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "credential-profiles/list",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "credential-profiles/revoke",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
@@ -1435,15 +1436,15 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "external-content/qualify-content",
         "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "no branch yet: operator check first in the handler",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "external-content/run-product-qualification-worker",
         "no_operator_check",
-        "its operator gate sits one layer below the handler and the guard cannot name it; the operator check is owed first in the handler",
-        "not on work/ih2-act-before-refusal; no branch yet: operator check first in the handler",
+        "its operator gate sits one layer below the handler and the guard cannot name it; the operator check is owed first in the handler; owed: operator check first in the handler (not on work/ih2-act-before-refusal)",
+        "none",
         "2026-11-29",
     ),
     (
@@ -1470,64 +1471,64 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "node/journal",
         "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "no branch yet: operator check first in the handler",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "node/locality/groups",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "node/locality/groups",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "node/status",
         "principal_tier_lists_operator_leaf:/accounting",
-        "the principal tier still lists `/accounting`, which belongs to an operator tier",
-        "no branch yet: move the bind address and accounting to an operator tier",
+        "the principal tier still lists `/accounting`, which belongs to an operator tier; owed: move the bind address and accounting to an operator tier",
+        "none",
         "2026-11-29",
     ),
     (
         "node/status",
         "principal_tier_lists_operator_leaf:/bind",
-        "the principal tier still lists `/bind`, which belongs to an operator tier",
-        "no branch yet: move the bind address and accounting to an operator tier",
+        "the principal tier still lists `/bind`, which belongs to an operator tier; owed: move the bind address and accounting to an operator tier",
+        "none",
         "2026-11-29",
     ),
     (
         "objects/get-any",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "objects/stage-chunk",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "offline-operations/status",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "offline-operations/status",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
@@ -1540,176 +1541,176 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "records/get",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "records/get",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "records/kinds",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "records/kinds",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "records/list",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "records/list",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/admit",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/admit",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/bundle-install",
         "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "no branch yet: operator check first in the handler",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/descriptor",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/import-admitted-head",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/import-admitted-head",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/import-admitted-root-advanced",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/import-admitted-root-advanced",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/list",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/list",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/project-status",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/status",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/status",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/sync-admitted-heads",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/sync-admitted-heads",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/sync-project-ai",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "remote/threads",
         "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "no branch yet: operator check first in the handler",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "revisions/get",
         "filter_absent:admit_handler_live_path(",
-        "the project path is read from node disk without admission: `admit_handler_live_path(` is not called by the handler",
-        "work/ih77-path-admission (its helper must then be named in handler_fns)",
+        "the project path is read from node disk without admission: `admit_handler_live_path(` is not called by the handler; the fix adds a helper that handler_fns must then name",
+        "work/ih77-path-admission",
         "2026-11-29",
     ),
     (
         "revisions/list",
         "filter_absent:admit_handler_live_path(",
-        "the project path is read from node disk without admission: `admit_handler_live_path(` is not called by the handler",
-        "work/ih77-path-admission (its helper must then be named in handler_fns)",
+        "the project path is read from node disk without admission: `admit_handler_live_path(` is not called by the handler; the fix adds a helper that handler_fns must then name",
+        "work/ih77-path-admission",
         "2026-11-29",
     ),
     (
@@ -1722,150 +1723,201 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
     (
         "system/routes",
         "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "no branch yet: operator check first in the handler",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "threads/accounting/summary",
         "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "no branch yet: operator check first in the handler",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "trust/list",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "trust/list",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "trust/show",
         "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "no branch yet: operator check first in the handler",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "ui/launch/mint",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "ui/ryeos-ui/remotes/list",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "ui/ryeos-ui/remotes/list",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "ui/ryeos-ui/remotes/probe",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "ui/ryeos-ui/remotes/probe",
         "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier",
-        "no branch yet: operator check first in the handler",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
         "2026-11-29",
     ),
     (
         "ui/sessions/revoke",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "worker-executions/approvals",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "worker-executions/checkpoint",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "worker-executions/command-observation",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "worker-executions/handoff",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "worker-executions/handoff-preflight",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "worker-executions/resolve-approval",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "worker-executions/resume",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "worker-executions/start-candidate-evaluation",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "worker-executions/terminate",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
     (
         "worker-executions/validate-candidate-closure-and-base",
         "disclosure_not_operator_only",
-        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed",
-        "no branch yet: empty the declared tier and re-sign the service item",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
         "2026-11-29",
     ),
+];
+
+/// Filter calls that show the service acts as, or for, the caller (an
+/// outbound call under the caller's delegation, a push origin or source node
+/// authenticated by its key, an execution authorised for the caller) rather
+/// than narrowing a result to rows the caller owns.
+const WEAK_FILTER_CALLS: &[&str] = &[
+    "authenticate_push_origin(",
+    "authorize_execution_refs(",
+    "caller_fingerprint(",
+    "delegator_fingerprint(",
+    "named_remote_client(",
+    "owner_principal(",
+    "require_authenticated_source_node(",
+    "resolve_admitted(",
+];
+
+/// Owner-filtered services whose only proof is a weak filter call. Each must
+/// be read, handler by handler, before members are admitted: the class is
+/// recorded, but the filter does not yet show that a member sees only what is
+/// its own. Adding to this list is a reviewed edit: the test below derives the
+/// set from the table and requires exact agreement.
+const WEAKER_OWNER_PROOF: &[&str] = &[
+    "endorsements/list",
+    "endorsements/record",
+    "endorsements/revoke",
+    "external-content/accept-qualification-testimony",
+    "external-content/product-accept",
+    "external-content/product-offer",
+    "items/revised",
+    "remote/admit-principal",
+    "remote/authorize",
+    "remote/delegate",
+    "remote/delegation-list",
+    "remote/delegation-revoke",
+    "remote/execute",
+    "remote/offline-operations-facts",
+    "remote/offline-operations-status",
+    "remote/offline-operations-submit",
+    "remote/pull",
+    "remote/push",
+    "remote/revoke",
+    "remote/run",
+    "remote/thread-status",
+    "remote/vault-delete",
+    "remote/vault-list",
+    "remote/vault-set",
+    "worker-placements/abort",
+    "worker-placements/adopt",
+    "worker-placements/preflight",
+    "worker-placements/prepare",
 ];
 
 /// `source` with comments, string literals and character literals blanked, so
@@ -2153,26 +2205,144 @@ fn handler_sources() -> Vec<(String, String)> {
 /// endpoint alone (a descriptor macro), an `endpoint:` field, or an
 /// `ENDPOINT` constant.
 fn files_registering(endpoint: &str, sources: &[(String, String)]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|(_, text)| registration_offset(endpoint, text).is_some())
+        .map(|(relative, _)| relative.clone())
+        .collect()
+}
+
+/// The byte offset of the line in `text` that registers `endpoint`.
+fn registration_offset(endpoint: &str, text: &str) -> Option<usize> {
     let quoted = format!("\"{endpoint}\"");
     let alone = format!("\"{endpoint}\",");
-    let mut files = Vec::new();
-    for (relative, text) in sources {
+    let mut from = 0;
+    while let Some(found) = text[from..].find(&quoted) {
+        let at = from + found;
+        from = at + quoted.len();
+        let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
+        let stop = text[at..]
+            .find('\n')
+            .map_or(text.len(), |newline| at + newline);
+        let line = text[start..stop].trim();
+        if line == alone || line.contains("endpoint:") || line.contains("ENDPOINT") {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// The registration of a service: the braces or parentheses that enclose its
+/// endpoint (a descriptor struct, or a descriptor macro call together with the
+/// macro's definition). `production` is the file's production text and `code`
+/// its `code_only` form. An endpoint declared as a constant is found where the
+/// descriptor sets `endpoint:` to that constant.
+fn registration_text(production: &str, code: &str, endpoint: &str) -> Option<String> {
+    let at = registration_offset(endpoint, production)?;
+    let line_start = production[..at]
+        .rfind('\n')
+        .map_or(0, |newline| newline + 1);
+    let line_stop = production[at..]
+        .find('\n')
+        .map_or(production.len(), |newline| at + newline);
+    let line = production[line_start..line_stop].trim();
+    let bytes = code.as_bytes();
+    // `code` is ASCII with one character per source character.
+    let mut position = production[..at].chars().count();
+    let declaration = ["pub(crate) ", "pub(super) ", "pub "]
+        .iter()
+        .find_map(|prefix| line.strip_prefix(prefix))
+        .unwrap_or(line);
+    if let Some(rest) = declaration.strip_prefix("const ") {
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
         let mut from = 0;
-        while let Some(found) = text[from..].find(&quoted) {
-            let at = from + found;
-            from = at + quoted.len();
-            let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
-            let stop = text[at..]
-                .find('\n')
-                .map_or(text.len(), |newline| at + newline);
-            let line = text[start..stop].trim();
-            if line == alone || line.contains("endpoint:") || line.contains("ENDPOINT") {
-                files.push(relative.clone());
+        let mut found_use = None;
+        while let Some(found) = code[from..].find(&name) {
+            let start = from + found;
+            let end = start + name.len();
+            from = end;
+            let bounded = (start == 0 || !identifier_byte(bytes[start - 1]))
+                && (end >= bytes.len() || !identifier_byte(bytes[end]));
+            if bounded && code[..start].trim_end().ends_with("endpoint:") {
+                found_use = Some(start);
+                break;
+            }
+        }
+        position = found_use?;
+    }
+    let mut depth = 0_usize;
+    let mut open = None;
+    let mut index = position as isize;
+    while index >= 0 {
+        match bytes[index as usize] {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' | b'{' => {
+                if depth == 0 {
+                    open = Some(index as usize);
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+        index -= 1;
+    }
+    let open = open?;
+    let mut depth = 0_usize;
+    let mut close = open;
+    while close < bytes.len() {
+        match bytes[close] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        close += 1;
+    }
+    let mut text = code[open..(close + 1).min(bytes.len())].to_owned();
+    let before = code[..open].trim_end();
+    if bytes[open] == b'(' && before.ends_with('!') {
+        let macro_name: String = before[..before.len() - 1]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect::<Vec<char>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let mut from = 0;
+        while let Some(found) = code[from..].find("macro_rules!") {
+            let start = from + found;
+            from = start + 1;
+            let rest = code[start + "macro_rules!".len()..].trim_start();
+            let after = rest.get(macro_name.len()..).and_then(|r| r.bytes().next());
+            if !macro_name.is_empty()
+                && rest.starts_with(&macro_name)
+                && after.is_none_or(|b| !identifier_byte(b))
+            {
+                text.push('\n');
+                text.push_str(&code[start..item_end(code, start)]);
                 break;
             }
         }
     }
-    files
+    Some(text)
+}
+
+/// Whether the registration's handler is a closure written in place.
+fn inline_closure(registration: &str) -> bool {
+    registration.find("handler:").is_some_and(|at| {
+        registration[at + "handler:".len()..]
+            .trim_start()
+            .starts_with('|')
+    })
 }
 
 fn strings_of(entry: &toml::Value, key: &str) -> Vec<String> {
@@ -2285,21 +2455,45 @@ fn evaluate_table() -> TableOutcome {
             structure.push(format!("{name}: no source text for {file}"));
             continue;
         };
-        let functions = strings_of(entry, "handler_fns");
-        if functions.is_empty() {
-            structure.push(format!("{name}: no handler_fns"));
+        let Some(production) = sources
+            .iter()
+            .find(|(relative, _)| relative == file)
+            .map(|(_, text)| text.as_str())
+        else {
+            structure.push(format!("{name}: no source text for {file}"));
             continue;
+        };
+        let Some(registration) = registration_text(production, code, endpoint) else {
+            structure.push(format!("{name}: no registration found in {file}"));
+            continue;
+        };
+        let functions = strings_of(entry, "handler_fns");
+        match functions.first() {
+            Some(first) => {
+                if !calls_item(&registration, first, None) {
+                    structure.push(format!(
+                        "{name}: the descriptor does not name `{first}` as its handler"
+                    ));
+                }
+            }
+            None => {
+                if !inline_closure(&registration) {
+                    structure.push(format!(
+                        "{name}: no handler_fns, and the descriptor's handler is not a closure"
+                    ));
+                    continue;
+                }
+            }
         }
-        let mut bodies: Vec<(String, String)> = Vec::new();
+        let mut bodies: Vec<(String, String)> = vec![(file.clone(), registration)];
         for function in &functions {
             let Some(item) = item_body(code, function) else {
                 structure.push(format!("{name}: {function} is not an item of {file}"));
                 continue;
             };
-            if !bodies.is_empty()
-                && !bodies
-                    .iter()
-                    .any(|(_, earlier)| calls_item(earlier, function, None))
+            if !bodies
+                .iter()
+                .any(|(_, earlier)| calls_item(earlier, function, None))
             {
                 structure.push(format!(
                     "{name}: {function} is not called by an earlier item"
@@ -2425,8 +2619,16 @@ fn the_three_way_table_holds_except_the_dated_gaps() {
     let mut listed: BTreeSet<(String, String)> = BTreeSet::new();
     for (service, check, why, fixed_by, date) in EXPECTED_GAPS {
         assert!(
-            !why.trim().is_empty() && !fixed_by.trim().is_empty(),
-            "{service} {check}: a gap names what does not hold and the branch or item that fixes it"
+            !why.trim().is_empty(),
+            "{service} {check}: a gap says what does not hold and what is owed"
+        );
+        let pinned = *fixed_by == "none"
+            || fixed_by.strip_prefix("work/").is_some_and(|branch| {
+                !branch.is_empty() && !branch.chars().any(|c| c.is_whitespace())
+            });
+        assert!(
+            pinned,
+            "{service} {check}: fixing branch `{fixed_by}` is neither `none` nor `work/<name>`"
         );
         let shaped = date.len() == 10
             && date.char_indices().all(|(at, c)| match at {
@@ -2521,4 +2723,69 @@ fn the_table_scan_helpers_read_code_not_prose() {
     assert!(item_body(&raw, "y").is_some());
     let lifetime = code_only("fn z<'a>(x: &'a str) { let c = '}'; }");
     assert!(item_body(&lifetime, "z").is_some_and(|body| body.ends_with('}')));
+}
+
+#[test]
+fn the_weaker_owner_proofs_are_exactly_the_listed_services() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/service_classes.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let table: toml::Value = text.parse().expect("service_classes.toml parses");
+    let entries = table
+        .get("services")
+        .and_then(toml::Value::as_table)
+        .expect("a `services` table");
+    let mut weaker = BTreeSet::new();
+    for (name, entry) in entries {
+        let class = entry.get("class").and_then(toml::Value::as_str);
+        let filters = strings_of(entry, "filter");
+        if class == Some("owner_filtered")
+            && !filters.is_empty()
+            && filters
+                .iter()
+                .all(|filter| WEAK_FILTER_CALLS.contains(&filter.as_str()))
+        {
+            weaker.insert(name.clone());
+        }
+    }
+    for name in WEAKER_OWNER_PROOF {
+        let class = entries
+            .get(*name)
+            .and_then(|entry| entry.get("class"))
+            .and_then(toml::Value::as_str);
+        assert_eq!(
+            class,
+            Some("owner_filtered"),
+            "{name} is not owner_filtered"
+        );
+    }
+    let listed: BTreeSet<String> = WEAKER_OWNER_PROOF.iter().map(|n| (*n).to_owned()).collect();
+    assert_eq!(
+        listed, weaker,
+        "the owner-filtered services proved only by a weak filter call changed: review each"
+    );
+}
+
+#[test]
+fn the_registration_scan_finds_the_descriptor_around_an_endpoint() {
+    let source = "pub const D: ServiceDescriptor = ServiceDescriptor {\n    endpoint: \"a.b\",\n    handler: |p, c, s| Box::pin(run(p, c, s)),\n};\nfn run() {}\n";
+    let code = code_only(source);
+    let registration = registration_text(source, &code, "a.b").expect("registration");
+    assert!(calls_item(&registration, "run", None));
+    assert!(!inline_closure(&registration));
+    assert!(!registration.contains("fn run"));
+
+    let inline = "const D: ServiceDescriptor = ServiceDescriptor {\n    endpoint: \"c.d\",\n    handler: |p, c, s| { work(); },\n};\n";
+    let inline_code = code_only(inline);
+    let registration = registration_text(inline, &inline_code, "c.d").expect("registration");
+    assert!(inline_closure(&registration));
+
+    let macro_source = "macro_rules! d { ($n:ident, $e:literal) => { handler::<$n>() }; }\nd!(\n    STATUS,\n    \"e.f\",\n    Req\n);\n";
+    let macro_code = code_only(macro_source);
+    let registration = registration_text(macro_source, &macro_code, "e.f").expect("registration");
+    assert!(calls_item(&registration, "handler", None));
+
+    let constant = "const ENDPOINT: &str = \"g.h\";\nconst D: ServiceDescriptor = ServiceDescriptor {\n    endpoint: ENDPOINT,\n    handler: |p, c, s| Box::pin(go(p)),\n};\n";
+    let constant_code = code_only(constant);
+    let registration = registration_text(constant, &constant_code, "g.h").expect("registration");
+    assert!(calls_item(&registration, "go", None));
 }
