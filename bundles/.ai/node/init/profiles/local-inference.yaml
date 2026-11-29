@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T11:34:13Z:d574cdbc1fd5407f43d07ec548b87681a8e9b758cd5b881f1c0c4c943cb88f5f:zfez8MGhWRD5D0Jl4sBrdDU33MXWKwR7+Ou5EcD+dhhoqJWlNxIwjEqS2WJvt+TcddR0Utkfw3Av6KKsTn2NAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T22:56:53Z:1033099222f980dbc5cdbe5fc6d9242432c19040f50cb471972f312e40f42f7e:YSxZ7Ch3AisnRvRITdr2flp8g/+q14l24ytfhNsV0gVWd8Qqwwlp1ZYSoqqwPN8NtrUjGBTk/b9sTC7h5A5WDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -192,6 +192,13 @@ policies:
     # `refuse` is final. A class not listed is refused, so no class is accepted
     # until it is listed `allow` here.
     classes: {}
+  candidate_integration:
+    schema: 1
+    # The capabilities an integration wrapper item may hold at most on this
+    # node. Narrow-only: a wrapper holding any capability not listed here is
+    # not admitted, so with none listed no wrapper holding a capability is
+    # admitted.
+    wrapper_ceiling: []
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,

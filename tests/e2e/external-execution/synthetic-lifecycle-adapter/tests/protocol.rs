@@ -6093,7 +6093,8 @@ async fn evaluate_integrate_and_publish_candidate(
     let authority = state.state_store.pinned_state_authority().unwrap();
     let guard = authority.acquire_shared_guard().unwrap();
     let cas = authority.cas_store().unwrap();
-    let closure = ryeos_state::project_materialization::VerifiedProjectSnapshotClosure::load(
+    // C is a verified project tree.
+    ryeos_state::project_materialization::VerifiedProjectSnapshotClosure::load(
         &cas,
         &candidate_snapshot_hash,
     )
@@ -6250,11 +6251,83 @@ async fn evaluate_integrate_and_publish_candidate(
         qualified_c.value["evaluator"]["parameters_digest"],
         evaluator_request.admitted_parameters_digest().unwrap()
     );
-    let accepted_evaluation_hash = qualified_c.value["candidate_evaluation_hash"]
+    let refused_reservation_evaluation_hash = qualified_c.value["candidate_evaluation_hash"]
         .as_str()
         .expect("candidate C qualification returned exact testimony")
         .to_owned();
 
+    // A wrapper holding authority beyond the node's candidate-integration
+    // ceiling is refused before anything launches. The shipped ceiling lists
+    // nothing, and the fixture wrapper requests item-authoring authority.
+    let refused_wrapper = try_execute_recorded_service(
+        state,
+        &service_owner,
+        "service:worker-executions/start-candidate-integration",
+        serde_json::json!({
+            "chain_root_id":workflow_chain_root,
+            "candidate_snapshot_hash":candidate_snapshot_hash,
+            "candidate_validation_hash":candidate_validation_hash,
+            "accepted_evaluation_hash":refused_reservation_evaluation_hash,
+            "authoring_wrapper_item_ref":"tool:external-candidate-authoring/integrate",
+            "launch_id":integration_launch_id,
+        }),
+    )
+    .await;
+    let error = match refused_wrapper {
+        Ok(result) => panic!(
+            "an integration wrapper beyond the ceiling unexpectedly launched: {}",
+            result.value
+        ),
+        Err(error) => error,
+    };
+    assert!(
+        format!("{error:#}").contains("candidate_integration_wrapper_exceeds_ceiling"),
+        "the over-ceiling wrapper was refused at the wrong boundary: {error:#}"
+    );
+    let refused_status = state
+        .state_store
+        .launch_planning_status(&integration_launch_id, &service_owner)
+        .unwrap()
+        .expect("the refused integration keeps its pre-birth planning record");
+    assert!(
+        refused_status.thread_id.is_none(),
+        "a refused integration binds no thread"
+    );
+
+    // The refused attempt spent C's one reserved integration launch, which
+    // provably never bound, so C is requalified by the same evaluator with one
+    // fresh launch coordinate.
+    let integration_launch_id = format!(
+        "L-{}",
+        &lillux::sha256_hex(b"external-candidate-e2e-integrate-d-accept")[..32]
+    );
+    let requalified_c = execute_recorded_service(
+        state,
+        &service_owner,
+        "service:worker-executions/qualify-candidate",
+        serde_json::json!({
+            "chain_root_id":workflow_chain_root,
+            "candidate_snapshot_hash":candidate_snapshot_hash,
+            "candidate_validation_hash":candidate_validation_hash,
+            "evaluator_chain_root_id":evaluator_thread_id,
+            "evaluator_terminal_thread_id":evaluator_thread_id,
+            "evaluator_item_ref":"tool:test/external-candidate/evaluate",
+            "integration_launch_id":integration_launch_id,
+        }),
+    )
+    .await;
+    assert_eq!(requalified_c.value["accepted"], true);
+    let accepted_evaluation_hash = requalified_c.value["candidate_evaluation_hash"]
+        .as_str()
+        .expect("candidate C requalification returned exact testimony")
+        .to_owned();
+    assert_ne!(
+        accepted_evaluation_hash,
+        refused_reservation_evaluation_hash
+    );
+
+    // The shipped wrapper takes no caller content and writes nothing: the
+    // generation the integration captures is exactly C.
     let integration_launch = execute_recorded_service(
         state,
         &service_owner,
@@ -6264,14 +6337,7 @@ async fn evaluate_integrate_and_publish_candidate(
             "candidate_snapshot_hash":candidate_snapshot_hash,
             "candidate_validation_hash":candidate_validation_hash,
             "accepted_evaluation_hash":accepted_evaluation_hash,
-            "authoring_wrapper_item_ref":"tool:external-candidate-authoring/integrate",
-            "authoring_parameters":{
-                "item_ref":"knowledge:test/external-candidate/integration",
-                "content":"---\ncategory: test/external-candidate\ntags: [integration, e2e]\nversion: \"1.0.0\"\ndescription: Exact integrated candidate D testimony.\n---\n\n# Integration D\n\nAuthored through the capsule-scoped integration boundary.\n",
-                "mode":"create",
-                "format_ext":".md"
-            },
-            "authoring_ref_bindings":{},
+            "authoring_wrapper_item_ref":"tool:ryeos/core/integrate/accept-candidate-tree",
             "launch_id":integration_launch_id,
         }),
     )
@@ -6300,38 +6366,15 @@ async fn evaluate_integrate_and_publish_candidate(
         .as_str()
         .expect("integration D result names its validation identity")
         .to_owned();
-    assert_ne!(integrated_snapshot_hash, candidate_snapshot_hash);
-    let state_authority = state.state_store.pinned_state_authority().unwrap();
-    let guard = state_authority.acquire_shared_guard().unwrap();
-    let cas = state_authority.cas_store().unwrap();
-    let integrated_closure =
-        ryeos_state::project_materialization::VerifiedProjectSnapshotClosure::load(
-            &cas,
-            &integrated_snapshot_hash,
-        )
-        .unwrap();
     assert_eq!(
-        integrated_closure.snapshot().parent_hashes,
-        vec![candidate_snapshot_hash.clone()],
-        "integration D must be a direct descendant of the exact accepted C"
+        integrated_snapshot_hash, candidate_snapshot_hash,
+        "an integration that writes nothing captures exactly C"
     );
-    assert_eq!(
-        integrated_closure.snapshot().effective_policy_hash,
-        closure.snapshot().effective_policy_hash,
-        "integration D must retain C's exact snapshot policy"
-    );
-    assert!(
-        integrated_closure
-            .tree()
-            .files()
-            .contains_key(".ai/knowledge/test/external-candidate/integration.md"),
-        "integration D must contain the daemon-authored accepted item"
-    );
-    drop(guard);
-    drop(state_authority);
+    assert_eq!(integrated_validation_hash, candidate_validation_hash);
 
+    // C carries no integration item, so the integrated evaluation expects none.
     let integrated_evaluator_parameters = serde_json::json!({
-        "expect_integration":true,
+        "expect_integration":false,
     });
     let integrated_evaluator_launch_id = format!(
         "L-{}",

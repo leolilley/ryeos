@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T11:34:13Z:054490bbe687f59a93e3666041ec78f281390a8a5edd3269e74aeb9bb8c6e4bb:JN3S1RpzAT4TjjmoLVNYWNcEjEefmPxZLucJ/Pkvb/COMNdCPdxNxh20EJZEDW7MBTvvfjgQ0B91C0VkRHf4Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T22:56:53Z:3bf569ef4694a1c73208f6bf19c44adacbfb4fcfa1a9d288cb18395a7b6d24a0:IhLGVYPwdP5gUZSl2j65bO/H5XJDaerU2jRIXmS7TowPD4b5atuPAOkvb1y+BpuAA5Bwy0UY473NOBAJvV52Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -196,6 +196,13 @@ policies:
     # `refuse` is final. A class not listed is refused, so no class is accepted
     # until it is listed `allow` here.
     classes: {}
+  candidate_integration:
+    schema: 1
+    # The capabilities an integration wrapper item may hold at most on this
+    # node. Narrow-only: a wrapper holding any capability not listed here is
+    # not admitted, so with none listed no wrapper holding a capability is
+    # admitted.
+    wrapper_ceiling: []
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,
