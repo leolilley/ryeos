@@ -34,6 +34,7 @@ struct Counts {
 struct Inner {
     counts: Mutex<Counts>,
     idle: Notify,
+    closing: Notify,
 }
 
 #[derive(Clone, Default)]
@@ -100,6 +101,7 @@ impl AppStateTasks {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .closed = true;
+        self.inner.closing.notify_waiters();
         let wait = async {
             loop {
                 let notified = self.inner.idle.notified();
@@ -115,6 +117,27 @@ impl AppStateTasks {
         };
         let _ = tokio::time::timeout(deadline, wait).await;
         self.live()
+    }
+
+    /// Resolves once the tracker has closed, that is, once the join has begun.
+    pub async fn closed(&self) {
+        loop {
+            let notified = self.inner.closing.notified();
+            tokio::pin!(notified);
+            // Register before reading the flag so a close between the read and
+            // the wait still wakes this loop.
+            notified.as_mut().enable();
+            if self
+                .inner
+                .counts
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .closed
+            {
+                return;
+            }
+            notified.await;
+        }
     }
 
     pub fn live(&self) -> usize {

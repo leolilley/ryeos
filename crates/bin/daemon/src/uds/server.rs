@@ -1512,8 +1512,11 @@ fn spawn_machine_continuation_launch(
         if runtime_phase_cut::selects(runtime_phase_cut::SUCCESSOR_LAUNCH_PHASE) {
             drop(prepared);
             let _state = &st;
-            let ended =
-                runtime_phase_cut::reach_in_daemon(runtime_phase_cut::SUCCESSOR_LAUNCH_PHASE).await;
+            let ended = runtime_phase_cut::reach_in_daemon(
+                runtime_phase_cut::SUCCESSOR_LAUNCH_PHASE,
+                &st.state_tasks,
+            )
+            .await;
             tracing::info!(
                 successor_id = %successor_id,
                 outcome = ?ended.map_err(|error| error.to_string()),
