@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-27T06:57:45Z:545805a5381d508ff634b8288d58e888dda0756833e23bf2d2a445766b6c58f4:0gA6Y1ZPdIItZV0oJXqnmmdlkbPgjJFj8XEhw9V2FdIpgfrQcMpbMQQN/GAok9AB9AQ0mY7TnVa42L5aNiv4Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T23:10:13Z:266c2af0a969e892784d16286a49279ad1381e59b13d4c1c51e8b4e677344ff9:Y8ld1sJ7k3RNh6nYu0SVe1BRzRfEAndUh6hQXY/SkcTa21sv7gDJrAaYDXACRWvzW74y5bjCl8GZnTDWAQqyDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/repository-validation
 #   version: "1.0.0"
-#   description: Check that every publish-* workflow rehearses by default, refuses a real dispatch, and gates every publishing step
+#   description: Check that every publish-* workflow rehearses by default, refuses a real dispatch, gates every publishing step, and keeps the rehearsal packaging in keyless rehearsal jobs
 #   executor_id: tool:ryeos/core/runtimes/python/script
 #   execution_protocol: protocol:ryeos/core/opaque
 #   effects: live
@@ -225,6 +225,16 @@ def check_text(name, text):
         job_text = "\n".join(h) + "\n" + "\n".join("\n".join(x) for x in st)
         if job_ifs[n] == "${{ inputs.dry_run }}" and "secrets." in job_text:
             failures.append(f"job `{n}` runs in a rehearsal and names a secrets context")
+        # The development publisher is accepted only in a rehearsal: a job that
+        # packages, builds or verifies under --rehearsal runs only on a dry run
+        # and holds no secret.
+        if re.search(r"--rehearsal\b|\brehearsal-bundle-artifact\b", job_text) and (
+            job_ifs[n] != "${{ inputs.dry_run }}" or "secrets." in job_text
+        ):
+            failures.append(
+                f"job `{n}` names the rehearsal packaging but is not a rehearsal-only job "
+                "without secrets: the development publisher is accepted only there"
+            )
     if name == "publish-ryeosd.yml":
         if job_ifs.get("publish") != "${{ !inputs.dry_run }}":
             failures.append("job `publish` must have the job-level `if: ${{ !inputs.dry_run }}`")
@@ -330,6 +340,14 @@ def _alterations(text):
     out["third bake"] = (_extra_job(text, "      - uses: docker/bake-action@abc # v7\n"), "ungated publishing step (bake)")
     out["official key in workflow env"] = (text.replace("\njobs:\n", "\nenv:\n  K: ${{ secrets.RYEOS_PUBLISHER_KEY }}\n\njobs:\n", 1), "a workflow-level line names")
     out["rehearsal without the development key"] = (text.replace(".dev-keys/PUBLISHER_DEV.pem", ".dev-keys/other.pem"), "must rehearse with")
+    out["rehearsal packaging in a real job"] = (
+        _extra_job(text, "      - name: Pack\n        run: ./scripts/release/package-bundle-artifact.sh --rehearsal\n"),
+        "names the rehearsal packaging",
+    )
+    out["rehearsal packaging beside a secret"] = (
+        _extra_job(text, "      - name: Pack\n        env:\n          T: ${{ secrets.GITHUB_TOKEN }}\n        run: docker buildx bake rehearsal-bundle-artifact\n"),
+        "names the rehearsal packaging",
+    )
     out["job without needs"] = (text.rstrip("\n") + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n", "has no `needs`")
     return out
 
