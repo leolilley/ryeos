@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-27T16:11:42Z:9ade7b624da31e5c65cef857e74bf88eaaf9556295c2ef64a6ad18adca4aa97b:Cvc3U3r0uzYf5G9ueWuUzKqJukdlaSYbK41PBIgUCexAfDdHeGP837UD39y2fRh1hwQDBLvpJTpwS3lRC6UnCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T01:15:38Z:11af00a62c01031495957ddb99b5e45ae70eb4d7b2355bb5515333460f7c180b:9S6H4BrTm1EBTC/4hIC4t7Ldw/DXeblqpZG/E8QurmSFWxIiQu8e2zRQAdkHvVkk3bciEMHN+O3h94SiurrZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: claude-code
 tags: [claude-code, hosted-worker, activation, runbook]
@@ -33,6 +33,24 @@ node (see "The live driver") before launching.
 
   The adapter refuses a session unless exactly one of the two is present, and
   a subscription token never goes through a gateway.
+
+## Activate the pinned Claude Code executable
+
+The environments mount Claude Code's own executable from a tree pinned by
+digest. Activate it once per node, before the first turn, with the recipe that
+matches the environment (`default`, `trusted-lane`, `subscription` or
+`subscription-trusted-lane`):
+
+    ryeos external-content activate config:claude-code/activation/<name> online
+
+The recipe downloads one package from `registry.npmjs.org`, so the node's
+policy must admit that host. The shipped `development` init profile lists it
+under `managed_activation.limits.allowed_https_hosts`. A node initialised from
+a profile that does not list it refuses the activation with HTTP 403 and the
+code `managed_activation_host_not_admitted`, which names the host and the
+policy field; the node's signed policy is the only thing that can change that
+answer. The activation is refused unless the downloaded tree matches the
+pinned digest.
 
 ## Operator steps (model key)
 
