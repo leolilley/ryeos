@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-28T08:59:26Z:0bc5abbda7c63708c26cb15e8077622c158f4455a53aa6e5ff13d7d1e0e07577:6Fi5BgrLHxZXFI/n7RqaAT+cewRw7vL+dfskzxcFBqlLHC21EwFNR2PGz5qStlxW5y3b2W/Fd9zZyEkARyl/AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T01:15:38Z:2e227ea87fd65ef4512cb79bd839b85a402622300a1f3c80f50d7189f6c469f4:0lR4a3xVyxaMGIlAEA3PkRGjhPsaFOIysitVA0M61Ua8gjB07TH0dIVJpaAXm+sbGkVtOCzz4oUW7F+pm8E9DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -569,6 +569,7 @@ policies:
         allow_online: true
         allowed_https_hosts:
           - github.com
+          - registry.npmjs.org
           - release-assets.githubusercontent.com
           - releases.openai.com
         max_redirects: 2
