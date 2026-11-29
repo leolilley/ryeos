@@ -924,18 +924,72 @@ class RustCacheSteps(unittest.TestCase):
         self.assertTrue(any(file.parent.name != "workflows" for file in self.workflow_files()))
 
 
+class AcknowledgedAdvisoryNeedsStableToolchain(unittest.TestCase):
+    """RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, AVX-512 backend) is ignored in
+    deny.toml because that backend compiles only under a nightly rustc and every
+    build here uses a pinned stable toolchain (X-50). The ignore holds only
+    while that stays true: it fails when a toolchain pin names a non-numeric
+    channel or a workflow sets RUSTC_BOOTSTRAP."""
+
+    ADVISORY = "RUSTSEC-2026-0620"
+
+    def violations(self, deny_text: str, toolchain_text: str, workflows: dict[str, str]) -> list[str]:
+        if not any(self.ADVISORY in line and not line.lstrip().startswith("#") for line in deny_text.split("\n")):
+            return []
+        out = []
+        numeric = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        for line in toolchain_text.split("\n"):
+            match = re.match(r"\s*channel\s*=\s*\"([^\"]*)\"", line)
+            if match and not numeric.match(match.group(1)):
+                out.append(f"rust-toolchain.toml names the channel `{match.group(1)}`")
+        for name, text in workflows.items():
+            for number, line in enumerate(text.split("\n"), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                if "RUSTC_BOOTSTRAP" in line:
+                    out.append(f"{name}:{number} sets RUSTC_BOOTSTRAP")
+                match = re.match(r"\s*-?\s*toolchain:\s*['\"]?([^'\"\s#]+)", line)
+                if match and not numeric.match(match.group(1)):
+                    out.append(f"{name}:{number} names the toolchain `{match.group(1)}`")
+        return out
+
+    def test_the_tree_keeps_the_ignore_true(self):
+        deny = (TOP / "deny.toml").read_text()
+        toolchain = (TOP / "rust-toolchain.toml").read_text()
+        github = TOP / ".github"
+        workflows = {
+            str(file.relative_to(TOP)): file.read_text()
+            for file in sorted([*github.rglob("*.yml"), *github.rglob("*.yaml")])
+        }
+        self.assertGreaterEqual(len(workflows), 2, "the scan must find the workflow files")
+        self.assertIn(self.ADVISORY, deny, "the guard is tied to the ignore entry")
+        self.assertEqual(self.violations(deny, toolchain, workflows), [])
+
+    def test_the_scan_flags_a_nightly_pin_and_a_bootstrap_override(self):
+        deny = '    "RUSTSEC-2026-0620",\n'
+        self.assertEqual(self.violations(deny, 'channel = "1.95.0"\n', {"w": "toolchain: 1.95.0\n"}), [])
+        self.assertEqual(len(self.violations(deny, 'channel = "nightly"\n', {})), 1)
+        self.assertEqual(len(self.violations(deny, 'channel = "1.95.0"\n', {"w": "      toolchain: nightly-2026-11-01\n"})), 1)
+        self.assertEqual(len(self.violations(deny, 'channel = "1.95.0"\n', {"w": "        RUSTC_BOOTSTRAP: 1\n"})), 1)
+        self.assertEqual(len(self.violations(deny, 'channel = "stable"\n', {})), 1)
+
+    def test_the_scan_is_silent_once_the_ignore_is_gone(self):
+        self.assertEqual(self.violations("# RUSTSEC-2026-0620 removed\n", 'channel = "nightly"\n', {"w": "RUSTC_BOOTSTRAP: 1\n"}), [])
+
+
 class UnsignedItems(unittest.TestCase):
     """Every YAML item under .ai/ or bundles/*/.ai/ carries a signature header
     (X-42: two committed-unsigned configs broke a release step). The exceptions
     are pinned here, each naming its owner; a pin whose file is now signed or
     gone fails, so the list only shrinks."""
 
-    # path -> owner. Registry's three are unsigned configs and a graph that
-    # the release path does not load as signed items yet.
+    # path -> owner (and the row that decides it). Registry's three are unsigned
+    # configs and a graph that the release path does not load as signed items;
+    # R-70 reads them and signs or deletes them.
     PINNED = {
-        ".ai/config/development/ryeos/gnu-python-private-products.yaml": "Registry",
-        ".ai/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry",
-        ".ai/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry",
+        ".ai/config/development/ryeos/gnu-python-private-products.yaml": "Registry (R-70)",
+        ".ai/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry (R-70)",
+        ".ai/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry (R-70)",
     }
     # A bundle's source manifest is the build input the signed manifest is
     # generated from; it is unsigned by design, whatever the bundle.
@@ -1011,7 +1065,7 @@ class UnsignedItems(unittest.TestCase):
         tmp, tracked = self.plant({".ai/config/development/ryeos/gnu-python-private-products.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n"})
         self.addCleanup(tmp.cleanup)
         found = self.problems(Path(tmp.name), tracked)
-        self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry)" in line for line in found), found)
+        self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry (R-70))" in line for line in found), found)
 
 
 if __name__ == "__main__":

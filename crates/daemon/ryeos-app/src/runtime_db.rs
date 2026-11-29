@@ -279,6 +279,59 @@ impl StopOrigin {
     }
 }
 
+/// Most bytes of the reason a failure diagnostics document may hold.
+pub const MAX_FAILURE_DIAGNOSTICS_REASON_BYTES: usize = 1024;
+
+/// Current `schema_version` of the stored failure diagnostics document.
+pub const FAILURE_DIAGNOSTICS_SCHEMA_VERSION: u32 = 1;
+
+/// Operator-side reason a launch ended in `engine_error`, stored in
+/// `thread_runtime.failure_diagnostics` beside the thread's runtime row. The
+/// thread's own terminal error carries only the code and step; this document
+/// holds the redacted, bounded reason and is served only to the operator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadFailureDiagnostics {
+    pub schema_version: u32,
+    /// The launch step that failed (`spawn`).
+    pub step: String,
+    /// Redacted cause chain, at most
+    /// [`MAX_FAILURE_DIAGNOSTICS_REASON_BYTES`] bytes.
+    pub reason: String,
+}
+
+impl ThreadFailureDiagnostics {
+    /// A current-version document; the reason is cut to the bound on a
+    /// character boundary.
+    pub fn new(step: &str, reason: &str) -> Self {
+        let mut end = reason.len().min(MAX_FAILURE_DIAGNOSTICS_REASON_BYTES);
+        while !reason.is_char_boundary(end) {
+            end -= 1;
+        }
+        Self {
+            schema_version: FAILURE_DIAGNOSTICS_SCHEMA_VERSION,
+            step: step.to_owned(),
+            reason: reason[..end].to_owned(),
+        }
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.schema_version != FAILURE_DIAGNOSTICS_SCHEMA_VERSION {
+            bail!(
+                "failure diagnostics schema version {} is not the current {}",
+                self.schema_version,
+                FAILURE_DIAGNOSTICS_SCHEMA_VERSION
+            );
+        }
+        if self.reason.len() > MAX_FAILURE_DIAGNOSTICS_REASON_BYTES {
+            bail!(
+                "failure diagnostics reason exceeds {MAX_FAILURE_DIAGNOSTICS_REASON_BYTES} bytes"
+            );
+        }
+        Ok(())
+    }
+}
+
 /// SQL assignments merging a stop request into `thread_runtime`: `?2` is the
 /// request time, `?3` the intent text and `?4` the origin text. A kill
 /// dominates a cancel; the time and the origin of the first writer are kept.
@@ -2249,6 +2302,7 @@ CREATE TABLE IF NOT EXISTS thread_runtime (
     workspace_id TEXT,
     workspace_view_identity TEXT,
     workspace_borrower_launch_owner TEXT,
+    failure_diagnostics TEXT,
     CHECK (
         (workspace_id IS NULL AND workspace_view_identity IS NULL
             AND workspace_borrower_launch_owner IS NULL)
@@ -3000,6 +3054,13 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // by startup reconcile when a detached child cannot be born. An epoch-147
 // store is a predecessor and is reset without decoding:
 // `--schema-cut-from 147 --schema-cut-to 148`.
+//
+// Epoch 148: failure_diagnostics. `thread_runtime` gains the nullable
+// `failure_diagnostics` column: the operator-side record of why a launch
+// ended in `engine_error` at spawn (the thread itself carries only the code
+// and step), a versioned typed JSON document written once, redacted and
+// bounded. A pre-148 store has no such column, so it is a predecessor and is
+// reset without decoding: `--schema-cut-from 147 --schema-cut-to 148`.
 const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 148;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
@@ -5205,6 +5266,12 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                     },
                     sqlite_schema::ColumnSpec {
                         name: "workspace_borrower_launch_owner",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "failure_diagnostics",
                         col_type: "TEXT",
                         pk: false,
                         not_null: false,
@@ -21430,6 +21497,53 @@ impl RuntimeDb {
         })
     }
 
+    /// Record why the thread's launch failed, once. Returns whether this call
+    /// wrote the document: a thread that already holds one, or has no runtime
+    /// row, is left unchanged and reports `false`.
+    pub fn record_thread_failure_diagnostics(
+        &self,
+        thread_id: &str,
+        diagnostics: &ThreadFailureDiagnostics,
+    ) -> Result<bool> {
+        diagnostics.validate()?;
+        let encoded =
+            serde_json::to_string(diagnostics).context("encode thread failure diagnostics")?;
+        self.conn.with_sql(|conn| {
+            let changed = conn.execute(
+                "UPDATE thread_runtime SET failure_diagnostics=?2
+                  WHERE thread_id=?1 AND failure_diagnostics IS NULL",
+                params![thread_id, encoded],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
+    /// The stored failure diagnostics of the thread, or `None` when none was
+    /// recorded. A stored document of another version or beyond its bound is
+    /// an error.
+    pub fn read_thread_failure_diagnostics(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<ThreadFailureDiagnostics>> {
+        self.conn.with_sql(|conn| {
+            let text: Option<Option<String>> = conn
+                .query_row(
+                    "SELECT failure_diagnostics FROM thread_runtime WHERE thread_id = ?1",
+                    params![thread_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            text.flatten()
+                .map(|raw| {
+                    let diagnostics: ThreadFailureDiagnostics = serde_json::from_str(&raw)
+                        .context("decode stored thread failure diagnostics")?;
+                    diagnostics.validate()?;
+                    Ok(diagnostics)
+                })
+                .transpose()
+        })
+    }
+
     /// The stored origin of the thread's durable stop, or `None` when no stop
     /// was requested. An unknown stored value is an error.
     pub fn thread_stop_origin(&self, thread_id: &str) -> Result<Option<StopOrigin>> {
@@ -33988,6 +34102,106 @@ mod tests {
         );
         assert!(!db.thread_stopped_by_parent_end("e").unwrap());
         assert!(db.thread_stopped_by_parent_end("d").unwrap());
+    }
+
+    #[test]
+    fn failure_diagnostics_are_written_once_and_read_back() {
+        let (_tmp, db) = fresh_db();
+        db.insert_thread_runtime("t", "t").unwrap();
+        assert_eq!(db.read_thread_failure_diagnostics("t").unwrap(), None);
+        let first = ThreadFailureDiagnostics::new("spawn", "spawn item: no such file");
+        assert!(db.record_thread_failure_diagnostics("t", &first).unwrap());
+        assert_eq!(
+            db.read_thread_failure_diagnostics("t").unwrap(),
+            Some(first.clone())
+        );
+        let second = ThreadFailureDiagnostics::new("spawn", "a different reason");
+        assert!(
+            !db.record_thread_failure_diagnostics("t", &second).unwrap(),
+            "a second write is refused"
+        );
+        assert_eq!(
+            db.read_thread_failure_diagnostics("t").unwrap(),
+            Some(first)
+        );
+        // A thread without a runtime row records nothing and reads nothing.
+        assert!(
+            !db.record_thread_failure_diagnostics("missing", &second)
+                .unwrap()
+        );
+        assert_eq!(db.read_thread_failure_diagnostics("missing").unwrap(), None);
+    }
+
+    #[test]
+    fn failure_diagnostics_of_another_version_are_refused_on_read() {
+        let (_tmp, db) = fresh_db();
+        db.insert_thread_runtime("t", "t").unwrap();
+        db.with_sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE thread_runtime SET failure_diagnostics=?1 WHERE thread_id='t'",
+                params![r#"{"schema_version":2,"step":"spawn","reason":"x"}"#],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let error = db.read_thread_failure_diagnostics("t").unwrap_err();
+        assert!(format!("{error:#}").contains("schema version"), "{error:#}");
+        db.with_sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE thread_runtime SET failure_diagnostics=?1 WHERE thread_id='t'",
+                params![r#"{"schema_version":1,"step":"spawn","reason":"x","extra":1}"#],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(db.read_thread_failure_diagnostics("t").is_err());
+    }
+
+    #[test]
+    fn failure_diagnostics_reason_is_bounded_on_a_char_boundary() {
+        let long = "é".repeat(2000);
+        let bounded = ThreadFailureDiagnostics::new("spawn", &long);
+        assert!(bounded.reason.len() <= MAX_FAILURE_DIAGNOSTICS_REASON_BYTES);
+        assert!(bounded.reason.chars().all(|c| c == 'é'));
+        let (_tmp, db) = fresh_db();
+        db.insert_thread_runtime("t", "t").unwrap();
+        let oversize = ThreadFailureDiagnostics {
+            schema_version: FAILURE_DIAGNOSTICS_SCHEMA_VERSION,
+            step: "spawn".to_owned(),
+            reason: long,
+        };
+        assert!(
+            db.record_thread_failure_diagnostics("t", &oversize)
+                .is_err()
+        );
+        db.with_sql_for_test(|conn| {
+            let raw = serde_json::to_string(&oversize)?;
+            conn.execute(
+                "UPDATE thread_runtime SET failure_diagnostics=?1 WHERE thread_id='t'",
+                params![raw],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(db.read_thread_failure_diagnostics("t").is_err());
+    }
+
+    #[test]
+    fn thread_runtime_has_the_failure_diagnostics_column() {
+        let (_tmp, db) = fresh_db();
+        let columns: Vec<String> = db
+            .with_sql_for_test(|conn| {
+                let mut statement = conn.prepare("PRAGMA table_info(thread_runtime)")?;
+                let names = statement
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(names)
+            })
+            .unwrap();
+        assert!(
+            columns.iter().any(|c| c == "failure_diagnostics"),
+            "{columns:?}"
+        );
     }
 
     #[test]
