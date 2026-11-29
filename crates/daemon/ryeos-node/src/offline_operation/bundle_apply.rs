@@ -621,9 +621,16 @@ fn check_plan(
 /// Nothing is installed until the bundle set the plan leaves is the expected
 /// one and every stage that is still present is the stage the plan names. A
 /// refusal of one install part-way stops the plan: the stages before it stay
-/// installed, and the result names them and the stages left staged. A fault of
-/// the environment is an error, so the applier retries at the next start, and
-/// the rerun converges over what was installed.
+/// installed, and the result names them and the stages left staged.
+///
+/// A fault of the environment on the first stage changes nothing and is an
+/// error, so the applier retries the request at the next start. A fault after
+/// a stage is in place is not retried: that install moved the registrations
+/// the request pins, so a fresh evaluation would refuse it. Instead the result
+/// is `partially_applied` with code `install_fault`, which consumes the
+/// request, and the operator signs a new plan for the stages left staged. A
+/// crash part-way keeps the intent record, and the next start resumes it
+/// without re-checking preconditions, converging over what was installed.
 fn apply_plan(
     ctx: &HandlerContext<'_>,
     arguments: &BundleApplyStagedPlanArguments,

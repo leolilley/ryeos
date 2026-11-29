@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T17:53:21Z:cdf1560d4f38915dc51a44d806099d5329b5fb47c19c5e003e4bc865bdcd8901:qFwaJyLKxSzzAVJfNfEfmUC1e1bzC3twD+10SdGts5ly9q8sEYTbhqWQ3KgfDvQb4HsaW2rCH3LLplgNen5wBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T19:19:46Z:a5e1621ae4dfaea2014bb846809c0ea21a49d06dec835dbb8f6371b71cedf5a4:zkYEDaIJgHruhMZ/hNdfOsMyQR/t92TfAC1wllZFpfjRnGSH0LAhChoEYDZ+lCJcaSyxsTjZWPd7PlLZo+nRCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "signed-offline-operations"
@@ -162,9 +162,13 @@ start, in the order the signed request names them. The request pins the bundle
 set the whole plan leaves and each stage's publication record hash, and the
 node checks every stage against it before installing any. If an install is
 refused part-way, the receipt is `partially_applied` and names the applied
-prefix and the stages left staged; a rerun after a crash counts a stage that is
-gone as applied when the installed bundle of its name has the plan's tree
-digest.
+prefix and the stages left staged. A fault of the environment on the first
+stage is retried at the next start; a fault after a stage is in place is not,
+because that install moved the registrations the request pins: the receipt is
+`partially_applied` with code `install_fault`, it consumes the request, and the
+operator signs a new plan for the stages left staged. A crash part-way keeps
+the intent record, and the next start resumes it, counting a stage that is gone
+as applied when the installed bundle of its name has the plan's tree digest.
 
 One exception keeps an inhibited node startable. When the earliest ready
 request is daemon-only and a later ready request clears a gate `ryeos start`
