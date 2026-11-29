@@ -24,6 +24,12 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+tokio::task_local! {
+    /// Set for the whole of a task spawned through the tracker. A task spawned
+    /// bare from inside it does not inherit it, so it names membership exactly.
+    static TRACKED: ();
+}
+
 #[derive(Default)]
 struct Counts {
     closed: bool,
@@ -82,10 +88,10 @@ impl AppStateTasks {
             counts.live += 1;
         }
         let member = Member(Arc::clone(&self.inner));
-        Ok(tokio::spawn(async move {
+        Ok(tokio::spawn(TRACKED.scope((), async move {
             let _member = member;
             future.await
-        }))
+        })))
     }
 
     /// Admission stays open through the running-thread drain, so a runtime that
@@ -140,6 +146,12 @@ impl AppStateTasks {
         }
     }
 
+    /// Whether the calling code runs inside a task this tracker (or any
+    /// tracker) admitted. A task spawned bare from such a task is not.
+    pub fn running_in_tracked_task() -> bool {
+        TRACKED.try_with(|_| ()).is_ok()
+    }
+
     pub fn live(&self) -> usize {
         self.inner
             .counts
@@ -184,6 +196,24 @@ mod tests {
             1,
             "the captured clone is gone once the join returns"
         );
+    }
+
+    #[tokio::test]
+    async fn a_task_knows_it_is_tracked_and_a_bare_spawn_inside_it_is_not() {
+        let tasks = AppStateTasks::default();
+        assert!(!AppStateTasks::running_in_tracked_task());
+        let (tracked, bare) = tasks
+            .spawn(async {
+                let bare = tokio::spawn(async { AppStateTasks::running_in_tracked_task() })
+                    .await
+                    .expect("bare task finished");
+                (AppStateTasks::running_in_tracked_task(), bare)
+            })
+            .expect("open tracker admits")
+            .await
+            .expect("tracked task finished");
+        assert!(tracked, "a task spawned through the tracker is tracked");
+        assert!(!bare, "a bare spawn from inside it is not");
     }
 
     #[tokio::test]

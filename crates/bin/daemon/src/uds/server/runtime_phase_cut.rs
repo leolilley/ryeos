@@ -125,7 +125,11 @@ pub(crate) async fn reach_in_daemon(
     if gate.selected != phase {
         return Ok(());
     }
-    record_reached(gate, phase)?;
+    // Second record: whether this boundary runs inside a task the state-task
+    // tracker admitted, so the parent proves the launch is tracked rather than
+    // inferring it from timing.
+    let tracked = ryeos_app::app_state_tasks::AppStateTasks::running_in_tracked_task();
+    record_reached(gate, phase, Some(format!("tracked={tracked}")))?;
     tasks.closed().await;
     tokio::time::sleep(std::time::Duration::from_secs(REQUEST_HOLD_SECS)).await;
     bail!("daemon phase-cut boundary ended by the state-task join")
@@ -137,7 +141,7 @@ pub(crate) async fn reach_in_daemon(
 /// deadline.
 const REQUEST_HOLD_SECS: u64 = ryeos_app::process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS / 2;
 
-fn record_reached(gate: &RuntimePhaseCutGate, phase: &str) -> Result<()> {
+fn record_reached(gate: &RuntimePhaseCutGate, phase: &str, evidence: Option<String>) -> Result<()> {
     if gate.reached.swap(true, Ordering::AcqRel) {
         bail!("runtime phase-cut gate was reached more than once");
     }
@@ -148,11 +152,16 @@ fn record_reached(gate: &RuntimePhaseCutGate, phase: &str) -> Result<()> {
     channel
         .write_all(format!("{phase}\n").as_bytes())
         .context("write runtime phase-cut evidence")?;
+    if let Some(evidence) = evidence {
+        channel
+            .write_all(format!("{evidence}\n").as_bytes())
+            .context("write runtime phase-cut extra evidence")?;
+    }
     channel.flush().context("flush runtime phase-cut evidence")
 }
 
 async fn park_reached(gate: &RuntimePhaseCutGate, phase: &str) -> Result<Value> {
-    record_reached(gate, phase)?;
+    record_reached(gate, phase, None)?;
     // Park the callback while the daemon runs. A SIGKILL ends it with the
     // process; an orderly stop ends it, a few seconds after the stop begins,
     // with an error so the request task returns and shutdown can join it

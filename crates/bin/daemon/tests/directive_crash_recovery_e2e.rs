@@ -1799,12 +1799,19 @@ async fn orderly_stop_during_a_successor_launch_closes_clean_and_the_successor_r
         let _ = request.send().await;
     });
 
-    if let Err(error) = phase_gate.wait_reached().await {
-        let stderr = harness.drain_stderr_nonblocking().await;
-        panic!(
-            "the successor launch did not report the {stage} boundary: {error:#}\n--- daemon stderr ---\n{stderr}"
-        );
-    }
+    let evidence = match phase_gate.wait_reached_with_evidence().await {
+        Ok(evidence) => evidence,
+        Err(error) => {
+            let stderr = harness.drain_stderr_nonblocking().await;
+            panic!(
+                "the successor launch did not report the {stage} boundary: {error:#}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+    };
+    assert_eq!(
+        evidence, "tracked=true",
+        "the successor launch must run inside a task the state-task tracker admitted"
+    );
 
     // The successor launch task is now admitted and parked inside the daemon.
     harness
