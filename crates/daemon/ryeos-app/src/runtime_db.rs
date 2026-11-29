@@ -34739,7 +34739,7 @@ mod tests {
 
     #[test]
     fn a_requeued_admitted_member_is_admitted_again() {
-        let (_tmp, db) = fresh_db();
+        let (_tmp, mut db) = fresh_db();
         db.launch_window_insert("c1", "K", 1, 1).unwrap();
         db.launch_window_insert("c2", "K", 1, 2).unwrap();
         assert_eq!(db.launch_window_admit("K", None, 3).unwrap(), vec!["c1"]);
