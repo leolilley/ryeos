@@ -139,4 +139,16 @@ jobs:
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
 
+      # The same check the real publication makes, so a rehearsal exercises
+      # the fetch and the ancestry test on a runner.
+      - name: Require the tagged commit to be on main
+        env:
+          SOURCE_SHA: ${{ inputs.source_ref }}
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main || {
+            echo "::error::tag_not_on_main: $SOURCE_SHA is not on main; a substrate is published only from main"
+            exit 1
+          }
+
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3

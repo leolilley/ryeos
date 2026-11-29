@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-29T23:14:43Z:c855b1eff9664c560036ec07e264247d1fb92be082a6256a470b07be8c6c6720:8B7JYjvDChMcGiW09gvYPVRbEWdMMAzvdg+U8csuHLkXbbdg/1wBogFQpERe0+s6j3IOEWaLDzYf0pQ4t2pIBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T23:16:08Z:afef1ad7e7b329ea1c20bba2fe5b14c707a96fe18f42230f4e8e63a5acd8aa20:+PVxMb1Gmu2feHA1pL6QJbWLHxFZ45axNO9m58MocQFouO5veWpRZ46pktDOkPks4RIZL8TGOdwoIjRCNmTLDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/repository-validation
 #   version: "1.0.0"
@@ -238,6 +238,9 @@ def check_text(name, text):
             keyed = next((i for i, x in enumerate(st) if OFFICIAL_KEY in "\n".join(x)), None)
             if ancestor is None or keyed is None or ancestor > keyed:
                 failures.append("the substrate `publish` job must check that the tagged commit is on main (merge-base --is-ancestor origin/main) before the step that reads the key")
+        # The rehearsal makes the same check, so a dry run exercises it.
+        if not any("merge-base --is-ancestor" in "\n".join(x) and "origin/main" in "\n".join(x) for x in by_name.get("rehearse", ((), []))[1]):
+            failures.append("the substrate `rehearse` job must make the same is-on-main check as `publish`")
     elif any(re.search(r'^\s+- "?substrate-v', l) for l in live):
         failures.append("only the substrate workflow may take a substrate-v* tag")
     if name == "publish-ryeosd.yml":
@@ -347,6 +350,11 @@ def _alterations(text):
     out["rehearsal without the development key"] = (text.replace(".dev-keys/PUBLISHER_DEV.pem", ".dev-keys/other.pem"), "must rehearse with")
     out["substrate tag widened"] = (text.replace('      - "substrate-v*"\n', '      - "v*"\n', 1), "push trigger must be exactly")
     out["substrate main ancestry removed"] = (text.replace("merge-base --is-ancestor", "merge-base", 1), "is on main")
+    out["substrate rehearsal ancestry removed"] = (
+        text[: text.find("\n  rehearse:")] + text[text.find("\n  rehearse:"):].replace("merge-base --is-ancestor", "merge-base", 1)
+        if "\n  rehearse:" in text and "merge-base --is-ancestor" in text else text,
+        "same is-on-main check",
+    )
     out["job without needs"] = (text.rstrip("\n") + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n", "has no `needs`")
     return out
 
