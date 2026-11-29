@@ -25216,6 +25216,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn inspection_copy_retains_original_role_receipts_and_same_lease() {
+        let serial = lillux_sqlite::test_host::serial();
         let tmp = TempDir::new().unwrap();
         let name = OsStr::new("scheduler.sqlite3");
         fs::write(tmp.path().join(name), b"original main").unwrap();
@@ -25223,6 +25224,7 @@ mod tests {
         let source = lillux::PinnedDirectory::open(tmp.path()).unwrap().unwrap();
         let namespace = source.lock_exclusive().unwrap();
         let (_state_lock, copy_work) = crate::execution_history_reset::fixture_inspection_copy_work(
+            &serial,
             &source,
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
@@ -25264,11 +25266,13 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn original_destination_intent_precedes_creation_and_error_retains_root() {
+        let serial = lillux_sqlite::test_host::serial();
         let tmp = TempDir::new().unwrap();
         fs::write(tmp.path().join("scheduler.sqlite3"), b"original main").unwrap();
         let source = lillux::PinnedDirectory::open(tmp.path()).unwrap().unwrap();
         let namespace = source.lock_exclusive().unwrap();
         let (_state_lock, work) = crate::execution_history_reset::fixture_inspection_copy_work(
+            &serial,
             &source,
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
@@ -25337,6 +25341,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn inspection_copy_failure_retains_partial_copy_after_error_release() {
+        let serial = lillux_sqlite::test_host::serial();
         let tmp = TempDir::new().unwrap();
         fs::write(tmp.path().join("scheduler.sqlite3"), b"original main").unwrap();
         let wal = tmp.path().join("scheduler.sqlite3-wal");
@@ -25344,6 +25349,7 @@ mod tests {
         let source = lillux::PinnedDirectory::open(tmp.path()).unwrap().unwrap();
         let namespace = source.lock_exclusive().unwrap();
         let (_state_lock, copy_work) = crate::execution_history_reset::fixture_inspection_copy_work(
+            &serial,
             &source,
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
@@ -25390,12 +25396,14 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn inspection_copy_refuses_original_role_aliases() {
+        let serial = lillux_sqlite::test_host::serial();
         let tmp = TempDir::new().unwrap();
         let main = tmp.path().join("scheduler.sqlite3");
         fs::write(&main, b"original main").unwrap();
         let source = lillux::PinnedDirectory::open(tmp.path()).unwrap().unwrap();
         let namespace = source.lock_exclusive().unwrap();
         let (_state_lock, copy_work) = crate::execution_history_reset::fixture_inspection_copy_work(
+            &serial,
             &source,
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
