@@ -101,6 +101,7 @@ impl Walker {
                         error: None,
                         origin: TerminalOrigin::Node,
                         output: None,
+                        failure: None,
                     }),
                     Err(error) => StepOutcome::ExpressionFailed(ExpressionFailedOutcome {
                         item_id: None,
@@ -204,6 +205,7 @@ impl Walker {
                     )),
                     origin: TerminalOrigin::RunControl,
                     output: None,
+                    failure: None,
                 });
             }
         }
@@ -323,6 +325,7 @@ impl Walker {
                         )),
                         origin: TerminalOrigin::RunControl,
                         output: None,
+                        failure: None,
                     });
                 }
             }
@@ -540,6 +543,7 @@ impl Walker {
                     child_thread_id,
                     replayed_from,
                     dispatch,
+                    reads,
                 } = success;
                 if let Err(error) = validate_runtime_shape(&val, "graph action result") {
                     return StepOutcome::IntegrityFailed(IntegrityFailedOutcome {
@@ -582,7 +586,11 @@ impl Walker {
                         ),
                     )
                     .with_result(&val)
-                    .with_post_action_dispatch(dispatch.as_ref(), child_thread_id.as_deref())
+                    .with_post_action_dispatch(
+                        dispatch.as_ref(),
+                        child_thread_id.as_deref(),
+                        reads.as_ref(),
+                    )
                     .render_json(assign)
                     {
                         Ok(value) => Some(value),
@@ -616,7 +624,11 @@ impl Walker {
                         ),
                     )
                     .with_result(&val)
-                    .with_post_action_dispatch(dispatch.as_ref(), child_thread_id.as_deref())
+                    .with_post_action_dispatch(
+                        dispatch.as_ref(),
+                        child_thread_id.as_deref(),
+                        reads.as_ref(),
+                    )
                     .render_json(template)
                     {
                         Ok(Value::Array(observations)) => observations,
@@ -681,6 +693,7 @@ impl Walker {
                     ),
                     dispatch.as_ref(),
                     child_thread_id.as_deref(),
+                    reads.as_ref(),
                 ) {
                     Ok(next) => next,
                     Err(error) => {
@@ -746,6 +759,7 @@ impl Walker {
                 )),
                 origin: TerminalOrigin::RunControl,
                 output: None,
+                failure: None,
             });
         }
         // An armed cohort resume is immutable: its iteration values are local
@@ -815,6 +829,7 @@ impl Walker {
                     )),
                     origin: TerminalOrigin::RunControl,
                     output: None,
+                    failure: None,
                 });
             }
             let wrapper = match dispatch::classify_follow_fanout_envelope(
@@ -830,6 +845,7 @@ impl Walker {
                         )),
                         origin: TerminalOrigin::RunControl,
                         output: None,
+                        failure: None,
                     });
                 }
             };
@@ -1245,6 +1261,7 @@ impl Walker {
                 )),
                 origin: TerminalOrigin::RunControl,
                 output: None,
+                failure: None,
             });
         }
         let width = match node.max_concurrency.map(u32::try_from).transpose() {
