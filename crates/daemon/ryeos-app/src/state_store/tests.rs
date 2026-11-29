@@ -919,6 +919,7 @@ pub(super) fn thread_record(thread_id: &str, chain_root_id: &str) -> NewThreadRe
         usage_subject: None,
         usage_subject_asserted_by: None,
         captured_history_policy,
+        owner: None,
     }
 }
 
