@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T18:40:14Z:9baf959fd3f400ff1149bec232137f621880dcf71977c1099e9975a59c4b0f00:hWRRpx16n7gJ18TnCrfb9lb8F4UcEaYYDm3TNL6MAMX514RVHOXRgkOcM3enNnYoQbQUINDiLmagrVAgbBFWAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T09:43:00Z:2ae8b5980b39fa3ed6e834e3649bcff96f116f98374f66becb2c25b9fd570812:oqjCqrMM2ZCx/QqeM2XUMFpr4o+w4BXCJKCusTOpVja9iyokmWYtneanjPJs6e+r5yJr07cCDnl2GBvg8SkcDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -1010,7 +1010,9 @@ until the external snapshot driver is retired.
 - `ryeos authorize-key --public-key <ed25519:...> --label <label> --scopes <scope,...>` — authorize a caller locally.
 - `ryeos remote-descriptor --name <name> --url <url>` — ask the running daemon for this node's signed remote descriptor (a trust pin signed by the node key inside the daemon). The reply carries the descriptor and its signed `yaml`.
 - `ryeos admission-token --class <local_client|remote_node|remote_principal> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]` — mint a one-time local admission token file that admits one grant class. `--origin-site-id` is required for `remote_principal` and refused otherwise.
-- `ryeos publish <bundle-dir> --key <private-key.pem> --owner <label>` — sign/publish bundle contents.
+- `ryeos bundle publish <source>` — the full bundle release pipeline (sign, manifest, trust doc).
+- `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>` — publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI.
+- `ryeos pull <https://host/published/id> --node fp:<node key fingerprint> --expect <record hash> [--allow-internal true]` — fetch, verify and stage a published bundle. It is staged, not installed; it takes effect at the next start by a signed operation (`ryeos node bundle-staging apply`).
 
 ## Endorsement verbs
 
@@ -1232,7 +1234,7 @@ verbs such as `thread list`, `thread get`, `events replay`,
 ## Remote Operations
 
 Remote verbs cover cross-node configure/status, push/pull, execute,
-threads, token-based admission, remote authorization, live bundle
+threads, token-based admission, remote authorization, staged bundle
 install, and vault proxying.
 
 - `ryeos remote pin <name> --descriptor <file>` — pin a remote from its

@@ -5358,15 +5358,24 @@ async fn run(
                 ),
             }
             let admission_store = app_state.state_store.clone();
-            tokio::spawn(async move {
-                shutdown_signal().await;
-                if let Err(error) = admission_store.close_process_attachment_admission() {
-                    tracing::error!(
-                        error = %format!("{error:#}"),
-                        "failed to close process attachment admission from shutdown signal"
-                    );
-                }
-            });
+            // It holds a Store clone, so it runs in the state-task tracker that
+            // shutdown joins before the Store closes. It ends as soon as the
+            // shutdown signal fires, which is before the join begins.
+            if app_state
+                .state_tasks
+                .spawn(async move {
+                    shutdown_signal().await;
+                    if let Err(error) = admission_store.close_process_attachment_admission() {
+                        tracing::error!(
+                            error = %format!("{error:#}"),
+                            "failed to close process attachment admission from shutdown signal"
+                        );
+                    }
+                })
+                .is_err()
+            {
+                anyhow::bail!("the state-task tracker closed during startup");
+            }
 
             // Accounting audit outbox publisher: drains committed ledger
             // transitions to the thread chain exactly once, in per-attempt

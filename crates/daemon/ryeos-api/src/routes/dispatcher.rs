@@ -296,6 +296,7 @@ pub async fn route_dispatcher_from_ingress(
         timings.mark("principal_resolved");
     }
 
+    let tasks = app_state.state_tasks.clone();
     let route_dispatch_ctx = RouteDispatchContext {
         captures,
         request_parts: parts,
@@ -317,12 +318,24 @@ pub async fn route_dispatcher_from_ingress(
     // Every response handler runs behind a task boundary. Dropping the HTTP
     // request (including a client disconnect) must abandon only the response,
     // never cancel admission or execution after authority has started moving.
-    let task = tokio::spawn(async move {
+    // The handler holds the application state, so it runs in the tracker
+    // shutdown joins; a daemon that is shutting down refuses it before the
+    // handler runs.
+    let task = match tasks.spawn(async move {
         route_ref
             .response_mode
             .handle(&route_ref, route_dispatch_ctx)
             .await
-    });
+    }) {
+        Ok(task) => task,
+        Err(_) => {
+            return crate::route_error::RouteDispatchError::ServiceUnavailable {
+                code: "daemon_shutting_down".to_owned(),
+                message: "the daemon is shutting down".to_owned(),
+            }
+            .into_response();
+        }
+    };
 
     // A non-zero timeout bounds the CLIENT's wait, never the work: hitting it
     // abandons only the task handle. Cancelling the handler future itself
