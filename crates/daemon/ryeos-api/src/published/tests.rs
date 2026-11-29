@@ -161,6 +161,8 @@ fn the_index_state_is_private_and_an_unreadable_one_is_refused_not_reset() {
     lillux::atomic_fs::atomic_write_private(&path, b"not json").unwrap();
     let error = index_sequence(app_root.path(), "bb").unwrap_err();
     assert!(error.contains("unreadable"), "{error}");
+    assert!(error.contains(&path.display().to_string()), "{error}");
+    assert!(error.contains("not reset"), "{error}");
     assert_eq!(
         std::fs::read(&path).unwrap(),
         b"not json",

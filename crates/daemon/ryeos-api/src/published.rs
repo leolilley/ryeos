@@ -505,8 +505,14 @@ fn index_sequence(app_root: &Path, entries_digest: &str) -> Result<u64, String> 
     // unreadable is refused, never reset, because a reset sequence would be
     // refused by every puller that has seen a higher one.
     let current: IndexState = match std::fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text)
-            .map_err(|e| format!("the index state at {} is unreadable: {e}", path.display()))?,
+        Ok(text) => serde_json::from_str(&text).map_err(|e| {
+            format!(
+                "the index state at {} is unreadable ({e}); the index sequence is not reset. \
+                 Restore the file, or write {{\"sequence\": N, \"entries_digest\": \"\"}} \
+                 with N above the last sequence this node served",
+                path.display()
+            )
+        })?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => IndexState::default(),
         Err(error) => return Err(format!("read the index state: {error}")),
     };

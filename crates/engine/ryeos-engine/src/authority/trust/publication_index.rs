@@ -115,7 +115,9 @@ fn is_name(value: &str) -> bool {
 }
 
 fn is_version(value: &str) -> bool {
-    (1..=64).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_graphic())
+    (1..=64).contains(&value.len())
+        && value.bytes().all(|b| b.is_ascii_graphic())
+        && crate::bundle_requirement::is_canonical_version(value)
 }
 
 fn is_major_minor(value: &str) -> bool {
@@ -445,6 +447,12 @@ mod tests {
         unsorted.requires = vec![requirement("beta", "2.0.0"), requirement("alpha", "^1.2")];
         let error = body(vec![unsorted]).validate_shape().unwrap_err();
         assert_eq!(error.code(), "index_malformed");
+
+        let short = body(vec![entry("demo", "1.0", 1)]);
+        assert_eq!(
+            short.validate_shape().unwrap_err().code(),
+            "index_malformed"
+        );
 
         let mut range = entry("demo", "1.0.0", 1);
         range.requires = vec![requirement("alpha", ">=1.0")];
