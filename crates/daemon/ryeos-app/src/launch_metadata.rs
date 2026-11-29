@@ -1559,6 +1559,8 @@ impl RuntimeLaunchMetadata {
             covering_authority: self.covering_authority.clone(),
             deadline_hold_back_ms: self.deadline_hold_back_ms,
             deadline_reserve_ms: self.deadline_reserve_ms,
+            // A continuation is part of the same admitted launch.
+            admitted_policy_generation: self.admitted_policy_generation.clone(),
         }
     }
 
