@@ -1,7 +1,10 @@
 // Two principals on one checkout. A path is not authority over threads: a
 // seat of principal B bound to A's checkout reads none of A's threads through
 // a thread read route, whether A's thread states A's project identity or
-// none, and B still reads the thread it launched there itself.
+// none, and B still reads the thread it launched there itself. The same holds
+// for the tree, list and timeline reads: each answers a second principal's
+// seat with nothing of the first principal's thread, while the first
+// principal's own seat reads it.
 
 use std::sync::Arc;
 
@@ -212,4 +215,203 @@ async fn another_principals_seat_on_the_same_checkout_reads_none_of_its_threads(
         is_not_found(&read),
         "T-beta must be NotFound to A: {read:?}"
     );
+}
+
+/// Run one seat service `descriptor` for `attachment` with `params`.
+async fn call_service(
+    descriptor: &ryeos_api::registry::ServiceDescriptor,
+    state: &Arc<AppState>,
+    attachment: Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
+    params: serde_json::Value,
+) -> anyhow::Result<serde_json::Value> {
+    let ctx = HandlerContext::new(
+        "fp:compiled-source".to_string(),
+        vec!["ui.read".into()],
+        true,
+    );
+    ryeos_ui::seat_auth::with_compiled_ui_attachment(
+        attachment,
+        (descriptor.handler)(params, ctx, state.clone()),
+    )
+    .await
+}
+
+fn unstated() -> LogicalProject {
+    LogicalProject::Absent(ryeos_state::project_identity::LogicalProjectAbsence::NotRegistered)
+}
+
+/// A durable facet event on `thread_id`, so its chain has an event past the
+/// ones thread creation wrote.
+fn append_event(state: &AppState, thread_id: &str) {
+    state
+        .state_store
+        .append_events(
+            thread_id,
+            thread_id,
+            &[ryeos_app::state_store::NewEventRecord::thread_facet_set(
+                "note", "alpha",
+            )],
+        )
+        .expect("append fixture event");
+}
+
+#[tokio::test]
+async fn another_principals_seat_reads_none_of_its_thread_tree() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let checkout = tempfile::TempDir::new().unwrap();
+    create_thread(&state, "T-alpha-tree", ALPHA, checkout.path(), unstated());
+    let beta_seat = seat_on(&state, BETA, checkout.path());
+    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
+    let state = Arc::new(state);
+    let params = json!({"thread_id": "T-alpha-tree"});
+
+    let read = call_service(
+        &ryeos_ui::handlers::ui_thread_tree::DESCRIPTOR,
+        &state,
+        beta_seat,
+        params.clone(),
+    )
+    .await;
+    assert!(
+        is_not_found(&read),
+        "A's tree must be NotFound to B: {read:?}"
+    );
+
+    let own = call_service(
+        &ryeos_ui::handlers::ui_thread_tree::DESCRIPTOR,
+        &state,
+        alpha_seat,
+        params,
+    )
+    .await
+    .expect("A reads its own tree");
+    assert_eq!(own["root_thread_id"], "T-alpha-tree", "{own}");
+}
+
+#[tokio::test]
+async fn another_principals_seat_lists_none_of_its_threads() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let checkout = tempfile::TempDir::new().unwrap();
+    create_thread(&state, "T-alpha-list", ALPHA, checkout.path(), unstated());
+    create_thread(&state, "T-beta-list", BETA, checkout.path(), unstated());
+    let beta_seat = seat_on(&state, BETA, checkout.path());
+    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
+    let state = Arc::new(state);
+
+    let listed = |result: anyhow::Result<serde_json::Value>| {
+        result.expect("thread list")["threads"].to_string()
+    };
+    let beta_rows = listed(
+        call_service(
+            &ryeos_ui::handlers::ui_threads::DESCRIPTOR,
+            &state,
+            beta_seat,
+            json!({}),
+        )
+        .await,
+    );
+    assert!(
+        !beta_rows.contains("T-alpha-list"),
+        "B lists none of A's threads: {beta_rows}"
+    );
+    assert!(
+        beta_rows.contains("T-beta-list"),
+        "B lists its own: {beta_rows}"
+    );
+
+    let alpha_rows = listed(
+        call_service(
+            &ryeos_ui::handlers::ui_threads::DESCRIPTOR,
+            &state,
+            alpha_seat,
+            json!({}),
+        )
+        .await,
+    );
+    assert!(
+        alpha_rows.contains("T-alpha-list"),
+        "A lists its own: {alpha_rows}"
+    );
+    assert!(
+        !alpha_rows.contains("T-beta-list"),
+        "A lists none of B's threads: {alpha_rows}"
+    );
+}
+
+#[tokio::test]
+async fn another_principals_seat_reads_none_of_its_raw_timeline() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let checkout = tempfile::TempDir::new().unwrap();
+    create_thread(&state, "T-alpha-raw", ALPHA, checkout.path(), unstated());
+    append_event(&state, "T-alpha-raw");
+    let beta_seat = seat_on(&state, BETA, checkout.path());
+    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
+    let state = Arc::new(state);
+    let params = json!({
+        "chain_root_id": "T-alpha-raw",
+        "from_chain_seq": 1,
+        "to_chain_seq": 200,
+    });
+
+    let read = call_service(
+        &ryeos_ui::handlers::ui_timeline_raw::DESCRIPTOR,
+        &state,
+        beta_seat,
+        params.clone(),
+    )
+    .await;
+    assert!(
+        is_not_found(&read),
+        "A's raw events must be NotFound to B: {read:?}"
+    );
+
+    let own = call_service(
+        &ryeos_ui::handlers::ui_timeline_raw::DESCRIPTOR,
+        &state,
+        alpha_seat,
+        params,
+    )
+    .await
+    .expect("A reads its own raw events");
+    assert!(
+        own["events"]
+            .as_array()
+            .is_some_and(|events| !events.is_empty()),
+        "A's raw read returns its events: {own}"
+    );
+}
+
+#[tokio::test]
+async fn another_principals_seat_reads_none_of_its_folded_timeline() {
+    // The signed timeline definition is loaded from the live bundle engine.
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
+    let checkout = tempfile::TempDir::new().unwrap();
+    create_thread(&state, "T-alpha-fold", ALPHA, checkout.path(), unstated());
+    append_event(&state, "T-alpha-fold");
+    let beta_seat = seat_on(&state, BETA, checkout.path());
+    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
+    let state = Arc::new(state);
+    let params = json!({"chain_root_id": "T-alpha-fold", "limit": 50});
+
+    let read = call_service(
+        &ryeos_ui::handlers::ui_timeline::DESCRIPTOR,
+        &state,
+        beta_seat,
+        params.clone(),
+    )
+    .await;
+    assert!(
+        is_not_found(&read),
+        "A's timeline must be NotFound to B: {read:?}"
+    );
+
+    let own = call_service(
+        &ryeos_ui::handlers::ui_timeline::DESCRIPTOR,
+        &state,
+        alpha_seat,
+        params,
+    )
+    .await
+    .expect("A reads its own timeline");
+    assert!(own["items"].is_array(), "A's timeline returns items: {own}");
 }
