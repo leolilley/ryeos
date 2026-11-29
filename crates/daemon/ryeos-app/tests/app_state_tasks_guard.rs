@@ -103,7 +103,10 @@ fn production_sources(directory: &Path, out: &mut Vec<PathBuf>) {
         };
         let name = entry.file_name().to_string_lossy().into_owned();
         if kind.is_dir() {
-            if matches!(name.as_str(), "tests" | "target" | "benches" | "examples") {
+            if matches!(
+                name.as_str(),
+                "tests" | "target" | "benches" | "examples" | "test_support"
+            ) {
                 continue;
             }
             production_sources(&path, out);
