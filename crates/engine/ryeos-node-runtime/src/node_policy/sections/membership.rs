@@ -356,6 +356,37 @@ mod tests {
     }
 
     #[test]
+    fn every_missing_class_field_is_refused() {
+        for key in [
+            "admitted_through",
+            "scope_ceiling",
+            "surface",
+            "execute_allowlist",
+            "runtime_cap_bundles_reviewed",
+            "interpreter_products",
+        ] {
+            let mut class = class();
+            class.as_object_mut().unwrap().remove(key);
+            let message = refusal(&body(class));
+            assert!(message.contains(key), "{key}: {message}");
+        }
+        let mut class = class();
+        class["self_enrolment"]
+            .as_object_mut()
+            .unwrap()
+            .remove("enabled");
+        assert!(MembershipPolicySection.parse(&ctx(), &body(class)).is_err());
+        for key in ["schema", "classes"] {
+            let mut body = body(class());
+            body.as_object_mut().unwrap().remove(key);
+            assert!(
+                MembershipPolicySection.parse(&ctx(), &body).is_err(),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
     fn missing_lifetime_and_flags_are_refused() {
         for key in [
             "lifetime",
@@ -514,6 +545,24 @@ mod tests {
         let message = format!("{:#}", check_generation(&policies).unwrap_err());
         assert!(
             message.contains("membership_requires_durable_storage") && message.contains("`hosted`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn the_hosted_node_profile_refuses_a_membership_class() {
+        let raw = std::fs::read_to_string(
+            ryeos_engine::test_support::workspace_root()
+                .join("bundles/.ai/node/init/profiles/hosted-node.yaml"),
+        )
+        .unwrap();
+        let profile: crate::node_policy::generation::NodeInitProfile =
+            serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw)).unwrap();
+        let mut policies = profile.policies().clone();
+        policies.insert(SECTION_NAME.into(), body(class()));
+        let message = format!("{:#}", check_generation(&policies).unwrap_err());
+        assert!(
+            message.contains("membership_requires_durable_storage"),
             "{message}"
         );
     }
