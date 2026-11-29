@@ -11,6 +11,13 @@
 //! turn not yet launched) the tail waits on a short replay poll — the
 //! only place bounded polling is acceptable, because nothing is
 //! executing to publish events.
+//!
+//! Owning the chain root admits the tail, not every thread in the chain: a
+//! chain can hold threads another principal requested, and their events are
+//! left out of the feed, replayed or live. The cursor still advances over
+//! them, so a resume never replays them and never stalls on them.
+
+use std::collections::HashMap;
 
 use crate::route_error::RouteDispatchError;
 use crate::routes::invocation::{
@@ -18,6 +25,7 @@ use crate::routes::invocation::{
     RouteInvocationContract, RouteInvocationOutput, RouteInvocationResult,
 };
 use ryeos_app::event_store_service::EventReplayParams;
+use ryeos_app::state::AppState;
 use ryeos_app::stream_envelope::RouteStreamEnvelope;
 
 use super::stream_helpers::*;
@@ -34,6 +42,29 @@ static CHAIN_TAIL_CONTRACT: RouteInvocationContract = RouteInvocationContract {
 };
 
 const BETWEEN_TURNS_POLL_MS: u64 = 1500;
+
+/// Which threads of the chain the tailing principal requested, read once per
+/// thread. A thread that cannot be read, or names no requester, is not the
+/// principal's.
+struct ThreadOwners {
+    state: AppState,
+    principal_id: String,
+    seen: HashMap<String, bool>,
+}
+
+impl ThreadOwners {
+    fn admits(&mut self, thread_id: &str) -> bool {
+        if let Some(owned) = self.seen.get(thread_id) {
+            return *owned;
+        }
+        let owned = matches!(
+            self.state.state_store.get_thread(thread_id),
+            Ok(Some(detail)) if detail.requested_by.as_deref() == Some(self.principal_id.as_str())
+        );
+        self.seen.insert(thread_id.to_owned(), owned);
+        owned
+    }
+}
 
 #[axum::async_trait]
 impl CompiledRouteInvocation for CompiledChainTailInvocation {
@@ -87,6 +118,11 @@ impl CompiledChainTailInvocation {
         if principal.id != requested_by {
             return Err(RouteDispatchError::NotFound);
         }
+        let mut owners = ThreadOwners {
+            state: ctx.state.clone(),
+            principal_id: principal.id.clone(),
+            seen: HashMap::new(),
+        };
 
         let hub = ctx.state.event_streams.clone();
         let events_svc = ctx.state.events.clone();
@@ -138,6 +174,9 @@ impl CompiledChainTailInvocation {
                                     head_thread = ev.thread_id.clone();
                                     sub.follow(&head_thread);
                                 }
+                                if !owners.admits(&ev.thread_id) {
+                                    continue;
+                                }
                                 yield Ok(envelope_for_persisted_floored(ev, floor.as_deref()));
                             }
                             if page.next_cursor.is_none() {
@@ -168,7 +207,11 @@ impl CompiledChainTailInvocation {
                     .await;
                     match received {
                         Ok(Ok(ev)) => {
+                            let admitted = owners.admits(&ev.thread_id);
                             if is_ephemeral(&ev) {
+                                if !admitted {
+                                    continue;
+                                }
                                 yield Ok(envelope_for_persisted_floored(&ev, floor.as_deref()));
                                 continue;
                             }
@@ -176,7 +219,9 @@ impl CompiledChainTailInvocation {
                                 continue;
                             }
                             cursor = ev.chain_seq;
-                            yield Ok(envelope_for_persisted_floored(&ev, floor.as_deref()));
+                            if admitted {
+                                yield Ok(envelope_for_persisted_floored(&ev, floor.as_deref()));
+                            }
                             if is_terminal(&ev.event_type) {
                                 // Thread settled; chain may continue —
                                 // fall back to replay-discovery.
