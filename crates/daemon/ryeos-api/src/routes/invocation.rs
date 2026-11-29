@@ -68,6 +68,9 @@ pub(crate) const SIGNED_REQUEST_DIGEST_METADATA_KEY: &str = "signed_request_dige
 /// node that forwarded a delegated request.
 pub(crate) const DELEGATED_VIA_METADATA_KEY: &str = "delegated_via";
 
+/// Metadata key under which the `ryeos_signed` verifier records the
+/// membership class it resolved for the caller.
+pub(crate) const MEMBER_CLASS_METADATA_KEY: &str = "member_class";
 /// Metadata key under which the `ryeos_signed` verifier records, as a JSON
 /// array, the scopes the forwarding node's own grant holds.
 pub(crate) const FORWARDING_SCOPES_METADATA_KEY: &str = "forwarding_scopes";
@@ -123,6 +126,7 @@ impl RoutePrincipal {
             .with_signed_request_digest(signed_request_digest)
             .with_delegated_via(self.metadata.get(DELEGATED_VIA_METADATA_KEY).cloned())
             .with_source_address(self.source_address)
+            .with_member_class(self.metadata.get(MEMBER_CLASS_METADATA_KEY).cloned())
             .with_forwarding_scopes(
                 self.metadata
                     .get(FORWARDING_SCOPES_METADATA_KEY)
