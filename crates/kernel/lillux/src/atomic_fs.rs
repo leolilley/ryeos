@@ -111,6 +111,66 @@ pub fn atomic_write_with_mode(target: &Path, data: &[u8], mode: u32) -> AtomicMu
     }
 }
 
+/// Open `target` for appending, creating it if it is absent, with exactly
+/// `mode`. The mode is applied to the open descriptor after creation and on
+/// every open of an existing file, so the process umask never decides it. A
+/// symlink at `target` is refused.
+pub fn open_append_exact_mode(target: &Path, mode: u32) -> Result<fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let file = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(mode)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(target)
+            .map_err(|error| anyhow::anyhow!("open {} for append: {error}", target.display()))?;
+        crate::secure_fs::set_open_regular_file_mode(&file, mode)?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (target, mode);
+        anyhow::bail!("mode-exact append files are unavailable on this platform")
+    }
+}
+
+/// Create the directory `dir` with exactly `mode` when it is absent; its
+/// parent must exist. An existing directory is left as it is: its mode is
+/// its creator's.
+pub fn create_dir_exact_mode(dir: &Path, mode: u32) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+        match fs::DirBuilder::new().mode(mode).create(dir) {
+            Ok(()) => fs::set_permissions(dir, fs::Permissions::from_mode(mode))
+                .map_err(|error| anyhow::anyhow!("set the mode of {}: {error}", dir.display())),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists && dir.is_dir() => Ok(()),
+            Err(error) => anyhow::bail!("create {}: {error}", dir.display()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (dir, mode);
+        anyhow::bail!("mode-exact directories are unavailable on this platform")
+    }
+}
+
+/// Set the process umask, returning the previous one. The umask is process
+/// wide: only a test that runs alone in its own process may use this.
+#[cfg(all(unix, feature = "test-support"))]
+pub fn set_process_umask_for_test(mask: u32) -> u32 {
+    unsafe { libc::umask(mask as libc::mode_t) as u32 }
+}
+
+/// The permission bits of `path`, not following a final symlink. For tests.
+#[cfg(all(unix, feature = "test-support"))]
+pub fn permission_mode_for_test(path: &Path) -> std::io::Result<u32> {
+    use std::os::unix::fs::PermissionsExt as _;
+    Ok(fs::symlink_metadata(path)?.permissions().mode() & 0o7777)
+}
+
 /// Atomically replace `target` with private data.
 ///
 /// On Unix the temporary file is created as `0600` before any bytes are
@@ -501,9 +561,66 @@ fn injected_parent_sync_result() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A file name longer than the cap a quarantine name can record.
+///
+/// Returned (inside an `anyhow::Error`, downcastable) by
+/// [`require_name_within_quarantine_cap`] so a caller refuses an over-cap
+/// name when it is declared or planned, never in the middle of an apply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameOverQuarantineCap {
+    pub path: std::path::PathBuf,
+    pub len: usize,
+    pub cap: usize,
+}
+
+impl std::fmt::Display for NameOverQuarantineCap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "file name of {} bytes at `{}` is longer than the {} bytes a quarantine name can record",
+            self.len,
+            self.path.display(),
+            self.cap
+        )
+    }
+}
+
+impl std::error::Error for NameOverQuarantineCap {}
+
+/// Refuse a path whose final component (the file name, extension included)
+/// is longer than [`crate::QUARANTINE_ORIGINAL_NAME_MAX`] bytes.
+pub fn require_name_within_quarantine_cap(path: &Path) -> Result<()> {
+    let Some(name) = path.file_name() else {
+        return Ok(());
+    };
+    let len = name.len();
+    let cap = crate::QUARANTINE_ORIGINAL_NAME_MAX;
+    if len > cap {
+        return Err(NameOverQuarantineCap {
+            path: path.to_path_buf(),
+            len,
+            cap,
+        }
+        .into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_cap_accepts_exact_and_refuses_one_over() {
+        let cap = crate::QUARANTINE_ORIGINAL_NAME_MAX;
+        let ok = Path::new("/a/b").join("x".repeat(cap));
+        require_name_within_quarantine_cap(&ok).unwrap();
+        let over = Path::new("/a/b").join("x".repeat(cap + 1));
+        let err = require_name_within_quarantine_cap(&over).unwrap_err();
+        let typed = err.downcast_ref::<NameOverQuarantineCap>().unwrap();
+        assert_eq!((typed.len, typed.cap, &typed.path), (cap + 1, cap, &over));
+        assert!(err.to_string().contains(&cap.to_string()));
+    }
 
     #[cfg(unix)]
     fn fail_next_parent_sync() {
