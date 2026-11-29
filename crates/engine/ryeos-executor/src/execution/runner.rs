@@ -2165,7 +2165,32 @@ fn fail_settled_unattached_thread(
     outcome_code: &str,
     launch_owner: &str,
 ) -> Result<ExecutionCleanupOutcome> {
-    let outcome = fail_thread_static_owned(state, thread_id, outcome_code, launch_owner)?;
+    fail_settled_unattached_thread_with_error(
+        state,
+        thread_id,
+        outcome_code,
+        json!({ "code": outcome_code }),
+        launch_owner,
+    )
+}
+
+/// [`fail_settled_unattached_thread`] with an explicit error payload, so the
+/// failed terminal keeps the reason the launch ended.
+fn fail_settled_unattached_thread_with_error(
+    state: &AppState,
+    thread_id: &str,
+    outcome_code: &str,
+    error_payload: serde_json::Value,
+    launch_owner: &str,
+) -> Result<ExecutionCleanupOutcome> {
+    let outcome = fail_thread_static_owned_with_error(
+        state,
+        thread_id,
+        outcome_code,
+        error_payload,
+        None,
+        launch_owner,
+    )?;
     if matches!(outcome, ExecutionCleanupOutcome::PreservedForShutdown) {
         return Ok(outcome);
     }
@@ -3815,6 +3840,88 @@ fn prepare_sparse_input_mount_target(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod engine_error_payload_tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct Layer(&'static str, Option<Box<dyn std::error::Error + 'static>>);
+
+    impl std::fmt::Display for Layer {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    impl std::error::Error for Layer {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1.as_deref()
+        }
+    }
+
+    fn chain(texts: &[&'static str]) -> Layer {
+        let mut inner: Option<Box<dyn std::error::Error + 'static>> = None;
+        for text in texts.iter().rev() {
+            inner = Some(Box::new(Layer(text, inner.take())));
+        }
+        *inner.unwrap().downcast::<Layer>().map_err(|_| ()).unwrap()
+    }
+
+    /// The terminal keeps the code, the failing step and the reason (the cause
+    /// chain, outermost first), not the bare code an operator could not use.
+    #[test]
+    fn an_engine_error_keeps_its_step_and_reason() {
+        let error = chain(&[
+            "spawn item",
+            "subprocess launch failed",
+            "isolation adapter refused launch: prepare mount /x/.ai/tools/a: inspect source-backed sandbox mount target: No such file or directory",
+        ]);
+        let payload = engine_error_payload("spawn", &error);
+        assert_eq!(payload["code"], "engine_error");
+        assert_eq!(payload["step"], "spawn");
+        let reason = payload["reason"].as_str().unwrap();
+        assert!(reason.starts_with("spawn item: subprocess launch failed: isolation adapter"));
+        assert!(reason.contains("inspect source-backed sandbox mount target"));
+    }
+
+    #[test]
+    fn a_wrapper_that_repeats_its_inner_error_is_not_repeated() {
+        let error = chain(&["spawn item", "spawn item", "cause"]);
+        let payload = engine_error_payload("spawn", &error);
+        assert_eq!(payload["reason"], "spawn item: cause");
+    }
+
+    #[test]
+    fn environment_assignments_are_redacted_and_the_reason_is_bounded() {
+        let error = chain(&["launch failed with RYEOS_SECRET=hunter2 and PATH=/usr/bin; went on"]);
+        let payload = engine_error_payload("spawn", &error);
+        let reason = payload["reason"].as_str().unwrap();
+        assert!(!reason.contains("hunter2"), "{reason}");
+        assert!(reason.contains("RYEOS_SECRET=<redacted>"), "{reason}");
+        assert!(reason.contains("PATH=<redacted>"), "{reason}");
+        assert!(reason.contains("went on"), "{reason}");
+
+        let long: &'static str = Box::leak("é".repeat(5000).into_boxed_str());
+        let payload = engine_error_payload("spawn", &chain(&[long]));
+        let reason = payload["reason"].as_str().unwrap();
+        assert!(reason.len() <= 1024 + 3, "bounded: {}", reason.len());
+        assert!(reason.ends_with("..."));
+    }
+
+    /// Both engine_error sites of a launch record the payload, not a bare code.
+    #[test]
+    fn both_spawn_failure_sites_record_the_reason() {
+        let source = include_str!("runner.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        assert_eq!(
+            production.matches("engine_error_payload(\"spawn\"").count(),
+            2,
+            "the detached and the waited spawn failures"
+        );
+        assert!(!production.contains("guard.fail_thread(\"engine_error\")"));
+    }
 }
 
 #[cfg(test)]
@@ -6057,18 +6164,20 @@ pub async fn run_and_wait(
         Ok(Ok(s)) => s,
         Ok(Err(err)) => {
             tracing::error!(error = ?err, "engine error while spawning waited execution");
+            let payload = engine_error_payload("spawn", &err);
             if err.contact_is_settled() {
-                let outcome = fail_settled_unattached_thread(
+                let outcome = fail_settled_unattached_thread_with_error(
                     &state,
                     &created.thread_id,
                     "engine_error",
+                    payload,
                     &wait_launch_owner,
                 )?;
                 if outcome.disarms_guard() {
                     guard.mark_finalized();
                 }
             } else {
-                guard.fail_thread("engine_error");
+                guard.fail_thread_with_error("engine_error", payload);
             }
             guard.cleanup();
             return Err(err.into_error());
@@ -7534,15 +7643,24 @@ async fn dispatch_detached_bg_task(
                 error = ?err,
                 "engine error during spawn"
             );
+            let payload = engine_error_payload("spawn", &err);
             let cleanup = if err.contact_is_settled() {
-                fail_settled_unattached_thread(
+                fail_settled_unattached_thread_with_error(
                     &bg_state,
                     &bg_thread_id,
                     "engine_error",
+                    payload,
                     &launch_owner,
                 )
             } else {
-                fail_thread_static_owned(&bg_state, &bg_thread_id, "engine_error", &launch_owner)
+                fail_thread_static_owned_with_error(
+                    &bg_state,
+                    &bg_thread_id,
+                    "engine_error",
+                    payload,
+                    None,
+                    &launch_owner,
+                )
             };
             if let Err(cleanup_error) = cleanup {
                 tracing::error!(
@@ -8240,6 +8358,69 @@ async fn dispatch_detached_bg_task(
     // Drop the Arc<TempDirGuard>. If this is the last holder, the
     // directory is removed by the TempDirGuard Drop impl.
     drop(bg_temp_dir);
+}
+
+/// The error a launch that ended in `engine_error` records: the code, the step
+/// that failed and the reason, so an operator can read why from the thread
+/// without the daemon's own log. The reason is the error's cause chain, with
+/// every `NAME=value` environment-style assignment reduced to `NAME=<redacted>`
+/// and the text bounded; it never carries a request or tool input.
+fn engine_error_payload(
+    step: &str,
+    error: &(dyn std::error::Error + 'static),
+) -> serde_json::Value {
+    const MAX_REASON_BYTES: usize = 1024;
+    let mut parts = Vec::new();
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(link) = current {
+        let text = link.to_string();
+        // A wrapper that prints only its inner error repeats it.
+        if parts.last() != Some(&text) {
+            parts.push(text);
+        }
+        current = link.source();
+    }
+    let reason = redact_environment_assignments(&parts.join(": "));
+    let reason = if reason.len() > MAX_REASON_BYTES {
+        let mut end = MAX_REASON_BYTES;
+        while !reason.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}...", &reason[..end])
+    } else {
+        reason
+    };
+    json!({ "code": "engine_error", "step": step, "reason": reason })
+}
+
+/// `NAME=value` with an upper-case `NAME` becomes `NAME=<redacted>`: an
+/// environment value, which may be a secret, is never recorded.
+fn redact_environment_assignments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(eq) = rest.find('=') {
+        let (before, after) = rest.split_at(eq);
+        let name_start = before
+            .rfind(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+            .map_or(0, |i| i + 1);
+        let name = &before[name_start..];
+        if name.len() >= 2 && name.starts_with(|c: char| c.is_ascii_uppercase()) {
+            out.push_str(&before[..name_start]);
+            out.push_str(name);
+            out.push_str("=<redacted>");
+            let value = &after[1..];
+            let end = value
+                .find(|c: char| c.is_whitespace() || c == ',' || c == ';' || c == '"' || c == '\'')
+                .unwrap_or(value.len());
+            rest = &value[end..];
+        } else {
+            out.push_str(before);
+            out.push('=');
+            rest = &after[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn fail_thread_static_owned(
