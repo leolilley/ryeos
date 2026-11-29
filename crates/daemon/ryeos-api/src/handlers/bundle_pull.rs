@@ -1065,7 +1065,7 @@ pub async fn handle(
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
     // The URL is fetched by the node, so the service is the operator's alone,
-    // judged before the request is read; `operator_caller` then also refuses a
+    // judged before anything is fetched; `operator_caller` then also refuses a
     // forwarded request, which a publication pull never accepts.
     ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)
         .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
