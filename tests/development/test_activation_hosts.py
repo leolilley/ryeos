@@ -20,7 +20,7 @@ ACTIVATION_SCHEMA_PREFIX = "ryeos.external_content_activation"
 # Known mismatches, each with the row that settles it. A pair listed here that
 # no longer mismatches fails the test, so an exception cannot outlive its fix.
 KNOWN_UNADMITTED = {
-    ("hosted-controller", "codex", "github.com"): "W-51",
+    ("hosted-controller", "codex", "github.com"): "W-52",
 }
 
 
