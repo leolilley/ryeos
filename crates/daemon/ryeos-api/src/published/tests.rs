@@ -143,3 +143,27 @@ fn the_index_sequence_moves_only_when_the_entries_change_and_survives_a_restart(
     // goes up.
     assert_eq!(index_sequence(app_root.path(), "aa").unwrap(), 3);
 }
+
+#[test]
+fn the_index_state_is_private_and_an_unreadable_one_is_refused_not_reset() {
+    let app_root = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir_all(
+        ryeos_engine::roots::RuntimeRoot::new(app_root.path().to_path_buf()).state(),
+    )
+    .unwrap();
+    assert_eq!(index_sequence(app_root.path(), "aa").unwrap(), 1);
+    let path = index_state_path(app_root.path());
+    assert_eq!(
+        lillux::permission_mode_for_test(&path).unwrap() & 0o777,
+        0o600
+    );
+
+    lillux::atomic_fs::atomic_write_private(&path, b"not json").unwrap();
+    let error = index_sequence(app_root.path(), "bb").unwrap_err();
+    assert!(error.contains("unreadable"), "{error}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"not json",
+        "the state is left as it was"
+    );
+}

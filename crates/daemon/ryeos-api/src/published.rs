@@ -501,10 +501,15 @@ fn index_sequence(app_root: &Path, entries_digest: &str) -> Result<u64, String> 
         .clone();
     let _held = guard.lock().unwrap_or_else(|p| p.into_inner());
     let path = index_state_path(app_root);
-    let current: IndexState = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
+    // A missing state starts the sequence; a state that is present and
+    // unreadable is refused, never reset, because a reset sequence would be
+    // refused by every puller that has seen a higher one.
+    let current: IndexState = match std::fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|e| format!("the index state at {} is unreadable: {e}", path.display()))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => IndexState::default(),
+        Err(error) => return Err(format!("read the index state: {error}")),
+    };
     if current.sequence > 0 && current.entries_digest == entries_digest {
         return Ok(current.sequence);
     }
@@ -513,14 +518,68 @@ fn index_sequence(app_root: &Path, entries_digest: &str) -> Result<u64, String> 
         entries_digest: entries_digest.to_owned(),
     };
     let text = serde_json::to_string(&next).map_err(|e| format!("encode the index state: {e}"))?;
-    lillux::atomic_fs::atomic_write(&path, text.as_bytes())
+    lillux::atomic_fs::atomic_write_private(&path, text.as_bytes())
         .map_err(|e| format!("write the index state: {e}"))?;
     Ok(next.sequence)
 }
 
+/// The bundle manifest's path inside a frozen export.
+const BUNDLE_MANIFEST_PATH: &str = ".ai/manifest.yaml";
+
+type Requires = Arc<Vec<ryeos_engine::bundle_requirement::BundleRequirement>>;
+
+/// Cached by export manifest hash, up to one per entry an index can list.
+fn requires_cache() -> &'static Mutex<HashMap<String, Requires>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Requires>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// The `requires_bundles` of the bundle manifest a frozen export carries, read
+/// from the store, checked against its entry hash and parsed by the same
+/// reader the puller uses. It depends only on hash-checked bytes, so it is
+/// cached by the export manifest's hash.
+fn frozen_requires(app: &AppState, loaded: &LoadedManifest) -> Result<Requires, String> {
+    let key = loaded.closure.manifest_hash().to_owned();
+    if let Some(found) = requires_cache()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&key)
+    {
+        return Ok(found.clone());
+    }
+    let entry = loaded
+        .manifest
+        .entries
+        .iter()
+        .find(|entry| entry.path == BUNDLE_MANIFEST_PATH)
+        .ok_or_else(|| format!("the export has no {BUNDLE_MANIFEST_PATH}"))?;
+    let bytes = with_cas(app, |cas| cas.get_blob_bounded(&entry.hash, entry.size))
+        .map_err(|error| format!("read the bundle manifest: {error:#}"))?
+        .ok_or_else(|| "the bundle manifest is not in the store".to_owned())?;
+    if lillux::sha256_hex(&bytes) != entry.hash {
+        return Err("the bundle manifest does not hash to its entry".into());
+    }
+    let text =
+        std::str::from_utf8(&bytes).map_err(|_| "the bundle manifest is not UTF-8".to_owned())?;
+    let manifest = ryeos_bundle::manifest::parse_manifest_text(
+        text,
+        Path::new(BUNDLE_MANIFEST_PATH),
+        &loaded.manifest.bundle_name,
+    )
+    .map_err(|error| format!("the bundle manifest: {error:#}"))?;
+    let requires = Arc::new(manifest.requires_bundles);
+    let mut cache = requires_cache().lock().unwrap_or_else(|p| p.into_inner());
+    if cache.len() >= ryeos_engine::trust::MAX_INDEX_ENTRIES {
+        cache.clear();
+    }
+    cache.insert(key, requires.clone());
+    Ok(requires)
+}
+
 /// The node-signed index of the live publications, by name and version. It is
-/// derived here from the same checks `list` applies, and each entry's
-/// publisher is read from the frozen manifest the record binds.
+/// derived here from the same checks `list` applies; each entry's publisher is
+/// read from the frozen manifest the record binds, and its requirements from
+/// the bundle manifest that frozen manifest carries.
 fn index(app: &AppState) -> Result<Served, Refused> {
     let node_key = app.identity.signing_key().verifying_key();
     let ledger =
@@ -543,6 +602,13 @@ fn index(app: &AppState) -> Result<Served, Refused> {
                 continue;
             }
         };
+        let requires = match frozen_requires(app, &loaded) {
+            Ok(requires) => requires,
+            Err(error) => {
+                tracing::warn!(id = %stored.record.id, error = %error, "a publication is left out of the index: its bundle manifest is unreadable");
+                continue;
+            }
+        };
         let record_hash = stored.record.body_hash().map_err(Refused::from_refusal)?;
         entries.push(IndexEntry {
             lane: IndexLane::Publication,
@@ -551,14 +617,16 @@ fn index(app: &AppState) -> Result<Served, Refused> {
             name: stored.record.bundle_name.clone(),
             version: stored.record.version.clone(),
             publisher: loaded.manifest.publisher_fingerprint.clone(),
-            requires: Vec::new(),
+            requires: requires.as_ref().clone(),
             node_major_minor: series.clone(),
             not_after: stored.record.not_after.clone(),
         });
     }
-    entries.sort();
-    // Two live publications of one `(name, version)` cannot both be listed; the
-    // older id wins and the other is left out until the first is retired.
+    // The index is ordered by (name, version). The sort is stable over the
+    // ledger's publication order, so of two live publications of one
+    // `(name, version)` the earlier published is listed and the other is left
+    // out until the first is retired.
+    entries.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
     entries
         .dedup_by(|later, earlier| later.name == earlier.name && later.version == earlier.version);
     let mut body = PublicationIndexBody {

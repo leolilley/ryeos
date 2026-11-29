@@ -22,14 +22,13 @@ use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use super::publication::{is_publication_hash, is_publication_id};
+use crate::bundle_requirement::{BundleRequirement, validate_requirements};
 
 /// Schema tag of the index body.
 pub const PUBLICATION_INDEX_SCHEMA: &str = "ryeos.publication-index/v1";
 const INDEX_DOMAIN: &str = "ryeos-publication-index-v1";
 /// Most entries one index carries.
 pub const MAX_INDEX_ENTRIES: usize = 256;
-/// Most requirements one entry carries.
-pub const MAX_INDEX_REQUIRES: usize = 32;
 /// Largest index a puller reads, in bytes.
 pub const MAX_INDEX_BYTES: u64 = 1024 * 1024;
 /// How long an index stays valid after it is generated. A replayed older index
@@ -49,15 +48,6 @@ pub enum IndexLane {
     Native,
 }
 
-/// A bundle one entry requires.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct IndexRequirement {
-    pub name: String,
-    /// Exact (`1.2.3`) or caret (`^1.2`).
-    pub version: String,
-}
-
 /// One bundle version a node serves.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,7 +61,10 @@ pub struct IndexEntry {
     pub version: String,
     /// Fingerprint of the key that signed the bundle, from the frozen manifest.
     pub publisher: String,
-    pub requires: Vec<IndexRequirement>,
+    /// The bundle manifest's `requires_bundles`, copied from the frozen
+    /// manifest: one grammar, order and limit with the manifest field. A hint
+    /// for planning; the puller judges the manifest it fetches.
+    pub requires: Vec<BundleRequirement>,
     /// `<major>.<minor>` of the node build that serves it. A puller on another
     /// series refuses before any fetch.
     pub node_major_minor: String,
@@ -191,13 +184,10 @@ impl PublicationIndexBody {
             if !is_major_minor(&entry.node_major_minor) {
                 return malformed("an entry node_major_minor is not `<major>.<minor>`");
             }
-            if entry.requires.len() > MAX_INDEX_REQUIRES {
-                return malformed("an entry has too many requirements");
-            }
-            for requirement in &entry.requires {
-                if !is_name(&requirement.name) || !is_version(&requirement.version) {
-                    return malformed("a requirement name or version is not canonical");
-                }
+            if let Err(error) = validate_requirements(&entry.requires) {
+                return Err(IndexRefusal::Malformed(format!(
+                    "an entry's requires is not a valid requirement list: {error}"
+                )));
             }
             if lillux::time::unix_secs_from_iso8601(&entry.not_after).is_none() {
                 return malformed("an entry not_after is not a canonical UTC instant");
@@ -428,9 +418,9 @@ mod tests {
         let repeated = body(vec![entry("demo", "1.0.0", 1), entry("demo", "1.0.0", 2)]);
         assert!(repeated.validate_shape().is_err());
         let mut requires = entry("demo", "1.0.0", 1);
-        requires.requires = (0..=MAX_INDEX_REQUIRES)
-            .map(|n| IndexRequirement {
-                name: format!("dep{n}"),
+        requires.requires = (0..=crate::bundle_requirement::MAX_BUNDLE_REQUIREMENTS)
+            .map(|n| BundleRequirement {
+                name: format!("dep{n:03}"),
                 version: "1.0.0".to_owned(),
             })
             .collect();
@@ -439,6 +429,27 @@ mod tests {
             .map(|n| entry(&format!("b{n:04}"), "1.0.0", (n % 200) as u8))
             .collect();
         assert!(body(many).validate_shape().is_err());
+    }
+
+    #[test]
+    fn an_entry_carries_requirements_in_the_manifest_grammar_only() {
+        let requirement = |name: &str, version: &str| BundleRequirement {
+            name: name.to_owned(),
+            version: version.to_owned(),
+        };
+        let mut good = entry("demo", "1.0.0", 1);
+        good.requires = vec![requirement("alpha", "^1.2"), requirement("beta", "2.0.0")];
+        body(vec![good]).validate_shape().unwrap();
+
+        let mut unsorted = entry("demo", "1.0.0", 1);
+        unsorted.requires = vec![requirement("beta", "2.0.0"), requirement("alpha", "^1.2")];
+        let error = body(vec![unsorted]).validate_shape().unwrap_err();
+        assert_eq!(error.code(), "index_malformed");
+
+        let mut range = entry("demo", "1.0.0", 1);
+        range.requires = vec![requirement("alpha", ">=1.0")];
+        let error = body(vec![range]).validate_shape().unwrap_err();
+        assert_eq!(error.code(), "index_malformed");
     }
 
     #[test]
