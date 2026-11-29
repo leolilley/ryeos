@@ -396,9 +396,8 @@ async fn a_judge_result_outside_the_closed_shape_fails_typed_and_its_text_goes_n
         2,
         "the working directive is not run again"
     );
-    assert_eq!(
-        run.bodies[0].to_string().contains(injected),
-        false,
+    assert!(
+        !run.bodies[0].to_string().contains(injected),
         "the judge's text never reached the working directive"
     );
 }
