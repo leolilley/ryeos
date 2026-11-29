@@ -22,6 +22,10 @@ pub const SECRET_FLOOR_WITHHELD: &str = "secret_floor_withheld";
 pub const MINIMUM_MATCHED_BYTES: usize =
     ryeos_runtime::workload_client::MIN_COLLECT_SECRET_FLOOR_BYTES;
 
+/// The fixed text that replaces a secret in a stream or event record served
+/// to a caller that is not the operator.
+pub use ryeos_runtime::workload_client::SECRET_FLOOR_MARKER;
+
 const WITHHELD_SENTENCE: &str = "the answer was withheld from this caller";
 
 /// The typed refusal of an answer the floor withheld. It names neither a
