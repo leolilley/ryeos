@@ -1520,13 +1520,12 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             ctx.app_root,
             ctx.node,
         )?;
+    // Read once: it dates the grant's signed `created_at`, its expiry and the
+    // single-use ceiling, so issue and use measure from one value.
+    let issued_at = lillux::time::unix_secs_now();
     let terms = ryeos_node_runtime::identity::GrantTerms {
         expires_at: policy
-            .expiry_for(
-                class,
-                arguments.lifetime_secs,
-                lillux::time::unix_secs_now(),
-            )
+            .expiry_for(class, arguments.lifetime_secs, issued_at)
             .map_err(|error| anyhow::anyhow!("{}: {error}", error.code()))?,
         authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
             &ctx.request.signer_fingerprint,
@@ -1537,7 +1536,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     // The table decides which arguments a grant may bind.
     super::table::validate_grant_constraints(
         &terms.offline_constraints,
-        policy.single_use_grant_not_after_ceiling(lillux::time::unix_secs_now()),
+        policy.single_use_grant_not_after_ceiling(issued_at),
     )?;
     let subject = match arguments.class {
         GrantClass::RemoteNode => ryeos_node_runtime::identity::AuthorizedKeySubject::RemoteNode {
@@ -1560,7 +1559,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &arguments.scopes,
             &arguments.label,
             &ctx.command_label(),
-            &lillux::time::iso8601_now(),
+            &lillux::time::iso8601_from_unix_secs(issued_at),
             &terms,
             ctx.node,
             ryeos_node_runtime::identity::WildcardPolicy::Reject,

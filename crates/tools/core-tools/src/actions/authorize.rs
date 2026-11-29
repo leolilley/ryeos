@@ -148,6 +148,7 @@ impl AuthorizeClientRequest {
             subject,
             allow_semantic_conversion: self.allow_semantic_conversion,
             offline_constraints,
+            issued_at: lillux::time::unix_secs_now(),
         })
     }
 }
@@ -187,6 +188,10 @@ pub struct AuthorizeClientParams {
     pub allow_semantic_conversion: bool,
     /// Exact-argument constraints the grant is issued with.
     pub offline_constraints: Vec<ryeos_node_runtime::identity::OfflineConstraint>,
+    /// The instant the grant is issued, read once: it dates the grant's
+    /// signed `created_at`, its expiry and the single-use ceiling, so issue
+    /// and use measure from one value.
+    pub issued_at: u64,
 }
 
 impl AuthorizeClientParams {
@@ -216,11 +221,7 @@ pub fn authorize_client_terms(
     ryeos_node_runtime::identity::GrantLifetimeError,
 > {
     Ok(ryeos_node_runtime::identity::GrantTerms {
-        expires_at: policy.expiry_for(
-            params.principal_class(),
-            lifetime_secs,
-            lillux::time::unix_secs_now(),
-        )?,
+        expires_at: policy.expiry_for(params.principal_class(), lifetime_secs, params.issued_at)?,
         authorized_by,
         offline_constraints: params.offline_constraints.clone(),
     })
@@ -470,7 +471,7 @@ fn reconcile_client_grant(
     let fp = lillux::crypto::fingerprint(&params.public_key);
     let key_b64 = base64::engine::general_purpose::STANDARD.encode(params.public_key.as_bytes());
 
-    let now = lillux::time::iso8601_now();
+    let now = lillux::time::iso8601_from_unix_secs(params.issued_at);
 
     let wildcard = if params.allow_wildcard {
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap
@@ -850,6 +851,7 @@ admission_enabled: {admission_enabled}
                 },
                 allow_semantic_conversion: false,
                 offline_constraints: Vec::new(),
+                issued_at: lillux::time::unix_secs_now(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -877,6 +879,7 @@ admission_enabled: {admission_enabled}
                 subject: AuthorizeClientSubject::LocalClient,
                 allow_semantic_conversion: false,
                 offline_constraints: Vec::new(),
+                issued_at: lillux::time::unix_secs_now(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -897,6 +900,7 @@ admission_enabled: {admission_enabled}
                 },
                 allow_semantic_conversion: false,
                 offline_constraints: Vec::new(),
+                issued_at: lillux::time::unix_secs_now(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -919,6 +923,7 @@ admission_enabled: {admission_enabled}
                 },
                 allow_semantic_conversion: true,
                 offline_constraints: Vec::new(),
+                issued_at: lillux::time::unix_secs_now(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -945,6 +950,7 @@ admission_enabled: {admission_enabled}
                 subject: AuthorizeClientSubject::LocalClient,
                 allow_semantic_conversion: true,
                 offline_constraints: Vec::new(),
+                issued_at: lillux::time::unix_secs_now(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -974,6 +980,7 @@ admission_enabled: {admission_enabled}
                 subject: subject.clone(),
                 allow_semantic_conversion: false,
                 offline_constraints: Vec::new(),
+                issued_at: lillux::time::unix_secs_now(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -991,6 +998,7 @@ admission_enabled: {admission_enabled}
                 subject,
                 allow_semantic_conversion: false,
                 offline_constraints: Vec::new(),
+                issued_at: lillux::time::unix_secs_now(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -1019,6 +1027,7 @@ admission_enabled: {admission_enabled}
                 },
                 allow_semantic_conversion: false,
                 offline_constraints: Vec::new(),
+                issued_at: lillux::time::unix_secs_now(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
