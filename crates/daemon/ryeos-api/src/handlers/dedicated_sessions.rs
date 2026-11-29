@@ -7659,6 +7659,7 @@ async fn start_candidate_evaluation(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
+    refuse_reserved_snapshot_parameters(&req.evaluator_parameters)?;
     start_candidate_operation(
         CandidateOperationLaunchRequest {
             chain_root_id: req.chain_root_id,
@@ -7891,6 +7892,39 @@ fn refuse_reserved_base_config(parameters: &Value) -> Result<(), HandlerError> {
         ));
     }
     Ok(())
+}
+
+/// The two snapshot hashes an evaluator judges: the daemon seals them from the
+/// session's verified records (the evaluated generation and its recorded
+/// base), so an evaluation's evidence names the trees that were evaluated, not
+/// trees a caller named. A caller cannot supply either.
+const CANDIDATE_SNAPSHOT_PARAMETER: &str = "candidate_snapshot_hash";
+const BASE_SNAPSHOT_PARAMETER: &str = "base_snapshot_hash";
+
+/// A caller of a candidate evaluation never names the snapshot hashes; the
+/// daemon seals them. Refused before any state is read or anything launched.
+fn refuse_reserved_snapshot_parameters(parameters: &Value) -> Result<(), HandlerError> {
+    for reserved in [CANDIDATE_SNAPSHOT_PARAMETER, BASE_SNAPSHOT_PARAMETER] {
+        if parameters
+            .as_object()
+            .is_some_and(|object| object.contains_key(reserved))
+        {
+            return Err(HandlerError::BadRequest(format!(
+                "evaluator parameters may not name `{reserved}`: the daemon alone seals it from the session's verified records"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn seal_snapshot_hashes(parameters: Value, candidate: &str, base: &str) -> Value {
+    let mut object = match parameters {
+        Value::Object(object) => object,
+        _ => serde_json::Map::new(),
+    };
+    object.insert(CANDIDATE_SNAPSHOT_PARAMETER.to_owned(), json!(candidate));
+    object.insert(BASE_SNAPSHOT_PARAMETER.to_owned(), json!(base));
+    Value::Object(object)
 }
 
 fn seal_base_config(parameters: Value, testimony: Value) -> Value {
@@ -8299,6 +8333,16 @@ async fn start_candidate_operation(
                 changed_paths_testimony(&changed_paths)?,
             )
         }
+    };
+    // An evaluation always judges the verified generation against its recorded
+    // base; both hashes are sealed here, never taken from the caller.
+    let parameters = match &req.purpose {
+        ryeos_app::thread_lifecycle::CandidateOperationPurpose::Evaluate => seal_snapshot_hashes(
+            parameters,
+            &req.candidate_snapshot_hash,
+            &base_snapshot_hash,
+        ),
+        ryeos_app::thread_lifecycle::CandidateOperationPurpose::Integrate { .. } => parameters,
     };
     let base_binding = ryeos_app::thread_lifecycle::AdmittedProjectBinding::from_provenance(
         &base.request_engine,
@@ -11819,9 +11863,11 @@ mod evaluator_contract_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        BaseConfigFacts, CHANGED_PATHS_MAX_BYTES, CHANGED_PATHS_MAX_ENTRIES, base_config_testimony,
-        changed_paths_between, changed_paths_digest, changed_paths_testimony,
-        refuse_reserved_base_config, seal_base_config, seal_changed_paths,
+        BaseConfigFacts, CHANGED_PATHS_MAX_BYTES, CHANGED_PATHS_MAX_ENTRIES,
+        StartCandidateEvaluationRequest, base_config_testimony, changed_paths_between,
+        changed_paths_digest, changed_paths_testimony, refuse_reserved_base_config,
+        refuse_reserved_snapshot_parameters, seal_base_config, seal_changed_paths,
+        seal_snapshot_hashes, start_candidate_evaluation,
     };
 
     fn facts(kind: &str, trusted: bool, hash: &str) -> BaseConfigFacts {
@@ -11915,6 +11961,71 @@ mod tests {
         assert!(refuse_reserved_base_config(&json!(["not", "an", "object"])).is_err());
         refuse_reserved_base_config(&json!({"candidate_snapshot_hash": "a"})).unwrap();
         refuse_reserved_base_config(&serde_json::Value::Null).unwrap();
+    }
+
+    #[test]
+    fn a_caller_cannot_supply_either_snapshot_hash() {
+        for name in ["candidate_snapshot_hash", "base_snapshot_hash"] {
+            let mut parameters = serde_json::Map::new();
+            parameters.insert(name.to_owned(), json!("a".repeat(64)));
+            let error = refuse_reserved_snapshot_parameters(&serde_json::Value::Object(parameters))
+                .expect_err("a caller-named snapshot hash is refused");
+            assert!(format!("{error:?}").contains(name), "{error:?}");
+        }
+        refuse_reserved_snapshot_parameters(&json!({"accept_unchecked": true})).unwrap();
+        refuse_reserved_snapshot_parameters(&serde_json::Value::Null).unwrap();
+    }
+
+    #[test]
+    fn the_sealed_snapshot_hashes_are_the_daemons_values() {
+        let sealed = seal_snapshot_hashes(json!({"accept_unchecked": true}), "c", "b");
+        assert_eq!(
+            sealed,
+            json!({"accept_unchecked": true, "candidate_snapshot_hash": "c", "base_snapshot_hash": "b"})
+        );
+        assert_eq!(
+            seal_snapshot_hashes(serde_json::Value::Null, "c", "b"),
+            json!({"candidate_snapshot_hash": "c", "base_snapshot_hash": "b"})
+        );
+    }
+
+    /// A caller passing another snapshot as the candidate or the base is
+    /// refused by the evaluation service itself, and nothing is launched.
+    #[tokio::test]
+    async fn an_evaluation_naming_its_own_snapshot_hash_is_refused_and_launches_nothing() {
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let state = std::sync::Arc::new(state);
+        for name in ["candidate_snapshot_hash", "base_snapshot_hash"] {
+            let mut parameters = serde_json::Map::new();
+            parameters.insert(name.to_owned(), json!("c".repeat(64)));
+            let request: StartCandidateEvaluationRequest = serde_json::from_value(json!({
+                "chain_root_id": "T-source",
+                "candidate_snapshot_hash": "a".repeat(64),
+                "candidate_validation_hash": "b".repeat(64),
+                "evaluator_item_ref": "tool:ryeos/core/evaluate/declared",
+                "evaluator_parameters": serde_json::Value::Object(parameters),
+                "launch_id": "L-0123456789abcdef0123456789abcdef",
+            }))
+            .unwrap();
+            let context = crate::handler_context::HandlerContext::new_with_authority(
+                "fp:owner".to_owned(),
+                vec!["*".to_owned()],
+                true,
+                None,
+                None,
+            );
+            let error = start_candidate_evaluation(request, context, state.clone())
+                .await
+                .expect_err("a caller-named snapshot hash is refused");
+            assert!(
+                matches!(&error, crate::handler_error::HandlerError::BadRequest(message) if message.contains(name)),
+                "{error:?}"
+            );
+        }
+        assert!(
+            state.state_store.list_threads(100).unwrap().is_empty(),
+            "a refused evaluation launches no thread"
+        );
     }
 
     #[test]

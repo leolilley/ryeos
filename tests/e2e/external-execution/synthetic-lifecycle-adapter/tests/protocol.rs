@@ -6160,8 +6160,6 @@ async fn evaluate_integrate_and_publish_candidate(
     drop(state_authority);
 
     let evaluator_parameters = serde_json::json!({
-        "base_snapshot_hash":base_snapshot_hash,
-        "candidate_snapshot_hash":candidate_snapshot_hash,
         "expect_integration":false,
     });
     let evaluator_launch_id = format!(
@@ -6333,8 +6331,6 @@ async fn evaluate_integrate_and_publish_candidate(
     drop(state_authority);
 
     let integrated_evaluator_parameters = serde_json::json!({
-        "base_snapshot_hash":base_snapshot_hash,
-        "candidate_snapshot_hash":integrated_snapshot_hash,
         "expect_integration":true,
     });
     let integrated_evaluator_launch_id = format!(
