@@ -369,6 +369,27 @@ mod tests {
         );
     }
 
+    /// The case a registry pull meets when the node at the pinned address
+    /// answers `/public-key` with the pinned key but serves an index signed by
+    /// another: the body names the pinned node, the signature is not its.
+    #[test]
+    fn an_index_naming_the_pinned_node_but_signed_by_another_key_is_refused() {
+        let other = SigningKey::from_bytes(&[8; 32]);
+        let forged = ServedIndex::sign(body(vec![entry("demo", "1.0.0", 1)]), &other).unwrap();
+        assert_eq!(
+            forged.body.node_fingerprint,
+            fingerprint(&node()),
+            "the body names the pinned node"
+        );
+        assert_eq!(
+            forged
+                .verify(&node().verifying_key(), NOW + 10)
+                .unwrap_err()
+                .code(),
+            "index_signature_invalid"
+        );
+    }
+
     #[test]
     fn an_edited_index_no_longer_verifies() {
         let mut index = served();
