@@ -38,6 +38,9 @@ pub fn ended_at_end(end_at_ms: Option<i64>, now_ms: i64) -> bool {
 
 /// Reason recorded when the end passed while the node was down.
 pub const REASON_ELAPSED_WHILE_DOWN: &str = "deadline_elapsed_while_down";
+/// Reason recorded when the node came back with the end still ahead but nearer
+/// than the thread's sealed reserve, so a runtime could not settle in time.
+pub const REASON_RESERVE_UNMET_AFTER_RESTART: &str = "deadline_reserve_unmet_after_restart";
 /// Reason recorded when a launch or resume found its end already passed.
 pub const REASON_ELAPSED_BEFORE_LAUNCH: &str = "deadline_elapsed_before_launch";
 

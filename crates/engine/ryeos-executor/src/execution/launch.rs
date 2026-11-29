@@ -4420,6 +4420,22 @@ fn resolve_deadline_hold_back_ms(
         .unwrap_or(0))
 }
 
+/// How a launch binds the thread's deadline reserve.
+#[derive(Debug, PartialEq, Eq)]
+enum ReserveBinding {
+    /// The thread already sealed this reserve; the computed one is ignored.
+    Sealed(u64),
+    /// Nothing sealed yet: seal this launch's computed reserve, once.
+    SealNow(u64),
+}
+
+fn reserve_binding(sealed_ms: Option<u64>, computed_ms: u64) -> ReserveBinding {
+    match sealed_ms {
+        Some(sealed) => ReserveBinding::Sealed(sealed),
+        None => ReserveBinding::SealNow(computed_ms),
+    }
+}
+
 fn capture_managed_descriptor_document(
     path: &Path,
     expected_content_hash: &str,
@@ -6162,6 +6178,11 @@ async fn prepare_managed_launch_authority_in_mode(
             lillux::time::timestamp_millis(),
         )?;
         metadata = metadata.with_deadline_hold_back_ms(deadline_hold_back_ms);
+        // A continuation keeps the reserve its predecessor sealed; a fresh
+        // thread seals its own at its first launch.
+        if let Some(sealed) = metadata_template.and_then(|template| template.deadline_reserve_ms) {
+            metadata = metadata.with_deadline_reserve_ms(sealed);
+        }
         if let Some(scope) = scope {
             metadata = metadata.with_accounting_scope(scope);
         }
@@ -7644,6 +7665,22 @@ async fn run_claimed_thread_row_inner(
         .as_ref()
         .and_then(|metadata| metadata.deadline_hold_back_ms)
         .unwrap_or(0);
+    // The reserve is sealed once, at the thread's first launch, from the limits
+    // this launch just computed. Every later launch of the thread reads the
+    // sealed value, whatever the limits or node caps now say: the run's terms
+    // are the sealed ones, and a resume decision can rely on them.
+    let sealed_reserve_ms = launch_metadata
+        .as_ref()
+        .and_then(|metadata| metadata.deadline_reserve_ms);
+    let bound_reserve_ms =
+        match reserve_binding(sealed_reserve_ms, hard_limits.deadline.reserve_ms()) {
+            ReserveBinding::Sealed(reserve_ms) => reserve_ms,
+            ReserveBinding::SealNow(computed_ms) => state
+                .state_store
+                .seal_launch_deadline_reserve(&thread_id, computed_ms)
+                .map_err(BuildAndLaunchError::Internal)?,
+        };
+    hard_limits.deadline.reserve_seconds = bound_reserve_ms / 1_000;
     // A scheduled fire carries its schedule owner's per-fire ceiling in the
     // daemon-authored fire context, sealed with the admitted request, so the
     // same ceiling applies on recovery and to continuation successors.
@@ -16121,5 +16158,24 @@ mod spawn_error_classification_tests {
             stage_code(anyhow::anyhow!("boom")),
             (Stage::Internal, "internal".to_owned())
         );
+    }
+}
+
+#[cfg(test)]
+mod reserve_binding_tests {
+    use super::{ReserveBinding, reserve_binding};
+
+    #[test]
+    fn a_resume_after_the_limits_changed_uses_the_sealed_reserve() {
+        // The limits now say 5 s; the thread sealed 20 s at its first launch.
+        assert_eq!(
+            reserve_binding(Some(20_000), 5_000),
+            ReserveBinding::Sealed(20_000)
+        );
+    }
+
+    #[test]
+    fn a_first_launch_seals_the_reserve_it_computed() {
+        assert_eq!(reserve_binding(None, 5_000), ReserveBinding::SealNow(5_000));
     }
 }
