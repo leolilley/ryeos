@@ -56,6 +56,7 @@ pub mod process_scopes;
 pub mod remote_delegation;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod runtime_phase_cut;
+pub mod test_ports;
 
 #[cfg(all(unix, feature = "handoff-test-support"))]
 use std::io::Read as _;
@@ -820,6 +821,9 @@ pub struct DaemonHarness {
     pub state_path: PathBuf,
     pub user_space: TempDir,
     pub bind: SocketAddr,
+    /// The loopback port this harness holds for its whole life, so a respawn
+    /// re-binds the same endpoint without racing anything else for it.
+    _port_claim: test_ports::TestPortClaim,
     pub uds_path: PathBuf,
     pub child: Child,
     /// Regular file continuously receiving daemon stderr. A file is used rather
@@ -962,10 +966,10 @@ impl DaemonHarness {
         pre_init(&app_root, user_space.path())?;
         fast_fixture::seal_initialized_state(&app_root)?;
 
-        // Bind `:0` and let the kernel assign an ephemeral port. The
-        // daemon writes the real address back to daemon.json — no
-        // port-pick TOCTOU race across concurrent test binaries.
-        let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        // A port held for the harness's life, outside the kernel's ephemeral
+        // range, so a respawn can re-bind it (see `test_ports`).
+        let port_claim = test_ports::claim_test_port()?;
+        let bind: SocketAddr = port_claim.bind();
         let harness_id = next_harness_id();
         // UDS socket in a temp dir (avoids writing socket into workspace tree)
         let uds_path = state_dir_outer.path().join("ryeosd.sock");
@@ -1019,6 +1023,7 @@ impl DaemonHarness {
             state_path: app_root.to_path_buf(),
             user_space,
             bind: actual_bind,
+            _port_claim: port_claim,
             uds_path,
             child,
             stderr_log_path,
@@ -1400,9 +1405,10 @@ impl DaemonHarness {
             )?;
         }
 
-        // Bind `:0` and read the real address from daemon.json (no
-        // cross-process port-pick race).
-        let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        // A port held for the harness's life, outside the kernel's ephemeral
+        // range, so a respawn can re-bind it (see `test_ports`).
+        let port_claim = test_ports::claim_test_port()?;
+        let bind: SocketAddr = port_claim.bind();
         let harness_id = next_harness_id();
         // UDS socket in a temp dir (avoids writing socket into workspace tree)
         let uds_path = state_dir_outer.path().join("ryeosd.sock");
@@ -1505,6 +1511,7 @@ impl DaemonHarness {
             state_path,
             user_space,
             bind: actual_bind,
+            _port_claim: port_claim,
             uds_path,
             child,
             stderr_log_path,
@@ -1963,9 +1970,9 @@ impl DaemonHarness {
         let mut cmd = ryeosd_command();
         cmd.arg("--app-root")
             .arg(&self.state_path)
-            // The initial disposable daemon records the requested `:0` bind,
-            // while recovery must preserve the resolved endpoint so its peer
-            // can redrive without rewriting route authority.
+            // Recovery re-binds the harness's held port, the endpoint its
+            // peer recorded, so the peer can redrive without rewriting route
+            // authority.
             .arg("--force")
             .arg("--bind")
             .arg(bind.to_string())
@@ -2016,8 +2023,14 @@ impl DaemonHarness {
             "respawned daemon",
             startup_deadline,
         )
-        .await?;
+        .await
+        .map_err(|error| error.context(format!("respawn on the held test port {bind}")))?;
         self.bind = read_actual_bind(&daemon_json)?;
+        anyhow::ensure!(
+            self.bind == bind,
+            "respawned daemon bound {} instead of its held test port {bind}",
+            self.bind
+        );
 
         wait_for_daemon_ready(
             &mut self.child,
@@ -2065,8 +2078,14 @@ impl DaemonHarness {
             "gated respawned daemon",
             startup_deadline,
         )
-        .await?;
+        .await
+        .map_err(|error| error.context(format!("respawn on the held test port {bind}")))?;
         self.bind = read_actual_bind(&daemon_json)?;
+        anyhow::ensure!(
+            self.bind == bind,
+            "respawned daemon bound {} instead of its held test port {bind}",
+            self.bind
+        );
         wait_for_daemon_ready(
             &mut self.child,
             self.bind,
@@ -2169,7 +2188,7 @@ impl DaemonHarness {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
-        // 4. Re-spawn with `:0`; read actual bind from daemon.json.
+        // 4. Re-spawn on the held port; daemon.json confirms the bind.
         let bind = self.bind;
         let harness_id = next_harness_id();
         let stderr_log_path = daemon_stderr_log_path(self._state_dir_outer.path(), harness_id);
@@ -2194,8 +2213,14 @@ impl DaemonHarness {
             "restarted daemon",
             startup_deadline,
         )
-        .await?;
+        .await
+        .map_err(|error| error.context(format!("respawn on the held test port {bind}")))?;
         self.bind = read_actual_bind(&daemon_json)?;
+        anyhow::ensure!(
+            self.bind == bind,
+            "respawned daemon bound {} instead of its held test port {bind}",
+            self.bind
+        );
 
         wait_for_daemon_ready(
             &mut self.child,

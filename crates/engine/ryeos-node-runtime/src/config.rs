@@ -17,6 +17,13 @@ use lillux::PinnedDirectory;
 use ryeos_engine::roots::{InstallRoot, RuntimeRoot};
 use serde::{Deserialize, Serialize};
 
+/// The endpoint a node binds when neither its config file nor `--bind` names
+/// one.
+pub const COMPILED_DEFAULT_BIND: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(
+    std::net::Ipv4Addr::LOCALHOST,
+    7400,
+));
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -229,7 +236,7 @@ impl Config {
         // RyeOS to select an unrequested endpoint. Concurrent local nodes
         // must be configured with distinct explicit endpoints by their
         // operator, exactly as nodes on separate hosts are.
-        let compiled_default: SocketAddr = "127.0.0.1:7400".parse().unwrap();
+        let compiled_default: SocketAddr = COMPILED_DEFAULT_BIND;
 
         // R1: Typed --bind precedence. CLI `--bind` is Option<SocketAddr>;
         // None means the operator omitted it.

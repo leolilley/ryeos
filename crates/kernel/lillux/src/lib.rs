@@ -23,6 +23,7 @@ pub mod signal {
     pub const SIGTERM: i32 = libc::SIGTERM;
     pub const SIGUSR1: i32 = libc::SIGUSR1;
 }
+pub mod local_ports;
 pub mod locks;
 pub mod loopback;
 pub mod network;
