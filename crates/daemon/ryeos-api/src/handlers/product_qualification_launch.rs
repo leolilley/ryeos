@@ -94,6 +94,7 @@ fn launch_error(error: crate::routes::launch::LaunchSpawnError) -> HandlerError 
 /// consumer objects. The stage must outlive that task, not merely the API
 /// response. The task's accepted root owns the durable closure if admitted.
 fn retain_uncertain_consumer_stage_until_task_terminal(
+    state: &AppState,
     task: tokio::task::JoinHandle<Result<(), crate::routes::launch::LaunchSpawnError>>,
     workspace_guard: Arc<ryeos_app::temp_dir_guard::TempDirGuard>,
     thread_id: String,
@@ -104,10 +105,21 @@ fn retain_uncertain_consumer_stage_until_task_terminal(
         Some(workspace_guard),
         thread_id,
     );
-    tokio::spawn(async move {
-        let _publication = publication;
-        let _ = keeper.await;
-    });
+    // The keeper holds the staged CAS lease and the pinned state authority
+    // until the launch task ends, so it runs in the tracker shutdown joins
+    // before the Store closes. A spawn refused after close drops the lease at
+    // once: the launch task is itself tracked and joined, and the staged
+    // objects are recovered with the thread at the next start.
+    if state
+        .state_tasks
+        .spawn(async move {
+            let _publication = publication;
+            let _ = keeper.await;
+        })
+        .is_err()
+    {
+        tracing::warn!("consumer stage keeper not started: the daemon is shutting down");
+    }
 }
 
 fn require_exact_admitted_fixed_pin(
@@ -719,6 +731,7 @@ async fn handle_source(
             Ok(Ok(id)) => id,
             Ok(Err(failure)) => {
                 retain_uncertain_consumer_stage_until_task_terminal(
+                    &state,
                     task,
                     Arc::clone(&workspace_guard),
                     thread_id.clone(),
@@ -746,6 +759,7 @@ async fn handle_source(
     };
     if ready_thread_id != thread_id {
         retain_uncertain_consumer_stage_until_task_terminal(
+            &state,
             task,
             Arc::clone(&workspace_guard),
             thread_id.clone(),
