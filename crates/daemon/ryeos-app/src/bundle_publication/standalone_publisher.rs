@@ -101,6 +101,107 @@ pub fn observe_current_publisher_tool() -> anyhow::Result<ObservedPublisherToolI
     }
 }
 
+/// The only mode a publisher secret (its signing key or the bearer it shares
+/// with the release node's daemon) may carry: readable and writable by its
+/// owning account alone, with no set-id or sticky bits.
+const PRIVATE_SECRET_MODE: u32 = 0o600;
+
+/// Bound on a bearer file. The publisher server separately requires 1 to 4096
+/// bytes once line endings are trimmed.
+pub const MAX_BEARER_FILE_BYTES: u64 = 8 * 1024;
+
+/// Bound on a standalone publisher policy file.
+const MAX_PUBLISHER_POLICY_BYTES: u64 = 1024 * 1024;
+
+/// Open one secret of the constrained publisher boundary: an absolute path
+/// pinned without following any component, a single-link regular file owned
+/// by the reading account, with mode exactly 0600. The caller reads the bytes
+/// through the returned descriptor, so what was checked is what is read.
+pub fn open_private_secret_file(
+    path: &std::path::Path,
+    what: &str,
+) -> anyhow::Result<lillux::PinnedRegularFile> {
+    anyhow::ensure!(path.is_absolute(), "{what} path must be absolute");
+    let file = lillux::open_pinned_regular_file_no_follow(path)
+        .with_context(|| format!("open {what} {}", path.display()))?;
+    file.require_owner(lillux::effective_uid()?)
+        .with_context(|| format!("{what} must be a single-link file owned by this account"))?;
+    let mode = file.observation()?.full_permission_mode()?;
+    anyhow::ensure!(
+        mode == PRIVATE_SECRET_MODE,
+        "{what} must have mode exactly 0600, found {mode:o}"
+    );
+    Ok(file)
+}
+
+/// Read a bearer file through `open_private_secret_file`, trimming one
+/// trailing line ending as the publisher server expects.
+pub fn read_private_bearer_file(
+    path: &std::path::Path,
+) -> anyhow::Result<zeroize::Zeroizing<String>> {
+    let file = open_private_secret_file(path, "publisher bearer file")?;
+    let bytes = zeroize::Zeroizing::new(
+        file.read_stable_bounded(&file.observation()?, MAX_BEARER_FILE_BYTES)
+            .context("read publisher bearer file")?,
+    );
+    let text = std::str::from_utf8(&bytes).context("publisher bearer file is not UTF-8")?;
+    Ok(zeroize::Zeroizing::new(
+        text.trim_end_matches(['\r', '\n']).to_owned(),
+    ))
+}
+
+/// A measured publisher executable proves what runs only when its bytes
+/// cannot change between measurement and exec. The file and every directory
+/// above it must be owned by the administrator and writable by nobody else,
+/// so the node's own account cannot replace it.
+pub fn open_administrator_owned_executable(
+    path: &std::path::Path,
+) -> anyhow::Result<lillux::PinnedRegularFile> {
+    anyhow::ensure!(
+        path.is_absolute(),
+        "publisher executable path must be absolute"
+    );
+    let parent = path
+        .parent()
+        .context("publisher executable path has no parent directory")?;
+    let name = path
+        .file_name()
+        .context("publisher executable path has no file name")?;
+    let directory = lillux::PinnedDirectory::open_owned_hierarchy(parent, 0)
+        .with_context(|| {
+            format!(
+                "publisher executable directory {} and every directory above it must be \
+                 administrator-owned and not group- or other-writable",
+                parent.display()
+            )
+        })?
+        .context("publisher executable directory is absent")?;
+    let file = directory
+        .open_pinned_regular(name, false)?
+        .context("publisher executable is absent")?;
+    file.require_owner(0)
+        .context("publisher executable must be administrator-owned and not writable by others")?;
+    file.require_executable()?;
+    Ok(file)
+}
+
+/// Read a standalone publisher policy without following any path component.
+/// The file must be owned by this account and not writable by others.
+pub fn read_standalone_publisher_policy(
+    path: &std::path::Path,
+) -> anyhow::Result<StandalonePublisherPolicy> {
+    anyhow::ensure!(path.is_absolute(), "publisher policy path must be absolute");
+    let file = lillux::open_pinned_regular_file_no_follow(path)
+        .with_context(|| format!("open standalone publisher policy {}", path.display()))?;
+    file.require_owner(lillux::effective_uid()?)
+        .context("standalone publisher policy must be owned by this account")?;
+    let bytes = file.read_stable_bounded(&file.observation()?, MAX_PUBLISHER_POLICY_BYTES)?;
+    let policy: StandalonePublisherPolicy =
+        serde_json::from_slice(&bytes).context("decode standalone publisher policy")?;
+    policy.validate()?;
+    Ok(policy)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StandalonePublisherPolicy {
@@ -1742,5 +1843,95 @@ mod observed_tool_tests {
         std::fs::write(&executable, b"publisher").unwrap();
         symlink(&executable, &alias).unwrap();
         assert!(observe_publisher_tool(&alias).is_err());
+    }
+}
+
+#[cfg(test)]
+mod publisher_custody_tests {
+    use super::*;
+
+    /// Write `bytes` at `path` with exactly `mode`, through Lillux.
+    fn write_with_mode(path: &std::path::Path, bytes: &[u8], mode: u32) {
+        std::fs::write(path, bytes).unwrap();
+        let file = std::fs::File::open(path).unwrap();
+        lillux::set_open_regular_file_mode(&file, mode).unwrap();
+    }
+
+    #[test]
+    fn a_private_secret_is_accepted_only_at_mode_0600() {
+        let root = tempfile::tempdir().unwrap();
+        let secret = root.path().join("bearer");
+        write_with_mode(&secret, b"token\n", 0o600);
+        assert_eq!(read_private_bearer_file(&secret).unwrap().as_str(), "token");
+        for mode in [0o640, 0o644, 0o400, 0o700, 0o660] {
+            let file = std::fs::File::open(&secret).unwrap();
+            lillux::set_open_regular_file_mode(&file, mode).unwrap();
+            let error = open_private_secret_file(&secret, "publisher bearer file")
+                .unwrap_err()
+                .to_string();
+            assert!(!error.is_empty(), "mode {mode:o} must be refused");
+        }
+    }
+
+    #[test]
+    fn a_private_secret_must_be_named_by_an_absolute_path() {
+        let error =
+            open_private_secret_file(std::path::Path::new("bearer"), "publisher bearer file")
+                .unwrap_err()
+                .to_string();
+        assert!(error.contains("must be absolute"), "{error}");
+    }
+
+    #[test]
+    fn a_private_secret_is_never_read_through_a_symlink() {
+        let root = tempfile::tempdir().unwrap();
+        let secret = root.path().join("key");
+        write_with_mode(&secret, b"secret", 0o600);
+        let directory = lillux::PinnedDirectory::open(root.path()).unwrap().unwrap();
+        directory
+            .create_symlink(
+                std::ffi::OsStr::new("alias"),
+                secret.as_os_str().as_encoded_bytes(),
+            )
+            .unwrap();
+        assert!(
+            open_private_secret_file(&root.path().join("alias"), "publisher signing key").is_err()
+        );
+    }
+
+    #[test]
+    fn a_publisher_executable_the_node_account_can_write_is_refused() {
+        // A test runs as an ordinary account, so its temporary directory is
+        // exactly a node-writable place an executable must never come from.
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("ryeos-bundle-publisher");
+        write_with_mode(&executable, b"publisher", 0o755);
+        let error = open_administrator_owned_executable(&executable)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("administrator-owned"), "{error}");
+    }
+
+    #[test]
+    fn a_publisher_executable_must_be_named_by_an_absolute_path() {
+        assert!(
+            open_administrator_owned_executable(std::path::Path::new("bin/publisher")).is_err()
+        );
+    }
+
+    #[test]
+    fn a_publisher_policy_file_is_read_without_following_links() {
+        let root = tempfile::tempdir().unwrap();
+        let policy = root.path().join("policy.json");
+        write_with_mode(&policy, b"{}", 0o644);
+        let directory = lillux::PinnedDirectory::open(root.path()).unwrap().unwrap();
+        directory
+            .create_symlink(
+                std::ffi::OsStr::new("alias.json"),
+                policy.as_os_str().as_encoded_bytes(),
+            )
+            .unwrap();
+        assert!(read_standalone_publisher_policy(&root.path().join("alias.json")).is_err());
+        assert!(read_standalone_publisher_policy(std::path::Path::new("policy.json")).is_err());
     }
 }
