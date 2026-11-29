@@ -378,3 +378,31 @@ async fn items_revised_refuses_a_forwarded_request_even_from_the_operators_key()
     let text = format!("{error:#}");
     assert!(text.contains("not a forwarded one"), "{text}");
 }
+
+/// Pulling a bundle, reading a signer's trust record and importing an
+/// admitted root are the operator's alone: every other key is refused as a
+/// non-operator before its request is read.
+#[tokio::test]
+async fn bundle_pull_trust_show_and_root_import_refuse_every_key_but_the_operator() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let state = Arc::new(state);
+    for endpoint in [
+        "bundle.pull",
+        "trust.show",
+        "remote.import-admitted-root-advanced",
+    ] {
+        for (label, ctx) in [
+            ("another local key", another_local_key()),
+            ("a foreign remote principal", foreign_remote_principal()),
+        ] {
+            // Empty parameters: the refusal comes before the request is read.
+            let error = call(state.clone(), endpoint, ctx, json!({}))
+                .await
+                .expect_err(label);
+            assert!(
+                is_not_operator_refusal(&error),
+                "{endpoint}, {label}: {error:#}"
+            );
+        }
+    }
+}
