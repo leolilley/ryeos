@@ -2579,9 +2579,24 @@ fn admitted_execution_plan_value(plan: &ExecutionPlan) -> Result<Value> {
 /// The most leaves an outline lists; the rest are summarised by a count.
 const PLAN_OUTLINE_MAX_LEAVES: usize = 512;
 
-/// A plan's leaves as `<json pointer>=<first 12 hex of sha256 of the leaf>`,
-/// sorted, one per line. It names every field path and environment variable
-/// and shows no value, so two outlines differ exactly where two plans do.
+/// Random bytes drawn once per daemon process. Leaf digests are keyed with
+/// them, so a digest in the log cannot be matched against guessed values
+/// offline; two outlines compare within one daemon run, which is where a
+/// launch and its qualification happen.
+fn plan_outline_key() -> &'static [u8; 16] {
+    static KEY: std::sync::OnceLock<[u8; 16]> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let mut key = [0_u8; 16];
+        key[..8].copy_from_slice(&rand::random::<u64>().to_le_bytes());
+        key[8..].copy_from_slice(&rand::random::<u64>().to_le_bytes());
+        key
+    })
+}
+
+/// A plan's leaves as `<json pointer>=<first 12 hex of a keyed sha256 of the
+/// leaf>`, sorted, one per line. It names every field path and environment
+/// variable and shows no value, so two outlines from one daemon run differ
+/// exactly where two plans do.
 pub(crate) fn redacted_plan_outline(plan: &Value) -> String {
     fn walk(pointer: &str, value: &Value, out: &mut Vec<String>) {
         match value {
@@ -2603,7 +2618,9 @@ pub(crate) fn redacted_plan_outline(plan: &Value) -> String {
                 }
             }
             leaf => {
-                let digest = lillux::sha256_hex(leaf.to_string().as_bytes());
+                let mut keyed = plan_outline_key().to_vec();
+                keyed.extend_from_slice(leaf.to_string().as_bytes());
+                let digest = lillux::sha256_hex(&keyed);
                 out.push(format!("{pointer}={}", &digest[..12]));
             }
         }
@@ -6141,6 +6158,18 @@ mod plan_outline_tests {
         assert!(outline.contains("/nodes/0/spec/args/1="));
         assert!(!outline.contains("hunter2"));
         assert!(!outline.contains("/secret/path"));
+    }
+
+    #[test]
+    fn a_leaf_digest_is_keyed_so_it_cannot_be_matched_offline() {
+        let outline = redacted_plan_outline(&json!({"env": {"TOKEN": "hunter2"}}));
+        let unkeyed = lillux::sha256_hex(json!("hunter2").to_string().as_bytes());
+        assert!(!outline.contains(&unkeyed[..12]));
+        // The same plan outlines identically within the process.
+        assert_eq!(
+            outline,
+            redacted_plan_outline(&json!({"env": {"TOKEN": "hunter2"}}))
+        );
     }
 
     #[test]

@@ -979,11 +979,24 @@ fn prove_unguarded(
             &serde_json::to_value(&capsule.artifact_identity)?,
             &serde_json::to_value(current_artifact_identity)?,
         );
+        let plan_hash = |identity: &serde_json::Value| {
+            identity
+                .get("execution_plan_hash")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("absent")
+                .to_owned()
+        };
+        let launch_plan_hash = plan_hash(&serde_json::to_value(&capsule.artifact_identity)?);
+        let current_plan_hash = plan_hash(&serde_json::to_value(current_artifact_identity)?);
         // The verifier that ran no longer matches what is re-derived now: a
         // typed, caller-visible refusal (409), never a server fault. The
         // daemon log carries a redacted outline of each plan, keyed by hash.
         return Err(QualificationRefused::stale(format!(
-            "qualification verifier consistency failed: current.artifact_identity ({fields})"
+            "qualification verifier consistency failed: current.artifact_identity ({fields}); the \
+             daemon log lines of target ryeos_app::plan_outline that carry execution_plan_hash \
+             {launch_plan_hash} (launch, thread {thread}) and {current_plan_hash} (now) list the \
+             plan leaves to compare",
+            thread = terminal.thread_id
         )));
     }
     require_verifier_consistency(
