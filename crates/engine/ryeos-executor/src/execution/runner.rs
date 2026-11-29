@@ -3865,7 +3865,7 @@ fn prepare_sparse_input_mount_target(
 }
 
 #[cfg(test)]
-mod engine_error_payload_tests {
+mod engine_error_diagnostics_tests {
     use super::*;
 
     #[derive(Debug)]
@@ -3891,60 +3891,152 @@ mod engine_error_payload_tests {
         *inner.unwrap().downcast::<Layer>().map_err(|_| ()).unwrap()
     }
 
-    /// The terminal keeps the code, the failing step and the reason (the cause
-    /// chain, outermost first), not the bare code an operator could not use.
+    fn reason_of(texts: &[&'static str]) -> String {
+        engine_error_reason(&chain(texts))
+    }
+
+    /// The thread's terminal error holds only the code and the step; the
+    /// reason never rides on it.
     #[test]
-    fn an_engine_error_keeps_its_step_and_reason() {
-        let error = chain(&[
+    fn the_terminal_holds_only_code_and_step() {
+        let terminal = engine_error_terminal("spawn");
+        assert_eq!(
+            terminal,
+            serde_json::json!({ "code": "engine_error", "step": "spawn" })
+        );
+    }
+
+    /// The reason is the cause chain, outermost first.
+    #[test]
+    fn a_reason_keeps_the_cause_chain() {
+        let reason = reason_of(&[
             "spawn item",
             "subprocess launch failed",
             "isolation adapter refused launch: prepare mount /x/.ai/tools/a: inspect source-backed sandbox mount target: No such file or directory",
         ]);
-        let payload = engine_error_payload("spawn", &error);
-        assert_eq!(payload["code"], "engine_error");
-        assert_eq!(payload["step"], "spawn");
-        let reason = payload["reason"].as_str().unwrap();
         assert!(reason.starts_with("spawn item: subprocess launch failed: isolation adapter"));
         assert!(reason.contains("inspect source-backed sandbox mount target"));
     }
 
     #[test]
     fn a_wrapper_that_repeats_its_inner_error_is_not_repeated() {
-        let error = chain(&["spawn item", "spawn item", "cause"]);
-        let payload = engine_error_payload("spawn", &error);
-        assert_eq!(payload["reason"], "spawn item: cause");
+        assert_eq!(
+            reason_of(&["spawn item", "spawn item", "cause"]),
+            "spawn item: cause"
+        );
     }
 
     #[test]
-    fn environment_assignments_are_redacted_and_the_reason_is_bounded() {
-        let error = chain(&["launch failed with RYEOS_SECRET=hunter2 and PATH=/usr/bin; went on"]);
-        let payload = engine_error_payload("spawn", &error);
-        let reason = payload["reason"].as_str().unwrap();
+    fn environment_assignments_are_redacted() {
+        let reason =
+            reason_of(&["launch failed with RYEOS_SECRET=hunter2 and PATH=/usr/bin; went on"]);
         assert!(!reason.contains("hunter2"), "{reason}");
         assert!(reason.contains("RYEOS_SECRET=<redacted>"), "{reason}");
         assert!(reason.contains("PATH=<redacted>"), "{reason}");
         assert!(reason.contains("went on"), "{reason}");
-
-        let long: &'static str = Box::leak("é".repeat(5000).into_boxed_str());
-        let payload = engine_error_payload("spawn", &chain(&[long]));
-        let reason = payload["reason"].as_str().unwrap();
-        assert!(reason.len() <= 1024 + 3, "bounded: {}", reason.len());
-        assert!(reason.ends_with("..."));
     }
 
-    /// Both engine_error sites of a launch record the payload, not a bare code.
-    /// The needles are assembled so this test's own text does not match them.
     #[test]
-    fn both_spawn_failure_sites_record_the_reason() {
+    fn authorization_and_bearer_credentials_are_redacted_keeping_the_scheme() {
+        let reason = reason_of(&[
+            "request failed: Authorization: Basic dXNlcjpwYXNz rest",
+            "authorization:   Bearer abc.def.ghi end",
+            "retry with BEARER zzz999 now",
+            "AUTHORIZATION: onlycredential",
+        ]);
+        assert!(
+            reason.contains("Authorization: Basic <redacted> rest"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("authorization:   Bearer <redacted> end"),
+            "{reason}"
+        );
+        assert!(reason.contains("BEARER <redacted> now"), "{reason}");
+        assert!(reason.contains("AUTHORIZATION: <redacted>"), "{reason}");
+        for secret in ["dXNlcjpwYXNz", "abc.def.ghi", "zzz999", "onlycredential"] {
+            assert!(!reason.contains(secret), "{reason}");
+        }
+    }
+
+    #[test]
+    fn url_userinfo_is_redacted() {
+        let reason = reason_of(&[
+            "fetch https://user:p4ss@example.com/path failed, also postgres://tok3n@db:5432/x and https://plain.example/ok",
+        ]);
+        assert!(
+            reason.contains("https://<redacted>@example.com/path"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("postgres://<redacted>@db:5432/x"),
+            "{reason}"
+        );
+        assert!(reason.contains("https://plain.example/ok"), "{reason}");
+        assert!(
+            !reason.contains("p4ss") && !reason.contains("tok3n"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn secret_query_values_are_redacted() {
+        let reason = reason_of(&[
+            "GET https://h.example/p?page=2&access_token=abc123&X-Amz-Signature=s1g&ApiKey=k3y&password=pw&author=bob&Auth=zz#frag",
+        ]);
+        assert!(reason.contains("page=2"), "{reason}");
+        assert!(reason.contains("access_token=<redacted>"), "{reason}");
+        assert!(reason.contains("X-Amz-Signature=<redacted>"), "{reason}");
+        assert!(reason.contains("ApiKey=<redacted>"), "{reason}");
+        assert!(reason.contains("password=<redacted>"), "{reason}");
+        assert!(reason.contains("Auth=<redacted>"), "{reason}");
+        assert!(reason.contains("#frag"), "{reason}");
+        for secret in ["abc123", "s1g", "k3y", "=pw", "=zz"] {
+            assert!(!reason.contains(secret), "{reason}");
+        }
+    }
+
+    #[test]
+    fn the_reason_is_bounded_on_a_char_boundary() {
+        let long: &'static str = Box::leak("é".repeat(5000).into_boxed_str());
+        let reason = reason_of(&[long]);
+        assert!(reason.len() <= 1024 + 3, "bounded: {}", reason.len());
+        assert!(reason.ends_with("..."));
+        let stored = ryeos_app::runtime_db::ThreadFailureDiagnostics::new("spawn", &reason);
+        assert!(stored.reason.len() <= 1024);
+    }
+
+    /// Both engine_error sites of a launch store the code-and-step terminal
+    /// and record the diagnostics before finalizing, and none finalizes a
+    /// bare string-only engine_error. The needles are assembled so this
+    /// test's own text does not match them.
+    #[test]
+    fn both_spawn_failure_sites_record_the_diagnostics_before_finalizing() {
         let source = include_str!("runner.rs");
-        let payload_call = ["let payload = engine_error_payload(", "\"spawn\", &err);"].concat();
+        let terminal_call = ["let payload = engine_error_", "terminal(\"spawn\");"].concat();
         assert_eq!(
-            source.matches(payload_call.as_str()).count(),
+            source.matches(terminal_call.as_str()).count(),
             2,
             "the detached and the waited spawn failures"
         );
+        let record_call = ["record_engine_error_", "diagnostics("].concat();
+        let recorded = source
+            .match_indices(terminal_call.as_str())
+            .filter(|(at, _)| {
+                let tail = &source[*at + terminal_call.len()..];
+                let finalize = tail.find("fail_").unwrap_or(tail.len());
+                tail[..finalize].contains(record_call.as_str())
+            })
+            .count();
+        assert_eq!(recorded, 2, "diagnostics are recorded before each finalize");
         let bare_guard = ["guard.fail_thread(", "\"engine_error\")"].concat();
         assert!(!source.contains(bare_guard.as_str()));
+        let bare_static = [
+            "fail_thread_static_owned(",
+            "&bg_state, &bg_thread_id, \"engine_error\"",
+        ]
+        .concat();
+        assert!(!source.contains(bare_static.as_str()));
     }
 }
 
@@ -6268,7 +6360,8 @@ pub async fn run_and_wait(
         Ok(Ok(s)) => s,
         Ok(Err(err)) => {
             tracing::error!(error = ?err, "engine error while spawning waited execution");
-            let payload = engine_error_payload("spawn", &err);
+            let payload = engine_error_terminal("spawn");
+            record_engine_error_diagnostics(&state, &created.thread_id, "spawn", &err);
             if err.contact_is_settled() {
                 let outcome = fail_settled_unattached_thread_with_error(
                     &state,
@@ -7747,7 +7840,8 @@ async fn dispatch_detached_bg_task(
                 error = ?err,
                 "engine error during spawn"
             );
-            let payload = engine_error_payload("spawn", &err);
+            let payload = engine_error_terminal("spawn");
+            record_engine_error_diagnostics(&bg_state, &bg_thread_id, "spawn", &err);
             let cleanup = if err.contact_is_settled() {
                 fail_settled_unattached_thread_with_error(
                     &bg_state,
@@ -8464,17 +8558,21 @@ async fn dispatch_detached_bg_task(
     drop(bg_temp_dir);
 }
 
-/// The error a launch that ended in `engine_error` records: the code, the step
-/// that failed and the reason, so an operator can read why from the thread
-/// without the daemon's own log. The reason is the error's cause chain, with
-/// every `NAME=value` environment-style assignment reduced to `NAME=<redacted>`
-/// and the text bounded; it never carries a request or tool input.
-fn engine_error_payload(
-    step: &str,
-    error: &(dyn std::error::Error + 'static),
-) -> serde_json::Value {
-    const MAX_REASON_BYTES: usize = 1024;
-    let mut parts = Vec::new();
+/// The error a launch that ended in `engine_error` stores on its thread: the
+/// code and the step that failed, nothing else. The thread is readable by its
+/// non-operator owner, so the reason lives in the operator-side diagnostics
+/// record (see [`record_engine_error_diagnostics`]), never here.
+fn engine_error_terminal(step: &str) -> serde_json::Value {
+    json!({ "code": "engine_error", "step": step })
+}
+
+/// The reason a launch ended in `engine_error`: the error's cause chain,
+/// outermost first, with a layer that only repeats the one before it
+/// collapsed, then redacted of environment values, authorization credentials,
+/// URL userinfo and secret-looking query values, then bounded. It never
+/// carries a request or tool input.
+fn engine_error_reason(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts: Vec<String> = Vec::new();
     let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(link) = current {
         let text = link.to_string();
@@ -8484,17 +8582,173 @@ fn engine_error_payload(
         }
         current = link.source();
     }
-    let reason = redact_environment_assignments(&parts.join(": "));
-    let reason = if reason.len() > MAX_REASON_BYTES {
-        let mut end = MAX_REASON_BYTES;
-        while !reason.is_char_boundary(end) {
-            end -= 1;
+    let reason = redact_url_userinfo(&parts.join(": "));
+    let reason = redact_authorization_credentials(&reason);
+    let reason = redact_environment_assignments(&reason);
+    let reason = redact_secret_query_values(&reason);
+    bound_reason(reason)
+}
+
+/// Cut the reason to the stored bound on a character boundary.
+fn bound_reason(reason: String) -> String {
+    let max = ryeos_app::runtime_db::MAX_FAILURE_DIAGNOSTICS_REASON_BYTES;
+    if reason.len() <= max {
+        return reason;
+    }
+    let mut end = max;
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &reason[..end])
+}
+
+/// Record the operator-side reason for an `engine_error` launch failure,
+/// before the thread is finalized. A failed write is logged and never fails
+/// the failure path it describes.
+fn record_engine_error_diagnostics(
+    state: &AppState,
+    thread_id: &str,
+    step: &str,
+    error: &(dyn std::error::Error + 'static),
+) {
+    let reason = engine_error_reason(error);
+    // The stored document is bounded again at its own constructor, so the
+    // trailing marker of an over-long reason is cut with it.
+    let diagnostics = ryeos_app::runtime_db::ThreadFailureDiagnostics::new(step, &reason);
+    if let Err(write_error) = state
+        .state_store
+        .record_thread_failure_diagnostics(thread_id, &diagnostics)
+    {
+        tracing::warn!(
+            thread_id = %thread_id,
+            error = %write_error,
+            "could not record engine_error failure diagnostics"
+        );
+    }
+}
+
+/// A URL's `user:pass@` (or `token@`) authority prefix becomes `<redacted>@`,
+/// keeping the scheme and host: `scheme://user:pass@host` is recorded as
+/// `scheme://<redacted>@host`.
+fn redact_url_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let authority_end = tail
+            .find(|c: char| {
+                c == '/' || c == '?' || c == '#' || c.is_whitespace() || c == '"' || c == '\''
+            })
+            .unwrap_or(tail.len());
+        let authority = &tail[..authority_end];
+        match authority.rfind('@') {
+            Some(at_sign) => {
+                out.push_str("<redacted>");
+                out.push_str(&authority[at_sign..]);
+            }
+            None => out.push_str(authority),
         }
-        format!("{}...", &reason[..end])
-    } else {
-        reason
-    };
-    json!({ "code": "engine_error", "step": step, "reason": reason })
+        rest = &tail[authority_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `Authorization: <scheme> <credential>` keeps the header and the scheme word
+/// and redacts the credential; a header with a single word has that word
+/// redacted. A bare `Bearer <token>` elsewhere is redacted the same way. Both
+/// are matched case-insensitively.
+fn redact_authorization_credentials(text: &str) -> String {
+    let after_header = redact_after_marker(text, "authorization:", true);
+    redact_after_marker(&after_header, "bearer", false)
+}
+
+/// Redact the credential that follows each case-insensitive `marker`. With
+/// `scheme_word` the marker is followed by a scheme word and then the
+/// credential (or the credential alone); without it the credential follows
+/// the marker directly and the marker must start a word.
+fn redact_after_marker(text: &str, marker: &str, scheme_word: bool) -> String {
+    let lower = text.to_ascii_lowercase();
+    let is_stop = |c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',' || c == ';';
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while let Some(found) = lower[cursor..].find(marker) {
+        let start = cursor + found;
+        let marker_end = start + marker.len();
+        let starts_word = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        let skip_blank = |from: usize| {
+            from + text[from..]
+                .find(|c: char| c != ' ' && c != '\t')
+                .unwrap_or(text.len() - from)
+        };
+        let first = skip_blank(marker_end);
+        if !starts_word || first == text.len() || (!scheme_word && first == marker_end) {
+            out.push_str(&text[cursor..marker_end]);
+            cursor = marker_end;
+            continue;
+        }
+        let first_end = first + text[first..].find(is_stop).unwrap_or(text.len() - first);
+        let (keep_to, cred_start) = if scheme_word {
+            let second = skip_blank(first_end);
+            let on_same_line = text[first_end..second].find('\n').is_none();
+            if second < text.len() && on_same_line && !text[second..].starts_with(is_stop) {
+                (first_end, second)
+            } else {
+                (marker_end, first)
+            }
+        } else {
+            (marker_end, first)
+        };
+        let cred_end = cred_start
+            + text[cred_start..]
+                .find(is_stop)
+                .unwrap_or(text.len() - cred_start);
+        out.push_str(&text[cursor..keep_to]);
+        out.push_str(&text[keep_to..cred_start]);
+        out.push_str("<redacted>");
+        cursor = cred_end;
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
+
+/// A query-string value whose key contains `token`, `secret`, `key`,
+/// `password`, `auth` or `sig` (any case) becomes `key=<redacted>`. A key
+/// starts after a `?` or `&`.
+fn redact_secret_query_values(text: &str) -> String {
+    const SECRET_KEY_PARTS: [&str; 6] = ["token", "secret", "key", "password", "auth", "sig"];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(delim) = rest.find(['?', '&']) {
+        let (head, tail) = rest.split_at(delim + 1);
+        out.push_str(head);
+        let key_len = tail
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.'))
+            .unwrap_or(tail.len());
+        let key = &tail[..key_len];
+        if key_len > 0
+            && tail[key_len..].starts_with('=')
+            && SECRET_KEY_PARTS
+                .iter()
+                .any(|part| key.to_ascii_lowercase().contains(part))
+        {
+            out.push_str(key);
+            out.push_str("=<redacted>");
+            let value = &tail[key_len + 1..];
+            let end = value
+                .find(|c: char| c == '&' || c == '#' || c.is_whitespace() || c == '"' || c == '\'')
+                .unwrap_or(value.len());
+            rest = &value[end..];
+        } else {
+            rest = tail;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `NAME=value` with an upper-case `NAME` becomes `NAME=<redacted>`: an

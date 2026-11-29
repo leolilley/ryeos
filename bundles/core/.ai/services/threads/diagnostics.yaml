@@ -1,0 +1,9 @@
+# ryeos:signed:2026-11-29T18:48:01Z:487b6c70928826220079d5011724b60640022e64adcfb9c6a3d5304b580b48b8:UHMKcMxeKi77Fd/80bYQvIMn06Objf86HsCtAMTlh0xvY9zihsDdUPgmh+jyulb6gANBbCyYDrTn+G+ZRRokDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: threads.diagnostics
+required_caps: ["ryeos.execute.service.threads/diagnostics"]
+schema:
+  thread_id: string
+description: "Why a launch failed: the redacted, bounded reason a thread's launch ended in `engine_error` at spawn, kept beside the thread's runtime record. The thread itself carries only the code and the step. Only the node's admitted operator may read it, whatever capability another key holds. The answer names the thread and carries `diagnostics` (schema version, step, reason), or null when none was recorded; a thread that does not exist is not found."
+# Reading a failure reason is an operator act; a principal or unauthenticated caller is shaped to an empty answer.
+disclosure: {}
