@@ -77,27 +77,52 @@ impl Drop for Member {
     }
 }
 
-impl AppStateTasks {
-    pub fn spawn<F>(&self, future: F) -> Result<JoinHandle<F::Output>, AppStateTasksClosed>
+/// A place in the tracker held before the work starts. A caller that must not
+/// leave durable state behind when shutdown refuses it reserves first, before
+/// the state is written, then spawns without a way to be refused. The join
+/// counts a reservation like a running task, so shutdown waits for it; an
+/// unused reservation releases its place when dropped.
+pub struct AppStateTasksReservation {
+    member: Member,
+}
+
+impl AppStateTasksReservation {
+    pub fn spawn<F>(self, future: F) -> JoinHandle<F::Output>
     where
         F: Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        {
-            let mut counts = self.inner.counts.lock().unwrap_or_else(|p| p.into_inner());
-            if counts.closed {
-                return Err(AppStateTasksClosed);
-            }
-            counts.live += 1;
-        }
-        let member = Member(Arc::clone(&self.inner));
+        let member = self.member;
         let owned = async move {
             let _member = member;
             future.await
         };
         #[cfg(feature = "crash-qualification-test-support")]
         let owned = TRACKED.scope((), owned);
-        Ok(tokio::spawn(owned))
+        tokio::spawn(owned)
+    }
+}
+
+impl AppStateTasks {
+    /// Take a place in the tracker, or learn that shutdown has closed it.
+    pub fn reserve(&self) -> Result<AppStateTasksReservation, AppStateTasksClosed> {
+        let mut counts = self.inner.counts.lock().unwrap_or_else(|p| p.into_inner());
+        if counts.closed {
+            return Err(AppStateTasksClosed);
+        }
+        counts.live += 1;
+        drop(counts);
+        Ok(AppStateTasksReservation {
+            member: Member(Arc::clone(&self.inner)),
+        })
+    }
+
+    pub fn spawn<F>(&self, future: F) -> Result<JoinHandle<F::Output>, AppStateTasksClosed>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        Ok(self.reserve()?.spawn(future))
     }
 
     /// Admission stays open through the running-thread drain, so a runtime that
@@ -223,6 +248,36 @@ mod tests {
             .expect("tracked task finished");
         assert!(tracked, "a task spawned through the tracker is tracked");
         assert!(!bare, "a bare spawn from inside it is not");
+    }
+
+    #[tokio::test]
+    async fn a_reservation_holds_its_place_until_it_spawns_or_drops() {
+        let owners = AppStateTasks::default();
+        let reservation = owners.reserve().expect("open tracker admits");
+        assert_eq!(owners.live(), 1, "a reservation is counted");
+        // Close does not wait for ever on an unused reservation: dropping it
+        // releases the place.
+        let join = owners.close_and_join(Duration::from_secs(30));
+        tokio::pin!(join);
+        tokio::select! {
+            biased;
+            _ = join.as_mut() => panic!("the join must wait for the reservation"),
+            _ = std::future::ready(()) => {}
+        }
+        // A reservation taken before the close still spawns, and cannot be
+        // refused.
+        let handle = reservation.spawn(async { 7 });
+        assert_eq!(join.await, 0);
+        assert_eq!(handle.await.expect("task finished"), 7);
+        assert!(owners.reserve().is_err(), "no reservation after the close");
+    }
+
+    #[tokio::test]
+    async fn an_unused_reservation_releases_its_place() {
+        let owners = AppStateTasks::default();
+        drop(owners.reserve().expect("open tracker admits"));
+        assert_eq!(owners.live(), 0);
+        assert_eq!(owners.close_and_join(Duration::from_secs(1)).await, 0);
     }
 
     #[tokio::test]

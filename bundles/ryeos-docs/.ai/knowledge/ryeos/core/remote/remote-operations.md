@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T00:00:26Z:850762621091cf0c7354ceb9bdc0a5e6384ab7a4072cecdab7b4db25e5cd4fa6:Lh5wtXLJ3Lo/v8bnsL+hi4aqmNuygCby+laZWvJ5lrqLsC2zVPD/Uy2UX/gP3Cho2NHE71/WZ/STjO93vnLkAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T13:13:12Z:bad1f84163afb6e97d4ad8326357dd1ad9f6230828f76f323fbb7dae2dfc1c5a:B8uYv8HWSA5V1ZfuHT9N6MRY1R1G4w6qOj0EuiIUAWNT4bbSbsouWLBMsMO3byFDxZozIXAm0+HgosWWby8nAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -74,8 +74,8 @@ A principal that has no grant on the remote yet is admitted with a
    band.
 
    ```bash
-   ryeos admission-token --class remote_principal --origin-site-id "site:home" \
-     --scopes "ryeos.execute.service.remote/run,ryeos.execute.service.vault/list"
+   ryeos admission-token --class remote_principal --membership-class guest \
+     --origin-site-id "site:home" --scopes "ryeos.execute.service.remote/run,ryeos.execute.service.vault/list"
    ```
 
    B must already admit the home node (A) as a `remote_node` of `site:home`
@@ -233,6 +233,7 @@ principal's grant ends all of them, and `not_after` bounds the rest.
    ```bash
    ryeos admission-token \
      --class remote_node \
+     --membership-class guest \
      --label "dev-machine" \
      --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
      --ttl-secs 600
@@ -443,7 +444,7 @@ descriptor_without_contact`). The descriptor is the trust anchor, so it must
 reach the pinning node through a channel its operator trusts. A version 1 or
 unsigned descriptor is refused with `remote_descriptor_unsigned`. One without
 ingest rules pins a remote this node never pushes to: push, execute and project
-sync to it refuse with `remote_pinned_without_ingest_rules` until `remote
+sync to it refuse with `remote_ingest_rules_missing` until `remote
 configure` (or a pin with the rules) replaces the entry.
 
 **Inbound-only peers.** A descriptor without a `url` pins an inbound-only
@@ -579,6 +580,7 @@ ryeos remote-descriptor \
 
 ryeos admission-token \
   --class remote_node \
+  --membership-class guest \
   --label "dev-machine" \
   --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
   --ttl-secs 600
@@ -738,7 +740,7 @@ root are refused with `object_not_in_scope`.
 
 ### Remote Bundle Install
 
-Install a complete bundle from a remote node via CAS pipeline:
+Fetch a complete bundle from a remote node over CAS and stage it on this node:
 
 ```bash
 ryeos remote bundle-install --remote production --bundle-name knowledge
@@ -753,19 +755,20 @@ ryeos remote bundle-install --remote production --bundle-name knowledge
   each object batch have a five-minute total request bound covering both the
   response and bounded body read.
 - Missing, duplicate, malformed, wrong-sized, or hash-mismatched blobs abort
-  the operation and remove the hidden staging generation.
-- Network transfer uses a request-unique hidden generation while no bundle
-  mutation lock is held. The installer reacquires that lock only to reconcile,
-  run prospective admission, journal, and durably activate the completed tree;
-  it rechecks for a concurrent install before activation. A bounded scavenger
-  removes only same-owner, real-directory UUID transfer generations that have
-  remained stale for at least 24 hours; current transfers are not age-eligible.
-- The completed staging tree must pass signed-manifest preflight and the same
-  prospective engine/node-config admission used at node boot. A bundle that
-  would introduce a registry, protocol, runtime, command, or native-executor
-  collision never becomes live.
-- No registration is written unless activation succeeds. Transaction recovery
-  completes an interrupted committed install and invalidates cached engines.
+  the operation and remove the temporary transfer directory.
+- A transfer runs in a request-unique temporary directory. A bounded
+  scavenger removes only same-owner transfer directories whose heartbeat has
+  been stale for at least 24 hours; current transfers are never eligible.
+- The verified tree goes to the node's staging area under a node-signed
+  staging record, written last. A tree whose signed manifest does not verify,
+  or that would pass a staging cap, is refused with a typed code and stages
+  nothing.
+- Nothing is registered and the running node does not change. The receipt
+  says `fetched and verified; staged; takes effect at the next start by a
+  signed operation`. The operator applies the stage with `ryeos node
+  bundle-staging apply`; at the next start the node installs it by the same
+  path as a local `bundle install`, with the same prospective admission used
+  at boot.
 
 Local capability: `ryeos.execute.service.bundle/install`.
 Remote scopes on the target: `ryeos.execute.service.bundle/export`,

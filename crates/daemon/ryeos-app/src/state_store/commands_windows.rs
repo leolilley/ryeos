@@ -77,6 +77,14 @@ impl StateStore {
             .launch_window_release(child_chain_root_id, global_live_limit, now_ms)
     }
 
+    /// Return an admitted, never-launched member to the queue; see the
+    /// runtime database's `launch_window_requeue_admitted`.
+    pub fn launch_window_requeue_admitted(&self, child_chain_root_id: &str) -> Result<bool> {
+        let g = self.lock()?;
+        g.runtime_db
+            .launch_window_requeue_admitted(child_chain_root_id)
+    }
+
     pub fn launch_window_is_queued(&self, child_chain_root_id: &str) -> Result<bool> {
         let g = self.lock()?;
         g.runtime_db.launch_window_is_queued(child_chain_root_id)

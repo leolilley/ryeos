@@ -69,6 +69,7 @@ impl NodePolicyTable {
             Box::new(sections::authorization::NodeAuthorizationPolicySection),
             Box::new(sections::bundle_publication::BundlePublicationPolicySection),
             Box::new(sections::bundle_staging::BundleStagingPolicySection),
+            Box::new(sections::client_address::ClientAddressPolicySection),
             Box::new(sections::command_registration::CommandRegistrationPolicySection),
             Box::new(sections::event_storage::EventStoragePolicySection),
             Box::new(sections::execution::NodeExecutionPolicySection),
@@ -79,6 +80,7 @@ impl NodePolicyTable {
             Box::new(sections::isolation::IsolationPolicySection),
             Box::new(sections::launch_trust::NodeLaunchTrustPolicySection),
             Box::new(sections::maintenance::NodeMaintenancePolicySection),
+            Box::new(sections::membership::MembershipPolicySection),
             Box::new(sections::native_capacity::NodeNativeCapacityPolicySection),
             Box::new(sections::object_closure::NodeObjectClosurePolicySection),
             Box::new(sections::persistent_sessions::PersistentSessionPolicySection),
@@ -196,6 +198,16 @@ impl NodePolicySnapshot {
             generation_digest: "test-only-node-policy-snapshot".to_owned(),
             section_digests: BTreeMap::new(),
         }
+    }
+}
+
+impl NodePolicySnapshot {
+    /// This snapshot with one test record replacing the record of the same
+    /// section, or added when the section is absent.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_test_record(mut self, record: Arc<dyn ErasedNodePolicy>) -> Self {
+        self.records.insert(record.section_name(), record);
+        self
     }
 }
 

@@ -3773,6 +3773,16 @@ fn select_process_input_root(
         (ProcessProjectClass::PinnedReadOnly, _, false) => {
             ProcessInputRootSelection::PinnedReadOnlyPrivate
         }
+        // Under an enforced class the bindings are mounted, not copied, and a
+        // mount's destination beneath the project root must already exist
+        // there: the sandbox refuses to create it under a source-backed
+        // ancestor. The pinned snapshot's materialization is immutable and
+        // shared, so a pinned project with bindings gets its own scratch
+        // checkout, where the executor prepares the exact targets, as it does
+        // for the live project's sparse root.
+        (ProcessProjectClass::PinnedReadOnly, true, true) => {
+            ProcessInputRootSelection::PinnedReadOnlyPrivate
+        }
         _ => ProcessInputRootSelection::Existing,
     }
 }
@@ -3790,6 +3800,18 @@ fn bindings_require_private_copy(
                 project,
                 ProcessProjectClass::Projectless | ProcessProjectClass::PinnedCow
             ))
+}
+
+/// Whether the executor prepares the exact mount targets itself in the
+/// scratch input root: the bindings are mounted rather than copied into the
+/// private root, and the root is one the executor owns (the live project's
+/// sparse root or a pinned project's scratch checkout).
+fn prepares_mount_targets(
+    live_private_root: bool,
+    pinned_read_only_private_root: bool,
+    private_copy: bool,
+) -> bool {
+    (live_private_root || pinned_read_only_private_root) && !private_copy
 }
 
 /// Mount attachment may not create entries beneath a bound source directory.
@@ -3997,10 +4019,25 @@ mod process_input_selection_tests {
             ),
             ProcessInputRootSelection::PinnedReadOnlyPrivate
         );
+        // Enforced with bindings: the bindings are mounted under the project
+        // root, so the pinned project gets a scratch checkout to hold the
+        // mount targets. Enforced without bindings keeps the shared,
+        // immutable materialization.
         assert_eq!(
             select_process_input_root(
                 ProcessProjectClass::PinnedReadOnly,
                 true,
+                true,
+                false,
+                false,
+                false,
+            ),
+            ProcessInputRootSelection::PinnedReadOnlyPrivate
+        );
+        assert_eq!(
+            select_process_input_root(
+                ProcessProjectClass::PinnedReadOnly,
+                false,
                 true,
                 false,
                 false,
@@ -4041,6 +4078,67 @@ mod process_input_selection_tests {
             ),
             ProcessInputRootSelection::PinnedReadOnlyPrivate
         );
+    }
+
+    #[test]
+    fn mount_targets_are_prepared_for_the_live_and_pinned_scratch_roots_only_when_mounted() {
+        // live sparse root, mounted: prepared (as before)
+        assert!(prepares_mount_targets(true, false, false));
+        // pinned scratch checkout under an enforced class, mounted: prepared
+        assert!(prepares_mount_targets(false, true, false));
+        // copied into the private root: the copy creates the directories
+        assert!(!prepares_mount_targets(true, false, true));
+        assert!(!prepares_mount_targets(false, true, true));
+        // the shared pinned materialization or any other root: never touched
+        assert!(!prepares_mount_targets(false, false, false));
+        assert!(!prepares_mount_targets(false, false, true));
+    }
+
+    /// The scratch root of a pinned project carries no `.ai/tools/...` of the
+    /// bundle-provided tool, so the item-directory mount's target is made
+    /// there, and only there: an exact empty directory, nothing copied.
+    #[test]
+    fn the_item_directory_target_is_made_under_a_pinned_scratch_root() {
+        let scratch = tempfile::tempdir().unwrap();
+        // A scratch checkout of a candidate project: it has its own tree and
+        // no copy of the core bundle's tool directory.
+        std::fs::create_dir_all(scratch.path().join(".ai/knowledge")).unwrap();
+        std::fs::write(scratch.path().join("README.md"), b"candidate").unwrap();
+        let root = lillux::PinnedDirectory::open(scratch.path())
+            .unwrap()
+            .unwrap();
+        let target = ".ai/tools/ryeos/core/evaluate";
+        assert!(!scratch.path().join(target).exists());
+
+        prepare_sparse_input_mount_target(
+            &root,
+            target,
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap();
+
+        let made = scratch.path().join(target);
+        assert!(
+            made.is_dir(),
+            "the mount target exists under the scratch root"
+        );
+        assert_eq!(
+            std::fs::read_dir(&made).unwrap().count(),
+            0,
+            "nothing is copied in"
+        );
+        assert_eq!(
+            std::fs::read(scratch.path().join("README.md")).unwrap(),
+            b"candidate",
+            "the project's own files are untouched"
+        );
+        // Preparing it again is idempotent (a retried launch).
+        prepare_sparse_input_mount_target(
+            &root,
+            target,
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap();
     }
 
     /// A detached child's workspace input is data mounted by hash into a
@@ -4592,7 +4690,11 @@ pub(crate) fn prepare_process_inputs(
             )?,
         )
     };
-    if live_private_root && !private_copy {
+    if prepares_mount_targets(
+        live_private_root,
+        pinned_read_only_private_root,
+        private_copy,
+    ) {
         let root = lifeline
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("sparse input root lost its owner"))?
@@ -6933,6 +7035,15 @@ pub async fn run_detached(
         guard.track_thread_auth_token(token);
     }
 
+    // Take the task's place in the state-task tracker before the guard's
+    // fallback is disarmed: a daemon that is shutting down refuses here, while
+    // the guard can still settle the thread as failed, and a place once taken
+    // cannot be refused at the spawn below.
+    let reservation = state
+        .state_tasks
+        .reserve()
+        .map_err(|error| guard.fail_before_spawn(anyhow::Error::new(error)))?;
+
     // Move guard parts into the background task
     let parts = guard.into_detached_parts();
     let bg_state = parts.state;
@@ -6969,7 +7080,7 @@ pub async fn run_detached(
     let bg_isolation_workspace =
         process_isolation_workspace(process_project_class(&params.provenance), &effective_path);
 
-    tokio::spawn(dispatch_detached_bg_task(
+    reservation.spawn(dispatch_detached_bg_task(
         bg_state,
         bg_thread_id,
         bg_chain_root_id,
@@ -9951,46 +10062,55 @@ async fn run_existing_recovered_thread(
     let bg_runtime_state_dir = state.config.app_root.clone();
     let bg_isolation_workspace =
         process_isolation_workspace(process_project_class(&params.provenance), &effective_path);
-    tokio::spawn(dispatch_detached_bg_task(
-        bg_state,
-        bg_thread_id,
-        bg_chain_root_id,
-        bg_resolved,
-        bg_prepared_plan,
-        bg_engine,
-        bg_secret_env,
-        bg_protocol_env_bindings,
-        bg_stdout_shape,
-        bg_acting_principal,
-        bg_pre_tree_hash,
-        bg_pre_policy_hash,
-        bg_resume_snapshot_hash,
-        bg_tree_publication,
-        bg_project_path,
-        bg_project_authority,
-        bg_candidate_operation_authority,
-        bg_state_root,
-        bg_isolation_workspace,
-        bg_isolation_project_authority,
-        bg_isolation_immutable_project,
-        bg_isolation_live_access_authority,
-        bg_bundle_state_home,
-        isolation_daemon_socket_path,
-        bg_temp_dir,
-        bg_process_input_dir,
-        bg_skip_resume_snapshot_pin,
-        bg_terminal_publication,
-        bg_external_realizations,
-        bg_source_closure,
-        bg_runtime_state_dir,
-        None,
-        dispatch_kind,
-        Some(prior_status),
-        bg_cb_token,
-        bg_tat_token,
-        Some(resume_claim),
-        false,
-    ));
+    // Spawned through the state-task tracker so shutdown joins it. A spawn
+    // refused after close drops the future and with it `resume_claim`, which
+    // releases the launch claim, so the thread is recovered at the next start.
+    if state
+        .state_tasks
+        .spawn(dispatch_detached_bg_task(
+            bg_state,
+            bg_thread_id,
+            bg_chain_root_id,
+            bg_resolved,
+            bg_prepared_plan,
+            bg_engine,
+            bg_secret_env,
+            bg_protocol_env_bindings,
+            bg_stdout_shape,
+            bg_acting_principal,
+            bg_pre_tree_hash,
+            bg_pre_policy_hash,
+            bg_resume_snapshot_hash,
+            bg_tree_publication,
+            bg_project_path,
+            bg_project_authority,
+            bg_candidate_operation_authority,
+            bg_state_root,
+            bg_isolation_workspace,
+            bg_isolation_project_authority,
+            bg_isolation_immutable_project,
+            bg_isolation_live_access_authority,
+            bg_bundle_state_home,
+            isolation_daemon_socket_path,
+            bg_temp_dir,
+            bg_process_input_dir,
+            bg_skip_resume_snapshot_pin,
+            bg_terminal_publication,
+            bg_external_realizations,
+            bg_source_closure,
+            bg_runtime_state_dir,
+            None,
+            dispatch_kind,
+            Some(prior_status),
+            bg_cb_token,
+            bg_tat_token,
+            Some(resume_claim),
+            false,
+        ))
+        .is_err()
+    {
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
 
     Ok(RecoveryLaunchOutcome::Enqueued)
 }

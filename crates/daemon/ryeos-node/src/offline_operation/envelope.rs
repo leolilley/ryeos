@@ -305,13 +305,24 @@ impl Envelope<'_> {
             if spec.operator_issued_grant {
                 self.check_issued_by_operator_owner(grant)?;
             }
+            let ceiling = self
+                .grant_not_after_ceiling(&grant.offline_constraints, &grant.created_at)
+                .map_err(|error| {
+                    Refusal::retryable(
+                        RefusalReason::GrantCeilingUnavailable,
+                        format!(
+                            "the node's signed authorization policy cannot be read to find the \
+                         single-use grant ceiling: {error:#}"
+                        ),
+                    )
+                })?;
             check_grant_constraints(
                 spec,
                 &grant.offline_constraints,
                 &body.arguments,
                 &body.signer_fingerprint,
                 self.now,
-                self.grant_not_after_ceiling(),
+                ceiling,
             )?;
             if spec.authority_bearing {
                 match delegated_remote_operations(self.app_root) {
@@ -344,11 +355,42 @@ impl Envelope<'_> {
     }
 
     /// The latest `not_after`, as an absolute Unix time, a single-use grant's
-    /// constraint may carry. This is where the node's own bound on how far
-    /// ahead a delegated grant may reach plugs in: it is node data, and no
-    /// such data exists yet, so no bound is applied.
-    fn grant_not_after_ceiling(&self) -> Option<u64> {
-        super::table::grant_not_after_ceiling()
+    /// constraint may carry: the signed `authorization` policy's
+    /// `single_use_grant_max_lifetime_secs` after the grant's own signed issue
+    /// time (`created_at`, kept across renewals). A node with no policy
+    /// generation, a policy that states null, or a grant whose issue time
+    /// cannot be read states none, so single-use is refused; a generation that
+    /// is present and cannot be read is an error for the caller to retry. The
+    /// policy is read only for a grant that carries a single-use constraint,
+    /// the only kind the ceiling bounds.
+    fn grant_not_after_ceiling(
+        &self,
+        constraints: &[ryeos_node_runtime::identity::OfflineConstraint],
+        created_at: &str,
+    ) -> anyhow::Result<Option<u64>> {
+        if !constraints
+            .iter()
+            .any(|constraint| constraint.max_uses == 1)
+        {
+            return Ok(None);
+        }
+        let Some(issued_at) = lillux::time::unix_secs_from_iso8601(created_at) else {
+            return Ok(None);
+        };
+        if lillux::inspect_optional_entry_no_follow(
+            &ryeos_node_runtime::node_policy::generation::policy_directory(self.app_root),
+        )?
+        .is_none()
+        {
+            return Ok(None);
+        }
+        Ok(
+            ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy::load_offline(
+                self.app_root,
+                self.node,
+            )?
+            .single_use_grant_not_after_ceiling(issued_at),
+        )
     }
 
     /// The grant must have been asked for by an active key of the principal
@@ -742,6 +784,90 @@ mod tests {
         assert_eq!(
             reason(check(&[constraint(&signer_key(), None)], &arguments, 10)),
             RefusalReason::GrantConstraintViolated
+        );
+    }
+
+    #[test]
+    fn use_reads_the_single_use_ceiling_from_the_signed_authorization_policy() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = RuntimeRoot::new(root.path().to_path_buf());
+        let node = NodeIdentity::create(&runtime.node_signing_key_path()).unwrap();
+        let envelope = Envelope {
+            app_root: root.path(),
+            node: &node,
+            now: 5_000_000,
+            enforce_clock: false,
+        };
+        // The grant's own signed issue time, 1000 s after the epoch.
+        let created_at = lillux::time::iso8601_from_unix_secs(1_000);
+        let arguments = arguments_for(&signer_key());
+        let constraints = [constraint(&signer_key(), Some(1_100))];
+        let check = |ceiling| {
+            check_grant_constraints(
+                lookup("node.key.link").unwrap(),
+                &constraints,
+                &arguments,
+                &signer(),
+                10,
+                ceiling,
+            )
+        };
+        let ceiling_of = || {
+            envelope
+                .grant_not_after_ceiling(&constraints, &created_at)
+                .unwrap()
+        };
+        // No policy generation states no ceiling.
+        assert_eq!(ceiling_of(), None);
+        assert_eq!(reason(check(None)), RefusalReason::GrantCeilingUnavailable);
+        let directory = ryeos_node_runtime::node_policy::generation::policy_directory(root.path());
+        std::fs::create_dir_all(&directory).unwrap();
+        let plant = |stated: &str| {
+            let body = format!(
+                "schema: 2\nmax_lifetime_secs:\n  local_client: 31536000\n  remote_node: 7776000\n  \
+                 remote_principal: 2592000\nwarn_before_secs: 1209600\n\
+                 single_use_grant_max_lifetime_secs: {stated}\n"
+            );
+            std::fs::write(
+                directory.join("authorization.yaml"),
+                lillux::signature::sign_content(&body, node.signing_key(), "#", None),
+            )
+            .unwrap();
+        };
+        // A policy that states null refuses a single-use grant at use.
+        plant("null");
+        assert_eq!(ceiling_of(), None);
+        assert_eq!(
+            reason(check(ceiling_of())),
+            RefusalReason::GrantCeilingUnavailable
+        );
+        // The limit counts from the grant's issue time, not from now: 100 s
+        // after 1000 s passes, and a limit lowered to 99 s refuses the same
+        // older grant.
+        plant("100");
+        assert_eq!(ceiling_of(), Some(1_100));
+        check(ceiling_of()).unwrap();
+        plant("99");
+        assert_eq!(ceiling_of(), Some(1_099));
+        assert_eq!(
+            reason(check(ceiling_of())),
+            RefusalReason::GrantConstraintViolated
+        );
+        // A grant whose issue time cannot be read has no ceiling.
+        assert_eq!(
+            envelope
+                .grant_not_after_ceiling(&constraints, "not a time")
+                .unwrap(),
+            None
+        );
+        // A grant with no single-use constraint never reads the policy.
+        let mut many = constraint(&signer_key(), Some(100));
+        many.max_uses = 2;
+        assert_eq!(
+            envelope
+                .grant_not_after_ceiling(&[many], &created_at)
+                .unwrap(),
+            None
         );
     }
 

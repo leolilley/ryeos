@@ -1899,7 +1899,7 @@ fn compiled_user_principal_id(state: &AppState) -> Result<Option<String>> {
         &state.config.app_root,
     )?;
     let principal_id = &attachment.compiled_binding.binding.principal_id;
-    Ok((principal_id.as_str() != operator.principal_id().as_str()).then(|| principal_id.clone()))
+    Ok((!operator.is_key(principal_id)).then(|| principal_id.clone()))
 }
 
 fn require_local_store_principal(ctx: &HandlerContext, state: &AppState) -> Result<()> {
@@ -1907,7 +1907,7 @@ fn require_local_store_principal(ctx: &HandlerContext, state: &AppState) -> Resu
         let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
             &state.config.app_root,
         )?;
-        if attachment.compiled_binding.binding.principal_id != operator.principal_id() {
+        if !operator.is_key(&attachment.compiled_binding.binding.principal_id) {
             return Err(HandlerError::Forbidden(
                 "UI session has no retained local-operator store authority".into(),
             )

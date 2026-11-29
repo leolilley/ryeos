@@ -172,3 +172,42 @@ impl Drop for ThreadLaunchClaim {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A launch refused by a closed state-task tracker drops its future unrun,
+    /// and the future owned the launch claim: the claim row is released, so
+    /// nothing is left claimed and the thread can be claimed again, which is
+    /// what the next start's recovery does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_launch_refused_after_close_releases_its_claim() {
+        let (_tmp, _store, state) =
+            crate::augmentations::compose_context_positions::tests::lifecycle_test_state();
+        let thread_id = ryeos_app::thread_lifecycle::new_thread_id();
+
+        let claim = ThreadLaunchClaim::acquire_fresh(&state, &thread_id).expect("first claim");
+        assert!(
+            ThreadLaunchClaim::acquire_fresh(&state, &thread_id).is_err(),
+            "while the claim is held, the thread cannot be claimed again"
+        );
+
+        assert_eq!(
+            state
+                .state_tasks
+                .close_and_join(Duration::from_secs(5))
+                .await,
+            0
+        );
+        let refused = state.state_tasks.spawn(async move {
+            let _claim = claim;
+        });
+        assert!(refused.is_err(), "a closed tracker refuses the launch");
+
+        let again = ThreadLaunchClaim::acquire_fresh(&state, &thread_id)
+            .expect("the refused launch released its claim");
+        drop(again);
+    }
+}

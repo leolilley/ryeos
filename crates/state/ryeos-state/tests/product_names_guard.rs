@@ -74,18 +74,6 @@ const PINS: &[Pin] = &[
         row: "W-8",
     },
     Pin {
-        path: "crates/bin/daemon/src/test_support/fast_fixture.rs",
-        word: "claude",
-        count: 1,
-        row: "W-49",
-    },
-    Pin {
-        path: "crates/bin/daemon/src/test_support/fast_fixture.rs",
-        word: "codex",
-        count: 2,
-        row: "W-49",
-    },
-    Pin {
         path: "crates/kinds/directive-definition/src/lib.rs",
         word: "anthropic",
         count: 5,
@@ -278,11 +266,14 @@ fn observed_names(root: &Path) -> BTreeMap<(String, &'static str), usize> {
     found
 }
 
-#[test]
-fn shared_crates_name_no_hosted_worker_product_outside_the_pins() {
-    let observed = observed_names(&workspace_root());
+/// Every way `observed` and `pins` disagree: a word nobody pinned, a pinned
+/// word that occurs a different number of times, a pin that no longer occurs.
+fn name_violations(
+    observed: &BTreeMap<(String, &'static str), usize>,
+    pins: &[Pin],
+) -> Vec<String> {
     let mut pinned = BTreeMap::new();
-    for pin in PINS {
+    for pin in pins {
         assert!(!pin.row.is_empty(), "pin {} names no row", pin.path);
         assert!(
             pinned.insert((pin.path, pin.word), pin).is_none(),
@@ -292,7 +283,7 @@ fn shared_crates_name_no_hosted_worker_product_outside_the_pins() {
         );
     }
     let mut violations = Vec::new();
-    for ((path, word), count) in &observed {
+    for ((path, word), count) in observed {
         match pinned.get(&(path.as_str(), *word)) {
             None => violations.push(format!("{path}: names `{word}` {count} time(s), unpinned")),
             Some(pin) if pin.count != *count => violations.push(format!(
@@ -310,6 +301,12 @@ fn shared_crates_name_no_hosted_worker_product_outside_the_pins() {
             ));
         }
     }
+    violations
+}
+
+#[test]
+fn shared_crates_name_no_hosted_worker_product_outside_the_pins() {
+    let violations = name_violations(&observed_names(&workspace_root()), PINS);
     assert!(
         violations.is_empty(),
         "shared native code names a hosted-worker product:\n{}",
@@ -317,28 +314,9 @@ fn shared_crates_name_no_hosted_worker_product_outside_the_pins() {
     );
 }
 
-#[test]
-fn no_shared_crate_depends_on_a_product_crate_outside_the_pinned_edges() {
-    let root = workspace_root();
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let output = Command::new(cargo)
-        .args([
-            "metadata",
-            "--no-deps",
-            "--offline",
-            "--format-version",
-            "1",
-        ])
-        .current_dir(&root)
-        .output()
-        .expect("run cargo metadata");
-    assert!(
-        output.status.success(),
-        "cargo metadata failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let metadata: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("cargo metadata is JSON");
+/// The (package, product dependency) edges of a `cargo metadata --no-deps`
+/// document: normal and build dependencies of shared crates only.
+fn product_edges(metadata: &serde_json::Value, root: &Path) -> BTreeSet<(String, String)> {
     let packages = metadata["packages"].as_array().expect("packages");
     let product_packages: BTreeSet<&str> = packages
         .iter()
@@ -363,8 +341,7 @@ fn no_shared_crate_depends_on_a_product_crate_outside_the_pinned_edges() {
         }
         for dependency in package["dependencies"].as_array().expect("dependencies") {
             // A null kind is a normal dependency; "dev" is test-only.
-            let kind = dependency["kind"].as_str();
-            if kind == Some("dev") {
+            if dependency["kind"].as_str() == Some("dev") {
                 continue;
             }
             let target = dependency["name"].as_str().expect("dependency name");
@@ -373,8 +350,14 @@ fn no_shared_crate_depends_on_a_product_crate_outside_the_pinned_edges() {
             }
         }
     }
+    edges
+}
+
+/// Every way `edges` and `pins` disagree: an unpinned edge, a pin whose edge
+/// is gone.
+fn edge_violations(edges: &BTreeSet<(String, String)>, pins: &[EdgePin]) -> Vec<String> {
     let mut pinned = BTreeSet::new();
-    for pin in EDGE_PINS {
+    for pin in pins {
         assert!(
             !pin.row.is_empty(),
             "edge pin {} -> {} names no row",
@@ -389,14 +372,161 @@ fn no_shared_crate_depends_on_a_product_crate_outside_the_pinned_edges() {
             "{package} depends on the product crate {dependency}, unpinned"
         ));
     }
-    for (package, dependency) in pinned.difference(&edges) {
+    for (package, dependency) in pinned.difference(edges) {
         violations.push(format!(
             "the pin {package} -> {dependency} no longer occurs; delete it"
         ));
     }
+    violations
+}
+
+#[test]
+fn no_shared_crate_depends_on_a_product_crate_outside_the_pinned_edges() {
+    let root = workspace_root();
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args([
+            "metadata",
+            "--no-deps",
+            "--offline",
+            "--format-version",
+            "1",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("run cargo metadata");
+    assert!(
+        output.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("cargo metadata is JSON");
+    let violations = edge_violations(&product_edges(&metadata, &root), EDGE_PINS);
     assert!(
         violations.is_empty(),
         "a shared crate depends on a product crate:\n{}",
         violations.join("\n")
     );
+}
+
+#[cfg(test)]
+mod planted {
+    use super::*;
+
+    fn pin(path: &'static str, word: &'static str, count: usize) -> Pin {
+        Pin {
+            path,
+            word,
+            count,
+            row: "TEST",
+        }
+    }
+
+    fn observed(
+        entries: &[(&str, &'static str, usize)],
+    ) -> BTreeMap<(String, &'static str), usize> {
+        entries
+            .iter()
+            .map(|(path, word, count)| (((*path).to_owned(), *word), *count))
+            .collect()
+    }
+
+    #[test]
+    fn a_product_word_nobody_pinned_is_a_violation() {
+        let violations = name_violations(&observed(&[("crates/a/src/lib.rs", "codex", 1)]), &[]);
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(
+            violations[0].contains("crates/a/src/lib.rs") && violations[0].contains("unpinned")
+        );
+    }
+
+    #[test]
+    fn a_pinned_word_with_another_count_is_a_violation_in_both_directions() {
+        let pins = [pin("crates/a/src/lib.rs", "claude", 2)];
+        for count in [1, 3] {
+            let violations = name_violations(
+                &observed(&[("crates/a/src/lib.rs", "claude", count)]),
+                &pins,
+            );
+            assert_eq!(violations.len(), 1, "count {count}: {violations:?}");
+            assert!(violations[0].contains("the pin (TEST) says 2"));
+        }
+        assert!(
+            name_violations(&observed(&[("crates/a/src/lib.rs", "claude", 2)]), &pins).is_empty()
+        );
+    }
+
+    #[test]
+    fn a_pin_for_a_word_that_no_longer_occurs_is_a_violation() {
+        let pins = [pin("crates/a/src/lib.rs", "openai", 1)];
+        let violations = name_violations(&observed(&[]), &pins);
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(violations[0].contains("no longer occurs"));
+    }
+
+    #[test]
+    fn a_word_in_another_file_is_not_covered_by_a_pin_elsewhere() {
+        let pins = [pin("crates/a/src/lib.rs", "codex", 1)];
+        let violations = name_violations(
+            &observed(&[
+                ("crates/a/src/lib.rs", "codex", 1),
+                ("crates/b/src/lib.rs", "codex", 1),
+            ]),
+            &pins,
+        );
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(violations[0].contains("crates/b/src/lib.rs"));
+    }
+
+    fn metadata(dependency_kind: serde_json::Value, manifest: &str) -> serde_json::Value {
+        serde_json::json!({"packages": [
+            {"name": "shared", "manifest_path": manifest, "dependencies": [
+                {"name": "ryeos-codex-thing", "kind": dependency_kind}
+            ]},
+            {"name": "ryeos-codex-thing", "manifest_path": "/w/crates/tools/codex-thing/Cargo.toml", "dependencies": []},
+        ]})
+    }
+
+    #[test]
+    fn a_normal_or_build_dependency_on_a_product_crate_is_a_violation() {
+        let root = Path::new("/w");
+        for kind in [serde_json::Value::Null, serde_json::json!("build")] {
+            let edges = product_edges(&metadata(kind, "/w/crates/shared/Cargo.toml"), root);
+            let violations = edge_violations(&edges, &[]);
+            assert_eq!(violations.len(), 1, "{violations:?}");
+            assert!(violations[0].contains("shared") && violations[0].contains("unpinned"));
+        }
+    }
+
+    #[test]
+    fn dev_dependencies_tests_members_and_host_adapters_are_out_and_a_stale_edge_pin_fails() {
+        let root = Path::new("/w");
+        let dev = product_edges(
+            &metadata(serde_json::json!("dev"), "/w/crates/shared/Cargo.toml"),
+            root,
+        );
+        assert!(dev.is_empty());
+        let under_tests = product_edges(
+            &metadata(serde_json::Value::Null, "/w/tests/e2e/x/Cargo.toml"),
+            root,
+        );
+        assert!(under_tests.is_empty());
+        let adapter = product_edges(
+            &metadata(
+                serde_json::Value::Null,
+                "/w/crates/host-adapters/render/Cargo.toml",
+            ),
+            root,
+        );
+        assert!(adapter.is_empty());
+        let stale = [EdgePin {
+            package: "shared",
+            dependency: "ryeos-codex-thing",
+            row: "TEST",
+        }];
+        let violations = edge_violations(&BTreeSet::new(), &stale);
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(violations[0].contains("no longer occurs"));
+    }
 }
