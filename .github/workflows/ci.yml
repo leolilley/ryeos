@@ -2073,8 +2073,12 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
-          key: process-scope-e2e-v1
-          cache-workspace-crates: true
+          # The cache key carries no source hash and a saved key is immutable, so a
+          # restored workspace crate can be older than the checkout and still be
+          # taken as fresh (candidate 8: lillux, without the X-35 items). Workspace
+          # crates are therefore not cached here; the dependencies still are.
+          key: process-scope-e2e-v2
+          cache-workspace-crates: false
           cache-on-failure: true
 
       - name: Prepare the runner
