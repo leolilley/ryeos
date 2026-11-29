@@ -111,6 +111,7 @@ async fn narrowed_surfaces_refuse_no_view_source_as_outside_their_ceiling() {
         "surface:ryeos/ui/base-observe",
         "surface:ryeos/ui/assistant-observe",
         "surface:ryeos/ui/lens-observe",
+        "surface:ryeos/ui/member-home",
     ] {
         let (session_id, _ctx, _producer, coordinate) =
             test_state::live_presentation_with_surface(&state, surface_ref).await;
@@ -187,6 +188,10 @@ async fn shipped_surfaces_open_with_the_compositions_their_inline_lists_declared
                 "view_set:ryeos/ui/review",
                 "view_set:ryeos/ui/work",
             ],
+        ),
+        (
+            "surface:ryeos/ui/member-home",
+            vec!["view_set:ryeos/ui/member-overview"],
         ),
     ]);
     let golden = golden();
@@ -300,7 +305,14 @@ fn every_shipped_view_set_item_parses_and_matches_its_captured_declaration() {
     }
     assert_eq!(
         by_file_id.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["development", "home-overview", "overview", "review", "work"]
+        [
+            "development",
+            "home-overview",
+            "member-overview",
+            "overview",
+            "review",
+            "work"
+        ]
     );
     // Every captured inline declaration is exactly one shipped item.
     for (surface, seeds) in &golden {

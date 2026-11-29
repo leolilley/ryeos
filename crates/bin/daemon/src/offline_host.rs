@@ -49,6 +49,10 @@ impl OfflineHost for DaemonOfflineHost<'_> {
         self.image.clone()
     }
 
+    fn applies_daemon_start_only(&self) -> bool {
+        true
+    }
+
     fn scheduler_history_participant(
         &self,
         app_root: &Path,
