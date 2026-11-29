@@ -1159,7 +1159,6 @@ pub async fn handle(
             serde_json::to_vec(&json!({
                 "fingerprint": key_doc.fingerprint,
                 "signing_key": key_doc.signing_key,
-                "version": key_doc.version,
             }))
             .map_err(|error| {
                 refuse(PullRefusal::Malformed(format!("the key document: {error}")))
