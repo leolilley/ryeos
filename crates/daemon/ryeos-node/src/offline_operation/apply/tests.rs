@@ -2559,7 +2559,9 @@ mod apply_staged {
         let digest = stage(&fx, "site", b"hello");
         let request = fx.sign(apply_body(&fx, "site", &digest, None));
         let request_digest = request.digest().unwrap();
-        fx.drop_request(&request);
+        // The inbox file is named by the digest of the request's bytes; the
+        // attempts and pending records by the request's own digest.
+        let name = fx.drop_request(&request);
 
         let report = fx.run();
         assert!(report.applied.is_empty());
@@ -2574,7 +2576,7 @@ mod apply_staged {
         assert_eq!(fx.store.attempts(&request_digest), 0);
         assert!(fx.store.load_pending(&request_digest).unwrap().is_none());
         assert!(fx.refusals().is_empty());
-        assert!(fx.inbox_names().contains(&format!("{request_digest}.json")));
+        assert_eq!(fx.inbox_names(), [format!("{name}.json")]);
         assert_eq!(fx.ledger().last_sequence, 0);
         assert!(
             report.log_lines().iter().any(|line| line

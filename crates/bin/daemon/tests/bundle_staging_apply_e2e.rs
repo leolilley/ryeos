@@ -477,14 +477,16 @@ async fn ryeos_start_leaves_an_apply_queued_and_uncounted_for_the_daemons_start(
     assert!(!text.contains("HandlerFailed"), "{text}");
     assert!(!text.contains("handler failed"), "{text}");
 
+    // The inbox file is named by the digest of the request's bytes, the
+    // attempts record by the request's own digest. The one queued request is
+    // still there.
     let store = state_dir.join("offline-operations");
-    assert!(
-        store
-            .join("inbox")
-            .join(format!("{request_digest}.json"))
-            .is_file(),
-        "the request left the inbox"
-    );
+    let queued: Vec<_> = std::fs::read_dir(store.join("inbox"))
+        .expect("read the inbox")
+        .map(|entry| entry.expect("inbox entry").file_name())
+        .filter(|name| name.to_string_lossy().ends_with(".json"))
+        .collect();
+    assert_eq!(queued.len(), 1, "the request left the inbox: {queued:?}");
     assert!(
         !store
             .join("attempts")
