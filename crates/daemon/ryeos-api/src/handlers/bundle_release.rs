@@ -4527,6 +4527,87 @@ mod tests {
         }
     }
 
+    /// A graph's service callback acts for the principal that launched it:
+    /// the launch retains the launcher's verified context, and each callback
+    /// narrows only its scopes. Walk that same retain-then-narrow path.
+    fn callback_context_for_launcher(state: &AppState, launcher: HandlerContext) -> HandlerContext {
+        let site = state.threads.site_id().to_owned();
+        let caps = vec!["ryeos.execute.service.bundle-release/status".to_owned()];
+        let launch = launcher
+            .narrowed_for_execution(caps.clone(), &site, &site)
+            .unwrap();
+        let authority = state
+            .thread_auth
+            .mint(
+                "T-release-graph",
+                launch.fingerprint.clone(),
+                caps.clone(),
+                Some(launch),
+                &site,
+                &site,
+                lillux::time::Duration::from_secs(60),
+            )
+            .unwrap();
+        authority
+            .narrowed_handler_context(caps, &site, &site)
+            .unwrap()
+            .expect("a launch from an authenticated route retains its context")
+    }
+
+    #[tokio::test]
+    async fn release_graph_callback_acts_for_the_launching_principal() {
+        let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let state = Arc::new(state);
+        let local_client =
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient);
+
+        let operator_callback = callback_context_for_launcher(
+            &state,
+            HandlerContext::new_with_authority(
+                operator.principal_id().to_string(),
+                vec!["*".to_owned()],
+                true,
+                local_client,
+                None,
+            ),
+        );
+        assert!(operator_callback.verified);
+        assert_eq!(operator_callback.authorized_key_class, local_client);
+        ryeos_app::operator_authority::require_admitted_operator(&state, &operator_callback)
+            .expect("an operator-launched graph's callback is the operator");
+        // The service passes the operator check and goes on to act; this
+        // composition has no release authority adapter, so it stops there.
+        let proceeded = (STATUS.handler)(json!({}), operator_callback, Arc::clone(&state))
+            .await
+            .expect_err("no release authority adapter in this composition");
+        assert!(
+            !format!("{proceeded:#}").contains("configured local operator"),
+            "{proceeded:#}"
+        );
+
+        let other_callback = callback_context_for_launcher(
+            &state,
+            HandlerContext::new_with_authority(
+                format!("fp:{}", "cd".repeat(32)),
+                vec!["*".to_owned()],
+                true,
+                local_client,
+                None,
+            ),
+        );
+        let refused = (STATUS.handler)(json!({}), other_callback, Arc::clone(&state))
+            .await
+            .expect_err("a non-operator-launched graph's callback is refused");
+        assert!(
+            format!("{refused:#}").contains("local action requires the configured local operator"),
+            "{refused:#}"
+        );
+    }
+
     #[test]
     fn authority_measure_request_requires_both_qualification_lanes() {
         let request = json!({
