@@ -129,9 +129,19 @@ async fn a_graph_failing_with_its_own_code_is_read_by_its_follower_with_its_orig
     let deadline = Instant::now() + Duration::from_secs(120);
     let (events, successor) = loop {
         let events = h.principal_events().await;
+        // `graph_completed` is also written by the child graph that failed, ahead
+        // of the daemon's own `thread_failed` for it, so it cannot mark the end.
+        // The parent's resumed successor is the graph thread that completes.
+        let graph_threads: std::collections::HashSet<&String> = events
+            .iter()
+            .filter(|(_, ty, _)| ty == "graph_step_started")
+            .map(|(tid, _, _)| tid)
+            .collect();
         let successor = events
             .iter()
-            .find(|(tid, ty, _)| ty == "graph_completed" && *tid != parent)
+            .find(|(tid, ty, _)| {
+                ty == "thread_completed" && *tid != parent && graph_threads.contains(tid)
+            })
             .map(|(tid, _, _)| tid.clone());
         if let Some(successor) = successor {
             break (events, successor);
