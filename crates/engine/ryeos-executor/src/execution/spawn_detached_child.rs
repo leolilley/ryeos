@@ -584,6 +584,10 @@ pub(crate) async fn spawn_detached_child(
     let launch_parent_context =
         detached_child_parent_context(cap, workload.map(|admission| admission.sealed_ceiling));
     let mut meta = RuntimeLaunchMetadata::default()
+        .with_admitted_policy_generation(format!(
+            "sha256:{}",
+            state.node_policy.generation_digest()
+        ))
         .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
         .with_resume_context(ResumeContext {
             kind: child_thread_profile.clone(),

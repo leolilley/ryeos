@@ -4910,6 +4910,10 @@ fn admitted_root_launch_metadata(
         Some(&resume.project_authority),
     )?;
     let mut metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::default()
+        .with_admitted_policy_generation(format!(
+            "sha256:{}",
+            state.node_policy.generation_digest()
+        ))
         .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor)
         .with_admitted_artifact_identity(admitted_artifact_identity)
         .with_admitted_execution_closure(execution_closure)

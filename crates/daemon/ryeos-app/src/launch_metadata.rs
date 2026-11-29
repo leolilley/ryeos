@@ -124,6 +124,13 @@ pub struct RuntimeLaunchMetadata {
     /// there is no compatibility/default reader.
     pub schema_version: u32,
 
+    /// Digest (`sha256:<hex>`) of the node policy generation this launch was
+    /// admitted under. Required: a stored record without it is refused. A
+    /// continuation or successor copies its source's value. Default metadata
+    /// carries an empty value that validation refuses, so every launch path
+    /// must set it.
+    pub admitted_policy_generation: String,
+
     /// Exact executor boundary selected at admission. Recovery must dispatch
     /// from this field rather than inferring behavior from item kinds, optional
     /// refs, or canonical-ref prefixes.
@@ -321,10 +328,31 @@ pub fn child_launch_origin_chain(
         .to_owned()
 }
 
+/// A fixture digest for builds that exercise launch metadata without an
+/// admitting node.
+#[cfg(any(test, feature = "test-support"))]
+pub const TEST_ADMITTED_POLICY_GENERATION: &str =
+    "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// What default metadata carries before a launch path admits it: nothing in a
+/// production build, so validation refuses a launch that never set it; the
+/// fixture digest in a test build.
+fn unadmitted_policy_generation() -> String {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        TEST_ADMITTED_POLICY_GENERATION.to_owned()
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        String::new()
+    }
+}
+
 impl Default for RuntimeLaunchMetadata {
     fn default() -> Self {
         Self {
             schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
+            admitted_policy_generation: unadmitted_policy_generation(),
             launch_driver: None,
             in_process_lifecycle_authority: None,
             cancellation_mode: None,
@@ -958,6 +986,16 @@ impl RuntimeLaunchMetadata {
 
         let merged = Self {
             schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
+            admitted_policy_generation: {
+                // An attempt carries no admission of its own: it may state the
+                // generation the launch was admitted under, never another.
+                if !attempt.admitted_policy_generation.is_empty()
+                    && self.admitted_policy_generation != attempt.admitted_policy_generation
+                {
+                    anyhow::bail!("process attach changed admitted policy generation");
+                }
+                self.admitted_policy_generation.clone()
+            },
             launch_driver: exact("launch driver", &self.launch_driver, &attempt.launch_driver)?,
             in_process_lifecycle_authority: exact(
                 "in-process lifecycle authority",
@@ -1072,6 +1110,15 @@ impl RuntimeLaunchMetadata {
                 self.schema_version,
                 LAUNCH_METADATA_SCHEMA_VERSION
             );
+        }
+        if self.admitted_policy_generation.is_empty()
+            || self.admitted_policy_generation.trim() != self.admitted_policy_generation
+            || self
+                .admitted_policy_generation
+                .chars()
+                .any(char::is_control)
+        {
+            anyhow::bail!("launch metadata has no admitted policy generation");
         }
         if self.launch_driver == Some(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler)
         {
@@ -1226,6 +1273,7 @@ impl RuntimeLaunchMetadata {
     pub fn from_spec(spec: &PlanSubprocessSpec) -> Self {
         Self {
             schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
+            admitted_policy_generation: unadmitted_policy_generation(),
             // The plan describes the subprocess, not which admitted daemon
             // boundary owns it. The caller seals ManagedRuntime versus
             // DirectItemExecutor before thread birth.
@@ -1385,6 +1433,11 @@ impl RuntimeLaunchMetadata {
     /// `reconcile.rs` can re-spawn this thread after a daemon restart.
     pub fn with_resume_context(mut self, ctx: ResumeContext) -> Self {
         self.resume_context = Some(ctx);
+        self
+    }
+
+    pub fn with_admitted_policy_generation(mut self, digest: impl Into<String>) -> Self {
+        self.admitted_policy_generation = digest.into();
         self
     }
 
@@ -1878,6 +1931,52 @@ mod tests {
             runtime_ref: None,
             live_root_identity,
         }
+    }
+
+    #[test]
+    fn a_stored_launch_metadata_must_state_its_admitted_policy_generation() {
+        let metadata = RuntimeLaunchMetadata::default()
+            .with_admitted_policy_generation(format!("sha256:{}", "b".repeat(64)));
+        metadata.validate().unwrap();
+        let mut value = serde_json::to_value(&metadata).unwrap();
+        assert_eq!(
+            serde_json::from_value::<RuntimeLaunchMetadata>(value.clone())
+                .unwrap()
+                .admitted_policy_generation,
+            format!("sha256:{}", "b".repeat(64))
+        );
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("admitted_policy_generation");
+        assert!(serde_json::from_value::<RuntimeLaunchMetadata>(value).is_err());
+    }
+
+    #[test]
+    fn validation_refuses_an_empty_admitted_policy_generation() {
+        let metadata = RuntimeLaunchMetadata::default().with_admitted_policy_generation("");
+        let error = metadata.validate().unwrap_err();
+        assert!(
+            error.to_string().contains("no admitted policy generation"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn process_attach_keeps_the_admitted_generation_and_refuses_another() {
+        let admitted = RuntimeLaunchMetadata::default()
+            .with_admitted_policy_generation(format!("sha256:{}", "c".repeat(64)));
+        let attempt_without = RuntimeLaunchMetadata::default().with_admitted_policy_generation("");
+        assert_eq!(
+            admitted
+                .merge_for_process_attach(&attempt_without)
+                .unwrap()
+                .admitted_policy_generation,
+            admitted.admitted_policy_generation
+        );
+        let other = RuntimeLaunchMetadata::default()
+            .with_admitted_policy_generation(format!("sha256:{}", "d".repeat(64)));
+        assert!(admitted.merge_for_process_attach(&other).is_err());
     }
 
     #[test]
@@ -2458,6 +2557,8 @@ mod tests {
     #[test]
     fn json_roundtrip_preserves_fields() {
         let m = RuntimeLaunchMetadata {
+            admitted_policy_generation: crate::launch_metadata::TEST_ADMITTED_POLICY_GENERATION
+                .to_owned(),
             schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
             launch_driver: None,
             in_process_lifecycle_authority: None,

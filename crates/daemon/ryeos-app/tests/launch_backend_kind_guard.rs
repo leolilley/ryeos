@@ -47,6 +47,26 @@ const STAMP_SITES: &[(&str, usize)] = &[
     ),
 ];
 
+/// (file, `with_admitted_policy_generation(` occurrences in production text).
+/// Every launch that chooses a driver also records the node policy generation
+/// it was admitted under, so this table is the driver table without the
+/// test-support fixture in `continuation.rs`, which builds its metadata from
+/// the fixture digest.
+const GENERATION_SITES: &[(&str, usize)] = &[
+    ("crates/daemon/ryeos-app/src/launch_metadata.rs", 1),
+    ("crates/engine/ryeos-executor/src/execution/launch.rs", 2),
+    ("crates/engine/ryeos-executor/src/execution/runner.rs", 1),
+    (
+        "crates/engine/ryeos-executor/src/execution/spawn_detached_child.rs",
+        1,
+    ),
+    (
+        "crates/engine/ryeos-executor/src/execution/spawn_follow_child.rs",
+        1,
+    ),
+    ("crates/engine/ryeos-executor/src/executor.rs", 1),
+];
+
 const SWEPT: &[&str] = &[
     "crates/daemon",
     "crates/engine/ryeos-executor",
@@ -142,5 +162,15 @@ fn every_site_that_stamps_a_backend_kind_from_a_driver_is_pinned() {
         expected(STAMP_SITES),
         "a thread record built from launch metadata changed: it must stamp `backend_kind` from \
          the launch driver of the metadata it is born with, and the site is listed here"
+    );
+}
+
+#[test]
+fn every_launch_that_chooses_a_driver_also_records_its_admitted_policy_generation() {
+    let found = counts(|text| text.matches("with_admitted_policy_generation(").count());
+    assert_eq!(
+        found,
+        expected(GENERATION_SITES),
+        "a launch path that builds launch metadata appeared, moved or went: it must record the          node policy generation it was admitted under with `with_admitted_policy_generation`,          beside the driver it chooses, and the site is listed here"
     );
 }

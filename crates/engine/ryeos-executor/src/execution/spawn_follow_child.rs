@@ -1322,6 +1322,10 @@ async fn prepare_follow_children(
             .then(|| cap.provenance.original_project_path().to_path_buf());
             let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
             let mut meta = RuntimeLaunchMetadata::default()
+                .with_admitted_policy_generation(format!(
+                    "sha256:{}",
+                    state.node_policy.generation_digest()
+                ))
                 .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
                 .with_resume_context(ResumeContext {
                     kind: child_execution.kind.clone(),

@@ -6133,7 +6133,14 @@ async fn prepare_managed_launch_authority_in_mode(
             )
             .map_err(BuildAndLaunchError::Internal)?,
         };
+        // A continuation keeps the generation its source was admitted under;
+        // a fresh launch records the node's current one.
+        let admitted_policy_generation = match metadata_template {
+            Some(template) => template.admitted_policy_generation.clone(),
+            None => format!("sha256:{}", params.state.node_policy.generation_digest()),
+        };
         metadata = metadata
+            .with_admitted_policy_generation(admitted_policy_generation)
             .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
             .with_admitted_artifact_identity(admitted_artifact_identity)
             .with_admitted_execution_closure(admitted_execution_closure)
@@ -10775,6 +10782,10 @@ pub async fn prepare_remote_machine_successor_launch(
         )
         .map_err(BuildAndLaunchError::Internal)?;
     let mut template = ryeos_app::launch_metadata::RuntimeLaunchMetadata::default()
+        .with_admitted_policy_generation(format!(
+            "sha256:{}",
+            state.node_policy.generation_digest()
+        ))
         .with_launch_driver(source_launch_capsule.launch_driver)
         .with_admitted_artifact_identity(source_launch_capsule.artifact_identity.clone())
         .with_admitted_execution_closure(source_launch_capsule.execution_closure.clone())

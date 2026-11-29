@@ -2992,8 +2992,10 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // Epoch 148: stored `launch_metadata` is launch-metadata schema 42, which adds
 // the required-nullable `live_root_identity` to the resume context (the
 // device, inode and boot of the live project directory as the launch admitted
-// it; present exactly for a live-project run), so an epoch-147 store holds
-// resume contexts without it, which the strict launch decode refuses. The same
+// it; present exactly for a live-project run) and the required admitted
+// policy generation (the node policy generation digest the launch was admitted
+// under), so an epoch-147 store holds launch rows without them, which the
+// strict launch decode refuses. The same
 // cut gives `runtime_action_intent` the `birth_refusal` column, written once
 // by startup reconcile when a detached child cannot be born. An epoch-147
 // store is a predecessor and is reset without decoding:
