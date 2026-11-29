@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-27T16:25:38Z:4a4908c189f79ec55ffe57bf92a6195ab37fe2e9b177316499d6d20dbcca076b:btENwBlvChRF5TXr4HJB9Ptlyi9hgpzdI0a8WIGc4I9XrxnBtI6mF0EIEHiEV5RiZCQL0o2crJdrmTobFzA7DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T07:07:08Z:71e407c4a40f1eb1750ec2d60ba6d7ea8e7bb958061980f299d0c612235a1f5f:Ci6HG1t7dCKmstpqbduqYpJYkyQ+pOVBsuy+CmMZffT90UHa2jWuWirTzMliQHhO+/QRnV4NGI1tYFk6OVwCBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -720,7 +720,7 @@ route: status, result, artifacts, and facets where available.
 
 ## `ryeos remote bundle-install`
 
-Install a bundle from a remote node into the local system space.
+Fetch a bundle from a remote node and stage it on this node.
 
 ```bash
 ryeos remote bundle-install --remote prod --bundle-name knowledge
@@ -733,20 +733,27 @@ must carry `ryeos.execute.service.bundle/export` and
 `remote_delegation_missing`.
 
 The remote exports bundle files as CAS object hashes. The caller fetches
-all required blobs, materializes the local bundle directory, runs
-preflight verification, writes a signed node-config bundle registration,
-and bumps the local engine-cache generation.
+every blob, verifies each against its export entry and the bundle's signed
+manifest, and hands the tree to the node's staging area under a node-signed
+staging record. Nothing is registered and the running node does not change.
+The receipt says: `fetched and verified; staged; takes effect at the next
+start by a signed operation`. `ryeos bundle list` shows the stage. The
+operator applies it with `ryeos node bundle-staging apply --name <bundle>
+--digest <tree digest>`, which queues a signed request that the node applies
+at its next start. `ryeos bundle stage-clear` removes a stage nobody will
+apply.
 
-Failure modes:
+Failure modes (nothing is staged, and the temporary directory is removed):
 
-- local target bundle already exists
 - remote bundle export is empty or unauthorized
-- any required blob is missing
-- preflight verification fails; partial materialization is cleaned up
+- a bundle of that name is already installed (`bundle_already_installed`,
+  409)
+- any required blob is missing or does not verify
+- the bundle's signed manifest does not verify
+- a staging cap would be passed
 
-This differs from local `bundle install/remove`, which require stopped-node
-authority.
-Remote bundle install is daemon-only and updates live local node state.
+`ryeos pull` stages a published bundle the same way. Local `bundle
+install/remove` require stopped-node authority.
 
 ## `ryeos remote vault-set`
 
