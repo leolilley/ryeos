@@ -113,44 +113,63 @@ async fn narrowed_surfaces_refuse_no_view_source_as_outside_their_ceiling() {
         "surface:ryeos/ui/lens-observe",
         "surface:ryeos/ui/member-home",
     ] {
-        let (session_id, _ctx, _producer, coordinate) =
-            test_state::live_presentation_with_surface(&state, surface_ref).await;
-        let attachment = attachment(&state, &session_id, &coordinate.binding_attachment_id);
-        let refused: Vec<_> = attachment
-            .compiled_binding
-            .binding
-            .attenuated
-            .iter()
-            .filter(|entry| {
-                entry
-                    .reason
-                    .contains(ryeos_ui::compiled_binding::REFUSAL_TARGET_OUTSIDE_SURFACE_CEILING)
-                    && entry.reason.contains("source lane")
-            })
-            .collect();
+        open_and_check_ceiling(&state, surface_ref, true).await;
+    }
+    // A Surface with an act lane names every service its views act on, so
+    // opening it refuses nothing for being outside the ceiling.
+    for surface_ref in [
+        "surface:ryeos/ui/node",
+        "surface:ryeos/ui/thread-crystal",
+        "surface:ryeos/ui/thread",
+        "surface:ryeos/ui/project",
+        "surface:ryeos/ui/workbench",
+    ] {
+        open_and_check_ceiling(&state, surface_ref, false).await;
+    }
+}
+
+async fn open_and_check_ceiling(
+    state: &ryeos_app::state::AppState,
+    surface_ref: &str,
+    observation_only: bool,
+) {
+    let (session_id, _ctx, _producer, coordinate) =
+        test_state::live_presentation_with_surface(state, surface_ref).await;
+    let attachment = attachment(state, &session_id, &coordinate.binding_attachment_id);
+    let by_ceiling: Vec<_> = attachment
+        .compiled_binding
+        .binding
+        .attenuated
+        .iter()
+        .filter(|entry| {
+            entry
+                .reason
+                .contains(ryeos_ui::compiled_binding::REFUSAL_TARGET_OUTSIDE_SURFACE_CEILING)
+        })
+        .collect();
+    if !observation_only {
         assert!(
-            refused.is_empty(),
-            "{surface_ref}: sources refused by the ceiling: {refused:?}"
+            by_ceiling.is_empty(),
+            "{surface_ref}: refused by the ceiling although it lists every service its views bind or act on: {by_ceiling:?}"
         );
-        // Every other ceiling refusal is an act (an affordance or the
-        // Surface's route) refused because the act lane is empty; nothing
-        // else may be refused by the ceiling.
-        for entry in attachment
-            .compiled_binding
-            .binding
-            .attenuated
-            .iter()
-            .filter(|entry| {
-                entry
-                    .reason
-                    .contains(ryeos_ui::compiled_binding::REFUSAL_TARGET_OUTSIDE_SURFACE_CEILING)
-            })
-        {
-            assert!(
-                entry.reason.contains("affordance lane"),
-                "{surface_ref}: {entry:?} is refused by the ceiling but is not an act"
-            );
-        }
+        return;
+    }
+    let sources: Vec<_> = by_ceiling
+        .iter()
+        .filter(|entry| entry.reason.contains("source lane"))
+        .collect();
+    assert!(
+        sources.is_empty(),
+        "{surface_ref}: sources refused by the ceiling: {sources:?}"
+    );
+    // Every other ceiling refusal is an act (an affordance or the Surface's
+    // route) refused because the act lane is empty; nothing else may be
+    // refused by the ceiling.
+    for entry in by_ceiling {
+        assert!(
+            entry.reason.contains("affordance lane"),
+            "{surface_ref}: {entry:?} is refused by the ceiling but is not an act"
+        );
     }
 }
 
