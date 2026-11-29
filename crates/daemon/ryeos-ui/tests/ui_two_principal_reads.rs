@@ -56,6 +56,19 @@ fn create_thread(
     root: &std::path::Path,
     signer_project: LogicalProject,
 ) {
+    create_thread_with_usage(state, thread_id, requested_by, root, signer_project, None);
+}
+
+/// [`create_thread`] with the usage subject a seat launch attributes to
+/// `requested_by`, when `usage_subject` is given.
+fn create_thread_with_usage(
+    state: &AppState,
+    thread_id: &str,
+    requested_by: &str,
+    root: &std::path::Path,
+    signer_project: LogicalProject,
+    usage_subject: Option<ryeos_state::UsageSubject>,
+) {
     let root = root.canonicalize().expect("canonical fixture checkout");
     let mut project_authority = ExecutionProjectAuthority::live(
         root.clone(),
@@ -89,8 +102,8 @@ fn create_thread(
             project_root: Some(root),
             project_authority,
             base_project_snapshot_hash: None,
-            usage_subject: None,
-            usage_subject_asserted_by: None,
+            usage_subject_asserted_by: usage_subject.as_ref().map(|_| requested_by.to_string()),
+            usage_subject,
             captured_history_policy: Some(captured_policy()),
         })
         .expect("create fixture thread");
@@ -741,5 +754,183 @@ async fn another_principals_seat_reads_none_of_its_field_execution() {
         own.to_string()
             .contains("occurrence:T-alpha-field:G-1:4:0:0"),
         "A's field holds its occurrence: {own}"
+    );
+}
+
+/// Settled usage on `thread_id`'s chain, inside the activity window.
+fn append_usage(state: &AppState, thread_id: &str, input: u64, output: u64, nanos: u64) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let settled_at = lillux::time::iso8601_from_unix_secs(now);
+    state
+        .state_store
+        .append_events(
+            thread_id,
+            thread_id,
+            &[ryeos_app::state_store::NewEventRecord {
+                event_type: "thread_usage".into(),
+                storage_class: "indexed".into(),
+                payload: json!({
+                    "completed_turns": 2,
+                    "input_tokens": input,
+                    "output_tokens": output,
+                    "spend_usd": ryeos_accounting::UsdNanos::from_nanos(nanos).unwrap(),
+                    "spawns_used": 0,
+                    "started_at": settled_at,
+                    "settled_at": settled_at,
+                    "last_settled_turn_seq": 2,
+                    "elapsed_ms": 10,
+                }),
+            }],
+        )
+        .expect("append fixture usage");
+}
+
+/// Two principals' attributed, running threads with settled usage on one
+/// checkout: A's `T-alpha-<tag>` (100 in, 10 out, 1.5 USD) and B's
+/// `T-beta-<tag>` (7 in, 3 out, 0.5 USD), and a seat for each.
+fn two_principals_with_usage(
+    tag: &str,
+) -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    Arc<AppState>,
+    Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
+    Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
+) {
+    let (tmp, _owner, state) = test_state::build_test_state();
+    let checkout = tempfile::TempDir::new().unwrap();
+    let attributed = ryeos_ui::handlers::ui_usage::ui_usage_subject(None);
+    for (principal, prefix, input, output, nanos) in [
+        (ALPHA, "T-alpha", 100, 10, 1_500_000_000),
+        (BETA, "T-beta", 7, 3, 500_000_000),
+    ] {
+        let thread_id = format!("{prefix}-{tag}");
+        create_thread_with_usage(
+            &state,
+            &thread_id,
+            principal,
+            checkout.path(),
+            unstated(),
+            Some(attributed.clone()),
+        );
+        append_usage(&state, &thread_id, input, output, nanos);
+    }
+    let beta_seat = seat_on(&state, BETA, checkout.path());
+    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
+    (tmp, checkout, Arc::new(state), beta_seat, alpha_seat)
+}
+
+fn label_value(rows: &serde_json::Value, label: &str) -> String {
+    rows.as_array()
+        .and_then(|rows| rows.iter().find(|row| row["label"] == label))
+        .and_then(|row| row["value"].as_str())
+        .unwrap_or_else(|| panic!("no `{label}` row in {rows}"))
+        .to_string()
+}
+
+#[tokio::test]
+async fn another_principals_seat_sees_none_of_its_node_activity() {
+    let (_tmp, _checkout, state, beta_seat, alpha_seat) = two_principals_with_usage("act");
+    let descriptor = &ryeos_ui::handlers::ui_node::ACTIVITY_DESCRIPTOR;
+
+    let beta = call_service(descriptor, &state, beta_seat, json!({}))
+        .await
+        .expect("B reads activity");
+    assert!(
+        !beta["events"].to_string().contains("T-alpha-act"),
+        "B's events hold none of A's thread: {}",
+        beta["events"]
+    );
+    assert!(beta["events"].to_string().contains("T-beta-act"), "{beta}");
+    // One running thread each: a pulse that counted A's thread would read 2.
+    assert_eq!(
+        label_value(&beta["pulse"], "observed running"),
+        "1",
+        "{beta}"
+    );
+    assert_eq!(beta["pulse_coverage"]["observed_threads"], 1, "{beta}");
+    assert_eq!(
+        label_value(&beta["usage"], "observed input tokens · 1d"),
+        "7",
+        "{beta}"
+    );
+    assert_eq!(
+        label_value(&beta["usage"], "observed spend (USD) · 1d"),
+        "0.5000",
+        "{beta}"
+    );
+
+    let alpha = call_service(descriptor, &state, alpha_seat, json!({}))
+        .await
+        .expect("A reads activity");
+    assert!(
+        alpha["events"].to_string().contains("T-alpha-act"),
+        "{alpha}"
+    );
+    assert!(
+        !alpha["events"].to_string().contains("T-beta-act"),
+        "A's events hold none of B's thread: {}",
+        alpha["events"]
+    );
+    assert_eq!(
+        label_value(&alpha["pulse"], "observed running"),
+        "1",
+        "{alpha}"
+    );
+    assert_eq!(
+        label_value(&alpha["usage"], "observed input tokens · 1d"),
+        "100",
+        "{alpha}"
+    );
+    assert_eq!(
+        label_value(&alpha["usage"], "observed spend (USD) · 1d"),
+        "1.5000",
+        "{alpha}"
+    );
+}
+
+#[tokio::test]
+async fn another_principals_seat_sees_none_of_its_node_usage() {
+    let (_tmp, _checkout, state, beta_seat, alpha_seat) = two_principals_with_usage("use");
+    let descriptor = &ryeos_ui::handlers::ui_usage::USAGE_DESCRIPTOR;
+
+    let beta = call_service(descriptor, &state, beta_seat, json!({}))
+        .await
+        .expect("B reads usage");
+    assert!(
+        !beta["chains"].to_string().contains("T-alpha-use"),
+        "B's chains hold none of A's: {}",
+        beta["chains"]
+    );
+    assert_eq!(beta["chains"].as_array().map(Vec::len), Some(1), "{beta}");
+    assert_eq!(beta["chains"][0]["chain_root_id"], "T-beta-use", "{beta}");
+    assert_eq!(label_value(&beta["totals"], "input tokens"), "7", "{beta}");
+    assert_eq!(
+        label_value(&beta["totals"], "spend (USD)"),
+        "0.5000",
+        "{beta}"
+    );
+    assert_eq!(beta["coverage"]["observed_threads"], 1, "{beta}");
+
+    let alpha = call_service(descriptor, &state, alpha_seat, json!({}))
+        .await
+        .expect("A reads usage");
+    assert_eq!(alpha["chains"].as_array().map(Vec::len), Some(1), "{alpha}");
+    assert_eq!(
+        alpha["chains"][0]["chain_root_id"], "T-alpha-use",
+        "{alpha}"
+    );
+    assert_eq!(
+        label_value(&alpha["totals"], "input tokens"),
+        "100",
+        "{alpha}"
+    );
+    assert_eq!(
+        label_value(&alpha["totals"], "spend (USD)"),
+        "1.5000",
+        "{alpha}"
     );
 }
