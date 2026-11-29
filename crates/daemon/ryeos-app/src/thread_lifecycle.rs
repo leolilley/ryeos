@@ -222,9 +222,9 @@ pub struct ThreadAttachProcessParams {
     #[serde(default)]
     pub metadata: Option<Value>,
     /// Spawn-time metadata persisted alongside pid/pgid (cancellation
-    /// policy, checkpoint dir, etc.). Defaults to empty so wire
-    /// callers (UDS) that don't set it use the daemon defaults.
-    #[serde(default)]
+    /// policy, checkpoint dir, etc.). Every caller states it: an attach that
+    /// has no launch facts of its own passes metadata naming only the
+    /// generation.
     pub launch_metadata: crate::launch_metadata::RuntimeLaunchMetadata,
 }
 

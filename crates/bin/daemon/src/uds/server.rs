@@ -1142,7 +1142,13 @@ async fn handle_attach_process(
         pgid: process_identity.pgid(),
         process_identity: Some(process_identity),
         metadata: None,
-        launch_metadata: ryeos_app::launch_metadata::RuntimeLaunchMetadata::default(),
+        // A self-attach carries no launch facts; the row's admitted metadata
+        // stays authoritative, and this placeholder names the node's current
+        // generation only because every metadata value names one.
+        launch_metadata: ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+            "sha256:{}",
+            state.node_policy.generation_digest()
+        )),
     };
     let attached = match state.threads.attach_process_owned(&params, launch_owner) {
         Ok(thread) => thread,

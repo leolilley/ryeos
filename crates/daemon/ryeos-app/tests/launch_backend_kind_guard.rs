@@ -47,14 +47,31 @@ const STAMP_SITES: &[(&str, usize)] = &[
     ),
 ];
 
-/// (file, `with_admitted_policy_generation(` occurrences in production text).
-/// Every launch that chooses a driver also records the node policy generation
-/// it was admitted under, so this table is the driver table without the
-/// test-support fixture in `continuation.rs`, which builds its metadata from
-/// the fixture digest.
+/// (file, `RuntimeLaunchMetadata::admitted(` occurrences in production text).
+/// Launch metadata has no `Default` outside test builds: every production
+/// value is built with `admitted(generation)`, naming the node policy
+/// generation. The first five files below are the launch paths that choose a
+/// driver; the rest build an attach attempt or a placeholder and name the
+/// node's current generation because every metadata value names one.
 const GENERATION_SITES: &[(&str, usize)] = &[
-    ("crates/daemon/ryeos-app/src/launch_metadata.rs", 1),
+    ("crates/bin/daemon/src/uds/server.rs", 1),
+    (
+        "crates/daemon/ryeos-app/src/state_store/launch_planning.rs",
+        1,
+    ),
+    (
+        "crates/daemon/ryeos-app/src/thread_lifecycle/direct_execution.rs",
+        1,
+    ),
     ("crates/engine/ryeos-executor/src/execution/launch.rs", 2),
+    (
+        "crates/engine/ryeos-executor/src/execution/launch/runtime_request.rs",
+        1,
+    ),
+    (
+        "crates/engine/ryeos-executor/src/execution/process_attachment.rs",
+        1,
+    ),
     ("crates/engine/ryeos-executor/src/execution/runner.rs", 1),
     (
         "crates/engine/ryeos-executor/src/execution/spawn_detached_child.rs",
@@ -65,6 +82,14 @@ const GENERATION_SITES: &[(&str, usize)] = &[
         1,
     ),
     ("crates/engine/ryeos-executor/src/executor.rs", 1),
+];
+
+/// Driver sites that do not build launch metadata with `admitted(`: the
+/// builder's own definition and a test-support fixture that starts from the
+/// fixture digest.
+const DRIVER_SITES_WITHOUT_ADMITTED: &[&str] = &[
+    "crates/daemon/ryeos-app/src/launch_metadata.rs",
+    "crates/daemon/ryeos-app/src/state_store/continuation.rs",
 ];
 
 const SWEPT: &[&str] = &[
@@ -167,10 +192,25 @@ fn every_site_that_stamps_a_backend_kind_from_a_driver_is_pinned() {
 
 #[test]
 fn every_launch_that_chooses_a_driver_also_records_its_admitted_policy_generation() {
-    let found = counts(|text| text.matches("with_admitted_policy_generation(").count());
+    let found = counts(|text| text.matches("RuntimeLaunchMetadata::admitted(").count());
     assert_eq!(
         found,
         expected(GENERATION_SITES),
-        "a launch path that builds launch metadata appeared, moved or went: it must record the          node policy generation it was admitted under with `with_admitted_policy_generation`,          beside the driver it chooses, and the site is listed here"
+        "a place that builds launch metadata appeared, moved or went: production metadata is \
+         built with `RuntimeLaunchMetadata::admitted(generation)`, naming the node policy \
+         generation, and the site is listed here"
     );
+    let drivers = counts(|text| text.matches("with_launch_driver(").count());
+    for (file, driver_sites) in &drivers {
+        if DRIVER_SITES_WITHOUT_ADMITTED.contains(&file.as_str()) {
+            continue;
+        }
+        let admitted = found.get(file).copied().unwrap_or(0);
+        assert!(
+            admitted >= *driver_sites,
+            "{file} chooses a launch driver {driver_sites} time(s) but builds its metadata with \
+             `admitted(` only {admitted} time(s): a launch path that sets a driver must also \
+             record the generation it was admitted under"
+        );
+    }
 }

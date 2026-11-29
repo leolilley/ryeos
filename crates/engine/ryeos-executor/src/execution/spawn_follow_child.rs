@@ -1321,51 +1321,50 @@ async fn prepare_follow_children(
             )
             .then(|| cap.provenance.original_project_path().to_path_buf());
             let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
-            let mut meta = RuntimeLaunchMetadata::default()
-                .with_admitted_policy_generation(format!(
-                    "sha256:{}",
-                    state.node_policy.generation_digest()
-                ))
-                .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
-                .with_resume_context(ResumeContext {
-                    kind: child_execution.kind.clone(),
-                    item_ref: child.item_ref.clone(),
-                    ref_bindings: child.ref_bindings.clone(),
-                    product_selections: child.product_selections.clone(),
-                    launch_mode: "detached".to_string(),
-                    parameters: child.parameters.clone(),
-                    project_context: seed_project_context,
-                    project_authority,
-                    lifecycle_authority: parent_lifecycle_authority,
-                    stable_project_identity,
-                    local_overlay_root,
-                    original_snapshot_hash: child_snapshot_hash.map(str::to_owned),
-                    original_pushed_head_ref: None,
-                    state_root: cap
-                        .provenance
-                        .state_root_override()
-                        .map(std::path::Path::to_path_buf),
-                    current_site_id: parent_current_site_id.to_owned(),
-                    origin_site_id: parent_origin_site_id.to_owned(),
-                    requested_by: requested_by.clone(),
-                    execution_hints: ExecutionHints::default(),
-                    scheduled_fire: scheduled_fire.cloned(),
-                    effective_caps: Vec::new(),
-                    parent_delegation_caps: Some(
-                        cap.effective_caps
-                            .iter()
-                            .cloned()
-                            .collect::<std::collections::BTreeSet<_>>()
-                            .into_iter()
-                            .collect(),
-                    ),
-                    thread_ceiling: launch_parent_context.thread_ceiling,
-                    workspace_input: None,
-                    evaluator_origin_chain: launch_parent_context.evaluator_origin_chain.clone(),
-                    executor_ref: Some(child_execution.executor_ref.clone()),
-                    runtime_ref: Some(runtime_ref),
-                    live_root_identity,
-                });
+            let mut meta = RuntimeLaunchMetadata::admitted(format!(
+                "sha256:{}",
+                state.node_policy.generation_digest()
+            ))
+            .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
+            .with_resume_context(ResumeContext {
+                kind: child_execution.kind.clone(),
+                item_ref: child.item_ref.clone(),
+                ref_bindings: child.ref_bindings.clone(),
+                product_selections: child.product_selections.clone(),
+                launch_mode: "detached".to_string(),
+                parameters: child.parameters.clone(),
+                project_context: seed_project_context,
+                project_authority,
+                lifecycle_authority: parent_lifecycle_authority,
+                stable_project_identity,
+                local_overlay_root,
+                original_snapshot_hash: child_snapshot_hash.map(str::to_owned),
+                original_pushed_head_ref: None,
+                state_root: cap
+                    .provenance
+                    .state_root_override()
+                    .map(std::path::Path::to_path_buf),
+                current_site_id: parent_current_site_id.to_owned(),
+                origin_site_id: parent_origin_site_id.to_owned(),
+                requested_by: requested_by.clone(),
+                execution_hints: ExecutionHints::default(),
+                scheduled_fire: scheduled_fire.cloned(),
+                effective_caps: Vec::new(),
+                parent_delegation_caps: Some(
+                    cap.effective_caps
+                        .iter()
+                        .cloned()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .into_iter()
+                        .collect(),
+                ),
+                thread_ceiling: launch_parent_context.thread_ceiling,
+                workspace_input: None,
+                evaluator_origin_chain: launch_parent_context.evaluator_origin_chain.clone(),
+                executor_ref: Some(child_execution.executor_ref.clone()),
+                runtime_ref: Some(runtime_ref),
+                live_root_identity,
+            });
             if let Some(sealed) = finalized_sealed {
                 meta.set_sealed_root_request(sealed);
             }

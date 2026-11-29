@@ -334,25 +334,14 @@ pub fn child_launch_origin_chain(
 pub const TEST_ADMITTED_POLICY_GENERATION: &str =
     "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-/// What default metadata carries before a launch path admits it: nothing in a
-/// production build, so validation refuses a launch that never set it; the
-/// fixture digest in a test build.
-fn unadmitted_policy_generation() -> String {
-    #[cfg(any(test, feature = "test-support"))]
-    {
-        TEST_ADMITTED_POLICY_GENERATION.to_owned()
-    }
-    #[cfg(not(any(test, feature = "test-support")))]
-    {
-        String::new()
-    }
-}
-
-impl Default for RuntimeLaunchMetadata {
-    fn default() -> Self {
+impl RuntimeLaunchMetadata {
+    /// Launch metadata with every field at its empty value, admitted under
+    /// `admitted_policy_generation`. This is the one place the field list is
+    /// spelled out for a base value.
+    fn base(admitted_policy_generation: String) -> Self {
         Self {
             schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
-            admitted_policy_generation: unadmitted_policy_generation(),
+            admitted_policy_generation,
             launch_driver: None,
             in_process_lifecycle_authority: None,
             cancellation_mode: None,
@@ -376,6 +365,22 @@ impl Default for RuntimeLaunchMetadata {
             deadline_hold_back_ms: None,
             deadline_reserve_ms: None,
         }
+    }
+
+    /// The metadata of a launch admitted under the node policy generation
+    /// `admitted_policy_generation` (`sha256:<hex>`), before any other fact is
+    /// set. There is no way to build launch metadata in a production build
+    /// without naming the generation.
+    pub fn admitted(admitted_policy_generation: impl Into<String>) -> Self {
+        Self::base(admitted_policy_generation.into())
+    }
+}
+
+/// Test builds start from the fixture digest.
+#[cfg(any(test, feature = "test-support"))]
+impl Default for RuntimeLaunchMetadata {
+    fn default() -> Self {
+        Self::base(TEST_ADMITTED_POLICY_GENERATION.to_owned())
     }
 }
 
@@ -987,13 +992,9 @@ impl RuntimeLaunchMetadata {
         let merged = Self {
             schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
             admitted_policy_generation: {
-                // An attempt carries no admission of its own: it may state the
-                // generation the launch was admitted under, never another.
-                if !attempt.admitted_policy_generation.is_empty()
-                    && self.admitted_policy_generation != attempt.admitted_policy_generation
-                {
-                    anyhow::bail!("process attach changed admitted policy generation");
-                }
+                // An attempt carries no admission of its own: its value is the
+                // node's generation at attach time, which may have moved since
+                // the launch was admitted. The admitted value stands.
                 self.admitted_policy_generation.clone()
             },
             launch_driver: exact("launch driver", &self.launch_driver, &attempt.launch_driver)?,
@@ -1270,35 +1271,17 @@ impl RuntimeLaunchMetadata {
     /// path that depends on the spawn-time thread state directory. The
     /// runner fills it in via [`Self::with_checkpoint_dir`] after
     /// allocation.
-    pub fn from_spec(spec: &PlanSubprocessSpec) -> Self {
+    pub fn from_spec(
+        spec: &PlanSubprocessSpec,
+        admitted_policy_generation: impl Into<String>,
+    ) -> Self {
         Self {
-            schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
-            admitted_policy_generation: unadmitted_policy_generation(),
             // The plan describes the subprocess, not which admitted daemon
             // boundary owns it. The caller seals ManagedRuntime versus
             // DirectItemExecutor before thread birth.
-            launch_driver: None,
-            in_process_lifecycle_authority: None,
             cancellation_mode: spec.execution.stop_policy(),
             native_resume: spec.execution.native_resume.clone(),
-            checkpoint_dir: None,
-            resume_context: None,
-            continuation_source_thread_id: None,
-            continuation_runtime_bootstrap: None,
-            sealed_root_request: None,
-            admitted_project_authority: None,
-            admitted_artifact_identity: None,
-            admitted_launch_capsule_schema: None,
-            execution_realization_hash: None,
-            admitted_execution_closure: None,
-            follow_parent_context: None,
-            follow_launch_window: None,
-            isolation: None,
-            accounting_scope: None,
-            effect_authority: None,
-            covering_authority: None,
-            deadline_hold_back_ms: None,
-            deadline_reserve_ms: None,
+            ..Self::base(admitted_policy_generation.into())
         }
     }
 
@@ -1963,20 +1946,16 @@ mod tests {
     }
 
     #[test]
-    fn process_attach_keeps_the_admitted_generation_and_refuses_another() {
-        let admitted = RuntimeLaunchMetadata::default()
-            .with_admitted_policy_generation(format!("sha256:{}", "c".repeat(64)));
-        let attempt_without = RuntimeLaunchMetadata::default().with_admitted_policy_generation("");
+    fn process_attach_keeps_the_admitted_generation_whatever_the_attempt_carries() {
+        let admitted = RuntimeLaunchMetadata::admitted(format!("sha256:{}", "c".repeat(64)));
+        let attempt = RuntimeLaunchMetadata::admitted(format!("sha256:{}", "d".repeat(64)));
         assert_eq!(
             admitted
-                .merge_for_process_attach(&attempt_without)
+                .merge_for_process_attach(&attempt)
                 .unwrap()
                 .admitted_policy_generation,
             admitted.admitted_policy_generation
         );
-        let other = RuntimeLaunchMetadata::default()
-            .with_admitted_policy_generation(format!("sha256:{}", "d".repeat(64)));
-        assert!(admitted.merge_for_process_attach(&other).is_err());
     }
 
     #[test]
@@ -2503,7 +2482,7 @@ mod tests {
 
     #[test]
     fn from_spec_no_native_async_yields_none() {
-        let m = RuntimeLaunchMetadata::from_spec(&empty_spec());
+        let m = RuntimeLaunchMetadata::from_spec(&empty_spec(), TEST_ADMITTED_POLICY_GENERATION);
         assert!(m.cancellation_mode.is_none());
         assert!(m.checkpoint_dir.is_none());
         assert_eq!(m.schema_version, LAUNCH_METADATA_SCHEMA_VERSION);
@@ -2513,7 +2492,7 @@ mod tests {
     fn from_spec_without_native_async_records_execution_config_policy() {
         let mut spec = empty_spec();
         spec.execution.cancellation_mode = Some(CancellationMode::Graceful { grace_secs: 2 });
-        let m = RuntimeLaunchMetadata::from_spec(&spec);
+        let m = RuntimeLaunchMetadata::from_spec(&spec, TEST_ADMITTED_POLICY_GENERATION);
         assert_eq!(
             m.cancellation_mode,
             Some(CancellationMode::Graceful { grace_secs: 2 })
@@ -2527,7 +2506,7 @@ mod tests {
             cancellation_mode: CancellationMode::Hard,
         });
         spec.execution.cancellation_mode = Some(CancellationMode::Graceful { grace_secs: 2 });
-        let m = RuntimeLaunchMetadata::from_spec(&spec);
+        let m = RuntimeLaunchMetadata::from_spec(&spec, TEST_ADMITTED_POLICY_GENERATION);
         assert_eq!(m.cancellation_mode, Some(CancellationMode::Hard));
     }
 
@@ -2537,7 +2516,7 @@ mod tests {
         spec.execution.native_async = Some(NativeAsyncSpec {
             cancellation_mode: CancellationMode::Hard,
         });
-        let m = RuntimeLaunchMetadata::from_spec(&spec);
+        let m = RuntimeLaunchMetadata::from_spec(&spec, TEST_ADMITTED_POLICY_GENERATION);
         assert_eq!(m.cancellation_mode, Some(CancellationMode::Hard));
     }
 
@@ -2547,7 +2526,7 @@ mod tests {
         spec.execution.native_async = Some(NativeAsyncSpec {
             cancellation_mode: CancellationMode::Graceful { grace_secs: 12 },
         });
-        let m = RuntimeLaunchMetadata::from_spec(&spec);
+        let m = RuntimeLaunchMetadata::from_spec(&spec, TEST_ADMITTED_POLICY_GENERATION);
         assert_eq!(
             m.cancellation_mode,
             Some(CancellationMode::Graceful { grace_secs: 12 })
@@ -2613,7 +2592,7 @@ mod tests {
             checkpoint_interval_secs: 60,
             max_auto_resume_attempts: 3,
         });
-        let m = RuntimeLaunchMetadata::from_spec(&spec);
+        let m = RuntimeLaunchMetadata::from_spec(&spec, TEST_ADMITTED_POLICY_GENERATION);
         let nr = m.native_resume.as_ref().expect("native_resume");
         assert_eq!(nr.checkpoint_interval_secs, 60);
         assert_eq!(nr.max_auto_resume_attempts, 3);
@@ -2622,7 +2601,7 @@ mod tests {
 
     #[test]
     fn declares_native_resume_false_without_native_resume() {
-        let m = RuntimeLaunchMetadata::from_spec(&empty_spec());
+        let m = RuntimeLaunchMetadata::from_spec(&empty_spec(), TEST_ADMITTED_POLICY_GENERATION);
         assert!(!m.declares_native_resume());
     }
 

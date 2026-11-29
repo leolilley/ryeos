@@ -876,7 +876,11 @@ pub async fn run(
             .map_err(|error| LaunchAugmentationError::Threads(format!("isolation: {error}")))?;
         state
             .state_store
-            .seed_isolation_provenance(&child_thread_id, applied.provenance)
+            .seed_isolation_provenance(
+                &child_thread_id,
+                applied.provenance,
+                &format!("sha256:{}", state.node_policy.generation_digest()),
+            )
             .map_err(|error| {
                 LaunchAugmentationError::Threads(format!(
                     "persist isolation provenance: {error}"

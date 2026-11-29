@@ -4909,16 +4909,15 @@ fn admitted_root_launch_metadata(
         admitted_project_root.as_deref(),
         Some(&resume.project_authority),
     )?;
-    let mut metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::default()
-        .with_admitted_policy_generation(format!(
-            "sha256:{}",
-            state.node_policy.generation_digest()
-        ))
-        .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor)
-        .with_admitted_artifact_identity(admitted_artifact_identity)
-        .with_admitted_execution_closure(execution_closure)
-        .with_resume_context(resume)
-        .with_sealed_root_request(sealed);
+    let mut metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+        "sha256:{}",
+        state.node_policy.generation_digest()
+    ))
+    .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor)
+    .with_admitted_artifact_identity(admitted_artifact_identity)
+    .with_admitted_execution_closure(execution_closure)
+    .with_resume_context(resume)
+    .with_sealed_root_request(sealed);
     metadata = super::launch::with_root_covering_authority(
         metadata,
         &params.acting_principal,
@@ -6251,7 +6250,7 @@ pub async fn run_and_wait(
     let attached = match held.attach(AttachOptions {
         workspace_lifeline: guard.temp_dir.as_ref(),
         owns_workspace: wait_owns_workspace,
-        launch_metadata,
+        launch_metadata: Some(launch_metadata),
         rearm_resume_budget: false,
     }) {
         Ok(attached) => attached,
@@ -7760,7 +7759,7 @@ async fn dispatch_detached_bg_task(
     let attached = match held.attach(AttachOptions {
         workspace_lifeline: bg_temp_dir.as_ref(),
         owns_workspace: bg_requires_foldback,
-        launch_metadata,
+        launch_metadata: Some(launch_metadata),
         rearm_resume_budget: false,
     }) {
         Ok(attached) => attached,

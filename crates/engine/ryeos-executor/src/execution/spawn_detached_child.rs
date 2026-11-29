@@ -583,59 +583,58 @@ pub(crate) async fn spawn_detached_child(
     let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
     let launch_parent_context =
         detached_child_parent_context(cap, workload.map(|admission| admission.sealed_ceiling));
-    let mut meta = RuntimeLaunchMetadata::default()
-        .with_admitted_policy_generation(format!(
-            "sha256:{}",
-            state.node_policy.generation_digest()
-        ))
-        .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
-        .with_resume_context(ResumeContext {
-            kind: child_thread_profile.clone(),
-            item_ref: child_item_ref.to_string(),
-            ref_bindings: child_ref_bindings.clone(),
-            product_selections: Vec::new(),
-            launch_mode: "detached".to_string(),
-            parameters: child_parameters.clone(),
-            // Resume identity derives from validated server-side provenance, never
-            // the request body — same rule as follow.
-            project_context: child_project_context,
-            project_authority,
-            lifecycle_authority: parent_lifecycle_authority,
-            stable_project_identity,
-            local_overlay_root,
-            original_snapshot_hash: inherited_snapshot_hash,
-            // A detached child borrows the parent's workspace; it never owns snapshot
-            // lineage, so no pushed-head identity is seeded.
-            original_pushed_head_ref: None,
-            // The parent's state-root override carries to the child so its
-            // state/callback anchor stays isolated with the parent's.
-            state_root: cap
-                .provenance
-                .state_root_override()
-                .map(|p| p.to_path_buf()),
-            current_site_id: parent.current_site_id.clone(),
-            origin_site_id: parent.origin_site_id.clone(),
-            requested_by: requested_by.clone(),
-            execution_hints: ExecutionHints::default(),
-            scheduled_fire,
-            effective_caps: Vec::new(),
-            parent_delegation_caps: Some(
-                cap.effective_caps
-                    .iter()
-                    .cloned()
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .into_iter()
-                    .collect(),
-            ),
-            thread_ceiling: launch_parent_context.thread_ceiling,
-            workspace_input: workspace_input.clone(),
-            // Recorded for every detached child, from the one shared builder: the
-            // spawning thread's own origin, else its chain.
-            evaluator_origin_chain: launch_parent_context.evaluator_origin_chain.clone(),
-            executor_ref: Some(child_executor_ref.clone()),
-            runtime_ref: Some(child_runtime_ref.clone()),
-            live_root_identity,
-        });
+    let mut meta = RuntimeLaunchMetadata::admitted(format!(
+        "sha256:{}",
+        state.node_policy.generation_digest()
+    ))
+    .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
+    .with_resume_context(ResumeContext {
+        kind: child_thread_profile.clone(),
+        item_ref: child_item_ref.to_string(),
+        ref_bindings: child_ref_bindings.clone(),
+        product_selections: Vec::new(),
+        launch_mode: "detached".to_string(),
+        parameters: child_parameters.clone(),
+        // Resume identity derives from validated server-side provenance, never
+        // the request body — same rule as follow.
+        project_context: child_project_context,
+        project_authority,
+        lifecycle_authority: parent_lifecycle_authority,
+        stable_project_identity,
+        local_overlay_root,
+        original_snapshot_hash: inherited_snapshot_hash,
+        // A detached child borrows the parent's workspace; it never owns snapshot
+        // lineage, so no pushed-head identity is seeded.
+        original_pushed_head_ref: None,
+        // The parent's state-root override carries to the child so its
+        // state/callback anchor stays isolated with the parent's.
+        state_root: cap
+            .provenance
+            .state_root_override()
+            .map(|p| p.to_path_buf()),
+        current_site_id: parent.current_site_id.clone(),
+        origin_site_id: parent.origin_site_id.clone(),
+        requested_by: requested_by.clone(),
+        execution_hints: ExecutionHints::default(),
+        scheduled_fire,
+        effective_caps: Vec::new(),
+        parent_delegation_caps: Some(
+            cap.effective_caps
+                .iter()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+        ),
+        thread_ceiling: launch_parent_context.thread_ceiling,
+        workspace_input: workspace_input.clone(),
+        // Recorded for every detached child, from the one shared builder: the
+        // spawning thread's own origin, else its chain.
+        evaluator_origin_chain: launch_parent_context.evaluator_origin_chain.clone(),
+        executor_ref: Some(child_executor_ref.clone()),
+        runtime_ref: Some(child_runtime_ref.clone()),
+        live_root_identity,
+    });
     meta.follow_parent_context = Some(launch_parent_context.persisted());
     meta.follow_launch_window = persisted_launch_window.clone();
     let prepared = crate::execution::launch::prepare_follow_child_launch(
