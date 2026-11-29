@@ -12,7 +12,7 @@ use ryeos_api::api_state::ApiState;
 use ryeos_api::routes::dispatcher::route_dispatcher;
 use ryeos_api::routes::response_modes::ResponseModeRegistry;
 use ryeos_api::routes::webhook_dedupe::WebhookDedupeStore;
-use ryeos_app::route_raw::RawRouteSpec;
+use ryeos_engine::route_raw::RawRouteSpec;
 
 const ROUTE_YAML: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -41,6 +41,7 @@ async fn wrong_method_on_a_launch_url_does_not_echo_the_token() {
         route_table: Arc::new(table),
         publication: None,
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
+        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
     };
 
     for method in [Method::POST, Method::DELETE] {
