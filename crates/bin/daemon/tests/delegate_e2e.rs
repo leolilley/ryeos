@@ -168,7 +168,7 @@ async fn spawned_children(rig: &Rig, chain: &str) -> usize {
 
 async fn rig_with(parent: String, child: Option<String>, header: String) -> Rig {
     let header: &'static str = Box::leak(header.into_boxed_str());
-    let mut rig = start_rig(
+    let rig = start_rig(
         &parent,
         RigOptions {
             exec_yaml: Some(execution()),
