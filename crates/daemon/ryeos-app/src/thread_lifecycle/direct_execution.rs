@@ -1084,7 +1084,7 @@ impl PreparedItemPlan {
         logical_project_root: Option<&Path>,
         resolved: &ResolvedExecutionRequest,
         protocol: &ryeos_engine::protocols::VerifiedProtocol,
-    ) -> Result<ryeos_state::objects::AdmittedLaunchArtifactIdentity> {
+    ) -> Result<(ryeos_state::objects::AdmittedLaunchArtifactIdentity, String)> {
         authority.ensure_guard(guard)?;
         self.bind_execution_endpoint_from_bindings(endpoint_bindings, engine, resolution)?;
         if let Some(selector) = self.realization_command_selector()? {
@@ -1099,8 +1099,13 @@ impl PreparedItemPlan {
         }
         self.bind_logical_project_root(logical_project_root)?;
         let identity = self.admitted_artifact_identity(resolved, protocol)?;
+        let comparable_plan_hash =
+            plan_hash_ignoring_run_bound(&admitted_execution_plan_value_for_command(
+                &self.plan,
+                self.realization_command.is_some(),
+            )?)?;
         authority.ensure_guard(guard)?;
-        Ok(identity)
+        Ok((identity, comparable_plan_hash))
     }
 
     /// Return the portable realization coordinate that the executor must bind
@@ -2576,6 +2581,30 @@ fn admitted_execution_plan_value(plan: &ExecutionPlan) -> Result<Value> {
 /// ordinary direct-command path below intentionally strips a standalone
 /// executable into a content-addressed namespace; applying that rewrite to a
 /// realization member would sever sibling-relative toolchain layout.
+/// The hash of an admitted plan value with every subprocess node's process
+/// timeout left out. A launch shortens that timeout to its caller's remaining
+/// deadline, a later re-derivation of the same plan (a qualification) has no
+/// deadline and keeps the tool's own, so two honest derivations differ only
+/// there. The plan itself, timeout included, stays retained and hashed as
+/// admitted; this hash is only for comparing a launch with its re-derivation.
+pub(crate) fn plan_hash_ignoring_run_bound(plan_value: &Value) -> Result<String> {
+    let mut plan = plan_value.clone();
+    if let Some(nodes) = plan.get_mut("nodes").and_then(Value::as_array_mut) {
+        for node in nodes {
+            if let Some(spec) = node.get_mut("spec").and_then(Value::as_object_mut)
+                && spec.contains_key("timeout_secs")
+            {
+                spec.insert("timeout_secs".to_owned(), Value::from(0_u64));
+            }
+        }
+    }
+    let canonical = lillux::canonical_json_bounded(
+        &plan,
+        ryeos_state::objects::MAX_ADMITTED_LAUNCH_CAPSULE_BYTES,
+    )?;
+    Ok(lillux::sha256_hex(&canonical))
+}
+
 /// The most leaves an outline lists; the rest are summarised by a count.
 const PLAN_OUTLINE_MAX_LEAVES: usize = 512;
 
@@ -5699,6 +5728,32 @@ execution:
         assert!(
             validate_admitted_direct_executor_binding(&plan, "tool:test/subprocess-terminal")
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn a_comparable_plan_hash_ignores_every_nodes_process_timeout_and_nothing_else() {
+        let launch = json!({"nodes": [
+            {"spec": {"cmd": "/a", "timeout_secs": 30, "cwd": "/w"}},
+            {"spec": {"cmd": "/b", "timeout_secs": 300}},
+        ]});
+        let rederived = json!({"nodes": [
+            {"spec": {"cmd": "/a", "timeout_secs": 7, "cwd": "/w"}},
+            {"spec": {"cmd": "/b", "timeout_secs": 0}},
+        ]});
+        assert_eq!(
+            plan_hash_ignoring_run_bound(&launch).unwrap(),
+            plan_hash_ignoring_run_bound(&rederived).unwrap()
+        );
+        // The plan as admitted still differs, so the retained hash is unchanged.
+        assert_ne!(launch, rederived);
+        let other = json!({"nodes": [
+            {"spec": {"cmd": "/a", "timeout_secs": 30, "cwd": "/elsewhere"}},
+            {"spec": {"cmd": "/b", "timeout_secs": 300}},
+        ]});
+        assert_ne!(
+            plan_hash_ignoring_run_bound(&launch).unwrap(),
+            plan_hash_ignoring_run_bound(&other).unwrap()
         );
     }
 
