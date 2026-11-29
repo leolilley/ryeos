@@ -7921,6 +7921,13 @@ fn refuse_reserved_snapshot_parameters(parameters: &Value) -> Result<(), Handler
 /// Refusal code for a bounded candidate whose changes cannot be integrated.
 const CANDIDATE_INTEGRATION_PATHS_REFUSED: &str = "candidate_integration_paths_refused";
 
+/// What the caller does after an integration gate refuses. Every gate runs
+/// after the qualification's one reserved integration launch was activated,
+/// and the refusal settles that launch as `launch_admission_failed` with no
+/// thread bound and nothing launched. A launch coordinate is used once, so
+/// the only way on is a fresh qualification reserving a new one.
+const CANDIDATE_INTEGRATION_REFUSED_NEXT: &str = "requalify the candidate with a fresh integration_launch_id: this refusal settled the reserved integration launch as launch_admission_failed, never bound, and a reserved launch is used once";
+
 /// Why one changed path of a bounded candidate cannot be integrated, or `None`
 /// when it can. A path in the node's live-execution control floor is refused,
 /// and so is every path under the item directory: item bytes reach a published
@@ -7968,6 +7975,7 @@ fn refuse_unadmissible_integration_paths(
                         "code": CANDIDATE_INTEGRATION_PATHS_REFUSED,
                         "error": format!("snapshot {hash} is not a verified project tree: {error:#}"),
                         "paths": [],
+                        "next": CANDIDATE_INTEGRATION_REFUSED_NEXT,
                     }),
                 })
         };
@@ -7989,6 +7997,7 @@ fn refuse_unadmissible_integration_paths(
             "code": CANDIDATE_INTEGRATION_PATHS_REFUSED,
             "error": "the candidate changes paths that integration never writes: the node's control floor, or the item directory, whose items reach a head only through signed authoring",
             "paths": refused,
+            "next": CANDIDATE_INTEGRATION_REFUSED_NEXT,
         }),
     })
 }
@@ -8077,6 +8086,7 @@ fn refuse_integration_wrapper_beyond_ceiling(
             "error": error,
             "wrapper_item_ref": wrapper_ref,
             "excess": excess,
+            "next": CANDIDATE_INTEGRATION_REFUSED_NEXT,
         }),
     };
     let excess = integration_wrapper_excess(
@@ -13637,8 +13647,9 @@ mod tests {
 mod integration_admission_tests {
     use super::{
         CANDIDATE_INTEGRATION_EVALUATOR_DIFFERS, CANDIDATE_INTEGRATION_PATHS_REFUSED,
-        CANDIDATE_INTEGRATION_RESULT_DIFFERS, CANDIDATE_INTEGRATION_WRAPPER_EXCEEDS_CEILING,
-        integration_path_refusal, integration_wrapper_excess, refuse_integrated_evaluator_differs,
+        CANDIDATE_INTEGRATION_REFUSED_NEXT, CANDIDATE_INTEGRATION_RESULT_DIFFERS,
+        CANDIDATE_INTEGRATION_WRAPPER_EXCEEDS_CEILING, integration_path_refusal,
+        integration_wrapper_excess, refuse_integrated_evaluator_differs,
         refuse_integration_caller_content, refuse_integration_result_differs,
         refuse_integration_wrapper_beyond_ceiling, refuse_unadmissible_integration_paths,
     };
@@ -13742,6 +13753,7 @@ mod integration_admission_tests {
         assert_eq!(code, CANDIDATE_INTEGRATION_PATHS_REFUSED);
         assert_eq!(status, 409);
         assert_eq!(body["code"], json!(CANDIDATE_INTEGRATION_PATHS_REFUSED));
+        assert_eq!(body["next"], json!(CANDIDATE_INTEGRATION_REFUSED_NEXT));
     }
 
     #[test]
@@ -13823,6 +13835,7 @@ mod integration_admission_tests {
         assert_eq!(status, 403);
         assert_eq!(body["excess"], json!(["ryeos.execute.tool.example"]));
         assert_eq!(body["wrapper_item_ref"], json!(WRAPPER));
+        assert_eq!(body["next"], json!(CANDIDATE_INTEGRATION_REFUSED_NEXT));
         let empty = ryeos_engine::resolution::KindComposedView::identity(json!({}));
         refuse_integration_wrapper_beyond_ceiling(&state, WRAPPER, &empty).unwrap();
     }

@@ -3777,6 +3777,19 @@ fn production_tls_stale_base_refuses_candidate_publication() {
     run_production_tls_candidate_with_test_stack(None, false, PublicationScenario::StaleBase);
 }
 
+/// A wrapper within the empty ceiling still cannot change what publishes: one
+/// that writes an ordinary file launches and completes, and the generation it
+/// captures is refused at qualification and at publication.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn production_tls_integration_that_writes_is_refused_before_publication() {
+    run_production_tls_candidate_with_test_stack(
+        None,
+        false,
+        PublicationScenario::IntegrationWrites,
+    );
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 #[ignore = "requires explicit RYEOS_TEST_PINNED_CODEX matching the authored activation digest; no model turn"]
@@ -4005,6 +4018,11 @@ enum PublicationScenario {
     LeaseUnmetGuarantee,
     StaleBase,
     PublicDispatch,
+    /// Publish's flow, except C is integrated by a wrapper the empty ceiling
+    /// admits (no parameters, no capability, no runtime authority) that writes
+    /// one ordinary file into its integration workspace: the integrated
+    /// generation differs from C, so qualification and publication refuse it.
+    IntegrationWrites,
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -4414,6 +4432,9 @@ async fn run_production_tls_candidate(
             requires
         }),
     );
+    if publication == PublicationScenario::IntegrationWrites {
+        write_integration_writing_wrapper(&candidate_authoring_bundle.root, &state.identity);
+    }
     // The lane's own resolver and hosts sources: its guest-runtime policy
     // declares them, so the lane's binding matches the proof it launches on.
     let lease_lane = LeaseLaneController::new(publication);
@@ -6035,6 +6056,272 @@ async fn run_production_tls_candidate(
     );
 }
 
+/// The tool ref of the scenario's writing integration wrapper.
+const WRITING_INTEGRATION_WRAPPER: &str = "tool:external-candidate-authoring/integrate-writes";
+/// The one ordinary file the writing wrapper adds to its workspace.
+const WRITING_INTEGRATION_PATH: &str = "src/integration-wrote.txt";
+
+/// Sign one more wrapper into the scenario's own temporary authoring bundle:
+/// no parameters, no `requires` (so no capability and no runtime authority),
+/// so it holds nothing beyond an empty candidate-integration ceiling. It runs
+/// in the integration's private copy-on-write workspace and writes one
+/// ordinary file there.
+fn write_integration_writing_wrapper(
+    bundle_root: &Path,
+    identity: &ryeos_node_runtime::identity::NodeIdentity,
+) {
+    let source = format!(
+        r##"# ryeos-tool:
+#   category: external-candidate-authoring
+#   version: "1.0.0"
+#   description: Writes one ordinary file into its integration workspace
+#   executor_id: tool:ryeos/core/runtimes/python/script
+#   execution_protocol: protocol:ryeos/core/opaque
+#   effects: live
+#   workspace_access: immutable_current_generation
+#   filesystem_authority: node_policy
+#   network_authority: node_policy
+#   config_schema:
+#     type: object
+#     properties: {{}}
+#     additionalProperties: false
+import json, sys
+from pathlib import Path
+
+sys.stdin.buffer.read(65537)
+target = Path(sys.argv[2]) / "{WRITING_INTEGRATION_PATH}"
+target.parent.mkdir(parents=True, exist_ok=True)
+target.write_text("written by the integration wrapper\n")
+print(json.dumps({{"schema_version": 1, "wrote": "{WRITING_INTEGRATION_PATH}"}},
+                 sort_keys=True, separators=(",", ":")))
+"##
+    );
+    let path = bundle_root.join(".ai/tools/external-candidate-authoring/integrate-writes.py");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        path,
+        lillux::signature::sign_content(&source, identity.signing_key(), "#", None),
+    )
+    .unwrap();
+}
+
+/// The stable code and body of a handler's structured refusal, as a recorded
+/// service invocation returns it.
+fn structured_service_refusal(error: &anyhow::Error) -> (&str, &serde_json::Value) {
+    match error.downcast_ref::<ryeos_executor::dispatch_error::DispatchError>() {
+        Some(ryeos_executor::dispatch_error::DispatchError::StructuredService {
+            code,
+            body,
+            ..
+        }) => (code.as_str(), body),
+        _ => panic!("expected a structured service refusal, got {error:#}; debug={error:?}"),
+    }
+}
+
+/// Integrate qualified C through the writing wrapper. The wrapper holds
+/// nothing beyond the empty ceiling, so it is admitted, launches and
+/// completes; the generation it captured is not C, so the integrated
+/// candidate is re-evaluated (and accepted) but its qualification is refused,
+/// and publication, which still sees only the unintegrated bounded C, is
+/// refused too. HEAD stays B.
+#[allow(clippy::too_many_arguments)]
+async fn integrate_with_writing_wrapper_and_refuse(
+    state: &Arc<ryeos_app::state::AppState>,
+    service_owner: &str,
+    workflow_chain_root: &str,
+    candidate_snapshot_hash: &str,
+    candidate_validation_hash: &str,
+    accepted_evaluation_hash: &str,
+    integration_launch_id: &str,
+    base_snapshot_hash: &str,
+    head_key: &ryeos_state::project_identity::ProjectHeadKey,
+) {
+    let integration_launch = execute_recorded_service(
+        state,
+        service_owner,
+        "service:worker-executions/start-candidate-integration",
+        serde_json::json!({
+            "chain_root_id":workflow_chain_root,
+            "candidate_snapshot_hash":candidate_snapshot_hash,
+            "candidate_validation_hash":candidate_validation_hash,
+            "accepted_evaluation_hash":accepted_evaluation_hash,
+            "authoring_wrapper_item_ref":WRITING_INTEGRATION_WRAPPER,
+            "launch_id":integration_launch_id,
+        }),
+    )
+    .await;
+    let integration_thread_id = integration_launch.value["thread_id"]
+        .as_str()
+        .expect("the writing integration launched its exact thread")
+        .to_owned();
+    let integration_terminal = wait_for_terminal_thread(state, &integration_thread_id).await;
+    let integration_capsule_hash = integration_terminal
+        .admitted_launch_capsule_hash
+        .clone()
+        .expect("the writing integration has an admitted capsule");
+    let integration_result = integration_terminal
+        .result
+        .as_ref()
+        .expect("the writing integration has canonical terminal testimony");
+    assert_eq!(
+        integration_result["source_candidate_snapshot_hash"],
+        candidate_snapshot_hash
+    );
+    let integrated_snapshot_hash = integration_result["result_candidate_snapshot_hash"]
+        .as_str()
+        .expect("the writing integration names its exact generation")
+        .to_owned();
+    let integrated_validation_hash = integration_result["result_candidate_validation_hash"]
+        .as_str()
+        .expect("the writing integration names its validation identity")
+        .to_owned();
+    assert_ne!(
+        integrated_snapshot_hash, candidate_snapshot_hash,
+        "a wrapper that writes a file captures a generation other than C"
+    );
+    {
+        let authority = state.state_store.pinned_state_authority().unwrap();
+        let guard = authority.acquire_shared_guard().unwrap();
+        let cas = authority.cas_store().unwrap();
+        let integrated =
+            ryeos_state::project_materialization::VerifiedProjectSnapshotClosure::load(
+                &cas,
+                &integrated_snapshot_hash,
+            )
+            .unwrap();
+        assert_eq!(
+            integrated.snapshot().parent_hashes,
+            vec![candidate_snapshot_hash.to_owned()],
+            "the written generation is a direct descendant of C"
+        );
+        let written = integrated
+            .tree()
+            .files()
+            .get(WRITING_INTEGRATION_PATH)
+            .expect("the written generation holds the wrapper's file");
+        assert_eq!(
+            cas.get_blob(&written.blob_hash).unwrap().unwrap(),
+            b"written by the integration wrapper\n"
+        );
+        drop(guard);
+    }
+
+    // The integrated generation is re-evaluated by the accepted evaluator,
+    // which judges only C's sample and accepts it.
+    let integrated_evaluator_launch_id = format!(
+        "L-{}",
+        &lillux::sha256_hex(b"external-candidate-e2e-evaluate-written-d")[..32]
+    );
+    let integrated_evaluator_launch = execute_recorded_service(
+        state,
+        service_owner,
+        "service:worker-executions/start-candidate-evaluation",
+        serde_json::json!({
+            "chain_root_id":workflow_chain_root,
+            "candidate_snapshot_hash":integrated_snapshot_hash,
+            "candidate_validation_hash":integrated_validation_hash,
+            "evaluator_item_ref":"tool:test/external-candidate/evaluate",
+            "evaluator_parameters":{"expect_integration":false},
+            "evaluator_ref_bindings":{},
+            "integration":{
+                "chain_root_id":integration_thread_id,
+                "terminal_thread_id":integration_thread_id,
+                "capsule_hash":integration_capsule_hash,
+            },
+            "launch_id":integrated_evaluator_launch_id,
+        }),
+    )
+    .await;
+    let integrated_evaluator_thread_id = integrated_evaluator_launch.value["thread_id"]
+        .as_str()
+        .expect("the integrated evaluator launched its exact thread")
+        .to_owned();
+    let integrated_evaluator_terminal =
+        wait_for_terminal_thread(state, &integrated_evaluator_thread_id).await;
+    assert_eq!(
+        integrated_evaluator_terminal
+            .result
+            .as_ref()
+            .and_then(|value| value["accepted"].as_bool()),
+        Some(true),
+        "the evaluator accepts the written generation; only the integration gate refuses it"
+    );
+
+    let qualification = try_execute_recorded_service(
+        state,
+        service_owner,
+        "service:worker-executions/qualify-candidate",
+        serde_json::json!({
+            "chain_root_id":workflow_chain_root,
+            "candidate_snapshot_hash":integrated_snapshot_hash,
+            "candidate_validation_hash":integrated_validation_hash,
+            "evaluator_chain_root_id":integrated_evaluator_thread_id,
+            "evaluator_terminal_thread_id":integrated_evaluator_thread_id,
+            "evaluator_item_ref":"tool:test/external-candidate/evaluate",
+            "integration":{
+                "chain_root_id":integration_thread_id,
+                "terminal_thread_id":integration_thread_id,
+                "capsule_hash":integration_capsule_hash,
+            },
+        }),
+    )
+    .await;
+    let error = match qualification {
+        Ok(result) => panic!(
+            "a written integration was unexpectedly qualified: {}",
+            result.value
+        ),
+        Err(error) => error,
+    };
+    let (code, body) = structured_service_refusal(&error);
+    assert_eq!(code, "candidate_integration_result_differs", "{body}");
+    assert_eq!(
+        body["source_candidate_snapshot_hash"],
+        candidate_snapshot_hash
+    );
+    assert_eq!(
+        body["result_candidate_snapshot_hash"],
+        integrated_snapshot_hash.as_str()
+    );
+
+    // The refused qualification recorded nothing: the session still holds
+    // C's unintegrated qualification, which a bounded candidate cannot publish.
+    let publication = try_execute_recorded_service(
+        state,
+        service_owner,
+        "service:worker-executions/publish",
+        serde_json::json!({
+            "chain_root_id":workflow_chain_root,
+            "expected_previous_hash":base_snapshot_hash,
+        }),
+    )
+    .await;
+    let error = match publication {
+        Ok(result) => panic!(
+            "a candidate with a refused integration unexpectedly published: {}",
+            result.value
+        ),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(
+            error.downcast_ref::<ryeos_executor::dispatch_error::DispatchError>(),
+            Some(ryeos_executor::dispatch_error::DispatchError::MethodInvalidArg { reason, .. })
+                if reason.contains("bounded retained candidates require isolated integration and re-evaluation before publication")
+        ),
+        "publication was refused at the wrong boundary: {error:#}; debug={error:?}"
+    );
+    assert_eq!(
+        state
+            .state_store
+            .with_state_db(|db| db.read_project_head(head_key))
+            .unwrap()
+            .as_deref(),
+        Some(base_snapshot_hash),
+        "a refused integration leaves HEAD at B"
+    );
+}
+
 async fn close_test_composition_before_uds_stop<T>(
     composition: &ryeos_executor::SelectedInvocationCompositionBarrier,
     app: Arc<ryeos_app::state::AppState>,
@@ -6256,6 +6543,42 @@ async fn evaluate_integrate_and_publish_candidate(
         .expect("candidate C qualification returned exact testimony")
         .to_owned();
 
+    if publication == PublicationScenario::IntegrationWrites {
+        integrate_with_writing_wrapper_and_refuse(
+            state,
+            &service_owner,
+            &workflow_chain_root,
+            &candidate_snapshot_hash,
+            &candidate_validation_hash,
+            &refused_reservation_evaluation_hash,
+            &integration_launch_id,
+            base_snapshot_hash,
+            &head_key,
+        )
+        .await;
+        return;
+    }
+
+    // C's one reserved integration launch and its pre-minted thread, read from
+    // the retained qualification.
+    let reserved_integration_thread_id = state
+        .state_store
+        .dedicated_session(placement)
+        .unwrap()
+        .unwrap()
+        .candidate_evaluation
+        .as_ref()
+        .and_then(|evaluation| evaluation.pointer("/qualification/reserved_integration_thread_id"))
+        .and_then(serde_json::Value::as_str)
+        .expect("candidate C qualification pre-minted its integration thread")
+        .to_owned();
+    let pending_before_refusal = state
+        .state_store
+        .launch_planning_status(&integration_launch_id, &service_owner)
+        .unwrap()
+        .expect("candidate C qualification reserved its integration launch");
+    assert_eq!(pending_before_refusal.status, "qualified");
+
     // A wrapper holding authority beyond the node's candidate-integration
     // ceiling is refused before anything launches. The shipped ceiling lists
     // nothing, and the fixture wrapper requests item-authoring authority.
@@ -6284,6 +6607,14 @@ async fn evaluate_integrate_and_publish_candidate(
         format!("{error:#}").contains("candidate_integration_wrapper_exceeds_ceiling"),
         "the over-ceiling wrapper was refused at the wrong boundary: {error:#}"
     );
+    // The refusal tells the caller the way on: a fresh qualification.
+    let (_, refusal_body) = structured_service_refusal(&error);
+    assert!(
+        refusal_body["next"]
+            .as_str()
+            .is_some_and(|next| next.starts_with("requalify the candidate")),
+        "the refused integration does not name its next step: {refusal_body}"
+    );
     let refused_status = state
         .state_store
         .launch_planning_status(&integration_launch_id, &service_owner)
@@ -6293,6 +6624,49 @@ async fn evaluate_integrate_and_publish_candidate(
         refused_status.thread_id.is_none(),
         "a refused integration binds no thread"
     );
+    // The reservation is released, and nothing is counted against any cap:
+    // the planning row is settled failed (only qualified and planning rows
+    // count toward the node's pending-launch capacity), no thread exists under
+    // the pre-minted id, and no launch metadata was written, so no accounting
+    // scope was ever minted for it.
+    assert_eq!(refused_status.status, "failed");
+    assert_eq!(
+        refused_status.outcome_code.as_deref(),
+        Some("launch_admission_failed")
+    );
+    assert!(
+        state
+            .state_store
+            .get_thread(&reserved_integration_thread_id)
+            .unwrap()
+            .is_none(),
+        "a refused integration creates no thread"
+    );
+    assert!(
+        state
+            .state_store
+            .admitted_launch_capsule(&reserved_integration_thread_id)
+            .unwrap()
+            .is_none(),
+        "a refused integration admits no launch capsule"
+    );
+    assert!(
+        state
+            .state_store
+            .get_launch_metadata(&reserved_integration_thread_id)
+            .unwrap()
+            .is_none(),
+        "a refused integration writes no launch metadata and mints no accounting scope"
+    );
+    if let Some(accounting) = state.accounting.as_ref() {
+        assert!(
+            accounting
+                .open_gates_for_thread(&reserved_integration_thread_id)
+                .unwrap()
+                .is_empty(),
+            "a refused integration opens no accounting gate"
+        );
+    }
 
     // The refused attempt spent C's one reserved integration launch, which
     // provably never bound, so C is requalified by the same evaluator with one
