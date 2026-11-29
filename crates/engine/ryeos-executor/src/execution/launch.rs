@@ -10865,26 +10865,42 @@ fn prepare_and_spawn_successor_recovery_inner(
         Err(error) => return Err(error.into()),
     };
     let successor_id = successor_id.to_string();
-    tokio::spawn(async move {
-        if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
-            return;
-        }
-        match launch_successor_inner_with_claim(state, &successor_id, mode, None, None, Some(claim))
+    let state_tasks = state.state_tasks.clone();
+    if state_tasks
+        .spawn(async move {
+            if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
+                return;
+            }
+            match launch_successor_inner_with_claim(
+                state,
+                &successor_id,
+                mode,
+                None,
+                None,
+                Some(claim),
+            )
             .await
-        {
-            Ok(SuccessorLaunchOutcome::Launched(_)) => {}
-            Ok(SuccessorLaunchOutcome::Skipped(reason)) => tracing::debug!(
-                thread_id = %successor_id,
-                reason,
-                "prepared successor recovery skipped"
-            ),
-            Err(error) => tracing::error!(
-                thread_id = %successor_id,
-                error = %error,
-                "prepared successor recovery failed"
-            ),
-        }
-    });
+            {
+                Ok(SuccessorLaunchOutcome::Launched(_)) => {}
+                Ok(SuccessorLaunchOutcome::Skipped(reason)) => tracing::debug!(
+                    thread_id = %successor_id,
+                    reason,
+                    "prepared successor recovery skipped"
+                ),
+                Err(error) => tracing::error!(
+                    thread_id = %successor_id,
+                    error = %error,
+                    "prepared successor recovery failed"
+                ),
+            }
+        })
+        .is_err()
+    {
+        // Shutdown closed the tracker. The future was dropped unrun, and
+        // dropping it released the launch claim it owned, so the row is as
+        // if never launched and the next start recovers it.
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
     Ok(RecoveryLaunchOutcome::Enqueued)
 }
 
@@ -12001,7 +12017,8 @@ pub fn prepare_and_spawn_existing_native_resume_recovery(
         }
     };
     let thread_id = thread_id.to_string();
-    tokio::spawn(async move {
+    let state_tasks = state.state_tasks.clone();
+    if state_tasks.spawn(async move {
         if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
             return;
         }
@@ -12030,7 +12047,14 @@ pub fn prepare_and_spawn_existing_native_resume_recovery(
                 "prepared managed native resume failed"
             ),
         }
-    });
+    })
+    .is_err()
+    {
+        // Shutdown closed the tracker. The future was dropped unrun, and
+        // dropping it released the launch claim it owned, so the row is as
+        // if never launched and the next start recovers it.
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
     Ok(RecoveryLaunchOutcome::Enqueued)
 }
 
@@ -12048,7 +12072,8 @@ pub fn prepare_and_spawn_admitted_root_recovery(
         }
     };
     let thread_id = thread_id.to_string();
-    tokio::spawn(async move {
+    let state_tasks = state.state_tasks.clone();
+    if state_tasks.spawn(async move {
         if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
             return;
         }
@@ -12104,7 +12129,14 @@ pub fn prepare_and_spawn_admitted_root_recovery(
                 }
             }
         }
-    });
+    })
+    .is_err()
+    {
+        // Shutdown closed the tracker. The future was dropped unrun, and
+        // dropping it released the launch claim it owned, so the row is as
+        // if never launched and the next start recovers it.
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
     Ok(RecoveryLaunchOutcome::Enqueued)
 }
 
@@ -12518,34 +12550,43 @@ pub fn prepare_and_spawn_follow_child(
     // The launch future is built on this worker's stack before the task takes
     // it; its claim-and-run state machine is boxed so that build costs a
     // pointer here rather than the whole follow-child launch.
-    tokio::spawn(async move {
-        if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
-            return;
-        }
-        match Box::pin(launch_follow_child_with_claim(
-            state,
-            &child_id,
-            provenance_override,
-            parent_context,
-            None,
-            None,
-            Some(claim),
-        ))
-        .await
-        {
-            Ok(SuccessorLaunchOutcome::Launched(_)) => {}
-            Ok(SuccessorLaunchOutcome::Skipped(reason)) => tracing::debug!(
-                child_thread_id = %child_id,
-                reason,
-                "prepared follow-child recovery skipped"
-            ),
-            Err(error) => tracing::error!(
-                child_thread_id = %child_id,
-                error = %error,
-                "prepared follow-child recovery failed"
-            ),
-        }
-    });
+    let state_tasks = state.state_tasks.clone();
+    if state_tasks
+        .spawn(async move {
+            if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
+                return;
+            }
+            match Box::pin(launch_follow_child_with_claim(
+                state,
+                &child_id,
+                provenance_override,
+                parent_context,
+                None,
+                None,
+                Some(claim),
+            ))
+            .await
+            {
+                Ok(SuccessorLaunchOutcome::Launched(_)) => {}
+                Ok(SuccessorLaunchOutcome::Skipped(reason)) => tracing::debug!(
+                    child_thread_id = %child_id,
+                    reason,
+                    "prepared follow-child recovery skipped"
+                ),
+                Err(error) => tracing::error!(
+                    child_thread_id = %child_id,
+                    error = %error,
+                    "prepared follow-child recovery failed"
+                ),
+            }
+        })
+        .is_err()
+    {
+        // Shutdown closed the tracker. The future was dropped unrun, and
+        // dropping it released the launch claim it owned, so the row is as
+        // if never launched and the next start recovers it.
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
     Ok(RecoveryLaunchOutcome::Enqueued)
 }
 
@@ -13095,24 +13136,33 @@ pub fn prepare_and_spawn_follow_resume_recovery(
         }
     };
     let follow_key = follow_key.to_string();
-    tokio::spawn(async move {
-        if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
-            return;
-        }
-        match launch_follow_resume_successor_with_claim(state, &follow_key, Some(claim)).await {
-            Ok(SuccessorLaunchOutcome::Launched(_)) => {}
-            Ok(SuccessorLaunchOutcome::Skipped(reason)) => tracing::debug!(
-                follow_key = %follow_key,
-                reason,
-                "prepared follow-resume recovery skipped"
-            ),
-            Err(error) => tracing::error!(
-                follow_key = %follow_key,
-                error = %error,
-                "prepared follow-resume recovery failed"
-            ),
-        }
-    });
+    let state_tasks = state.state_tasks.clone();
+    if state_tasks
+        .spawn(async move {
+            if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
+                return;
+            }
+            match launch_follow_resume_successor_with_claim(state, &follow_key, Some(claim)).await {
+                Ok(SuccessorLaunchOutcome::Launched(_)) => {}
+                Ok(SuccessorLaunchOutcome::Skipped(reason)) => tracing::debug!(
+                    follow_key = %follow_key,
+                    reason,
+                    "prepared follow-resume recovery skipped"
+                ),
+                Err(error) => tracing::error!(
+                    follow_key = %follow_key,
+                    error = %error,
+                    "prepared follow-resume recovery failed"
+                ),
+            }
+        })
+        .is_err()
+    {
+        // Shutdown closed the tracker. The future was dropped unrun, and
+        // dropping it released the launch claim it owned, so the row is as
+        // if never launched and the next start recovers it.
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
     Ok(RecoveryLaunchOutcome::Enqueued)
 }
 

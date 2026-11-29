@@ -39,7 +39,6 @@ use ryeos_runtime::callback_client::MAX_RUNTIME_REPLAY_PAGE_LIMIT;
 mod accounting;
 mod consumer_verification;
 mod dedicated_sessions;
-mod request_owners;
 mod routing;
 #[cfg(feature = "crash-qualification-test-support")]
 mod runtime_phase_cut;
@@ -53,7 +52,7 @@ pub(crate) use routing::dispatch;
 struct DynamicServerInner {
     lifecycle: ArcSwap<ryeos_node::LifecycleResponse>,
     application: ArcSwapOption<ryeos_executor::SelectedApplicationPublication>,
-    request_owners: request_owners::RequestOwners,
+    state_tasks: ryeos_app::app_state_tasks::AppStateTasks,
 }
 
 /// Request-level UDS publication state. The listener can begin serving with
@@ -74,7 +73,7 @@ impl DynamicServerState {
             inner: Arc::new(DynamicServerInner {
                 lifecycle: ArcSwap::from_pointee(lifecycle),
                 application: ArcSwapOption::empty(),
-                request_owners: request_owners::RequestOwners::default(),
+                state_tasks: ryeos_app::app_state_tasks::AppStateTasks::default(),
             }),
         })
     }
@@ -115,17 +114,23 @@ impl DynamicServerState {
         self.inner.lifecycle.load_full()
     }
 
-    /// Close admission of new requests and wait for every in-flight request
-    /// task to finish. Shutdown calls this before it closes the scheduler
-    /// database and the live Store, because a request task holds a clone of
-    /// the application state until it returns. Returns how many tasks were
-    /// still running when `deadline` passed.
-    pub async fn join_request_owners(&self, deadline: std::time::Duration) -> usize {
-        self.inner.request_owners.close_and_join(deadline).await
+    /// Close admission to the state-holding task tracker and wait for every
+    /// admitted task (a UDS request owner, a launch) to finish. Shutdown calls
+    /// this once, after the running-thread drain and before it closes the
+    /// scheduler database and the live Store, because each such task holds a
+    /// clone of the application state until it returns. Admission stays open
+    /// through the drain on purpose: a runtime finishing during the drain still
+    /// calls back (finalize, continuation) and that request, and any launch it
+    /// starts, must be admitted; the join then covers them. Returns how many
+    /// tasks were still running when `deadline` passed.
+    pub async fn join_state_tasks(&self, deadline: std::time::Duration) -> usize {
+        self.inner.state_tasks.close_and_join(deadline).await
     }
 
-    fn request_owners(&self) -> &request_owners::RequestOwners {
-        &self.inner.request_owners
+    /// The one tracker the application state carries; composition hands this
+    /// same instance to `AppState::state_tasks`.
+    pub fn state_tasks(&self) -> ryeos_app::app_state_tasks::AppStateTasks {
+        self.inner.state_tasks.clone()
     }
 
     pub fn application_is_published(&self) -> bool {
@@ -1494,8 +1499,31 @@ fn spawn_machine_continuation_launch(
     // The launch future is built on this worker's stack before the task
     // takes it; its claim-and-run state machine is boxed so that build costs
     // a pointer here rather than the whole successor launch.
-    tokio::spawn(async move {
+    let launch = state.state_tasks.spawn(async move {
         use ryeos_executor::execution::launch::SuccessorLaunchOutcome;
+        // Feature-only qualification boundary, placed where the real window is.
+        // The shutdown drain waits for launch claims, so while this task owns
+        // its claim the drain covers it. The claim is released as soon as the
+        // task lets it go, and from then until the task's own captures drop it
+        // still holds the application state, and with it the live Store. The
+        // boundary releases the claim first and then parks holding the state,
+        // so an orderly stop is proven to land in exactly that window.
+        #[cfg(feature = "crash-qualification-test-support")]
+        if runtime_phase_cut::selects(runtime_phase_cut::SUCCESSOR_LAUNCH_PHASE) {
+            drop(prepared);
+            let _state = &st;
+            let ended = runtime_phase_cut::reach_in_daemon(
+                runtime_phase_cut::SUCCESSOR_LAUNCH_PHASE,
+                &st.state_tasks,
+            )
+            .await;
+            tracing::info!(
+                successor_id = %successor_id,
+                outcome = ?ended.map_err(|error| error.to_string()),
+                "machine continuation: successor launch ended by daemon shutdown before it began"
+            );
+            return;
+        }
         match Box::pin(
             ryeos_executor::execution::launch::launch_prepared_machine_successor(
                 st,
@@ -1522,6 +1550,14 @@ fn spawn_machine_continuation_launch(
             }
         }
     });
+    if launch.is_err() {
+        // Shutdown closed the tracker. The launch future was dropped unrun and
+        // dropping it released the successor's launch claim, so the successor
+        // row is as if never launched and the next start recovers it.
+        tracing::info!(
+            "machine continuation: successor launch not started, daemon is shutting down"
+        );
+    }
 }
 
 /// A typed launch refusal keeps its type as the error root, so the caller
@@ -2630,6 +2666,7 @@ mod tests {
             controller_lifetime,
             extensions: Arc::new(ryeos_app::extension_state::ExtensionState::new()),
             write_barrier: Arc::new(WriteBarrier::new()),
+            state_tasks: Default::default(),
             started_at: Instant::now(),
             started_at_iso: lillux::time::iso8601_now(),
             catalog_health: ryeos_app::state::CatalogHealth {
