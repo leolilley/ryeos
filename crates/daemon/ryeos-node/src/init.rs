@@ -4422,6 +4422,61 @@ mod tests {
         assert!(format!("{error:#}").contains("signed init completion"));
     }
 
+    /// `node reset policy-generation` needs the substrate image digest exactly
+    /// when the node's policy generation no longer loads, and verification of
+    /// the completion loads that generation first. The recorded identity is
+    /// used only then; a node whose generation loads keeps the verification
+    /// error.
+    #[test]
+    fn policy_reset_reads_the_recorded_identity_only_when_the_generation_does_not_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initialize");
+        let expected = format!("sha256:{}", "1".repeat(64));
+
+        assert_eq!(
+            load_substrate_identity_for_policy_reset(&state)
+                .unwrap()
+                .image_digest,
+            expected
+        );
+
+        let identity_path = substrate_identity_path(&state);
+        let original = fs::read(&identity_path).unwrap();
+        let mut tampered: SubstrateIdentity = serde_json::from_slice(&original).unwrap();
+        tampered.protocol = 2;
+        fs::write(
+            &identity_path,
+            serde_json::to_vec_pretty(&tampered).unwrap(),
+        )
+        .unwrap();
+        let error = load_substrate_identity_for_policy_reset(&state)
+            .expect_err("a tampered identity under a loading generation is refused");
+        assert!(format!("{error:#}").contains("signed init completion"));
+        fs::write(&identity_path, original).unwrap();
+
+        let directory = ryeos_node_runtime::node_policy::generation::policy_directory(&state);
+        let section = fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "yaml"))
+            .expect("a policy section");
+        let mut bytes = fs::read(&section).unwrap();
+        bytes.extend_from_slice(b"\n# damaged\n");
+        fs::write(&section, bytes).unwrap();
+        assert!(load_verified_substrate_identity(&state).is_err());
+        let recorded = load_substrate_identity_for_policy_reset(&state)
+            .expect("the recorded identity is read when the generation does not load");
+        assert_eq!(recorded.image_digest, expected);
+        assert_eq!(
+            load_recorded_substrate_identity(&state)
+                .unwrap()
+                .image_digest,
+            expected
+        );
+    }
+
     #[test]
     fn init_completion_fences_in_progress_init_and_bundle_reconciliation() {
         let tmp = tempfile::tempdir().unwrap();
