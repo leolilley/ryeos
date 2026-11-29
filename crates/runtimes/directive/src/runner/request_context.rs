@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn empty_outputs_do_not_advertise_directive_return() {
-        assert!(visible_provider_tools(&[], &[], Some(&[]), true, false, false).is_empty());
+        assert!(visible_provider_tools(&[], &[], Some(&[]), true, false, false, None).is_empty());
     }
 
     #[test]
