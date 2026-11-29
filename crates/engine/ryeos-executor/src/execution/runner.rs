@@ -3998,8 +3998,8 @@ mod engine_error_diagnostics_tests {
 
     #[test]
     fn the_reason_is_bounded_on_a_char_boundary() {
-        let long: &'static str = Box::leak("é".repeat(5000).into_boxed_str());
-        let reason = reason_of(&[long]);
+        static LONG: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| "é".repeat(5000));
+        let reason = reason_of(&[LONG.as_str()]);
         assert!(reason.len() <= 1024 + 3, "bounded: {}", reason.len());
         assert!(reason.ends_with("..."));
         let stored = ryeos_app::runtime_db::ThreadFailureDiagnostics::new("spawn", &reason);
