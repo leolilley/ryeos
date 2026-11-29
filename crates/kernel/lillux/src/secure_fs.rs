@@ -4902,6 +4902,23 @@ impl PinnedDirectory {
         Ok(Some(value))
     }
 
+    /// The ordinary permission bits of this exact open directory inode.
+    pub fn permission_mode(&self) -> Result<u32> {
+        #[cfg(not(unix))]
+        anyhow::bail!("pinned directory permissions are unavailable on this platform");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            Ok(self
+                .directory
+                .metadata()
+                .with_context(|| format!("inspect pinned directory {}", self.path.display()))?
+                .permissions()
+                .mode()
+                & 0o777)
+        }
+    }
+
     /// Set permissions on this exact open directory inode.
     pub fn set_mode(&self, mode: u32) -> Result<()> {
         #[cfg(not(unix))]
