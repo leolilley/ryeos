@@ -92,6 +92,9 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// A `test_support` directory or file is skipped: every such module is
+/// feature-gated out of the production build, so a spawn there never holds the
+/// state of a running node.
 fn production_sources(directory: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
