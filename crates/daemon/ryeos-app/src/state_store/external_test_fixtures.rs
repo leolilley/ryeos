@@ -240,6 +240,7 @@ impl StateStore {
             false,
             Some(root_launch_metadata),
             |_| external_placement_test_workspace_binding(reservation),
+            "external-placement-test",
         )
     }
 
@@ -274,6 +275,7 @@ impl StateStore {
             false,
             None,
             prepare_workspace,
+            "external-placement-test",
         )
     }
 
@@ -296,6 +298,7 @@ impl StateStore {
             false,
             Some(root_launch_metadata),
             prepare_workspace,
+            "external-placement-test",
         )
     }
 
@@ -321,6 +324,7 @@ impl StateStore {
             retained_for_review,
             Some(root_launch_metadata),
             prepare_workspace,
+            "external-placement-test",
         )
     }
 
@@ -337,6 +341,7 @@ impl StateStore {
         retained_for_review: bool,
         root_launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
         prepare_workspace: impl FnOnce(&str) -> Result<TestWorkspaceBinding>,
+        credential_home_id: &str,
     ) -> Result<()> {
         let source_root_id = if placement_is_chain_root {
             reservation.placement_thread_id.clone()
@@ -482,7 +487,7 @@ impl StateStore {
                 activation: crate::runtime_db::CredentialActivation::Ceremony,
                 profile_id: &profile,
                 owner_principal,
-                home_id: "external-placement-test",
+                home_id: credential_home_id,
             })?;
         g.runtime_db.acquire_credential_profile(
             &profile,
@@ -564,6 +569,7 @@ impl StateStore {
             false,
             None,
             |_| external_placement_test_workspace_binding(&reservation),
+            &format!("external-placement-test-{placement_thread_id}"),
         )?;
         self.with_runtime_sql_for_test(|connection| {
             connection.execute(
@@ -623,6 +629,7 @@ impl StateStore {
             false,
             None,
             |_| external_placement_test_workspace_binding(&reservation),
+            "external-placement-test",
         )?;
         self.claim_external_allocation_contact(placement_thread_id, &reservation.request_digest)?;
         let occurrence = ExternalAllocationOccurrence {
@@ -723,6 +730,7 @@ impl StateStore {
             false,
             None,
             |_| external_placement_test_workspace_binding(&reservation),
+            "external-placement-test",
         )?;
         if seed.lease_admitted {
             self.reserve_external_lease_allocation(

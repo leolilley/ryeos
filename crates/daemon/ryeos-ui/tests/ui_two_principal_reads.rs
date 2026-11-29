@@ -99,6 +99,7 @@ fn create_thread_with_usage(
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: None,
             requested_by: Some(requested_by.to_string()),
+            owner: Some(principal_of(requested_by)),
             project_root: Some(root),
             project_authority,
             base_project_snapshot_hash: None,
@@ -791,17 +792,20 @@ fn append_usage(state: &AppState, thread_id: &str, input: u64, output: u64, nano
 
 /// Two principals' attributed, running threads with settled usage on one
 /// checkout: A's `T-alpha-<tag>` (100 in, 10 out, 1.5 USD) and B's
-/// `T-beta-<tag>` (7 in, 3 out, 0.5 USD), and a seat for each.
-fn two_principals_with_usage(
-    tag: &str,
-) -> (
-    tempfile::TempDir,
-    tempfile::TempDir,
-    Arc<AppState>,
-    Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
-    Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
-) {
-    let (tmp, _owner, state) = test_state::build_test_state();
+/// `T-beta-<tag>` (7 in, 3 out, 0.5 USD), and a seat for each. Fields drop in
+/// declaration order, so the state goes before the store owner and the
+/// directories it lives in.
+struct UsageFixture {
+    state: Arc<AppState>,
+    beta_seat: Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
+    alpha_seat: Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
+    _store_owner: ryeos_app::test_support::TestStateStore,
+    _state_dir: tempfile::TempDir,
+    _checkout: tempfile::TempDir,
+}
+
+fn two_principals_with_usage(tag: &str) -> UsageFixture {
+    let (state_dir, store_owner, state) = test_state::build_test_state();
     let checkout = tempfile::TempDir::new().unwrap();
     let attributed = ryeos_ui::handlers::ui_usage::ui_usage_subject(None);
     for (principal, prefix, input, output, nanos) in [
@@ -821,7 +825,14 @@ fn two_principals_with_usage(
     }
     let beta_seat = seat_on(&state, BETA, checkout.path());
     let alpha_seat = seat_on(&state, ALPHA, checkout.path());
-    (tmp, checkout, Arc::new(state), beta_seat, alpha_seat)
+    UsageFixture {
+        state: Arc::new(state),
+        beta_seat,
+        alpha_seat,
+        _store_owner: store_owner,
+        _state_dir: state_dir,
+        _checkout: checkout,
+    }
 }
 
 fn label_value(rows: &serde_json::Value, label: &str) -> String {
@@ -834,7 +845,12 @@ fn label_value(rows: &serde_json::Value, label: &str) -> String {
 
 #[tokio::test]
 async fn another_principals_seat_sees_none_of_its_node_activity() {
-    let (_tmp, _checkout, state, beta_seat, alpha_seat) = two_principals_with_usage("act");
+    let fixture = two_principals_with_usage("act");
+    let (state, beta_seat, alpha_seat) = (
+        fixture.state.clone(),
+        fixture.beta_seat.clone(),
+        fixture.alpha_seat.clone(),
+    );
     let descriptor = &ryeos_ui::handlers::ui_node::ACTIVITY_DESCRIPTOR;
 
     let beta = call_service(descriptor, &state, beta_seat, json!({}))
@@ -895,7 +911,12 @@ async fn another_principals_seat_sees_none_of_its_node_activity() {
 
 #[tokio::test]
 async fn another_principals_seat_sees_none_of_its_node_usage() {
-    let (_tmp, _checkout, state, beta_seat, alpha_seat) = two_principals_with_usage("use");
+    let fixture = two_principals_with_usage("use");
+    let (state, beta_seat, alpha_seat) = (
+        fixture.state.clone(),
+        fixture.beta_seat.clone(),
+        fixture.alpha_seat.clone(),
+    );
     let descriptor = &ryeos_ui::handlers::ui_usage::USAGE_DESCRIPTOR;
 
     let beta = call_service(descriptor, &state, beta_seat, json!({}))
