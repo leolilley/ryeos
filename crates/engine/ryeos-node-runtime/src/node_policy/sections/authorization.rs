@@ -40,24 +40,40 @@ pub struct NodeAuthorizationPolicy {
     pub max_lifetime_secs: GrantLifetimes,
     /// How long before expiry the doctor starts reporting a grant as expiring.
     pub warn_before_secs: u64,
+    /// The longest a single-use offline grant may run: its constraint's
+    /// `not_after` may be at most this many seconds after the grant's own
+    /// signed issue time, checked when the grant is issued and again at each
+    /// use against the policy then in force. The member must state it, and
+    /// `null` states that single-use grants are unavailable, so they are
+    /// refused. No code supplies a value.
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub single_use_grant_max_lifetime_secs: Option<u64>,
+}
+
+fn deserialize_required_nullable<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<u64>::deserialize(deserializer)
 }
 
 impl NodeAuthorizationPolicy {
     /// A policy with the shipped standard lifetimes, for exact test snapshots.
     pub fn standard() -> Self {
         Self {
-            schema: 1,
+            schema: 2,
             max_lifetime_secs: GrantLifetimes {
                 local_client: 365 * 24 * 60 * 60,
                 remote_node: 90 * 24 * 60 * 60,
                 remote_principal: 30 * 24 * 60 * 60,
             },
             warn_before_secs: 14 * 24 * 60 * 60,
+            single_use_grant_max_lifetime_secs: Some(24 * 60 * 60),
         }
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
-        if self.schema != 1 {
+        if self.schema != 2 {
             bail!("node authorization policy schema is not current");
         }
         for (name, value) in [
@@ -75,7 +91,24 @@ impl NodeAuthorizationPolicy {
         if self.warn_before_secs == 0 {
             bail!("node authorization policy warn_before_secs must be non-zero");
         }
+        if self
+            .single_use_grant_max_lifetime_secs
+            .is_some_and(|secs| secs == 0 || secs > MAX_POLICY_LIFETIME_SECS)
+        {
+            bail!(
+                "node authorization policy single_use_grant_max_lifetime_secs must be between 1 \
+                 and {MAX_POLICY_LIFETIME_SECS} seconds"
+            );
+        }
         Ok(())
+    }
+
+    /// The latest `not_after`, as an absolute Unix time, a single-use grant
+    /// issued at `issued_at` may carry, or `None` when the policy states that
+    /// single-use grants are unavailable.
+    pub fn single_use_grant_not_after_ceiling(&self, issued_at: u64) -> Option<u64> {
+        self.single_use_grant_max_lifetime_secs
+            .map(|secs| issued_at.saturating_add(secs))
     }
 
     /// Read and verify the `authorization` member of a stopped node's signed
@@ -166,13 +199,14 @@ mod tests {
 
     fn body() -> Value {
         serde_json::json!({
-            "schema": 1,
+            "schema": 2,
             "max_lifetime_secs": {
                 "local_client": 31536000,
                 "remote_node": 7776000,
                 "remote_principal": 2592000,
             },
             "warn_before_secs": 1209600,
+            "single_use_grant_max_lifetime_secs": 86400,
         })
     }
 
@@ -184,7 +218,7 @@ mod tests {
     #[test]
     fn malformed_shapes_are_refused() {
         let mut wrong_schema = body();
-        wrong_schema["schema"] = serde_json::json!(2);
+        wrong_schema["schema"] = serde_json::json!(1);
         assert!(parse(wrong_schema).is_err());
         let mut zero = body();
         zero["max_lifetime_secs"]["remote_node"] = serde_json::json!(0);
@@ -204,6 +238,39 @@ mod tests {
         let mut no_warning = body();
         no_warning["warn_before_secs"] = serde_json::json!(0);
         assert!(parse(no_warning).is_err());
+    }
+
+    #[test]
+    fn the_single_use_lifetime_must_be_stated_and_may_be_null_or_bounded() {
+        let mut absent = body();
+        absent
+            .as_object_mut()
+            .unwrap()
+            .remove("single_use_grant_max_lifetime_secs");
+        assert!(parse(absent).is_err());
+        let mut zero = body();
+        zero["single_use_grant_max_lifetime_secs"] = serde_json::json!(0);
+        assert!(parse(zero).is_err());
+        let mut huge = body();
+        huge["single_use_grant_max_lifetime_secs"] =
+            serde_json::json!(MAX_POLICY_LIFETIME_SECS + 1);
+        assert!(parse(huge).is_err());
+        let mut text = body();
+        text["single_use_grant_max_lifetime_secs"] = serde_json::json!("soon");
+        assert!(parse(text).is_err());
+        let stated = parse(body()).unwrap();
+        assert_eq!(
+            stated.single_use_grant_not_after_ceiling(1_000),
+            Some(1_000 + 86_400)
+        );
+        let mut null = body();
+        null["single_use_grant_max_lifetime_secs"] = serde_json::Value::Null;
+        assert_eq!(
+            parse(null)
+                .unwrap()
+                .single_use_grant_not_after_ceiling(1_000),
+            None
+        );
     }
 
     #[test]
