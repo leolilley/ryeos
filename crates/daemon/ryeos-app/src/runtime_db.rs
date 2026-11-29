@@ -2972,7 +2972,16 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // `stop_intent`: who wrote the stop (`explicit` or `parent_end`), written
 // with the intent by the first writer and kept. CHECKs: an origin is one of
 // the two values, and an origin carries an intent.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 146;
+// Epoch 147: stored `launch_metadata` is launch-metadata schema 41, which
+// adds the required-nullable `deadline_reserve_ms` (the reserve window a
+// thread seals once, at its first launch, from the limits that launch
+// computed, and every later launch and continuation reads unchanged). An
+// epoch-146 store holds launch rows without it, which the strict launch
+// decode refuses, so it is a predecessor and is reset without decoding:
+// `--schema-cut-from 146 --schema-cut-to 147`. The same cut moves the typed
+// runtime failure to version 2 with its `origin`; stored failures of version 1
+// are discarded with the execution history.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 147;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
