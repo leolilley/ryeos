@@ -1416,6 +1416,11 @@ pub struct RuntimeActionIntent {
     /// RuntimeActionIntent is the sole durable owner: do not add a parallel
     /// workspace-lease table or a second child-operation ledger.
     pub workspace_operation: Option<RuntimeWorkspaceOperation>,
+    /// Why this detached reservation's child could not be born, set once by
+    /// startup reconcile: a closed outcome code (for example
+    /// `resume_project_not_admitted`). The reservation is kept, because it is
+    /// the operation's one-child authority; this says it will never be born.
+    pub birth_refusal: Option<String>,
 }
 
 /// Read-only projection of one retained workload-client dispatch. The
@@ -1599,6 +1604,7 @@ fn decode_runtime_action_intent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Run
                 )
             })?,
         workspace_operation,
+        birth_refusal: row.get(21)?,
     })
 }
 
@@ -2379,7 +2385,9 @@ CREATE TABLE IF NOT EXISTS runtime_action_intent (
     workspace_input_snapshot_hash TEXT,
     workload_invocation TEXT,
     workspace_input_output_capture_hash TEXT,
+    birth_refusal TEXT,
     created_at_ms INTEGER NOT NULL,
+    CHECK (birth_refusal IS NULL OR mode = 'detached'),
     CHECK (
         mode IN ('detached', 'awaited_root')
         OR (
@@ -2981,7 +2989,16 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // `--schema-cut-from 146 --schema-cut-to 147`. The same cut moves the typed
 // runtime failure to version 2 with its `origin`; stored failures of version 1
 // are discarded with the execution history.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 147;
+// Epoch 148: stored `launch_metadata` is launch-metadata schema 42, which adds
+// the required-nullable `live_root_identity` to the resume context (the
+// device, inode and boot of the live project directory as the launch admitted
+// it; present exactly for a live-project run), so an epoch-147 store holds
+// resume contexts without it, which the strict launch decode refuses. The same
+// cut gives `runtime_action_intent` the `birth_refusal` column, written once
+// by startup reconcile when a detached child cannot be born. An epoch-147
+// store is a predecessor and is reset without decoding:
+// `--schema-cut-from 147 --schema-cut-to 148`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 148;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
@@ -5642,6 +5659,12 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                     },
                     sqlite_schema::ColumnSpec {
                         name: "workspace_input_output_capture_hash",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "birth_refusal",
                         col_type: "TEXT",
                         pk: false,
                         not_null: false,
@@ -9393,6 +9416,15 @@ fn validate_runtime_action_intent_record(intent: &RuntimeActionIntent) -> Result
     }
     if let Some(authority) = &intent.child_project_authority {
         authority.validate()?;
+    }
+    if let Some(code) = &intent.birth_refusal {
+        validate_bounded_runtime_text("runtime action birth refusal", code, 256)?;
+        if !matches!(intent.mode, RuntimeActionMode::Detached) {
+            bail!(
+                "runtime action `{}` carries a birth refusal outside a detached reservation",
+                intent.operation_id
+            );
+        }
     }
     if let Some(operation) = &intent.workspace_operation {
         if !workspace_operation_admitted_in_mode(&intent.mode, operation.access) {
@@ -17715,7 +17747,8 @@ impl RuntimeDb {
                     workspace_worker_instance_id, workspace_worker_boot_epoch,
                     workspace_worker_boot_identity_hash,
                     workspace_project_authority_digest, workspace_grant_digest,
-                    workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                    workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                FROM runtime_action_intent WHERE operation_id=?1",
                 params![operation_id],
                 decode_runtime_action_intent,
@@ -17859,7 +17892,8 @@ impl RuntimeDb {
                         workspace_worker_instance_id, workspace_worker_boot_epoch,
                         workspace_worker_boot_identity_hash,
                         workspace_project_authority_digest, workspace_grant_digest,
-                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                  FROM runtime_action_intent
                  WHERE operation_id=?1 AND mode IN ('detached', 'awaited_root')",
                     params![operation_id],
@@ -17957,6 +17991,29 @@ impl RuntimeDb {
         })
     }
 
+    /// Record, once, why a detached reservation's child cannot be born.
+    /// Compare-and-set from absent: the first refusal stands, and a second
+    /// call (even with the same code) changes nothing. Returns whether this
+    /// call wrote it. The reservation is kept.
+    pub fn set_runtime_action_birth_refusal(
+        &self,
+        operation_id: &str,
+        child_thread_id: &str,
+        code: &str,
+    ) -> Result<bool> {
+        validate_bounded_runtime_text("runtime action birth refusal", code, 256)?;
+        self.conn.with_sql(|conn| {
+            let updated = conn.execute(
+                "UPDATE runtime_action_intent
+                    SET birth_refusal=?3
+                  WHERE operation_id=?1 AND child_thread_id=?2
+                    AND mode='detached' AND birth_refusal IS NULL",
+                params![operation_id, child_thread_id, code],
+            )?;
+            Ok(updated == 1)
+        })
+    }
+
     pub fn get_runtime_action_intent(
         &self,
         operation_id: &str,
@@ -17972,7 +18029,8 @@ impl RuntimeDb {
                         workspace_worker_instance_id, workspace_worker_boot_epoch,
                         workspace_worker_boot_identity_hash,
                         workspace_project_authority_digest, workspace_grant_digest,
-                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                    FROM runtime_action_intent WHERE operation_id=?1",
                     params![operation_id],
                     decode_runtime_action_intent,
@@ -18032,7 +18090,8 @@ impl RuntimeDb {
                         workspace_worker_instance_id, workspace_worker_boot_epoch,
                         workspace_worker_boot_identity_hash,
                         workspace_project_authority_digest, workspace_grant_digest,
-                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                    FROM runtime_action_intent WHERE child_thread_id=?1",
                     params![child_thread_id],
                     decode_runtime_action_intent,
@@ -18056,7 +18115,8 @@ impl RuntimeDb {
                     workspace_worker_instance_id, workspace_worker_boot_epoch,
                     workspace_worker_boot_identity_hash,
                     workspace_project_authority_digest, workspace_grant_digest,
-                    workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                    workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                FROM runtime_action_intent ORDER BY created_at_ms, operation_id",
             )?;
             let intents = statement
@@ -25699,6 +25759,15 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: Some("native:storage-fixture".to_owned()),
             runtime_ref: Some("runtime:storage-fixture".to_owned()),
+            live_root_identity: matches!(
+                &project_authority,
+                ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+            )
+            .then(|| lillux::DirectoryIdentity {
+                boot_id: None,
+                dev: 1,
+                ino: 1,
+            }),
         };
         let runtime_key = lillux::crypto::SigningKey::from_bytes(&[21; 32]);
         let runtime_document =
@@ -31522,6 +31591,87 @@ mod tests {
         assert_eq!(
             RuntimeActionMode::parse(awaited.mode.as_str()).unwrap(),
             RuntimeActionMode::AwaitedRoot
+        );
+    }
+
+    #[test]
+    fn a_detached_birth_refusal_is_written_once_and_the_reservation_is_kept() {
+        let (_tmp, db) = fresh_db();
+        let operation_id = "5".repeat(64);
+        let request_hash = "6".repeat(64);
+        db.reserve_runtime_action_intent(
+            &operation_id,
+            "T-parent-chain",
+            "T-parent",
+            RuntimeActionMode::Detached,
+            &request_hash,
+            "T-detached-child",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            db.get_runtime_action_intent(&operation_id)
+                .unwrap()
+                .unwrap()
+                .birth_refusal,
+            None
+        );
+        // A different child identity does not match the reservation.
+        assert!(
+            !db.set_runtime_action_birth_refusal(
+                &operation_id,
+                "T-other-child",
+                "resume_project_not_admitted"
+            )
+            .unwrap()
+        );
+        assert!(
+            db.set_runtime_action_birth_refusal(
+                &operation_id,
+                "T-detached-child",
+                "resume_project_not_admitted"
+            )
+            .unwrap()
+        );
+        // The first refusal stands: a second write changes nothing.
+        assert!(
+            !db.set_runtime_action_birth_refusal(&operation_id, "T-detached-child", "another_code")
+                .unwrap()
+        );
+        let kept = db
+            .get_runtime_action_intent_by_child("T-detached-child")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            kept.birth_refusal.as_deref(),
+            Some("resume_project_not_admitted")
+        );
+        assert_eq!(kept.operation_id, operation_id);
+        // The report doctor reads lists the kept reservation with its code.
+        let refusals = crate::detached_birth_refusal_report::refusals_of(&[kept]);
+        assert_eq!(refusals.len(), 1);
+        assert_eq!(refusals[0].code, "resume_project_not_admitted");
+        assert_eq!(refusals[0].parent_thread_id, "T-parent");
+
+        // An inline reservation carries no birth refusal.
+        let inline_operation = "3".repeat(64);
+        db.reserve_runtime_action_intent(
+            &inline_operation,
+            "T-parent-chain",
+            "T-parent",
+            RuntimeActionMode::Inline,
+            &request_hash,
+            "T-inline-child",
+            None,
+        )
+        .unwrap();
+        assert!(
+            !db.set_runtime_action_birth_refusal(
+                &inline_operation,
+                "T-inline-child",
+                "resume_project_not_admitted"
+            )
+            .unwrap()
         );
     }
 

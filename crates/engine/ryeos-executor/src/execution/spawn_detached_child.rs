@@ -241,6 +241,13 @@ pub(crate) async fn spawn_detached_child(
         ));
     }
 
+    // Startup reconcile found this operation's child unbirthable and stored
+    // why. The reservation stays the operation's one-child authority, so the
+    // same operation answers with that refusal and never mints another child.
+    if let Some(code) = reserved_intent.birth_refusal.as_deref() {
+        return Err(detached_birth_refused(code, &child_thread_id));
+    }
+
     // Capture the parent's current workspace as pinned data input before the
     // child's authority is derived. The child itself is resolved from the base
     // generation below; this generation is never an item-resolution source.
@@ -573,6 +580,7 @@ pub(crate) async fn spawn_detached_child(
         ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
     )
     .then(|| cap.provenance.original_project_path().to_path_buf());
+    let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
     let launch_parent_context =
         detached_child_parent_context(cap, workload.map(|admission| admission.sealed_ceiling));
     let mut meta = RuntimeLaunchMetadata::default()
@@ -622,6 +630,7 @@ pub(crate) async fn spawn_detached_child(
             evaluator_origin_chain: launch_parent_context.evaluator_origin_chain.clone(),
             executor_ref: Some(child_executor_ref.clone()),
             runtime_ref: Some(child_runtime_ref.clone()),
+            live_root_identity,
         });
     meta.follow_parent_context = Some(launch_parent_context.persisted());
     meta.follow_launch_window = persisted_launch_window.clone();
@@ -917,4 +926,25 @@ fn settle_detached_pre_handoff_failure(
         crate::execution::launch::kick_follow_resume_if_ready(state, child_thread_id);
     }
     Ok(())
+}
+
+/// The answer a detached operation gives when startup reconcile stored why its
+/// reserved child cannot be born. It leads with the stored code.
+fn detached_birth_refused(code: &str, child_thread_id: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{code}: detached child {child_thread_id} was not born; its project root is no longer admitted to the key that launched it"
+    )
+}
+
+#[cfg(test)]
+mod birth_refusal_tests {
+    use super::detached_birth_refused;
+
+    #[test]
+    fn a_stored_birth_refusal_is_what_the_parents_operation_answers_with() {
+        let error = detached_birth_refused("resume_project_not_admitted", "T-unborn");
+        let text = error.to_string();
+        assert!(text.starts_with("resume_project_not_admitted: "), "{text}");
+        assert!(text.contains("T-unborn"), "{text}");
+    }
 }

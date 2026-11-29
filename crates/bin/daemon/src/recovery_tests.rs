@@ -1149,6 +1149,7 @@ fn thread_record(
         origin_site_id: "site:test".to_string(),
         upstream_thread_id: None,
         requested_by: Some("user:test".to_string()),
+        backend_kind: None,
         project_root,
         project_authority,
         base_project_snapshot_hash: None,
@@ -1205,6 +1206,7 @@ fn projectless_resume() -> ResumeContext {
         evaluator_origin_chain: None,
         executor_ref: Some("executor:test/runtime".to_string()),
         runtime_ref: Some("runtime:test/graph".to_string()),
+        live_root_identity: None,
     }
 }
 
@@ -1223,6 +1225,7 @@ fn live_resume(project: &std::path::Path) -> ResumeContext {
         project_context: ProjectContext::LocalPath {
             path: project.clone(),
         },
+        live_root_identity: ResumeContext::live_root_identity_for(&authority).unwrap(),
         project_authority: authority,
         stable_project_identity: Some(
             ryeos_app::launch_metadata::StableProjectIdentity::from_path(&project, "site:test")
@@ -1360,6 +1363,39 @@ async fn resume_dispatch_settles_a_no_longer_admitted_live_root_and_continues() 
         &BTreeSet::from([refused.to_string(), following.to_string()]),
     )
     .unwrap();
+}
+
+#[test]
+fn an_unchecked_live_root_identity_is_recorded_on_the_resumed_thread_with_its_reason() {
+    let (_tmpdir, _state_owner, state) = build_test_state();
+    for (thread_id, reason) in [
+        ("T-unchecked-boot", "different_boot"),
+        ("T-unchecked-unavailable", "boot_id_unavailable"),
+    ] {
+        state
+            .state_store
+            .create_thread_for_test(&thread_record(
+                thread_id,
+                None,
+                ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+            ))
+            .unwrap();
+        state
+            .threads
+            .record_live_root_identity_unchecked(thread_id, reason)
+            .unwrap();
+        let events = state
+            .state_store
+            .replay_events(thread_id, Some(thread_id), None, 16, 1024 * 1024)
+            .unwrap()
+            .events;
+        let unchecked: Vec<_> = events
+            .iter()
+            .filter(|event| event.event_type == "live_root_identity_unchecked")
+            .collect();
+        assert_eq!(unchecked.len(), 1, "{thread_id}");
+        assert_eq!(unchecked[0].payload["reason"], reason);
+    }
 }
 
 #[tokio::test]

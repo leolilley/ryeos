@@ -854,6 +854,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
                             origin_site_id: parent.origin_site_id.clone(),
                             upstream_thread_id: Some(parent_thread_id.clone()),
                             requested_by: parent.requested_by.clone(),
+                            backend_kind: successor_launch_metadata.launch_driver,
                             project_root: parent
                                 .project_root
                                 .as_ref()
@@ -1319,6 +1320,7 @@ async fn prepare_follow_children(
                 ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
             )
             .then(|| cap.provenance.original_project_path().to_path_buf());
+            let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
             let mut meta = RuntimeLaunchMetadata::default()
                 .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
                 .with_resume_context(ResumeContext {
@@ -1358,6 +1360,7 @@ async fn prepare_follow_children(
                     evaluator_origin_chain: launch_parent_context.evaluator_origin_chain.clone(),
                     executor_ref: Some(child_execution.executor_ref.clone()),
                     runtime_ref: Some(runtime_ref),
+                    live_root_identity,
                 });
             if let Some(sealed) = finalized_sealed {
                 meta.set_sealed_root_request(sealed);

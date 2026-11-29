@@ -58,7 +58,7 @@ fn validate_canonical_capabilities(label: &str, capabilities: &[String]) -> anyh
 /// authority shape bumps it; a stored record of any other version is refused
 /// before its nested authority is decoded, and the execution-history reset
 /// discards it.
-pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 41;
+pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 42;
 
 /// Per-thread daemon-owned state directory.
 ///
@@ -567,9 +567,52 @@ pub struct ResumeContext {
     /// the default for the kind.
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub runtime_ref: Option<String>,
+    /// Identity of the live project directory as the launch admitted it, read
+    /// from the open directory's descriptor with the boot it was read in.
+    /// Present exactly when `project_authority` is a live project. Resume
+    /// compares it with the re-admitted directory only within the same boot;
+    /// across a reboot the numbers prove nothing and are not compared. A
+    /// continuation copies it from its source unchanged.
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub live_root_identity: Option<lillux::DirectoryIdentity>,
 }
 
 impl ResumeContext {
+    /// The live root identity a launch under `project_authority` records:
+    /// the identity of the live project directory, read from an open
+    /// descriptor of it, and nothing for any other authority. A continuation
+    /// copies its source's value instead of calling this.
+    ///
+    /// The identity is read by opening the canonical root now, not taken from
+    /// the pinned directory the launch admitted, so a directory replaced
+    /// between admission and this open would be recorded as the admitted one.
+    /// That is the window the run already has, since it reads the root by
+    /// path. It closes when the admitted pinned directory reaches
+    /// `root_live_fs` and the identity is taken from it.
+    pub fn live_root_identity_for(
+        project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
+    ) -> anyhow::Result<Option<lillux::DirectoryIdentity>> {
+        let ryeos_state::objects::ExecutionProjectAuthority::LiveProject { canonical_root, .. } =
+            project_authority
+        else {
+            return Ok(None);
+        };
+        let directory = lillux::PinnedDirectory::open(canonical_root)
+            .with_context(|| {
+                format!(
+                    "open live project root {} to record its identity",
+                    canonical_root.display()
+                )
+            })?
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "live project root {} is not a directory",
+                    canonical_root.display()
+                )
+            })?;
+        Ok(Some(lillux::DirectoryIdentity::of(&directory)?))
+    }
+
     /// Return the exact captured principal identifier for resumed planning and
     /// row authority. The captured `EffectivePrincipal` is exhaustive, so a
     /// resume never needs to invent a fallback identity.
@@ -769,6 +812,11 @@ impl ResumeContext {
                         "projectless execution authority cannot carry stable project identity"
                     );
                 }
+                if self.live_root_identity.is_some() {
+                    anyhow::bail!(
+                        "projectless execution authority cannot carry a live root identity"
+                    );
+                }
                 if self.durable_project_snapshot_hash().is_some() {
                     anyhow::bail!(
                         "projectless execution authority cannot carry a project snapshot"
@@ -806,6 +854,9 @@ impl ResumeContext {
                 if self.durable_project_snapshot_hash().is_some() {
                     anyhow::bail!("live project authority contradicts immutable snapshot pin");
                 }
+                if self.live_root_identity.is_none() {
+                    anyhow::bail!("live project authority has no live root identity");
+                }
                 Ok((Some(canonical_root.clone()), None))
             }
             (
@@ -818,6 +869,9 @@ impl ResumeContext {
             ) => {
                 if self.durable_project_snapshot_hash() != Some(snapshot_hash.as_str()) {
                     anyhow::bail!("pinned project authority contradicts durable launch snapshot");
+                }
+                if self.live_root_identity.is_some() {
+                    anyhow::bail!("pinned project authority cannot carry a live root identity");
                 }
                 Ok((display_path.clone(), Some(snapshot_hash.clone())))
             }
@@ -1786,6 +1840,15 @@ mod tests {
             .map(str::to_owned);
         let lifecycle_authority =
             ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_RESTARTABLE;
+        let live_root_identity = matches!(
+            &project_authority,
+            ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+        )
+        .then(|| lillux::DirectoryIdentity {
+            boot_id: None,
+            dev: 1,
+            ino: 1,
+        });
         ResumeContext {
             kind: "tool_run".to_string(),
             item_ref: "tool:test/run".to_string(),
@@ -1813,7 +1876,59 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: Some("native:test".to_string()),
             runtime_ref: None,
+            live_root_identity,
         }
+    }
+
+    #[test]
+    fn the_live_root_identity_is_present_exactly_for_a_live_project() {
+        let live = resume_context(local_path_ctx());
+        assert!(live.live_root_identity.is_some());
+        live.authoritative_project_identity().unwrap();
+
+        let mut missing = live.clone();
+        missing.live_root_identity = None;
+        let error = missing.authoritative_project_identity().unwrap_err();
+        assert!(
+            error.to_string().contains("no live root identity"),
+            "{error}"
+        );
+
+        let identity = live.live_root_identity.clone();
+        let mut projectless = resume_context(ProjectContext::None);
+        assert!(projectless.live_root_identity.is_none());
+        projectless.authoritative_project_identity().unwrap();
+        projectless.live_root_identity = identity.clone();
+        assert!(projectless.authoritative_project_identity().is_err());
+
+        let mut pinned = resume_context(ProjectContext::SnapshotHash {
+            hash: "a".repeat(64),
+        });
+        assert!(pinned.live_root_identity.is_none());
+        pinned.authoritative_project_identity().unwrap();
+        pinned.live_root_identity = identity;
+        let error = pinned.authoritative_project_identity().unwrap_err();
+        assert!(error.to_string().contains("live root identity"), "{error}");
+    }
+
+    #[test]
+    fn a_stored_resume_context_must_state_its_live_root_identity_even_when_null() {
+        let live = resume_context(local_path_ctx());
+        let mut value = serde_json::to_value(&live).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ResumeContext>(value.clone()).unwrap(),
+            live
+        );
+        value.as_object_mut().unwrap().remove("live_root_identity");
+        assert!(serde_json::from_value::<ResumeContext>(value.clone()).is_err());
+        value["live_root_identity"] = serde_json::Value::Null;
+        assert!(
+            serde_json::from_value::<ResumeContext>(value)
+                .unwrap()
+                .live_root_identity
+                .is_none()
+        );
+        assert_eq!(LAUNCH_METADATA_SCHEMA_VERSION, 42);
     }
 
     fn remote_origin_product_resume_context() -> ResumeContext {
@@ -2683,6 +2798,7 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: Some("native:test-runtime".to_string()),
             runtime_ref: Some("runtime:test".to_string()),
+            live_root_identity: None,
         };
         let m = RuntimeLaunchMetadata::default().with_resume_context(ctx);
         let json = serde_json::to_string(&m).unwrap();

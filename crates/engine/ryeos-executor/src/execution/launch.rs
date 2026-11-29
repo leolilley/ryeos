@@ -6121,6 +6121,18 @@ async fn prepare_managed_launch_authority_in_mode(
             ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
         )
         .then(|| params.provenance.original_project_path().to_path_buf());
+        // A continuation keeps the identity its source recorded when the live
+        // root was first admitted; a fresh launch records its own.
+        let live_root_identity = match metadata_template
+            .and_then(|template| template.resume_context.as_ref())
+            .and_then(|resume| resume.live_root_identity.clone())
+        {
+            Some(identity) => Some(identity),
+            None => ryeos_app::launch_metadata::ResumeContext::live_root_identity_for(
+                &project_authority,
+            )
+            .map_err(BuildAndLaunchError::Internal)?,
+        };
         metadata = metadata
             .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
             .with_admitted_artifact_identity(admitted_artifact_identity)
@@ -6170,6 +6182,7 @@ async fn prepare_managed_launch_authority_in_mode(
                 evaluator_origin_chain: resolve_evaluator_origin_chain(params, metadata_template),
                 executor_ref: Some(executor_ref.clone()),
                 runtime_ref: Some(selected_runtime.canonical_ref.to_string()),
+                live_root_identity,
             });
         // A continuation keeps the authority that covered its seed (the
         // admitting principal, or the operator follow-up's sender); a fresh
@@ -16047,6 +16060,7 @@ mod tests {
                 evaluator_origin_chain: None,
                 executor_ref: None,
                 runtime_ref: None,
+                live_root_identity: None,
             },
         )
     }

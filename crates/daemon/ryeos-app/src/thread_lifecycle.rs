@@ -4123,6 +4123,7 @@ impl ThreadLifecycleService {
             origin_site_id: request.origin_site_id.clone(),
             upstream_thread_id: None,
             requested_by: request.requested_by.clone(),
+            backend_kind: None,
             project_root: project_authority
                 .project_root_projection()
                 .map(PathBuf::from),
@@ -4193,6 +4194,7 @@ impl ThreadLifecycleService {
             origin_site_id: request.origin_site_id.clone(),
             upstream_thread_id: None,
             requested_by: request.requested_by.clone(),
+            backend_kind: launch_metadata.and_then(|metadata| metadata.launch_driver),
             project_root: project_authority
                 .project_root_projection()
                 .map(PathBuf::from),
@@ -4294,6 +4296,7 @@ impl ThreadLifecycleService {
             origin_site_id: request.origin_site_id.clone(),
             upstream_thread_id: Some(source.thread_id.clone()),
             requested_by: request.requested_by.clone(),
+            backend_kind: launch_metadata.and_then(|metadata| metadata.launch_driver),
             project_root: project_authority
                 .project_root_projection()
                 .map(PathBuf::from),
@@ -4455,6 +4458,7 @@ impl ThreadLifecycleService {
             origin_site_id: params.origin_site_id.clone(),
             upstream_thread_id: params.upstream_thread_id.clone(),
             requested_by: params.requested_by.clone(),
+            backend_kind: None,
             project_root: params.project_root.clone(),
             project_authority: params.project_authority.clone(),
             base_project_snapshot_hash: params.base_project_snapshot_hash.clone(),
@@ -4515,7 +4519,7 @@ impl ThreadLifecycleService {
         let persisted = self
             .state_store
             .create_in_process_root_with_events_and_launch_metadata(
-                &recorded_service_thread_record(&admitted),
+                &recorded_service_thread_record(&admitted, launch_metadata),
                 recorded_service_birth_events(admission),
                 launch_metadata,
                 owner,
@@ -4545,7 +4549,7 @@ impl ThreadLifecycleService {
         let admitted =
             self.admitted_inline_child_create_params(&params, &admission.root, parent)?;
         let (persisted, unspawned) = self.publish_recorded_service_child_birth(
-            &recorded_service_thread_record(&admitted),
+            &recorded_service_thread_record(&admitted, launch_metadata),
             recorded_service_birth_events(admission),
             launch_metadata,
             owner,
@@ -4730,7 +4734,10 @@ fn validate_recorded_service_launch(
     Ok(())
 }
 
-fn recorded_service_thread_record(admitted: &ThreadCreateParams) -> NewThreadRecord {
+fn recorded_service_thread_record(
+    admitted: &ThreadCreateParams,
+    launch_metadata: &crate::launch_metadata::RuntimeLaunchMetadata,
+) -> NewThreadRecord {
     NewThreadRecord {
         thread_id: admitted.thread_id.clone(),
         chain_root_id: admitted.chain_root_id.clone(),
@@ -4742,6 +4749,7 @@ fn recorded_service_thread_record(admitted: &ThreadCreateParams) -> NewThreadRec
         origin_site_id: admitted.origin_site_id.clone(),
         upstream_thread_id: admitted.upstream_thread_id.clone(),
         requested_by: admitted.requested_by.clone(),
+        backend_kind: launch_metadata.launch_driver,
         project_root: admitted.project_root.clone(),
         project_authority: admitted.project_authority.clone(),
         base_project_snapshot_hash: admitted.base_project_snapshot_hash.clone(),
@@ -4859,6 +4867,7 @@ impl ThreadLifecycleService {
             origin_site_id: params.origin_site_id.clone(),
             upstream_thread_id: params.upstream_thread_id.clone(),
             requested_by: params.requested_by.clone(),
+            backend_kind: launch_metadata.launch_driver,
             project_root: params.project_root.clone(),
             project_authority: params.project_authority.clone(),
             base_project_snapshot_hash: params.base_project_snapshot_hash.clone(),
@@ -6526,6 +6535,7 @@ impl ThreadLifecycleService {
             origin_site_id: source.origin_site_id.clone(),
             upstream_thread_id: Some(source.thread_id.clone()),
             requested_by: source.requested_by.clone(),
+            backend_kind: successor_launch_metadata.launch_driver,
             project_root: source.project_root.as_ref().map(PathBuf::from),
             base_project_snapshot_hash: expected_resume_context
                 .project_authority
@@ -6592,6 +6602,7 @@ impl ThreadLifecycleService {
             origin_site_id: source.origin_site_id.clone(),
             upstream_thread_id: Some(source.thread_id.clone()),
             requested_by: source.requested_by.clone(),
+            backend_kind: successor_launch_metadata.launch_driver,
             project_root: source.project_root.as_ref().map(PathBuf::from),
             base_project_snapshot_hash: expected_resume_context
                 .project_authority
@@ -6791,6 +6802,29 @@ impl ThreadLifecycleService {
             &thread.chain_root_id,
             thread_id,
             root,
+        )?;
+        self.publish_records(&persisted);
+        Ok(())
+    }
+
+    /// Record, on a resumed live-root run, that its recorded directory
+    /// identity was not compared with the re-admitted directory
+    /// (`live_root_identity_unchecked`), and publish it. `reason` is the
+    /// closed name of why the numbers were not comparable.
+    pub fn record_live_root_identity_unchecked(&self, thread_id: &str, reason: &str) -> Result<()> {
+        let thread = self
+            .state_store
+            .get_thread(thread_id)?
+            .ok_or_else(|| anyhow!("resumed thread not found: {thread_id}"))?;
+        let event_type = ryeos_runtime::RuntimeEventType::LiveRootIdentityUnchecked;
+        let persisted = self.state_store.append_events(
+            &thread.chain_root_id,
+            thread_id,
+            &[NewEventRecord {
+                event_type: event_type.as_str().to_owned(),
+                storage_class: event_type.storage_class().as_str().to_owned(),
+                payload: json!({ "reason": reason }),
+            }],
         )?;
         self.publish_records(&persisted);
         Ok(())
@@ -8860,6 +8894,34 @@ mod tests {
     use ryeos_engine::resolution::{
         KindComposedView, ResolutionOutput, ResolutionStepName, ResolvedAncestor,
     };
+
+    #[test]
+    fn a_recorded_service_thread_record_stamps_the_in_process_handler_driver() {
+        let params = ThreadCreateParams {
+            thread_id: "T-service".to_owned(),
+            chain_root_id: "T-service".to_owned(),
+            kind: "service_run".to_owned(),
+            item_ref: "service:example".to_owned(),
+            executor_ref: "native:service".to_owned(),
+            launch_mode: "inline".to_owned(),
+            current_site_id: "site:test".to_owned(),
+            origin_site_id: "site:test".to_owned(),
+            upstream_thread_id: None,
+            requested_by: None,
+            project_root: None,
+            project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+            base_project_snapshot_hash: None,
+            usage_subject: None,
+            usage_subject_asserted_by: None,
+            captured_history_policy: None,
+        };
+        let launch_metadata = crate::launch_metadata::RuntimeLaunchMetadata::default()
+            .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler);
+        assert_eq!(
+            recorded_service_thread_record(&params, &launch_metadata).backend_kind,
+            Some(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler)
+        );
+    }
 
     #[test]
     fn recorded_service_terminal_json_equality_uses_canonical_cas_numbers() {
