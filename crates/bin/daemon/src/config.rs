@@ -146,6 +146,11 @@ pub enum DaemonCommand {
         controller_account_json: String,
         #[arg(long)]
         node_resources_json: String,
+        /// The node's declared constrained bundle publisher, as compact
+        /// canonical JSON. Host setup passes it last, after
+        /// `--node-resources-json`.
+        #[arg(long)]
+        bundle_publisher_json: Option<String>,
     },
     /// Root-only retirement of native host services. With `--app-root`, the
     /// service of that node, which must be stopped; with `--orphaned`, every
@@ -195,6 +200,15 @@ pub enum DaemonCommand {
         #[arg(long)]
         app_root: PathBuf,
     },
+    /// Administrator-installed publisher entry: runs the node's declared
+    /// constrained bundle publisher under the node's account; never loads node
+    /// config as root.
+    #[command(hide = true)]
+    PublisherService {
+        /// Exact app root selected by the administrator-owned service.
+        #[arg(long)]
+        app_root: PathBuf,
+    },
     /// Administrator-selected external-supervisor entry. The binding pathname
     /// is consumed only by the privileged bootstrap; the daemon receives an
     /// exact inherited descriptor after Lillux drops credentials.
@@ -231,6 +245,27 @@ pub enum DaemonCommand {
         #[arg(long)]
         params: Option<String>,
     },
+}
+
+/// Decode the declared publisher handed to `host-provision`. Only the exact
+/// compact canonical JSON of a complete declaration is accepted, so the
+/// administrator boundary sees one spelling of each declaration.
+pub fn parse_bundle_publisher_declaration(
+    json: Option<&str>,
+) -> anyhow::Result<Option<ryeos_node::supervision::BundlePublisherDeclaration>> {
+    let Some(json) = json else {
+        return Ok(None);
+    };
+    let declaration: ryeos_node::supervision::BundlePublisherDeclaration =
+        serde_json::from_str(json)
+            .map_err(|error| anyhow::anyhow!("parse declared bundle publisher: {error}"))?;
+    declaration.validate()?;
+    let canonical = lillux::canonical_json(&serde_json::to_value(&declaration)?)?;
+    anyhow::ensure!(
+        canonical == json,
+        "declared bundle publisher must be compact canonical JSON"
+    );
+    Ok(Some(declaration))
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -415,6 +450,113 @@ mod tests {
 #[cfg(test)]
 mod bundle_publisher_launch_tests {
     use super::*;
+
+    fn declaration_json() -> String {
+        lillux::canonical_json(&serde_json::json!({
+            "executable": "/opt/ryeos/bin/ryeos-bundle-publisher",
+            "key_file": "/srv/publisher/key.pem",
+            "bearer_file": "/srv/publisher/bearer",
+            "policy_file": "/srv/publisher/policy.json",
+            "bundle_release_root": "/srv/publisher/bundle-release",
+            "bind": "127.0.0.1:7411"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn host_provision_takes_the_declared_publisher_as_its_last_argument() {
+        let account = r#"{"implementation":"unix","uid":1000,"gid":1000}"#;
+        let resources = r#"{"maximum_memory_bytes":268435456,"maximum_processes":64}"#;
+        let json = declaration_json();
+        let cli = Cli::try_parse_from([
+            "ryeosd",
+            "host-provision",
+            "--app-root",
+            "/home/example/.local/share/ryeos",
+            "--controller-account-json",
+            account,
+            "--node-resources-json",
+            resources,
+            "--bundle-publisher-json",
+            &json,
+        ])
+        .unwrap();
+        let Some(DaemonCommand::HostProvision {
+            bundle_publisher_json,
+            ..
+        }) = cli.command
+        else {
+            panic!("expected host-provision");
+        };
+        let declaration = parse_bundle_publisher_declaration(bundle_publisher_json.as_deref())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            declaration.bind,
+            "127.0.0.1:7411".parse::<SocketAddr>().unwrap()
+        );
+
+        let cli = Cli::try_parse_from([
+            "ryeosd",
+            "host-provision",
+            "--app-root",
+            "/home/example/.local/share/ryeos",
+            "--controller-account-json",
+            account,
+            "--node-resources-json",
+            resources,
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(DaemonCommand::HostProvision {
+                bundle_publisher_json: None,
+                ..
+            })
+        ));
+        assert!(parse_bundle_publisher_declaration(None).unwrap().is_none());
+    }
+
+    #[test]
+    fn host_provision_refuses_a_publisher_declaration_that_is_not_exact() {
+        let mut unknown: serde_json::Value = serde_json::from_str(&declaration_json()).unwrap();
+        unknown["cas_root"] = serde_json::json!("/elsewhere");
+        let unknown = lillux::canonical_json(&unknown).unwrap();
+        assert!(parse_bundle_publisher_declaration(Some(&unknown)).is_err());
+
+        let mut missing: serde_json::Value = serde_json::from_str(&declaration_json()).unwrap();
+        missing.as_object_mut().unwrap().remove("policy_file");
+        let missing = lillux::canonical_json(&missing).unwrap();
+        assert!(parse_bundle_publisher_declaration(Some(&missing)).is_err());
+
+        let spaced = serde_json::to_string_pretty(
+            &serde_json::from_str::<serde_json::Value>(&declaration_json()).unwrap(),
+        )
+        .unwrap();
+        assert!(parse_bundle_publisher_declaration(Some(&spaced)).is_err());
+
+        let mut exposed: serde_json::Value = serde_json::from_str(&declaration_json()).unwrap();
+        exposed["bind"] = serde_json::json!("0.0.0.0:7411");
+        let exposed = lillux::canonical_json(&exposed).unwrap();
+        assert!(parse_bundle_publisher_declaration(Some(&exposed)).is_err());
+    }
+
+    #[test]
+    fn publisher_service_entry_requires_an_explicit_node() {
+        assert!(Cli::try_parse_from(["ryeosd", "publisher-service"]).is_err());
+        let cli = Cli::try_parse_from([
+            "ryeosd",
+            "publisher-service",
+            "--app-root",
+            "/home/example/.local/share/ryeos",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(DaemonCommand::PublisherService { app_root })
+                if app_root == std::path::Path::new("/home/example/.local/share/ryeos")
+        ));
+    }
 
     #[test]
     fn the_publisher_bind_and_bearer_file_come_together_or_not_at_all() {

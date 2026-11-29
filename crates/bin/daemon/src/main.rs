@@ -48,12 +48,14 @@ const ACCOUNTING_PUBLISHER_STOP_BOUND: Duration = process::ACCOUNTING_PUBLISHER_
 /// launch arguments. Nothing about the publisher is read from the
 /// environment or the app root.
 fn configured_bundle_publisher(
+    app_root: &std::path::Path,
     launch: Option<&config::BundlePublisherLaunch>,
     policy: &ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
 ) -> Result<Option<Arc<dyn ryeos_app::bundle_publication::producer::BundlePublisherAuthority>>> {
     let Some(launch) = launch else {
         return Ok(None);
     };
+    require_declared_bundle_publisher(app_root, launch, policy)?;
     let endpoint = launch.endpoint()?;
     let bearer = ryeos_app::bundle_publication::standalone_publisher::read_private_bearer_file(
         &launch.bearer_file,
@@ -78,6 +80,43 @@ fn configured_bundle_publisher(
             expected,
         )?,
     )))
+}
+
+/// The publisher launch arguments must be exactly the ones host setup
+/// derives from the node's declared publisher, and that declaration must
+/// still match the applied `bundle_publication` section: the `official`
+/// catalog's publisher key and measured executable, and the prepared
+/// publisher policy. Any mismatch refuses the start.
+fn require_declared_bundle_publisher(
+    app_root: &std::path::Path,
+    launch: &config::BundlePublisherLaunch,
+    policy: &ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
+) -> Result<()> {
+    let service = ryeos_node::supervision::InstalledService::discover_app_root(app_root)?.context(
+        "bundle publisher launch arguments require this node's host service association",
+    )?;
+    let declaration = service.binding.bundle_publisher.as_ref().context(
+        "bundle publisher launch arguments, but the host association declares no publisher",
+    )?;
+    anyhow::ensure!(
+        declaration.bind == launch.bind,
+        "bundle publisher bind {} differs from the declared publisher bind {}",
+        launch.bind,
+        declaration.bind
+    );
+    anyhow::ensure!(
+        declaration.bearer_file == launch.bearer_file,
+        "bundle publisher bearer file {} differs from the declared bearer file {}",
+        launch.bearer_file.display(),
+        declaration.bearer_file.display()
+    );
+    ryeos_app::bundle_publication::standalone_publisher::verify_declared_publisher(
+        policy,
+        &declaration.executable,
+        &declaration.key_file,
+        &declaration.policy_file,
+    )
+    .context("the declared bundle publisher does not match the applied bundle_publication section")
 }
 
 struct LifecycleExitGuard {
@@ -3691,6 +3730,7 @@ fn main() -> Result<()> {
         app_root,
         controller_account_json,
         node_resources_json,
+        bundle_publisher_json,
     }) = &cli.command
     {
         lillux::require_administrator()?;
@@ -3699,8 +3739,14 @@ fn main() -> Result<()> {
         let node_resources: lillux::ProcessScopeResourceLimits =
             serde_json::from_str(node_resources_json)
                 .context("parse explicit host node resource envelope")?;
-        let desired =
-            ryeos_node::supervision::provision_host_service(app_root, account, node_resources)?;
+        let bundle_publisher =
+            config::parse_bundle_publisher_declaration(bundle_publisher_json.as_deref())?;
+        let desired = ryeos_node::supervision::provision_host_service(
+            app_root,
+            account,
+            node_resources,
+            bundle_publisher,
+        )?;
         println!(
             "host service provisioned {}; use ryeos start/stop for ordinary lifecycle",
             match desired {
@@ -3837,6 +3883,16 @@ fn main() -> Result<()> {
         // node-state write. Lillux drops privileges before executing ryeosd.
         lillux::require_administrator()?;
         return match ryeos_node::supervision::exec_host_service(app_root) {
+            Ok(never) => match never {},
+            Err(error) => Err(error),
+        };
+    }
+    if let Some(config::DaemonCommand::PublisherService { app_root }) = &cli.command {
+        // The publisher's privileged entry, ordered like host-service entry:
+        // nothing async, no configuration or policy load, no node-state
+        // write. Lillux drops privileges before executing the publisher.
+        lillux::require_administrator()?;
+        return match ryeos_node::supervision::exec_publisher_service(app_root) {
             Ok(never) => match never {},
             Err(error) => Err(error),
         };
@@ -4124,7 +4180,8 @@ async fn run(
             config::DaemonCommand::HostUpgrade { .. } => {
                 unreachable!("handled before node startup")
             }
-            config::DaemonCommand::HostService { .. } => {
+            config::DaemonCommand::HostService { .. }
+            | config::DaemonCommand::PublisherService { .. } => {
                 unreachable!("handled before runtime startup")
             }
             config::DaemonCommand::HostRuntime { .. } => {
@@ -5204,7 +5261,7 @@ async fn run(
                         .require::<ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy>()?
                         .clone();
                     let publisher =
-                        configured_bundle_publisher(bundle_publisher.as_ref(), &publication_policy)?;
+                        configured_bundle_publisher(&config.app_root, bundle_publisher.as_ref(), &publication_policy)?;
                     let publication_authorities =
                         ryeos_app::bundle_publication::producer::BundleReleaseAuthorityRouter {
                             publisher,
@@ -9231,7 +9288,8 @@ async fn run_service_standalone(
     let publication_policy = node_policy_snapshot
         .require::<ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy>()?
         .clone();
-    let publisher = configured_bundle_publisher(bundle_publisher, &publication_policy)?;
+    let publisher =
+        configured_bundle_publisher(&config.app_root, bundle_publisher, &publication_policy)?;
     let standalone_vault = Arc::new(
         ryeos_app::vault::SealedEnvelopeVault::load(&config.app_root)
             .context("load sealed-envelope vault — did `ryeos init` run?")?,
