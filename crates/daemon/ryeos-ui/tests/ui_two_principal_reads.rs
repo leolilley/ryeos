@@ -554,3 +554,109 @@ async fn another_principals_seat_sees_none_of_its_attention() {
         "A's queue holds none of B's items: {alpha_queue}"
     );
 }
+
+#[tokio::test]
+async fn another_principals_seat_reads_none_of_its_approval_history() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let checkout = tempfile::TempDir::new().unwrap();
+    let root = checkout.path().canonicalize().unwrap();
+    state
+        .state_store
+        .install_dedicated_session_with_settled_approvals(
+            "T-alpha-session",
+            "W-alpha-session",
+            "worker-alpha",
+            ALPHA,
+            &root,
+            &[("approval-alpha", "fixture", json!({}))],
+        )
+        .expect("install A's dedicated session");
+    state
+        .state_store
+        .install_dedicated_session_with_settled_approvals(
+            "T-beta-session",
+            "W-beta-session",
+            "worker-beta",
+            BETA,
+            &root,
+            &[("approval-beta", "fixture", json!({}))],
+        )
+        .expect("install B's dedicated session");
+    let beta_seat = seat_on(&state, BETA, &root);
+    let alpha_seat = seat_on(&state, ALPHA, &root);
+    let state = Arc::new(state);
+    let descriptor = &ryeos_ui::handlers::ui_work::APPROVAL_HISTORY_DESCRIPTOR;
+
+    let beta = call_service(descriptor, &state, beta_seat, json!({}))
+        .await
+        .expect("B reads its approval history")["history"]
+        .to_string();
+    assert!(
+        !beta.contains("approval-alpha"),
+        "B's history holds none of A's approvals: {beta}"
+    );
+    assert!(beta.contains("approval-beta"), "B sees its own: {beta}");
+
+    let alpha = call_service(descriptor, &state, alpha_seat, json!({}))
+        .await
+        .expect("A reads its approval history")["history"]
+        .to_string();
+    assert!(alpha.contains("approval-alpha"), "A sees its own: {alpha}");
+    assert!(
+        !alpha.contains("approval-beta"),
+        "A's history holds none of B's approvals: {alpha}"
+    );
+}
+
+#[tokio::test]
+async fn a_dedicated_session_owned_by_another_principal_is_not_found_to_the_thread_requester() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let checkout = tempfile::TempDir::new().unwrap();
+    let root = checkout.path().canonicalize().unwrap();
+    state
+        .state_store
+        .install_dedicated_session_with_settled_approvals(
+            "T-alpha-owned",
+            "W-alpha-owned",
+            "worker-alpha-owned",
+            ALPHA,
+            &root,
+            &[],
+        )
+        .expect("install A's dedicated session");
+    let alpha_seat = seat_on(&state, ALPHA, &root);
+    let beta_seat = seat_on(&state, BETA, &root);
+    let state = Arc::new(state);
+    let descriptor = &ryeos_ui::handlers::ui_work::CANDIDATE_DESCRIPTOR;
+    let params = json!({"thread_id": "T-alpha-owned"});
+
+    // The session's owner reads its own session's candidate answer; B is
+    // refused at the thread.
+    let own = call_service(descriptor, &state, alpha_seat.clone(), params.clone())
+        .await
+        .expect("A reads its own session's candidate answer");
+    assert_eq!(
+        own["availability"][0]["reason"], "candidate_not_captured",
+        "{own}"
+    );
+    let read = call_service(descriptor, &state, beta_seat, params.clone()).await;
+    assert!(is_not_found(&read), "B must be refused: {read:?}");
+
+    // Hand the session itself to B while the thread stays A's: A still
+    // passes the thread read, and the session owner check then refuses it.
+    state
+        .state_store
+        .with_runtime_sql_for_test(|connection| {
+            connection.execute(
+                "UPDATE dedicated_session SET owner_principal=?1 WHERE placement_thread_id=?2",
+                [BETA, "T-alpha-owned"],
+            )?;
+            Ok(())
+        })
+        .expect("reassign the session owner");
+    let read = call_service(descriptor, &state, alpha_seat, params).await;
+    assert!(
+        is_not_found(&read),
+        "a session owned by B is NotFound to the thread's requester: {read:?}"
+    );
+}
