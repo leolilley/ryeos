@@ -9138,6 +9138,8 @@ async fn run_claimed_thread_row_inner(
         // completes it). An operator stop still settles as that stop.
         terminal_status = terminal::settled_terminal_status(terminal_status, &runtime_result);
         let observed_runtime_status = runtime_result.status;
+        let observed_status_timed_out =
+            observed_runtime_status == ryeos_runtime::envelope::RuntimeResultStatus::TimedOut;
         let fallback = match head_advance_not_applied.as_ref() {
             // An operator stop still settles as that stop.
             Some(not_applied)
@@ -9149,12 +9151,38 @@ async fn run_claimed_thread_row_inner(
             {
                 head_advance_not_applied_finalization(&thread_id, &runtime_result, not_applied)
             }
-            _ => fallback_finalization_with_exit(
-                &thread_id,
-                &runtime_result,
-                terminal_status,
-                runtime_exit,
-            ),
+            _ => {
+                // A runtime the process runner ended by its timeout at the
+                // thread's own sealed end is a run that reached its deadline,
+                // not a runtime that died: record the typed deadline terminal.
+                let now_ms = lillux::time::timestamp_millis();
+                let end_at_ms = ryeos_app::run_deadline::thread_end_at_ms(
+                    state.accounting.as_deref(),
+                    state.state_store.get_launch_metadata(&thread_id)?.as_ref(),
+                )
+                .unwrap_or(None);
+                match end_at_ms {
+                    Some(end_at_ms)
+                        if observed_status_timed_out
+                            && terminal_status == ryeos_state::objects::ThreadStatus::TimedOut
+                            && ryeos_app::run_deadline::ended_at_end(Some(end_at_ms), now_ms) =>
+                    {
+                        terminal::deadline_ended_finalization(
+                            &thread_id,
+                            &runtime_result,
+                            end_at_ms,
+                            now_ms,
+                            runtime_exit,
+                        )
+                    }
+                    _ => fallback_finalization_with_exit(
+                        &thread_id,
+                        &runtime_result,
+                        terminal_status,
+                        runtime_exit,
+                    ),
+                }
+            }
         };
         runtime_result = fallback.runtime_result;
         if !retires_before_capture && state.state_store.dedicated_session(&thread_id)?.is_some() {

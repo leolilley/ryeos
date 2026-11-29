@@ -20,6 +20,22 @@ pub const DEADLINE_TERMINAL_STATUS: &str = "timed_out";
 pub const DEADLINE_OUTCOME: &str = "deadline";
 /// Phase recorded when the end passed before a launch or resume could spawn.
 pub const PHASE_ELAPSED_BEFORE_LAUNCH: &str = "elapsed_before_launch";
+/// Phase recorded when the daemon ended a runtime at its effective end.
+pub const PHASE_ENDED_AT_DEADLINE: &str = "ended_at_deadline";
+/// Reason recorded when a runtime was ended at its effective end without
+/// having finalized its own thread.
+pub const REASON_ENDED_AT_DEADLINE: &str = "runtime_ended_at_deadline_without_finalization";
+/// Slack, in milliseconds, between a process timeout and the effective end it
+/// was derived from. A timeout is whole or fractional seconds computed before
+/// launch, so the runtime can be ended up to a second before the end is read.
+pub const END_ROUNDING_MS: i64 = 1_000;
+
+/// Whether a runtime the process runner ended by its timeout was ended at the
+/// thread's effective end: the end has been reached, within the rounding slack.
+pub fn ended_at_end(end_at_ms: Option<i64>, now_ms: i64) -> bool {
+    end_at_ms.is_some_and(|end| now_ms.saturating_add(END_ROUNDING_MS) >= end)
+}
+
 /// Reason recorded when the end passed while the node was down.
 pub const REASON_ELAPSED_WHILE_DOWN: &str = "deadline_elapsed_while_down";
 /// Reason recorded when a launch or resume found its end already passed.
@@ -158,6 +174,29 @@ pub fn elapsed_finalize_params(
     }
 }
 
+/// The terminal result of a thread whose runtime the daemon ended at the
+/// effective end: it names the phase, the reason, the end and when the daemon
+/// settled it, and how the process ended.
+pub fn ended_at_deadline_result(
+    end_at_ms: i64,
+    settled_at_ms: i64,
+    exit_code: i32,
+    signal: Option<i32>,
+) -> Value {
+    let mut result = json!({
+        "outcome": DEADLINE_OUTCOME,
+        "phase": PHASE_ENDED_AT_DEADLINE,
+        "reason": REASON_ENDED_AT_DEADLINE,
+        "deadline_at_ms": end_at_ms,
+        "stopped_at_ms": settled_at_ms,
+        "exit_code": exit_code,
+    });
+    if let Some(signal) = signal {
+        result["signal"] = json!(signal);
+    }
+    result
+}
+
 fn elapsed_result(reason: &str, end_at_ms: i64, settled_at_ms: i64) -> Value {
     json!({
         "outcome": DEADLINE_OUTCOME,
@@ -176,6 +215,30 @@ mod tests {
     fn effective_end_subtracts_the_hold_back_and_needs_a_tree_deadline() {
         assert_eq!(effective_end_at_ms(Some(100_000), 30_000), Some(70_000));
         assert_eq!(effective_end_at_ms(None, 30_000), None);
+    }
+
+    #[test]
+    fn a_runtime_ended_by_its_timeout_counts_as_ended_at_the_end_within_the_rounding_slack() {
+        assert!(ended_at_end(Some(10_000), 10_000));
+        assert!(ended_at_end(Some(10_000), 9_000));
+        assert!(!ended_at_end(Some(10_000), 8_999));
+        assert!(!ended_at_end(None, i64::MAX));
+    }
+
+    #[test]
+    fn the_ended_at_deadline_result_names_the_phase_the_reason_and_the_exit() {
+        let result = ended_at_deadline_result(5_000, 5_100, -1, Some(9));
+        assert_eq!(result["outcome"], DEADLINE_OUTCOME);
+        assert_eq!(result["phase"], PHASE_ENDED_AT_DEADLINE);
+        assert_eq!(result["reason"], REASON_ENDED_AT_DEADLINE);
+        assert_eq!(result["deadline_at_ms"], 5_000);
+        assert_eq!(result["stopped_at_ms"], 5_100);
+        assert_eq!(result["signal"], 9);
+        assert!(
+            ended_at_deadline_result(5_000, 5_100, 1, None)
+                .get("signal")
+                .is_none()
+        );
     }
 
     #[test]
