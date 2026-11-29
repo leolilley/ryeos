@@ -1663,6 +1663,43 @@ mod tests {
         assert_eq!(principal.fingerprint, fp);
     }
 
+    /// The start is judged in whole seconds from the exact start instant: a
+    /// request signed in the second the node started verifies, even when that
+    /// second is earlier than now's whole second minus the whole seconds since
+    /// the start.
+    #[test]
+    fn a_request_signed_in_the_start_second_verifies() {
+        let (_tmp, _store_owner, mut state) = build_test_state();
+        // Start the node 1 ms before the whole second one second ago, so the
+        // start second is two whole seconds back while only one whole second
+        // has elapsed past the current second's start.
+        let wall = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let since_start = std::time::Duration::from_secs(1)
+            + std::time::Duration::from_nanos(u64::from(wall.subsec_nanos()))
+            + std::time::Duration::from_millis(1);
+        state.started_at = Instant::now()
+            .checked_sub(since_start)
+            .expect("the clock reaches back two seconds");
+        let start_second = (wall - since_start).as_secs();
+        let client_key = SigningKey::from_bytes(&[23u8; 32]);
+        let fp = register_client_key(&state, &client_key);
+        let audience = state.identity.principal_id();
+        let uri: axum::http::Uri = "/api/v1/status".parse().unwrap();
+        let headers = signed_headers(
+            &client_key,
+            &fp,
+            "GET",
+            &uri,
+            b"",
+            start_second,
+            "nonce-start-second-test",
+            &audience,
+        );
+        let principal = verify_request(&state, "GET", &uri, &headers, b"")
+            .expect("a request signed in the start second must verify");
+        assert_eq!(principal.fingerprint, fp);
+    }
+
     /// A request whose timestamp is older than TIMESTAMP_MAX_AGE_SECS
     /// is rejected as expired; an otherwise-identical fresh request
     /// passes (positive control).
