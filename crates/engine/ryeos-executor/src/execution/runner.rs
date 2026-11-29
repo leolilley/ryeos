@@ -3937,7 +3937,7 @@ mod engine_error_payload_tests {
     #[test]
     fn both_spawn_failure_sites_record_the_reason() {
         let source = include_str!("runner.rs");
-        let payload_call = ["engine_error_payload(", "\"spawn\""].concat();
+        let payload_call = ["let payload = engine_error_payload(", "\"spawn\", &err);"].concat();
         assert_eq!(
             source.matches(payload_call.as_str()).count(),
             2,
