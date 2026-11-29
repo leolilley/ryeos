@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use lillux::crypto::SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
+use ryeos_node_runtime::grant_use_ledger::{
+    Claim, GrantUseError, claim_use, complete_use, grant_uses_dir,
+};
 use ryeos_node_runtime::identity::NodeIdentity;
 use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 use serde_json::{Value, json};
@@ -34,7 +37,9 @@ use super::contract::{
     DEFAULT_REQUEST_LIFETIME_SECS, REQUEST_SCHEMA, Refusal, RefusalReason, RequestBody,
     SignedReceipt, SignedRequest, bound_result,
 };
-use super::envelope::{Envelope, WildcardGrant, wildcard_only_grants};
+use super::envelope::{
+    Envelope, WildcardGrant, authorized_keys_dir, smallest_max_uses, wildcard_only_grants,
+};
 use super::facts::{FACT_LEDGER_HEAD, MANDATORY_FACTS, NodeFacts, measure};
 use super::host::OfflineHost;
 use super::store::{Pending, Phase, Read, Store};
@@ -88,12 +93,50 @@ pub enum StopReason {
     AuthorityBearingApplied(String),
     /// An operation that must be applied alone was ready behind another.
     AloneDeferred(String),
+    /// The next request is applied only by the daemon's own startup and this
+    /// host is not it. The request stays queued and is not counted against
+    /// its attempts.
+    WaitsForDaemonStart {
+        operation: String,
+        request_digest: String,
+    },
     TimeBudget,
     HandlerFailed {
         operation: String,
         request_digest: String,
         error: String,
     },
+}
+
+impl std::fmt::Display for StopReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AuthorityBearingApplied(operation) => write!(
+                f,
+                "stopped after authority-bearing {operation}: further requests wait for the next startup"
+            ),
+            Self::AloneDeferred(operation) => write!(
+                f,
+                "waits for a later startup: {operation} is applied alone and another request came first"
+            ),
+            Self::WaitsForDaemonStart {
+                operation,
+                request_digest,
+            } => write!(
+                f,
+                "waits for the daemon's start: {operation} request {request_digest} is applied only by the daemon's own startup"
+            ),
+            Self::TimeBudget => write!(f, "stopped: the startup's time budget is spent"),
+            Self::HandlerFailed {
+                operation,
+                request_digest,
+                error,
+            } => write!(
+                f,
+                "stopped: handler failed: {operation} request {request_digest}: {error}"
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,7 +207,7 @@ impl ApplyReport {
             ));
         }
         if let Some(stopped) = &self.stopped {
-            lines.push(format!("offline-operations: stopped: {stopped:?}"));
+            lines.push(format!("offline-operations: {stopped}"));
         }
         for problem in &self.problems {
             lines.push(format!("offline-operations: problem: {problem}"));
@@ -262,6 +305,7 @@ pub fn apply_with_options(
             report: &mut report,
             started,
             budget: options.time_budget,
+            superseded: BTreeMap::new(),
         };
         if let Err(error) = applier.run_startup(&mut state, &mut run) {
             applier.note(format!("application stopped: {error:#}"));
@@ -293,6 +337,9 @@ struct Run<'a> {
     report: &'a mut ApplyReport,
     started: Instant,
     budget: Duration,
+    /// Requests a start-gate clear was applied past on this pass, by digest,
+    /// with the clear's operation and digest. Their stale-head refusal says so.
+    superseded: BTreeMap<String, (String, String)>,
 }
 
 impl Run<'_> {
@@ -319,6 +366,9 @@ enum Attempt {
     Failed(anyhow::Error),
     /// The request must be applied alone and something came before it.
     Deferred,
+    /// The request is applied only by the daemon's startup and this host is
+    /// not it; nothing was counted or recorded.
+    WaitsForDaemonStart,
 }
 
 /// What evaluating an inbox candidate decided.
@@ -359,6 +409,40 @@ fn stuck_refusal(attempts: u32, phase: Option<Phase>, error: Option<&str>) -> Re
         detail.push_str(&format!(": {error}"));
     }
     Refusal::new(RefusalReason::Stuck, detail)
+}
+
+/// Spend one use of the grant `grant_digest` for the request `request_digest`
+/// in the node-signed ledger beside the grant directory, before the effect.
+/// The ledger takes its own lock for the check and the write, so concurrent
+/// appliers cannot spend more than `max_uses` between them. A request that
+/// already holds a record is `Resumed` and spends nothing more. The outer
+/// error is a ledger that cannot be read or written; the inner refusal is a
+/// grant with no uses left.
+pub(super) fn spend_grant_use(
+    app_root: &Path,
+    node: &NodeIdentity,
+    grant_digest: &str,
+    request_digest: &str,
+    scope: &str,
+    max_uses: u32,
+) -> Result<std::result::Result<Claim, Refusal>> {
+    match claim_use(
+        &grant_uses_dir(&authorized_keys_dir(app_root)),
+        grant_digest,
+        request_digest,
+        scope,
+        max_uses,
+        node,
+    ) {
+        Ok(claim) => Ok(Ok(claim)),
+        Err(error) => match error.downcast_ref::<GrantUseError>() {
+            Some(exhausted) => Ok(Err(Refusal::new(
+                RefusalReason::GrantUsesExhausted,
+                exhausted.to_string(),
+            ))),
+            None => Err(error),
+        },
+    }
 }
 
 impl<'a> Applier<'a> {
@@ -418,6 +502,29 @@ impl<'a> Applier<'a> {
         Ok(previous)
     }
 
+    /// On a host that is not the daemon's startup, when the earliest ready
+    /// request is applied only by that startup, the earliest ready request
+    /// that clears a start gate is applied instead, so `ryeos start` is not
+    /// refused for a gate the daemon would never run to clear. Returns that
+    /// request and the ones it passes, which pin the same head and so will be
+    /// refused stale. `None` keeps the ordinary earliest-issued choice.
+    fn start_pass_choice<'r, 'c>(
+        &self,
+        ready: &'r [&'c Candidate],
+    ) -> Option<(&'c Candidate, &'r [&'c Candidate])> {
+        if self.host.applies_daemon_start_only() {
+            return None;
+        }
+        let spec_of = |candidate: &Candidate| lookup(&candidate.request.body.operation);
+        if !spec_of(ready.first()?).is_some_and(|spec| spec.daemon_start_only) {
+            return None;
+        }
+        let at = ready
+            .iter()
+            .position(|candidate| spec_of(candidate).is_some_and(|spec| spec.clears_start_gate))?;
+        Some((ready[at], &ready[..at]))
+    }
+
     // ── Startup ──────────────────────────────────────────────────────────
 
     fn run_startup(&self, state: &mut LedgerState, run: &mut Run<'_>) -> Result<()> {
@@ -470,7 +577,15 @@ impl<'a> Applier<'a> {
                             waiting += 1;
                         }
                     },
-                    Verdict::Refuse(refusal, passed_envelope) => {
+                    Verdict::Refuse(mut refusal, passed_envelope) => {
+                        if refusal.reason == RefusalReason::StaleLedgerHead
+                            && let Some((operation, digest)) = run.superseded.get(&candidate.digest)
+                        {
+                            refusal.detail = format!(
+                                "{}: superseded by the start-gate clear {operation} request {digest}, applied on the start pass before the daemon ran; sign it again after the start",
+                                refusal.detail
+                            );
+                        }
                         self.refuse_candidate(candidate, &refusal, run, passed_envelope);
                         refused_any = true;
                     }
@@ -486,12 +601,13 @@ impl<'a> Applier<'a> {
                     .cmp(&b.request.body.issued_at)
                     .then_with(|| a.digest.cmp(&b.digest))
             });
-            let Some(next) = ready.first() else {
+            let Some(&first) = ready.first() else {
                 if refused_any && inbox.overflow {
                     continue;
                 }
                 break;
             };
+            let (next, passed) = self.start_pass_choice(&ready).unwrap_or((first, &[][..]));
             match self.attempt(
                 state,
                 next,
@@ -509,6 +625,12 @@ impl<'a> Applier<'a> {
                         operation: operation.to_owned(),
                         sequence,
                     });
+                    for superseded in passed {
+                        run.superseded.insert(
+                            superseded.digest.clone(),
+                            (operation.to_owned(), next.digest.clone()),
+                        );
+                    }
                     if authority_bearing {
                         run.report.stopped =
                             Some(StopReason::AuthorityBearingApplied(operation.to_owned()));
@@ -530,6 +652,13 @@ impl<'a> Applier<'a> {
                     run.report.stopped = Some(StopReason::AloneDeferred(
                         next.request.body.operation.clone(),
                     ));
+                    break;
+                }
+                Attempt::WaitsForDaemonStart => {
+                    run.report.stopped = Some(StopReason::WaitsForDaemonStart {
+                        operation: next.request.body.operation.clone(),
+                        request_digest: next.digest.clone(),
+                    });
                     break;
                 }
             }
@@ -682,6 +811,13 @@ impl<'a> Applier<'a> {
                     run.report.stopped = Some(StopReason::AloneDeferred(
                         candidate.request.body.operation.clone(),
                     ));
+                    return Ok(());
+                }
+                Attempt::WaitsForDaemonStart => {
+                    run.report.stopped = Some(StopReason::WaitsForDaemonStart {
+                        operation: candidate.request.body.operation.clone(),
+                        request_digest: candidate.digest.clone(),
+                    });
                     return Ok(());
                 }
             }
@@ -995,6 +1131,11 @@ impl<'a> Applier<'a> {
                 format!("this build has no offline operation `{}`", body.operation),
             )));
         };
+        // Before anything is counted or recorded: a host that is not the
+        // daemon's startup leaves such a request, new or resumed, untouched.
+        if spec.daemon_start_only && !self.host.applies_daemon_start_only() {
+            return Ok(Attempt::WaitsForDaemonStart);
+        }
         if spec.alone && applied_this_startup > 0 && resumed.is_none() {
             return Ok(Attempt::Deferred);
         }
@@ -1045,6 +1186,13 @@ impl<'a> Applier<'a> {
                 started_at: lillux::time::iso8601_now(),
             },
         };
+        // A delegated request under a constrained grant spends one of the
+        // grant's uses before the effect. A request recovered after stopping
+        // half-way holds its record already and spends nothing more.
+        let claimed = match self.claim_grant_use(spec, candidate) {
+            Ok(claimed) => claimed,
+            Err(outcome) => return Ok(outcome),
+        };
         if persists && let Err(error) = self.store.save_pending(&pending) {
             return Ok(Attempt::Failed(error));
         }
@@ -1086,6 +1234,20 @@ impl<'a> Applier<'a> {
                 return Ok(Attempt::Failed(error));
             }
         };
+        if let Some(grant_digest) = claimed
+            && let Err(error) = complete_use(
+                &grant_uses_dir(&authorized_keys_dir(self.app_root)),
+                &grant_digest,
+                &candidate.digest,
+                self.node,
+            )
+        {
+            // The use stays counted as claimed, which is as spent as it gets.
+            self.note(format!(
+                "the use of grant {grant_digest} by {} was not marked completed: {error:#}",
+                candidate.digest
+            ));
+        }
         if persists && let Err(error) = self.release(candidate, true) {
             // The receipt is in the ledger; what is left is cleaned at the
             // next startup.
@@ -1099,6 +1261,48 @@ impl<'a> Applier<'a> {
             operation: spec.id,
             authority_bearing: spec.authority_bearing,
         })
+    }
+
+    /// Spend a use of the grant the request was signed under, when the
+    /// operation requires a constrained grant. The grant digest is returned
+    /// when a use is held, to be marked completed after the effect. The
+    /// error side is the attempt's own outcome: a refusal, or a failure to
+    /// reach the ledger.
+    fn claim_grant_use(
+        &self,
+        spec: &OperationSpec,
+        candidate: &Candidate,
+    ) -> std::result::Result<Option<String>, Attempt> {
+        let Some(grant_digest) = &candidate.request.body.signer_grant_digest else {
+            return Ok(None);
+        };
+        if !spec.requires_grant_constraint {
+            return Ok(None);
+        }
+        let grant = match self.envelope(false).admit_signer(&candidate.request) {
+            Ok(Some(grant)) => grant,
+            Ok(None) => return Ok(None),
+            Err(refusal) => return Err(Attempt::Refused(refusal)),
+        };
+        let scope = spec.scope();
+        let Some(max_uses) = smallest_max_uses(&grant.offline_constraints, &scope) else {
+            return Err(Attempt::Refused(Refusal::new(
+                RefusalReason::GrantConstraintMissing,
+                format!("the grant carries no constraint for the scope `{scope}`"),
+            )));
+        };
+        match spend_grant_use(
+            self.app_root,
+            self.node,
+            grant_digest,
+            &candidate.digest,
+            &scope,
+            max_uses,
+        ) {
+            Ok(Ok(Claim::Claimed | Claim::Resumed)) => Ok(Some(grant_digest.clone())),
+            Ok(Err(refusal)) => Err(Attempt::Refused(refusal)),
+            Err(error) => Err(Attempt::Failed(error)),
+        }
     }
 
     /// Measure every fact the request pins and compare.
@@ -1375,6 +1579,7 @@ pub fn apply_local_with_options(
             report: &mut scratch,
             started: Instant::now(),
             budget: options.time_budget,
+            superseded: BTreeMap::new(),
         };
         applier
             .resume_pending(&mut state, &mut run)
@@ -1465,6 +1670,9 @@ pub fn apply_local_with_options(
         Attempt::Refused(refusal) => Err(anyhow!("{refusal}")),
         Attempt::Failed(error) => Err(error),
         Attempt::Deferred => anyhow::bail!("the operation must be applied alone"),
+        Attempt::WaitsForDaemonStart => anyhow::bail!(
+            "the operation is applied only by the daemon's own startup; queue it and start the node"
+        ),
     }
 }
 

@@ -11,7 +11,7 @@ use ryeos_api::api_state::ApiState;
 use ryeos_api::routes::dispatcher::route_dispatcher;
 use ryeos_api::routes::response_modes::ResponseModeRegistry;
 use ryeos_api::routes::webhook_dedupe::WebhookDedupeStore;
-use ryeos_app::route_raw::{RawRequestBody, RawRouteSpec};
+use ryeos_engine::route_raw::{RawRequestBody, RawRouteSpec};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 const ROUTE_YAML: &str = concat!(
@@ -56,6 +56,7 @@ async fn signed_stream_route_keeps_the_upgrade_through_the_dispatcher_and_refuse
     let api_state = ApiState {
         app: Arc::new(state.clone()),
         route_table: Arc::new(table),
+        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
         publication: None,
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
     };
