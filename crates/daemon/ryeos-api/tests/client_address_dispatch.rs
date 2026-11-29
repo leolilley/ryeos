@@ -50,7 +50,9 @@ async fn observed_source_address(
 ) -> Option<SourceAddress> {
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
-    services.register_raw("federation.capabilities", recording_handler);
+    // A ruled keyless service, so the keyless probe route discloses its
+    // answer rather than hiding it.
+    services.register_raw("admission.claim", recording_handler);
     state.services = Arc::new(services);
     state.node_policy = Arc::new(
         (*state.node_policy)
@@ -67,7 +69,7 @@ async fn observed_source_address(
         limits: RawLimits::default(),
         response: RawResponseSpec {
             mode: "json".to_string(),
-            source: Some("service:federation/capabilities".to_string()),
+            source: Some("service:admission/claim".to_string()),
             source_config: Value::Null,
             status: None,
             content_type: None,
