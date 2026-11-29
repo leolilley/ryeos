@@ -2587,11 +2587,32 @@ fn carry_into_successor(
     }
     let whole: Vec<ProviderMessage> = folded.iter().map(|f| f.message.clone()).collect();
     let (pinned, rest): (Vec<_>, Vec<_>) = folded.into_iter().partition(|f| f.pinned);
-    let pinned: Vec<ProviderMessage> = pinned.into_iter().map(|f| f.message).collect();
+    // A pinned plan input is replaced at a cut, never carried beside a newer one.
+    let old_plan = pinned
+        .iter()
+        .filter_map(|f| f.input.as_ref())
+        .find(|input| crate::plan::pinned_rev(input).is_some())
+        .cloned();
+    let mut pinned: Vec<ProviderMessage> = pinned
+        .into_iter()
+        .filter(|f| {
+            f.input
+                .as_ref()
+                .is_none_or(|input| crate::plan::pinned_rev(input).is_none())
+        })
+        .map(|f| f.message)
+        .collect();
     let rest: Vec<ProviderMessage> = rest.into_iter().map(|f| f.message).collect();
     let rest_len = rest.len();
+    let rest_for_plan = rest.clone();
 
-    let pinned_tokens = crate::estimate::estimate_tokens(&pinned, images);
+    // The plan's pinned input counts toward the pinned size even when the kept
+    // turns end up carrying the plan themselves: sized for the worst case.
+    let plan_pin_messages = crate::plan::pin_after_cut(old_plan.as_ref(), &rest_for_plan, &[])
+        .map(|input| crate::launch_records::messages_of(&[input]))
+        .unwrap_or_default();
+    let pinned_tokens = crate::estimate::estimate_tokens(&pinned, images)
+        + crate::estimate::estimate_tokens(&plan_pin_messages, images);
     if pinned_tokens > policy.ceiling_tokens {
         return Err(ResumeFoldError::PinnedInputsExceedWindow {
             ceiling: policy.ceiling_tokens,
@@ -2606,8 +2627,13 @@ fn carry_into_successor(
     };
 
     let mut messages = if recent.len() == rest_len {
+        // Nothing was dropped: the conversation is whole, plan input included.
         whole
     } else {
+        let dropped = &rest_for_plan[..rest_len - recent.len()];
+        if let Some(plan) = crate::plan::pin_after_cut(old_plan.as_ref(), dropped, &recent) {
+            pinned.extend(crate::launch_records::messages_of(&[plan]));
+        }
         let mut messages = pinned;
         messages.extend(recent);
         messages
@@ -5718,6 +5744,42 @@ mod tests {
         let carried = carry_into_successor(conversation, &CarryPolicy::turns(1), None).unwrap();
         let texts: Vec<String> = carried.iter().filter_map(|m| m.text()).collect();
         assert_eq!(texts, ["u2", "a2"]);
+    }
+
+    /// The successor start is the path that builds the pinned inputs, so this
+    /// drives `carry_into_successor` itself: a plan call in the turns the
+    /// carry drops comes back as exactly one pinned plan message, and the
+    /// turns it keeps carry no second copy.
+    #[test]
+    fn a_successor_start_carries_a_dropped_plan_call_as_one_pinned_message() {
+        let call = |id: &str, step: &str| crate::directive::ToolCall {
+            id: Some(id.to_string()),
+            name: crate::directive::PLAN_TOOL.to_string(),
+            arguments: json!({"steps": [{"step": step, "status": "pending"}]}),
+        };
+        let conversation = vec![
+            folded(ProviderMessage::user("launch"), true),
+            folded(ProviderMessage::user("u1"), false),
+            folded(
+                ProviderMessage::assistant(None, vec![call("p1", "DROPPEDSTEP")], None),
+                false,
+            ),
+            folded(ProviderMessage::tool_result("p1", "{}"), false),
+            folded(ProviderMessage::user("u2"), false),
+            folded(ProviderMessage::assistant_text("a2"), false),
+            folded(ProviderMessage::user("u3"), false),
+            folded(ProviderMessage::assistant_text("a3"), false),
+        ];
+        let carried = carry_into_successor(conversation, &CarryPolicy::turns(1), None).unwrap();
+        let texts: Vec<String> = carried.iter().filter_map(|m| m.text()).collect();
+        let pins: Vec<&String> = texts
+            .iter()
+            .filter(|text| text.contains("Your plan as recorded when the context was last cut"))
+            .collect();
+        assert_eq!(pins.len(), 1, "exactly one pinned plan: {texts:?}");
+        assert!(pins[0].contains("DROPPEDSTEP"), "{}", pins[0]);
+        assert_eq!(texts.first().map(String::as_str), Some("launch"));
+        assert_eq!(&texts[texts.len() - 2..], ["u3", "a3"]);
     }
 
     #[test]
