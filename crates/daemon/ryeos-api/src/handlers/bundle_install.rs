@@ -68,6 +68,63 @@ pub struct Request {
     pub invalidate_bindings: Vec<ryeos_app::node_config::coherence::BindingRef>,
 }
 
+/// A public route that a running node's policy does not name is not served.
+pub(crate) const PUBLIC_ROUTE_NOT_NAMED: &str = "public_route_not_named";
+/// A route signed public must be keyless and static.
+pub(crate) const PUBLIC_ROUTE_NOT_KEYLESS_STATIC: &str = "public_route_not_keyless_static";
+
+/// Refuse a bundle whose routes signed `public: true` the node would not
+/// serve: one that is not keyless and static (the boot table refuses it), or
+/// one the node's current `public_routes` policy does not name. Every such
+/// route is named in the refusal; an incomplete list is refused whole.
+fn refuse_unadmitted_public_routes(
+    routes: &[ryeos_app::route_raw::RawRouteSpec],
+    candidate_root: &Path,
+    policy: &ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy,
+) -> Result<()> {
+    let candidate: Vec<&ryeos_app::route_raw::RawRouteSpec> = routes
+        .iter()
+        .filter(|route| route.public && route.source_file.starts_with(candidate_root))
+        .collect();
+    let mut not_keyless_static: Vec<String> = candidate
+        .iter()
+        .filter(|route| route.auth != "none" || route.response.mode != "static")
+        .map(|route| route.id.clone())
+        .collect();
+    not_keyless_static.sort();
+    if !not_keyless_static.is_empty() {
+        return Err(ryeos_app::handler_error::HandlerError::Structured {
+            code: PUBLIC_ROUTE_NOT_KEYLESS_STATIC.to_owned(),
+            status: 422,
+            body: serde_json::json!({
+                "code": PUBLIC_ROUTE_NOT_KEYLESS_STATIC,
+                "error": "these routes are signed public but are not keyless static routes, so a node refuses its route table with them",
+                "routes": not_keyless_static,
+            }),
+        }
+        .into());
+    }
+    let mut not_named: Vec<String> = candidate
+        .iter()
+        .filter(|route| policy.limits_for(&route.id).is_none())
+        .map(|route| route.id.clone())
+        .collect();
+    not_named.sort();
+    if !not_named.is_empty() {
+        return Err(ryeos_app::handler_error::HandlerError::Structured {
+            code: PUBLIC_ROUTE_NOT_NAMED.to_owned(),
+            status: 422,
+            body: serde_json::json!({
+                "code": PUBLIC_ROUTE_NOT_NAMED,
+                "error": "these routes are signed public, and this node's public_routes policy does not name them; name every one with its limits before installing the bundle",
+                "routes": not_named,
+            }),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// Refuse a staged bundle generation that strands an installed binding the
 /// operator did not name, as a typed HTTP 409.
 fn check_staged_bindings(
@@ -863,6 +920,20 @@ pub fn extract_bundle_archive(archive: &[u8], name: &str, into: &Path) -> Result
     Ok(())
 }
 
+/// The planner's view of validated registrations.
+pub(crate) fn registered_bundles(
+    records: Vec<ryeos_node_runtime::node_config_source::BundleRecord>,
+) -> Vec<ryeos_bundle::installed::RegisteredBundle> {
+    records
+        .into_iter()
+        .map(|record| ryeos_bundle::installed::RegisteredBundle {
+            name: record.name,
+            registration_path: record.source_file,
+            bundle_root: record.path,
+        })
+        .collect()
+}
+
 /// Build the exact post-operation bundle graph used for dependency closure and
 /// prospective boot admission.
 pub(crate) fn build_prospective_bundle_plan(
@@ -877,8 +948,21 @@ pub(crate) fn build_prospective_bundle_plan(
             candidate_root.display()
         )
     })?;
-    let installed = ryeos_bundle::installed::load_installed_plan_inputs(app_root)
-        .context("load verified installed bundle graph")?;
+    let node_trust_store = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .context("load node trust store for install planning")?;
+    // A laned bundle the boot audit skips is never a dependency, so planning
+    // reads the audited registrations.
+    let (registrations, _skipped) = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+        app_root,
+        trust_store: &node_trust_store,
+    }
+    .load_bundle_section_reporting_skipped()
+    .context("load verified installed bundle registrations")?;
+    let installed = ryeos_bundle::installed::plan_inputs_from_registrations(
+        &registered_bundles(registrations),
+        &node_trust_store,
+    )
+    .context("load verified installed bundle graph")?;
     let candidate = PlanInput {
         name: bundle_name.to_string(),
         source: BundleSource::SourceDir(candidate_root),
@@ -1047,6 +1131,21 @@ pub(crate) fn admit_completed_staging(
         &policy_table,
     )
     .context("prospective bundle set would fail full node-config boot")?;
+    // Public routes are judged first: the composed validator refuses a
+    // keyed or non-static public route without saying which, and a public
+    // route the policy does not name is a typed refusal here, not a boot skip.
+    let candidate_root = plan
+        .bundles
+        .get(bundle_name)
+        .map(|bundle| bundle.source.root_path().clone())
+        .with_context(|| format!("the prospective plan has no bundle `{bundle_name}`"))?;
+    refuse_unadmitted_public_routes(
+        &snapshot.routes,
+        &candidate_root,
+        policy_snapshot.require::<
+            ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy,
+        >()?,
+    )?;
     prospective_validator
         .validate(&snapshot)
         .context("prospective bundle set would fail composed node-config admission")?;
@@ -1548,6 +1647,48 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_planning_refuses_a_registration_signed_by_another_pinned_key() {
+        let root = tempfile::tempdir().unwrap();
+        // The node has its own key; the registration is signed by another.
+        std::fs::create_dir_all(root.path().join(".ai/node/identity")).unwrap();
+        ryeos_node_runtime::identity::NodeIdentity::create(
+            &root.path().join(".ai/node/identity/private_key.pem"),
+        )
+        .unwrap();
+        let publisher =
+            lillux::crypto::create_signing_key(&root.path().join("publisher.pem")).unwrap();
+        ryeos_engine::test_support::pin_signer(
+            root.path(),
+            &publisher.verifying_key(),
+            "publisher",
+            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerScope::everywhere(),
+        );
+        let bundle = root.path().join(".ai/bundles/core");
+        std::fs::create_dir_all(&bundle).unwrap();
+        let registrations = root.path().join(".ai/node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        let yaml =
+            serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle })).unwrap();
+        std::fs::write(
+            registrations.join("core.yaml"),
+            lillux::signature::sign_content(&yaml, &publisher, "#", None),
+        )
+        .unwrap();
+        let candidate = root.path().join("candidate");
+        std::fs::create_dir_all(&candidate).unwrap();
+
+        let error =
+            build_prospective_bundle_plan(root.path(), "extra", &candidate, false).unwrap_err();
+        let refusal = ryeos_node_runtime::bundle_bootstrap::BundleRegistrationRefusal::find(&error)
+            .unwrap_or_else(|| panic!("no typed refusal in {error:#}"));
+        assert_eq!(
+            refusal.code,
+            ryeos_node_runtime::bundle_bootstrap::BUNDLE_REGISTRATION_NOT_NODE_SIGNED
+        );
+    }
 
     fn replace_for_test(src: &Path, target: &Path, preserve: bool) {
         let app_root = target.ancestors().nth(3).unwrap();
@@ -2511,6 +2652,98 @@ mod tests {
         assert_eq!(
             fs::read(target.join(".ai/bin/x86_64-unknown-linux-gnu/web")).unwrap(),
             b"new"
+        );
+    }
+
+    fn public_route(id: &str, root: &str) -> ryeos_app::route_raw::RawRouteSpec {
+        let mut raw: ryeos_app::route_raw::RawRouteSpec = serde_yaml::from_str(&format!(
+            "id: {id}\npath: /{id}\nmethods: [GET]\nauth: none\nlimits:\n  body_bytes_max: 0\nresponse:\n  mode: static\n  status: 200\n  content_type: text/plain\n  body_b64: aGVsbG8=\npublic: true\n"
+        ))
+        .unwrap();
+        raw.source_file = std::path::PathBuf::from(format!("{root}/.ai/node/routes/{id}.yaml"));
+        raw
+    }
+
+    fn naming(
+        ids: &[&str],
+    ) -> ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy {
+        use ryeos_node_runtime::node_policy::sections::public_routes::{
+            PublicRouteLimits, PublicRoutesPolicy,
+        };
+        let mut policy = PublicRoutesPolicy::as_shipped();
+        for id in ids {
+            policy.routes.insert(
+                (*id).to_owned(),
+                PublicRouteLimits {
+                    daily_bytes: 1,
+                    concurrent_max: 1,
+                },
+            );
+        }
+        policy
+    }
+
+    fn refusal(error: &anyhow::Error) -> (String, serde_json::Value) {
+        let Some(ryeos_app::handler_error::HandlerError::Structured { code, status, body }) =
+            ryeos_app::handler_error::extract_handler_error(error)
+        else {
+            panic!("typed refusal: {error:#}");
+        };
+        assert_eq!(status, 422);
+        (code, body)
+    }
+
+    #[test]
+    fn a_bundle_installs_only_when_every_public_route_is_named() {
+        let candidate = Path::new("/stage/public-page");
+        let routes = vec![
+            public_route("public/front", "/stage/public-page"),
+            public_route("public/assets/style", "/stage/public-page"),
+            // Another bundle's left-out public route does not block this one.
+            public_route("public/other", "/node/.ai/bundles/other"),
+        ];
+
+        refuse_unadmitted_public_routes(
+            &routes,
+            candidate,
+            &naming(&["public/front", "public/assets/style"]),
+        )
+        .expect("every public route of the bundle is named");
+
+        let partial =
+            refuse_unadmitted_public_routes(&routes, candidate, &naming(&["public/front"]))
+                .unwrap_err();
+        let (code, body) = refusal(&partial);
+        assert_eq!(code, PUBLIC_ROUTE_NOT_NAMED);
+        assert_eq!(body["routes"], serde_json::json!(["public/assets/style"]));
+
+        let none = refuse_unadmitted_public_routes(&routes, candidate, &naming(&[])).unwrap_err();
+        let (code, body) = refusal(&none);
+        assert_eq!(code, PUBLIC_ROUTE_NOT_NAMED);
+        assert_eq!(
+            body["routes"],
+            serde_json::json!(["public/assets/style", "public/front"])
+        );
+    }
+
+    #[test]
+    fn a_bundle_whose_public_route_is_keyed_or_not_static_is_refused() {
+        let candidate = Path::new("/stage/public-page");
+        let mut keyed = public_route("public/front", "/stage/public-page");
+        keyed.auth = "browser_session".into();
+        let mut json = public_route("public/data", "/stage/public-page");
+        json.response.mode = "json".into();
+        let error = refuse_unadmitted_public_routes(
+            &[keyed, json],
+            candidate,
+            &naming(&["public/front", "public/data"]),
+        )
+        .unwrap_err();
+        let (code, body) = refusal(&error);
+        assert_eq!(code, PUBLIC_ROUTE_NOT_KEYLESS_STATIC);
+        assert_eq!(
+            body["routes"],
+            serde_json::json!(["public/data", "public/front"])
         );
     }
 }

@@ -3661,12 +3661,20 @@ fn installed_service_refs(
 fn prospective_node_config_validator(
     ui: Arc<ryeos_ui::UiState>,
     engine: Arc<ryeos_engine::engine::Engine>,
+    public_routes: Arc<
+        ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy,
+    >,
 ) -> Arc<ryeos_app::prospective_admission::ProspectiveNodeConfigValidator> {
     Arc::new(
         ryeos_app::prospective_admission::ProspectiveNodeConfigValidator::new(move |snapshot| {
-            ryeosd::route_composition::compose_route_table(snapshot, ui.clone(), &engine.kinds)
-                .map(|_| ())
-                .context("prospective route-table compilation failed")
+            ryeosd::route_composition::compose_route_table(
+                snapshot,
+                &public_routes,
+                ui.clone(),
+                &engine.kinds,
+            )
+            .map(|_| ())
+            .context("prospective route-table compilation failed")
         }),
     )
 }
@@ -4193,6 +4201,11 @@ async fn run(
         .as_ref()
         .context("daemon state lock is absent")?
         .ensure_protects_app_root(&selected_app_root)?;
+    // The state lock proves no earlier incarnation is still writing, so a
+    // section a failed removal left in quarantine goes back under its own
+    // name now, before the first read of node configuration composes policy.
+    ryeos_state::settle_node_config_quarantine_leftovers(&selected_app_root)
+        .context("settle node-config quarantine leftovers before loading node config")?;
 
     // Mark the attempt before complete config decoding. The explicit app root
     // is already fenced by StateLock, so a malformed bootstrap document now
@@ -4675,18 +4688,37 @@ async fn run(
             // Build UI state (browser sessions + session bus).
             let ui_state = std::sync::Arc::new(ryeos_ui::UiState::new());
             let ui_state_for_hints = ui_state.clone();
-            let prospective_node_config_validator =
-                prospective_node_config_validator(ui_state.clone(), engine.clone());
+            let public_routes = Arc::new(
+                node_policy_snapshot
+                    .require::<ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy>()?
+                    .clone(),
+            );
+            let prospective_node_config_validator = prospective_node_config_validator(
+                ui_state.clone(),
+                engine.clone(),
+                public_routes.clone(),
+            );
 
-            // Build the route table from the node-config snapshot.
-            let route_table = {
-                let table = ryeosd::route_composition::compose_route_table(
+            // Build the route table from the node-config snapshot. A public
+            // route the policy does not name is left out; the node starts
+            // without it and says so.
+            let (route_table, skipped_public_routes) = {
+                let composed = ryeosd::route_composition::compose_route_table(
                     &node_config_snapshot,
+                    &public_routes,
                     ui_state.clone(),
                     &engine.kinds,
                 )
                 .context("route table build failed at startup — check route YAML files")?;
-                Arc::new(table)
+                for skipped in &composed.skipped {
+                    tracing::warn!(
+                        route = %skipped.id,
+                        path = %skipped.path,
+                        code = skipped.reason,
+                        "public route not served: the node's public_routes policy does not name it"
+                    );
+                }
+                (Arc::new(composed.table), composed.skipped)
             };
             tracing::info!(routes = route_table.all.len(), "route table built");
 
@@ -4697,6 +4729,16 @@ async fn run(
                 route_diagnostics.publish(
                     route_table.fingerprint.clone(),
                     ryeos_api::routes::route_diagnostic_entries(&route_table),
+                    skipped_public_routes
+                        .iter()
+                        .map(
+                            |skipped| ryeos_app::route_diagnostics::SkippedRouteDiagnostic {
+                                id: skipped.id.clone(),
+                                path: skipped.path.clone(),
+                                code: skipped.reason.to_owned(),
+                            },
+                        )
+                        .collect(),
                 );
             }
 
@@ -5525,6 +5567,13 @@ async fn run(
                 app: publication.app().clone(),
                 publication: Some(publication.clone()),
                 route_table,
+                public_routes: Arc::new(
+                    ryeos_api::routes::public_limits::PublicRouteLimiter::build(
+                        &ryeos_engine::roots::RuntimeRoot::new(config.app_root.clone()).state(),
+                        &public_routes,
+                        lillux::time::timestamp_millis(),
+                    ),
+                ),
                 webhook_dedupe,
             };
 
@@ -5859,6 +5908,22 @@ async fn run(
             }, |(state, _)| recheck_registry_legs(state, &recheck_latch, &mut recheck_mode))
             .await;
             drop(custody);
+            // Every request task still holds the application state, and with it
+            // a clone of the live Store and a possible scheduler gate. Join them
+            // (the listeners are already settled, so no new request arrives)
+            // before the scheduler database and the live Store close.
+            let request_owners_left = startup
+                .uds_state()
+                .join_request_owners(Duration::from_secs(
+                    process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS,
+                ))
+                .await;
+            if request_owners_left != 0 {
+                tracing::error!(
+                    request_owners_left,
+                    "in-flight UDS request tasks outlived the shutdown grace and still hold the application state"
+                );
+            }
             #[cfg(feature = "scheduling")]
             {
                 let scheduler_service = state
@@ -5893,15 +5958,19 @@ async fn run(
                         }
                         composition.release_app_state_after_drain();
                     }
-                    Err(_error) => {
+                    Err(error) => {
                         drop(scheduler_service);
                         drop(state);
                         composition.mark_services_drained_with_scheduler_close_pending();
+                        // Keep the real refusal: the generic text alone cannot say
+                        // whether a scheduler gate, its database lock or its terminal
+                        // owner was still held.
                         if result.is_ok() {
                             result =
-                                Err(anyhow::anyhow!("scheduler database close did not complete"));
+                                Err(error.context("scheduler database close did not complete"));
                         } else {
                             tracing::error!(
+                                error = %format!("{error:#}"),
                                 "scheduler database close failed while preserving its owner"
                             );
                         }
@@ -8938,6 +9007,8 @@ async fn run_service_standalone(
         state_lock::StateLock::acquire(&state_lock::default_lock_path(&config.app_root))
             .context("failed to acquire state lock — is the daemon running?")?,
     );
+    ryeos_state::settle_node_config_quarantine_leftovers(&config.app_root)
+        .context("settle node-config quarantine leftovers before loading node config")?;
     bootstrap::verify_initialized(config)?;
 
     let identity = NodeIdentity::load(&config.node_signing_key_path)?;
@@ -9255,8 +9326,15 @@ async fn run_service_standalone(
 
     let standalone_auth = Arc::new(ryeos_runtime::authorizer::Authorizer::new());
     let standalone_ui_state = Arc::new(ryeos_ui::UiState::new());
-    let standalone_node_config_validator =
-        prospective_node_config_validator(standalone_ui_state.clone(), engine.clone());
+    let standalone_node_config_validator = prospective_node_config_validator(
+        standalone_ui_state.clone(),
+        engine.clone(),
+        Arc::new(
+            node_policy_snapshot
+                .require::<ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy>()?
+                .clone(),
+        ),
+    );
     let app_state = state::AppState {
         config: Arc::new(config.clone()),
         daemon_build: ryeos_app::build_info::get_for_version(env!("CARGO_PKG_VERSION")),
@@ -10957,5 +11035,40 @@ mod node_capability_report_reader_tests {
             ryeos_app::node_requirement_admission::is_report_unreadable(&error),
             "{error:#}"
         );
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
+#[cfg(test)]
+mod quarantine_settlement_order_tests {
+    /// Both start paths hold the state lock, then settle node-config
+    /// quarantine leftovers, and only then load node configuration. The
+    /// production text excludes comments, strings and test modules, so the
+    /// markers match code only.
+    #[test]
+    fn node_config_leftovers_settle_before_the_first_node_config_load() {
+        let production =
+            super::rust_source_text::production_text("daemon main", include_str!("main.rs"));
+        let settle = "settle_node_config_quarantine_leftovers(";
+        let lock_markers = [
+            "let state_lock = state_lock::StateLock::acquire_with_timeout(",
+            "let standalone_state_lock = Arc::new(",
+        ];
+        let load_markers = [
+            "bootstrap::load_node_config_two_phase_with_host_runtime(",
+            "bootstrap::load_node_config_two_phase_standalone(",
+        ];
+        for (lock, load) in lock_markers.iter().zip(load_markers) {
+            let lock_at = production.find(lock).expect(lock);
+            let settle_at = production[lock_at..]
+                .find(settle)
+                .expect("settle after lock")
+                + lock_at;
+            let load_at = production.find(load).expect(load);
+            assert!(lock_at < settle_at && settle_at < load_at, "{load}");
+        }
     }
 }
