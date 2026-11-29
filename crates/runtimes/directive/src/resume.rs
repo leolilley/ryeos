@@ -59,6 +59,12 @@ pub struct ResumeState {
     /// Empty replies in a row, ending at the newest recorded one that the run
     /// has not yet moved past: the position its correction names.
     pub trailing_empty_replies: u32,
+    /// Finishes a signed finish check rejected so far in this thread: the
+    /// number of finish-check inputs the thread recorded. A total for the
+    /// run, never reset.
+    pub finish_check_rejections: u32,
+    /// Signed reminders given so far in this thread.
+    pub notices_given: u32,
     /// Whether the newest final turn of this exact native thread ended at a
     /// normal stop finish.
     pub last_final_stopped: bool,
@@ -362,6 +368,12 @@ pub async fn load_resume_state(
     let trailing_length_turns = trailing_length_turns(&events[own_start..])?;
     let trailing_malformed_replies = trailing_malformed_replies(&events[own_start..])?;
     let trailing_empty_replies = trailing_empty_replies(&events[own_start..])?;
+    let finish_check_rejections = count_inputs(&events[own_start..], |kind| {
+        ryeos_runtime::cognition::finish_check_of_kind(kind).is_some()
+    });
+    let notices_given = count_inputs(&events[own_start..], |kind| {
+        ryeos_runtime::cognition::notice_of_kind(kind).is_some()
+    });
     let last_final_stopped = last_final_stopped(&events[own_start..])?;
     let frame = latest_frame(&events)?;
     let (messages, wrap_up_delivered, loop_warned, start_over_ceiling, guard_prefix, guard_history) =
@@ -481,6 +493,8 @@ pub async fn load_resume_state(
         trailing_length_turns,
         trailing_malformed_replies,
         trailing_empty_replies,
+        finish_check_rejections,
+        notices_given,
         last_final_stopped,
         frame,
         wrap_up_delivered,
@@ -1109,6 +1123,22 @@ fn trailing_corrections(
         }
     }
     Ok(0)
+}
+
+/// How many `cognition_in` events carry a kind `is_kind` accepts.
+fn count_inputs(events: &[ReplayedEventRecord], is_kind: impl Fn(&str) -> bool) -> u32 {
+    let count = events
+        .iter()
+        .filter(|event| {
+            event.event_type == "cognition_in"
+                && event
+                    .payload
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .is_some_and(&is_kind)
+        })
+        .count();
+    u32::try_from(count).unwrap_or(u32::MAX)
 }
 
 /// Whether the newest final turn ended at a normal stop finish.
@@ -2410,7 +2440,7 @@ pub(crate) fn fold_messages_anchored(
             "tool_call_result" => {
                 // The retained text is exactly what the live runner put in the
                 // provider message. Never parse JSON-looking content: doing so
-                // changes both OpenAI-style wire content and custom schema
+                // changes both chat-completions-style wire content and custom schema
                 // template rendering after a crash.
                 messages.push(unpinned(replayed_tool_result(event)?.message()));
             }
@@ -2557,11 +2587,32 @@ fn carry_into_successor(
     }
     let whole: Vec<ProviderMessage> = folded.iter().map(|f| f.message.clone()).collect();
     let (pinned, rest): (Vec<_>, Vec<_>) = folded.into_iter().partition(|f| f.pinned);
-    let pinned: Vec<ProviderMessage> = pinned.into_iter().map(|f| f.message).collect();
+    // A pinned plan input is replaced at a cut, never carried beside a newer one.
+    let old_plan = pinned
+        .iter()
+        .filter_map(|f| f.input.as_ref())
+        .find(|input| crate::plan::pinned_rev(input).is_some())
+        .cloned();
+    let mut pinned: Vec<ProviderMessage> = pinned
+        .into_iter()
+        .filter(|f| {
+            f.input
+                .as_ref()
+                .is_none_or(|input| crate::plan::pinned_rev(input).is_none())
+        })
+        .map(|f| f.message)
+        .collect();
     let rest: Vec<ProviderMessage> = rest.into_iter().map(|f| f.message).collect();
     let rest_len = rest.len();
+    let rest_for_plan = rest.clone();
 
-    let pinned_tokens = crate::estimate::estimate_tokens(&pinned, images);
+    // The plan's pinned input counts toward the pinned size even when the kept
+    // turns end up carrying the plan themselves: sized for the worst case.
+    let plan_pin_messages = crate::plan::pin_after_cut(old_plan.as_ref(), &rest_for_plan, &[])
+        .map(|input| crate::launch_records::messages_of(&[input]))
+        .unwrap_or_default();
+    let pinned_tokens = crate::estimate::estimate_tokens(&pinned, images)
+        + crate::estimate::estimate_tokens(&plan_pin_messages, images);
     if pinned_tokens > policy.ceiling_tokens {
         return Err(ResumeFoldError::PinnedInputsExceedWindow {
             ceiling: policy.ceiling_tokens,
@@ -2576,8 +2627,13 @@ fn carry_into_successor(
     };
 
     let mut messages = if recent.len() == rest_len {
+        // Nothing was dropped: the conversation is whole, plan input included.
         whole
     } else {
+        let dropped = &rest_for_plan[..rest_len - recent.len()];
+        if let Some(plan) = crate::plan::pin_after_cut(old_plan.as_ref(), dropped, &recent) {
+            pinned.extend(crate::launch_records::messages_of(&[plan]));
+        }
         let mut messages = pinned;
         messages.extend(recent);
         messages
@@ -4947,6 +5003,38 @@ mod tests {
         }
     }
 
+    fn input_of_kind(kind: String) -> ReplayedEventRecord {
+        ReplayedEventRecord {
+            event_type: "cognition_in".to_string(),
+            payload: json!({
+                "origin": "harness",
+                "kind": kind,
+                "parts": text_parts("signed text"),
+            }),
+            chain_seq: 0,
+        }
+    }
+
+    #[test]
+    fn finish_check_rejections_and_notices_are_counted_from_the_record_and_never_reset() {
+        use ryeos_runtime::cognition::{
+            finish_check_kind, finish_check_of_kind, notice_kind, notice_of_kind,
+        };
+        let events = [
+            input_of_kind(finish_check_kind(1, 1)),
+            reasoning_only(2, "stop"),
+            input_of_kind(notice_kind(2, 1)),
+            input_of_kind(finish_check_kind(3, 2)),
+            empty_correction(4, 1),
+        ];
+        assert_eq!(
+            count_inputs(&events, |k| finish_check_of_kind(k).is_some()),
+            2
+        );
+        assert_eq!(count_inputs(&events, |k| notice_of_kind(k).is_some()), 1);
+        assert_eq!(count_inputs(&[], |k| finish_check_of_kind(k).is_some()), 0);
+    }
+
     /// A reply holding only reasoning, ending as `finish`.
     fn reasoning_only(turn: u32, finish: &str) -> ReplayedEventRecord {
         ReplayedEventRecord {
@@ -5656,6 +5744,42 @@ mod tests {
         let carried = carry_into_successor(conversation, &CarryPolicy::turns(1), None).unwrap();
         let texts: Vec<String> = carried.iter().filter_map(|m| m.text()).collect();
         assert_eq!(texts, ["u2", "a2"]);
+    }
+
+    /// The successor start is the path that builds the pinned inputs, so this
+    /// drives `carry_into_successor` itself: a plan call in the turns the
+    /// carry drops comes back as exactly one pinned plan message, and the
+    /// turns it keeps carry no second copy.
+    #[test]
+    fn a_successor_start_carries_a_dropped_plan_call_as_one_pinned_message() {
+        let call = |id: &str, step: &str| crate::directive::ToolCall {
+            id: Some(id.to_string()),
+            name: crate::directive::PLAN_TOOL.to_string(),
+            arguments: json!({"steps": [{"step": step, "status": "pending"}]}),
+        };
+        let conversation = vec![
+            folded(ProviderMessage::user("launch"), true),
+            folded(ProviderMessage::user("u1"), false),
+            folded(
+                ProviderMessage::assistant(None, vec![call("p1", "DROPPEDSTEP")], None),
+                false,
+            ),
+            folded(ProviderMessage::tool_result("p1", "{}"), false),
+            folded(ProviderMessage::user("u2"), false),
+            folded(ProviderMessage::assistant_text("a2"), false),
+            folded(ProviderMessage::user("u3"), false),
+            folded(ProviderMessage::assistant_text("a3"), false),
+        ];
+        let carried = carry_into_successor(conversation, &CarryPolicy::turns(1), None).unwrap();
+        let texts: Vec<String> = carried.iter().filter_map(|m| m.text()).collect();
+        let pins: Vec<&String> = texts
+            .iter()
+            .filter(|text| text.contains("Your plan as recorded when the context was last cut"))
+            .collect();
+        assert_eq!(pins.len(), 1, "exactly one pinned plan: {texts:?}");
+        assert!(pins[0].contains("DROPPEDSTEP"), "{}", pins[0]);
+        assert_eq!(texts.first().map(String::as_str), Some("launch"));
+        assert_eq!(&texts[texts.len() - 2..], ["u3", "a3"]);
     }
 
     #[test]

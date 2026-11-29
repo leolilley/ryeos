@@ -8271,6 +8271,21 @@ async fn run_claimed_thread_row_inner(
         }
     }
 
+    // The tools of this run that declare what their calls read, with the space
+    // each resolved in, recorded by the daemon from the descriptors it just
+    // built. A later projection of what the run read joins against this, never
+    // against anything the runtime says about itself.
+    if let Some(table) = ryeos_engine::execution_contract::launch_tool_reads(&inventory) {
+        state
+            .threads
+            .record_launch_tool_reads(&thread_id, &table)
+            .map_err(|error| {
+                BuildAndLaunchError::Internal(anyhow::anyhow!(
+                    "durable launch tool reads append failed: {error}"
+                ))
+            })?;
+    }
+
     // 8. Build envelope
     //    Using LaunchEnvelopeBuilder to centralize construction and
     //    prevent future field drift. New fields on LaunchEnvelope
@@ -10103,6 +10118,23 @@ async fn prepare_successor_launch(
     .await
 }
 
+/// A successor whose live project root is no longer admitted to the key that
+/// launched it is a typed launch-policy refusal (403) carrying
+/// `resume_project_not_admitted`; every other preparation failure stays
+/// internal.
+fn successor_preparation_error(error: anyhow::Error) -> BuildAndLaunchError {
+    match error.downcast_ref::<crate::execution::runner::ResumeProjectNotAdmitted>() {
+        Some(refusal) => {
+            BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
+                code: crate::execution::runner::RESUME_PROJECT_NOT_ADMITTED.to_owned(),
+                message: refusal.to_string(),
+                binding: None,
+            }))
+        }
+        None => BuildAndLaunchError::Internal(error),
+    }
+}
+
 /// Successor preparation with the managed pass's explicit re-prepare mode.
 /// `rebind_names` is set only for the first preparation of an operator
 /// rebind successor.
@@ -10130,7 +10162,8 @@ async fn prepare_successor_launch_in_mode(
         resume,
         sealed_request,
         None,
-    )?;
+    )
+    .map_err(successor_preparation_error)?;
     let project_path = execution.provenance.effective_path().to_path_buf();
     let (suppress_stimulus, capability_policy, checkpoint_resume_mode) = match mode {
         SuccessorMode::Machine => (
@@ -10912,26 +10945,42 @@ fn prepare_and_spawn_successor_recovery_inner(
         Err(error) => return Err(error.into()),
     };
     let successor_id = successor_id.to_string();
-    tokio::spawn(async move {
-        if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
-            return;
-        }
-        match launch_successor_inner_with_claim(state, &successor_id, mode, None, None, Some(claim))
+    let state_tasks = state.state_tasks.clone();
+    if state_tasks
+        .spawn(async move {
+            if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
+                return;
+            }
+            match launch_successor_inner_with_claim(
+                state,
+                &successor_id,
+                mode,
+                None,
+                None,
+                Some(claim),
+            )
             .await
-        {
-            Ok(SuccessorLaunchOutcome::Launched(_)) => {}
-            Ok(SuccessorLaunchOutcome::Skipped(reason)) => tracing::debug!(
-                thread_id = %successor_id,
-                reason,
-                "prepared successor recovery skipped"
-            ),
-            Err(error) => tracing::error!(
-                thread_id = %successor_id,
-                error = %error,
-                "prepared successor recovery failed"
-            ),
-        }
-    });
+            {
+                Ok(SuccessorLaunchOutcome::Launched(_)) => {}
+                Ok(SuccessorLaunchOutcome::Skipped(reason)) => tracing::debug!(
+                    thread_id = %successor_id,
+                    reason,
+                    "prepared successor recovery skipped"
+                ),
+                Err(error) => tracing::error!(
+                    thread_id = %successor_id,
+                    error = %error,
+                    "prepared successor recovery failed"
+                ),
+            }
+        })
+        .is_err()
+    {
+        // Shutdown closed the tracker. The future was dropped unrun, and
+        // dropping it released the launch claim it owned, so the row is as
+        // if never launched and the next start recovers it.
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
     Ok(RecoveryLaunchOutcome::Enqueued)
 }
 
@@ -12048,7 +12097,8 @@ pub fn prepare_and_spawn_existing_native_resume_recovery(
         }
     };
     let thread_id = thread_id.to_string();
-    tokio::spawn(async move {
+    let state_tasks = state.state_tasks.clone();
+    if state_tasks.spawn(async move {
         if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
             return;
         }
@@ -12077,7 +12127,14 @@ pub fn prepare_and_spawn_existing_native_resume_recovery(
                 "prepared managed native resume failed"
             ),
         }
-    });
+    })
+    .is_err()
+    {
+        // Shutdown closed the tracker. The future was dropped unrun, and
+        // dropping it released the launch claim it owned, so the row is as
+        // if never launched and the next start recovers it.
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
     Ok(RecoveryLaunchOutcome::Enqueued)
 }
 
@@ -12095,7 +12152,8 @@ pub fn prepare_and_spawn_admitted_root_recovery(
         }
     };
     let thread_id = thread_id.to_string();
-    tokio::spawn(async move {
+    let state_tasks = state.state_tasks.clone();
+    if state_tasks.spawn(async move {
         if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
             return;
         }
@@ -12151,7 +12209,14 @@ pub fn prepare_and_spawn_admitted_root_recovery(
                 }
             }
         }
-    });
+    })
+    .is_err()
+    {
+        // Shutdown closed the tracker. The future was dropped unrun, and
+        // dropping it released the launch claim it owned, so the row is as
+        // if never launched and the next start recovers it.
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
     Ok(RecoveryLaunchOutcome::Enqueued)
 }
 
@@ -12565,34 +12630,43 @@ pub fn prepare_and_spawn_follow_child(
     // The launch future is built on this worker's stack before the task takes
     // it; its claim-and-run state machine is boxed so that build costs a
     // pointer here rather than the whole follow-child launch.
-    tokio::spawn(async move {
-        if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
-            return;
-        }
-        match Box::pin(launch_follow_child_with_claim(
-            state,
-            &child_id,
-            provenance_override,
-            parent_context,
-            None,
-            None,
-            Some(claim),
-        ))
-        .await
-        {
-            Ok(SuccessorLaunchOutcome::Launched(_)) => {}
-            Ok(SuccessorLaunchOutcome::Skipped(reason)) => tracing::debug!(
-                child_thread_id = %child_id,
-                reason,
-                "prepared follow-child recovery skipped"
-            ),
-            Err(error) => tracing::error!(
-                child_thread_id = %child_id,
-                error = %error,
-                "prepared follow-child recovery failed"
-            ),
-        }
-    });
+    let state_tasks = state.state_tasks.clone();
+    if state_tasks
+        .spawn(async move {
+            if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
+                return;
+            }
+            match Box::pin(launch_follow_child_with_claim(
+                state,
+                &child_id,
+                provenance_override,
+                parent_context,
+                None,
+                None,
+                Some(claim),
+            ))
+            .await
+            {
+                Ok(SuccessorLaunchOutcome::Launched(_)) => {}
+                Ok(SuccessorLaunchOutcome::Skipped(reason)) => tracing::debug!(
+                    child_thread_id = %child_id,
+                    reason,
+                    "prepared follow-child recovery skipped"
+                ),
+                Err(error) => tracing::error!(
+                    child_thread_id = %child_id,
+                    error = %error,
+                    "prepared follow-child recovery failed"
+                ),
+            }
+        })
+        .is_err()
+    {
+        // Shutdown closed the tracker. The future was dropped unrun, and
+        // dropping it released the launch claim it owned, so the row is as
+        // if never launched and the next start recovers it.
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
     Ok(RecoveryLaunchOutcome::Enqueued)
 }
 
@@ -13142,24 +13216,33 @@ pub fn prepare_and_spawn_follow_resume_recovery(
         }
     };
     let follow_key = follow_key.to_string();
-    tokio::spawn(async move {
-        if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
-            return;
-        }
-        match launch_follow_resume_successor_with_claim(state, &follow_key, Some(claim)).await {
-            Ok(SuccessorLaunchOutcome::Launched(_)) => {}
-            Ok(SuccessorLaunchOutcome::Skipped(reason)) => tracing::debug!(
-                follow_key = %follow_key,
-                reason,
-                "prepared follow-resume recovery skipped"
-            ),
-            Err(error) => tracing::error!(
-                follow_key = %follow_key,
-                error = %error,
-                "prepared follow-resume recovery failed"
-            ),
-        }
-    });
+    let state_tasks = state.state_tasks.clone();
+    if state_tasks
+        .spawn(async move {
+            if !ryeos_app::recovery_execution_gate::wait_if_armed().await {
+                return;
+            }
+            match launch_follow_resume_successor_with_claim(state, &follow_key, Some(claim)).await {
+                Ok(SuccessorLaunchOutcome::Launched(_)) => {}
+                Ok(SuccessorLaunchOutcome::Skipped(reason)) => tracing::debug!(
+                    follow_key = %follow_key,
+                    reason,
+                    "prepared follow-resume recovery skipped"
+                ),
+                Err(error) => tracing::error!(
+                    follow_key = %follow_key,
+                    error = %error,
+                    "prepared follow-resume recovery failed"
+                ),
+            }
+        })
+        .is_err()
+    {
+        // Shutdown closed the tracker. The future was dropped unrun, and
+        // dropping it released the launch claim it owned, so the row is as
+        // if never launched and the next start recovers it.
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
     Ok(RecoveryLaunchOutcome::Enqueued)
 }
 
@@ -13551,6 +13634,27 @@ fn prompt_inputs_from_parameters(parameters: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unadmitted_resume_project_is_a_typed_forbidden_launch_refusal() {
+        // Context added on the way up must not hide the refusal.
+        let error = anyhow::Error::new(crate::execution::runner::ResumeProjectNotAdmitted(
+            "checkout is not registered".to_owned(),
+        ))
+        .context("prepare successor");
+        match successor_preparation_error(error) {
+            BuildAndLaunchError::LaunchPreparation(inner) => {
+                assert_eq!(inner.code(), "resume_project_not_admitted");
+                assert_eq!(inner.http_status(), axum::http::StatusCode::FORBIDDEN);
+                assert!(inner.to_string().contains("checkout is not registered"));
+            }
+            other => panic!("expected a typed launch refusal, got {other}"),
+        }
+        assert!(matches!(
+            successor_preparation_error(anyhow::anyhow!("unrelated")),
+            BuildAndLaunchError::Internal(_)
+        ));
+    }
 
     #[test]
     fn operator_reachable_financial_refusals_are_typed_launch_policy_refusals() {

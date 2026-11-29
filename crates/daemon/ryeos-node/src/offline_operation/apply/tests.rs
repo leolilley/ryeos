@@ -238,6 +238,45 @@ impl Fixture {
         )?))
     }
 
+    /// A grant constrained for `node.key.link` to the key's own fingerprint,
+    /// recorded as asked for by `issuer` (a bare fingerprint).
+    fn write_constrained_link_grant(&self, key: &SigningKey, issuer: &str) -> String {
+        let fp = fingerprint(key);
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+        let directory = authorized_keys_dir(self.path());
+        let terms = ryeos_node_runtime::identity::GrantTerms {
+            authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
+                issuer, None,
+            ),
+            offline_constraints: vec![ryeos_node_runtime::identity::OfflineConstraint {
+                scope: LINK_SCOPE.to_owned(),
+                argument: "/link/body/key".to_owned(),
+                equals: format!("fp:{fp}"),
+                max_uses: 1,
+                not_after: Some(4_000_000_000),
+            }],
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        };
+        reconcile_authorized_key_toml_scopes(
+            &directory,
+            &fp,
+            &encoded,
+            &[LINK_SCOPE.to_owned()],
+            "remote operator",
+            "test",
+            "2026-01-01T00:00:00Z",
+            &terms,
+            &self.node,
+            WildcardPolicy::Reject,
+            false,
+            Some(SITE),
+            true,
+        )
+        .unwrap();
+        lillux::sha256_hex(&std::fs::read(directory.join(format!("{fp}.toml"))).unwrap())
+    }
+
     fn remote_body(
         &self,
         key: &SigningKey,
@@ -1908,6 +1947,10 @@ impl OfflineHost for RecordingHost {
         None
     }
 
+    fn applies_daemon_start_only(&self) -> bool {
+        true
+    }
+
     fn scheduler_history_participant(
         &self,
         _app_root: &Path,
@@ -2061,6 +2104,96 @@ fn revoke_refuses_unknown_fingerprint_typed() {
     );
 }
 
+// ── Delegated key linking: grants, uses and nodes ────────────────────────
+
+const LINK_SCOPE: &str = "ryeos.offline.node.key.link";
+
+fn check_at(fx: &Fixture, request: &SignedRequest) -> Result<(), Refusal> {
+    Envelope {
+        app_root: fx.path(),
+        node: &fx.node,
+        now: lillux::time::unix_secs_now(),
+        enforce_clock: false,
+    }
+    .check(request)
+}
+
+#[test]
+fn a_one_use_grant_is_spent_by_one_request_and_a_resumed_request_spends_nothing() {
+    let fx = fixture();
+    let grant = lillux::sha256_hex(b"grant");
+    let first = lillux::sha256_hex(b"first");
+    let second = lillux::sha256_hex(b"second");
+    let spend = |request: &str| {
+        spend_grant_use(fx.path(), &fx.node, &grant, request, LINK_SCOPE, 1).unwrap()
+    };
+    assert!(matches!(spend(&first), Ok(Claim::Claimed)));
+    // The request recovered after stopping half-way finds its own record.
+    assert!(matches!(spend(&first), Ok(Claim::Resumed)));
+    let refused = spend(&second).unwrap_err();
+    assert_eq!(refused.reason, RefusalReason::GrantUsesExhausted);
+    assert_eq!(refused.reason.code(), "grant_uses_exhausted");
+    // The refused request left no record, and the first still resumes.
+    assert!(matches!(spend(&first), Ok(Claim::Resumed)));
+}
+
+#[test]
+fn a_grant_made_for_one_node_is_refused_by_another() {
+    let node_a = fixture();
+    let node_b = fixture();
+    let (key, digest) = node_a.remote_principal(&[LINK_SCOPE], SITE, WildcardPolicy::Reject);
+    // Node B is handed node A's grant file and a request signed under it.
+    let directory = authorized_keys_dir(node_b.path());
+    std::fs::create_dir_all(&directory).unwrap();
+    let name = format!("{}.toml", fingerprint(&key));
+    std::fs::copy(
+        authorized_keys_dir(node_a.path()).join(&name),
+        directory.join(&name),
+    )
+    .unwrap();
+    let body = node_b.remote_body(&key, &digest, SITE, "node.key.link");
+    let request = SignedRequest::sign(body, &key).unwrap();
+    // The grant is signed by node A, so node B cannot verify it.
+    let refusal = check_at(&node_b, &request).unwrap_err();
+    assert_eq!(refusal.reason, RefusalReason::UnknownSigner);
+    // The same request is refused by node A as being for another node.
+    let refusal = check_at(&node_a, &request).unwrap_err();
+    assert_eq!(refusal.reason, RefusalReason::WrongNode);
+}
+
+#[test]
+fn a_constrained_link_grant_not_issued_by_the_operators_side_is_refused() {
+    let fx = fixture();
+    let key = lillux::crypto::generate_signing_key();
+    let stranger = lillux::crypto::generate_signing_key();
+    // The grant is well formed and bound to the key's own fingerprint, but
+    // it was asked for by a key that does not speak for the operator's owner.
+    let digest = fx.write_constrained_link_grant(&key, &fingerprint(&stranger));
+    let mut body = fx.remote_body(&key, &digest, SITE, "node.key.link");
+    body.arguments = json!({ "link": { "body": { "key": format!("fp:{}", fingerprint(&key)) } } });
+    let refusal = check_at(&fx, &SignedRequest::sign(body, &key).unwrap()).unwrap_err();
+    assert_eq!(refusal.reason, RefusalReason::KeyLinkGrantNotOperatorIssued);
+}
+
+#[test]
+fn no_grant_path_links_a_key_without_the_operators_own_signature_or_a_constraint() {
+    let fx = fixture();
+    // A key with no grant at all, signing as itself.
+    let stranger = lillux::crypto::generate_signing_key();
+    let mut body = fx.body("node.key.link", json!({}));
+    body.signer_fingerprint = fingerprint(&stranger);
+    let refusal = check_at(&fx, &SignedRequest::sign(body, &stranger).unwrap()).unwrap_err();
+    assert_eq!(refusal.reason, RefusalReason::UnknownSigner);
+    // A remote principal whose grant names the scope, carries no constraint
+    // and was not asked for by the operator's side. The operator check runs
+    // before the constraint check, so this is the refusal; the missing
+    // constraint on its own is covered in the envelope tests.
+    let (key, digest) = fx.remote_principal(&[LINK_SCOPE], SITE, WildcardPolicy::Reject);
+    let body = fx.remote_body(&key, &digest, SITE, "node.key.link");
+    let refusal = check_at(&fx, &SignedRequest::sign(body, &key).unwrap()).unwrap_err();
+    assert_eq!(refusal.reason, RefusalReason::KeyLinkGrantNotOperatorIssued);
+}
+
 // ── Applying a staged bundle ─────────────────────────────────────────────
 
 mod apply_staged {
@@ -2106,6 +2239,10 @@ mod apply_staged {
     impl OfflineHost for StagingHost {
         fn image_seed(&self) -> Option<crate::offline_operation::host::ImageSeed> {
             None
+        }
+
+        fn applies_daemon_start_only(&self) -> bool {
+            true
         }
 
         fn scheduler_history_participant(
@@ -2546,12 +2683,184 @@ mod apply_staged {
     }
 
     #[test]
-    fn the_host_default_refuses_because_only_the_daemon_can_install() {
+    fn a_host_that_is_not_the_daemons_start_leaves_it_queued_and_uncounted() {
         let fx = fixture();
         let digest = stage(&fx, "site", b"hello");
-        fx.drop_request(&fx.sign(apply_body(&fx, "site", &digest, None)));
+        let request = fx.sign(apply_body(&fx, "site", &digest, None));
+        let request_digest = request.digest().unwrap();
+        // The inbox file is named by the digest of the request's bytes; the
+        // attempts and pending records by the request's own digest.
+        let name = fx.drop_request(&request);
+
         let report = fx.run();
         assert!(report.applied.is_empty());
+        assert_eq!(
+            report.stopped,
+            Some(StopReason::WaitsForDaemonStart {
+                operation: OPERATION.to_owned(),
+                request_digest: request_digest.clone(),
+            })
+        );
+        // Nothing was counted or recorded, and the request is still queued.
+        assert_eq!(fx.store.attempts(&request_digest), 0);
+        assert!(fx.store.load_pending(&request_digest).unwrap().is_none());
+        assert!(fx.refusals().is_empty());
+        assert_eq!(fx.inbox_names(), [format!("{name}.json")]);
         assert_eq!(fx.ledger().last_sequence, 0);
+        assert!(
+            report.log_lines().iter().any(|line| line
+                == &format!(
+                    "offline-operations: waits for the daemon's start: {OPERATION} request {request_digest} is applied only by the daemon's own startup"
+                )),
+            "{:?}",
+            report.log_lines()
+        );
+
+        // The daemon's startup then reaches the handler, at its first attempt.
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(host.calls.get(), 1);
+        assert_eq!(receipt_result(&fx, &request)["outcome"], "applied");
     }
+
+    #[test]
+    fn a_fault_under_the_daemons_start_is_still_a_counted_failure() {
+        let fx = fixture();
+        let digest = stage(&fx, "site", b"hello");
+        let request = fx.sign(apply_body(&fx, "site", &digest, None));
+        let request_digest = request.digest().unwrap();
+        fx.drop_request(&request);
+        let report = run_with(&fx, &StagingHost::new(Behaviour::Fault));
+        assert!(
+            matches!(report.stopped, Some(StopReason::HandlerFailed { .. })),
+            "{:?}",
+            report.stopped
+        );
+        assert_eq!(fx.store.attempts(&request_digest), 1);
+        assert!(
+            report
+                .log_lines()
+                .iter()
+                .any(|line| line.starts_with(&format!(
+                    "offline-operations: stopped: handler failed: {OPERATION} request {request_digest}: "
+                ))),
+            "{:?}",
+            report.log_lines()
+        );
+    }
+
+    /// An inhibited node, with an apply queued before an inhibition clear,
+    /// both signed against the same head.
+    fn inhibited_with_apply_then_clear(fx: &Fixture) -> (SignedRequest, SignedRequest) {
+        let state_dir = RuntimeRoot::new(fx.path().to_path_buf()).state();
+        crate::lifecycle_marker::inhibit_restart(&state_dir, "test_inhibition", None).unwrap();
+        let digest = stage(fx, "site", b"hello");
+        let mut apply = apply_body(fx, "site", &digest, None);
+        apply.issued_at = stamp(-60);
+        let apply = fx.sign(apply);
+        let clear = fx.sign(fx.restart_body());
+        fx.drop_request(&apply);
+        fx.drop_request(&clear);
+        (apply, clear)
+    }
+
+    #[test]
+    fn the_start_pass_applies_a_start_gate_clear_past_a_daemon_only_request() {
+        let fx = fixture();
+        let (apply, clear) = inhibited_with_apply_then_clear(&fx);
+        let apply_digest = apply.digest().unwrap();
+        let clear_digest = clear.digest().unwrap();
+
+        // A host that is not the daemon's start: the clear is applied, so the
+        // start is not refused, and the apply it passed is refused stale with
+        // a detail saying why.
+        let report = fx.run();
+        assert_eq!(
+            report
+                .applied
+                .iter()
+                .map(|applied| applied.operation.as_str())
+                .collect::<Vec<_>>(),
+            ["node.allow-restart"]
+        );
+        let state_dir = RuntimeRoot::new(fx.path().to_path_buf()).state();
+        assert!(
+            crate::lifecycle_marker::read_restart_inhibition(&state_dir)
+                .unwrap()
+                .is_none()
+        );
+        let refusals = fx.refusals();
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert_eq!(refusals[0].body.request_digest, apply_digest);
+        assert_eq!(refusals[0].body.reason, RefusalReason::StaleLedgerHead);
+        assert!(
+            refusals[0].body.detail.contains(&format!(
+                "superseded by the start-gate clear node.allow-restart request {clear_digest}, applied on the start pass before the daemon ran; sign it again after the start"
+            )),
+            "{}",
+            refusals[0].body.detail
+        );
+        assert_eq!(fx.store.attempts(&apply_digest), 0);
+        assert!(fx.inbox_names().is_empty(), "{:?}", fx.inbox_names());
+    }
+
+    #[test]
+    fn the_daemons_start_keeps_the_earliest_issued_winner() {
+        let fx = fixture();
+        let (apply, clear) = inhibited_with_apply_then_clear(&fx);
+        let host = StagingHost::new(Behaviour::Install);
+        // apply-staged is authority-bearing: the round stops after it, and the
+        // clear signed against the old head is refused stale at the next
+        // evaluation, with no pass to name.
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(report.applied[0].operation, OPERATION);
+        assert_eq!(receipt_result(&fx, &apply)["outcome"], "applied");
+        let report = run_with(&fx, &host);
+        assert!(report.applied.is_empty());
+        let refusals = fx.refusals();
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert_eq!(refusals[0].body.request_digest, clear.digest().unwrap());
+        assert_eq!(refusals[0].body.reason, RefusalReason::StaleLedgerHead);
+        assert!(!refusals[0].body.detail.contains("superseded"));
+    }
+}
+
+#[test]
+fn every_stop_reason_has_a_typed_log_line() {
+    let line = |stopped: StopReason| {
+        let report = ApplyReport {
+            stopped: Some(stopped),
+            ..ApplyReport::default()
+        };
+        report.log_lines().pop().unwrap()
+    };
+    assert_eq!(
+        line(StopReason::AuthorityBearingApplied("node.x".to_owned())),
+        "offline-operations: stopped after authority-bearing node.x: further requests wait for the next startup"
+    );
+    assert_eq!(
+        line(StopReason::AloneDeferred("node.x".to_owned())),
+        "offline-operations: waits for a later startup: node.x is applied alone and another request came first"
+    );
+    assert_eq!(
+        line(StopReason::WaitsForDaemonStart {
+            operation: "node.x".to_owned(),
+            request_digest: "abc".to_owned(),
+        }),
+        "offline-operations: waits for the daemon's start: node.x request abc is applied only by the daemon's own startup"
+    );
+    assert_eq!(
+        line(StopReason::TimeBudget),
+        "offline-operations: stopped: the startup's time budget is spent"
+    );
+    assert_eq!(
+        line(StopReason::HandlerFailed {
+            operation: "node.x".to_owned(),
+            request_digest: "abc".to_owned(),
+            error: "boom".to_owned(),
+        }),
+        "offline-operations: stopped: handler failed: node.x request abc: boom"
+    );
 }

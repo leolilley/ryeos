@@ -390,5 +390,38 @@
         "active": 0
       }
     }
+  ],
+  "surface:ryeos/ui/member-home": [
+    {
+      "schema": 2,
+      "id": "member-overview",
+      "title": "Overview",
+      "root": {
+        "type": "split",
+        "axis": "horizontal",
+        "ratio": 0.3,
+        "first": {
+          "type": "group",
+          "label": "Files",
+          "views": [
+            "view:ryeos/project/files"
+          ],
+          "active": 0
+        },
+        "second": {
+          "type": "group",
+          "label": "Detail",
+          "views": [
+            "view:ryeos/project/document",
+            "view:ryeos/project/schedules",
+            "view:ryeos/node/bundles",
+            "view:ryeos/commands/grammar",
+            "view:ryeos/surfaces/list",
+            "view:ryeos/view-sets/library"
+          ],
+          "active": 0
+        }
+      }
+    }
   ]
 }

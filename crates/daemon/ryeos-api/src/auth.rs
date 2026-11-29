@@ -39,6 +39,9 @@ pub struct Principal {
     /// Site of the node that forwarded this request under the principal's
     /// delegation, when it did. The principal is then the delegator.
     pub delegated_via: Option<String>,
+    /// Scopes the forwarding node's own grant holds, when it forwarded this
+    /// request. `None` for a request that was not forwarded.
+    pub forwarding_scopes: Option<Vec<String>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -609,6 +612,7 @@ pub(crate) fn verify_request(
             forwarding: forwarding_authority,
         },
         delegated_via: None,
+        forwarding_scopes: None,
     })
 }
 
@@ -775,6 +779,7 @@ fn verify_delegated(
             ),
         },
         delegated_via: Some(forwarding_site_id.to_owned()),
+        forwarding_scopes: Some(node_key.scopes.clone()),
     })
 }
 
@@ -1329,6 +1334,7 @@ mod tests {
             controller_lifetime,
             extensions: Arc::new(ryeos_app::extension_state::ExtensionState::new()),
             write_barrier: Arc::new(write_barrier),
+            state_tasks: Default::default(),
             started_at: std::time::Instant::now(),
             started_at_iso: String::new(),
             catalog_health: ryeos_app::state::CatalogHealth {
@@ -1903,6 +1909,7 @@ mod tests {
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: GrantExpiry::At(1_000),
+                offline_constraints: Vec::new(),
                 authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                     &"a".repeat(64),
                     None,
