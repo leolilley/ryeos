@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T15:48:50Z:2f6979cb61aced1aef2824f0da5af6350720bf6d22f629b9ec0e6c794a2db22a:eBRU7t1/OlvaBtVEjMiBhh32KsPLhL+NgY4Apt/nmDuOs2D64qoH5c3zS7aYJEjk5X8nG41yBjzZJZkD7w6iBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T19:39:01Z:c9cc883e1323b7414de5c153e1baff7a0473a817a9883797344da4961f493de2:ULyQrgiCieRqh1B0e05sT6qIOzfvAljNSATievX0h0vDpi+FR/bp7mJUT8VartGwFrpJpZ/D7kHwaIcF8u2nAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-thread-crystal
 title: Thread crystal
 version: "1.0.0"
@@ -7,6 +7,12 @@ description: Focused thread transcript
 capabilities:
   sources:
     - ryeos.execute.service.node/status
+    - ryeos.execute.service.ui/ryeos-ui/node/activity
+    - ryeos.execute.service.ui/ryeos-ui/thread/inspect
+    - ryeos.execute.service.ui/ryeos-ui/thread/tree
+    - ryeos.execute.service.ui/ryeos-ui/threads/list
+    - ryeos.execute.service.ui/ryeos-ui/timeline/raw
+    - ryeos.execute.service.ui/ryeos-ui/timeline/thread
   affordances:
     - ryeos.execute.service.commands/submit
     - ryeos.execute.service.threads/input
