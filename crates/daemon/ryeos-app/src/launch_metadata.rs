@@ -1882,7 +1882,11 @@ mod tests {
 
     #[test]
     fn the_live_root_identity_is_present_exactly_for_a_live_project() {
-        let live = resume_context(local_path_ctx());
+        // A live project authority requires its root to exist as a directory.
+        let root = tempfile::TempDir::new().unwrap();
+        let live = resume_context(ProjectContext::LocalPath {
+            path: root.path().to_path_buf(),
+        });
         assert!(live.live_root_identity.is_some());
         live.authoritative_project_identity().unwrap();
 
@@ -1913,7 +1917,11 @@ mod tests {
 
     #[test]
     fn a_stored_resume_context_must_state_its_live_root_identity_even_when_null() {
-        let live = resume_context(local_path_ctx());
+        // A live project authority requires its root to exist as a directory.
+        let root = tempfile::TempDir::new().unwrap();
+        let live = resume_context(ProjectContext::LocalPath {
+            path: root.path().to_path_buf(),
+        });
         let mut value = serde_json::to_value(&live).unwrap();
         assert_eq!(
             serde_json::from_value::<ResumeContext>(value.clone()).unwrap(),
