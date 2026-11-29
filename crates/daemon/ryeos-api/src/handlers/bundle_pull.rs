@@ -1444,6 +1444,20 @@ async fn pull_publication(
     }
     precheck_pull_name(&bundle_name, state)?;
     if let Some(report) = precheck_install(&bundle_name, state).map_err(classify)? {
+        // That report is a repair of an earlier interrupted install, not this
+        // pull. A pull by name answers only for the entry it resolved, so it
+        // refuses here and the operator pulls again.
+        if indexed.is_some() {
+            return Err(coded(
+                "bundle_install_reconciled",
+                409,
+                format!(
+                    "an earlier interrupted install of `{bundle_name}` was reconciled \
+                     ({report}); the requested pull did not run and nothing was staged: \
+                     pull again"
+                ),
+            ));
+        }
         return Ok(report);
     }
 
