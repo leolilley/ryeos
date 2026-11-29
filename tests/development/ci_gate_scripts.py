@@ -930,12 +930,13 @@ class UnsignedItems(unittest.TestCase):
     are pinned here, each naming its owner; a pin whose file is now signed or
     gone fails, so the list only shrinks."""
 
-    # path -> owner. Registry's three are unsigned configs and a graph that
-    # the release path does not load as signed items yet.
+    # path -> owner (and the row that decides it). Registry's three are unsigned
+    # configs and a graph that the release path does not load as signed items;
+    # R-70 reads them and signs or deletes them.
     PINNED = {
-        ".ai/config/development/ryeos/gnu-python-private-products.yaml": "Registry",
-        ".ai/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry",
-        ".ai/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry",
+        ".ai/config/development/ryeos/gnu-python-private-products.yaml": "Registry (R-70)",
+        ".ai/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry (R-70)",
+        ".ai/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry (R-70)",
     }
     # A bundle's source manifest is the build input the signed manifest is
     # generated from; it is unsigned by design, whatever the bundle.
@@ -1011,7 +1012,7 @@ class UnsignedItems(unittest.TestCase):
         tmp, tracked = self.plant({".ai/config/development/ryeos/gnu-python-private-products.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n"})
         self.addCleanup(tmp.cleanup)
         found = self.problems(Path(tmp.name), tracked)
-        self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry)" in line for line in found), found)
+        self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry (R-70))" in line for line in found), found)
 
 
 if __name__ == "__main__":
