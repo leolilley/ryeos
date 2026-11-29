@@ -91,6 +91,28 @@ pub(crate) async fn reach(params: &Value) -> Result<Value> {
             gate.selected
         );
     }
+    park_reached(gate, &params.phase).await
+}
+
+/// The daemon's own named boundary: the successor launch task has been
+/// admitted and has not yet begun its launch. A qualifying parent selects
+/// this phase exactly as it selects a runtime one; any other selection (or
+/// none) leaves the launch untouched. When selected, the task records the
+/// boundary on the parent's channel and parks until the daemon is stopped,
+/// then holds, then ends without launching, which drops what it owned.
+pub(crate) const SUCCESSOR_LAUNCH_PHASE: &str = "successor_launch_started";
+
+pub(crate) async fn reach_in_daemon(phase: &str) -> Result<()> {
+    let Some(gate) = GATE.get() else {
+        return Ok(());
+    };
+    if gate.selected != phase {
+        return Ok(());
+    }
+    park_reached(gate, phase).await.map(|_| ())
+}
+
+async fn park_reached(gate: &RuntimePhaseCutGate, phase: &str) -> Result<Value> {
     if gate.reached.swap(true, Ordering::AcqRel) {
         bail!("runtime phase-cut gate was reached more than once");
     }
@@ -100,7 +122,7 @@ pub(crate) async fn reach(params: &Value) -> Result<Value> {
             .lock()
             .map_err(|_| anyhow!("runtime phase-cut channel lock poisoned"))?;
         channel
-            .write_all(format!("{}\n", params.phase).as_bytes())
+            .write_all(format!("{phase}\n").as_bytes())
             .context("write runtime phase-cut evidence")?;
         channel
             .flush()

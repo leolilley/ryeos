@@ -10,6 +10,7 @@ pub mod accounting_anchor;
 pub mod accounting_db;
 pub mod admission_events;
 pub mod admitted_program_trust;
+pub mod app_state_tasks;
 pub mod authoritative_root_fact;
 pub mod bounded_lru;
 pub mod build_info;

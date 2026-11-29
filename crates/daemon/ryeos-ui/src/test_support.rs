@@ -951,6 +951,7 @@ fn build_app_state(
             Arc::new(ext)
         },
         write_barrier: Arc::new(write_barrier),
+        state_tasks: Default::default(),
         started_at: std::time::Instant::now(),
         started_at_iso: String::new(),
         catalog_health: ryeos_app::state::CatalogHealth {

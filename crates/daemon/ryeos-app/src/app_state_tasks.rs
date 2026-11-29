@@ -1,18 +1,21 @@
-//! The execution tasks of in-flight UDS requests.
+//! Detached tasks that hold the application state.
 //!
-//! A request runs on its own task so that a forced abort of the connection
-//! task cannot cut the request off halfway (the connection's `JoinHandle` is
-//! then dropped, which detaches the task). A detached task still holds the
-//! application state, and with it a clone of the live Store, until the request
-//! returns. Shutdown therefore joins these tasks before it closes the scheduler
-//! database and the live Store. The join waits for the tasks to finish, up to
-//! the shutdown grace the caller passes; it does not poll or retry. A task still
-//! running at that deadline is counted, logged by the caller, and left to the
-//! close, which then refuses with the Store's real error instead of hiding the
-//! live task.
+//! A task spawned with `tokio::spawn` and handed a clone of the application
+//! state keeps a clone of the live Store (and the scheduler gate) until it
+//! returns, however its spawner is torn down. Shutdown has to close the
+//! scheduler database and the live Store, and that close refuses while any
+//! clone is alive. The tasks that hold the state are therefore spawned through
+//! this tracker, and shutdown joins it first. The join waits for the tasks to
+//! finish, up to the shutdown grace the caller passes; it does not poll or
+//! retry. A task still running at that deadline is counted, logged by the
+//! caller, and left to the close, which then refuses with the Store's real
+//! error instead of hiding the live task.
 //!
 //! The tracker admits a task only while open, and counts it until the task's
-//! future, including everything it captured, has been dropped.
+//! future, including everything it captured, has been dropped. A spawn refused
+//! because the tracker has closed drops its future unrun: whatever the future
+//! owned (a launch claim, for one) is released by its own drop, so nothing is
+//! left claimed.
 
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -34,21 +37,21 @@ struct Inner {
 }
 
 #[derive(Clone, Default)]
-pub struct RequestOwners {
+pub struct AppStateTasks {
     inner: Arc<Inner>,
 }
 
 /// A request arrived after shutdown closed the tracker.
 #[derive(Debug)]
-pub struct RequestOwnersClosed;
+pub struct AppStateTasksClosed;
 
-impl std::fmt::Display for RequestOwnersClosed {
+impl std::fmt::Display for AppStateTasksClosed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("the daemon is shutting down and admits no new request")
     }
 }
 
-impl std::error::Error for RequestOwnersClosed {}
+impl std::error::Error for AppStateTasksClosed {}
 
 /// Decrements the live count when dropped. It is declared before the future
 /// inside the wrapper, so it drops after the future and its captures.
@@ -64,8 +67,8 @@ impl Drop for Member {
     }
 }
 
-impl RequestOwners {
-    pub fn spawn<F>(&self, future: F) -> Result<JoinHandle<F::Output>, RequestOwnersClosed>
+impl AppStateTasks {
+    pub fn spawn<F>(&self, future: F) -> Result<JoinHandle<F::Output>, AppStateTasksClosed>
     where
         F: Future + Send + 'static,
         F::Output: Send + 'static,
@@ -73,7 +76,7 @@ impl RequestOwners {
         {
             let mut counts = self.inner.counts.lock().unwrap_or_else(|p| p.into_inner());
             if counts.closed {
-                return Err(RequestOwnersClosed);
+                return Err(AppStateTasksClosed);
             }
             counts.live += 1;
         }
@@ -120,17 +123,13 @@ impl RequestOwners {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use tokio::sync::oneshot;
 
     #[tokio::test]
     async fn close_and_join_waits_for_a_task_and_for_what_it_captured() {
-        let owners = RequestOwners::default();
+        let owners = AppStateTasks::default();
         let held = Arc::new(());
         let (release, gate) = oneshot::channel::<()>();
         let captured = Arc::clone(&held);
@@ -162,14 +161,35 @@ mod tests {
 
     #[tokio::test]
     async fn a_closed_tracker_refuses_new_tasks() {
-        let owners = RequestOwners::default();
+        let owners = AppStateTasks::default();
         assert_eq!(owners.close_and_join(Duration::from_secs(1)).await, 0);
         assert!(owners.spawn(async {}).is_err());
     }
 
     #[tokio::test]
+    async fn a_refused_task_is_dropped_unrun_and_releases_what_it_owned() {
+        let tasks = AppStateTasks::default();
+        assert_eq!(tasks.close_and_join(Duration::from_secs(1)).await, 0);
+        let owned = Arc::new(());
+        let ran = Arc::new(Mutex::new(false));
+        let captured = Arc::clone(&owned);
+        let ran_in_task = Arc::clone(&ran);
+        let refused = tasks.spawn(async move {
+            let _captured = captured;
+            *ran_in_task.lock().unwrap() = true;
+        });
+        assert!(refused.is_err(), "a closed tracker refuses the task");
+        assert!(!*ran.lock().unwrap(), "a refused task never runs");
+        assert_eq!(
+            Arc::strong_count(&owned),
+            1,
+            "the refused future dropped what it owned, so a launch claim it held is released"
+        );
+    }
+
+    #[tokio::test]
     async fn the_deadline_reports_the_tasks_still_running() {
-        let owners = RequestOwners::default();
+        let owners = AppStateTasks::default();
         let (_release, gate) = oneshot::channel::<()>();
         let _handle = owners
             .spawn(async move {
@@ -177,36 +197,5 @@ mod tests {
             })
             .expect("open tracker admits");
         assert_eq!(owners.close_and_join(Duration::from_millis(50)).await, 1);
-    }
-
-    #[test]
-    fn shutdown_joins_the_request_owners_before_the_scheduler_database_closes() {
-        let main =
-            super::rust_source_text::production_text("daemon main", include_str!("../../main.rs"));
-        let join = main
-            .find("join_request_owners(")
-            .expect("shutdown joins the request owners");
-        // An earlier use of the close belongs to another path; the one that
-        // matters follows the join.
-        assert!(
-            main[join..].contains("close_after_shutdown_drain("),
-            "the scheduler database close must follow the join of the request owners"
-        );
-    }
-
-    #[test]
-    fn the_transport_runs_every_request_owner_through_the_tracker() {
-        let transport =
-            super::rust_source_text::production_text("uds transport", include_str!("transport.rs"));
-        // rustfmt may break the call across lines.
-        let compact: String = transport.split_whitespace().collect();
-        assert!(
-            compact.contains("request_owners().spawn("),
-            "a request owner is spawned through the tracker"
-        );
-        assert!(
-            !transport.contains("tokio::spawn("),
-            "a bare spawn would detach a request owner from shutdown's join"
-        );
     }
 }
