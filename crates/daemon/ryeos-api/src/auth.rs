@@ -17,6 +17,10 @@ use ryeos_node_runtime::remote_delegation::DelegationError;
 
 const TIMESTAMP_MAX_AGE_SECS: u64 = 300;
 
+/// Refusal of a signed request whose timestamp is earlier than this daemon's
+/// start: the in-memory nonce record cannot rule out its replay.
+pub const REQUEST_PREDATES_NODE_START: &str = "request_predates_node_start";
+
 // ---------------------------------------------------------------------------
 // Principal
 // ---------------------------------------------------------------------------
@@ -35,6 +39,9 @@ pub struct Principal {
     /// Site of the node that forwarded this request under the principal's
     /// delegation, when it did. The principal is then the delegator.
     pub delegated_via: Option<String>,
+    /// Scopes the forwarding node's own grant holds, when it forwarded this
+    /// request. `None` for a request that was not forwarded.
+    pub forwarding_scopes: Option<Vec<String>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -416,6 +423,17 @@ pub(crate) fn verify_request(
     if now.abs_diff(req_time) > TIMESTAMP_MAX_AGE_SECS {
         return Err("request expired".into());
     }
+    // The remembered nonces live in memory and are gone after a restart, so
+    // a request signed before this daemon started could be replayed inside
+    // the freshness window. Any such request is refused: the client signs
+    // again.
+    let started_at = now.saturating_sub(state.started_at.elapsed().as_secs());
+    if req_time < started_at {
+        return Err(format!(
+            "{REQUEST_PREDATES_NODE_START}: the request was signed before this node started; sign it again"
+        )
+        .into());
+    }
 
     // Load authorized key file. Expiry is judged only after the signature
     // check below, so a caller that does not hold the key learns nothing about
@@ -594,6 +612,7 @@ pub(crate) fn verify_request(
             forwarding: forwarding_authority,
         },
         delegated_via: None,
+        forwarding_scopes: None,
     })
 }
 
@@ -760,6 +779,7 @@ fn verify_delegated(
             ),
         },
         delegated_via: Some(forwarding_site_id.to_owned()),
+        forwarding_scopes: Some(node_key.scopes.clone()),
     })
 }
 
@@ -1314,6 +1334,7 @@ mod tests {
             controller_lifetime,
             extensions: Arc::new(ryeos_app::extension_state::ExtensionState::new()),
             write_barrier: Arc::new(write_barrier),
+            state_tasks: Default::default(),
             started_at: std::time::Instant::now(),
             started_at_iso: String::new(),
             catalog_health: ryeos_app::state::CatalogHealth {
@@ -1592,6 +1613,55 @@ mod tests {
             .as_secs()
     }
 
+    /// A request signed before the daemon started is refused even inside the
+    /// freshness window, because the nonce record did not survive the
+    /// restart; one signed after the start verifies.
+    #[test]
+    fn a_request_signed_before_the_node_started_is_refused() {
+        let (_tmp, _store_owner, mut state) = build_test_state();
+        // This node started 60 seconds ago.
+        state.started_at = Instant::now()
+            .checked_sub(std::time::Duration::from_secs(60))
+            .expect("the clock reaches back a minute");
+        let client_key = SigningKey::from_bytes(&[22u8; 32]);
+        let fp = register_client_key(&state, &client_key);
+        let audience = state.identity.principal_id();
+        let uri: axum::http::Uri = "/api/v1/status".parse().unwrap();
+
+        let before_start = unix_now() - 90;
+        let headers = signed_headers(
+            &client_key,
+            &fp,
+            "GET",
+            &uri,
+            b"",
+            before_start,
+            "nonce-before-start-test",
+            &audience,
+        );
+        let err = verify_request(&state, "GET", &uri, &headers, b"")
+            .expect_err("a request signed before the node started must be refused");
+        assert!(
+            err.to_string().contains(REQUEST_PREDATES_NODE_START),
+            "got: {err}"
+        );
+
+        let after_start = unix_now() - 30;
+        let headers = signed_headers(
+            &client_key,
+            &fp,
+            "GET",
+            &uri,
+            b"",
+            after_start,
+            "nonce-after-start-test",
+            &audience,
+        );
+        let principal = verify_request(&state, "GET", &uri, &headers, b"")
+            .expect("a request signed after the node started must verify");
+        assert_eq!(principal.fingerprint, fp);
+    }
+
     /// A request whose timestamp is older than TIMESTAMP_MAX_AGE_SECS
     /// is rejected as expired; an otherwise-identical fresh request
     /// passes (positive control).
@@ -1839,6 +1909,7 @@ mod tests {
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: GrantExpiry::At(1_000),
+                offline_constraints: Vec::new(),
                 authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                     &"a".repeat(64),
                     None,

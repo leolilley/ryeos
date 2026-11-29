@@ -34,6 +34,7 @@ fn thread_record(thread_id: &str) -> NewThreadRecord {
                 ),
             },
         }),
+        owner: None,
     }
 }
 
