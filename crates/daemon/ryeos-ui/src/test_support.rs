@@ -951,6 +951,7 @@ fn build_app_state(
             Arc::new(ext)
         },
         write_barrier: Arc::new(write_barrier),
+        state_tasks: Default::default(),
         started_at: std::time::Instant::now(),
         started_at_iso: String::new(),
         catalog_health: ryeos_app::state::CatalogHealth {
@@ -995,10 +996,10 @@ fn build_app_state(
     (tmpdir, store_owner, state)
 }
 
-fn test_ui_routes() -> Vec<ryeos_app::route_raw::RawRouteSpec> {
+fn test_ui_routes() -> Vec<ryeos_engine::route_raw::RawRouteSpec> {
     use std::collections::HashSet;
 
-    use ryeos_app::route_raw::{
+    use ryeos_engine::route_raw::{
         RawLimits, RawRequest, RawRequestBody, RawResponseSpec, RawRouteSpec,
     };
 
@@ -1023,6 +1024,7 @@ fn test_ui_routes() -> Vec<ryeos_app::route_raw::RawRouteSpec> {
         },
         source_file: "/test/route.yaml".into(),
         authority: None,
+        public: false,
     };
     vec![
         route(
