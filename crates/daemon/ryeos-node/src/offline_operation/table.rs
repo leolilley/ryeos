@@ -807,6 +807,11 @@ static OPERATIONS: &[OperationSpec] = &[
         // names the exact stage, any key holding the scope could activate any
         // staged digest, so the delegated form is not offered.
         local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
         alone: false,
         // The bytes come from the node's own staging area, never from the
         // request: an input slot would be a second byte source to verify.
