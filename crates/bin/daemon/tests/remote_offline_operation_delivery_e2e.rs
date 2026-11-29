@@ -38,6 +38,7 @@ const OPERATION: &str = "node.allow-restart";
 const SUBMIT_CAP: &str = "ryeos.execute.service.offline-operations/submit";
 const FACTS_CAP: &str = "ryeos.execute.service.offline-operations/facts";
 const STATUS_CAP: &str = "ryeos.execute.service.offline-operations/status";
+const STOP_CAP: &str = "ryeos.execute.service.offline-operations/stop";
 const OFFLINE_SCOPE: &str = "ryeos.offline.node.allow-restart";
 
 fn hosted_node_key() -> SigningKey {
@@ -116,7 +117,7 @@ async fn start_pair(link_origin_operator: bool) -> Result<Pair> {
                 &authorized_keys_dir(state_path),
                 &fingerprint(&u1),
                 &public_b64(&u1),
-                &strings(&[SUBMIT_CAP, FACTS_CAP, STATUS_CAP, OFFLINE_SCOPE]),
+                &strings(&[SUBMIT_CAP, FACTS_CAP, STATUS_CAP, STOP_CAP, OFFLINE_SCOPE]),
                 "remote-offline-e2e-operator",
                 &fixture.node_fp(),
                 &lillux::time::iso8601_now(),
@@ -412,7 +413,17 @@ async fn an_origin_operator_delivers_an_offline_operation_through_its_node() -> 
     assert!(text.contains("remote_offline_operation_refused"), "{text}");
     assert!(text.contains("bad_signature"), "{text}");
 
+    // A delegation that lends the submit capability but not the stop scope:
+    // asking the node to stop is refused on ORIGIN, naming the missing scope.
+    let (status, body) = pair.submit(HOSTED_REMOTE, &delivery, true).await?;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{body}");
+    let text = body.to_string();
+    assert!(text.contains("remote_delegation_scope_missing"), "{text}");
+    assert!(text.contains(STOP_CAP), "{text}");
+
     // Delivered: HOSTED queues it as U1, forwarded by ORIGIN's site, and stops.
+    pair.delegate(&[SUBMIT_CAP, FACTS_CAP, STATUS_CAP, STOP_CAP])
+        .await?;
     let request_digest = delivery.request.digest()?;
     let (status, reply) = pair.submit(HOSTED_REMOTE, &delivery, true).await?;
     ensure!(status.is_success(), "delivery: {status} {reply}");
