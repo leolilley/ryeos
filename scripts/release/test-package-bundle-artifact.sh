@@ -40,7 +40,9 @@ while IFS= read -r node_init_profile; do
         # This fixture exercises shell packaging structure. The fake RyeOS
         # below is its type oracle; production packaging uses the real release
         # binary and therefore the live Rust node-policy registry/cardinalities.
-        printf '%s\n' 'policies:' '  fixture_policy:' '    schema: 1'
+        printf '%s\n' 'policies:' '  fixture_policy:' '    schema: 1' \
+            '  isolation:' '    policy:' '      host_classes:' \
+            '        hosted: {}' '        local_unconfined: {}'
     } > "$source_dir/.ai/node/init/profiles/$node_init_profile.yaml"
 done < <(ryeos_node_init_profile_names)
 
@@ -78,14 +80,21 @@ done
 # The real gate refuses an app root outside the verification root's storage.
 [[ "$app_root" == "${FAKE_RYEOS_VERIFY_ROOT:?}"/*/* ]]
 mkdir -p "$app_root"
-printf '%s\n' "${node_profile:-none}" >> "${FAKE_RYEOS_CALLS:?}"
-[[ -n "$node_profile" ]] || exit 2
-# The standard profile is preflighted as an unconfined local host; the controller profile as
-# the hosting provider's container class.
-case "$node_profile" in
-    hosted-controller) [[ "$host_class" == hosted ]] ;;
-    *) [[ "$host_class" == local_unconfined ]] ;;
-esac
+if [[ -z "$node_profile" ]]; then
+    printf 'none\n' >> "${FAKE_RYEOS_CALLS:?}"
+    exit 2
+fi
+printf '%s %s\n' "$node_profile" "$host_class" >> "${FAKE_RYEOS_CALLS:?}"
+# One pair can be made to fail, or to be refused by the host for want of an
+# enforced sandbox, to show how packaging answers each.
+if [[ "$node_profile $host_class" == "${FAKE_RYEOS_FAIL_PAIR:-}" ]]; then
+    echo "init failed" >&2
+    exit 1
+fi
+if [[ "$node_profile $host_class" == "${FAKE_RYEOS_HOST_REFUSE_PAIR:-}" ]]; then
+    echo "enforced_lane_admission_refused: no process scopes" >&2
+    exit 1
+fi
 if [[ -n "$node_profile" ]]; then
     profile="$source_dir/.ai/node/init/profiles/$node_profile.yaml"
     [[ -f "$profile" ]]
@@ -132,7 +141,16 @@ for run in one two; do
         --ryeos-bin "$fake_ryeos" >/dev/null
     # Every verification app root was removed from the verification root.
     [[ -z "$(find "$verify_root" -mindepth 1 -print -quit)" ]]
-    printf '%s\n' none standard hosted-controller > "$tmp/$run/expected-init-calls"
+    # The absent-profile refusal, then every shipped profile under each host
+    # class it declares.
+    {
+        printf 'none\n'
+        # In profile file-name order, as the loop reads them.
+        ryeos_node_init_profile_file_names | LC_ALL=C sort | sed 's/\.yaml$//' \
+            | while IFS= read -r name; do
+            printf '%s hosted\n%s local_unconfined\n' "$name" "$name"
+        done
+    } > "$tmp/$run/expected-init-calls"
     cmp "$tmp/$run/expected-init-calls" "$tmp/$run/init-calls"
     (cd "$tmp/$run" && sha256sum -c ryeos-bundles-1.2.3-x86_64.tar.gz.sha256)
     "$root/scripts/release/verify-bundle-artifact.sh" \
@@ -200,6 +218,34 @@ if "$root/scripts/release/verify-bundle-artifact.sh" \
     echo "expected retry verification to reject an extra node init-profile entry" >&2
     exit 1
 fi
+
+# One profile that fails to initialise under one host class stops the release:
+# no archive is written.
+if FAKE_RYEOS_CALLS="$tmp/failing-pair-calls" FAKE_RYEOS_FAIL_PAIR="core hosted" \
+    "$root/scripts/release/package-bundle-artifact.sh" \
+    --version 1.2.3 \
+    --source "$source_dir" \
+    --output "$tmp/failing-pair/ryeos-bundles-1.2.3-x86_64.tar.gz" \
+    --source-date-epoch 1700000000 \
+    --verify-root "$verify_root" \
+    --ryeos-bin "$fake_ryeos" >/dev/null 2>&1; then
+    echo "expected packaging to stop when one profile fails to initialise" >&2
+    exit 1
+fi
+[[ ! -e "$tmp/failing-pair/ryeos-bundles-1.2.3-x86_64.tar.gz" ]]
+
+# A host that cannot provide the enforced sandbox for one pair is reported and
+# the release goes on.
+FAKE_RYEOS_CALLS="$tmp/host-refused-calls" FAKE_RYEOS_HOST_REFUSE_PAIR="core hosted" \
+    "$root/scripts/release/package-bundle-artifact.sh" \
+    --version 1.2.3 \
+    --source "$source_dir" \
+    --output "$tmp/host-refused/ryeos-bundles-1.2.3-x86_64.tar.gz" \
+    --source-date-epoch 1700000000 \
+    --verify-root "$verify_root" \
+    --ryeos-bin "$fake_ryeos" 2>"$tmp/host-refused.log" >/dev/null
+[[ -e "$tmp/host-refused/ryeos-bundles-1.2.3-x86_64.tar.gz" ]]
+grep -q 'host core/hosted: this host cannot provide the enforced sandbox' "$tmp/host-refused.log"
 
 source_node_init_profile="$source_dir/.ai/node/init/profiles/hosted-workflow.yaml"
 mv "$source_node_init_profile" "$tmp/hosted-workflow.yaml"

@@ -237,9 +237,8 @@ while IFS= read -r -d '' staged_path; do
 done < <(find "$stage" -print0)
 
 # Do not pass --trust-file here. First prove that a fresh node refuses absence
-# of an explicit init profile; then prove the standard distribution's exact
-# same-named profile solely under the official public key embedded in the
-# qualified RyeOS binary.
+# of an explicit init profile; then prove every shipped profile solely under
+# the official public key embedded in the qualified RyeOS binary.
 verify_app_root="$verify_tmp/verify-app"
 # This is a disposable verification node, not a deployable substrate. Supply
 # one fixed, syntactically valid identity so init reaches the profile gate.
@@ -256,57 +255,19 @@ if "$ryeos_bin" init \
     exit 2
 fi
 
-node_init_profile="$(ryeos_bundle_set_node_init_profile standard)"
-policy_verify_app_root="$verify_tmp/verify-profile-$node_init_profile"
-ryeos_term_update "verifying staged node init profile" "$node_init_profile"
-"$ryeos_bin" init \
-    --non-interactive \
-    --app-root "$policy_verify_app_root" \
-    --source "$stage" \
-    --substrate-image-digest "$verification_substrate_digest" \
-    --substrate-protocol "$verification_substrate_protocol" \
-    --node-profile "$node_init_profile" \
-    --host-class local_unconfined >/dev/null
-
-selected_node_init_profile="$stage/.ai/node/init/profiles/$node_init_profile.yaml"
-# Every generation carries its signed operator record beside the sections.
-expected_node_policies="$(
-    {
-        ryeos_node_init_profile_policy_names "$selected_node_init_profile" \
-            | sed 's/$/.yaml/'
-        printf '%s\n' _operator-sections.yaml
-    } | sort
-)"
-policy_directory="$policy_verify_app_root/.ai/node/policies"
-[[ -n "$expected_node_policies" && -d "$policy_directory" && ! -L "$policy_directory" ]] || {
-    ryeos_term_fail "node init profile $node_init_profile produced no safe policy generation"
+# Every shipped profile under every host class it declares inits from the
+# staged tree on the compiled-in official pin, with the policy generation the
+# profile names. A host that cannot provide an enforced sandbox is reported,
+# never counted; any other refusal, or a profile whose bundles the archive
+# lacks, stops the release.
+ryeos_term_update "verifying staged node init profiles" "every profile and host class"
+profile_verify_root="$verify_tmp/verify-profiles"
+mkdir "$profile_verify_root"
+ryeos_init_every_profile "$ryeos_bin" "$stage" "$profile_verify_root" \
+    "$verification_substrate_digest" "" fail >&2 || {
+    ryeos_term_fail "a staged node init profile did not initialise"
     exit 2
 }
-unsafe_policy="$(find "$policy_directory" -mindepth 1 -maxdepth 1 ! -type f -print -quit)"
-[[ -z "$unsafe_policy" ]] || {
-    ryeos_term_fail "node init profile $node_init_profile produced an unsafe entry: $unsafe_policy"
-    exit 2
-}
-actual_node_policies="$(find "$policy_directory" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | sort)"
-[[ "$actual_node_policies" == "$expected_node_policies" ]] || {
-    ryeos_term_fail "node init profile $node_init_profile produced the wrong policy generation"
-    exit 2
-}
-
-# The released archive also feeds the remote-authoring controller image, so
-# its profile gets the same production preflight. The controller runs in a
-# hosting provider's container, which is the `hosted` host class.
-controller_profile=hosted-controller
-controller_verify_app_root="$verify_tmp/verify-profile-$controller_profile"
-ryeos_term_update "verifying staged node init profile" "$controller_profile"
-"$ryeos_bin" init \
-    --non-interactive \
-    --app-root "$controller_verify_app_root" \
-    --source "$stage" \
-    --substrate-image-digest "$verification_substrate_digest" \
-    --substrate-protocol "$verification_substrate_protocol" \
-    --node-profile "$controller_profile" \
-    --host-class hosted >/dev/null
 
 mkdir -p "$(dirname "$output")"
 ryeos_term_update "writing deterministic archive" "$(basename "$output")"
