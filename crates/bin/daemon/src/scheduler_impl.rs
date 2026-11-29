@@ -194,7 +194,7 @@ impl AppSchedulerContext {
                 let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
                     &state.config.app_root,
                 )
-                .map(|operator| operator.principal_id() == principal.as_str())
+                .map(|operator| operator.is_key(principal.as_str()))
                 .unwrap_or(false);
                 ryeos_app::live_project_path::admit_live_project_path(
                     &state, &principal, operator, &root,
