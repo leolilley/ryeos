@@ -2645,6 +2645,16 @@ fn admitted_execution_plan_value_for_command(
 ) -> Result<Value> {
     plan.validate_endpoint_for_sealing()?;
     let mut admitted = plan.clone();
+    // The effective process timeout is a run bound, not part of what was
+    // admitted: a launch shortens it to its caller's remaining deadline, a
+    // later re-derivation (a qualification) has no deadline and keeps the
+    // tool's own. The tool's declared timeout is already covered by the signed
+    // definition, so the hash leaves this one time-varying field out.
+    if let Some(ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. }) =
+        admitted.nodes.first_mut()
+    {
+        spec.timeout_secs = 0;
+    }
     if let Some(ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. }) =
         admitted.nodes.first_mut()
         && let Some(command) = spec.verified_command.as_mut()
@@ -5699,6 +5709,34 @@ execution:
         assert!(
             validate_admitted_direct_executor_binding(&plan, "tool:test/subprocess-terminal")
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn the_admitted_plan_does_not_depend_on_the_effective_timeout() {
+        let launch = portable_direct_plan(Path::new("/tmp/admitted-project"));
+        let mut qualify = launch.clone();
+        first_subprocess_spec_mut(&mut qualify)
+            .unwrap()
+            .timeout_secs = 17;
+        assert_ne!(
+            first_subprocess_spec_mut(&mut launch.clone())
+                .unwrap()
+                .timeout_secs,
+            17
+        );
+        for preserve in [false, true] {
+            assert_eq!(
+                admitted_execution_plan_value_for_command(&launch, preserve).unwrap(),
+                admitted_execution_plan_value_for_command(&qualify, preserve).unwrap(),
+            );
+        }
+        // Another field still changes the admitted plan.
+        let mut other = launch.clone();
+        first_subprocess_spec_mut(&mut other).unwrap().cwd = Some("/elsewhere".into());
+        assert_ne!(
+            admitted_execution_plan_value_for_command(&launch, false).unwrap(),
+            admitted_execution_plan_value_for_command(&other, false).unwrap(),
         );
     }
 
