@@ -956,9 +956,32 @@ fn admit_source_url(
         .iter()
         .any(|allowed| allowed == host)
     {
-        bail!("managed activation source host is not admitted by node policy");
+        return Err(anyhow::Error::new(source_host_not_admitted(host)));
     }
     Ok(())
+}
+
+/// The stable code of a managed activation source host the node policy does not admit.
+pub const SOURCE_HOST_NOT_ADMITTED_CODE: &str = "managed_activation_host_not_admitted";
+/// The node policy field that lists the admitted hosts.
+pub const SOURCE_HOST_POLICY_FIELD: &str = "managed_activation.limits.allowed_https_hosts";
+
+/// A 403 naming the host and the policy field that would admit it: the caller
+/// is known, and only the node's signed policy can change the answer.
+fn source_host_not_admitted(host: &str) -> crate::handler_error::HandlerError {
+    crate::handler_error::HandlerError::Structured {
+        code: SOURCE_HOST_NOT_ADMITTED_CODE.to_owned(),
+        status: 403,
+        body: serde_json::json!({
+            "code": SOURCE_HOST_NOT_ADMITTED_CODE,
+            "error": format!(
+                "managed activation source host `{host}` is not admitted by node policy: add it to `{SOURCE_HOST_POLICY_FIELD}`"
+            ),
+            "host": host,
+            "policy_field": SOURCE_HOST_POLICY_FIELD,
+            "retryable": false,
+        }),
+    }
 }
 
 fn validate_member_path(value: &str) -> anyhow::Result<()> {
@@ -1266,6 +1289,50 @@ mod tests {
         let mut invalid = document_value("foreign.example.test");
         invalid["sources"][0]["url"] = Value::String("file:///tmp/fixture.tar.gz".to_owned());
         assert!(ManagedExternalContentActivation::from_value(&invalid).is_err());
+    }
+
+    #[test]
+    fn an_unadmitted_source_host_is_a_typed_403_naming_the_host_and_the_policy_field() {
+        let document =
+            ManagedExternalContentActivation::from_value(&document_value("foreign.example.test"))
+                .unwrap();
+        let error = document
+            .admit(
+                AcquisitionMode::Online,
+                &policy(),
+                &import_limits(),
+                &declarations(),
+                true,
+            )
+            .unwrap_err();
+        let Some(crate::handler_error::HandlerError::Structured { code, status, body }) =
+            crate::handler_error::extract_handler_error(&error)
+        else {
+            panic!("the refusal is not typed: {error:#}");
+        };
+        assert_eq!(code, SOURCE_HOST_NOT_ADMITTED_CODE);
+        assert_eq!(status, 403);
+        assert_eq!(body["host"], "foreign.example.test");
+        assert_eq!(body["policy_field"], SOURCE_HOST_POLICY_FIELD);
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("foreign.example.test")
+        );
+        // An admitted host passes the same check.
+        let admitted =
+            ManagedExternalContentActivation::from_value(&document_value("releases.example.test"))
+                .unwrap();
+        admitted
+            .admit(
+                AcquisitionMode::Online,
+                &policy(),
+                &import_limits(),
+                &declarations(),
+                true,
+            )
+            .unwrap();
     }
 
     #[test]

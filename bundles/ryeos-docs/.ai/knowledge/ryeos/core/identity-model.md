@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-27T21:16:41Z:8e3921e9f373b237b7a0255690a4cfb63777c873d8b96c72f1f22beef6a16442:p888kHC33EIvvWyOLDzaCo1YiNMG1jlp+z4bBEMLTzDM7JmSt4TI4/rQYjPvCIG2R9xKyXesHVzRNeH4I28cDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T07:06:51Z:ca8d97482e427c860f27e4f5bf0399c05506076834fa435c01aa5551fa8a623e:8LG/HXU9TjKB2D6qP8pLIKiIPPhGj74563E6RpiCNrsFxlcA3H2zBYf/dUbesIa/nW7WW8oRxCAuNmVaqk2BAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -164,7 +164,7 @@ state:
 | Bundle registrations | `<system>/.ai/node/bundles/` | node key |
 | Any other node config under the app root (routes, commands, external execution, runtime snapshots) | `<system>/.ai/node/<section>/` | node key |
 | Authorized-key grants | `<system>/.ai/node/auth/authorized_keys/` | node key |
-| Init completion record | `<system>/.ai/config/onboarding/init-completion.json` | the operator key when `ryeos init` runs in the operator's process; the node key when the node reseals it, carrying the operator-signed offline request that authorized the change (or no request, after a live bundle install or removal) |
+| Init completion record | `<system>/.ai/config/onboarding/init-completion.json` | the operator key when `ryeos init` runs in the operator's process; the node key when the node reseals it, carrying the operator-signed offline request that authorized the change (or no request, after a stopped-node bundle install or removal, or a staged bundle applied at start) |
 | Offline operation requests | request envelope | the local operator key, or an operator granted by the node |
 
 **Node-signed documents that record the operator's consent.** The daemon holds

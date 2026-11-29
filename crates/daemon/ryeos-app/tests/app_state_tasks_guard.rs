@@ -20,62 +20,50 @@ mod rust_source_text;
 /// The tracker's own spawn: the only raw spawn the guard allows for good.
 const TRACKER: &str = "crates/daemon/ryeos-app/src/app_state_tasks.rs";
 
-/// (file, raw `tokio::spawn(` lines in production text). Every line is an X-39
-/// part 2b site: a detached task that may hold the application state, not yet
-/// tracked and not yet shown to hold neither the Store nor the scheduler gate
-/// at close. 2b removes a line as it routes the site through the tracker or
-/// records why it needs none.
-const PART_2B_SITES: &[(&str, usize)] = &[
-    ("crates/bin/daemon/src/main.rs", 9),
-    ("crates/bin/daemon/src/scheduler_impl.rs", 2),
-    ("crates/daemon/ryeos-api/src/handlers/bundle_release.rs", 1),
+/// (file, raw `tokio::spawn(` lines in production text, why none needs the
+/// tracker). Each is a spawn the X-39 part 2b audit read and found to need no
+/// tracking: it captures no application state, Store or scheduler gate, or
+/// shutdown already stops and awaits it before the join, or it ends at once.
+const SAFE_SITES: &[(&str, usize, &str)] = &[
     (
-        "crates/daemon/ryeos-api/src/handlers/bundle_release_execution.rs",
-        2,
+        "crates/bin/daemon/src/main.rs",
+        8,
+        "latch watcher, native-work ticker (no state); uds, http, progress, scheduler-timer and drain tasks (settled or awaited before the drain and the join); accounting publisher (stopped and awaited before native shutdown)",
     ),
     (
-        "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
+        "crates/bin/daemon/src/scheduler_impl.rs",
         1,
-    ),
-    (
-        "crates/daemon/ryeos-api/src/handlers/external_content_activate.rs",
-        1,
+        "a log watcher over the dispatch JoinHandle: holds no state",
     ),
     (
         "crates/daemon/ryeos-api/src/handlers/offline_operations.rs",
         1,
+        "a 500 ms sleep then a stop request: holds no application state",
     ),
-    (
-        "crates/daemon/ryeos-api/src/handlers/product_qualification_launch.rs",
-        1,
-    ),
-    ("crates/daemon/ryeos-api/src/handlers/threads_input.rs", 2),
-    (
-        "crates/daemon/ryeos-api/src/handlers/worker_placements.rs",
-        1,
-    ),
-    ("crates/daemon/ryeos-api/src/routes/dispatcher.rs", 1),
     (
         "crates/daemon/ryeos-api/src/routes/invokers/launch_invocation.rs",
         1,
-    ),
-    ("crates/daemon/ryeos-api/src/routes/launch.rs", 3),
-    (
-        "crates/daemon/ryeos-ui/src/invokers/seat_history_invocation.rs",
-        1,
-    ),
-    ("crates/engine/ryeos-executor/src/dispatch.rs", 1),
-    ("crates/engine/ryeos-executor/src/execution/runner.rs", 2),
-    (
-        "crates/engine/ryeos-executor/src/execution/spawn_detached_child.rs",
-        1,
+        "a log watcher over the launch task's JoinHandle: holds no state",
     ),
     (
-        "crates/engine/ryeos-executor/src/execution/spawn_follow_child.rs",
-        1,
+        "crates/daemon/ryeos-api/src/routes/launch.rs",
+        3,
+        "the abort reaper, the temp-dir keeper and the refused-launch result carrier: each holds a JoinHandle or an error and no application state",
     ),
-    ("crates/engine/ryeos-executor/src/executor.rs", 1),
+    (
+        "crates/engine/ryeos-executor/src/dispatch.rs",
+        1,
+        "the refused-dispatch result carrier: a task that holds only the ShuttingDown error",
+    ),
 ];
+
+/// (file, raw `tokio::spawn(` lines in production text). Empty since X-39 part
+/// 2b: every state-holding spawn goes through the tracker. A line here is a
+/// site still to do: a detached task that may hold the application
+/// state and is not yet tracked. 2b removes a line as
+/// it routes the site through the tracker or moves it to SAFE_SITES with its
+/// reason.
+const PART_2B_SITES: &[(&str, usize)] = &[];
 
 /// The crates that hold or build the application state.
 const SWEPT: &[&str] = &[
@@ -158,11 +146,16 @@ fn every_raw_spawn_in_the_state_holding_crates_is_the_tracker_or_a_pinned_part_2
         "the tracker spawns its admitted tasks in exactly one place"
     );
     found.sort();
-    let mut expected: Vec<(String, usize)> = PART_2B_SITES
-        .iter()
-        .map(|(path, lines)| ((*path).to_owned(), *lines))
-        .collect();
-    expected.sort();
+    // A file in both lists (routes/launch.rs) counts its safe and its open
+    // spawns together.
+    let mut totals: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for (path, lines, _reason) in SAFE_SITES {
+        *totals.entry((*path).to_owned()).or_default() += lines;
+    }
+    for (path, lines) in PART_2B_SITES {
+        *totals.entry((*path).to_owned()).or_default() += lines;
+    }
+    let expected: Vec<(String, usize)> = totals.into_iter().collect();
     assert_eq!(
         found, expected,
         "a raw tokio::spawn appeared, moved or went in a crate that holds the application state: route it through AppState::state_tasks, or (part 2b) classify it here"
