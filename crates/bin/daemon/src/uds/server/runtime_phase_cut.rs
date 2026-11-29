@@ -91,7 +91,7 @@ pub(crate) async fn reach(params: &Value) -> Result<Value> {
             gate.selected
         );
     }
-    park_reached(gate, &params.phase).await
+    park_reached(gate, &params.phase, REQUEST_HOLD_SECS).await
 }
 
 /// The daemon's own named boundary: the successor launch task has been
@@ -109,10 +109,25 @@ pub(crate) async fn reach_in_daemon(phase: &str) -> Result<()> {
     if gate.selected != phase {
         return Ok(());
     }
-    park_reached(gate, phase).await.map(|_| ())
+    park_reached(gate, phase, LAUNCH_HOLD_SECS)
+        .await
+        .map(|_| ())
 }
 
-async fn park_reached(gate: &RuntimePhaseCutGate, phase: &str) -> Result<Value> {
+/// How long a parked callback outlives the stop signal. Half the shutdown
+/// grace: long enough to outlive the Store close of a stop that does not join
+/// it, and well inside the grace so a loaded runner cannot push the join past
+/// its deadline.
+const REQUEST_HOLD_SECS: u64 = ryeos_app::process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS / 2;
+
+/// How long a parked launch task outlives the stop signal. A launch task is
+/// not waited on by the drain (the running runtimes are), so the stop reaches
+/// the join and the Store close while a short hold has already ended; the hold
+/// runs to one second short of the grace the join is bounded by, which is
+/// still inside the join's deadline because the join begins after the signal.
+const LAUNCH_HOLD_SECS: u64 = ryeos_app::process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS - 1;
+
+async fn park_reached(gate: &RuntimePhaseCutGate, phase: &str, hold_secs: u64) -> Result<Value> {
     if gate.reached.swap(true, Ordering::AcqRel) {
         bail!("runtime phase-cut gate was reached more than once");
     }
@@ -141,17 +156,10 @@ async fn park_reached(gate: &RuntimePhaseCutGate, phase: &str) -> Result<Value> 
             None => std::future::pending::<()>().await,
         }
     }
-    // Keep the request task alive past the drain, so a stop that does not join
-    // its request tasks reaches the Store close while this one still holds the
-    // application state. The hold is shorter than the shutdown grace, so a
-    // stop that does join waits it out.
-    // Half the shutdown grace, derived from the constant the join is bounded
-    // by: long enough to outlive the Store close of a stop that does not join,
-    // and well inside the grace so a loaded runner cannot push the join past
-    // its deadline.
-    tokio::time::sleep(std::time::Duration::from_secs(
-        ryeos_app::process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS / 2,
-    ))
-    .await;
+    // Keep the task alive past the drain, so a stop that does not join it
+    // reaches the Store close while it still holds the application state. The
+    // hold is shorter than the shutdown grace, so a stop that does join waits
+    // it out.
+    tokio::time::sleep(std::time::Duration::from_secs(hold_secs)).await;
     bail!("runtime phase-cut callback ended by daemon shutdown")
 }
