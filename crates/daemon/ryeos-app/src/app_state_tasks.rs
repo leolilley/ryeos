@@ -24,9 +24,12 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+#[cfg(feature = "crash-qualification-test-support")]
 tokio::task_local! {
     /// Set for the whole of a task spawned through the tracker. A task spawned
     /// bare from inside it does not inherit it, so it names membership exactly.
+    /// Feature-only: the qualification boundary reads it; production carries no
+    /// such probe.
     static TRACKED: ();
 }
 
@@ -88,10 +91,13 @@ impl AppStateTasks {
             counts.live += 1;
         }
         let member = Member(Arc::clone(&self.inner));
-        Ok(tokio::spawn(TRACKED.scope((), async move {
+        let owned = async move {
             let _member = member;
             future.await
-        })))
+        };
+        #[cfg(feature = "crash-qualification-test-support")]
+        let owned = TRACKED.scope((), owned);
+        Ok(tokio::spawn(owned))
     }
 
     /// Admission stays open through the running-thread drain, so a runtime that
@@ -148,6 +154,8 @@ impl AppStateTasks {
 
     /// Whether the calling code runs inside a task this tracker (or any
     /// tracker) admitted. A task spawned bare from such a task is not.
+    /// Feature-only, read by the qualification boundary alone.
+    #[cfg(feature = "crash-qualification-test-support")]
     pub fn running_in_tracked_task() -> bool {
         TRACKED.try_with(|_| ()).is_ok()
     }
@@ -198,6 +206,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "crash-qualification-test-support")]
     #[tokio::test]
     async fn a_task_knows_it_is_tracked_and_a_bare_spawn_inside_it_is_not() {
         let tasks = AppStateTasks::default();
