@@ -3,8 +3,8 @@
 //! Runtime phase names are opaque to the daemon. A qualifying parent selects
 //! one bounded name and supplies one exact inherited Lillux channel. When the
 //! authenticated runtime reports that name, the daemon writes one record and
-//! parks the callback forever so the parent can SIGKILL the process at a proven
-//! boundary. No production build serves this RPC.
+//! parks the callback until the daemon is stopped, so the parent can SIGKILL the
+//! process at a proven boundary or stop it in order with the request in flight. No production build serves this RPC.
 
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +12,7 @@ use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub(crate) const PHASE_ENV: &str = "RYEOSD_TEST_RUNTIME_PHASE_CUT";
 pub(crate) const CHANNEL_FD_ENV: &str = "RYEOSD_TEST_RUNTIME_PHASE_CUT_FD";
@@ -91,21 +91,94 @@ pub(crate) async fn reach(params: &Value) -> Result<Value> {
             gate.selected
         );
     }
+    park_reached(gate, &params.phase).await
+}
+
+/// The daemon's own named boundary: the successor launch task has been
+/// admitted and has not yet begun its launch. A qualifying parent selects
+/// this phase exactly as it selects a runtime one; any other selection (or
+/// none) leaves the launch untouched. When selected, the task records the
+/// boundary on the parent's channel and parks until shutdown's join of the
+/// state tasks begins, then holds, then ends without launching, which drops
+/// what it owned.
+pub(crate) const SUCCESSOR_LAUNCH_PHASE: &str = "successor_launch_started";
+
+/// Whether the qualifying parent selected this daemon-side phase.
+pub(crate) fn selects(phase: &str) -> bool {
+    GATE.get().is_some_and(|gate| gate.selected == phase)
+}
+
+/// The daemon-side boundary. The release is keyed to an event, not to a
+/// duration: the task parks until the state-task tracker closes (the join has
+/// begun, which is after the running-thread drain), then holds for half the
+/// shutdown grace and ends. A stop that joins the tracker waits out the hold,
+/// so the task never reaches the Store close; a stop that does not join it
+/// reaches the close, right after the join returns, while the task still holds
+/// the application state.
+pub(crate) async fn reach_in_daemon(
+    phase: &str,
+    tasks: &ryeos_app::app_state_tasks::AppStateTasks,
+) -> Result<()> {
+    let Some(gate) = GATE.get() else {
+        return Ok(());
+    };
+    if gate.selected != phase {
+        return Ok(());
+    }
+    // Second record: whether this boundary runs inside a task the state-task
+    // tracker admitted, so the parent proves the launch is tracked rather than
+    // inferring it from timing.
+    let tracked = ryeos_app::app_state_tasks::AppStateTasks::running_in_tracked_task();
+    record_reached(gate, phase, Some(format!("tracked={tracked}")))?;
+    tasks.closed().await;
+    tokio::time::sleep(std::time::Duration::from_secs(REQUEST_HOLD_SECS)).await;
+    bail!("daemon phase-cut boundary ended by the state-task join")
+}
+
+/// How long a parked callback outlives its release. Half the shutdown grace:
+/// long enough to outlive the Store close of a stop that does not join it, and
+/// well inside the grace so a loaded runner cannot push the join past its
+/// deadline.
+const REQUEST_HOLD_SECS: u64 = ryeos_app::process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS / 2;
+
+fn record_reached(gate: &RuntimePhaseCutGate, phase: &str, evidence: Option<String>) -> Result<()> {
     if gate.reached.swap(true, Ordering::AcqRel) {
         bail!("runtime phase-cut gate was reached more than once");
     }
-    {
-        let mut channel = gate
-            .channel
-            .lock()
-            .map_err(|_| anyhow!("runtime phase-cut channel lock poisoned"))?;
+    let mut channel = gate
+        .channel
+        .lock()
+        .map_err(|_| anyhow!("runtime phase-cut channel lock poisoned"))?;
+    channel
+        .write_all(format!("{phase}\n").as_bytes())
+        .context("write runtime phase-cut evidence")?;
+    if let Some(evidence) = evidence {
         channel
-            .write_all(format!("{}\n", params.phase).as_bytes())
-            .context("write runtime phase-cut evidence")?;
-        channel
-            .flush()
-            .context("flush runtime phase-cut evidence")?;
+            .write_all(format!("{evidence}\n").as_bytes())
+            .context("write runtime phase-cut extra evidence")?;
     }
-    std::future::pending::<()>().await;
-    Ok(json!({"reached": true}))
+    channel.flush().context("flush runtime phase-cut evidence")
+}
+
+async fn park_reached(gate: &RuntimePhaseCutGate, phase: &str) -> Result<Value> {
+    record_reached(gate, phase, None)?;
+    // Park the callback while the daemon runs. A SIGKILL ends it with the
+    // process; an orderly stop ends it, a few seconds after the stop begins,
+    // with an error so the request task returns and shutdown can join it
+    // before the Store closes.
+    let mut shutdown = crate::subscribe_shutdown();
+    if !crate::shutdown_requested() {
+        match shutdown.as_mut() {
+            Some(receiver) => {
+                let _ = receiver.recv().await;
+            }
+            None => std::future::pending::<()>().await,
+        }
+    }
+    // Keep the task alive past the drain, so a stop that does not join it
+    // reaches the Store close while it still holds the application state. The
+    // hold is shorter than the shutdown grace, so a stop that does join waits
+    // it out.
+    tokio::time::sleep(std::time::Duration::from_secs(REQUEST_HOLD_SECS)).await;
+    bail!("runtime phase-cut callback ended by daemon shutdown")
 }

@@ -121,19 +121,50 @@ fn require_speaks_for_operator_owner(state: &AppState, key: &str) -> anyhow::Res
     ))
 }
 
-/// Whether `key` (`fp:<hex>` or bare hex) is the operator by key alone: the
-/// node's configured local operator key, or a key that speaks for the owner
-/// that key acts for. Judged from the key and the node registry only, never
-/// from who issued the key's grant or from the kind of client holding it. A
-/// key whose owner cannot be resolved is not the operator.
-pub fn key_acts_for_operator(state: &AppState, key: &str) -> anyhow::Result<bool> {
-    let operator =
-        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&state.config.app_root)
-            .context("load configured local operator identity")?;
-    if key.strip_prefix("fp:").unwrap_or(key) == operator.fingerprint() {
-        return Ok(true);
+/// The key a plan was requested by: a local principal's own key, or a
+/// delegated request's calling key.
+pub fn requesting_key(requested_by: &ryeos_engine::contracts::EffectivePrincipal) -> &str {
+    match requested_by {
+        ryeos_engine::contracts::EffectivePrincipal::Local(principal) => {
+            principal.fingerprint.as_str()
+        }
+        ryeos_engine::contracts::EffectivePrincipal::Delegated(delegated) => {
+            delegated.caller_fingerprint.as_str()
+        }
     }
-    Ok(require_speaks_for_operator_owner(state, key).is_ok())
+}
+
+/// Whether `key` (`fp:<hex>`) is the node's operator, judged by the key alone
+/// at `now_secs`: the configured operator key itself, or a key that speaks for
+/// the owner the operator key acts for. A key link that has expired by
+/// `now_secs` ends the relation. A failure to load the operator identity or to
+/// resolve either owner is never the operator.
+///
+/// This is the one key-only operator judgement. It is for places with no
+/// request context to read a grant class from (a launch plan, a resumed run);
+/// a handler judges its caller with [`require_admitted_operator`].
+pub fn is_admitted_operator_key(
+    app_root: &std::path::Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    key: &str,
+    now_secs: u64,
+) -> bool {
+    let Ok(operator) =
+        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
+    else {
+        return false;
+    };
+    let operator_key = operator.principal_id();
+    if key == operator_key {
+        return true;
+    }
+    let Ok(operator_owner) = trust_store.owner_for_at(&operator_key, now_secs) else {
+        return false;
+    };
+    matches!(
+        trust_store.owner_for_at(key, now_secs),
+        Ok(owner) if owner.principal == operator_owner.principal
+    )
 }
 
 /// Require the app root's exact local configured operator.
@@ -227,6 +258,28 @@ pub fn require_admitted_operator(
             "action requires an authenticated admitted-operator class",
         )),
     }
+}
+
+/// Admit the operator, or this node acting as itself. A node-owned schedule
+/// fire presents the node's own principal as a verified caller with no
+/// authenticated class and no forwarding origin. Any other key, including a
+/// remote node's, is held to the operator rule and refused like a member.
+pub fn require_admitted_operator_or_this_node(
+    state: &AppState,
+    context: &HandlerContext,
+) -> anyhow::Result<()> {
+    let is_this_node = context.require_verified().is_ok()
+        && context.authenticated_origin_site_id.is_none()
+        && matches!(
+            context.authorized_key_class,
+            None | Some(AuthorizedKeyPrincipalClass::LocalClient)
+        )
+        && (context.fingerprint == state.identity.principal_id()
+            || context.fingerprint == state.identity.fingerprint());
+    if is_this_node {
+        return Ok(());
+    }
+    require_admitted_operator(state, context).map(drop)
 }
 
 fn remote_principal_fingerprint(context: &HandlerContext) -> anyhow::Result<String> {

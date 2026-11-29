@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T00:35:01Z:63f3c0f8372d1f15428f2034b8653b8f5913e71eb4640330eabe44e196b26cd3:d1Q+M+R+xdBOW7Gg5cISku0Ksq8gPlL911JwHQOBbn3NpR0MgUhzCiz1f9Fl88SlEeqoNrHVQvBUDPcgkU2/Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T09:51:25Z:f48df3f313b071354b6f2091cd7651ce76e2dfdfb23fc67c195fcf92fcd065b9:lmFzjqNE2g4rCJL0Z1GbYpUtviRS8J1T+KJEwaf4zYZ+C7AkEQj43q5jMyY6NqcidYplKLGfceSjFseqeTsdAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -488,7 +488,14 @@ can make (through the platform channel below, once): the origin node as a
 attestation scope, and the origin operator as a `remote_principal` bound to the
 same site whose scopes name the offline-operations routes
 (`ryeos.execute.service.offline-operations/submit`, `/facts`, `/status`) and
-the exact `ryeos.offline.node.*` scopes it may sign. The origin pins the
+the exact `ryeos.offline.node.*` scopes it may sign. Queueing a request and stopping
+the node are separate scopes: a delivery that asks for `--stop` is refused
+with `offline_stop_scope_required` (403, before anything is queued) unless the
+caller holds the exact `ryeos.execute.service.offline-operations/stop` scope.
+No wildcard (`ryeos.execute.service.*`, `*`) satisfies it, and only the
+controller's local operator can put it into a grant; the node's local
+operator stops without it. A forwarded delivery needs it in the operator's
+grant, lent by the delegation, and in the forwarding node's own grant. The origin pins the
 controller with its URL (the controller is the side the origin can dial).
 
 On the origin, the operator then lends the routes' scopes to its node for the
@@ -497,7 +504,7 @@ controller and works from there:
 ```bash
 # once, and again before it expires (default 8 hours, at most 30 days)
 ryeos remote delegate --remote controller \
-  --scopes ryeos.execute.service.offline-operations/submit,ryeos.execute.service.offline-operations/facts,ryeos.execute.service.offline-operations/status
+  --scopes ryeos.execute.service.offline-operations/submit,ryeos.execute.service.offline-operations/facts,ryeos.execute.service.offline-operations/status,ryeos.execute.service.offline-operations/stop
 
 ryeos node offline-operation facts --remote controller --json > controller-facts.json
 ryeos node offline-operation sign --operation node.remote.pin \

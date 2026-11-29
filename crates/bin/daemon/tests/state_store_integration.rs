@@ -86,6 +86,7 @@ mod integration_tests {
             usage_subject_asserted_by: None,
             captured_history_policy: (thread_id == chain_root_id)
                 .then(|| captured_policy(item_ref)),
+            owner: None,
         }
     }
 

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T00:35:01Z:6de65926672269551117c9e2454b3bd935c08c45af94ab86456b4d6f9f22e5f0:dYsXt1qxiuQPMMUHSLBRUUibiy5i7K5tTcuKoqammCfpkG8XbfX/Hn8Y6FNXPHMpFkWMBxq8S7j7LyYT4m0RAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T09:51:24Z:7af22b5e426f0ad7da384c9fe2ebbaaab56cbe5f3836b22250004d2186ec29a5:uzeU7uiEbBh7LxmM9Alj4n7BinbQPVQGiuOXAXJlmfq+hZ8cEGEB00UfNsJTbubith2AAGMwtDS2QjrqcrVFAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -381,7 +381,15 @@ Rotation and keys:
 - A key rotated with `ryeos node operator rotate` keeps its projects on the node where the rotation was recorded. Remotes see it only once they record it.
 - Retired and revoked keys own nothing. Revocation is per key.
 - Per-key state (principal space, schedules, the UI project list) does not move on rotation.
-- A second key is a second owner until key pairing exists.
+- A second key acts for the same owner only through a key link; without one it
+  is a second owner. Build the link with `ryeos key link-body`, sign it with
+  `ryeos key link-sign` twice (once by the owner's active key, once by the added
+  key, each where its private half is), and apply it on a stopped node with
+  `ryeos key link`. A link carries ownership only: the linked key still needs
+  its own grant, which is what carries scope. Every link expires (`not_after`,
+  at most 365 days; a link into the operator's owner defaults to 90), an
+  expired link owns nothing, and `ryeos node doctor` warns 30 days before.
+  `ryeos key unlink` withdraws a link by id, or every link one key signed.
 
 Before installing, on the old binary: run `ryeos trust list` and re-scope every signer record that lists project paths (a v1 record with paths is refused by name). On the release authority, take the public dev key out of project space with `--space bundle --any-project`.
 
@@ -1037,7 +1045,9 @@ The signer registry lives in `<app_root>/.ai/node/trust/`. See
 verbs are signed offline operations (`node.trust.pin`, `node.trust.scope`,
 `node.trust.retire`, `node.trust.revoke`, `node.trust.succeed`; local signer
 only). On a running node they refuse with `node_running_trust_change`; cure
-by stopping the node, or by `ryeos node offline-operation submit --stop`.
+by stopping the node, or by `ryeos node offline-operation submit --stop`
+(a stop is its own scope, `ryeos.execute.service.offline-operations/stop`,
+separate from queueing; the node's local operator needs no grant for it).
 Each change appends a node-signed, hash-chained key event under
 `<app_root>/.ai/node/trust/events/`.
 

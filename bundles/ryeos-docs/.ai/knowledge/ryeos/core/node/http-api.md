@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T11:40:54Z:45be89350aae3c139cbc97700c1afb280f4f582a812fe3ecdbc2cca9e22de42d:ID+Busbggs3vE3vEt8ge3Jd/BdjI2FaOsvTkPBIlPpK3ubKFZRymTGoiKThVtXyEgB5B2xxaFLjzxnHLASIiDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T09:51:24Z:1457a602053ec01e390cb72773edad66cbd4347effb316f082d9efa3abc7c63a:96qmkj3BsZbk5gqR8BSfBhZ179p6pbzpphsXxl1Z+zGCr8359CiCcqJIL2OjBSZEWixn2scj1HCCwlSa8HIkBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -103,6 +103,29 @@ Both are HTTP 403 and neither is retryable.
 
 A client should show the handler's reason for `service_refused` and must not
 present it as a missing capability.
+
+#### Secret floor: `secret_floor_withheld`
+
+A service answer to a caller that is not the node's operator is checked last,
+after its disclosure tier is applied. If it contains, byte for byte (raw,
+JSON-escaped or ASCII-escaped), a secret value the node holds (the sealed
+operator store or the provider environment), the whole answer is refused with
+HTTP 403 and the code `secret_floor_withheld`. The body names neither the
+value nor where it was. If the node cannot read its secrets to check, the
+answer is withheld the same way. The operator's own answers are never
+filtered.
+
+The floor has limits, and the node's capability report states them in its
+`secret_floor` section (`service_answers_withheld`, `event_streams_masked`,
+`matching`, `minimum_matched_bytes`, `note`):
+
+- The match is an equality match, so a reader who controls the text of an
+  answer can confirm a guessed secret. It protects high-entropy secrets only.
+- Secret values shorter than `minimum_matched_bytes` are not matched.
+- Encoded, hashed, split or shortened values, and values the node does not
+  hold, are not matched.
+- Event and stream records are not yet masked (`event_streams_masked` is
+  `false`); the floor covers service answers only.
 
 ### `POST /execute/stream`
 

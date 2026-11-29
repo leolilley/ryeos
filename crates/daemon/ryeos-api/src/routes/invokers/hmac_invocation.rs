@@ -1375,6 +1375,7 @@ mod tests {
             controller_lifetime,
             extensions: std::sync::Arc::new(ryeos_app::extension_state::ExtensionState::new()),
             write_barrier: std::sync::Arc::new(write_barrier),
+            state_tasks: Default::default(),
             started_at: std::time::Instant::now(),
             started_at_iso: String::new(),
             catalog_health: ryeos_app::state::CatalogHealth {
