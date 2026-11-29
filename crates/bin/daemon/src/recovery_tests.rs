@@ -1620,8 +1620,8 @@ async fn an_admitted_unclaimed_detached_window_member_is_finalized_and_its_slot_
 async fn an_admitted_unclaimed_follow_child_is_redriven() {
     let (_tmpdir, _state_owner, state) = build_test_state();
     let db = &state.state_store;
-    let parent = "P-admitted-follow";
-    let child = "C-admitted-follow";
+    let parent = "T-admitted-follow-parent";
+    let child = "T-admitted-follow-child";
     let follow_key = "wk-admitted-follow";
     seed_waiting_follow_child(&state, follow_key, parent, child);
     let admitted = db
