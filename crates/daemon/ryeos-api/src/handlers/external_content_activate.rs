@@ -441,7 +441,12 @@ fn submit_operation_with_status(
     if let Some(attempt_id) = submitted.attempt_id {
         let task_state = Arc::clone(&state);
         let task_job_id = job_id.clone();
-        tokio::spawn(async move {
+        let refused_attempt_id = attempt_id.clone();
+        // Spawned through the state-task tracker so shutdown joins it. The
+        // attempt is already claimed as running, and a dropped future would
+        // leave it running forever, so a refused spawn settles it as a
+        // retryable failure.
+        let spawned = state.state_tasks.spawn(async move {
             if let Err(error) =
                 execute_claimed_operation(task_state, activation, operation, attempt_id).await
             {
@@ -452,6 +457,22 @@ fn submit_operation_with_status(
                 );
             }
         });
+        if spawned.is_err() {
+            let detail = "the daemon is shutting down; the activation attempt was not started";
+            if let Err(error) = settle_retryable_attempt_failure(
+                &state,
+                &job_id,
+                &refused_attempt_id,
+                detail.to_owned(),
+            ) {
+                tracing::error!(
+                    job_id = %job_id,
+                    %error,
+                    "failed to settle a managed activation attempt refused at shutdown"
+                );
+            }
+            return Err(typed_refusal("daemon_shutting_down", 503, detail).into());
+        }
     }
     Ok(ActivationSubmission {
         response,

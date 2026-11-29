@@ -58,23 +58,13 @@ const SAFE_SITES: &[(&str, usize, &str)] = &[
 /// it routes the site through the tracker or moves it to SAFE_SITES with its
 /// reason.
 const PART_2B_SITES: &[(&str, usize)] = &[
-    ("crates/daemon/ryeos-api/src/handlers/bundle_release.rs", 1),
     (
         "crates/daemon/ryeos-api/src/handlers/bundle_release_execution.rs",
         2,
     ),
-    (
-        "crates/daemon/ryeos-api/src/handlers/external_content_activate.rs",
-        1,
-    ),
     ("crates/daemon/ryeos-api/src/routes/dispatcher.rs", 1),
     ("crates/daemon/ryeos-api/src/routes/launch.rs", 1),
     ("crates/engine/ryeos-executor/src/dispatch.rs", 1),
-    ("crates/engine/ryeos-executor/src/execution/runner.rs", 1),
-    (
-        "crates/engine/ryeos-executor/src/execution/spawn_follow_child.rs",
-        1,
-    ),
     ("crates/engine/ryeos-executor/src/executor.rs", 1),
 ];
 

@@ -6933,6 +6933,15 @@ pub async fn run_detached(
         guard.track_thread_auth_token(token);
     }
 
+    // Take the task's place in the state-task tracker before the guard's
+    // fallback is disarmed: a daemon that is shutting down refuses here, while
+    // the guard can still settle the thread as failed, and a place once taken
+    // cannot be refused at the spawn below.
+    let reservation = state
+        .state_tasks
+        .reserve()
+        .map_err(|error| guard.fail_before_spawn(anyhow::Error::new(error)))?;
+
     // Move guard parts into the background task
     let parts = guard.into_detached_parts();
     let bg_state = parts.state;
@@ -6969,7 +6978,7 @@ pub async fn run_detached(
     let bg_isolation_workspace =
         process_isolation_workspace(process_project_class(&params.provenance), &effective_path);
 
-    tokio::spawn(dispatch_detached_bg_task(
+    reservation.spawn(dispatch_detached_bg_task(
         bg_state,
         bg_thread_id,
         bg_chain_root_id,

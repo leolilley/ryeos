@@ -1001,12 +1001,25 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         let prepared = prepared_by_child
             .remove(&launch_child_id)
             .ok_or_else(|| anyhow::anyhow!("follow: admitted unknown child {launch_child_id}"))?;
+        // The cohort's membership and admission are already durable, so a
+        // child the shutting-down daemon cannot launch stays a `created`
+        // admitted window member: the startup window sweep launches it, as it
+        // does for any member whose launcher did not survive. Its prepared
+        // authority is dropped here, and the callback does not wait for it.
+        let Ok(reservation) = state.state_tasks.reserve() else {
+            tracing::warn!(
+                child_thread_id = %launch_child_id,
+                "follow child launch not started: the daemon is shutting down; the window sweep launches it at the next start"
+            );
+            continue;
+        };
         let (launch_handoff, launch_ready) = crate::execution::launch::LaunchHandoff::channel();
         launch_receivers.push((launch_child_id.clone(), launch_ready));
-        // The launch future is built on this worker's stack before the task
-        // takes it; its claim-and-run state machine is boxed so that build
-        // costs a pointer here rather than the whole follow-child launch.
-        tokio::spawn(async move {
+        // Spawned through the state-task tracker so shutdown joins it. The
+        // launch future is built on this worker's stack before the task takes
+        // it; its claim-and-run state machine is boxed so that build costs a
+        // pointer here rather than the whole follow-child launch.
+        reservation.spawn(async move {
             if let Err(e) = Box::pin(crate::execution::launch::launch_prepared_follow_child(
                 launch_state,
                 &launch_child_id,
