@@ -369,30 +369,47 @@ pub fn refuse_undeclared_kinds<'a>(
         if CONTROL_PATHS.iter().any(|control| under(path, control)) {
             continue;
         }
-        let Some(directory) = path
-            .strip_prefix(".ai/")
-            .and_then(|rest| rest.split('/').next())
-            .filter(|directory| !directory.is_empty())
-        else {
+        let Some(directory) = item_directory(path) else {
             continue;
         };
         let Some((kind, _)) = kind_in_directory(directory) else {
             continue;
         };
-        let declared = manifest
-            .uses_kinds
-            .iter()
-            .chain(manifest.requires_kinds.iter())
-            .chain(manifest.provides_kinds.iter())
-            .any(|declared| *declared == kind);
-        if !declared {
-            return Err(LaneRefusal::KindUndeclared {
-                kind,
-                path: path.to_string(),
-            });
-        }
+        refuse_undeclared_kind(kind, path, manifest)?;
     }
     Ok(())
+}
+
+/// The bundle's top-level item directory a `.ai/`-relative path is in.
+fn item_directory(path: &str) -> Option<&str> {
+    path.strip_prefix(".ai/")
+        .and_then(|rest| rest.split('/').next())
+        .filter(|directory| !directory.is_empty())
+}
+
+/// Refuse an item of `kind` that the bundle's own manifest does not declare in
+/// `uses_kinds`, `requires_kinds` or `provides_kinds`. The one rule both the
+/// publisher's freeze and the puller's lane check apply, so they cannot
+/// disagree.
+fn refuse_undeclared_kind(
+    kind: String,
+    path: &str,
+    manifest: &BundleManifest,
+) -> Result<(), LaneRefusal> {
+    let declared = manifest
+        .uses_kinds
+        .iter()
+        .chain(manifest.requires_kinds.iter())
+        .chain(manifest.provides_kinds.iter())
+        .any(|declared| *declared == kind);
+    if declared {
+        Ok(())
+    } else {
+        Err(LaneRefusal::KindUndeclared {
+            kind,
+            path: path.to_string(),
+        })
+    }
 }
 
 /// One bundle-relative `/`-separated path against the lane rules, in order:
@@ -407,11 +424,7 @@ pub fn refuse_lane_path(path: &str, ctx: &LaneContext<'_>) -> Result<(), LaneRef
     if CONTROL_PATHS.iter().any(|control| under(path, control)) {
         return Ok(());
     }
-    let Some(directory) = path
-        .strip_prefix(".ai/")
-        .and_then(|rest| rest.split('/').next())
-        .filter(|directory| !directory.is_empty())
-    else {
+    let Some(directory) = item_directory(path) else {
         return Err(LaneRefusal::StrayFile {
             path: path.to_string(),
         });
@@ -423,19 +436,7 @@ pub fn refuse_lane_path(path: &str, ctx: &LaneContext<'_>) -> Result<(), LaneRef
             reason: "no kind this node knows owns that directory".to_string(),
         });
     };
-    let declared = ctx
-        .manifest
-        .uses_kinds
-        .iter()
-        .chain(ctx.manifest.requires_kinds.iter())
-        .chain(ctx.manifest.provides_kinds.iter())
-        .any(|declared| *declared == kind);
-    if !declared {
-        return Err(LaneRefusal::KindUndeclared {
-            kind,
-            path: path.to_string(),
-        });
-    }
+    refuse_undeclared_kind(kind, path, ctx.manifest)?;
     let admitted = match activation {
         Activation::Invoked => ctx.grants.invoked,
         Activation::NodeLoaded => ctx.grants.kinds.contains(&kind),
