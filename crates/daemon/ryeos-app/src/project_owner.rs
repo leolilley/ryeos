@@ -22,6 +22,25 @@ pub fn owner_for_in(trust: &TrustStore, key: &str) -> Result<ResolvedOwner> {
     trust.owner_for(key).map_err(|refusal| anyhow!("{refusal}"))
 }
 
+/// The owner a root admission stamps into its `thread_created` event: the
+/// principal `requested_by` acts for, from `trust`. `Ok(None)` only when the
+/// admission names no acting key (a node-started root), which stays unstamped
+/// until its source (a schedule's registrant, a recovered run) supplies an
+/// owner; the stamping build refuses an unstamped birth outright (rulings
+/// 1.59), so that is the interim, not the end. An acting key whose owner
+/// cannot be resolved (a store without the registry, a corrupt chain, a
+/// retired or revoked key) refuses the admission with the resolver's own
+/// refusal: a root is never admitted unstamped because the lookup failed.
+pub fn admitting_owner_in(
+    trust: &TrustStore,
+    requested_by: Option<&str>,
+) -> Result<Option<PrincipalId>> {
+    let Some(key) = requested_by else {
+        return Ok(None);
+    };
+    owner_for_in(trust, key).map(|owner| Some(owner.principal))
+}
+
 /// [`owner_for_in`] against the running node's registry.
 pub fn owner_for(state: &crate::state::AppState, key: &str) -> Result<ResolvedOwner> {
     owner_for_in(&state.engine.trust_store, key)
@@ -216,6 +235,65 @@ mod tests {
         assert!(
             format!("{refused:#}").starts_with("remote_owner_changed"),
             "{refused:#}"
+        );
+    }
+
+    #[test]
+    fn a_root_admission_takes_the_owner_the_acting_key_resolves_to() {
+        let node = SigningKey::from_bytes(&[1u8; 32]).verifying_key();
+        let root = SigningKey::from_bytes(&[2u8; 32]);
+        let successor = SigningKey::from_bytes(&[3u8; 32]);
+        let root_fp = compute_fingerprint(&root.verifying_key());
+        let successor_fp = compute_fingerprint(&successor.verifying_key());
+        let succeeded = TrustEvent {
+            schema: "x".into(),
+            seq: 1,
+            previous: None,
+            kind: TrustEventKind::Succeeded,
+            signer: successor_fp.clone(),
+            record_digest: String::new(),
+            request_digest: String::new(),
+            operator: String::new(),
+            predecessor: Some(root_fp.clone()),
+        };
+        let trust = TrustStore::from_registry(
+            node,
+            vec![
+                record(&root, SignerStatus::Retired),
+                record(&successor, SignerStatus::Active),
+            ],
+        )
+        .unwrap()
+        .with_succession_chain(std::slice::from_ref(&succeeded));
+        // The rotated successor stamps its chain root's principal, not its own.
+        assert_eq!(
+            admitting_owner_in(&trust, Some(&successor_fp)).unwrap(),
+            Some(solo(&root_fp))
+        );
+        // No acting key: nothing to stamp. A key the registry has no record of
+        // acts for its own solo principal, as the resolver says everywhere.
+        assert_eq!(admitting_owner_in(&trust, None).unwrap(), None);
+        let stranger = "f".repeat(64);
+        assert_eq!(
+            admitting_owner_in(&trust, Some(&stranger)).unwrap(),
+            Some(solo(&stranger))
+        );
+        // A store that never loaded the registry cannot resolve an acting key:
+        // the admission is refused with the resolver's refusal, never admitted
+        // unstamped.
+        let refused = admitting_owner_in(&TrustStore::empty(), Some(&successor_fp)).unwrap_err();
+        assert_eq!(
+            format!("{refused:#}"),
+            TrustStore::empty()
+                .owner_for(&successor_fp)
+                .unwrap_err()
+                .to_string()
+        );
+        // A retired key does not admit either (owner_key_not_active).
+        let retired = admitting_owner_in(&trust, Some(&root_fp)).unwrap_err();
+        assert!(
+            format!("{retired:#}").contains("owner_key_not_active"),
+            "{retired:#}"
         );
     }
 
