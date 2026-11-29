@@ -287,6 +287,34 @@ impl Harness {
         self.spawns_used += 1;
     }
 
+    /// Whether this run may start one more delegate now. A delegate is a
+    /// child: it takes a spawn, it runs one level deeper, and it cannot start
+    /// once the run's spend is used up. The refusal names the limit with the
+    /// same code the run's own limit check uses.
+    pub fn delegate_gate(&self) -> Result<(), String> {
+        if self.limits.spawns > 0 && self.spawns_used >= self.limits.spawns {
+            return Err(format!(
+                "spawn_limit_exceeded: {} >= {}",
+                self.spawns_used, self.limits.spawns
+            ));
+        }
+        if !self.limits.spend_usd.is_zero() && self.spend_used >= self.limits.spend_usd {
+            return Err(format!(
+                "spend_limit_exceeded: ${} >= ${}",
+                self.spend_used.to_canonical_string(),
+                self.limits.spend_usd.to_canonical_string()
+            ));
+        }
+        let child_depth = self.depth.saturating_add(1);
+        if self.limits.depth > 0 && child_depth >= self.limits.depth {
+            return Err(format!(
+                "depth_limit_exceeded: {} >= {}",
+                child_depth, self.limits.depth
+            ));
+        }
+        Ok(())
+    }
+
     pub fn reseed(
         &mut self,
         turns: u32,
@@ -530,6 +558,46 @@ mod tests {
         );
         assert!(harness.check_limits().is_ok());
         assert_eq!(harness.provider_request_body_bytes_limit(), 4096);
+    }
+
+    #[test]
+    fn a_delegate_is_refused_once_spawns_or_spend_are_used_up() {
+        let mut spawns = make_harness(
+            HardLimits {
+                spawns: 1,
+                ..HardLimits::default()
+            },
+            vec![],
+        );
+        assert!(spawns.delegate_gate().is_ok());
+        spawns.record_spawn();
+        let error = spawns.delegate_gate().expect_err("spawn limit reached");
+        assert!(error.starts_with("spawn_limit_exceeded: "), "{error}");
+
+        let one_dollar = ryeos_accounting::UsdNanos::parse_canonical("1").unwrap();
+        let mut spend = make_harness(
+            HardLimits {
+                spend_usd: one_dollar,
+                ..HardLimits::default()
+            },
+            vec![],
+        );
+        assert!(spend.delegate_gate().is_ok());
+        spend.reseed(0, 0, one_dollar, 0);
+        let error = spend.delegate_gate().expect_err("spend limit reached");
+        assert!(error.starts_with("spend_limit_exceeded: "), "{error}");
+
+        let deep = make_harness(
+            HardLimits {
+                depth: 1,
+                ..HardLimits::default()
+            },
+            vec![],
+        );
+        let error = deep.delegate_gate().expect_err("a child would be too deep");
+        assert!(error.starts_with("depth_limit_exceeded: "), "{error}");
+
+        assert!(make_harness(HardLimits::default(), vec![]).delegate_gate().is_ok());
     }
 
     #[test]

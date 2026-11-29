@@ -8,6 +8,7 @@ mod bootstrap;
 mod budget;
 mod compaction;
 mod continuation;
+mod delegate;
 mod directive;
 mod dispatcher;
 mod estimate;
@@ -493,6 +494,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
         bootstrap_output.config.outputs.as_deref(),
         harness.run_clock().is_some(),
         bootstrap_output.config.plan.is_some(),
+        bootstrap_output.config.delegates.as_ref(),
     );
     let mut launch_frame = launch_records::build_frame(
         1,
@@ -727,6 +729,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
                 outputs: bootstrap_output.config.outputs,
                 return_nudge: bootstrap_output.config.return_nudge,
                 plan: bootstrap_output.config.plan,
+                delegates: bootstrap_output.config.delegates.clone(),
                 continuation: bootstrap_output.config.continuation,
                 context_threshold_ratio: bootstrap_output
                     .config
@@ -781,6 +784,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
             outputs: bootstrap_output.config.outputs,
             return_nudge: bootstrap_output.config.return_nudge,
             plan: bootstrap_output.config.plan,
+                delegates: bootstrap_output.config.delegates.clone(),
             continuation: bootstrap_output.config.continuation,
             context_threshold_ratio: bootstrap_output
                 .config

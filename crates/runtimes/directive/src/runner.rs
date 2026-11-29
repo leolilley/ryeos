@@ -49,8 +49,17 @@ pub(crate) fn launch_inventory(
     outputs: Option<&[OutputSpec]>,
     run_deadline: bool,
     plan: bool,
+    delegates: Option<&ryeos_directive_definition::DelegateSpec>,
 ) -> Vec<ToolSchema> {
-    visible_provider_tools(tools, effective_caps, outputs, true, run_deadline, plan)
+    visible_provider_tools(
+        tools,
+        effective_caps,
+        outputs,
+        true,
+        run_deadline,
+        plan,
+        delegates,
+    )
 }
 
 use request_context::{initial_messages, visible_provider_tools};
@@ -423,13 +432,18 @@ fn malformed_calls_of_turn(
 }
 
 /// Whether one assistant message's tool-call batch carries the
-/// `directive_return` lifecycle signal. Lifecycle-bearing batches must run
-/// through the strict serial dispatch path; only plain batches are eligible
-/// for the bounded concurrent window.
+/// `directive_return` lifecycle signal or a delegation call. Such batches
+/// must run through the strict serial dispatch path: a delegate takes a spawn
+/// and an operation id in call order, and its handle must be recorded before
+/// the next call runs. Only plain batches are eligible for the bounded
+/// concurrent window.
 fn batch_is_lifecycle_bearing(calls: &[ToolOccurrence]) -> bool {
-    calls
-        .iter()
-        .any(|occurrence| occurrence.call.name == DIRECTIVE_RETURN_TOOL)
+    calls.iter().any(|occurrence| {
+        let name = occurrence.call.name.as_str();
+        name == DIRECTIVE_RETURN_TOOL
+            || name == crate::directive::DELEGATE_TOOL
+            || name == crate::directive::DELEGATE_STATUS_TOOL
+    })
 }
 
 /// What the model sees when a plan call is refused.
@@ -895,6 +909,18 @@ pub struct Runner {
     return_nudge_sent: bool,
     /// The directive's plan tool bounds; `None` means no plan tool.
     plan: Option<ryeos_directive_definition::PlanSpec>,
+    /// The directive's signed delegation list; `None` means no delegation
+    /// tools.
+    delegates: Option<ryeos_directive_definition::DelegateSpec>,
+    /// Handles of delegates this run started whose notice is not yet in the
+    /// conversation, in the order they were started. Rebuilt from the record
+    /// on resume.
+    delegates_outstanding: Vec<String>,
+    /// Delegate notices given in this run (the chain's count on resume).
+    delegate_notices_given: u32,
+    /// The turn whose boundary last polled the outstanding delegates; each
+    /// handle is read at most once per turn boundary.
+    delegates_polled_turn: Option<u32>,
     /// Whether the run-deadline wrap-up input is already in the transcript.
     /// Rebuilt from the replayed record on resume, so a recovered or
     /// continued segment never repeats it.
@@ -1994,6 +2020,7 @@ pub struct RunnerConfig {
     pub outputs: Option<Vec<OutputSpec>>,
     pub return_nudge: ReturnNudge,
     pub plan: Option<ryeos_directive_definition::PlanSpec>,
+    pub delegates: Option<ryeos_directive_definition::DelegateSpec>,
     pub continuation: ContinuationConfig,
     pub sampling: Option<SamplingConfig>,
     pub reasoning: Option<ReasoningConfig>,
@@ -2023,6 +2050,7 @@ impl Runner {
             outputs,
             return_nudge,
             plan,
+            delegates,
             continuation,
             sampling,
             reasoning,
@@ -2041,6 +2069,7 @@ impl Runner {
             outputs.as_deref(),
             harness.run_clock().is_some(),
             plan.is_some(),
+            delegates.as_ref(),
         )
         .into_iter()
         .map(|tool| tool.name)
@@ -2085,6 +2114,10 @@ impl Runner {
             directive_outputs: outputs,
             return_nudge,
             plan,
+            delegates,
+            delegates_outstanding: Vec::new(),
+            delegate_notices_given: 0,
+            delegates_polled_turn: None,
             return_nudge_sent: false,
             wrap_up_delivered: crate::resume::WrapUpDelivered::default(),
             loop_warned: std::collections::BTreeMap::new(),
@@ -3357,6 +3390,7 @@ impl Runner {
                             self.harness.tool_calls_available(),
                             self.harness.run_clock().is_some(),
                             self.plan.is_some(),
+                            self.delegates.as_ref(),
                         )
                     };
                     if let Some(active_turn) = self.resume_active_provider_turn.take() {
@@ -8328,6 +8362,13 @@ mod tests {
             tool_call(DIRECTIVE_RETURN_TOOL),
             tool_call("b"),
         ]));
+        assert!(batch_is_lifecycle_bearing(&[
+            tool_call("a"),
+            tool_call(crate::directive::DELEGATE_TOOL),
+        ]));
+        assert!(batch_is_lifecycle_bearing(&[tool_call(
+            crate::directive::DELEGATE_STATUS_TOOL
+        )]));
     }
 
     fn spill_settled(text: String) -> crate::tool_images::Settled {
@@ -8992,6 +9033,7 @@ mod tests {
             outputs: None,
             return_nudge: ReturnNudge::default(),
             plan: None,
+            delegates: None,
             sampling: None,
             reasoning: None,
         });
@@ -9077,6 +9119,7 @@ mod tests {
             outputs: None,
             return_nudge: ReturnNudge::default(),
             plan: None,
+            delegates: None,
             sampling: None,
             reasoning: None,
         });
@@ -9138,6 +9181,7 @@ mod tests {
             outputs: None,
             return_nudge: ReturnNudge::default(),
             plan: None,
+            delegates: None,
             sampling: None,
             reasoning: None,
         });
@@ -9203,6 +9247,7 @@ mod tests {
             outputs,
             return_nudge: ReturnNudge::default(),
             plan: None,
+            delegates: None,
             sampling: None,
             reasoning: None,
         });
@@ -9274,6 +9319,7 @@ mod tests {
             outputs: None,
             return_nudge: ReturnNudge::default(),
             plan: None,
+            delegates: None,
             sampling: None,
             reasoning: None,
         });
@@ -9453,6 +9499,7 @@ mod tests {
             outputs: None,
             return_nudge: ReturnNudge::default(),
             plan: None,
+            delegates: None,
             sampling: Some(SamplingConfig {
                 temperature: Some(0.3),
                 seed: Some(42),
@@ -9533,6 +9580,7 @@ mod tests {
             outputs: None,
             return_nudge: ReturnNudge::default(),
             plan: None,
+            delegates: None,
             sampling: None,
             reasoning: None,
         });
@@ -9610,6 +9658,7 @@ mod tests {
             outputs: None,
             return_nudge: ReturnNudge::default(),
             plan: None,
+            delegates: None,
             sampling: None,
             reasoning: None,
         });
@@ -9671,6 +9720,7 @@ mod tests {
             outputs: None,
             return_nudge: ReturnNudge::default(),
             plan: None,
+            delegates: None,
             sampling: None,
             reasoning: None,
         });
@@ -10911,6 +10961,7 @@ mod tests {
             outputs: None,
             return_nudge: ReturnNudge::default(),
             plan: None,
+            delegates: None,
             sampling: None,
             reasoning: None,
         })

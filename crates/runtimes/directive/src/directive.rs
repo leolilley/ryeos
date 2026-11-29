@@ -17,6 +17,12 @@ pub(crate) const TIME_LEFT_TOOL: &str = "time_left";
 /// The built-in tool that keeps the model's plan. Present only when the
 /// directive's signed header declares `plan`; answered in process.
 pub(crate) const PLAN_TOOL: &str = "plan";
+/// The built-in tool that starts a delegate run. Present only when the
+/// directive's signed header declares `delegates`.
+pub(crate) const DELEGATE_TOOL: &str = "delegate";
+/// The built-in tool that reads a delegate run's state. Present only when the
+/// directive's signed header declares `delegates`.
+pub(crate) const DELEGATE_STATUS_TOOL: &str = "delegate_status";
 
 /// Directive-runtime continuation *behavior* config, loaded by the runtime from
 /// `ryeos-runtime/continuation` (defaults if absent) — the same mechanism as
@@ -916,6 +922,8 @@ pub struct BootstrapConfig {
     pub return_nudge: ReturnNudge,
     #[serde(default)]
     pub plan: Option<ryeos_directive_definition::PlanSpec>,
+    #[serde(default)]
+    pub delegates: Option<ryeos_directive_definition::DelegateSpec>,
     #[serde(default)]
     pub continuation: ContinuationConfig,
     #[serde(default)]
