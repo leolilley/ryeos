@@ -291,7 +291,7 @@ fn a_manifest_with_an_unknown_schema_is_refused_as_an_unsupported_format() {
     let text = refusal.to_string();
     assert!(text.contains("the publication manifest"), "{text}");
     assert!(text.contains("bundle-export-manifest/v9"), "{text}");
-    assert!(text.contains("bundle-export-manifest/v1"), "{text}");
+    assert!(text.contains("bundle-export-manifest/v2"), "{text}");
 }
 
 #[test]
