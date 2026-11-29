@@ -1,0 +1,18 @@
+# ryeos:signed:2026-11-29T04:47:52Z:c78c7048a25f763806c987000b20a1bec43f5edd11fe76a101365f2f743e04fb:R1Y0Q0g9+XADoIAVDjYYqSpzfZ4ed45GvE/dz8KKj4oIHrMnq6MND+FJDOls7YsyRlOnau8aidMOiwCwkwhwAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+schema: 2
+id: member-overview
+title: Overview
+root:
+  type: split
+  axis: horizontal
+  ratio: 0.3
+  first:
+    type: group
+    label: Files
+    views: ["view:ryeos/project/files"]
+    active: 0
+  second:
+    type: group
+    label: Detail
+    views: ["view:ryeos/project/document", "view:ryeos/project/schedules", "view:ryeos/node/bundles", "view:ryeos/commands/grammar", "view:ryeos/surfaces/list", "view:ryeos/view-sets/library"]
+    active: 0

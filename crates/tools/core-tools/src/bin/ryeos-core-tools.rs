@@ -1379,12 +1379,35 @@ fn bundle_verify_dependency_roots(
         // reach its own manifest check, which reports an unparseable source
         // manifest as a finding instead of this resolver aborting first.
         let source_name = source_bundle_name(source_path)?;
-        let installed_roots = ryeos_bundle::installed::load_installed_bundle_records(app_root)
-            .context("bundle verify: load installed bundle registrations")?
+        let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+            .context("bundle verify: load node trust store")?;
+        let (registrations, _skipped) =
+            ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+                app_root,
+                trust_store: &trust_store,
+            }
+            .load_bundle_section_reporting_skipped()
+            .context("bundle verify: load installed bundle registrations")?;
+        // The dependency set install would plan with: the audited
+        // registrations, each bundle's manifest checked by the same planner
+        // step, so verify answers what install would.
+        let registrations: Vec<_> = registrations
             .into_iter()
-            .filter(|r| r.bundle_root != source_path && Some(&r.name) != source_name.as_ref())
-            .map(|r| r.bundle_root);
-        dependency_roots.extend(installed_roots);
+            .filter(|r| r.path != source_path && Some(&r.name) != source_name.as_ref())
+            .map(|r| ryeos_bundle::installed::RegisteredBundle {
+                name: r.name,
+                registration_path: r.source_file,
+                bundle_root: r.path,
+            })
+            .collect();
+        let installed =
+            ryeos_bundle::installed::plan_inputs_from_registrations(&registrations, &trust_store)
+                .context("bundle verify: load verified installed bundle graph")?;
+        dependency_roots.extend(
+            installed
+                .into_iter()
+                .map(|input| input.source.root_path().clone()),
+        );
     }
     Ok(dependency_roots)
 }
@@ -1860,6 +1883,96 @@ mod tests {
     use lillux::crypto::SigningKey;
     use rand::rngs::OsRng;
 
+    /// An initialised node's app root (a node key and its signer registry)
+    /// and a bundle source with no registry roots named.
+    fn node_and_source() -> (tempfile::TempDir, tempfile::TempDir) {
+        let node = tempfile::tempdir().unwrap();
+        let operator = SigningKey::generate(&mut OsRng);
+        ryeos_engine::test_support::pin_signer(
+            node.path(),
+            &operator.verifying_key(),
+            "operator",
+            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerScope::everywhere(),
+        );
+        (node, tempfile::tempdir().unwrap())
+    }
+
+    fn registration_refusal(error: &anyhow::Error) -> &'static str {
+        ryeos_node_runtime::bundle_bootstrap::BundleRegistrationRefusal::find(error)
+            .unwrap_or_else(|| panic!("no typed refusal in {error:#}"))
+            .code
+    }
+
+    #[test]
+    fn bundle_verify_refuses_a_node_without_a_registration_directory_with_boots_code() {
+        let (node, source) = node_and_source();
+        let error =
+            bundle_verify_dependency_roots(source.path(), Vec::new(), node.path()).unwrap_err();
+        assert_eq!(
+            registration_refusal(&error),
+            ryeos_node_runtime::bundle_bootstrap::BUNDLE_REGISTRATIONS_MISSING
+        );
+    }
+
+    #[test]
+    fn bundle_verify_refuses_a_dependency_whose_manifest_no_longer_verifies_as_install_does() {
+        let (node, source) = node_and_source();
+        let node_key = lillux::crypto::load_signing_key(
+            &node.path().join(".ai/node/identity/private_key.pem"),
+        )
+        .unwrap();
+        // An installed bundle, registered by the node, whose manifest is no
+        // longer signed.
+        let bundle = node.path().join(".ai/bundles/dep");
+        std::fs::create_dir_all(bundle.join(".ai")).unwrap();
+        std::fs::write(
+            bundle.join(".ai/manifest.yaml"),
+            "name: dep\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
+        )
+        .unwrap();
+        let registrations = node.path().join(".ai/node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        let body =
+            serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle })).unwrap();
+        std::fs::write(
+            registrations.join("dep.yaml"),
+            lillux::signature::sign_content(&body, &node_key, "#", None),
+        )
+        .unwrap();
+
+        // What install planning answers for the same registration.
+        let trust = ryeos_engine::trust::TrustStore::load_node_registry(node.path()).unwrap();
+        let install = ryeos_bundle::installed::plan_inputs_from_registrations(
+            &[ryeos_bundle::installed::RegisteredBundle {
+                name: "dep".into(),
+                registration_path: registrations.join("dep.yaml"),
+                bundle_root: bundle.canonicalize().unwrap(),
+            }],
+            &trust,
+        )
+        .unwrap_err();
+
+        let verify =
+            bundle_verify_dependency_roots(source.path(), Vec::new(), node.path()).unwrap_err();
+        assert!(
+            format!("{verify:#}").contains(&install.root_cause().to_string()),
+            "verify must refuse as install does: verify said {verify:#}, install said {install:#}"
+        );
+    }
+
+    #[test]
+    fn bundle_verify_refuses_an_emptied_registration_directory_with_boots_code() {
+        let (node, source) = node_and_source();
+        std::fs::create_dir_all(node.path().join(".ai/node/bundles")).unwrap();
+        let error =
+            bundle_verify_dependency_roots(source.path(), Vec::new(), node.path()).unwrap_err();
+        assert_eq!(
+            registration_refusal(&error),
+            ryeos_node_runtime::bundle_bootstrap::BUNDLE_REGISTRATIONS_EMPTY
+        );
+    }
+
     #[test]
     fn authorize_client_stdin_contract_carries_transition_authority() {
         let params: AuthorizeClientStdinParams = serde_json::from_value(serde_json::json!({
@@ -1908,7 +2021,8 @@ mod tests {
     struct InstalledFixture {
         _tmp: tempfile::TempDir,
         system: PathBuf,
-        key: SigningKey,
+        /// The node's own key: registrations are written only with it.
+        node_key: SigningKey,
     }
 
     impl InstalledFixture {
@@ -1923,17 +2037,17 @@ mod tests {
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::everywhere(),
             );
+            let node_key = lillux::crypto::load_signing_key(
+                &system
+                    .join(ryeos_engine::AI_DIR)
+                    .join("node/identity/private_key.pem"),
+            )
+            .unwrap();
             Self {
                 _tmp: tmp,
                 system,
-                key,
+                node_key,
             }
-        }
-
-        fn write_signed(&self, path: &Path, body: &str) {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            let signed = lillux::signature::sign_content(body, &self.key, "#", None);
-            std::fs::write(path, signed).unwrap();
         }
 
         fn write_broken_installed_registration(&self, name: &str) -> PathBuf {
@@ -1949,10 +2063,17 @@ mod tests {
                 .join("node")
                 .join("bundles")
                 .join(format!("{name}.yaml"));
-            self.write_signed(
+            std::fs::create_dir_all(registration.parent().unwrap()).unwrap();
+            std::fs::write(
                 &registration,
-                &format!("kind: node\npath: {}\n", bundle.display()),
-            );
+                lillux::signature::sign_content(
+                    &format!("kind: node\npath: {}\n", bundle.display()),
+                    &self.node_key,
+                    "#",
+                    None,
+                ),
+            )
+            .unwrap();
             bundle
         }
     }
@@ -1992,7 +2113,7 @@ mod tests {
 
         let msg = format!("{err:#}");
         assert!(
-            msg.contains("bundle verify: load installed bundle registrations")
+            msg.contains("bundle verify: load verified installed bundle graph")
                 && msg.contains("manifest"),
             "unexpected error: {msg}"
         );
@@ -2037,6 +2158,47 @@ mod tests {
         let source = fixture.system.join("source");
         std::fs::create_dir_all(source.join(ryeos_engine::AI_DIR)).unwrap();
 
+        // One installed bundle, `dep`: a publisher-signed manifest, registered
+        // by the node.
+        let publisher = SigningKey::generate(&mut OsRng);
+        ryeos_engine::test_support::pin_signer(
+            &fixture.system,
+            &publisher.verifying_key(),
+            "publisher",
+            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerScope::everywhere(),
+        );
+        let dep = fixture
+            .system
+            .join(ryeos_engine::AI_DIR)
+            .join("bundles/dep");
+        std::fs::create_dir_all(dep.join(ryeos_engine::AI_DIR)).unwrap();
+        std::fs::write(
+            dep.join(ryeos_engine::AI_DIR).join("manifest.yaml"),
+            lillux::signature::sign_content(
+                "name: dep\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
+                &publisher,
+                "#",
+                None,
+            ),
+        )
+        .unwrap();
+        let registrations = fixture
+            .system
+            .join(ryeos_engine::AI_DIR)
+            .join("node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        std::fs::write(
+            registrations.join("dep.yaml"),
+            lillux::signature::sign_content(
+                &format!("kind: node\npath: {}\n", dep.display()),
+                &fixture.node_key,
+                "#",
+                None,
+            ),
+        )
+        .unwrap();
+
         let roots = bundle_publish_dependency_roots(
             &source.canonicalize().unwrap(),
             Vec::new(),
@@ -2044,7 +2206,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(roots.is_empty());
+        assert_eq!(roots, vec![dep.canonicalize().unwrap()]);
     }
 
     #[test]

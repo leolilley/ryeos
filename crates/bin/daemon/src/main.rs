@@ -5233,6 +5233,7 @@ async fn run(
                     Arc::new(ext)
                 },
                 write_barrier: Arc::new(write_barrier),
+                state_tasks: startup.uds_state().state_tasks(),
                 started_at: process_started,
                 started_at_iso: process_started_at.clone(),
                 catalog_health,
@@ -5908,20 +5909,22 @@ async fn run(
             }, |(state, _)| recheck_registry_legs(state, &recheck_latch, &mut recheck_mode))
             .await;
             drop(custody);
-            // Every request task still holds the application state, and with it
-            // a clone of the live Store and a possible scheduler gate. Join them
-            // (the listeners are already settled, so no new request arrives)
-            // before the scheduler database and the live Store close.
-            let request_owners_left = startup
+            // Every task spawned through the state-holding tracker (a UDS
+            // request owner, a launch) still holds the application state, and
+            // with it a clone of the live Store and a possible scheduler gate.
+            // Admission stayed open through the running-thread drain above, so
+            // a launch a finishing runtime started is in the count; join them
+            // all before the scheduler database and the live Store close.
+            let state_tasks_left = startup
                 .uds_state()
-                .join_request_owners(Duration::from_secs(
+                .join_state_tasks(Duration::from_secs(
                     process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS,
                 ))
                 .await;
-            if request_owners_left != 0 {
+            if state_tasks_left != 0 {
                 tracing::error!(
-                    request_owners_left,
-                    "in-flight UDS request tasks outlived the shutdown grace and still hold the application state"
+                    state_tasks_left,
+                    "tasks holding the application state outlived the shutdown grace"
                 );
             }
             #[cfg(feature = "scheduling")]
@@ -6163,6 +6166,28 @@ async fn dispatch_resume_intents(
 ) -> Result<()> {
     for intent in intents {
         let thread_id = intent.thread_id.clone();
+        // A live-root run resumes only while its project root is still
+        // admitted to the key that launched it. The refusal is recorded on the
+        // thread for every resume kind, so the owner sees why it ended.
+        if let Err(refusal) = ryeos_executor::execution::runner::readmit_resumed_live_project(
+            state,
+            &intent.resume_context,
+        ) {
+            tracing::error!(thread_id, error = %refusal, "resumed live project is no longer admitted");
+            let outcome = ryeos_executor::execution::launch::settle_recovery_preparation_refusal(
+                state,
+                &thread_id,
+                ryeos_executor::execution::runner::RESUME_PROJECT_NOT_ADMITTED,
+                "resume_project_admission",
+                "the project root of this run is no longer admitted to the key that launched it",
+            )?;
+            tracing::warn!(
+                thread_id,
+                ?outcome,
+                "resume project admission refusal classified"
+            );
+            continue;
+        }
         if matches!(
             intent.kind,
             reconcile::ResumeKind::OperatorContinuation | reconcile::ResumeKind::Continuation
@@ -9389,6 +9414,7 @@ async fn run_service_standalone(
             Arc::new(extensions)
         },
         write_barrier: Arc::new(write_barrier),
+        state_tasks: Default::default(),
         started_at: Instant::now(),
         started_at_iso: lillux::time::iso8601_now(),
         catalog_health: state::CatalogHealth {
@@ -10907,6 +10933,7 @@ mod node_capability_report_reader_tests {
             capacity: Default::default(),
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+            secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
         };
         report
             .sign(identity.signing_key())
