@@ -2963,6 +2963,111 @@ impl Runner {
             .map_err(|message| plan_error_body(&message))
     }
 
+    /// The sealed detached dispatch for one `delegate` call, or the error body
+    /// the model sees. The ref must be in the signed list, and the run must
+    /// have a spawn, spend and depth left; the daemon then admits the child
+    /// exactly as it would a direct launch by this key. `&mut` because the
+    /// spawn is counted here, in call order.
+    fn delegate_request(
+        &mut self,
+        operation_id: &str,
+        raw_args: &str,
+        spawn_already_counted: bool,
+        malformed: Option<&ryeos_runtime::MalformedCall>,
+    ) -> Result<Box<ryeos_runtime::callback::DispatchActionRequest>, String> {
+        if let Some(malformed) = malformed {
+            return Err(crate::delegate::error_body(&malformed_call_error(
+                malformed,
+            )));
+        }
+        let spec = self
+            .delegates
+            .as_ref()
+            .expect("delegate answered only when declared");
+        let call = crate::delegate::parse_delegate(raw_args, spec)
+            .map_err(|message| crate::delegate::error_body(&message))?;
+        if !spawn_already_counted {
+            self.harness
+                .delegate_gate()
+                .map_err(|message| crate::delegate::error_body(&message))?;
+            self.harness.record_spawn();
+        }
+        let required_cap = format!("ryeos.execute.tool.{}", call.item_ref);
+        let risk = self.harness.assess(&required_cap);
+        if risk.blocked {
+            return Err(crate::delegate::error_body(&format!(
+                "blocked by risk policy: {}",
+                call.item_ref
+            )));
+        }
+        Ok(Box::new(ryeos_runtime::callback::DispatchActionRequest {
+            thread_id: self.thread_id.clone(),
+            action: ryeos_runtime::callback::ActionPayload {
+                product_selections: Vec::new(),
+                operation_id: Some(operation_id.to_string()),
+                item_id: call.item_ref,
+                ref_bindings: std::collections::BTreeMap::new(),
+                params: call.inputs,
+                thread: "detached".to_string(),
+                call: None,
+                facets: None,
+                launch_window: None,
+            },
+            hook_dispatch: None,
+            effect_dispatch: None,
+        }))
+    }
+
+    /// The `delegate_status` tool's answer: the daemon's state and outcome
+    /// code for one handle. The daemon refuses a child this run did not
+    /// start; the refusal is the model's error.
+    async fn delegate_status_answer(&self, raw_args: &str) -> Result<Value, String> {
+        let handle = crate::delegate::parse_status(raw_args)
+            .map_err(|message| crate::delegate::error_body(&message))?;
+        let read = self
+            .callback
+            .get_delegate(&handle)
+            .await
+            .map_err(|error| crate::delegate::error_body(&format!("{error:#}")))?;
+        Ok(crate::delegate::status_report(&handle, &read))
+    }
+
+    /// Read each outstanding delegate once and give the model one notice per
+    /// delegate that has settled, recorded before the turn `notice_turn` that
+    /// shows it. A read that fails leaves the handle outstanding; it is read
+    /// again at the next boundary or at the finish wait. Returns how many
+    /// notices were given.
+    async fn deliver_settled_delegates(&mut self, notice_turn: u32) -> Result<usize, String> {
+        let mut delivered = 0;
+        for handle in self.delegates_outstanding.clone() {
+            let read = match self.callback.get_delegate(&handle).await {
+                Ok(read) => read,
+                Err(error) => {
+                    tracing::warn!(%handle, error = %format!("{error:#}"), "delegate read failed");
+                    continue;
+                }
+            };
+            if !read.settled {
+                continue;
+            }
+            let seq = self.delegate_notices_given.saturating_add(1);
+            let text = crate::delegate::notice_text(&handle, &read);
+            let input = ryeos_runtime::CognitionInput::text(crate::delegate::DELEGATE_ORIGIN, &text)
+                .with_kind(ryeos_runtime::cognition::delegate_done_kind(notice_turn, seq));
+            self.callback
+                .emit_cognition_input(&input)
+                .await
+                .map_err(|error| {
+                    format!("resume-critical delegate notice append failed: {error}")
+                })?;
+            self.messages.push(ProviderMessage::user(text));
+            self.delegate_notices_given = seq;
+            self.delegates_outstanding.retain(|outstanding| outstanding != &handle);
+            delivered += 1;
+        }
+        Ok(delivered)
+    }
+
     /// The `time_left` tool's answer, read from the run clock now.
     fn time_left_report(&self) -> Value {
         crate::run_clock::time_left_report(
@@ -3364,6 +3469,20 @@ impl Runner {
                     {
                         state = State::RecoveryRequired { error: e };
                         continue;
+                    }
+                    // Delegates that settled since the last turn are told to
+                    // the model now, once each, before the turn that shows
+                    // them. A recovered provider turn takes no new input.
+                    if self.resume_active_provider_turn.is_none()
+                        && self.delegates_polled_turn != Some(turn)
+                    {
+                        self.delegates_polled_turn = Some(turn);
+                        if let Err(error) =
+                            self.deliver_settled_delegates(turn.saturating_add(1)).await
+                        {
+                            state = State::RecoveryRequired { error };
+                            continue;
+                        }
                     }
                     State::CallingProvider
                 }
@@ -5540,6 +5659,22 @@ impl Runner {
                         (tool_name == PLAN_TOOL && self.plan.is_some())
                             .then(|| self.plan_answer(&raw_args))
                     });
+                    // `delegate_status` reads the daemon's record of a
+                    // delegate; it starts nothing.
+                    let local_report = match local_report {
+                        Some(report) => Some(report),
+                        None if tool_name == crate::directive::DELEGATE_STATUS_TOOL
+                            && self.delegates.is_some() =>
+                        {
+                            Some(self.delegate_status_answer(&raw_args).await)
+                        }
+                        None => None,
+                    };
+                    // `delegate` is a detached dispatch of a listed directive,
+                    // admitted by the daemon like any child the key could
+                    // launch; the runtime adds only its own spawn gate.
+                    let is_delegate = tool_name == crate::directive::DELEGATE_TOOL
+                        && self.delegates.is_some();
                     let mut refused = false;
                     let tool_result: RenderedToolResult = match local_report {
                         Some(Ok(report)) => self.rendered_success(&tool_name, &report),
@@ -5547,8 +5682,15 @@ impl Runner {
                             refused = true;
                             Self::rendered_error_envelope(&tool_name, body)
                         }
-                        None => match self
-                            .preflight_tool_call(
+                        None => match if is_delegate {
+                            self.delegate_request(
+                                &operation_id,
+                                &raw_args,
+                                spawn_counted,
+                                malformed.as_ref(),
+                            )
+                        } else {
+                            self.preflight_tool_call(
                                 &operation_id,
                                 &tool_name,
                                 &raw_args,
@@ -5557,8 +5699,28 @@ impl Runner {
                                 malformed.as_ref(),
                             )
                             .await
-                        {
+                        } {
                             Ok(request) => match self.callback.dispatch_action(*request).await {
+                                Ok(response) if is_delegate => {
+                                    match crate::delegate::handle_report(&response.result) {
+                                        Ok(report) => {
+                                            if let Some(handle) =
+                                                report.get("handle").and_then(Value::as_str)
+                                            {
+                                                self.delegates_outstanding
+                                                    .push(handle.to_string());
+                                            }
+                                            self.rendered_success(&tool_name, &report)
+                                        }
+                                        Err(message) => {
+                                            refused = true;
+                                            Self::rendered_error_envelope(
+                                                &tool_name,
+                                                crate::delegate::error_body(&message),
+                                            )
+                                        }
+                                    }
+                                }
                                 Ok(response) => {
                                     block_at_directive_recovery_test_cut(
                                         &self.callback,
