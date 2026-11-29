@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use lillux::crypto::VerifyingKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_node_runtime::identity::{
-    AuthorizedKeyPrincipalClass, NodeIdentity, VerifiedAuthorizedKeyGrant,
+    AuthorizedKeyPrincipalClass, NodeIdentity, OfflineConstraint, VerifiedAuthorizedKeyGrant,
     load_verified_authorized_key, matches_only_by_wildcard,
 };
 
@@ -62,6 +62,163 @@ pub struct Envelope<'a> {
     /// Check the request's time window. A continuation of an application that
     /// began inside its window is not checked against the clock again.
     pub enforce_clock: bool,
+}
+
+/// `fp:` and the bare fingerprint, normalised to the bare form.
+fn bare_fingerprint(text: &str) -> &str {
+    text.strip_prefix("fp:").unwrap_or(text)
+}
+
+/// The constraints a delegated grant carries for one operation. When the
+/// operation requires a constraint the grant must carry at least one for
+/// `spec`'s scope; every constraint for that scope must then hold: it binds a
+/// pointer the operation lists, the pointed-at argument is the string it
+/// names, and its own `not_after` has not passed at `now`. A constraint only
+/// narrows, so an operation that does not require one is still narrowed by
+/// any the grant carries.
+///
+/// An operation with a `single_use_grant` also needs every constraint to
+/// allow exactly one use and to name a `not_after`, which `not_after_ceiling`
+/// (an absolute Unix time, when the node has one) may not exceed. An operation
+/// with a `signer_bound_argument` needs that argument to name the request's
+/// own signer, and one constraint to bind exactly that pointer.
+fn check_grant_constraints(
+    spec: &OperationSpec,
+    constraints: &[OfflineConstraint],
+    arguments: &serde_json::Value,
+    signer_fingerprint: &str,
+    now: u64,
+    not_after_ceiling: Option<u64>,
+) -> Result<(), Refusal> {
+    let scope = spec.scope();
+    let scope = scope.as_str();
+    let mut applicable = constraints
+        .iter()
+        .filter(|constraint| constraint.scope == scope)
+        .peekable();
+    if applicable.peek().is_none() {
+        if spec.requires_grant_constraint {
+            return refuse(
+                RefusalReason::GrantConstraintMissing,
+                format!(
+                    "the grant carries no constraint for the scope `{scope}`, which requires one"
+                ),
+            );
+        }
+        return Ok(());
+    }
+    if let Some(pointer) = spec.signer_bound_argument {
+        let names_signer = arguments
+            .pointer(pointer)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| bare_fingerprint(value) == bare_fingerprint(signer_fingerprint));
+        if !names_signer {
+            return refuse(
+                RefusalReason::SignerBoundArgumentMismatch,
+                format!(
+                    "the request's `{pointer}` is not the signer's own key, which `{scope}` requires"
+                ),
+            );
+        }
+    }
+    let mut binds_signer_pointer = false;
+    for constraint in applicable {
+        if !spec
+            .bindable_arguments
+            .contains(&constraint.argument.as_str())
+        {
+            return refuse(
+                RefusalReason::GrantConstraintViolated,
+                format!(
+                    "the grant binds `{}`, which `{scope}` does not let a grant bind",
+                    constraint.argument
+                ),
+            );
+        }
+        binds_signer_pointer |= spec.signer_bound_argument == Some(constraint.argument.as_str());
+        if spec.single_use_grant {
+            if constraint.max_uses != 1 {
+                return refuse(
+                    RefusalReason::GrantConstraintViolated,
+                    format!(
+                        "`{scope}` takes only a single-use grant; the constraint on `{}` allows {} uses",
+                        constraint.argument, constraint.max_uses
+                    ),
+                );
+            }
+            let Some(not_after) = constraint.not_after else {
+                return refuse(
+                    RefusalReason::GrantConstraintViolated,
+                    format!(
+                        "`{scope}` takes only a grant whose constraint on `{}` names a not_after",
+                        constraint.argument
+                    ),
+                );
+            };
+            let Some(ceiling) = not_after_ceiling else {
+                return refuse(
+                    RefusalReason::GrantCeilingUnavailable,
+                    format!(
+                        "`{scope}` takes only a single-use grant, and this node's signed policy carries no limit on how long one may last"
+                    ),
+                );
+            };
+            if not_after > ceiling {
+                return refuse(
+                    RefusalReason::GrantConstraintViolated,
+                    format!(
+                        "the grant's constraint on `{}` for `{scope}` lasts longer than this node allows",
+                        constraint.argument
+                    ),
+                );
+            }
+        }
+        if constraint
+            .not_after
+            .is_some_and(|not_after| now > not_after)
+        {
+            return refuse(
+                RefusalReason::GrantConstraintViolated,
+                format!(
+                    "the grant's constraint on `{}` for `{scope}` has expired",
+                    constraint.argument
+                ),
+            );
+        }
+        let held = arguments
+            .pointer(&constraint.argument)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| value == constraint.equals);
+        if !held {
+            return refuse(
+                RefusalReason::GrantConstraintViolated,
+                format!(
+                    "the request's `{}` is not the value the grant binds for `{scope}`",
+                    constraint.argument
+                ),
+            );
+        }
+    }
+    if let Some(pointer) = spec.signer_bound_argument
+        && !binds_signer_pointer
+    {
+        return refuse(
+            RefusalReason::GrantConstraintMissing,
+            format!("no constraint of the grant binds `{pointer}` for the scope `{scope}`"),
+        );
+    }
+    Ok(())
+}
+
+/// The fewest uses any constraint of the grant allows for `scope`, which is
+/// how many uses the grant has for it; `None` when it carries no constraint
+/// for the scope.
+pub(super) fn smallest_max_uses(constraints: &[OfflineConstraint], scope: &str) -> Option<u32> {
+    constraints
+        .iter()
+        .filter(|constraint| constraint.scope == scope)
+        .map(|constraint| constraint.max_uses)
+        .min()
 }
 
 fn refuse<T>(reason: RefusalReason, detail: impl Into<String>) -> Result<T, Refusal> {
@@ -145,6 +302,17 @@ impl Envelope<'_> {
                     format!("`{}` may be signed only by the local operator", spec.id),
                 );
             }
+            if spec.operator_issued_grant {
+                self.check_issued_by_operator_owner(grant)?;
+            }
+            check_grant_constraints(
+                spec,
+                &grant.offline_constraints,
+                &body.arguments,
+                &body.signer_fingerprint,
+                self.now,
+                self.grant_not_after_ceiling(),
+            )?;
             if spec.authority_bearing {
                 match delegated_remote_operations(self.app_root) {
                     Ok(delegated) if delegated.contains(spec.id) => {}
@@ -175,9 +343,50 @@ impl Envelope<'_> {
         check_shape(spec, body)
     }
 
+    /// The latest `not_after`, as an absolute Unix time, a single-use grant's
+    /// constraint may carry. This is where the node's own bound on how far
+    /// ahead a delegated grant may reach plugs in: it is node data, and no
+    /// such data exists yet, so no bound is applied.
+    fn grant_not_after_ceiling(&self) -> Option<u64> {
+        super::table::grant_not_after_ceiling()
+    }
+
+    /// The grant must have been asked for by an active key of the principal
+    /// that owns the node's operator key: only the operator's own side may
+    /// delegate the right to join a key to the operator.
+    fn check_issued_by_operator_owner(
+        &self,
+        grant: &VerifiedAuthorizedKeyGrant,
+    ) -> Result<(), Refusal> {
+        let reason = RefusalReason::KeyLinkGrantNotOperatorIssued;
+        let operator = local_operator(self.app_root).map_err(|error| {
+            Refusal::retryable(
+                reason,
+                format!("the local operator identity cannot be read: {error:#}"),
+            )
+        })?;
+        let Some((operator_fingerprint, _)) = operator else {
+            return refuse(reason, "this node has no operator to have issued the grant");
+        };
+        let trust = ryeos_engine::trust::TrustStore::load_node_registry(self.app_root).map_err(
+            |error| {
+                Refusal::retryable(
+                    reason,
+                    format!("the node's signer registry cannot be read: {error}"),
+                )
+            },
+        )?;
+        crate::key_link::ensure_issued_by_operator_owner(
+            &trust,
+            &operator_fingerprint,
+            &grant.authorized_by.principal,
+        )
+        .or_else(|detail| refuse(reason, detail))
+    }
+
     /// The signer's grant, or `None` for the local operator, whose authority
     /// is the key on this node's volume.
-    fn admit_signer(
+    pub(super) fn admit_signer(
         &self,
         request: &SignedRequest,
     ) -> Result<Option<VerifiedAuthorizedKeyGrant>, Refusal> {
@@ -392,4 +601,220 @@ pub fn wildcard_only_grants(app_root: &Path, node: &NodeIdentity) -> Vec<Wildcar
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const SCOPE: &str = "ryeos.offline.node.key.link";
+    const POINTER: &str = "/link/body/key";
+
+    fn signer() -> String {
+        "ab".repeat(32)
+    }
+
+    fn signer_key() -> String {
+        format!("fp:{}", signer())
+    }
+
+    fn constraint(equals: &str, not_after: Option<u64>) -> OfflineConstraint {
+        OfflineConstraint {
+            scope: SCOPE.to_owned(),
+            argument: POINTER.to_owned(),
+            equals: equals.to_owned(),
+            max_uses: 1,
+            not_after,
+        }
+    }
+
+    fn arguments_for(key: &str) -> serde_json::Value {
+        json!({ "link": { "body": { "key": key } } })
+    }
+
+    /// The constraints against `node.key.link`, signed by `signer()`.
+    fn check(
+        constraints: &[OfflineConstraint],
+        arguments: &serde_json::Value,
+        now: u64,
+    ) -> Result<(), Refusal> {
+        check_grant_constraints(
+            lookup("node.key.link").unwrap(),
+            constraints,
+            arguments,
+            &signer(),
+            now,
+            Some(u64::MAX),
+        )
+    }
+
+    fn reason(result: Result<(), Refusal>) -> RefusalReason {
+        result.unwrap_err().reason
+    }
+
+    #[test]
+    fn a_grant_without_a_constraint_is_refused_where_one_is_required() {
+        let arguments = arguments_for(&signer_key());
+        assert_eq!(
+            reason(check(&[], &arguments, 10)),
+            RefusalReason::GrantConstraintMissing
+        );
+        let other_scope = OfflineConstraint {
+            scope: "ryeos.offline.node.allow-restart".to_owned(),
+            ..constraint(&signer_key(), Some(100))
+        };
+        assert_eq!(
+            reason(check(&[other_scope], &arguments, 10)),
+            RefusalReason::GrantConstraintMissing
+        );
+        check_grant_constraints(
+            lookup("node.allow-restart").unwrap(),
+            &[],
+            &arguments,
+            &signer(),
+            10,
+            None,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_signer_bound_argument_must_name_the_signers_own_key() {
+        let constraints = [constraint(&signer_key(), Some(100))];
+        check(&constraints, &arguments_for(&signer_key()), 10).unwrap();
+        // The bare fingerprint names the same key.
+        check(
+            &[constraint(&signer(), Some(100))],
+            &arguments_for(&signer()),
+            10,
+        )
+        .unwrap();
+        let other = format!("fp:{}", "cd".repeat(32));
+        for arguments in [
+            arguments_for(&other),
+            json!({ "link": { "body": {} } }),
+            json!({ "link": { "body": { "key": 7 } } }),
+            json!({}),
+        ] {
+            // Even a grant that binds exactly that other key does not admit it.
+            assert_eq!(
+                reason(check(&[constraint(&other, Some(100))], &arguments, 10)),
+                RefusalReason::SignerBoundArgumentMismatch,
+                "{arguments}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_constraint_admits_only_the_bound_argument() {
+        let other = format!("fp:{}", "cd".repeat(32));
+        assert_eq!(
+            reason(check(
+                &[constraint(&other, Some(100))],
+                &arguments_for(&signer_key()),
+                10
+            )),
+            RefusalReason::GrantConstraintViolated
+        );
+    }
+
+    #[test]
+    fn an_expired_constraint_is_refused() {
+        let arguments = arguments_for(&signer_key());
+        let constraints = [constraint(&signer_key(), Some(100))];
+        check(&constraints, &arguments, 100).unwrap();
+        assert_eq!(
+            reason(check(&constraints, &arguments, 101)),
+            RefusalReason::GrantConstraintViolated
+        );
+    }
+
+    #[test]
+    fn a_single_use_operation_refuses_many_uses_and_a_missing_not_after() {
+        let arguments = arguments_for(&signer_key());
+        let mut many = constraint(&signer_key(), Some(100));
+        many.max_uses = 2;
+        assert_eq!(
+            reason(check(&[many], &arguments, 10)),
+            RefusalReason::GrantConstraintViolated
+        );
+        assert_eq!(
+            reason(check(&[constraint(&signer_key(), None)], &arguments, 10)),
+            RefusalReason::GrantConstraintViolated
+        );
+    }
+
+    #[test]
+    fn a_single_use_grant_is_refused_while_the_node_has_no_ceiling() {
+        let arguments = arguments_for(&signer_key());
+        let constraints = [constraint(&signer_key(), Some(100))];
+        assert_eq!(
+            reason(check_grant_constraints(
+                lookup("node.key.link").unwrap(),
+                &constraints,
+                &arguments,
+                &signer(),
+                10,
+                None,
+            )),
+            RefusalReason::GrantCeilingUnavailable
+        );
+    }
+
+    #[test]
+    fn the_not_after_ceiling_bounds_a_single_use_constraint() {
+        let arguments = arguments_for(&signer_key());
+        let constraints = [constraint(&signer_key(), Some(100))];
+        let with_ceiling = |ceiling| {
+            check_grant_constraints(
+                lookup("node.key.link").unwrap(),
+                &constraints,
+                &arguments,
+                &signer(),
+                10,
+                ceiling,
+            )
+        };
+        with_ceiling(Some(100)).unwrap();
+        assert_eq!(
+            reason(with_ceiling(Some(99))),
+            RefusalReason::GrantConstraintViolated
+        );
+    }
+
+    #[test]
+    fn every_constraint_for_the_scope_must_hold() {
+        let arguments = arguments_for(&signer_key());
+        let other = format!("fp:{}", "cd".repeat(32));
+        let constraints = [
+            constraint(&signer_key(), Some(100)),
+            constraint(&other, Some(100)),
+        ];
+        assert_eq!(
+            reason(check(&constraints, &arguments, 10)),
+            RefusalReason::GrantConstraintViolated
+        );
+    }
+
+    #[test]
+    fn a_constraint_on_an_unbindable_pointer_never_holds() {
+        let unbindable = OfflineConstraint {
+            argument: "/link/body/principal".to_owned(),
+            ..constraint("pid:x", Some(100))
+        };
+        assert_eq!(
+            reason(check(&[unbindable], &arguments_for(&signer_key()), 10)),
+            RefusalReason::GrantConstraintViolated
+        );
+    }
+
+    #[test]
+    fn the_uses_a_grant_has_are_the_smallest_any_constraint_allows() {
+        let mut two = constraint(&signer_key(), Some(100));
+        two.max_uses = 2;
+        let constraints = [two, constraint(&signer_key(), Some(100))];
+        assert_eq!(smallest_max_uses(&constraints, SCOPE), Some(1));
+        assert_eq!(smallest_max_uses(&constraints, "other"), None);
+    }
 }

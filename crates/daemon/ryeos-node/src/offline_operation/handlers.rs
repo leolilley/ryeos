@@ -385,9 +385,10 @@ impl AuthorizeClientArguments {
             !self.scopes.iter().any(|scope| scope.contains('*')),
             "a delegated grant names exact scopes; wildcards are refused"
         );
-        // Offline-operation scopes are granted only by the node's local
-        // operator: a delegated grant cannot widen who may sign them.
-        ryeos_node_runtime::identity::reject_offline_scopes(&self.scopes)?;
+        // Offline-operation scopes, and the scope that stops the node, are
+        // granted only by the node's local operator: a delegated grant cannot
+        // widen who may sign or stop.
+        ryeos_node_runtime::identity::reject_offline_grant_scopes(&self.scopes)?;
         ryeos_node_runtime::identity::validate_canonical_site_id(&self.origin_site_id)
             .context("origin site id is not canonical")?;
         Ok(())
@@ -1532,7 +1533,10 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &ctx.request.signer_fingerprint,
             Some(ctx.request_digest.to_owned()),
         ),
+        offline_constraints: Vec::new(),
     };
+    // The table decides which arguments a grant may bind.
+    super::table::validate_grant_constraints(&terms.offline_constraints)?;
     let subject = match arguments.class {
         GrantClass::RemoteNode => ryeos_node_runtime::identity::AuthorizedKeySubject::RemoteNode {
             origin_site_id: &arguments.origin_site_id,
@@ -1797,14 +1801,21 @@ pub(super) fn key_link(ctx: &HandlerContext<'_>) -> Result<Value> {
     arguments.validate()?;
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
         .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
-    let outcome = crate::key_link::link_key(
-        ctx.app_root,
-        ctx.node,
-        &trust,
-        arguments.link,
-        lillux::time::unix_secs_now(),
-    )?;
-    Ok(serde_json::to_value(outcome)?)
+    // A delegated request names the grant it was signed under, and the
+    // receipt records it.
+    let grant_digest = ctx.request.signer_grant_digest.clone();
+    let linked_at = lillux::time::unix_secs_now();
+    let outcome =
+        crate::key_link::link_key(ctx.app_root, ctx.node, &trust, arguments.link, linked_at)?;
+    let linked_key = outcome.key.clone();
+    let mut receipt = serde_json::to_value(outcome)?;
+    let fields = receipt
+        .as_object_mut()
+        .context("the link outcome is not a JSON object")?;
+    fields.insert("grant_digest".to_owned(), json!(grant_digest));
+    fields.insert("linked_key".to_owned(), json!(linked_key));
+    fields.insert("linked_at".to_owned(), json!(linked_at));
+    Ok(receipt)
 }
 
 pub(super) fn key_unlink(ctx: &HandlerContext<'_>) -> Result<Value> {

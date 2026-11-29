@@ -732,6 +732,7 @@ mod tests {
             errors: None,
             error: None,
             cost: None,
+            failure: None,
             node_costs: Vec::new(),
             hook_costs: Vec::new(),
         };
@@ -777,6 +778,7 @@ mod tests {
             event: "graph_started".into(),
             result: ryeos_engine::hooks::HookResultMode::Discard,
             condition: ryeos_runtime::ExpressionCondition::Absent,
+            steer: None,
             action: json!({"item_id":"tool:test/probe-dynamic-products","ref_bindings":{},"params":{}}),
         });
         plan.operator.dispatch_caps = vec!["ryeos.execute.tool.test/probe-dynamic-products".into()];
@@ -881,6 +883,7 @@ mod tests {
             errors: None,
             error: None,
             cost: None,
+            failure: None,
             node_costs: Vec::new(),
             hook_costs: Vec::new(),
         };
