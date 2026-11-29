@@ -1189,9 +1189,6 @@ async fn fetch_node_key(
 
 /// The registry's index entry must say what the verified record and
 /// publication manifest say. The index is a hint; these are the authority.
-/// `node_major_minor` is not compared: neither the record nor the manifest
-/// carries the serving node's build series, so there is nothing verified to
-/// compare it with.
 fn check_entry_against_publication(
     entry: &IndexEntry,
     verified: &VerifiedPublication,

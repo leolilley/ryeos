@@ -910,7 +910,6 @@ fn indexed_entry(verified: &VerifiedPublication) -> IndexEntry {
         version: verified.manifest.bundle_version.clone(),
         publisher: verified.manifest.publisher_fingerprint.clone(),
         requires: Vec::new(),
-        node_major_minor: "0.5".to_owned(),
         not_after: verified.served.record.not_after.clone(),
     }
 }
