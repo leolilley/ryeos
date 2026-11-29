@@ -19,11 +19,13 @@ use ryeos_api::routes::response_modes::ResponseModeRegistry;
 use ryeos_api::routes::webhook_dedupe::WebhookDedupeStore;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::HandlerError;
-use ryeos_app::route_raw::{RawLimits, RawRequest, RawRequestBody, RawResponseSpec, RawRouteSpec};
 use ryeos_app::service_registry::ServiceRegistry;
 use ryeos_app::state::AppState;
 use ryeos_engine::contracts::{
     EffectivePrincipal, ExecutionHints, PlanContext, Principal, ProjectContext,
+};
+use ryeos_engine::route_raw::{
+    RawLimits, RawRequest, RawRequestBody, RawResponseSpec, RawRouteSpec,
 };
 use ryeos_executor::executor::{
     ExecutionContext, ExecutionMode, ServiceRecordingAuthoritySource, ServiceRecordingContext,
@@ -260,6 +262,7 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
         },
         source_file: "/test/identity-public-key.yaml".into(),
         authority: None,
+        public: false,
     };
     let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
     let table = ryeos_api::routes::build_route_table(&[raw], &modes)
@@ -270,6 +273,7 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
     let api_state = ApiState {
         app: publication.app().clone(),
         route_table: Arc::new(table),
+        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
         publication: Some(publication),
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
     };
@@ -330,6 +334,7 @@ async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity(
         },
         source_file: "/test/identity-public-key-failure.yaml".into(),
         authority: None,
+        public: false,
     };
     let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
     let table = ryeos_api::routes::build_route_table(&[raw], &modes)
@@ -337,6 +342,7 @@ async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity(
     let api_state = ApiState {
         app: Arc::new(state.clone()),
         route_table: Arc::new(table),
+        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
         publication: None,
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
     };

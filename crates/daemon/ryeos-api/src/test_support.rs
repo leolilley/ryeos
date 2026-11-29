@@ -276,6 +276,7 @@ fn build_app_state(
         controller_lifetime,
         extensions: Arc::new(ryeos_app::extension_state::ExtensionState::new()),
         write_barrier: Arc::new(write_barrier),
+        state_tasks: Default::default(),
         started_at: std::time::Instant::now(),
         started_at_iso: String::new(),
         catalog_health: ryeos_app::state::CatalogHealth {

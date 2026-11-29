@@ -159,6 +159,9 @@ pub struct ActionSuccess {
     /// through the unary callback boundary and therefore carry `None` here;
     /// unary, retry, and foreach actions always carry it.
     pub dispatch: Option<ryeos_runtime::callback_contract::RuntimeDispatchEvidence>,
+    /// What the followed directive child's recorded tool calls show it read
+    /// (`dispatch.reads`), when the daemon projected it. `None` otherwise.
+    pub reads: Option<ryeos_runtime::envelope::FollowReads>,
 }
 
 impl ActionSuccess {
@@ -173,6 +176,7 @@ impl ActionSuccess {
             child_thread_id: None,
             replayed_from: None,
             dispatch: None,
+            reads: None,
         }
     }
 }
@@ -323,6 +327,7 @@ pub async fn dispatch_action(
             child_thread_id: None,
             replayed_from: retained.replayed_from,
             dispatch: None,
+            reads: None,
         }),
         None => classify_callback_result(response.result, item_id, &response.thread),
     };
@@ -646,6 +651,8 @@ struct FollowResultEnvelope {
     status: RuntimeResultStatus,
     result: Value,
     cost: Value,
+    #[serde(default)]
+    reads: Option<ryeos_runtime::envelope::FollowReads>,
 }
 
 /// A followed worker child's settled value is its own outcome record: an
@@ -693,6 +700,7 @@ fn failure_code_outcome(
     Some(json!({
         "outcome_kind": ryeos_runtime::envelope::status_outcome_kind(status),
         "failure_code": failure.code,
+        "failure_origin": failure.origin.as_str(),
         "child_thread_id": child_thread_id,
         "status": status.as_str(),
         "result": result,
@@ -747,7 +755,13 @@ fn classify_follow_envelope_value(value: Value) -> Result<ClassifiedFollowEnvelo
         status,
         result,
         cost,
+        reads,
     } = envelope;
+    if let Some(reads) = &reads {
+        reads
+            .validate()
+            .map_err(|error| format!("malformed follow result envelope reads: {error}"))?;
+    }
 
     if projection != ryeos_runtime::envelope::FOLLOW_ACTION_RESULT_PROJECTION {
         return Err(format!(
@@ -789,6 +803,7 @@ fn classify_follow_envelope_value(value: Value) -> Result<ClassifiedFollowEnvelo
             child_thread_id: Some(envelope_child_thread_id),
             replayed_from: None,
             dispatch: None,
+            reads,
         })
     } else {
         let structured_failure = parse_runtime_failure(&result);
@@ -989,6 +1004,7 @@ fn classify_native_runtime_envelope(
                 child_thread_id: None,
                 replayed_from,
                 dispatch: None,
+                reads: None,
             }),
             Err(diagnostic) => malformed_native_runtime_failure(diagnostic, cost),
         }
@@ -1062,6 +1078,7 @@ fn classify_subprocess_envelope(value: Value) -> ActionOutcome {
             child_thread_id: None,
             replayed_from,
             dispatch: None,
+            reads: None,
         })
     } else {
         ActionOutcome::Failure(ActionFailure {
@@ -2013,7 +2030,8 @@ mod tests {
             RuntimeResultStatus::Failed,
             json!({
                 "kind": "runtime_failure",
-                "version": 1,
+                "version": 2,
+                "origin": "platform",
                 "code": "provider_accounting_invalid",
                 "summary": "precise child failure",
                 "diagnostic_locator": {
@@ -2065,6 +2083,7 @@ mod tests {
                 "kind": "runtime_failure",
                 "version": 99,
                 "code": "provider_protocol_error",
+                "origin": "platform",
                 "summary": "future contract",
                 "diagnostic_locator": {
                     "thread_id": "T-future",
@@ -2507,6 +2526,7 @@ mod tests {
                 "kind": "runtime_failure",
                 "version": 99,
                 "code": "provider_protocol_error",
+                "origin": "platform",
                 "summary": "future contract",
                 "diagnostic_locator": {
                     "thread_id": "T-native-child",
@@ -2662,10 +2682,15 @@ mod tests {
     }
 
     fn structured_failure_value(code: &str) -> Value {
+        structured_failure_with_origin(code, "platform")
+    }
+
+    fn structured_failure_with_origin(code: &str, origin: &str) -> Value {
         json!({
             "kind": ryeos_runtime::RUNTIME_FAILURE_KIND,
-            "version": 1,
+            "version": ryeos_runtime::RUNTIME_FAILURE_VERSION,
             "code": code,
+            "origin": origin,
             "summary": "the provider refused the request",
             "diagnostic_locator": {
                 "thread_id": "T-follow-child",
@@ -2689,9 +2714,41 @@ mod tests {
             .expect("a failure-code outcome record");
         assert_eq!(outcome["outcome_kind"], "failed");
         assert_eq!(outcome["failure_code"], "provider_context_length_exceeded");
+        assert_eq!(outcome["failure_origin"], "platform");
         assert_eq!(outcome["status"], "failed");
         assert_eq!(outcome["child_thread_id"], "T-follow-child");
         assert_eq!(outcome["result"], result);
+    }
+
+    #[test]
+    fn an_author_failure_with_a_platform_looking_code_is_told_apart_by_its_origin() {
+        let platform = structured_failure_value("depth_limit_exceeded");
+        let author = structured_failure_with_origin("depth_limit_exceeded", "author");
+        let outcome_of = |result: Value| {
+            let classified = classify_follow_envelope(canonical_follow_envelope(
+                false,
+                RuntimeResultStatus::Failed,
+                result,
+            ))
+            .expect("canonical failed follow envelope");
+            expect_action_failure(classified.outcome)
+                .outcome
+                .expect("a failure-code outcome record")
+        };
+        let platform = outcome_of(platform);
+        let author = outcome_of(author);
+        assert_eq!(platform["failure_code"], author["failure_code"]);
+        assert_eq!(platform["failure_origin"], "platform");
+        assert_eq!(author["failure_origin"], "author");
+    }
+
+    #[test]
+    fn a_version_one_failure_without_an_origin_is_refused() {
+        let mut v1 = structured_failure_value("provider_context_length_exceeded");
+        v1["version"] = json!(1);
+        v1.as_object_mut().unwrap().remove("origin");
+        assert!(runtime_failure_contract_error(&v1).is_some());
+        assert!(parse_runtime_failure(&v1).is_none());
     }
 
     #[test]

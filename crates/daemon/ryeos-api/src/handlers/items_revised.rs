@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ryeos_app::handler_context::HandlerContext;
-use ryeos_app::item_revised::{ItemRevised, PublishedHeads, announce};
+use ryeos_app::item_revised::{PublishedHeads, RevisedAt, announce};
 use ryeos_app::state::AppState;
 use ryeos_engine::trust::{EndorsementIndex, EndorsementLedger, EndorsementTarget};
 use ryeos_executor::executor::ServiceAvailability;
@@ -76,11 +76,14 @@ fn coded_refusal(error: anyhow::Error, fallback: &str, status: u16) -> HandlerEr
     refusal(&code, status, format!("{error:#}"))
 }
 
-fn require_operator_call(ctx: &HandlerContext) -> HandlerResult<()> {
+/// A revision is announced only on a request made to this node directly, by
+/// a fingerprinted key: never a forwarded or delegated one, whatever key it
+/// carries. Which checkout the key may name is admission's question.
+fn require_direct_call(ctx: &HandlerContext) -> HandlerResult<()> {
     ctx.require_verified()?;
     if ctx.authenticated_origin_site_id.is_some() || ctx.delegated_via.is_some() {
         return Err(HandlerError::Forbidden(
-            "a revision is announced only on the node's own operator's request, not a forwarded one"
+            "a revision is announced only on a request made to this node directly, not a forwarded one"
                 .into(),
         ));
     }
@@ -93,12 +96,8 @@ fn require_operator_call(ctx: &HandlerContext) -> HandlerResult<()> {
         })
 }
 
-fn project_root(project_path: &str) -> HandlerResult<(PathBuf, String)> {
-    let root = std::fs::canonicalize(project_path).map_err(|error| {
-        HandlerError::BadRequest(format!(
-            "project_path `{project_path}` is not readable: {error}"
-        ))
-    })?;
+/// The admitted canonical root and its project key.
+fn project_root(root: PathBuf, project_path: &str) -> HandlerResult<(PathBuf, String)> {
     if !root.join(ryeos_engine::AI_DIR).is_dir() {
         return Err(HandlerError::BadRequest(format!(
             "`{project_path}` is not a project: it has no {} directory",
@@ -110,9 +109,9 @@ fn project_root(project_path: &str) -> HandlerResult<(PathBuf, String)> {
     Ok((root, key))
 }
 
-fn event(project: &str, item_ref: &str, digest: Option<String>, revision: u64) -> ItemRevised {
-    ItemRevised {
-        project: Some(project.to_owned()),
+fn event(project: &str, item_ref: &str, digest: Option<String>, revision: u64) -> RevisedAt {
+    RevisedAt {
+        checkout: project.to_owned(),
         item_ref: item_ref.to_owned(),
         digest,
         revision,
@@ -127,7 +126,7 @@ fn recorded_changes(
     root: &Path,
     project: &str,
     item_refs: &[String],
-) -> HandlerResult<Vec<ItemRevised>> {
+) -> HandlerResult<Vec<RevisedAt>> {
     let heads = RevisionHeads::for_reader(&state.config.app_root, *state.identity.verifying_key());
     let mut events = Vec::with_capacity(item_refs.len());
     for item_ref in item_refs {
@@ -177,7 +176,7 @@ fn endorsed_changes(
     project: &str,
     caller: &str,
     digest: &str,
-) -> HandlerResult<Vec<ItemRevised>> {
+) -> HandlerResult<Vec<RevisedAt>> {
     let ledger = EndorsementLedger::load(&state.config.app_root, state.identity.verifying_key())
         .map_err(|error| HandlerError::Internal(error.to_string()))?;
     if ledger.is_revoked(digest) {
@@ -243,7 +242,7 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
-    require_operator_call(&ctx)?;
+    require_direct_call(&ctx)?;
     if req.item_refs.len() > MAX_ITEM_REFS {
         return Err(HandlerError::BadRequest(format!(
             "a request names at most {MAX_ITEM_REFS} items"
@@ -256,14 +255,27 @@ pub async fn handle(
                 .into(),
         ));
     }
+    // The project path names a live directory on the host, so it is admitted
+    // like any other live project path.
+    let admitted = ryeos_app::live_project_path::admit_handler_live_path(
+        &state,
+        &ctx,
+        Path::new(&req.project_path),
+    )?
+    .canonical;
     let work_state = state.clone();
     let caller = ctx.fingerprint.clone();
-    let events = tokio::task::spawn_blocking(move || {
-        let (root, project) = project_root(&req.project_path)?;
-        match req.endorsement.as_deref() {
+    let (events, identity) = tokio::task::spawn_blocking(move || {
+        let (root, project) = project_root(admitted, &req.project_path)?;
+        let events = match req.endorsement.as_deref() {
             Some(digest) => endorsed_changes(&work_state, &root, &project, &caller, digest),
             None => recorded_changes(&work_state, &root, &project, &req.item_refs),
-        }
+        }?;
+        // The identity the node's registry holds for the checkout, which is
+        // what admission matched; never derived from the caller's key.
+        let identity =
+            ryeos_app::live_project_path::registered_identity_for_checkout(&work_state, &root);
+        Ok::<_, HandlerError>((events, identity))
     })
     .await
     .map_err(|error| HandlerError::Internal(format!("announce task failed: {error}")))??;
@@ -278,7 +290,7 @@ pub async fn handle(
                 "digest": event.digest,
                 "revision": event.revision,
             });
-            announce(hub, &cursor, event);
+            announce(hub, &cursor, identity.clone(), event);
             summary
         })
         .collect();

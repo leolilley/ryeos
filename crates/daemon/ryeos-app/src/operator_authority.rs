@@ -121,6 +121,52 @@ fn require_speaks_for_operator_owner(state: &AppState, key: &str) -> anyhow::Res
     ))
 }
 
+/// The key a plan was requested by: a local principal's own key, or a
+/// delegated request's calling key.
+pub fn requesting_key(requested_by: &ryeos_engine::contracts::EffectivePrincipal) -> &str {
+    match requested_by {
+        ryeos_engine::contracts::EffectivePrincipal::Local(principal) => {
+            principal.fingerprint.as_str()
+        }
+        ryeos_engine::contracts::EffectivePrincipal::Delegated(delegated) => {
+            delegated.caller_fingerprint.as_str()
+        }
+    }
+}
+
+/// Whether `key` (`fp:<hex>`) is the node's operator, judged by the key alone
+/// at `now_secs`: the configured operator key itself, or a key that speaks for
+/// the owner the operator key acts for. A key link that has expired by
+/// `now_secs` ends the relation. A failure to load the operator identity or to
+/// resolve either owner is never the operator.
+///
+/// This is the one key-only operator judgement. It is for places with no
+/// request context to read a grant class from (a launch plan, a resumed run);
+/// a handler judges its caller with [`require_admitted_operator`].
+pub fn is_admitted_operator_key(
+    app_root: &std::path::Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+    key: &str,
+    now_secs: u64,
+) -> bool {
+    let Ok(operator) =
+        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
+    else {
+        return false;
+    };
+    let operator_key = operator.principal_id();
+    if key == operator_key {
+        return true;
+    }
+    let Ok(operator_owner) = trust_store.owner_for_at(&operator_key, now_secs) else {
+        return false;
+    };
+    matches!(
+        trust_store.owner_for_at(key, now_secs),
+        Ok(owner) if owner.principal == operator_owner.principal
+    )
+}
+
 /// Require the app root's exact local configured operator.
 pub fn require_local_configured_operator(
     state: &AppState,
@@ -140,7 +186,7 @@ pub fn require_local_configured_operator(
     let operator =
         ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&state.config.app_root)
             .context("load configured local operator identity")?;
-    if context.fingerprint != operator.principal_id() {
+    if !operator.is_key(&context.fingerprint) {
         return Err(not_operator(
             "local_operator_required",
             "local action requires the configured local operator",
@@ -175,6 +221,25 @@ pub fn disclosure_class_for(
         return DisclosureClass::Operator;
     }
     DisclosureClass::Principal
+}
+
+/// The disclosure class of a live session that holds only a key: the node's
+/// configured local operator key is the operator, any other key is a
+/// principal. A session carries no origin context, so a forwarded remote
+/// principal is never the operator here. The class comes from the key alone,
+/// never from a flag the session carries. A failure to load the operator is
+/// not the operator.
+pub fn disclosure_class_for_key(
+    state: &AppState,
+    key: &str,
+) -> ryeos_node_runtime::disclosure::DisclosureClass {
+    use ryeos_node_runtime::disclosure::DisclosureClass;
+    match ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
+        &state.config.app_root,
+    ) {
+        Ok(operator) if operator.is_key(key) => DisclosureClass::Operator,
+        _ => DisclosureClass::Principal,
+    }
 }
 
 /// Require either the exact local operator or a verified, origin-bound
@@ -212,6 +277,28 @@ pub fn require_admitted_operator(
             "action requires an authenticated admitted-operator class",
         )),
     }
+}
+
+/// Admit the operator, or this node acting as itself. A node-owned schedule
+/// fire presents the node's own principal as a verified caller with no
+/// authenticated class and no forwarding origin. Any other key, including a
+/// remote node's, is held to the operator rule and refused like a member.
+pub fn require_admitted_operator_or_this_node(
+    state: &AppState,
+    context: &HandlerContext,
+) -> anyhow::Result<()> {
+    let is_this_node = context.require_verified().is_ok()
+        && context.authenticated_origin_site_id.is_none()
+        && matches!(
+            context.authorized_key_class,
+            None | Some(AuthorizedKeyPrincipalClass::LocalClient)
+        )
+        && (context.fingerprint == state.identity.principal_id()
+            || context.fingerprint == state.identity.fingerprint());
+    if is_this_node {
+        return Ok(());
+    }
+    require_admitted_operator(state, context).map(drop)
 }
 
 fn remote_principal_fingerprint(context: &HandlerContext) -> anyhow::Result<String> {
