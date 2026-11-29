@@ -102,6 +102,11 @@ pub(crate) async fn reach(params: &Value) -> Result<Value> {
 /// then holds, then ends without launching, which drops what it owned.
 pub(crate) const SUCCESSOR_LAUNCH_PHASE: &str = "successor_launch_started";
 
+/// Whether the qualifying parent selected this daemon-side phase.
+pub(crate) fn selects(phase: &str) -> bool {
+    GATE.get().is_some_and(|gate| gate.selected == phase)
+}
+
 pub(crate) async fn reach_in_daemon(phase: &str) -> Result<()> {
     let Some(gate) = GATE.get() else {
         return Ok(());
@@ -109,7 +114,7 @@ pub(crate) async fn reach_in_daemon(phase: &str) -> Result<()> {
     if gate.selected != phase {
         return Ok(());
     }
-    park_reached(gate, phase, LAUNCH_HOLD_SECS)
+    park_reached(gate, phase, REQUEST_HOLD_SECS)
         .await
         .map(|_| ())
 }
@@ -119,13 +124,6 @@ pub(crate) async fn reach_in_daemon(phase: &str) -> Result<()> {
 /// it, and well inside the grace so a loaded runner cannot push the join past
 /// its deadline.
 const REQUEST_HOLD_SECS: u64 = ryeos_app::process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS / 2;
-
-/// How long a parked launch task outlives the stop signal. A launch task is
-/// not waited on by the drain (the running runtimes are), so the stop reaches
-/// the join and the Store close while a short hold has already ended; the hold
-/// runs to one second short of the grace the join is bounded by, which is
-/// still inside the join's deadline because the join begins after the signal.
-const LAUNCH_HOLD_SECS: u64 = ryeos_app::process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS - 1;
 
 async fn park_reached(gate: &RuntimePhaseCutGate, phase: &str, hold_secs: u64) -> Result<Value> {
     if gate.reached.swap(true, Ordering::AcqRel) {

@@ -1501,16 +1501,22 @@ fn spawn_machine_continuation_launch(
     // a pointer here rather than the whole successor launch.
     let launch = state.state_tasks.spawn(async move {
         use ryeos_executor::execution::launch::SuccessorLaunchOutcome;
-        // Feature-only qualification boundary: the task is admitted and has not
-        // begun its launch. An orderly stop parks here, so the stop is proven to
-        // land while a real successor launch task holds the application state.
+        // Feature-only qualification boundary, placed where the real window is.
+        // The shutdown drain waits for launch claims, so while this task owns
+        // its claim the drain covers it. The claim is released as soon as the
+        // task lets it go, and from then until the task's own captures drop it
+        // still holds the application state, and with it the live Store. The
+        // boundary releases the claim first and then parks holding the state,
+        // so an orderly stop is proven to land in exactly that window.
         #[cfg(feature = "crash-qualification-test-support")]
-        if let Err(error) =
-            runtime_phase_cut::reach_in_daemon(runtime_phase_cut::SUCCESSOR_LAUNCH_PHASE).await
-        {
+        if runtime_phase_cut::selects(runtime_phase_cut::SUCCESSOR_LAUNCH_PHASE) {
+            drop(prepared);
+            let _state = &st;
+            let ended =
+                runtime_phase_cut::reach_in_daemon(runtime_phase_cut::SUCCESSOR_LAUNCH_PHASE).await;
             tracing::info!(
                 successor_id = %successor_id,
-                error = %error,
+                outcome = ?ended.map_err(|error| error.to_string()),
                 "machine continuation: successor launch ended by daemon shutdown before it began"
             );
             return;
