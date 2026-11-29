@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T03:49:19Z:82890d0ad65b941fa737b60a801ecd2c1bc36079114532bf6a878e0afd7aee18:wakuq7V/iL+3CGjJNhu/36Tx3+QhpyupHFXk17gdPKzKctgPqtMGNvJMBkgwMZbDtVIebNdsXDzo5lLKUJE2BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T03:59:10Z:05c704cb3e467774174c44f8bd1523eae07e52205121fce89b1bcee8d86d6b4e:poJHjE5g6mnp4M5AlKsUArnOQOgJ6HdUgdzmi4i1/gCEYgFlxPYLjIOeK5j9ogyX9ujmrvw1t61u/6Z8YeYMDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -391,7 +391,7 @@ policies:
       remote_node: 7776000
       remote_principal: 2592000
     warn_before_secs: 1209600
-    single_use_grant_not_after_ceiling: null
+    single_use_grant_max_lifetime_secs: 86400
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:

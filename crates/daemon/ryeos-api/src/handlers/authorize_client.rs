@@ -40,7 +40,7 @@ pub async fn handle(
     let policy = super::grant_terms::authorization_policy(&state)?;
     ryeos_node::offline_operation::table::validate_grant_constraints(
         &params.offline_constraints,
-        policy.single_use_grant_not_after_ceiling,
+        policy.single_use_grant_not_after_ceiling(lillux::time::unix_secs_now()),
     )?;
     ryeos_node::offline_operation::table::validate_scopes_carry_required_constraints(
         &params.scopes,

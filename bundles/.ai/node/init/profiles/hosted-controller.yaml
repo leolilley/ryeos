@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T03:49:19Z:ed1924d1a363f82d3c2d2be78944cb90f2c22c16e3a5f91bfc4dc7d4f132e4d6:seouBuffvpe4DXGUjbYPDrHOIDGTTOqacrKyRfXKmGEPHcAG2QFQ+kO6lqbMMRoK3DG9M1vRNrerPmKo6u9jBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T03:59:10Z:fb0225bf983f8df625fb77da2588d81c915a1148bfc67c9c4c3df010202d4fd1:MF1PYSEry2jnMKUNsgacwYZ1hRrthBdlSDEG5ZEv6MjGhoB3AMmpZGlQYAULXSCEI9cDCMCermcoz3GoVAfeDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -452,7 +452,7 @@ policies:
       remote_node: 7776000
       remote_principal: 2592000
     warn_before_secs: 1209600
-    single_use_grant_not_after_ceiling: null
+    single_use_grant_max_lifetime_secs: 86400
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:

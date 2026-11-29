@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T03:49:19Z:73e563a3a9d2fc0a2e3f624b67cdc60377ce08538291f32220235dfdc908efbc:FDUKC6hdTbMuS6nfooF1jn+o0byGqwBmA//ecoB20bz/Rs4YuZ4yZcIL4HtJVgcICfQyhyJLBm5ys0J+wgoKDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T03:59:10Z:b7908cea2c3b716e149d37ef29079980005a47d27771e01c9ebb89ce0106862a:Ony4alzFrkjKzMGIKnwdA0s1GzfxbQX5IMoaYg1E9BpRb0jXJOiSXyt9TJQOfoK5Bo7zT8CXdRjGQCbNWaecCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -509,7 +509,7 @@ policies:
       remote_node: 7776000
       remote_principal: 2592000
     warn_before_secs: 1209600
-    single_use_grant_not_after_ceiling: null
+    single_use_grant_max_lifetime_secs: 86400
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:

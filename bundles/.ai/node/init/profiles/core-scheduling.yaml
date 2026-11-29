@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T03:49:19Z:b2625fb28e26c62d7962d0341b2cf10b9660423be4945422d99b0588d1732ea8:s1vO2PJuZDYH1SgihnFYviq6424EQ8nasUf/poN1mdQOleOnXE9ktSfn59NcBP2XESeJ+gDBtE53l2yd50h1BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T03:59:10Z:b5fcce246ebbce41658b239d42300357b112084b94132ae0a1ceb36cf1f5477f:4g8Jp/yLOQpvLYOcoeKE0iRdWqIFmhsskKqtV9YZT5/9GF9YnlDHyiu2gxEXX7oW1rmnkoNKt7nYpIOPB4zMCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -391,7 +391,7 @@ policies:
       remote_node: 7776000
       remote_principal: 2592000
     warn_before_secs: 1209600
-    single_use_grant_not_after_ceiling: null
+    single_use_grant_max_lifetime_secs: 86400
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:

@@ -306,7 +306,7 @@ impl Envelope<'_> {
                 self.check_issued_by_operator_owner(grant)?;
             }
             let ceiling = self
-                .grant_not_after_ceiling(&grant.offline_constraints)
+                .grant_not_after_ceiling(&grant.offline_constraints, &grant.created_at)
                 .map_err(|error| {
                     Refusal::retryable(
                         RefusalReason::GrantCeilingUnavailable,
@@ -355,15 +355,18 @@ impl Envelope<'_> {
     }
 
     /// The latest `not_after`, as an absolute Unix time, a single-use grant's
-    /// constraint may carry: the `authorization` policy's
-    /// `single_use_grant_not_after_ceiling`. A node with no policy generation
-    /// states none, so single-use grants are refused there; a generation that
-    /// is present and cannot be read is an error for the caller to retry.
-    /// The policy is read only for a grant that carries a single-use
-    /// constraint, the only kind the ceiling bounds.
+    /// constraint may carry: the signed `authorization` policy's
+    /// `single_use_grant_max_lifetime_secs` after the grant's own signed issue
+    /// time (`created_at`, kept across renewals). A node with no policy
+    /// generation, a policy that states null, or a grant whose issue time
+    /// cannot be read states none, so single-use is refused; a generation that
+    /// is present and cannot be read is an error for the caller to retry. The
+    /// policy is read only for a grant that carries a single-use constraint,
+    /// the only kind the ceiling bounds.
     fn grant_not_after_ceiling(
         &self,
         constraints: &[ryeos_node_runtime::identity::OfflineConstraint],
+        created_at: &str,
     ) -> anyhow::Result<Option<u64>> {
         if !constraints
             .iter()
@@ -371,6 +374,9 @@ impl Envelope<'_> {
         {
             return Ok(None);
         }
+        let Some(issued_at) = lillux::time::unix_secs_from_iso8601(created_at) else {
+            return Ok(None);
+        };
         if lillux::inspect_optional_entry_no_follow(
             &ryeos_node_runtime::node_policy::generation::policy_directory(self.app_root),
         )?
@@ -383,7 +389,7 @@ impl Envelope<'_> {
                 self.app_root,
                 self.node,
             )?
-            .single_use_grant_not_after_ceiling,
+            .single_use_grant_not_after_ceiling(issued_at),
         )
     }
 
@@ -789,11 +795,13 @@ mod tests {
         let envelope = Envelope {
             app_root: root.path(),
             node: &node,
-            now: 10,
+            now: 5_000_000,
             enforce_clock: false,
         };
+        // The grant's own signed issue time, 1000 s after the epoch.
+        let created_at = lillux::time::iso8601_from_unix_secs(1_000);
         let arguments = arguments_for(&signer_key());
-        let constraints = [constraint(&signer_key(), Some(100))];
+        let constraints = [constraint(&signer_key(), Some(1_100))];
         let check = |ceiling| {
             check_grant_constraints(
                 lookup("node.key.link").unwrap(),
@@ -804,20 +812,21 @@ mod tests {
                 ceiling,
             )
         };
+        let ceiling_of = || {
+            envelope
+                .grant_not_after_ceiling(&constraints, &created_at)
+                .unwrap()
+        };
         // No policy generation states no ceiling.
-        let ceiling = envelope.grant_not_after_ceiling(&constraints).unwrap();
-        assert_eq!(ceiling, None);
-        assert_eq!(
-            reason(check(ceiling)),
-            RefusalReason::GrantCeilingUnavailable
-        );
+        assert_eq!(ceiling_of(), None);
+        assert_eq!(reason(check(None)), RefusalReason::GrantCeilingUnavailable);
         let directory = ryeos_node_runtime::node_policy::generation::policy_directory(root.path());
         std::fs::create_dir_all(&directory).unwrap();
         let plant = |stated: &str| {
             let body = format!(
                 "schema: 2\nmax_lifetime_secs:\n  local_client: 31536000\n  remote_node: 7776000\n  \
                  remote_principal: 2592000\nwarn_before_secs: 1209600\n\
-                 single_use_grant_not_after_ceiling: {stated}\n"
+                 single_use_grant_max_lifetime_secs: {stated}\n"
             );
             std::fs::write(
                 directory.join("authorization.yaml"),
@@ -827,27 +836,39 @@ mod tests {
         };
         // A policy that states null refuses a single-use grant at use.
         plant("null");
-        let ceiling = envelope.grant_not_after_ceiling(&constraints).unwrap();
-        assert_eq!(ceiling, None);
+        assert_eq!(ceiling_of(), None);
         assert_eq!(
-            reason(check(ceiling)),
+            reason(check(ceiling_of())),
             RefusalReason::GrantCeilingUnavailable
         );
-        // A stated ceiling admits a grant that ends by it and refuses one past it.
+        // The limit counts from the grant's issue time, not from now: 100 s
+        // after 1000 s passes, and a limit lowered to 99 s refuses the same
+        // older grant.
         plant("100");
-        let ceiling = envelope.grant_not_after_ceiling(&constraints).unwrap();
-        assert_eq!(ceiling, Some(100));
-        check(ceiling).unwrap();
+        assert_eq!(ceiling_of(), Some(1_100));
+        check(ceiling_of()).unwrap();
         plant("99");
-        let ceiling = envelope.grant_not_after_ceiling(&constraints).unwrap();
+        assert_eq!(ceiling_of(), Some(1_099));
         assert_eq!(
-            reason(check(ceiling)),
+            reason(check(ceiling_of())),
             RefusalReason::GrantConstraintViolated
+        );
+        // A grant whose issue time cannot be read has no ceiling.
+        assert_eq!(
+            envelope
+                .grant_not_after_ceiling(&constraints, "not a time")
+                .unwrap(),
+            None
         );
         // A grant with no single-use constraint never reads the policy.
         let mut many = constraint(&signer_key(), Some(100));
         many.max_uses = 2;
-        assert_eq!(envelope.grant_not_after_ceiling(&[many]).unwrap(), None);
+        assert_eq!(
+            envelope
+                .grant_not_after_ceiling(&[many], &created_at)
+                .unwrap(),
+            None
+        );
     }
 
     #[test]

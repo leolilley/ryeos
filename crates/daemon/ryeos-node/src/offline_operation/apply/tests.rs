@@ -1734,7 +1734,7 @@ fn plant_authorization_policy(fx: &Fixture) {
     std::fs::create_dir_all(&directory).unwrap();
     let body = "schema: 2\nmax_lifetime_secs:\n  local_client: 31536000\n  remote_node: 7776000\n  \
                 remote_principal: 2592000\nwarn_before_secs: 1209600\n\
-                single_use_grant_not_after_ceiling: null\n";
+                single_use_grant_max_lifetime_secs: 86400\n";
     std::fs::write(
         directory.join("authorization.yaml"),
         lillux::signature::sign_content(body, fx.node.signing_key(), "#", None),
@@ -1743,16 +1743,16 @@ fn plant_authorization_policy(fx: &Fixture) {
 }
 
 #[test]
-fn the_signed_authorization_policy_states_the_single_use_ceiling() {
+fn the_signed_authorization_policy_states_the_single_use_lifetime() {
     use ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy;
     let fx = fixture();
     let directory = ryeos_node_runtime::node_policy::generation::policy_directory(fx.path());
     std::fs::create_dir_all(&directory).unwrap();
-    let plant = |ceiling: &str| {
+    let plant = |stated: &str| {
         let body = format!(
             "schema: 2\nmax_lifetime_secs:\n  local_client: 31536000\n  remote_node: 7776000\n  \
              remote_principal: 2592000\nwarn_before_secs: 1209600\n\
-             single_use_grant_not_after_ceiling: {ceiling}\n"
+             single_use_grant_max_lifetime_secs: {stated}\n"
         );
         std::fs::write(
             directory.join("authorization.yaml"),
@@ -1762,13 +1762,10 @@ fn the_signed_authorization_policy_states_the_single_use_ceiling() {
     };
     plant("null");
     let stated = NodeAuthorizationPolicy::load_offline(fx.path(), &fx.node).unwrap();
-    assert_eq!(stated.single_use_grant_not_after_ceiling, None);
-    plant("2000000000");
+    assert_eq!(stated.single_use_grant_max_lifetime_secs, None);
+    plant("86400");
     let stated = NodeAuthorizationPolicy::load_offline(fx.path(), &fx.node).unwrap();
-    assert_eq!(
-        stated.single_use_grant_not_after_ceiling,
-        Some(2_000_000_000)
-    );
+    assert_eq!(stated.single_use_grant_max_lifetime_secs, Some(86_400));
 }
 
 fn apply_grant(fx: &Fixture, arguments: Value) -> ApplyReport {
