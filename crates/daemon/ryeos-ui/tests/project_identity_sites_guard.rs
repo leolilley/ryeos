@@ -73,18 +73,25 @@ fn the_fan_out_matches_by_identity_and_asks_the_node_at_every_delivery() {
 }
 
 #[test]
-fn only_the_operator_handler_takes_a_checkout_path_in_a_request() {
-    // The one request that names a checkout path is the operator's own
-    // `items/revised` call; the event it produces carries the registry's
-    // identity, resolved after admission, never the path it was given.
+fn the_items_revised_handler_admits_the_checkout_path_before_using_it() {
+    // The one request that names a checkout path is `items/revised`; the path
+    // is admitted as a live project path before the handler reads anything
+    // from it, and the event it produces carries the registry's identity,
+    // resolved after admission, never the path it was given.
     let handler = workspace_file("crates/daemon/ryeos-api/src/handlers/items_revised.rs");
+    let admit = handler
+        .find("admit_handler_live_path(")
+        .expect("items/revised admits the path it is given");
+    let first_use = handler
+        .find("project_root(admitted")
+        .expect("items/revised reads the checkout only from the admitted path");
+    assert!(
+        admit < first_use,
+        "items/revised uses the checkout before admitting it"
+    );
     assert!(
         handler.contains("registered_identity_for_checkout"),
         "items/revised stamps the identity the registry holds for the checkout"
-    );
-    assert!(
-        handler.contains("require_operator_call(&ctx)?"),
-        "items/revised stays an operator-only call"
     );
 }
 
