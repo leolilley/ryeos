@@ -267,8 +267,8 @@ pub fn validate_profile_bundle_records(
             "published bundle {bundle_name} is registered but the selected profile does not include it"
         );
     }
-    for bundle_name in expected {
-        let root = if *bundle_name == "core" {
+    for bundle_name in &expected {
+        let root = if bundle_name == "core" {
             state_path.join(AI_DIR).join("bundles/core")
         } else {
             super::workspace_root().join("bundles").join(bundle_name)
@@ -902,7 +902,11 @@ pub fn register_standard_composition(state_path: &Path, fixture: &FastFixture) -
 
 /// Register the bundles the authored Core-knowledge profile selects.
 pub fn register_core_knowledge_composition(state_path: &Path, fixture: &FastFixture) -> Result<()> {
-    register_composition(state_path, fixture, &["core", "knowledge"])
+    register_composition(
+        state_path,
+        fixture,
+        &["core".to_owned(), "knowledge".to_owned()],
+    )
 }
 
 /// Register every bundle selected by the authored Standard-central-auth
