@@ -53,10 +53,10 @@ use crate::routes::invokers::dispatch_invocation::{
     PinnedDispatchSubject,
 };
 use crate::routes::secret_floor_gate::{caller_floor, withhold_answer};
-use ryeos_app::route_raw::{RawRequestBody, RawRouteSpec};
 use ryeos_app::secret_floor::SecretFloor;
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::contracts::{EffectivePrincipal, PlanContext, Principal, ProjectContext};
+use ryeos_engine::route_raw::{RawRequestBody, RawRouteSpec};
 
 pub struct HandlerMode;
 
@@ -1107,7 +1107,7 @@ fn validate_response_header(name: &HeaderName) -> Result<(), RouteDispatchError>
 mod tests {
     use super::*;
     use axum::body::to_bytes;
-    use ryeos_app::route_raw::{RawLimits, RawRequest, RawRequestBody, RawResponseSpec};
+    use ryeos_engine::route_raw::{RawLimits, RawRequest, RawRequestBody, RawResponseSpec};
     use std::fs;
 
     #[test]
@@ -1140,6 +1140,7 @@ mod tests {
             request: RawRequest::default(),
             source_file: PathBuf::from("/tmp/ryeos-email/.ai/node/routes/click.yaml"),
             authority: None,
+            public: false,
         }
     }
 

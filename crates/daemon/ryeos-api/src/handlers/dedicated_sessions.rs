@@ -2860,12 +2860,17 @@ async fn resume(
     let task_state = (*state).clone();
     let task_id = successor_id.clone();
     let (handoff, ready) = ryeos_executor::execution::launch::LaunchHandoff::channel();
-    let task = tokio::spawn(async move {
-        ryeos_executor::execution::launch::launch_prepared_machine_successor_with_handoff(
-            task_state, &task_id, prepared, &handoff,
-        )
-        .await
-    });
+    let task = state
+        .state_tasks
+        .spawn(async move {
+            ryeos_executor::execution::launch::launch_prepared_machine_successor_with_handoff(
+                task_state, &task_id, prepared, &handoff,
+            )
+            .await
+        })
+        .map_err(|_| {
+            internal("the daemon is shutting down; the worker successor was not launched")
+        })?;
     let ready_thread_id = await_worker_resume_handoff(task, ready).await?;
     if ready_thread_id != successor_id {
         return Err(internal(
@@ -4207,6 +4212,7 @@ async fn handoff(
         usage_subject: None,
         usage_subject_asserted_by: None,
         captured_history_policy: None,
+        owner: None,
     };
     #[cfg(any(test, feature = "handoff-test-support"))]
     let source_publication_started = lillux::time::MonotonicTimer::start();
@@ -5798,6 +5804,7 @@ async fn recover_exported_source_writer_cut(
         usage_subject: None,
         usage_subject_asserted_by: None,
         captured_history_policy: None,
+        owner: None,
     };
     let publication = state.state_store.create_remote_adoption_successor(
         &successor,
@@ -7504,6 +7511,12 @@ pub struct StartCandidateEvaluationRequest {
     evaluator_parameters: Value,
     #[serde(default)]
     evaluator_ref_bindings: BTreeMap<String, String>,
+    /// A config item of the project whose bytes the daemon reads from the
+    /// BASE snapshot (never the candidate), judges under the project's
+    /// trust rules and seals into the evaluator's parameters as
+    /// `base_config`. Absent means the evaluator receives no such parameter.
+    #[serde(default)]
+    evaluator_base_config_ref: Option<String>,
     /// Required when the evaluated generation was produced by a separate
     /// candidate-integration operation. Direct worker candidates omit it.
     #[serde(default)]
@@ -7545,6 +7558,7 @@ struct CandidateOperationLaunchRequest {
     pre_reserved_thread_id: Option<String>,
     purpose: ryeos_app::thread_lifecycle::CandidateOperationPurpose,
     integration: Option<CandidateIntegrationCoordinate>,
+    base_config_ref: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -7657,6 +7671,7 @@ async fn start_candidate_evaluation(
             pre_reserved_thread_id: None,
             purpose: ryeos_app::thread_lifecycle::CandidateOperationPurpose::Evaluate,
             integration: req.integration,
+            base_config_ref: req.evaluator_base_config_ref,
         },
         ctx,
         state,
@@ -7740,11 +7755,160 @@ async fn start_candidate_integration(
                 accepted_evaluation_hash: req.accepted_evaluation_hash,
             },
             integration: None,
+            base_config_ref: None,
         },
         ctx,
         state,
     )
     .await
+}
+
+/// The evaluator parameter the daemon alone sets beside `base_config`: the
+/// paths the candidate changed against its base, as the daemon computed them
+/// from the two verified snapshot trees. A caller cannot supply it.
+const CHANGED_PATHS_PARAMETER: &str = "changed_paths";
+/// A sealed list holds at most this many paths and this many bytes of path
+/// text; past either, the list is sealed as null with its count and digest.
+const CHANGED_PATHS_MAX_ENTRIES: usize = 10_000;
+const CHANGED_PATHS_MAX_BYTES: usize = 1024 * 1024;
+
+/// The paths whose entry differs between two project trees (added, changed or
+/// deleted), sorted. The one place the changed set is computed: the hosted
+/// candidate's closure evidence and the evaluator's sealed parameter both
+/// call it.
+fn changed_paths_between(
+    base: &BTreeMap<String, String>,
+    candidate: &BTreeMap<String, String>,
+) -> Vec<String> {
+    let mut paths = BTreeSet::new();
+    paths.extend(candidate.keys().cloned());
+    paths.extend(base.keys().cloned());
+    paths
+        .into_iter()
+        .filter(|path| candidate.get(path) != base.get(path))
+        .collect()
+}
+
+fn changed_paths_digest(paths: &[String]) -> Result<String, HandlerError> {
+    ryeos_state::objects::canonical_value_digest(&serde_json::to_value(paths).map_err(internal)?)
+        .map_err(internal)
+}
+
+/// The sealed `changed_paths` value: the digest and exact count always, the
+/// list itself only within the bounds, else null with the reason naming which
+/// bound was passed.
+fn changed_paths_testimony(paths: &[String]) -> Result<Value, HandlerError> {
+    let digest = changed_paths_digest(paths)?;
+    let bytes: usize = paths.iter().map(String::len).sum();
+    let reason = if paths.len() > CHANGED_PATHS_MAX_ENTRIES {
+        Some(format!(
+            "more than {CHANGED_PATHS_MAX_ENTRIES} changed paths"
+        ))
+    } else if bytes > CHANGED_PATHS_MAX_BYTES {
+        Some(format!(
+            "more than {CHANGED_PATHS_MAX_BYTES} bytes of changed path text"
+        ))
+    } else {
+        None
+    };
+    Ok(json!({
+        "digest": digest,
+        "count": paths.len(),
+        "paths": if reason.is_some() { Value::Null } else { json!(paths) },
+        "reason": reason,
+    }))
+}
+
+/// The evaluator parameter the daemon alone sets: the base snapshot's config,
+/// as the daemon read and judged it. A caller cannot supply it.
+const BASE_CONFIG_PARAMETER: &str = "base_config";
+
+/// What the daemon learned reading one config item from the base snapshot.
+struct BaseConfigFacts {
+    kind: String,
+    /// Every contributor of the resolved item is a file of the base
+    /// snapshot's own project space; an installed bundle's item under the same
+    /// ref does not count.
+    in_base_project: bool,
+    /// The engine trusts the item and every contributor has project trust
+    /// (the project's trusted key, or an authoring key's per-digest endorsement).
+    trusted: bool,
+    content_hash: String,
+    composed_value: Value,
+}
+
+/// The sealed testimony for a base config. An unreadable, wrongly kinded or
+/// untrusted config is sealed explicitly as untrusted with its reason, never
+/// omitted, so the evaluator can only ever find "no checks declared".
+fn base_config_testimony(config_ref: &str, read: Result<BaseConfigFacts, String>) -> Value {
+    let untrusted = |reason: String| {
+        json!({
+            "ref": config_ref,
+            "trusted": false,
+            "digest": Value::Null,
+            "value": Value::Null,
+            "reason": reason,
+        })
+    };
+    match read {
+        Err(reason) => untrusted(reason),
+        Ok(facts) if facts.kind != "config" => {
+            untrusted("the ref does not name a config item".into())
+        }
+        Ok(facts) if !facts.in_base_project => untrusted(
+            "the config is not the base snapshot's own project item (an installed bundle's item under the same ref does not count)"
+                .into(),
+        ),
+        Ok(facts) if !facts.trusted => {
+            untrusted("the config is not trusted under the project's signer rules".into())
+        }
+        Ok(facts) => json!({
+            "ref": config_ref,
+            "trusted": true,
+            "digest": facts.content_hash,
+            "value": facts.composed_value,
+            "reason": Value::Null,
+        }),
+    }
+}
+
+/// A caller never names `base_config` or `changed_paths`; the daemon sets
+/// them, or they are absent.
+fn refuse_reserved_base_config(parameters: &Value) -> Result<(), HandlerError> {
+    for reserved in [BASE_CONFIG_PARAMETER, CHANGED_PATHS_PARAMETER] {
+        if parameters
+            .as_object()
+            .is_some_and(|object| object.contains_key(reserved))
+        {
+            return Err(HandlerError::BadRequest(format!(
+                "evaluator parameters may not name `{reserved}`: the daemon alone seals it from the base snapshot"
+            )));
+        }
+    }
+    if !(parameters.is_null() || parameters.is_object()) {
+        return Err(HandlerError::BadRequest(
+            "evaluator parameters must be an object".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn seal_base_config(parameters: Value, testimony: Value) -> Value {
+    let mut object = match parameters {
+        Value::Object(object) => object,
+        _ => serde_json::Map::new(),
+    };
+    object.insert(BASE_CONFIG_PARAMETER.to_owned(), testimony);
+    Value::Object(object)
+}
+
+fn seal_changed_paths(parameters: Value, testimony: Value) -> Value {
+    let mut object = match parameters {
+        Value::Object(object) => object,
+        _ => serde_json::Map::new(),
+    };
+    object.insert(CHANGED_PATHS_PARAMETER.to_owned(), testimony);
+    Value::Object(object)
 }
 
 async fn start_candidate_operation(
@@ -7754,6 +7918,17 @@ async fn start_candidate_operation(
 ) -> Result<Value, HandlerError> {
     ctx.require_verified()?;
     authorize_candidate_operation_refs(&req.item_ref, &req.ref_bindings, &ctx, &state)?;
+    refuse_reserved_base_config(&req.parameters)?;
+    if req.base_config_ref.is_some()
+        && !matches!(
+            &req.purpose,
+            ryeos_app::thread_lifecycle::CandidateOperationPurpose::Evaluate
+        )
+    {
+        return Err(HandlerError::BadRequest(
+            "only a candidate evaluation reads a base config".into(),
+        ));
+    }
     let session = owned_session(&state, &ctx, &req.chain_root_id)?;
     let verified_source = match &req.purpose {
         ryeos_app::thread_lifecycle::CandidateOperationPurpose::Evaluate => {
@@ -8053,6 +8228,78 @@ async fn start_candidate_operation(
         scheduled_fire: None,
         validate_only: false,
     };
+    // The checks come from the BASE generation only, resolved with the base's
+    // own engine, plan context and signer project: a candidate that edits its
+    // own copy of the config changes nothing the evaluator is given.
+    let parameters = match &req.base_config_ref {
+        None => req.parameters.clone(),
+        Some(config_ref) => {
+            let read = ryeos_engine::canonical_ref::CanonicalRef::parse(config_ref)
+                .map_err(|error| error.to_string())
+                .and_then(|item_ref| {
+                    base.request_engine
+                        .effective_item(ryeos_engine::engine::EffectiveItemRequest {
+                            logical_project: base_plan_context.logical_project.clone(),
+                            item_ref,
+                            expected_kind: None,
+                            project_root: Some(base.effective_path.clone()),
+                            subject_resolution_authority: base_plan_context
+                                .subject_resolution_authority
+                                .clone(),
+                        })
+                        .map_err(|error| error.to_string())
+                })
+                .map(|item| {
+                    use ryeos_engine::contracts::{ItemSourceRoot, ItemSpace};
+                    use ryeos_engine::resolution::TrustClass;
+                    let nodes: Vec<_> = std::iter::once(&item.provenance.root)
+                        .chain(item.provenance.ancestors.iter())
+                        .chain(item.provenance.referenced_items.iter())
+                        .collect();
+                    BaseConfigFacts {
+                        in_base_project: nodes.iter().all(|node| {
+                            node.source_space == ItemSpace::Project
+                                && matches!(node.source_root, ItemSourceRoot::Project)
+                        }),
+                        trusted: item.trusted
+                            && item.trust_class == TrustClass::TrustedProject
+                            && nodes
+                                .iter()
+                                .all(|node| node.trust_class == TrustClass::TrustedProject),
+                        kind: item.kind,
+                        content_hash: item.source.content_hash,
+                        composed_value: item.composed_value,
+                    }
+                });
+            let changed_paths = {
+                let cas_read = state.acquire_cas_read().map_err(internal)?;
+                let cas = cas_read.cas();
+                let candidate_closure =
+                    ryeos_state::project_materialization::VerifiedProjectSnapshotClosure::load(
+                        cas,
+                        &req.candidate_snapshot_hash,
+                    )
+                    .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
+                let base_closure =
+                    ryeos_state::project_materialization::VerifiedProjectSnapshotClosure::load(
+                        cas,
+                        &base_snapshot_hash,
+                    )
+                    .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
+                changed_paths_between(
+                    &base_closure.tree().tree().files,
+                    &candidate_closure.tree().tree().files,
+                )
+            };
+            seal_changed_paths(
+                seal_base_config(
+                    req.parameters.clone(),
+                    base_config_testimony(config_ref, read),
+                ),
+                changed_paths_testimony(&changed_paths)?,
+            )
+        }
+    };
     let base_binding = ryeos_app::thread_lifecycle::AdmittedProjectBinding::from_provenance(
         &base.request_engine,
         &base_plan_context,
@@ -8146,7 +8393,7 @@ async fn start_candidate_operation(
             project_path: candidate.effective_path.clone(),
             request_engine: base.request_engine.clone(),
             provenance: candidate_provenance.clone(),
-            parameters: req.parameters.clone(),
+            parameters: parameters.clone(),
             ref_bindings: req.ref_bindings.clone(),
             product_selections: Vec::new(),
             principal_id: session.owner_principal.clone(),
@@ -8202,7 +8449,7 @@ async fn start_candidate_operation(
     let (mut task, ready) = crate::routes::launch::spawn_dispatch_launch_with_handoff(
         &state,
         parsed_item_ref,
-        req.parameters,
+        parameters,
         session.owner_principal.clone(),
         effective_caps,
         reserved_thread_id.clone(),
@@ -8303,19 +8550,9 @@ fn frozen_candidate_closure_evidence(
         &base_snapshot_hash,
     )
     .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
-    let mut paths = BTreeSet::new();
-    paths.extend(candidate.tree().tree().files.keys().cloned());
-    paths.extend(base.tree().tree().files.keys().cloned());
-    let changed_paths = paths
-        .into_iter()
-        .filter(|path| {
-            candidate.tree().tree().files.get(path) != base.tree().tree().files.get(path)
-        })
-        .collect::<Vec<_>>();
-    let changed_paths_digest = ryeos_state::objects::canonical_value_digest(
-        &serde_json::to_value(&changed_paths).map_err(internal)?,
-    )
-    .map_err(internal)?;
+    let changed_paths =
+        changed_paths_between(&base.tree().tree().files, &candidate.tree().tree().files);
+    let changed_paths_digest = changed_paths_digest(&changed_paths)?;
     let evidence = json!({
         "schema":"ryeos.hosted_candidate_closure_and_base_validation.v2",
         "checks":{
@@ -11581,6 +11818,204 @@ mod evaluator_contract_tests;
 
 #[cfg(test)]
 mod tests {
+    use super::{
+        BaseConfigFacts, CHANGED_PATHS_MAX_BYTES, CHANGED_PATHS_MAX_ENTRIES, base_config_testimony,
+        changed_paths_between, changed_paths_digest, changed_paths_testimony,
+        refuse_reserved_base_config, seal_base_config, seal_changed_paths,
+    };
+
+    fn facts(kind: &str, trusted: bool, hash: &str) -> BaseConfigFacts {
+        BaseConfigFacts {
+            kind: kind.to_owned(),
+            in_base_project: true,
+            trusted,
+            content_hash: hash.to_owned(),
+            composed_value: json!({"checks": [{"id": "a", "kind": "path_exists", "path": "x"}]}),
+        }
+    }
+
+    #[test]
+    fn a_trusted_base_config_is_sealed_with_its_digest_and_value() {
+        let testimony = base_config_testimony(
+            "config:p/checks",
+            Ok(facts("config", true, &"d".repeat(64))),
+        );
+        assert_eq!(testimony["trusted"], json!(true));
+        assert_eq!(testimony["digest"], json!("d".repeat(64)));
+        assert_eq!(testimony["ref"], json!("config:p/checks"));
+        assert!(testimony["value"]["checks"].is_array());
+    }
+
+    #[test]
+    fn an_untrusted_unreadable_or_wrongly_kinded_base_config_seals_no_checks() {
+        for read in [
+            Ok(facts("config", false, &"d".repeat(64))),
+            Ok(facts("tool", true, &"d".repeat(64))),
+            Err("the item was not found".to_owned()),
+        ] {
+            let testimony = base_config_testimony("config:p/checks", read);
+            assert_eq!(testimony["trusted"], json!(false));
+            assert!(testimony["digest"].is_null());
+            assert!(testimony["value"].is_null());
+            assert!(
+                testimony["reason"]
+                    .as_str()
+                    .is_some_and(|reason| !reason.is_empty())
+            );
+        }
+    }
+
+    #[test]
+    fn a_bundle_supplied_config_under_the_same_ref_seals_untrusted() {
+        let mut bundle_item = facts("config", true, &"d".repeat(64));
+        bundle_item.in_base_project = false;
+        let testimony = base_config_testimony("config:p/checks", Ok(bundle_item));
+        assert_eq!(testimony["trusted"], json!(false));
+        assert!(testimony["value"].is_null());
+        assert!(
+            testimony["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("installed bundle"))
+        );
+    }
+
+    #[test]
+    fn the_sealed_parameters_change_when_the_base_config_changes() {
+        let parameters = json!({"candidate_snapshot_hash": "a", "base_snapshot_hash": "b"});
+        let first = seal_base_config(
+            parameters.clone(),
+            base_config_testimony(
+                "config:p/checks",
+                Ok(facts("config", true, &"1".repeat(64))),
+            ),
+        );
+        let second = seal_base_config(
+            parameters.clone(),
+            base_config_testimony(
+                "config:p/checks",
+                Ok(facts("config", true, &"2".repeat(64))),
+            ),
+        );
+        let untrusted = seal_base_config(
+            parameters,
+            base_config_testimony(
+                "config:p/checks",
+                Ok(facts("config", false, &"1".repeat(64))),
+            ),
+        );
+        // The admitted parameters digest is a function of these exact values.
+        assert_ne!(first, second);
+        assert_ne!(first, untrusted);
+        assert_eq!(first["candidate_snapshot_hash"], json!("a"));
+    }
+
+    #[test]
+    fn a_caller_cannot_supply_the_base_config_parameter() {
+        assert!(refuse_reserved_base_config(&json!({"base_config": {"trusted": true}})).is_err());
+        assert!(refuse_reserved_base_config(&json!(["not", "an", "object"])).is_err());
+        refuse_reserved_base_config(&json!({"candidate_snapshot_hash": "a"})).unwrap();
+        refuse_reserved_base_config(&serde_json::Value::Null).unwrap();
+    }
+
+    #[test]
+    fn a_caller_cannot_supply_the_changed_paths_parameter() {
+        assert!(refuse_reserved_base_config(&json!({"changed_paths": {"paths": []}})).is_err());
+        assert!(
+            refuse_reserved_base_config(&json!({"base_config": {}, "changed_paths": []})).is_err()
+        );
+    }
+
+    fn tree(entries: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+        entries
+            .iter()
+            .map(|(path, hash)| ((*path).to_owned(), (*hash).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn the_changed_set_holds_added_changed_and_deleted_paths_sorted() {
+        let base = tree(&[
+            ("a.txt", "1"),
+            ("b.txt", "2"),
+            ("c.txt", "3"),
+            ("same", "9"),
+        ]);
+        let candidate = tree(&[
+            ("a.txt", "1"),
+            ("b.txt", "22"),
+            ("d.txt", "4"),
+            ("same", "9"),
+        ]);
+        assert_eq!(
+            changed_paths_between(&base, &candidate),
+            vec!["b.txt".to_owned(), "c.txt".to_owned(), "d.txt".to_owned()]
+        );
+        // A rename is a delete and an add.
+        let renamed = tree(&[
+            ("new.txt", "1"),
+            ("b.txt", "2"),
+            ("c.txt", "3"),
+            ("same", "9"),
+        ]);
+        assert_eq!(
+            changed_paths_between(&base, &renamed),
+            vec!["a.txt".to_owned(), "new.txt".to_owned()]
+        );
+        assert!(changed_paths_between(&base, &base).is_empty());
+    }
+
+    #[test]
+    fn both_callers_of_the_shared_function_give_one_digest_for_one_pair() {
+        let base = tree(&[("a.txt", "1"), ("b.txt", "2")]);
+        let candidate = tree(&[("a.txt", "1"), ("b.txt", "3"), ("c.txt", "4")]);
+        // The closure evidence digests the list it computed; the evaluator's
+        // sealed parameter carries the digest of the list it computed. Both
+        // come from changed_paths_between over the same pair.
+        let evidence_digest =
+            changed_paths_digest(&changed_paths_between(&base, &candidate)).unwrap();
+        let sealed = changed_paths_testimony(&changed_paths_between(&base, &candidate)).unwrap();
+        assert_eq!(sealed["digest"], json!(evidence_digest));
+        assert_eq!(sealed["count"], json!(2));
+        assert_eq!(sealed["paths"], json!(["b.txt", "c.txt"]));
+        assert_eq!(sealed["reason"], Value::Null);
+        let other = changed_paths_between(&base, &tree(&[("a.txt", "1")]));
+        assert_ne!(changed_paths_digest(&other).unwrap(), evidence_digest);
+    }
+
+    #[test]
+    fn a_changed_set_past_the_entry_or_byte_bound_seals_null_with_its_exact_count() {
+        let many: Vec<String> = (0..=CHANGED_PATHS_MAX_ENTRIES)
+            .map(|n| format!("f{n}"))
+            .collect();
+        let sealed = changed_paths_testimony(&many).unwrap();
+        assert_eq!(sealed["paths"], Value::Null);
+        assert_eq!(sealed["count"], json!(many.len()));
+        assert_eq!(
+            sealed["digest"],
+            json!(changed_paths_digest(&many).unwrap())
+        );
+        assert!(sealed["reason"].as_str().unwrap().contains("changed paths"));
+        let long = vec!["x".repeat(CHANGED_PATHS_MAX_BYTES + 1)];
+        let sealed = changed_paths_testimony(&long).unwrap();
+        assert_eq!(sealed["paths"], Value::Null);
+        assert_eq!(sealed["count"], json!(1));
+        assert!(sealed["reason"].as_str().unwrap().contains("bytes"));
+        let at_the_bound: Vec<String> = (0..CHANGED_PATHS_MAX_ENTRIES)
+            .map(|n| format!("f{n}"))
+            .collect();
+        assert!(changed_paths_testimony(&at_the_bound).unwrap()["paths"].is_array());
+    }
+
+    #[test]
+    fn sealing_changed_paths_replaces_a_stale_value_and_keeps_the_other_parameters() {
+        let sealed = seal_changed_paths(
+            json!({"candidate_snapshot_hash": "a", "base_config": {"ref": "x"}}),
+            json!({"count": 0}),
+        );
+        assert_eq!(sealed["candidate_snapshot_hash"], json!("a"));
+        assert_eq!(sealed["base_config"]["ref"], json!("x"));
+        assert_eq!(sealed["changed_paths"]["count"], json!(0));
+    }
 
     #[test]
     fn candidate_publication_pairing_accepts_each_admitted_pairing_and_only_exact_fences() {
@@ -11761,6 +12196,7 @@ mod tests {
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy,
+            owner: None,
         }
     }
 

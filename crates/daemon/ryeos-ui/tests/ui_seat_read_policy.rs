@@ -43,6 +43,7 @@ fn add_bundles(state: &mut AppState, names: &[&str]) {
     for name in names {
         snapshot.bundles.push(BundleRecord {
             name: (*name).to_owned(),
+            lane: None,
             path: format!("/srv/private/{name}").into(),
             source_file: format!("/srv/private/{name}.yaml").into(),
         });
@@ -209,6 +210,12 @@ async fn the_shipped_policy_withholds_bundle_paths_from_a_seat() {
     assert_eq!(
         listed["result"]["result"],
         json!({"bundles": [{"name": "alpha"}, {"name": "beta"}]})
+    );
+    // The staged list is the operator's node administration: the shipped
+    // policy keeps only the installed bundles, so a seat never sees the key.
+    assert!(
+        listed["result"]["result"].get("staged").is_none(),
+        "a seat was shown the staged list: {listed}"
     );
     let text = serde_json::to_string(&listed).unwrap();
     assert!(!text.contains("/srv/private"), "{text}");
@@ -606,7 +613,7 @@ fn every_shipped_source_has_an_entry_in_every_profile() {
 
     let mut profiles = Vec::new();
     yaml_files(&root.join("bundles/.ai/node/init/profiles"), &mut profiles);
-    assert_eq!(profiles.len(), 15);
+    assert_eq!(profiles.len(), 16);
     for path in profiles {
         let profile: serde_json::Value =
             serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -804,7 +811,7 @@ mod revisions {
     #[test]
     fn every_profile_admits_both_reads_and_pins_the_project() {
         let paths = profile_paths();
-        assert_eq!(paths.len(), 15);
+        assert_eq!(paths.len(), 16);
         for path in paths {
             let policy = policy_of(&path);
             for target in [LIST, GET] {

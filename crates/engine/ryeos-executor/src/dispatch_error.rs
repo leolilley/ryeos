@@ -113,6 +113,9 @@ pub enum DispatchError {
     CapabilityRejected { reason: String },
     #[error("streaming dispatch outcome is not implemented")]
     StreamingNotImplemented,
+    /// The daemon is shutting down and admits no new dispatch.
+    #[error("the daemon is shutting down; the dispatch was not started")]
+    ShuttingDown,
     #[error("project source error: {0}")]
     ProjectSource(String),
     // ── operator-fixable failures (not 500) ───────────────────────
@@ -602,7 +605,9 @@ impl DispatchError {
                 StatusCode::BAD_GATEWAY
             }
             Self::StreamingNotDetachable => StatusCode::BAD_REQUEST,
-            Self::ProcessCreationBusy { .. } => StatusCode::SERVICE_UNAVAILABLE,
+            Self::ProcessCreationBusy { .. } | Self::ShuttingDown => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             Self::HookDispatchIntegrity { .. }
             | Self::RecordingIntegrity { .. }
             | Self::RuntimeActionOutcomeUnknown { .. }
@@ -654,6 +659,7 @@ impl DispatchError {
             Self::SchemaMisconfigured { .. } => "schema_misconfigured",
             Self::CapabilityRejected { .. } => "capability_rejected",
             Self::StreamingNotImplemented => "streaming_not_implemented",
+            Self::ShuttingDown => "daemon_shutting_down",
             Self::ProjectSource(_) => "project_source",
             Self::ServiceHandlerMissing { .. } => "service_handler_missing",
             Self::ServiceCapDenied { .. } => "service_cap_denied",

@@ -9,6 +9,23 @@ ignore = [
     # advisory reports no vulnerability. The migration off serde_yaml is a
     # tracked item; until it lands this advisory is acknowledged, not fixed.
     "RUSTSEC-2024-0449",
+    # RUSTSEC-2026-0620 (AVX-512 backend scalar-multiplication bug) names
+    # curve25519-dalek 4.1.3, the only version in Cargo.lock, which Cargo.lock's
+    # freeze keeps in place. In 4.0.0-4.1.3 that backend is reachable only when
+    # the crate is compiled by a nightly rustc (its build script sets
+    # `cfg(nightly)` from the compiler's release channel, and every AVX-512
+    # path is gated on `all(curve25519_dalek_backend = "simd", nightly)`) and
+    # the CPU reports avx512ifma and avx512vl at run time. Every build of this
+    # repository, release, test and CI, uses the pinned stable toolchain 1.95.0
+    # (rust-toolchain.toml, every `toolchain:` line in .github, and the stage0
+    # platform contract, which only accepts a numeric stable version); none
+    # sets RUSTC_BOOTSTRAP, selects a nightly or overrides the backend, and a
+    # wasm target selects the serial backend because the simd backend needs
+    # x86_64. ed25519-dalek and x25519-dalek reach the crate through
+    # the same gated backend selection, so they are not affected either. Remove this entry when Cargo.lock is unfrozen and
+    # curve25519-dalek reaches 5.1.0 or later; review it by 2027-01-31 or on
+    # any change of toolchain channel, whichever comes first.
+    "RUSTSEC-2026-0620",
 ]
 
 [licenses]

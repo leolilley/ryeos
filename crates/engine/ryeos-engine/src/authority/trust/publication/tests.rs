@@ -363,6 +363,32 @@ fn a_record_and_a_manifest_need_an_identifier_version() {
 }
 
 #[test]
+fn an_unknown_record_or_manifest_format_is_a_typed_refusal_naming_the_document_and_both() {
+    let node = Node::new();
+    let mut record = node.record('1', NOW + 3600);
+    record.schema = "ryeos.publication/v9".to_owned();
+    let refusal = record.validate_shape().unwrap_err();
+    assert_eq!(refusal.code(), "publication_format_unsupported");
+    let text = refusal.to_string();
+    assert!(text.contains("the publication record"), "{text}");
+    assert!(text.contains("ryeos.publication/v9"), "{text}");
+    assert!(text.contains(PUBLICATION_SCHEMA), "{text}");
+
+    let (_, bytes) = manifest_bytes(&[("a.txt", b"alpha")]);
+    let mut manifest: PublicationManifest = serde_json::from_slice(&bytes).unwrap();
+    manifest.kind = "other_kind".to_owned();
+    manifest.schema = "ryeos.publication.bundle-export-manifest/v9".to_owned();
+    let refusal = manifest.validate_shape().unwrap_err();
+    assert_eq!(refusal.code(), "publication_format_unsupported");
+    let text = refusal.to_string();
+    assert!(text.contains("the publication manifest"), "{text}");
+    assert!(text.contains("other_kind"), "{text}");
+    assert!(text.contains("bundle-export-manifest/v9"), "{text}");
+    assert!(text.contains(PUBLICATION_MANIFEST_KIND), "{text}");
+    assert!(text.contains(PUBLICATION_MANIFEST_SCHEMA), "{text}");
+}
+
+#[test]
 fn a_manifest_whose_bytes_do_not_match_its_hash_or_shape_is_refused() {
     let (hash, bytes) = manifest_bytes(&[("a.txt", b"alpha")]);
     let mut tampered = bytes.clone();
@@ -403,4 +429,54 @@ fn only_live_publications_pin_their_manifest() {
         ledger.pinned_manifest_hashes(NOW + 10),
         vec!["1".repeat(64)]
     );
+}
+
+fn manifest_with_mode(mode: u32) -> PublicationManifest {
+    PublicationManifest {
+        kind: PUBLICATION_MANIFEST_KIND.to_owned(),
+        schema: PUBLICATION_MANIFEST_SCHEMA.to_owned(),
+        bundle_name: "fixture".to_owned(),
+        bundle_version: "1.2.3".to_owned(),
+        bundle_manifest_digest: "b".repeat(64),
+        publisher_fingerprint: "c".repeat(64),
+        file_count: 1,
+        total_bytes: 1,
+        entries: vec![ManifestEntry {
+            path: "a.txt".to_owned(),
+            hash: lillux::sha256_hex(b"x"),
+            size: 1,
+            mode,
+        }],
+    }
+}
+
+#[test]
+fn the_export_mode_is_the_executable_bit_and_nothing_else() {
+    for source in [0o644, 0o664, 0o600, 0o444, 0o666, 0o4644] {
+        assert_eq!(normalised_file_mode(source), 0o644, "{source:#o}");
+    }
+    for source in [0o755, 0o775, 0o700, 0o744, 0o100, 0o4755] {
+        assert_eq!(normalised_file_mode(source), 0o755, "{source:#o}");
+    }
+}
+
+#[test]
+fn a_manifest_records_only_the_two_normalised_modes_in_format_version_2() {
+    assert!(PUBLICATION_MANIFEST_SCHEMA.ends_with("/v2"));
+    assert_ne!(
+        PUBLICATION_MANIFEST_SCHEMA,
+        PUBLICATION_MANIFEST_SCHEMA_V1_REFUSED
+    );
+    for mode in [0o644, 0o755] {
+        manifest_with_mode(mode).validate_shape().unwrap();
+    }
+    for mode in [0o600, 0o664, 0o4755, 0o775, 0o444, 0o000] {
+        assert!(
+            manifest_with_mode(mode).validate_shape().is_err(),
+            "{mode:#o}"
+        );
+    }
+    let mut old = manifest_with_mode(0o644);
+    old.schema = PUBLICATION_MANIFEST_SCHEMA_V1_REFUSED.to_owned();
+    assert!(old.validate_shape().is_err());
 }

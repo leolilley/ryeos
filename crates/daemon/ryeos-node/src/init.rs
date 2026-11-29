@@ -2457,6 +2457,63 @@ pub fn load_verified_substrate_identity(app_root: &Path) -> Result<SubstrateIden
     Ok(completion.substrate_identity)
 }
 
+/// The substrate identity the node recorded at initialization, read from its
+/// record WITHOUT verifying the init completion that vouches for it. For
+/// display (`node doctor`) and for the one stopped-node command that replaces
+/// the policy generation; never as authority for anything else.
+pub fn load_recorded_substrate_identity(app_root: &Path) -> Result<SubstrateIdentity> {
+    load_substrate_identity_record(app_root)
+}
+
+/// The substrate identity for `node reset policy-generation` when the operator
+/// did not pass it. The verified identity is used whenever it can be read. It
+/// cannot be read when the node's policy generation no longer loads (a build
+/// that requires sections the installed generation lacks), and that is exactly
+/// when the reset is needed: the completion's verification loads the policy
+/// generation before it reads the identity. Only then, and only after proving
+/// that the generation itself fails to load, the recorded identity is read,
+/// and it is never used unseen: the refusal prints its digest, protocol,
+/// profile and host class, and the operator re-runs with
+/// `--substrate-image-digest` naming that digest, because the reset re-seals
+/// the completion from it. Any other failure keeps its own error.
+pub fn load_substrate_identity_for_policy_reset(app_root: &Path) -> Result<SubstrateIdentity> {
+    let verification = match load_verified_substrate_identity(app_root) {
+        Ok(identity) => return Ok(identity),
+        Err(error) => error,
+    };
+    let trust_store = match TrustStore::load_node_registry(app_root) {
+        Ok(store) => store,
+        Err(_) => return Err(verification),
+    };
+    match ryeos_node_runtime::node_policy::generation::load_policy_generation(
+        app_root,
+        &trust_store,
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+    ) {
+        Ok(_) => Err(verification),
+        Err(generation) => {
+            let recorded = load_substrate_identity_record(app_root).with_context(|| {
+                format!(
+                    "the substrate identity could not be verified ({verification:#}) because \
+                     the policy generation does not load ({generation:#}), and the recorded \
+                     identity could not be read"
+                )
+            })?;
+            bail!(
+                "the substrate identity could not be verified because the policy generation \
+                 does not load ({generation:#}). The node recorded, unverified: image digest \
+                 `{}`, protocol {}, profile {}, host class {}. If that is the image this node \
+                 was initialized under, re-run with `--substrate-image-digest {}`",
+                recorded.image_digest,
+                recorded.protocol,
+                recorded.node_profile.as_deref().unwrap_or("none"),
+                recorded.host_class.as_deref().unwrap_or("none"),
+                recorded.image_digest,
+            )
+        }
+    }
+}
+
 fn prospective_bundle_records(
     plan: &ryeos_bundle::plan::BundlePlan,
     replacement: Option<(&str, &Path)>,
@@ -2466,6 +2523,7 @@ fn prospective_bundle_records(
         .map(
             |(name, bundle)| ryeos_node_runtime::node_config_source::BundleRecord {
                 name: name.clone(),
+                lane: None,
                 path: replacement
                     .filter(|(replacement_name, _)| *replacement_name == name)
                     .map(|(_, path)| path.to_path_buf())
@@ -3533,6 +3591,38 @@ mod tests {
         assert!(!state.join(".ai/node/vault/public_key.pem").exists());
     }
 
+    #[test]
+    fn the_member_profile_refuses_an_ephemeral_root_before_any_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let mut opts = make_opts(&state, tmp.path());
+        opts.node_profile = Some("member".to_owned());
+        opts.host_class = Some("hosted".to_owned());
+        opts.substrate_identity = Some(
+            SubstrateIdentity::new(
+                format!("sha256:{}", "1".repeat(64)),
+                1,
+                Some("member".to_owned()),
+                Some("hosted".to_owned()),
+            )
+            .unwrap(),
+        );
+        let error = run_init_on_storage(&opts, None, ephemeral_root, |_| Ok(()))
+            .expect_err("an ephemeral root must refuse the member profile");
+        let text = format!("{error:#}");
+        assert!(
+            text.contains("profile member requires storage:durable_root"),
+            "{text}"
+        );
+        assert!(text.contains("No identity or key was created"), "{text}");
+        assert!(!state.join(".ai/node/identity/private_key.pem").exists());
+        assert!(
+            !state
+                .join(".ai/node/operator/signing/private_key.pem")
+                .exists()
+        );
+    }
+
     fn authored_profile(
         name: &str,
     ) -> ryeos_node_runtime::node_policy::generation::NodeInitProfile {
@@ -3721,7 +3811,12 @@ mod tests {
             "ryeos.execute.service.projects/open",
             "ryeos.read.project.live",
         ];
-        for name in ["hosted-node", "hosted-workflow", "hosted-controller"] {
+        for name in [
+            "hosted-node",
+            "hosted-workflow",
+            "hosted-controller",
+            "member",
+        ] {
             let profile = authored_profile(name);
             let scopes = profile.policies["ui_browser_sessions"]["session_scopes"]
                 .as_array()
@@ -4377,6 +4472,66 @@ mod tests {
         let error = load_verified_substrate_identity(&state)
             .expect_err("restart must reject substrate identity tampering");
         assert!(format!("{error:#}").contains("signed init completion"));
+    }
+
+    /// `node reset policy-generation` needs the substrate image digest exactly
+    /// when the node's policy generation no longer loads, and verification of
+    /// the completion loads that generation first. The recorded identity is
+    /// used only then; a node whose generation loads keeps the verification
+    /// error.
+    #[test]
+    fn policy_reset_reads_the_recorded_identity_only_when_the_generation_does_not_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initialize");
+        let expected = format!("sha256:{}", "1".repeat(64));
+
+        assert_eq!(
+            load_substrate_identity_for_policy_reset(&state)
+                .unwrap()
+                .image_digest,
+            expected
+        );
+
+        let identity_path = substrate_identity_path(&state);
+        let original = fs::read(&identity_path).unwrap();
+        let mut tampered: SubstrateIdentity = serde_json::from_slice(&original).unwrap();
+        tampered.protocol = 2;
+        fs::write(
+            &identity_path,
+            serde_json::to_vec_pretty(&tampered).unwrap(),
+        )
+        .unwrap();
+        let error = load_substrate_identity_for_policy_reset(&state)
+            .expect_err("a tampered identity under a loading generation is refused");
+        assert!(format!("{error:#}").contains("signed init completion"));
+        fs::write(&identity_path, original).unwrap();
+
+        let directory = ryeos_node_runtime::node_policy::generation::policy_directory(&state);
+        let section = fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "yaml"))
+            .expect("a policy section");
+        let mut bytes = fs::read(&section).unwrap();
+        bytes.extend_from_slice(b"\n# damaged\n");
+        fs::write(&section, bytes).unwrap();
+        assert!(load_verified_substrate_identity(&state).is_err());
+        let refusal = load_substrate_identity_for_policy_reset(&state)
+            .expect_err("an unverified recorded identity is never used unseen");
+        let text = format!("{refusal:#}");
+        assert!(
+            text.contains(&expected),
+            "the refusal names the recorded digest"
+        );
+        assert!(text.contains("--substrate-image-digest"));
+        assert_eq!(
+            load_recorded_substrate_identity(&state)
+                .unwrap()
+                .image_digest,
+            expected
+        );
     }
 
     #[test]
@@ -6545,6 +6700,7 @@ typo_field: oops
             description: "test".to_string(),
             requires_kinds: vec![],
             uses_kinds: vec![],
+            requires_bundles: Vec::new(),
             runtime_authority: Default::default(),
             smoke: vec![],
             shadows: vec![],

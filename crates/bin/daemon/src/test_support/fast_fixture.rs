@@ -110,52 +110,37 @@ pub struct FastFixture {
     pub vault: lillux::vault::VaultSecretKey,
 }
 
-const STANDARD_BUNDLE_INVENTORY: &[&str] = &[
-    "browser",
-    "codex",
-    "core",
-    "directive",
-    "graph",
-    "knowledge",
-    "opencode",
-    "ryeos-docs",
-    "ryeos-ui",
-    "scheduling",
-    "web",
-];
-
 /// The workflow bundles layered over Core by the Standard composition.
 const WORKFLOW_BUNDLES: &[&str] = &["knowledge", "directive", "graph", "ryeos-docs"];
 
-const STANDARD_CENTRAL_AUTH_BUNDLE_INVENTORY: &[&str] = &[
-    "central-auth",
-    "core",
-    "directive",
-    "graph",
-    "knowledge",
-    "ryeos-docs",
-    "scheduling",
-];
-
-/// The authored Development profile: every application bundle, the Render
-/// sandbox adapter and the claude-code worker bundle.
-const DEVELOPMENT_BUNDLE_INVENTORY: &[&str] = &[
-    "browser",
-    "central-auth",
-    "claude-code",
-    "codex",
-    "core",
-    "directive",
-    "environment-qualification",
-    "graph",
-    "knowledge",
-    "opencode",
-    "render-sandbox",
-    "ryeos-docs",
-    "ryeos-ui",
-    "scheduling",
-    "web",
-];
+/// The bundles an authored node init profile selects: its `exact_bundles`
+/// list, read from the shipped profile. The profile is the one source of which
+/// bundles a composition carries, so no bundle id is typed here.
+fn authored_exact_bundles(profile: &str) -> Result<Vec<String>> {
+    let source = super::workspace_root()
+        .join("bundles")
+        .join(AI_DIR)
+        .join("node")
+        .join("init")
+        .join("profiles")
+        .join(format!("{profile}.yaml"));
+    let raw = fs::read_to_string(&source)
+        .with_context(|| format!("read node init profile {}", source.display()))?;
+    let document: serde_json::Value =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))
+            .with_context(|| format!("parse node init profile {}", source.display()))?;
+    document
+        .get("exact_bundles")
+        .and_then(serde_json::Value::as_array)
+        .with_context(|| format!("node init profile {profile} has no exact_bundles list"))?
+        .iter()
+        .map(|name| {
+            name.as_str()
+                .map(str::to_owned)
+                .context("exact_bundles entry is not a name")
+        })
+        .collect()
+}
 
 #[derive(Clone, Copy)]
 pub enum FastFixtureProfile {
@@ -184,14 +169,16 @@ impl FastFixtureProfile {
         }
     }
 
-    pub(super) fn exact_bundles(self) -> Option<&'static [&'static str]> {
+    pub(super) fn exact_bundles(self) -> Result<Vec<String>> {
+        let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
         match self {
-            Self::Core => Some(&["core"]),
-            Self::CoreScheduling => Some(&["core", "scheduling"]),
-            Self::CoreKnowledge => Some(&["core", "knowledge"]),
-            Self::Standard => Some(STANDARD_BUNDLE_INVENTORY),
-            Self::StandardCentralAuth => Some(STANDARD_CENTRAL_AUTH_BUNDLE_INVENTORY),
-            Self::Development | Self::DevelopmentHosted => Some(DEVELOPMENT_BUNDLE_INVENTORY),
+            Self::Core => Ok(owned(&["core"])),
+            Self::CoreScheduling => Ok(owned(&["core", "scheduling"])),
+            Self::CoreKnowledge => Ok(owned(&["core", "knowledge"])),
+            Self::Standard
+            | Self::StandardCentralAuth
+            | Self::Development
+            | Self::DevelopmentHosted => authored_exact_bundles(self.name()),
         }
     }
 
@@ -228,9 +215,7 @@ pub fn validate_profile_bundle_records(
     fixture: &FastFixture,
     profile: FastFixtureProfile,
 ) -> Result<()> {
-    let expected = profile
-        .exact_bundles()
-        .context("selected fast-fixture profile has no exact bundle inventory")?;
+    let expected = profile.exact_bundles()?;
     let records = state_path.join(AI_DIR).join("node/bundles");
     let expected_names = expected
         .iter()
@@ -282,8 +267,8 @@ pub fn validate_profile_bundle_records(
             "published bundle {bundle_name} is registered but the selected profile does not include it"
         );
     }
-    for bundle_name in expected {
-        let root = if *bundle_name == "core" {
+    for bundle_name in &expected {
+        let root = if bundle_name == "core" {
             state_path.join(AI_DIR).join("bundles/core")
         } else {
             super::workspace_root().join("bundles").join(bundle_name)
@@ -750,6 +735,37 @@ pub fn register_fixture_bundle(
     register_presigned_fixture_bundle(state_path, bundle_name, &abs, fixture)
 }
 
+/// Give a fixture bundle explicit modes where the runner's umask left group or
+/// other write: such a directory becomes 0o755, such a file 0o755 when it
+/// carries an execute bit and 0o644 otherwise. A bundle that is exported and
+/// staged is refused when a file is group- or other-writable, so fixtures must
+/// not inherit whatever umask the runner has. Links are not followed.
+pub fn set_fixture_bundle_modes(root: &Path) -> Result<()> {
+    let observed = lillux::observe_tree_entry_no_follow(root)?;
+    match observed.kind {
+        lillux::TreeEntryKind::Directory => {
+            if observed.group_or_other_writable() {
+                lillux::tree_entry::test_support::set_mode(root, 0o755)?;
+            }
+            for entry in fs::read_dir(root).with_context(|| format!("read {}", root.display()))? {
+                set_fixture_bundle_modes(&entry?.path())?;
+            }
+        }
+        lillux::TreeEntryKind::RegularFile => {
+            let mode = if observed.mode & 0o111 != 0 {
+                0o755
+            } else {
+                0o644
+            };
+            if observed.group_or_other_writable() {
+                lillux::tree_entry::test_support::set_mode(root, mode)?;
+            }
+        }
+        lillux::TreeEntryKind::Other => {}
+    }
+    Ok(())
+}
+
 /// Register an already signed test bundle without replacing its manifest.
 /// External lifecycle fixtures declare capabilities in that manifest, so the
 /// generic fixture writer above must not erase them during daemon setup.
@@ -774,6 +790,7 @@ pub fn register_presigned_fixture_bundle(
         abs.join(AI_DIR).join("manifest.yaml").is_file(),
         "presigned fixture bundle has no manifest"
     );
+    set_fixture_bundle_modes(&abs)?;
     let dir = state_path.join(AI_DIR).join("node").join("bundles");
     fs::create_dir_all(&dir)?;
     let body = node_bundle_record_body(bundle_name, &abs)?;
@@ -845,6 +862,7 @@ pub fn register_config_fixture_bundle(
         FAST_FIXTURE_TIME,
     );
     fs::write(bundle_root.join(AI_DIR).join("manifest.yaml"), manifest)?;
+    set_fixture_bundle_modes(&bundle_root)?;
 
     let absolute_root = bundle_root
         .canonicalize()
@@ -879,12 +897,16 @@ pub fn register_workflow_bundles(state_path: &Path, fixture: &FastFixture) -> Re
 /// caller's prepared-artifact gate and the profile inventory share the same
 /// source list.
 pub fn register_standard_composition(state_path: &Path, fixture: &FastFixture) -> Result<()> {
-    register_composition(state_path, fixture, STANDARD_BUNDLE_INVENTORY)
+    register_composition(state_path, fixture, &authored_exact_bundles("standard")?)
 }
 
 /// Register the bundles the authored Core-knowledge profile selects.
 pub fn register_core_knowledge_composition(state_path: &Path, fixture: &FastFixture) -> Result<()> {
-    register_composition(state_path, fixture, &["core", "knowledge"])
+    register_composition(
+        state_path,
+        fixture,
+        &["core".to_owned(), "knowledge".to_owned()],
+    )
 }
 
 /// Register every bundle selected by the authored Standard-central-auth
@@ -893,20 +915,25 @@ pub fn register_standard_central_auth_composition(
     state_path: &Path,
     fixture: &FastFixture,
 ) -> Result<()> {
-    register_composition(state_path, fixture, STANDARD_CENTRAL_AUTH_BUNDLE_INVENTORY)
+    register_composition(
+        state_path,
+        fixture,
+        &authored_exact_bundles("standard-central-auth")?,
+    )
 }
 
 /// Register every bundle selected by the authored Development profile.
 pub fn register_development_composition(state_path: &Path, fixture: &FastFixture) -> Result<()> {
-    register_composition(state_path, fixture, DEVELOPMENT_BUNDLE_INVENTORY)
+    register_composition(state_path, fixture, &authored_exact_bundles("development")?)
 }
 
 fn register_composition(
     state_path: &Path,
     fixture: &FastFixture,
-    inventory: &[&str],
+    inventory: &[String],
 ) -> Result<()> {
-    super::require_bundles_prepared(inventory)?;
+    let names: Vec<&str> = inventory.iter().map(String::as_str).collect();
+    super::require_bundles_prepared(&names)?;
     for bundle_name in inventory {
         // Core was already registered against the copied state-root bundle
         // by the base fixture. Preserve that exact root rather than replacing
@@ -1012,6 +1039,7 @@ pub fn write_authorized_key_with_scopes(
         // expiry.
         &ryeos_node_runtime::identity::GrantTerms {
             expires_at: ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),
+            offline_constraints: Vec::new(),
             authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                 &lillux::signature::compute_fingerprint(&signer_sk.verifying_key()),
                 None,
@@ -1060,17 +1088,12 @@ fn materialize_seed_node_policy_generation(
             &source,
         )
         .with_context(|| format!("validate selected node init profile {}", source.display()))?;
-    if let Some(expected) = selected_profile.exact_bundles() {
-        anyhow::ensure!(
-            profile.exact_bundles()
-                == expected
-                    .iter()
-                    .map(|name| (*name).to_owned())
-                    .collect::<Vec<_>>(),
-            "selected profile {} exact bundle inventory differs from the fast-fixture selection",
-            selected_profile.name()
-        );
-    }
+    let expected = selected_profile.exact_bundles()?;
+    anyhow::ensure!(
+        profile.exact_bundles() == expected,
+        "selected profile {} exact bundle inventory differs from the fast-fixture selection",
+        selected_profile.name()
+    );
     // Every fast-fixture node runs under its profile's fixture host class.
     let host_class =
         selected_profile.host_class(profile.host_classes()?.iter().map(String::as_str))?;

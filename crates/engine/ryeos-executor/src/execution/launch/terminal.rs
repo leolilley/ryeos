@@ -357,8 +357,105 @@ pub(super) fn fallback_finalization_with_exit(
     }
 }
 
+/// The terminal of a runtime the process runner ended at its thread's
+/// effective end without a recorded `finalize_thread`: `timed_out` with the
+/// typed deadline result, not the generic fallback's failure object.
+pub(super) fn deadline_ended_finalization(
+    thread_id: &str,
+    runtime_result: &RuntimeResult,
+    end_at_ms: i64,
+    stopped_at_ms: i64,
+    exit: Option<RuntimeExit>,
+) -> FallbackFinalization {
+    let result = ryeos_app::run_deadline::ended_at_deadline_result(
+        end_at_ms,
+        stopped_at_ms,
+        exit.map_or(-1, |exit| exit.exit_code),
+        exit.and_then(|exit| exit.signal),
+    );
+    let mut runtime_result = runtime_result.clone();
+    runtime_result.status = RuntimeResultStatus::TimedOut;
+    runtime_result.success = false;
+    runtime_result.result = Some(result.clone());
+    let final_cost = runtime_result
+        .cost
+        .as_ref()
+        .map(|cost| ryeos_engine::contracts::FinalCost::from_runtime(cost, 0, None, None));
+    let raw_cost = runtime_result.cost.as_ref().map(|cost| {
+        serde_json::to_value(cost)
+            .expect("validated runtime cost must serialize for deadline settlement")
+    });
+    let managed_envelope = ryeos_app::thread_lifecycle::managed_runtime_envelope(
+        thread_id,
+        ThreadStatus::TimedOut.as_str(),
+        Some(&result),
+        None,
+        raw_cost.as_ref(),
+        &runtime_result.outputs,
+        &runtime_result.warnings,
+    );
+    FallbackFinalization {
+        params: ThreadFinalizeParams {
+            thread_id: thread_id.to_string(),
+            status: ThreadStatus::TimedOut.as_str().to_string(),
+            outcome_code: Some(ryeos_app::run_deadline::DEADLINE_OUTCOME.to_string()),
+            result: Some(result),
+            error: None,
+            metadata: None,
+            artifacts: Vec::new(),
+            final_cost,
+            summary_json: None,
+        },
+        managed_envelope,
+        runtime_result,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_runtime_ended_at_its_deadline_settles_with_the_typed_deadline_result() {
+        let runtime = RuntimeResult {
+            success: false,
+            status: RuntimeResultStatus::TimedOut,
+            thread_id: String::new(),
+            result: Some(json!("noisy runtime log")),
+            outputs: Value::Null,
+            cost: None,
+            warnings: Vec::new(),
+        };
+        let settled = deadline_ended_finalization(
+            "T-ended",
+            &runtime,
+            1_000,
+            1_200,
+            Some(RuntimeExit {
+                exit_code: -1,
+                signal: Some(9),
+            }),
+        );
+        assert_eq!(settled.params.status, "timed_out");
+        assert_eq!(settled.params.outcome_code.as_deref(), Some("deadline"));
+        assert!(settled.params.error.is_none());
+        let result = settled.params.result.expect("a structured result");
+        assert_eq!(result["outcome"], "deadline");
+        assert_eq!(result["phase"], "ended_at_deadline");
+        assert_eq!(result["deadline_at_ms"], 1_000);
+        assert_eq!(result["stopped_at_ms"], 1_200);
+        assert_eq!(result["signal"], 9);
+        assert_eq!(settled.runtime_result.status, RuntimeResultStatus::TimedOut);
+        assert_eq!(settled.runtime_result.result.as_ref(), Some(&result));
+        assert!(
+            !settled
+                .runtime_result
+                .result
+                .unwrap()
+                .to_string()
+                .contains("noisy runtime log"),
+            "the runtime's log is not the result"
+        );
+    }
+
     #[test]
     fn a_silent_runtime_death_records_its_exit_code_and_signal() {
         let runtime = RuntimeResult {

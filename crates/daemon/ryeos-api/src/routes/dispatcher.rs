@@ -12,6 +12,17 @@ use crate::routes::invocation::{
     InvocationCheck, RouteInvocationContext, RouteInvocationOutput, RouteInvocationResult,
 };
 use crate::routes::limits::RouteLimiter;
+use ryeos_node_runtime::node_policy::sections::client_address::ClientAddressPolicy;
+
+/// All values of a header, joined with a comma as the list syntax allows.
+/// `None` when the header is absent or any line is not text.
+fn join_header_values(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+    let mut values = Vec::new();
+    for value in headers.get_all(name) {
+        values.push(value.to_str().ok()?);
+    }
+    (!values.is_empty()).then(|| values.join(", "))
+}
 
 fn dispatcher_timeout_is_disabled(timeout: Duration) -> bool {
     timeout == Duration::ZERO
@@ -100,6 +111,9 @@ pub async fn route_dispatcher_from_ingress(
             // return 404, which reads as "route missing" and sent operators
             // chasing phantom deploy/version problems — 405 + Allow makes it
             // obvious the route is there.
+            // The body names the method and the allowed set but never the
+            // path: a route may carry a one-time secret in a path segment, and
+            // an unmatched request has no template to redact it by.
             let allowed = table.allowed_methods_for_path(&path);
             if !allowed.is_empty() {
                 let allow = allowed
@@ -112,7 +126,6 @@ pub async fn route_dispatcher_from_ingress(
                     [(axum::http::header::ALLOW, allow)],
                     axum::Json(serde_json::json!({
                         "error": "method not allowed",
-                        "path": path,
                         "method": method.as_str(),
                         "allowed_methods": allowed.iter().map(|m| m.as_str()).collect::<Vec<_>>(),
                     })),
@@ -157,6 +170,17 @@ pub async fn route_dispatcher_from_ingress(
             })
     });
 
+    // A public route takes its own permit first, held until its response
+    // body has been sent or dropped (released by `charge` below).
+    let public_permit = if route.raw_response.public {
+        match api_state.public_routes.admit(&route.id) {
+            Ok(permit) => Some(permit),
+            Err(refused) => return refused,
+        }
+    } else {
+        None
+    };
+
     let _permit = match route.semaphore.clone().try_acquire_owned() {
         Ok(p) => p,
         Err(tokio::sync::TryAcquireError::NoPermits) => {
@@ -180,6 +204,13 @@ pub async fn route_dispatcher_from_ingress(
     if let Err(resp) = limiter.check_content_length(request.headers()) {
         return resp;
     }
+
+    // The socket peer exists only for requests served over TCP. A request
+    // without one has no resolvable source and stays unresolved.
+    let socket_peer = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0);
 
     let (parts, body) = request.into_parts();
 
@@ -232,6 +263,24 @@ pub async fn route_dispatcher_from_ingress(
         // caught as an Internal error by the enforcement layer.
         _ => unreachable!("invoke_checked enforces Principal for auth"),
     };
+    // Resolved after authentication so no verifier can set it, and only from
+    // the node's loaded policy: a forwarding header is read solely when the
+    // socket peer is a configured trusted proxy.
+    let source_address = match app_state.node_policy.require::<ClientAddressPolicy>() {
+        Ok(policy) => {
+            let header_value = join_header_values(&parts.headers, policy.header_name());
+            socket_peer.map(|peer| policy.resolve_source(peer, header_value.as_deref()))
+        }
+        Err(error) => {
+            tracing::error!(%error, "client address policy unavailable");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({"error": "client address policy unavailable"})),
+            )
+                .into_response();
+        }
+    };
+    principal.source_address = source_address;
     // A route with no human caller lends its principal the authority its
     // signed declaration states, once its bundle's signed manifest backs it.
     if let Err(error) =
@@ -247,6 +296,7 @@ pub async fn route_dispatcher_from_ingress(
         timings.mark("principal_resolved");
     }
 
+    let tasks = app_state.state_tasks.clone();
     let route_dispatch_ctx = RouteDispatchContext {
         captures,
         request_parts: parts,
@@ -268,12 +318,24 @@ pub async fn route_dispatcher_from_ingress(
     // Every response handler runs behind a task boundary. Dropping the HTTP
     // request (including a client disconnect) must abandon only the response,
     // never cancel admission or execution after authority has started moving.
-    let task = tokio::spawn(async move {
+    // The handler holds the application state, so it runs in the tracker
+    // shutdown joins; a daemon that is shutting down refuses it before the
+    // handler runs.
+    let task = match tasks.spawn(async move {
         route_ref
             .response_mode
             .handle(&route_ref, route_dispatch_ctx)
             .await
-    });
+    }) {
+        Ok(task) => task,
+        Err(_) => {
+            return crate::route_error::RouteDispatchError::ServiceUnavailable {
+                code: "daemon_shutting_down".to_owned(),
+                message: "the daemon is shutting down".to_owned(),
+            }
+            .into_response();
+        }
+    };
 
     // A non-zero timeout bounds the CLIENT's wait, never the work: hitting it
     // abandons only the task handle. Cancelling the handler future itself
@@ -281,7 +343,17 @@ pub async fn route_dispatcher_from_ingress(
     // still working toward success. A zero timeout waits for the response-mode
     // contract instead; accepted execution uses that to return its durable
     // root handoff before the HTTP response can finish.
-    await_handler_response(task, limiter.timeout).await
+    let response = await_handler_response(task, limiter.timeout).await;
+    match public_permit {
+        Some(permit) => api_state.public_routes.charge(
+            &route.id,
+            &method,
+            response,
+            permit,
+            lillux::time::timestamp_millis(),
+        ),
+        None => response,
+    }
 }
 
 #[cfg(test)]
