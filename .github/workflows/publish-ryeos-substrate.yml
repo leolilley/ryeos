@@ -73,6 +73,18 @@ jobs:
             echo "version=$VERSION"
           } >> "$GITHUB_OUTPUT"
 
+      # A tag can be pushed on any commit; only a commit already on main is
+      # published, and this is checked before anything reads the key.
+      - name: Require the tagged commit to be on main
+        env:
+          SOURCE_SHA: ${{ steps.coordinate.outputs.source }}
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main || {
+            echo "::error::tag_not_on_main: $SOURCE_SHA is not on main; a substrate is published only from main"
+            exit 1
+          }
+
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
