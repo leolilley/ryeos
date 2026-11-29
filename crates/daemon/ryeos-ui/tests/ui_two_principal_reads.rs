@@ -12,7 +12,7 @@ use serde_json::json;
 
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
-use ryeos_app::state_store::NewThreadRecord;
+use ryeos_app::state_store::{FinalizeThreadRecord, NewThreadRecord};
 use ryeos_state::objects::{
     CapturedItemTrustClass, CapturedNodeHistoryPolicyProvenance, CapturedPolicyProvenance,
     CapturedThreadHistoryPolicy, EnvironmentAuthority, ExecutionProjectAuthority,
@@ -414,4 +414,143 @@ async fn another_principals_seat_reads_none_of_its_folded_timeline() {
     .await
     .expect("A reads its own timeline");
     assert!(own["items"].is_array(), "A's timeline returns items: {own}");
+}
+
+/// End `thread_id` as failed, so it raises a failed-run attention item for
+/// the principal that requested it.
+fn fail_thread(state: &AppState, thread_id: &str) {
+    state
+        .state_store
+        .finalize_thread(
+            thread_id,
+            &FinalizeThreadRecord {
+                status: "failed".to_owned(),
+                outcome_code: None,
+                result_json: None,
+                error_json: None,
+                artifacts: Vec::new(),
+                final_cost: None,
+                managed_envelope: None,
+                result_project_snapshot_hash: None,
+                result_workspace_output_capture_hash: None,
+            },
+        )
+        .expect("finalize fixture thread as failed");
+}
+
+#[tokio::test]
+async fn another_principals_seat_lists_none_of_its_work() {
+    // The attention config the list consults is loaded from the live bundles.
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
+    let checkout = tempfile::TempDir::new().unwrap();
+    create_thread(&state, "T-alpha-work", ALPHA, checkout.path(), unstated());
+    create_thread(&state, "T-beta-work", BETA, checkout.path(), unstated());
+    let beta_seat = seat_on(&state, BETA, checkout.path());
+    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
+    let state = Arc::new(state);
+    let descriptor = &ryeos_ui::handlers::ui_work::DESCRIPTOR;
+
+    let beta_work = call_service(descriptor, &state, beta_seat, json!({}))
+        .await
+        .expect("B lists its work")["work"]
+        .to_string();
+    assert!(
+        !beta_work.contains("T-alpha-work"),
+        "B lists none of A's work: {beta_work}"
+    );
+    assert!(
+        beta_work.contains("T-beta-work"),
+        "B lists its own: {beta_work}"
+    );
+
+    let alpha_work = call_service(descriptor, &state, alpha_seat, json!({}))
+        .await
+        .expect("A lists its work")["work"]
+        .to_string();
+    assert!(
+        alpha_work.contains("T-alpha-work"),
+        "A lists its own: {alpha_work}"
+    );
+    assert!(
+        !alpha_work.contains("T-beta-work"),
+        "A lists none of B's work: {alpha_work}"
+    );
+}
+
+#[tokio::test]
+async fn another_principals_seat_reads_no_candidate_of_its_thread() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let checkout = tempfile::TempDir::new().unwrap();
+    create_thread(&state, "T-alpha-cand", ALPHA, checkout.path(), unstated());
+    let beta_seat = seat_on(&state, BETA, checkout.path());
+    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
+    let state = Arc::new(state);
+    let params = json!({"thread_id": "T-alpha-cand"});
+
+    let read = call_service(
+        &ryeos_ui::handlers::ui_work::CANDIDATE_DESCRIPTOR,
+        &state,
+        beta_seat,
+        params.clone(),
+    )
+    .await;
+    assert!(
+        is_not_found(&read),
+        "A's candidate read must be NotFound to B: {read:?}"
+    );
+
+    // A is admitted for its own thread; the thread is no dedicated session,
+    // so the answer is the unavailable one rather than a refusal.
+    let own = call_service(
+        &ryeos_ui::handlers::ui_work::CANDIDATE_DESCRIPTOR,
+        &state,
+        alpha_seat,
+        params,
+    )
+    .await
+    .expect("A reads its own thread's candidate answer");
+    assert_eq!(
+        own["availability"][0]["reason"], "not_dedicated_session",
+        "{own}"
+    );
+}
+
+#[tokio::test]
+async fn another_principals_seat_sees_none_of_its_attention() {
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
+    let checkout = tempfile::TempDir::new().unwrap();
+    create_thread(&state, "T-alpha-attn", ALPHA, checkout.path(), unstated());
+    fail_thread(&state, "T-alpha-attn");
+    create_thread(&state, "T-beta-attn", BETA, checkout.path(), unstated());
+    fail_thread(&state, "T-beta-attn");
+    let beta_seat = seat_on(&state, BETA, checkout.path());
+    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
+    let state = Arc::new(state);
+    let descriptor = &ryeos_ui::handlers::ui_work::ATTENTION_DESCRIPTOR;
+
+    let beta = call_service(descriptor, &state, beta_seat, json!({"limit": 50}))
+        .await
+        .expect("B reads its queue");
+    let beta_queue = beta["attention"].to_string();
+    assert!(
+        !beta_queue.contains("T-alpha-attn"),
+        "B's queue holds none of A's items: {beta_queue}"
+    );
+    assert!(
+        beta_queue.contains("T-beta-attn"),
+        "B sees its own: {beta_queue}"
+    );
+
+    let alpha = call_service(descriptor, &state, alpha_seat, json!({"limit": 50}))
+        .await
+        .expect("A reads its queue");
+    let alpha_queue = alpha["attention"].to_string();
+    assert!(
+        alpha_queue.contains("T-alpha-attn"),
+        "A sees its own: {alpha_queue}"
+    );
+    assert!(
+        !alpha_queue.contains("T-beta-attn"),
+        "A's queue holds none of B's items: {alpha_queue}"
+    );
 }
