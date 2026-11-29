@@ -1,0 +1,71 @@
+# ryeos:signed:2026-11-29T04:47:52Z:026ff5d197c0fcc35fc7e47820ea0d57f3bb59f9d765ad00bdb7a93fc54c7f48:NBn2URRoPE+WSe4cGSCqEM/DtJkgIpGqKqKtaOafrZdqzDU8itOaK2n0zVCFECllW+VY+bk/Z1TYsa/QD4LWCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: ryeos-ui-member-home
+title: Home
+version: "1.0.0"
+description: Observation-only Home for a member's session; it reads only what the node's own service classes clear for a member and changes nothing.
+
+extends: surface:ryeos/ui/base
+
+chip:
+  mark: grid
+
+# Exact names, never a wildcard. Each is a service the node classes node-public
+# or owner-filtered with no outstanding condition (the dated fixture the guard
+# reads); the Surface's own sources below are on the list too.
+capabilities:
+  sources:
+    - ryeos.execute.service.bundle/list
+    - ryeos.execute.service.commands/list
+    - ryeos.execute.service.scheduler/list
+    - ryeos.execute.service.ui/ryeos-ui/config/get
+    - ryeos.execute.service.ui/ryeos-ui/coverage/wording
+    - ryeos.execute.service.ui/ryeos-ui/files/read
+    - ryeos.execute.service.ui/ryeos-ui/files/tree
+    - ryeos.execute.service.ui/ryeos-ui/items/list
+  affordances: []
+
+sources:
+  # The words for every table's coverage line; the clients hold none of them.
+  coverage_wording:
+    ref: service:ui/ryeos-ui/coverage/wording
+    role: coverage_wording
+  # The principal's stored theme preference.
+  theme_preference:
+    ref: service:ui/ryeos-ui/config/get
+    role: theme_preference
+    refresh: { on_hint: [service] }
+  file_read:
+    ref: service:ui/ryeos-ui/files/read
+    role: file_read
+    params:
+      root: project
+      project_path: "@session:project_root"
+      path: ""
+    dynamic_parameters: [root, path]
+    activation: on_demand
+    requires_project: true
+
+tiling:
+  mode: master_stack
+
+style:
+  border: thin
+  view_set_tabs: true
+
+view_sets:
+  - view_set:ryeos/ui/member-overview
+
+library:
+  - group: View sets
+    views:
+      - view:ryeos/view-sets/library
+  - group: Project
+    views:
+      - view:ryeos/project/files
+      - view:ryeos/project/document
+      - view:ryeos/project/schedules
+  - group: Node
+    views:
+      - view:ryeos/node/bundles
+      - view:ryeos/commands/grammar
+      - view:ryeos/surfaces/list
