@@ -528,7 +528,7 @@ async fn a_freeze_of_a_bundle_with_an_undeclared_kind_is_refused_naming_the_kind
     .await;
     assert_eq!(status, 422, "{reply:#}");
     assert_eq!(
-        reply["error"]["code"],
+        reply["code"],
         json!("publication_lane_kind_undeclared"),
         "{reply:#}"
     );
