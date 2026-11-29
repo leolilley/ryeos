@@ -4434,6 +4434,22 @@ fn resolve_deadline_hold_back_ms(
         .unwrap_or(0))
 }
 
+/// How a launch binds the thread's deadline reserve.
+#[derive(Debug, PartialEq, Eq)]
+enum ReserveBinding {
+    /// The thread already sealed this reserve; the computed one is ignored.
+    Sealed(u64),
+    /// Nothing sealed yet: seal this launch's computed reserve, once.
+    SealNow(u64),
+}
+
+fn reserve_binding(sealed_ms: Option<u64>, computed_ms: u64) -> ReserveBinding {
+    match sealed_ms {
+        Some(sealed) => ReserveBinding::Sealed(sealed),
+        None => ReserveBinding::SealNow(computed_ms),
+    }
+}
+
 fn capture_managed_descriptor_document(
     path: &Path,
     expected_content_hash: &str,
@@ -6176,6 +6192,11 @@ async fn prepare_managed_launch_authority_in_mode(
             lillux::time::timestamp_millis(),
         )?;
         metadata = metadata.with_deadline_hold_back_ms(deadline_hold_back_ms);
+        // A continuation keeps the reserve its predecessor sealed; a fresh
+        // thread seals its own at its first launch.
+        if let Some(sealed) = metadata_template.and_then(|template| template.deadline_reserve_ms) {
+            metadata = metadata.with_deadline_reserve_ms(sealed);
+        }
         if let Some(scope) = scope {
             metadata = metadata.with_accounting_scope(scope);
         }
@@ -7679,6 +7700,22 @@ async fn run_claimed_thread_row_inner(
         .as_ref()
         .and_then(|metadata| metadata.deadline_hold_back_ms)
         .unwrap_or(0);
+    // The reserve is sealed once, at the thread's first launch, from the limits
+    // this launch just computed. Every later launch of the thread reads the
+    // sealed value, whatever the limits or node caps now say: the run's terms
+    // are the sealed ones, and a resume decision can rely on them.
+    let sealed_reserve_ms = launch_metadata
+        .as_ref()
+        .and_then(|metadata| metadata.deadline_reserve_ms);
+    let bound_reserve_ms =
+        match reserve_binding(sealed_reserve_ms, hard_limits.deadline.reserve_ms()) {
+            ReserveBinding::Sealed(reserve_ms) => reserve_ms,
+            ReserveBinding::SealNow(computed_ms) => state
+                .state_store
+                .seal_launch_deadline_reserve(&thread_id, computed_ms)
+                .map_err(BuildAndLaunchError::Internal)?,
+        };
+    hard_limits.deadline.reserve_seconds = bound_reserve_ms / 1_000;
     // A scheduled fire carries its schedule owner's per-fire ceiling in the
     // daemon-authored fire context, sealed with the admitted request, so the
     // same ceiling applies on recovery and to continuation successors.
@@ -9188,6 +9225,8 @@ async fn run_claimed_thread_row_inner(
         // completes it). An operator stop still settles as that stop.
         terminal_status = terminal::settled_terminal_status(terminal_status, &runtime_result);
         let observed_runtime_status = runtime_result.status;
+        let observed_status_timed_out =
+            observed_runtime_status == ryeos_runtime::envelope::RuntimeResultStatus::TimedOut;
         let fallback = match head_advance_not_applied.as_ref() {
             // An operator stop still settles as that stop.
             Some(not_applied)
@@ -9199,12 +9238,38 @@ async fn run_claimed_thread_row_inner(
             {
                 head_advance_not_applied_finalization(&thread_id, &runtime_result, not_applied)
             }
-            _ => fallback_finalization_with_exit(
-                &thread_id,
-                &runtime_result,
-                terminal_status,
-                runtime_exit,
-            ),
+            _ => {
+                // A runtime the process runner ended by its timeout at the
+                // thread's own sealed end is a run that reached its deadline,
+                // not a runtime that died: record the typed deadline terminal.
+                let now_ms = lillux::time::timestamp_millis();
+                let end_at_ms = ryeos_app::run_deadline::thread_end_at_ms(
+                    state.accounting.as_deref(),
+                    state.state_store.get_launch_metadata(&thread_id)?.as_ref(),
+                )
+                .unwrap_or(None);
+                match end_at_ms {
+                    Some(end_at_ms)
+                        if observed_status_timed_out
+                            && terminal_status == ryeos_state::objects::ThreadStatus::TimedOut
+                            && ryeos_app::run_deadline::ended_at_end(Some(end_at_ms), now_ms) =>
+                    {
+                        terminal::deadline_ended_finalization(
+                            &thread_id,
+                            &runtime_result,
+                            end_at_ms,
+                            now_ms,
+                            runtime_exit,
+                        )
+                    }
+                    _ => fallback_finalization_with_exit(
+                        &thread_id,
+                        &runtime_result,
+                        terminal_status,
+                        runtime_exit,
+                    ),
+                }
+            }
         };
         runtime_result = fallback.runtime_result;
         if !retires_before_capture && state.state_store.dedicated_session(&thread_id)?.is_some() {
@@ -16232,5 +16297,24 @@ mod spawn_error_classification_tests {
             stage_code(anyhow::anyhow!("boom")),
             (Stage::Internal, "internal".to_owned())
         );
+    }
+}
+
+#[cfg(test)]
+mod reserve_binding_tests {
+    use super::{ReserveBinding, reserve_binding};
+
+    #[test]
+    fn a_resume_after_the_limits_changed_uses_the_sealed_reserve() {
+        // The limits now say 5 s; the thread sealed 20 s at its first launch.
+        assert_eq!(
+            reserve_binding(Some(20_000), 5_000),
+            ReserveBinding::Sealed(20_000)
+        );
+    }
+
+    #[test]
+    fn a_first_launch_seals_the_reserve_it_computed() {
+        assert_eq!(reserve_binding(None, 5_000), ReserveBinding::SealNow(5_000));
     }
 }

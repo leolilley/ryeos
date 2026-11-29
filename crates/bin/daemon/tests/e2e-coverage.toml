@@ -477,6 +477,10 @@ covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ry
 paths = ["crates/daemon/ryeos-app/src/operator_authority.rs"]
 authority = true
 
+[tests.run_deadline_restart_e2e]
+covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-provider-contract", "ryeos-runtime"]
+paths = ["crates/daemon/ryeos-app/src/run_deadline.rs", "crates/bin/daemon/src/reconcile.rs", "crates/engine/ryeos-executor/src/execution/launch.rs"]
+
 [tests.run_deadline_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/run_deadline.rs"]
