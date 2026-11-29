@@ -184,6 +184,17 @@ pub struct OperationSpec {
     /// Applied alone in its startup: nothing is applied before it in the same
     /// startup, and nothing after.
     pub alone: bool,
+    /// Applied only by the daemon's own startup, the one host that composes the
+    /// node's full configuration ([`super::OfflineHost::applies_daemon_start_only`]).
+    /// Any other host leaves the request queued, uncounted, for that startup.
+    pub daemon_start_only: bool,
+    /// Clears a fact `ryeos start` refuses on before it spawns the daemon (the
+    /// restart inhibition). On a host that is not the daemon's startup, when
+    /// the earliest ready request is `daemon_start_only`, the earliest ready
+    /// request with this set is applied instead: otherwise the start would be
+    /// refused and the daemon never run. The requests it passes pin the same
+    /// ledger head, so they are refused stale and must be signed again.
+    pub clears_start_gate: bool,
     pub inputs: &'static [InputSlot],
     /// Operation-specific facts the request must pin, beyond the mandatory
     /// `init_completion` and `ledger_head`.
@@ -224,6 +235,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_POLICY_GENERATION],
         expected_result: &["policy_generation"],
@@ -245,6 +258,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "policy",
             max_bytes: 256 * KIB,
@@ -266,6 +281,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[
             InputSlot {
                 name: "settings",
@@ -318,6 +335,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[
             InputSlot {
                 name: "tls_roots",
@@ -350,6 +369,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[
             InputSlot {
                 name: "provider_spec",
@@ -382,6 +403,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[
             InputSlot {
                 name: "provider_spec",
@@ -415,6 +438,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "consumer_verifiers",
             max_bytes: 256 * KIB,
@@ -436,6 +461,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_RUNTIME_SNAPSHOTS, FACT_EXTERNAL_EXECUTION],
         expected_result: &[],
@@ -453,6 +480,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_CAPACITY_ACCOUNT],
         expected_result: &[],
@@ -475,6 +504,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_CAPACITY_ACCOUNT],
         expected_result: &[],
@@ -492,6 +523,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_CAPACITY_ACCOUNT],
         expected_result: &[],
@@ -509,6 +542,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: false,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: true,
         inputs: NO_INPUTS,
         preconditions: &[FACT_RESTART_INHIBITION],
         expected_result: &[],
@@ -526,6 +561,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: false,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -543,6 +580,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: false,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -560,6 +599,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: false,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -577,6 +618,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: false,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -594,6 +637,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: false,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -611,6 +656,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_AUTHORIZED_KEYS],
         expected_result: &[],
@@ -632,6 +679,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "descriptor",
             max_bytes: 64 * KIB,
@@ -657,6 +706,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: true,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "archive",
             max_bytes: 2 * MIB,
@@ -685,6 +736,8 @@ static OPERATIONS: &[OperationSpec] = &[
         // staged digest, so the delegated form is not offered.
         local_signer_only: true,
         alone: false,
+        daemon_start_only: true,
+        clears_start_gate: false,
         // The bytes come from the node's own staging area, never from the
         // request: an input slot would be a second byte source to verify.
         inputs: NO_INPUTS,
@@ -710,6 +763,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -731,6 +786,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "archive",
             max_bytes: 128 * MIB,
@@ -756,6 +813,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -780,6 +839,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: true,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_AUTHORIZED_KEYS],
         expected_result: &[],
@@ -800,6 +861,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_AUTHORIZED_KEYS],
         expected_result: &[],
@@ -824,6 +887,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "signer",
             max_bytes: 16 * KIB,
@@ -849,6 +914,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -870,6 +937,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -891,6 +960,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -912,6 +983,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "succession",
             max_bytes: 16 * KIB,
@@ -933,6 +1006,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: true,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[
             InputSlot {
                 name: "succession",
@@ -963,6 +1038,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "succession",
             max_bytes: 16 * KIB,
@@ -984,6 +1061,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_PROJECT_REGISTRATIONS, FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -1005,6 +1084,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_PROJECT_REGISTRATIONS, FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -1026,6 +1107,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -1047,6 +1130,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_TRUST_REGISTRY],
         expected_result: &[],

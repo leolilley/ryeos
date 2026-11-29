@@ -105,6 +105,7 @@ fn create_thread_with_usage(
             usage_subject_asserted_by: usage_subject.as_ref().map(|_| requested_by.to_string()),
             usage_subject,
             captured_history_policy: Some(captured_policy()),
+            owner: None,
         })
         .expect("create fixture thread");
     state
