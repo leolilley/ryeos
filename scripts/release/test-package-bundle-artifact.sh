@@ -50,10 +50,16 @@ fake_ryeos="$tmp/ryeos"
 cat > "$fake_ryeos" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ " $* " != *" --trust-file "* ]] || {
-    echo "release verification must not accept a trust-file override" >&2
+# Only a rehearsal passes a trust file, and only the development document.
+if [[ " $* " == *" --trust-file "* ]]; then
+    [[ -n "${FAKE_RYEOS_EXPECT_TRUST:-}" && " $* " == *" --trust-file $FAKE_RYEOS_EXPECT_TRUST "* ]] || {
+        echo "release verification must not accept a trust-file override" >&2
+        exit 2
+    }
+elif [[ -n "${FAKE_RYEOS_EXPECT_TRUST:-}" ]]; then
+    echo "a rehearsal init must name the development trust file" >&2
     exit 2
-}
+fi
 [[ "${1:-}" == init ]]
 shift
 app_root=""
@@ -69,6 +75,7 @@ while (( $# > 0 )); do
         --source) source_dir="${2:-}"; shift 2 ;;
         --node-profile) node_profile="${2:-}"; shift 2 ;;
         --host-class) host_class="${2:-}"; shift 2 ;;
+        --trust-file) shift 2 ;;
         --substrate-image-digest) substrate_digest="${2:-}"; shift 2 ;;
         --substrate-protocol) substrate_protocol="${2:-}"; shift 2 ;;
         *) echo "unexpected init argument: $1" >&2; exit 2 ;;
@@ -363,5 +370,89 @@ if FAKE_RYEOS_CALLS="$tmp/missing-verify-root-calls" \
     --verify-root "$tmp/absent-verify-root" \
     --ryeos-bin "$fake_ryeos" >/dev/null 2>&1; then
     echo "expected a missing verification root to be rejected" >&2
+    exit 1
+fi
+
+# ---- Rehearsal (--rehearsal): the development publisher and only it. ----
+dev_trust="$root/.dev-keys/PUBLISHER_DEV_TRUST.toml"
+dev_fp="$(sed -n 's/^fingerprint = "\(.*\)"$/\1/p' "$dev_trust")"
+dev_owner="$(sed -n 's/^owner = "\(.*\)"$/\1/p' "$dev_trust")"
+[[ -n "$dev_fp" && -n "$dev_owner" ]]
+dev_source="$tmp/dev-source"
+cp -a "$source_dir" "$dev_source"
+while IFS= read -r trust_doc; do
+    cat > "$trust_doc" <<DEV
+public_key = "ed25519:test-fixture"
+fingerprint = "$dev_fp"
+owner = "$dev_owner"
+DEV
+done < <(find "$dev_source" -name PUBLISHER_TRUST.toml)
+
+rehearse() {
+    local name="$1" source="$2"
+    shift 2
+    FAKE_RYEOS_CALLS="$tmp/$name-calls" FAKE_RYEOS_EXPECT_TRUST="$dev_trust" \
+      "$root/scripts/release/package-bundle-artifact.sh" \
+        --version 1.2.3 \
+        --source "$source" \
+        --output "$tmp/$name/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz" \
+        --source-date-epoch 1700000000 \
+        --verify-root "$verify_root" \
+        --ryeos-bin "$fake_ryeos" \
+        --rehearsal "$@"
+}
+
+# A rehearsal of a development-signed tree packages under the rehearsal name,
+# trusts the development document for its inits, and its verifier accepts it.
+rehearse rehearsal-ok "$dev_source" >/dev/null
+rehearsal_archive="$tmp/rehearsal-ok/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz"
+"$root/scripts/release/verify-bundle-artifact.sh" --rehearsal --version 1.2.3 \
+    --archive "$rehearsal_archive" --checksum "$rehearsal_archive.sha256" >/dev/null
+
+# A rehearsal refuses the official publisher.
+if rehearse rehearsal-official "$source_dir" >/dev/null 2>&1; then
+    echo "expected a rehearsal to refuse the official publisher" >&2
+    exit 1
+fi
+[[ ! -e "$tmp/rehearsal-official/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz" ]]
+
+# A rehearsal refuses to run where an official key variable is set.
+if RYEOS_PUBLISHER_KEY=placeholder rehearse rehearsal-keyed "$dev_source" >/dev/null 2>"$tmp/rehearsal-keyed.log"; then
+    echo "expected a rehearsal to refuse an official key in its environment" >&2
+    exit 1
+fi
+grep -q 'rehearsal_with_official_key' "$tmp/rehearsal-keyed.log"
+
+# The normal path refuses a development-signed tree.
+if FAKE_RYEOS_CALLS="$tmp/official-dev-calls" \
+    "$root/scripts/release/package-bundle-artifact.sh" \
+    --version 1.2.3 \
+    --source "$dev_source" \
+    --output "$tmp/official-dev/ryeos-bundles-1.2.3-x86_64.tar.gz" \
+    --source-date-epoch 1700000000 \
+    --verify-root "$verify_root" \
+    --ryeos-bin "$fake_ryeos" >/dev/null 2>&1; then
+    echo "expected the official path to refuse a development-signed tree" >&2
+    exit 1
+fi
+
+# The official verifier refuses a development-signed archive under the
+# official name, and the rehearsal verifier refuses an official one under the
+# rehearsal name.
+mkdir "$tmp/renamed"
+cp "$rehearsal_archive" "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.tar.gz"
+(cd "$tmp/renamed" && sha256sum ryeos-bundles-1.2.3-x86_64.tar.gz > ryeos-bundles-1.2.3-x86_64.tar.gz.sha256)
+if "$root/scripts/release/verify-bundle-artifact.sh" --version 1.2.3 \
+    --archive "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.tar.gz" \
+    --checksum "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.tar.gz.sha256" >/dev/null 2>&1; then
+    echo "expected the official verifier to refuse a development-signed archive" >&2
+    exit 1
+fi
+cp "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz"
+(cd "$tmp/renamed" && sha256sum ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz > ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz.sha256)
+if "$root/scripts/release/verify-bundle-artifact.sh" --rehearsal --version 1.2.3 \
+    --archive "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz" \
+    --checksum "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz.sha256" >/dev/null 2>&1; then
+    echo "expected the rehearsal verifier to refuse an official archive" >&2
     exit 1
 fi

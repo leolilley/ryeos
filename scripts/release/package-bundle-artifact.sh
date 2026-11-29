@@ -23,7 +23,7 @@ source "$root/scripts/lib/ryeos-terminal.sh"
 ryeos_term_init
 
 usage() {
-    ryeos_term_fail "usage: $0 --version X.Y.Z --source DIR --output FILE --source-date-epoch EPOCH --ryeos-bin PATH --verify-root DIR [--arch x86_64]"
+    ryeos_term_fail "usage: $0 --version X.Y.Z --source DIR --output FILE --source-date-epoch EPOCH --ryeos-bin PATH --verify-root DIR [--arch x86_64] [--rehearsal]"
     exit 2
 }
 
@@ -34,6 +34,10 @@ source_date_epoch=""
 ryeos_bin=""
 verify_root=""
 arch="x86_64"
+# A rehearsal packages a tree signed by the development publisher and only by
+# it: the official publisher is refused, the init gates trust the development
+# document explicitly, and the archive carries a name no release upload takes.
+rehearsal=0
 while (($#)); do
     case "$1" in
         --version) version="${2:-}"; shift 2 ;;
@@ -43,6 +47,7 @@ while (($#)); do
         --ryeos-bin) ryeos_bin="${2:-}"; shift 2 ;;
         --verify-root) verify_root="${2:-}"; shift 2 ;;
         --arch) arch="${2:-}"; shift 2 ;;
+        --rehearsal) rehearsal=1; shift ;;
         *) usage ;;
     esac
 done
@@ -74,7 +79,11 @@ done
     exit 2
 }
 
-expected_name="ryeos-bundles-${version}-${arch}.tar.gz"
+if ((rehearsal)); then
+    expected_name="ryeos-bundles-${version}-${arch}.rehearsal.tar.gz"
+else
+    expected_name="ryeos-bundles-${version}-${arch}.tar.gz"
+fi
 [[ "$(basename "$output")" == "$expected_name" ]] || {
     ryeos_term_fail "output must be named $expected_name"
     exit 2
@@ -87,7 +96,11 @@ expected_name="ryeos-bundles-${version}-${arch}.tar.gz"
 # shellcheck source=scripts/pkg/bundle-sets.sh
 source "$root/scripts/pkg/bundle-sets.sh"
 official_fp="$("$root/scripts/release/official-publisher-fingerprint.sh")"
-ryeos_term_begin PUBLISH "packaging official bundle artifact"
+if ((rehearsal)); then
+    ryeos_term_begin PUBLISH "packaging rehearsal bundle artifact (development publisher)"
+else
+    ryeos_term_begin PUBLISH "packaging official bundle artifact"
+fi
 
 trust_value() {
     local file="$1"
@@ -101,6 +114,32 @@ trust_value() {
     printf '%s\n' "$values"
 }
 
+# The one publisher this run accepts: the official one, or in a rehearsal the
+# development one, which must not claim to be official.
+expected_fp="$official_fp"
+expected_owner="ryeos-official"
+init_trust_file=""
+if ((rehearsal)); then
+    # A rehearsal never runs where the official key could be read.
+    official_key_vars="$(compgen -e | grep -E '^RYEOS_PUBLISHER_KEY' || true)"
+    [[ -z "$official_key_vars" ]] || {
+        ryeos_term_fail "rehearsal_with_official_key: refusing a rehearsal with $(printf '%s' "$official_key_vars" | tr '\n' ' ')in the environment"
+        exit 2
+    }
+    init_trust_file="$root/.dev-keys/PUBLISHER_DEV_TRUST.toml"
+    [[ -f "$init_trust_file" ]] || {
+        ryeos_term_fail "missing development publisher metadata: $init_trust_file"
+        exit 2
+    }
+    expected_fp="$(trust_value "$init_trust_file" fingerprint)"
+    expected_fp="${expected_fp,,}"
+    expected_owner="$(trust_value "$init_trust_file" owner)"
+    [[ "$expected_fp" != "$official_fp" && "$expected_owner" != ryeos-official ]] || {
+        ryeos_term_fail "a rehearsal never accepts the official publisher"
+        exit 2
+    }
+fi
+
 assert_official_trust_metadata() {
     local trust_file="$1"
     local fingerprint owner
@@ -110,12 +149,12 @@ assert_official_trust_metadata() {
     }
     fingerprint="$(trust_value "$trust_file" fingerprint)"
     owner="$(trust_value "$trust_file" owner)"
-    [[ "${fingerprint,,}" == "$official_fp" ]] || {
-        ryeos_term_fail "$trust_file names non-official publisher $fingerprint"
+    [[ "${fingerprint,,}" == "$expected_fp" ]] || {
+        ryeos_term_fail "$trust_file names publisher $fingerprint, not the one this run accepts"
         return 1
     }
-    [[ "$owner" == "ryeos-official" ]] || {
-        ryeos_term_fail "$trust_file owner must be ryeos-official, got $owner"
+    [[ "$owner" == "$expected_owner" ]] || {
+        ryeos_term_fail "$trust_file owner must be $expected_owner, got $owner"
         return 1
     }
 }
@@ -244,11 +283,14 @@ verify_app_root="$verify_tmp/verify-app"
 # one fixed, syntactically valid identity so init reaches the profile gate.
 verification_substrate_digest="sha256:$(printf '0%.0s' {1..64})"
 verification_substrate_protocol=1
+init_trust_args=()
+[[ -z "$init_trust_file" ]] || init_trust_args=(--trust-file "$init_trust_file")
 ryeos_term_update "verifying explicit policy requirement" "production init preflight"
 if "$ryeos_bin" init \
     --non-interactive \
     --app-root "$verify_app_root" \
     --source "$stage" \
+    "${init_trust_args[@]+"${init_trust_args[@]}"}" \
     --substrate-image-digest "$verification_substrate_digest" \
     --substrate-protocol "$verification_substrate_protocol" >/dev/null 2>&1; then
     ryeos_term_fail "fresh production init accepted an absent node init profile"
@@ -264,7 +306,7 @@ ryeos_term_update "verifying staged node init profiles" "every profile and host 
 profile_verify_root="$verify_tmp/verify-profiles"
 mkdir "$profile_verify_root"
 ryeos_init_every_profile "$ryeos_bin" "$stage" "$profile_verify_root" \
-    "$verification_substrate_digest" "" fail >&2 || {
+    "$verification_substrate_digest" "$init_trust_file" fail >&2 || {
     ryeos_term_fail "a staged node init profile did not initialise"
     exit 2
 }
