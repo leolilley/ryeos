@@ -597,7 +597,11 @@ mod tests {
         let error = deep.delegate_gate().expect_err("a child would be too deep");
         assert!(error.starts_with("depth_limit_exceeded: "), "{error}");
 
-        assert!(make_harness(HardLimits::default(), vec![]).delegate_gate().is_ok());
+        assert!(
+            make_harness(HardLimits::default(), vec![])
+                .delegate_gate()
+                .is_ok()
+        );
     }
 
     #[test]

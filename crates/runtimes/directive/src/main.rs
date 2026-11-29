@@ -784,7 +784,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
             outputs: bootstrap_output.config.outputs,
             return_nudge: bootstrap_output.config.return_nudge,
             plan: bootstrap_output.config.plan,
-                delegates: bootstrap_output.config.delegates.clone(),
+            delegates: bootstrap_output.config.delegates.clone(),
             continuation: bootstrap_output.config.continuation,
             context_threshold_ratio: bootstrap_output
                 .config

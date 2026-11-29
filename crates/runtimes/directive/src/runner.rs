@@ -431,6 +431,14 @@ fn malformed_calls_of_turn(
     Ok(malformed)
 }
 
+/// What the finish wait decided.
+enum DelegateFinish {
+    /// The run does not finish now: a notice turn, or the run ends.
+    Turn(State),
+    /// The finish goes on; `detached` names delegates left running.
+    Proceed { detached: Vec<String> },
+}
+
 /// Whether one assistant message's tool-call batch carries the
 /// `directive_return` lifecycle signal or a delegation call. Such batches
 /// must run through the strict serial dispatch path: a delegate takes a spawn
@@ -2234,6 +2242,8 @@ impl Runner {
         let trailing_empty_replies = resume.trailing_empty_replies;
         let finish_check_rejections = resume.finish_check_rejections;
         let notices_given = resume.notices_given;
+        let delegates_outstanding = resume.delegates_outstanding.clone();
+        let delegate_notices_given = resume.delegate_notices_given;
         let last_final_stopped = resume.last_final_stopped;
         let last_turn_coordinate = resume.last_turn_coordinate;
         let compaction_memo = resume.compaction.clone();
@@ -2281,6 +2291,20 @@ impl Runner {
         let mut derived_spawns = resume.spawns_before_window;
         for started in &started_tool_occurrences[..admitted_len] {
             admitted_operations.insert(started.operation_id.clone());
+            // A delegate is answered by the runtime, not the dispatcher: it
+            // took a spawn when its arguments named a listed directive.
+            if started.call.name == crate::directive::DELEGATE_TOOL {
+                if let Some(spec) = runner.delegates.as_ref()
+                    && crate::delegate::parse_delegate(&started.call.arguments.to_string(), spec)
+                        .is_ok()
+                {
+                    derived_spawns = derived_spawns
+                        .checked_add(1)
+                        .ok_or_else(|| anyhow::anyhow!("resume spawn counter overflow"))?;
+                    spawn_counted_operations.insert(started.operation_id.clone());
+                }
+                continue;
+            }
             let Ok(resolved) = runner.dispatcher.resolve(
                 &started.call.name,
                 &started.call.arguments.to_string(),
@@ -2349,6 +2373,8 @@ impl Runner {
         runner.consecutive_empty_replies = trailing_empty_replies;
         runner.finish_check_rejections = finish_check_rejections;
         runner.notices_given = notices_given;
+        runner.delegates_outstanding = delegates_outstanding;
+        runner.delegate_notices_given = delegate_notices_given;
         runner.last_reply_stopped = last_final_stopped;
         runner.return_nudge_sent = recovered_return_nudge_seen(
             &runner.messages,
@@ -3032,6 +3058,77 @@ impl Runner {
         Ok(crate::delegate::status_report(&handle, &read))
     }
 
+    /// The finish wait. With no delegate outstanding the finish goes on. With
+    /// `detach` the finish goes on and the running delegates are named as
+    /// detached. Otherwise the run reads its delegates with a backoff of at
+    /// least a second, until each has settled, the signed `wait_seconds` pass
+    /// or the run's hard stop comes; nothing here extends a limit. A notice
+    /// given takes a turn when one is left. Delegates still running when the
+    /// wait ends fail the run with `delegate_outstanding`.
+    async fn delegate_finish_wait(&mut self, turn: u32) -> DelegateFinish {
+        if self.delegates_outstanding.is_empty() {
+            return DelegateFinish::Proceed {
+                detached: Vec::new(),
+            };
+        }
+        let spec = self
+            .delegates
+            .clone()
+            .expect("delegates are outstanding only when declared");
+        let notice_turn = turn.saturating_add(1);
+        if spec.detach {
+            if let Err(error) = self.deliver_settled_delegates(notice_turn).await {
+                return DelegateFinish::Turn(State::RecoveryRequired { error });
+            }
+            return DelegateFinish::Proceed {
+                detached: std::mem::take(&mut self.delegates_outstanding),
+            };
+        }
+        let started = Instant::now();
+        let budget = std::time::Duration::from_secs(spec.wait_seconds);
+        let mut backoff = std::time::Duration::from_secs(1);
+        let mut delivered = 0usize;
+        loop {
+            if self.harness.is_cancelled() {
+                return DelegateFinish::Turn(State::Cancelled);
+            }
+            match self.deliver_settled_delegates(notice_turn).await {
+                Ok(count) => delivered += count,
+                Err(error) => return DelegateFinish::Turn(State::RecoveryRequired { error }),
+            }
+            if self.delegates_outstanding.is_empty() {
+                break;
+            }
+            let now_ms = lillux::time::timestamp_millis();
+            let until_hard_stop = self.harness.run_clock().map(|clock| {
+                std::time::Duration::from_millis(
+                    u64::try_from(clock.hard_stop_at_ms().saturating_sub(now_ms)).unwrap_or(0),
+                )
+            });
+            let left = budget.saturating_sub(started.elapsed());
+            let left = until_hard_stop.map_or(left, |hard_stop| left.min(hard_stop));
+            if left.is_zero() {
+                return DelegateFinish::Turn(State::Errored {
+                    error: format!(
+                        "{}: {} delegate(s) still running when the run finished: {}",
+                        crate::delegate::DELEGATE_OUTSTANDING_CODE,
+                        self.delegates_outstanding.len(),
+                        self.delegates_outstanding.join(", ")
+                    ),
+                });
+            }
+            tokio::time::sleep(backoff.min(left)).await;
+            backoff = (backoff * 2).min(std::time::Duration::from_secs(10));
+        }
+        if delivered > 0 && self.can_start_another_turn() {
+            DelegateFinish::Turn(State::CheckingLimits)
+        } else {
+            DelegateFinish::Proceed {
+                detached: Vec::new(),
+            }
+        }
+    }
+
     /// Read each outstanding delegate once and give the model one notice per
     /// delegate that has settled, recorded before the turn `notice_turn` that
     /// shows it. A read that fails leaves the handle outstanding; it is read
@@ -3052,8 +3149,12 @@ impl Runner {
             }
             let seq = self.delegate_notices_given.saturating_add(1);
             let text = crate::delegate::notice_text(&handle, &read);
-            let input = ryeos_runtime::CognitionInput::text(crate::delegate::DELEGATE_ORIGIN, &text)
-                .with_kind(ryeos_runtime::cognition::delegate_done_kind(notice_turn, seq));
+            let input =
+                ryeos_runtime::CognitionInput::text(crate::delegate::DELEGATE_ORIGIN, &text)
+                    .with_kind(ryeos_runtime::cognition::delegate_done_kind(
+                        notice_turn,
+                        seq,
+                    ));
             self.callback
                 .emit_cognition_input(&input)
                 .await
@@ -3062,7 +3163,8 @@ impl Runner {
                 })?;
             self.messages.push(ProviderMessage::user(text));
             self.delegate_notices_given = seq;
-            self.delegates_outstanding.retain(|outstanding| outstanding != &handle);
+            self.delegates_outstanding
+                .retain(|outstanding| outstanding != &handle);
             delivered += 1;
         }
         Ok(delivered)
@@ -5477,12 +5579,30 @@ impl Runner {
                                 } else {
                                     None
                                 };
-                                match steered {
-                                    Some(state) => state,
-                                    None => match self.check_finish(turn).await {
-                                        Some(state) => state,
-                                        None => State::Finalizing { result: content },
+                                // Delegates still running hold the finish:
+                                // the run waits for them, bounded, and takes
+                                // a turn for their notices.
+                                let delegated = match steered {
+                                    Some(state) => Err(state),
+                                    None => match self.delegate_finish_wait(turn).await {
+                                        DelegateFinish::Turn(state) => Err(state),
+                                        DelegateFinish::Proceed { detached } => Ok(detached),
                                     },
+                                };
+                                match delegated {
+                                    Err(state) => state,
+                                    Ok(detached) => {
+                                        if !detached.is_empty() {
+                                            warnings.push(format!(
+                                                "finished with delegates still running, detached: {}",
+                                                detached.join(", ")
+                                            ));
+                                        }
+                                        match self.check_finish(turn).await {
+                                            Some(state) => state,
+                                            None => State::Finalizing { result: content },
+                                        }
+                                    }
                                 }
                             } else {
                                 self.consecutive_empty_replies = 0;
@@ -5673,8 +5793,8 @@ impl Runner {
                     // `delegate` is a detached dispatch of a listed directive,
                     // admitted by the daemon like any child the key could
                     // launch; the runtime adds only its own spawn gate.
-                    let is_delegate = tool_name == crate::directive::DELEGATE_TOOL
-                        && self.delegates.is_some();
+                    let is_delegate =
+                        tool_name == crate::directive::DELEGATE_TOOL && self.delegates.is_some();
                     let mut refused = false;
                     let tool_result: RenderedToolResult = match local_report {
                         Some(Ok(report)) => self.rendered_success(&tool_name, &report),
@@ -5707,8 +5827,7 @@ impl Runner {
                                             if let Some(handle) =
                                                 report.get("handle").and_then(Value::as_str)
                                             {
-                                                self.delegates_outstanding
-                                                    .push(handle.to_string());
+                                                self.delegates_outstanding.push(handle.to_string());
                                             }
                                             self.rendered_success(&tool_name, &report)
                                         }
