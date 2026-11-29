@@ -370,12 +370,16 @@ mod tests {
             let message = refusal(&body(class));
             assert!(message.contains(key), "{key}: {message}");
         }
-        let mut class = class();
-        class["self_enrolment"]
+        let mut without_enabled = class();
+        without_enabled["self_enrolment"]
             .as_object_mut()
             .unwrap()
             .remove("enabled");
-        assert!(MembershipPolicySection.parse(&ctx(), &body(class)).is_err());
+        assert!(
+            MembershipPolicySection
+                .parse(&ctx(), &body(without_enabled))
+                .is_err()
+        );
         for key in ["schema", "classes"] {
             let mut body = body(class());
             body.as_object_mut().unwrap().remove(key);
