@@ -462,7 +462,7 @@ jobs:
           # Correction runs should reuse compiled RyeOS crates, not only third-party
           # dependencies, and a failing gate must still publish its valid artifacts.
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           cache-on-failure: true
 
       - name: Check formatting
@@ -525,7 +525,7 @@ jobs:
           # dependencies, and a failing gate must still publish its valid artifacts.
           # Its own key: the root lint job saves workspace-crates-v1 at the same time.
           key: browser-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           cache-on-failure: true
           workspaces: |
             . -> target
@@ -739,7 +739,7 @@ jobs:
         with:
           # Keep the expensive test compilation warm across CI repair runs.
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           cache-on-failure: true
 
       - name: Show tool versions
@@ -1019,7 +1019,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: scheduler-compositions-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           cache-on-failure: true
 
       - name: Prepare the runner
@@ -1111,7 +1111,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
 
       - name: Check the browser asset registry matches the code
@@ -1153,7 +1153,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
 
       - name: Prepare the runner
@@ -1225,7 +1225,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
 
       - name: Prepare the runner
@@ -1353,7 +1353,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
 
       - name: Prepare the runner
@@ -1440,7 +1440,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
 
       - name: Prepare the runner
@@ -1505,7 +1505,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
 
       - name: Prepare the runner
@@ -1588,7 +1588,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: crash-qualification-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           cache-on-failure: true
 
       - name: Show tool versions
@@ -1751,7 +1751,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: process-scope-native-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           cache-on-failure: true
 
       - name: Prepare the runner
