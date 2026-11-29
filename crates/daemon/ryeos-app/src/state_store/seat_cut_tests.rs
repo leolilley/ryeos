@@ -64,6 +64,7 @@ fn record(id: &str, kind: &str) -> NewThreadRecord {
                 ),
             },
         }),
+        owner: None,
     }
 }
 

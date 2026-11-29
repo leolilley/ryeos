@@ -88,12 +88,50 @@ pub enum StopReason {
     AuthorityBearingApplied(String),
     /// An operation that must be applied alone was ready behind another.
     AloneDeferred(String),
+    /// The next request is applied only by the daemon's own startup and this
+    /// host is not it. The request stays queued and is not counted against
+    /// its attempts.
+    WaitsForDaemonStart {
+        operation: String,
+        request_digest: String,
+    },
     TimeBudget,
     HandlerFailed {
         operation: String,
         request_digest: String,
         error: String,
     },
+}
+
+impl std::fmt::Display for StopReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AuthorityBearingApplied(operation) => write!(
+                f,
+                "stopped after authority-bearing {operation}: further requests wait for the next startup"
+            ),
+            Self::AloneDeferred(operation) => write!(
+                f,
+                "waits for a later startup: {operation} is applied alone and another request came first"
+            ),
+            Self::WaitsForDaemonStart {
+                operation,
+                request_digest,
+            } => write!(
+                f,
+                "waits for the daemon's start: {operation} request {request_digest} is applied only by the daemon's own startup"
+            ),
+            Self::TimeBudget => write!(f, "stopped: the startup's time budget is spent"),
+            Self::HandlerFailed {
+                operation,
+                request_digest,
+                error,
+            } => write!(
+                f,
+                "stopped: handler failed: {operation} request {request_digest}: {error}"
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,7 +202,7 @@ impl ApplyReport {
             ));
         }
         if let Some(stopped) = &self.stopped {
-            lines.push(format!("offline-operations: stopped: {stopped:?}"));
+            lines.push(format!("offline-operations: {stopped}"));
         }
         for problem in &self.problems {
             lines.push(format!("offline-operations: problem: {problem}"));
@@ -262,6 +300,7 @@ pub fn apply_with_options(
             report: &mut report,
             started,
             budget: options.time_budget,
+            superseded: BTreeMap::new(),
         };
         if let Err(error) = applier.run_startup(&mut state, &mut run) {
             applier.note(format!("application stopped: {error:#}"));
@@ -293,6 +332,9 @@ struct Run<'a> {
     report: &'a mut ApplyReport,
     started: Instant,
     budget: Duration,
+    /// Requests a start-gate clear was applied past on this pass, by digest,
+    /// with the clear's operation and digest. Their stale-head refusal says so.
+    superseded: BTreeMap<String, (String, String)>,
 }
 
 impl Run<'_> {
@@ -319,6 +361,9 @@ enum Attempt {
     Failed(anyhow::Error),
     /// The request must be applied alone and something came before it.
     Deferred,
+    /// The request is applied only by the daemon's startup and this host is
+    /// not it; nothing was counted or recorded.
+    WaitsForDaemonStart,
 }
 
 /// What evaluating an inbox candidate decided.
@@ -418,6 +463,29 @@ impl<'a> Applier<'a> {
         Ok(previous)
     }
 
+    /// On a host that is not the daemon's startup, when the earliest ready
+    /// request is applied only by that startup, the earliest ready request
+    /// that clears a start gate is applied instead, so `ryeos start` is not
+    /// refused for a gate the daemon would never run to clear. Returns that
+    /// request and the ones it passes, which pin the same head and so will be
+    /// refused stale. `None` keeps the ordinary earliest-issued choice.
+    fn start_pass_choice<'r, 'c>(
+        &self,
+        ready: &'r [&'c Candidate],
+    ) -> Option<(&'c Candidate, &'r [&'c Candidate])> {
+        if self.host.applies_daemon_start_only() {
+            return None;
+        }
+        let spec_of = |candidate: &Candidate| lookup(&candidate.request.body.operation);
+        if !spec_of(ready.first()?).is_some_and(|spec| spec.daemon_start_only) {
+            return None;
+        }
+        let at = ready
+            .iter()
+            .position(|candidate| spec_of(candidate).is_some_and(|spec| spec.clears_start_gate))?;
+        Some((ready[at], &ready[..at]))
+    }
+
     // ── Startup ──────────────────────────────────────────────────────────
 
     fn run_startup(&self, state: &mut LedgerState, run: &mut Run<'_>) -> Result<()> {
@@ -470,7 +538,15 @@ impl<'a> Applier<'a> {
                             waiting += 1;
                         }
                     },
-                    Verdict::Refuse(refusal, passed_envelope) => {
+                    Verdict::Refuse(mut refusal, passed_envelope) => {
+                        if refusal.reason == RefusalReason::StaleLedgerHead
+                            && let Some((operation, digest)) = run.superseded.get(&candidate.digest)
+                        {
+                            refusal.detail = format!(
+                                "{}: superseded by the start-gate clear {operation} request {digest}, applied on the start pass before the daemon ran; sign it again after the start",
+                                refusal.detail
+                            );
+                        }
                         self.refuse_candidate(candidate, &refusal, run, passed_envelope);
                         refused_any = true;
                     }
@@ -486,12 +562,13 @@ impl<'a> Applier<'a> {
                     .cmp(&b.request.body.issued_at)
                     .then_with(|| a.digest.cmp(&b.digest))
             });
-            let Some(next) = ready.first() else {
+            let Some(&first) = ready.first() else {
                 if refused_any && inbox.overflow {
                     continue;
                 }
                 break;
             };
+            let (next, passed) = self.start_pass_choice(&ready).unwrap_or((first, &[][..]));
             match self.attempt(
                 state,
                 next,
@@ -509,6 +586,12 @@ impl<'a> Applier<'a> {
                         operation: operation.to_owned(),
                         sequence,
                     });
+                    for superseded in passed {
+                        run.superseded.insert(
+                            superseded.digest.clone(),
+                            (operation.to_owned(), next.digest.clone()),
+                        );
+                    }
                     if authority_bearing {
                         run.report.stopped =
                             Some(StopReason::AuthorityBearingApplied(operation.to_owned()));
@@ -530,6 +613,13 @@ impl<'a> Applier<'a> {
                     run.report.stopped = Some(StopReason::AloneDeferred(
                         next.request.body.operation.clone(),
                     ));
+                    break;
+                }
+                Attempt::WaitsForDaemonStart => {
+                    run.report.stopped = Some(StopReason::WaitsForDaemonStart {
+                        operation: next.request.body.operation.clone(),
+                        request_digest: next.digest.clone(),
+                    });
                     break;
                 }
             }
@@ -682,6 +772,13 @@ impl<'a> Applier<'a> {
                     run.report.stopped = Some(StopReason::AloneDeferred(
                         candidate.request.body.operation.clone(),
                     ));
+                    return Ok(());
+                }
+                Attempt::WaitsForDaemonStart => {
+                    run.report.stopped = Some(StopReason::WaitsForDaemonStart {
+                        operation: candidate.request.body.operation.clone(),
+                        request_digest: candidate.digest.clone(),
+                    });
                     return Ok(());
                 }
             }
@@ -995,6 +1092,11 @@ impl<'a> Applier<'a> {
                 format!("this build has no offline operation `{}`", body.operation),
             )));
         };
+        // Before anything is counted or recorded: a host that is not the
+        // daemon's startup leaves such a request, new or resumed, untouched.
+        if spec.daemon_start_only && !self.host.applies_daemon_start_only() {
+            return Ok(Attempt::WaitsForDaemonStart);
+        }
         if spec.alone && applied_this_startup > 0 && resumed.is_none() {
             return Ok(Attempt::Deferred);
         }
@@ -1375,6 +1477,7 @@ pub fn apply_local_with_options(
             report: &mut scratch,
             started: Instant::now(),
             budget: options.time_budget,
+            superseded: BTreeMap::new(),
         };
         applier
             .resume_pending(&mut state, &mut run)
@@ -1465,6 +1568,9 @@ pub fn apply_local_with_options(
         Attempt::Refused(refusal) => Err(anyhow!("{refusal}")),
         Attempt::Failed(error) => Err(error),
         Attempt::Deferred => anyhow::bail!("the operation must be applied alone"),
+        Attempt::WaitsForDaemonStart => anyhow::bail!(
+            "the operation is applied only by the daemon's own startup; queue it and start the node"
+        ),
     }
 }
 
