@@ -97,6 +97,53 @@ env:
   GATE_TEST_THREADS: 0
 
 jobs:
+  # A push to next or main finds a successful workflow_dispatch full-suite run on the
+  # same head sha and then skips its jobs, so the same commit is not tested twice
+  # (decision 53). This job decides, and every other job depends on it and is
+  # skipped when `skip` is true. A run counts as a full suite when its "Workspace
+  # tests" and "Crash recovery qualification" jobs both succeeded and no job failed
+  # or was cancelled, the same test merge-one.sh promote applies. Any doubt (not a
+  # push, the run list fails, no such run) leaves `skip` false and everything runs.
+  reuse:
+    name: Reuse a dispatched full-suite run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.reuse.outputs.skip }}
+    steps:
+      - name: Decide
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          skip=false
+          reused=""
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            ids=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event workflow_dispatch \
+              --commit "$GITHUB_SHA" --status success --limit 30 --json databaseId --jq '.[].databaseId') || ids=""
+            for id in $ids; do
+              [ "$id" = "$GITHUB_RUN_ID" ] && continue
+              jobs=$(gh run view "$id" --repo "$GITHUB_REPOSITORY" --json jobs) || continue
+              bad=$(jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length' <<<"$jobs") || continue
+              full=$(jq '[.jobs[] | select((.name == "Workspace tests" or .name == "Crash recovery qualification") and .conclusion == "success")] | length' <<<"$jobs") || continue
+              if [ "$bad" = 0 ] && [ "$full" = 2 ]; then
+                skip=true
+                reused=$id
+                break
+              fi
+            done
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          if [ "$skip" = true ]; then
+            echo "Reusing dispatched full-suite run $reused on $GITHUB_SHA: every other job is skipped." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No reusable full-suite run on $GITHUB_SHA: every job runs."
+          fi
+
   # Decides which merge gate a merge_gates dispatch runs. Every other event, and
   # any doubt (unknown path, no merge base, script fault), gets the full gate.
   # The UI-only gate skips the workspace test archive, the crash qualification
@@ -104,6 +151,8 @@ jobs:
   # (ui-gate job) instead; secret scan, static policy, rust-policy and browser-policy always run.
   classify:
     name: Gate classification
+    needs: [reuse]
+    if: ${{ needs.reuse.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -160,9 +209,10 @@ jobs:
 
   static-policy:
     name: Static repository policy
+    needs: [reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -429,9 +479,10 @@ jobs:
 
   rust-policy:
     name: Rust formatting, lint, and dependency policy
+    needs: [reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -462,7 +513,7 @@ jobs:
           # Correction runs should reuse compiled RyeOS crates, not only third-party
           # dependencies, and a failing gate must still publish its valid artifacts.
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           cache-on-failure: true
 
       - name: Check formatting
@@ -494,9 +545,10 @@ jobs:
   # neither reaches the time limit under runner load.
   browser-policy:
     name: Browser renderer lint and tests
+    needs: [reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -525,7 +577,7 @@ jobs:
           # dependencies, and a failing gate must still publish its valid artifacts.
           # Its own key: the root lint job saves workspace-crates-v1 at the same time.
           key: browser-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           cache-on-failure: true
           workspaces: |
             . -> target
@@ -550,9 +602,10 @@ jobs:
 
   secrets:
     name: Secret scan
+    needs: [reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Check out repository history
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -603,9 +656,10 @@ jobs:
 
   bundles:
     name: Bundle refresh for tests
+    needs: [reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -657,10 +711,10 @@ jobs:
     # the real binary for every shipped profile and host class on a separate
     # mount against the dev-signed bundle state the bundles job refreshed, so
     # that gate cannot stop being exercised until release day.
-    needs: [bundles]
+    needs: [reuse, bundles]
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -710,8 +764,8 @@ jobs:
     name: Workspace test archive
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    needs: [classify]
-    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only' }}
+    needs: [reuse, classify]
+    if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -739,7 +793,7 @@ jobs:
         with:
           # Keep the expensive test compilation warm across CI repair runs.
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           cache-on-failure: true
 
       - name: Show tool versions
@@ -797,7 +851,8 @@ jobs:
 
   test-shard:
     name: Workspace tests shard ${{ matrix.shard }}/8
-    needs: [bundles, workspace-archive]
+    if: ${{ needs.reuse.outputs.skip != 'true' }}
+    needs: [reuse, bundles, workspace-archive]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -859,6 +914,7 @@ jobs:
 
   ui-ignored-tests:
     name: Ignored UI seat tests
+    if: ${{ needs.reuse.outputs.skip != 'true' }}
     # The ryeos-ui tests marked #[ignore] need populated handler binaries, which
     # the bundle state carries. Nothing else runs them, so a regression in a
     # seat read, dispatch or authority path would pass every other job. They
@@ -866,7 +922,7 @@ jobs:
     # removed, skipped or failing changes it and fails the job. Raise EXPECTED
     # when an ignored UI test is added, here and in the merge_gates
     # changed-crates job's ryeos-ui step: the count is written in both places.
-    needs: [bundles, workspace-archive]
+    needs: [reuse, bundles, workspace-archive]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -931,11 +987,12 @@ jobs:
 
   multicall-coreutils:
     name: Multi-call coreutils (Ubuntu 26.04)
+    if: ${{ needs.reuse.outputs.skip != 'true' }}
     # Ubuntu 26.04's Rust coreutils refuse unless the executable's own file
     # name matches the requested utility. The rest of CI stays pinned to 24.04;
     # this job runs the disabled-isolation command delivery and the e2e tools
     # that call echo and sleep against the patched coreutils.
-    needs: [bundles, workspace-archive]
+    needs: [reuse, bundles, workspace-archive]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
@@ -994,8 +1051,8 @@ jobs:
     # Three no-default-features checks at -j 1 take 20-30 minutes on a runner; the
     # job ceiling, not a step, bounds a stuck compilation.
     timeout-minutes: 60
-    needs: [classify]
-    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only' }}
+    needs: [reuse, classify]
+    if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1019,7 +1076,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: scheduler-compositions-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           cache-on-failure: true
 
       - name: Prepare the runner
@@ -1084,9 +1141,10 @@ jobs:
   # that runs this crate, so without this job a manifest/code disagreement passed the gate.
   ui-assets:
     name: Browser asset registry tests
+    needs: [reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.merge_gates }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1111,7 +1169,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
 
       - name: Check the browser asset registry matches the code
@@ -1125,10 +1183,10 @@ jobs:
   # check in static-policy, both of which every merge gate runs.
   ui-gate:
     name: UI targeted tests
-    needs: [classify]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode == 'ui-only' }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode == 'ui-only') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1153,7 +1211,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
 
       - name: Prepare the runner
@@ -1184,10 +1242,10 @@ jobs:
   # populated bundle binaries.
   touched-tests:
     name: Changed crates' tests
-    needs: [classify]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.test_packages != '[]' }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.test_packages != '[]') }}
     steps:
       - name: Require a readable package list
         env:
@@ -1225,7 +1283,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
 
       - name: Prepare the runner
@@ -1312,10 +1370,10 @@ jobs:
   # (1, 2 or 4 by count) run them against restored or refreshed bundles.
   e2e-archive:
     name: Daemon e2e archive
-    needs: [classify]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]' }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]') }}
     steps:
       - name: Require a readable test list
         env:
@@ -1353,7 +1411,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
 
       - name: Prepare the runner
@@ -1405,10 +1463,10 @@ jobs:
 
   e2e-shard:
     name: Daemon e2e shard ${{ matrix.shard }}/${{ strategy.job-total }}
-    needs: [classify, e2e-archive]
+    needs: [reuse, classify, e2e-archive]
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]' }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -1440,7 +1498,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
 
       - name: Prepare the runner
@@ -1479,9 +1537,10 @@ jobs:
   # fails unless exactly that one test passed and nothing skipped.
   long-e2e:
     name: Long daemon e2e (21 capacity rollovers)
+    needs: [reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 150
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.long_e2e }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.long_e2e) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1505,7 +1564,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
 
       - name: Prepare the runner
@@ -1544,10 +1603,10 @@ jobs:
     name: Workspace tests
     # Aggregates the build, shards and composition checks so the required
     # check keeps its name and fails if any part failed or was skipped.
-    needs: [bundles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions]
+    needs: [reuse, bundles, workspace-archive, test-shard, ui-ignored-tests, multicall-coreutils, scheduler-compositions]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: ${{ always() && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Require every workspace-test job to succeed
         env:
@@ -1560,8 +1619,8 @@ jobs:
     name: Crash qualification build
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    needs: [classify]
-    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only' }}
+    needs: [reuse, classify]
+    if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1588,7 +1647,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: crash-qualification-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           cache-on-failure: true
 
       - name: Show tool versions
@@ -1616,7 +1675,8 @@ jobs:
 
   crash-phase:
     name: Crash recovery ${{ matrix.label }}
-    needs: [bundles, crash-archive]
+    if: ${{ needs.reuse.outputs.skip != 'true' }}
+    needs: [reuse, bundles, crash-archive]
     runs-on: ubuntu-latest
     # The serial two-node handoff matrix takes roughly 15 minutes of test time
     # on a runner by itself; every phase gets a runner of its own and keeps its
@@ -1702,10 +1762,10 @@ jobs:
 
   crash-qualification:
     name: Crash recovery qualification
-    needs: [bundles, crash-archive, crash-phase]
+    needs: [reuse, bundles, crash-archive, crash-phase]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: ${{ always() && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     steps:
       - name: Require every crash qualification job to succeed
         env:
@@ -1721,9 +1781,10 @@ jobs:
   # requirement is missing or a group runs fewer tests than it must.
   process-scope-native:
     name: Process-scope native qualification
+    needs: [reuse]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    if: ${{ inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     env:
       # The delegated cgroup parent is created by the probe step; the steps
       # that follow read it from here.
@@ -1751,7 +1812,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: process-scope-native-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           cache-on-failure: true
 
       - name: Prepare the runner
@@ -2009,7 +2070,7 @@ jobs:
 
   process-scope-e2e:
     name: Process-scope e2e (real isolation)
-    needs: [bundles, classify]
+    needs: [reuse, bundles, classify]
     runs-on: ubuntu-24.04
     # The handoff acceptance matrix alone runs 55 to 90 minutes depending on
     # the runner, and the claude follow suite runs after it.
@@ -2017,7 +2078,7 @@ jobs:
     # A merge gate runs this job only for a branch that touches operator authority or the trust
     # store (classify's process_scope_suites), and then only the named smoke test; the full
     # matrix stays on next.
-    if: ${{ always() && (needs.bundles.result == 'success' || needs.bundles.result == 'skipped') && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.process_scope_suites != '[]')) }}
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (needs.bundles.result == 'success' || needs.bundles.result == 'skipped') && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.process_scope_suites != '[]')) }}
     env:
       RUST_MIN_STACK: 8388608
       E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
@@ -2328,9 +2389,10 @@ jobs:
 
   bundle-refresh:
     name: Bundle refresh
+    needs: [reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_bundles }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.refresh_bundles) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -2366,12 +2428,13 @@ jobs:
 
   installed-resume-smoke:
     name: Installed restart/resume smoke
+    needs: [reuse]
     runs-on: ubuntu-24.04
     # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
     # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
     # there has shown the elevation path working end to end.
     timeout-minutes: 120
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.installed_resume_smoke }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.installed_resume_smoke) }}
     env:
       RYEOS_SMOKE_PREFIX: /ryeos-ci
     steps:
@@ -2424,12 +2487,13 @@ jobs:
 
   browser-smoke:
     name: Installed browser client smoke
+    needs: [reuse]
     runs-on: ubuntu-24.04
     # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
     # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
     # there has shown the elevation path working end to end.
     timeout-minutes: 120
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.browser_smoke }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.browser_smoke) }}
     env:
       RYEOS_SMOKE_PREFIX: /ryeos-ci
       # Playwright 1.58 refuses ubuntu-26.04 as a host. Resolve its Chromium
@@ -2503,9 +2567,10 @@ jobs:
 
   rust-2024-audit:
     name: Rust 2024 compatibility audit
+    needs: [reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.rust_2024_audit }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.rust_2024_audit) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
