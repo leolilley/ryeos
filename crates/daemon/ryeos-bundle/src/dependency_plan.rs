@@ -129,7 +129,7 @@ pub fn plan_pull(
             met_by_installed: Vec::new(),
         },
     };
-    walk.chosen.insert(root.name.clone(), root.clone());
+    walk.chosen.insert(root.name.clone(), (root.clone(), None));
     walk.visit(root)?;
 
     let unpinned: Vec<String> = walk
@@ -149,11 +149,20 @@ pub fn plan_pull(
     Ok(walk.plan)
 }
 
+/// The bundle whose requirement chose a version, and that requirement.
+#[derive(Debug, Clone)]
+struct Chooser {
+    bundle: String,
+    version: String,
+}
+
 struct Walk<'a> {
     index: &'a [PlanEntry],
     installed: &'a BTreeMap<String, Installed>,
-    /// The one entry chosen for each planned name.
-    chosen: BTreeMap<String, PlanEntry>,
+    /// The one entry chosen for each planned name, with the requirement that
+    /// chose it (`None` for the root). The plan is greedy: the first
+    /// requirement on a name fixes its version, and a later one must accept it.
+    chosen: BTreeMap<String, (PlanEntry, Option<Chooser>)>,
     /// Names whose requirements are fully planned.
     finished: BTreeSet<String>,
     /// The chain of names being planned, for cycles and depth.
@@ -242,15 +251,21 @@ impl Walk<'_> {
             version: requirement.version.clone(),
             found,
         };
-        if let Some(chosen) = self.chosen.get(&requirement.name) {
-            return if requirement.is_satisfied_by(&chosen.version) {
-                Ok(chosen.clone())
-            } else {
-                Err(unsatisfiable(format!(
-                    "the plan already takes `{}` {} for another requirement",
-                    chosen.name, chosen.version
-                )))
+        if let Some((chosen, chooser)) = self.chosen.get(&requirement.name) {
+            if requirement.is_satisfied_by(&chosen.version) {
+                return Ok(chosen.clone());
+            }
+            let why = match chooser {
+                Some(chooser) => format!(
+                    "chosen for `{}`'s requirement {} (the plan takes the highest version for the first requirement on a name)",
+                    chooser.bundle, chooser.version
+                ),
+                None => "the bundle being pulled".to_owned(),
             };
+            return Err(unsatisfiable(format!(
+                "the plan already takes `{}` {}, {why}",
+                chosen.name, chosen.version
+            )));
         }
         let candidates: Vec<&PlanEntry> = self
             .index
@@ -290,7 +305,16 @@ impl Walk<'_> {
                 version: best.version,
             });
         }
-        self.chosen.insert(best.name.clone(), best.clone());
+        self.chosen.insert(
+            best.name.clone(),
+            (
+                best.clone(),
+                Some(Chooser {
+                    bundle: entry.name.clone(),
+                    version: requirement.version.clone(),
+                }),
+            ),
+        );
         Ok(best)
     }
 }
@@ -421,10 +445,11 @@ mod tests {
         ];
         let refusal = plan_pull(&root, &index, &installed(), &pinned).unwrap_err();
         assert_eq!(refusal.code(), DEPENDENCY_UNSATISFIABLE);
-        assert!(
-            refusal.to_string().contains("already takes `lib` 1.5.0"),
-            "{refusal}"
-        );
+        let text = refusal.to_string();
+        // The failing requirement, the version taken, and who chose it.
+        assert!(text.contains("`b` requires bundle `lib` ^2"), "{text}");
+        assert!(text.contains("already takes `lib` 1.5.0"), "{text}");
+        assert!(text.contains("chosen for `a`'s requirement ^1"), "{text}");
     }
 
     #[test]
