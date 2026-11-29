@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T00:20:41Z:85605dd3038a693da56b09c71e30171d5c20d67bc457f1a6484faad80cbc8123:SDhH5QW2o/TLrclZlJnV7oYvj5CF3440GqebySmYvTMZ5/V/KngFKuTCkUCiNHuXFPIK9RkEJ0d3N1SvF3atDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T08:53:23Z:9f627464733d0da30ceaba7d2bee65da3dc87d414e731cfd94dc831349ebfeac:SlHEC7MbPO/DAD/RgyFNP+nVB3ejt2TBgKtLifJpurzHWttqbDhsap/IzWUsoJuikdPH8hoBN6pzVqMQ5GX6BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -64,7 +64,7 @@ call made by the node itself is signed by the node key alone.
 | `ryeos remote delegation list` | `ryeos.execute.service.remote/delegation-list` | none | none |
 | `ryeos remote delegation revoke` | `ryeos.execute.service.remote/delegation-revoke` | `ryeos.execute.service.identity/revoke-delegation` (lent by the delegation; the remote operator may instead run `ryeos delegation tombstone`) | `POST /revoke-delegation` |
 | `ryeos node offline-operation facts --remote` | `ryeos.execute.service.remote/offline-operations-facts` | `ryeos.execute.service.offline-operations/facts` (lent by the delegation) | `GET /offline-operations/facts` |
-| `ryeos node offline-operation submit --remote` | `ryeos.execute.service.remote/offline-operations-submit` | `ryeos.execute.service.offline-operations/submit` (lent by the delegation) plus the exact `ryeos.offline.<operation>` scope in the grant | `POST /offline-operations` |
+| `ryeos node offline-operation submit --remote` | `ryeos.execute.service.remote/offline-operations-submit` | `ryeos.execute.service.offline-operations/submit` (lent by the delegation) plus the exact `ryeos.offline.<operation>` scope in the grant; `--stop` also needs the exact `ryeos.execute.service.offline-operations/stop` scope, in the grant and lent by the delegation | `POST /offline-operations` |
 | `ryeos node offline-operation list --remote` | `ryeos.execute.service.remote/offline-operations-status` | `ryeos.execute.service.offline-operations/status` (lent by the delegation) | `GET /offline-operations` |
 | `ryeos remote bundle-install` | `ryeos.execute.service.bundle/install` | `ryeos.execute.service.bundle/export`, `ryeos.execute.service.objects/get` | `POST /bundle/export`, `POST /objects/get` |
 | `ryeos remote vault-set` | `ryeos.execute.service.remote/admin` | `ryeos.execute.service.vault/set` | `POST /vault/set` |

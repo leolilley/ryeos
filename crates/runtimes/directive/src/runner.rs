@@ -6,7 +6,8 @@ use crate::budget::BudgetTracker;
 use crate::continuation::ContinuationCheck;
 use crate::directive::{
     CompactionConfig, CompactionOnPressure, DIRECTIVE_RETURN_TOOL, ExecutionConfig, FinishReason,
-    ProviderMessage, ProviderMessageExt, StreamEvent, SummaryMode, TIME_LEFT_TOOL, ToolSchema,
+    PLAN_TOOL, ProviderMessage, ProviderMessageExt, StreamEvent, SummaryMode, TIME_LEFT_TOOL,
+    ToolSchema,
 };
 use crate::dispatcher::{DispatchKind, Dispatcher};
 use crate::harness::{Harness, HookAction};
@@ -47,8 +48,9 @@ pub(crate) fn launch_inventory(
     effective_caps: &[String],
     outputs: Option<&[OutputSpec]>,
     run_deadline: bool,
+    plan: bool,
 ) -> Vec<ToolSchema> {
-    visible_provider_tools(tools, effective_caps, outputs, true, run_deadline)
+    visible_provider_tools(tools, effective_caps, outputs, true, run_deadline, plan)
 }
 
 use request_context::{initial_messages, visible_provider_tools};
@@ -369,6 +371,16 @@ const MALFORMED_REPLY_ERROR_CODE: &str = "malformed_reply_retries_exhausted";
 /// Code that starts the failure text of a run whose empty replies the
 /// provider's signed policy could not correct.
 const EMPTY_REPLY_ERROR_CODE: &str = "empty_reply_retries_exhausted";
+/// The run ended because a signed finish check rejected the finish and its
+/// bound was spent.
+const FINISH_CHECK_EXHAUSTED_CODE: &str = "finish_check_retries_exhausted";
+/// The run ended because a signed finish check could not run.
+const FINISH_CHECK_FAILED_CODE: &str = "finish_check_failed";
+/// The run ended because a signed finish check answered outside its one shape
+/// or named text it did not sign.
+const FINISH_CHECK_INVALID_CODE: &str = "finish_check_invalid";
+/// The hook event that decides whether a finish is accepted.
+const FINISH_CHECK_EVENT: &str = "finish_check";
 
 /// The model-visible error for a call whose arguments did not parse.
 fn malformed_call_error(malformed: &ryeos_runtime::MalformedCall) -> String {
@@ -418,6 +430,14 @@ fn batch_is_lifecycle_bearing(calls: &[ToolOccurrence]) -> bool {
     calls
         .iter()
         .any(|occurrence| occurrence.call.name == DIRECTIVE_RETURN_TOOL)
+}
+
+/// What the model sees when a plan call is refused.
+fn plan_error_body(message: &str) -> String {
+    serde_json::to_string(&json!({
+        "error": {"code": "plan_refused", "message": message}
+    }))
+    .unwrap_or_else(|_| "{\"error\":{\"code\":\"plan_refused\"}}".to_string())
 }
 
 fn tool_call_limit_error() -> String {
@@ -873,6 +893,8 @@ pub struct Runner {
     /// Whether the corrective turn has been granted in this segment —
     /// bounds the nudge to exactly one extra turn.
     return_nudge_sent: bool,
+    /// The directive's plan tool bounds; `None` means no plan tool.
+    plan: Option<ryeos_directive_definition::PlanSpec>,
     /// Whether the run-deadline wrap-up input is already in the transcript.
     /// Rebuilt from the replayed record on resume, so a recovered or
     /// continued segment never repeats it.
@@ -914,6 +936,10 @@ pub struct Runner {
     /// Empty replies in a row that were corrected. Derived from the record on
     /// resume.
     consecutive_empty_replies: u32,
+    /// Finishes a signed finish check has rejected in this run (a total).
+    finish_check_rejections: u32,
+    /// Signed reminders given in this run.
+    notices_given: u32,
     /// Whether the latest recorded reply ended at a normal stop finish. The
     /// empty-reply correction applies only then: a content-filter, unknown or
     /// output-limit finish is a different condition and is never nudged past.
@@ -1967,6 +1993,7 @@ pub struct RunnerConfig {
     pub hooks: Vec<ryeos_runtime::CompiledHook>,
     pub outputs: Option<Vec<OutputSpec>>,
     pub return_nudge: ReturnNudge,
+    pub plan: Option<ryeos_directive_definition::PlanSpec>,
     pub continuation: ContinuationConfig,
     pub sampling: Option<SamplingConfig>,
     pub reasoning: Option<ReasoningConfig>,
@@ -1995,6 +2022,7 @@ impl Runner {
             hooks,
             outputs,
             return_nudge,
+            plan,
             continuation,
             sampling,
             reasoning,
@@ -2012,6 +2040,7 @@ impl Runner {
             harness.effective_caps(),
             outputs.as_deref(),
             harness.run_clock().is_some(),
+            plan.is_some(),
         )
         .into_iter()
         .map(|tool| tool.name)
@@ -2055,6 +2084,7 @@ impl Runner {
             hooks,
             directive_outputs: outputs,
             return_nudge,
+            plan,
             return_nudge_sent: false,
             wrap_up_delivered: crate::resume::WrapUpDelivered::default(),
             loop_warned: std::collections::BTreeMap::new(),
@@ -2091,6 +2121,8 @@ impl Runner {
             consecutive_length_turns: 0,
             consecutive_malformed_replies: 0,
             consecutive_empty_replies: 0,
+            finish_check_rejections: 0,
+            notices_given: 0,
             last_reply_stopped: false,
             resume_disposition: ResumeDisposition::ContinueProvider,
             resume_active_provider_turn: None,
@@ -2167,6 +2199,8 @@ impl Runner {
         let trailing_length_turns = resume.trailing_length_turns;
         let trailing_malformed_replies = resume.trailing_malformed_replies;
         let trailing_empty_replies = resume.trailing_empty_replies;
+        let finish_check_rejections = resume.finish_check_rejections;
+        let notices_given = resume.notices_given;
         let last_final_stopped = resume.last_final_stopped;
         let last_turn_coordinate = resume.last_turn_coordinate;
         let compaction_memo = resume.compaction.clone();
@@ -2280,6 +2314,8 @@ impl Runner {
         runner.resume_summary_trigger = resume_summary_trigger;
         runner.consecutive_malformed_replies = trailing_malformed_replies;
         runner.consecutive_empty_replies = trailing_empty_replies;
+        runner.finish_check_rejections = finish_check_rejections;
+        runner.notices_given = notices_given;
         runner.last_reply_stopped = last_final_stopped;
         runner.return_nudge_sent = recovered_return_nudge_seen(
             &runner.messages,
@@ -2468,6 +2504,107 @@ impl Runner {
             json!({"event": event}),
         )
         .await;
+    }
+
+    /// Ask the signed finish checks whether a reply with no tool call may end
+    /// the run. `None`: no check rejected it, so the run finishes. `Some(state)`:
+    /// the state to go to instead, which is the next turn after a rejection
+    /// (its text is a signed text of the rejecting hook, appended as a durable
+    /// harness input) or a failed run with a typed code. A rejection never
+    /// extends the run's limits: the reply stays in the conversation and the
+    /// limit check that follows ends the run with its own code when no turn,
+    /// time or spend is left.
+    async fn check_finish(&mut self, turn: u32) -> Option<State> {
+        let limit = self
+            .hooks
+            .iter()
+            .filter(|hook| {
+                hook.event() == FINISH_CHECK_EVENT
+                    && hook.result_mode() == ryeos_runtime::hooks_loader::HookResultMode::Verdict
+            })
+            .filter_map(|hook| hook.steer().map(|steer| steer.limit))
+            .min()?;
+        let attempt = self.finish_check_rejections.saturating_add(1);
+        let remaining = limit.saturating_sub(self.finish_check_rejections);
+        let context = json!({"event": {
+            "name": FINISH_CHECK_EVENT,
+            "turn": turn,
+            "attempt": attempt,
+            "rejections_left": remaining,
+        }});
+        let occurrence = ryeos_runtime::callback::HookDispatchOccurrence::new(
+            "directive",
+            FINISH_CHECK_EVENT,
+            self.definition_ref.clone(),
+            self.root_raw_content_digest.clone(),
+            self.effective_definition_digest.clone(),
+        )
+        .with_counter_coordinate("turn", turn)
+        .with_counter_coordinate("attempt", attempt);
+        let dispatcher = self.hook_dispatcher();
+        let hook_run = ryeos_runtime::hooks_eval::run_hooks(
+            occurrence,
+            &context,
+            &self.hooks,
+            "",
+            &dispatcher,
+        )
+        .await;
+        let cost = match &hook_run {
+            Ok(result) => result.cost.as_ref(),
+            Err(error) => error.cost.as_ref(),
+        };
+        if let Some(cost) = cost
+            && let Err(error) = self.budget.accumulate(cost)
+        {
+            return Some(State::Errored {
+                error: format!(
+                    "{FINISH_CHECK_FAILED_CODE}: the finish check's cost violates accounting bounds: {error}"
+                ),
+            });
+        }
+        let result = match hook_run {
+            Ok(result) => result,
+            Err(error) => {
+                let code = if error.kind == ryeos_runtime::hooks_eval::HookRunErrorKind::Steer {
+                    FINISH_CHECK_INVALID_CODE
+                } else {
+                    FINISH_CHECK_FAILED_CODE
+                };
+                return Some(State::Errored {
+                    error: format!("{code}: {error}"),
+                });
+            }
+        };
+        let rejection = result.steers.iter().find(|steer| {
+            steer.mode == ryeos_runtime::hooks_loader::HookResultMode::Verdict && steer.reject
+        })?;
+        if self.finish_check_rejections >= limit {
+            return Some(State::Errored {
+                error: format!(
+                    "{FINISH_CHECK_EXHAUSTED_CODE}: the finish check rejected the finish and no rejection was left (allowed in a run: {limit})"
+                ),
+            });
+        }
+        let key = rejection.key.as_deref().unwrap_or_default();
+        let Some(text) = rejection
+            .steer
+            .render(key, turn, attempt, limit.saturating_sub(attempt))
+        else {
+            return Some(State::Errored {
+                error: format!("{FINISH_CHECK_INVALID_CODE}: no signed text named `{key}`"),
+            });
+        };
+        let input = ryeos_runtime::CognitionInput::text("harness", &text)
+            .with_kind(ryeos_runtime::cognition::finish_check_kind(turn, attempt));
+        if let Err(e) = self.callback.emit_cognition_input(&input).await {
+            return Some(State::RecoveryRequired {
+                error: format!("resume-critical finish_check input append failed: {e}"),
+            });
+        }
+        self.messages.push(ProviderMessage::user(text));
+        self.finish_check_rejections = attempt;
+        Some(State::CheckingLimits)
     }
 
     /// Run the hooks declared for an observation-only event, inline. Nothing a
@@ -2779,6 +2916,18 @@ impl Runner {
                 onward
             }
         }
+    }
+
+    /// The `plan` tool's answer: the acknowledgement of a valid whole list, or
+    /// the error body the model sees. Nothing is stored here; the call and its
+    /// result are the record, and a cut reads them back.
+    fn plan_answer(&self, raw_args: &str) -> Result<Value, String> {
+        let spec = self.plan.expect("plan answered only when declared");
+        let arguments: Value = serde_json::from_str(raw_args)
+            .map_err(|error| plan_error_body(&format!("plan arguments are not JSON: {error}")))?;
+        crate::plan::validate(&arguments, &spec)
+            .map(|state| crate::plan::acknowledgement(&state))
+            .map_err(|message| plan_error_body(&message))
     }
 
     /// The `time_left` tool's answer, read from the run clock now.
@@ -3207,6 +3356,7 @@ impl Runner {
                             self.directive_outputs.as_deref(),
                             self.harness.tool_calls_available(),
                             self.harness.run_clock().is_some(),
+                            self.plan.is_some(),
                         )
                     };
                     if let Some(active_turn) = self.resume_active_provider_turn.take() {
@@ -5158,14 +5308,28 @@ impl Runner {
                                 // the late input stays queued (cleared at finalize)
                                 // and the operator resubmits as a settled
                                 // continuation.
-                                if self.can_start_another_turn() {
+                                //
+                                // Then a signed finish check, when the
+                                // directive declares one, may reject the
+                                // finish. It runs after operator steering,
+                                // which still wins, and when no turn is left,
+                                // where a rejection ends the run by the limit's
+                                // own code instead of finishing it.
+                                let steered = if self.can_start_another_turn() {
                                     match self.poll_pending_input().await {
-                                        Ok(true) => State::CheckingLimits,
-                                        Ok(false) => State::Finalizing { result: content },
-                                        Err(e) => State::RecoveryRequired { error: e },
+                                        Ok(true) => Some(State::CheckingLimits),
+                                        Ok(false) => None,
+                                        Err(e) => Some(State::RecoveryRequired { error: e }),
                                     }
                                 } else {
-                                    State::Finalizing { result: content }
+                                    None
+                                };
+                                match steered {
+                                    Some(state) => state,
+                                    None => match self.check_finish(turn).await {
+                                        Some(state) => state,
+                                        None => State::Finalizing { result: content },
+                                    },
                                 }
                             } else {
                                 self.consecutive_empty_replies = 0;
@@ -5335,10 +5499,20 @@ impl Runner {
                     // `time_left` is answered in process from the run clock; it
                     // never reaches the daemon.
                     let local_report =
-                        (tool_name == TIME_LEFT_TOOL).then(|| self.time_left_report());
+                        (tool_name == TIME_LEFT_TOOL).then(|| Ok(self.time_left_report()));
+                    // `plan` is answered in process too, when the directive
+                    // declares it; the conversation holds the state.
+                    let local_report = local_report.or_else(|| {
+                        (tool_name == PLAN_TOOL && self.plan.is_some())
+                            .then(|| self.plan_answer(&raw_args))
+                    });
                     let mut refused = false;
                     let tool_result: RenderedToolResult = match local_report {
-                        Some(report) => self.rendered_success(&tool_name, &report),
+                        Some(Ok(report)) => self.rendered_success(&tool_name, &report),
+                        Some(Err(body)) => {
+                            refused = true;
+                            Self::rendered_error_envelope(&tool_name, body)
+                        }
                         None => match self
                             .preflight_tool_call(
                                 &operation_id,
@@ -5474,7 +5648,12 @@ impl Runner {
                         } else if self.tool_refused_at_hard_stop(&tc.name) {
                             BatchWork::Immediate(tool_deadline_elapsed_error())
                         } else if occurrence.counted || self.harness.try_record_tool_call() {
-                            {
+                            if tc.name == PLAN_TOOL && self.plan.is_some() {
+                                match self.plan_answer(&raw_args) {
+                                    Ok(report) => BatchWork::Local(report),
+                                    Err(body) => BatchWork::Immediate(body),
+                                }
+                            } else {
                                 match self
                                     .preflight_tool_call(
                                         &occurrence.operation_id,
@@ -5832,6 +6011,7 @@ impl Runner {
                         None
                     };
                     let dispatcher = self.hook_dispatcher();
+                    let notice_turn = occurrence.counter_coordinate("turn").unwrap_or(1).max(1);
 
                     let hook_run = ryeos_runtime::hooks_eval::run_hooks(
                         occurrence,
@@ -5887,6 +6067,60 @@ impl Runner {
                                     )
                                     .await,
                             );
+
+                            // A `notice` hook names a signed reminder: it is
+                            // appended as a durable harness input and shown to
+                            // the model in the next request, within the hook's
+                            // signed budget for the run. It is advice: a notice
+                            // past the budget is dropped with a warning and
+                            // never changes how the run ends.
+                            let mut notice_failure = None;
+                            for steer in hook_run.steers.iter().filter(|steer| {
+                                steer.mode == ryeos_runtime::hooks_loader::HookResultMode::Notice
+                            }) {
+                                if self.notices_given >= steer.steer.limit {
+                                    tracing::warn!(
+                                        hook = %steer.hook_id,
+                                        limit = steer.steer.limit,
+                                        "notice budget is spent; the reminder is dropped"
+                                    );
+                                    continue;
+                                }
+                                let seq = self.notices_given.saturating_add(1);
+                                let key = steer.key.as_deref().unwrap_or_default();
+                                let Some(text) = steer.steer.render(
+                                    key,
+                                    notice_turn,
+                                    seq,
+                                    steer.steer.limit.saturating_sub(seq),
+                                ) else {
+                                    notice_failure = Some(State::Errored {
+                                        error: format!(
+                                            "{FINISH_CHECK_INVALID_CODE}: no signed text named `{key}`"
+                                        ),
+                                    });
+                                    break;
+                                };
+                                let input = ryeos_runtime::CognitionInput::text("harness", &text)
+                                    .with_kind(ryeos_runtime::cognition::notice_kind(
+                                        notice_turn,
+                                        seq,
+                                    ));
+                                if let Err(e) = self.callback.emit_cognition_input(&input).await {
+                                    notice_failure = Some(State::RecoveryRequired {
+                                        error: format!(
+                                            "resume-critical notice input append failed: {e}"
+                                        ),
+                                    });
+                                    break;
+                                }
+                                self.messages.push(ProviderMessage::user(text));
+                                self.notices_given = seq;
+                            }
+                            if let Some(failed) = notice_failure {
+                                state = failed;
+                                continue;
+                            }
 
                             match hook_result.as_ref().map(HookAction::from_value) {
                                 Some(Ok(action)) => match action {
@@ -8755,6 +8989,7 @@ mod tests {
             hooks: vec![],
             outputs: None,
             return_nudge: ReturnNudge::default(),
+            plan: None,
             sampling: None,
             reasoning: None,
         });
@@ -8839,6 +9074,7 @@ mod tests {
             hooks: vec![],
             outputs: None,
             return_nudge: ReturnNudge::default(),
+            plan: None,
             sampling: None,
             reasoning: None,
         });
@@ -8899,6 +9135,7 @@ mod tests {
             hooks: vec![],
             outputs: None,
             return_nudge: ReturnNudge::default(),
+            plan: None,
             sampling: None,
             reasoning: None,
         });
@@ -8963,6 +9200,7 @@ mod tests {
             hooks: vec![],
             outputs,
             return_nudge: ReturnNudge::default(),
+            plan: None,
             sampling: None,
             reasoning: None,
         });
@@ -9033,6 +9271,7 @@ mod tests {
             hooks: vec![],
             outputs: None,
             return_nudge: ReturnNudge::default(),
+            plan: None,
             sampling: None,
             reasoning: None,
         });
@@ -9211,6 +9450,7 @@ mod tests {
             hooks: vec![],
             outputs: None,
             return_nudge: ReturnNudge::default(),
+            plan: None,
             sampling: Some(SamplingConfig {
                 temperature: Some(0.3),
                 seed: Some(42),
@@ -9290,6 +9530,7 @@ mod tests {
             hooks: vec![],
             outputs: None,
             return_nudge: ReturnNudge::default(),
+            plan: None,
             sampling: None,
             reasoning: None,
         });
@@ -9366,6 +9607,7 @@ mod tests {
             hooks: vec![],
             outputs: None,
             return_nudge: ReturnNudge::default(),
+            plan: None,
             sampling: None,
             reasoning: None,
         });
@@ -9426,6 +9668,7 @@ mod tests {
             hooks: vec![],
             outputs: None,
             return_nudge: ReturnNudge::default(),
+            plan: None,
             sampling: None,
             reasoning: None,
         });
@@ -10665,6 +10908,7 @@ mod tests {
             hooks: vec![],
             outputs: None,
             return_nudge: ReturnNudge::default(),
+            plan: None,
             sampling: None,
             reasoning: None,
         })
