@@ -2972,7 +2972,16 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // `stop_intent`: who wrote the stop (`explicit` or `parent_end`), written
 // with the intent by the first writer and kept. CHECKs: an origin is one of
 // the two values, and an origin carries an intent.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 146;
+// Epoch 147: stored `launch_metadata` is launch-metadata schema 41, which
+// adds the required-nullable `deadline_reserve_ms` (the reserve window a
+// thread seals once, at its first launch, from the limits that launch
+// computed, and every later launch and continuation reads unchanged). An
+// epoch-146 store holds launch rows without it, which the strict launch
+// decode refuses, so it is a predecessor and is reset without decoding:
+// `--schema-cut-from 146 --schema-cut-to 147`. The same cut moves the typed
+// runtime failure to version 2 with its `origin`; stored failures of version 1
+// are discarded with the execution history.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 147;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
@@ -2995,6 +3004,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
         tables: &[
             sqlite_schema::TableSpec {
                 name: "scoped_child_attempt",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "attempt_id",
@@ -3102,6 +3112,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "scoped_child_input_operation",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "attempt_id",
@@ -3155,6 +3166,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_binding_generation",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "binding_hash",
@@ -3184,6 +3196,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_revocation",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "binding_digest",
@@ -3207,6 +3220,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_import",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "binding_digest",
@@ -3248,6 +3262,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_no_occurrence",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -3265,6 +3280,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_supervisor_activation_intent",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -3282,6 +3298,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_supervisor_activation_observation",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -3299,6 +3316,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_lease_budget",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -3340,6 +3358,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_lease",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -3447,6 +3466,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_relay_bootstrap",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -3464,6 +3484,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_termination_intent",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -3481,6 +3502,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_terminal_observation",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -3498,6 +3520,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_channel",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -3551,6 +3574,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_frame",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "binding_digest",
@@ -3610,6 +3634,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "runtime_snapshot_bootstrap",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "operation_id",
@@ -3675,6 +3700,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "runtime_snapshot_bootstrap_authority",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "operation_id",
@@ -3692,6 +3718,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "runtime_snapshot_bootstrap_artifacts",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "operation_id",
@@ -3709,6 +3736,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "runtime_snapshot_bootstrap_readiness",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "operation_id",
@@ -3732,6 +3760,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "runtime_snapshot_bootstrap_termination",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "operation_id",
@@ -3779,6 +3808,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "runtime_snapshot_bootstrap_recovery_cursor",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "singleton",
@@ -3802,6 +3832,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "runtime_snapshot_operation",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "operation_id",
@@ -3873,6 +3904,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "runtime_snapshot_stage",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "operation_id",
@@ -3956,6 +3988,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "runtime_snapshot_qualification",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "operation_id",
@@ -4003,6 +4036,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "runtime_snapshot_qualification_authority",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "operation_id",
@@ -4032,6 +4066,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "runtime_snapshot_qualification_termination",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "operation_id",
@@ -4079,6 +4114,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "restored_verifier_attempt",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "operation_id",
@@ -4138,6 +4174,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_guard",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "singleton",
@@ -4161,6 +4198,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_allocation",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -4208,6 +4246,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_relay_application",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -4273,6 +4312,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_relay_transfer",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -4356,6 +4396,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_qualification_guest_scratch",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -4397,6 +4438,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_qualification_local_start",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -4480,6 +4522,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_qualification_fixture_receiver",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -4539,6 +4582,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_qualification_worker_transcript",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -4574,6 +4618,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_execution_connector",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -4669,6 +4714,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_qualification_worker_observation_batch",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -4734,6 +4780,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_qualification_worker_command",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -4919,6 +4966,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "external_qualification_worker_process",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -5008,6 +5056,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "execution_lifetime_fence",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "singleton",
@@ -5031,6 +5080,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "thread_runtime",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "thread_id",
@@ -5144,6 +5194,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "process_resource_owner",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "owner_incarnation",
@@ -5215,6 +5266,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "process_resource_reservation",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "reservation_id",
@@ -5256,6 +5308,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "thread_process_scope_reservation",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "thread_id",
@@ -5291,6 +5344,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "in_process_handler_reservation",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "thread_id",
@@ -5320,6 +5374,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "thread_commands",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "command_id",
@@ -5385,6 +5440,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "hook_dispatch_ledger",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "dispatch_key",
@@ -5462,6 +5518,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "runtime_action_intent",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "operation_id",
@@ -5599,6 +5656,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "thread_recovery_wait",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "thread_id",
@@ -5634,6 +5692,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "thread_launch_claim",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "thread_id",
@@ -5675,6 +5734,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "thread_launch_epoch",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "thread_id",
@@ -5692,6 +5752,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "execution_workspace",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "workspace_id",
@@ -5799,6 +5860,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "follow_waiter",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "follow_key",
@@ -5888,6 +5950,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "follow_waiter_child",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "follow_key",
@@ -5965,6 +6028,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "thread_child_link",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "child_thread_id",
@@ -6024,6 +6088,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "launch_window",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "child_chain_root_id",
@@ -6065,6 +6130,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "seat_lease",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "seat_thread_id",
@@ -6106,6 +6172,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "launch_planning",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "launch_id",
@@ -6171,6 +6238,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "worker_process",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "worker_instance_id",
@@ -6254,6 +6322,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "dedicated_session",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -6481,6 +6550,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "dedicated_session_command",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -6552,6 +6622,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "dedicated_session_approval",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -6659,6 +6730,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "dedicated_session_observation_batch",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "placement_thread_id",
@@ -6730,6 +6802,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "credential_profile",
+                class: sqlite_schema::StoreClass::Derived,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "profile_id",
@@ -6825,6 +6898,7 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
             },
             sqlite_schema::TableSpec {
                 name: "credential_profile_reservation",
+                class: sqlite_schema::StoreClass::Work,
                 columns: &[
                     sqlite_schema::ColumnSpec {
                         name: "reservation_id",
@@ -21541,6 +21615,56 @@ impl RuntimeDb {
         })
     }
 
+    /// Seal a thread's deadline reserve in its launch metadata, once. The
+    /// write is a compare-and-set from `null`: when the stored metadata already
+    /// carries a reserve (another launch sealed it first, or this thread
+    /// launched before), that stored value is returned and nothing is
+    /// overwritten. Returns the reserve the thread is bound to.
+    pub fn seal_launch_deadline_reserve(&self, thread_id: &str, reserve_ms: u64) -> Result<u64> {
+        self.conn.with_sql(|conn| {
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT launch_metadata FROM thread_runtime WHERE thread_id = ?1",
+                    params![thread_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| anyhow::anyhow!("thread_runtime row missing for thread_id: {thread_id}"))?;
+            let raw = raw.ok_or_else(|| {
+                anyhow::anyhow!("thread {thread_id} has no launch metadata to seal a reserve in")
+            })?;
+            let mut metadata = decode_current_launch_metadata(&raw)?;
+            if let Some(stored) = metadata.deadline_reserve_ms {
+                return Ok(stored);
+            }
+            metadata.deadline_reserve_ms = Some(reserve_ms);
+            let sealed = encode_current_launch_metadata(&metadata)
+                .context("failed to encode launch_metadata with a sealed reserve")?;
+            let updated = conn.execute(
+                "UPDATE thread_runtime SET launch_metadata = ?3 \
+                 WHERE thread_id = ?1 AND launch_metadata = ?2",
+                params![thread_id, raw, sealed],
+            )?;
+            if updated == 1 {
+                return Ok(reserve_ms);
+            }
+            // Lost the race: the row changed under us. Read what is stored and
+            // bind to it; never overwrite a sealed value.
+            let current: String = conn.query_row(
+                "SELECT launch_metadata FROM thread_runtime WHERE thread_id = ?1",
+                params![thread_id],
+                |row| row.get(0),
+            )?;
+            decode_current_launch_metadata(&current)?
+                .deadline_reserve_ms
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "launch metadata of {thread_id} changed while sealing its reserve, and carries none"
+                    )
+                })
+        })
+    }
+
     pub fn get_runtime_info(&self, thread_id: &str) -> Result<Option<RuntimeInfo>> {
         self.conn.with_sql(|conn| {
             // Decode loudly outside the rusqlite mapper so we can log the
@@ -24844,6 +24968,23 @@ impl RuntimeDb {
         })
     }
 
+    /// Return an admitted member that was never launched to the queue, so the
+    /// next global admission offers it again. A launcher that could not start
+    /// (the daemon is shutting down) uses this: an admitted member already has
+    /// `launched_at_ms`, and the window sweep only launches members it admits
+    /// itself. A queued, cancelled or absent member is left as it is.
+    pub fn launch_window_requeue_admitted(&self, child_chain_root_id: &str) -> Result<bool> {
+        self.conn.with_sql(|conn| {
+            let changed = conn.execute(
+                "UPDATE launch_window SET launched_at_ms = NULL
+                  WHERE child_chain_root_id = ?1
+                    AND launched_at_ms IS NOT NULL AND cancelled_at_ms IS NULL",
+                params![child_chain_root_id],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
     pub fn launch_window_discard_member(&self, chain_root: &str) -> Result<()> {
         self.conn.with_sql(|conn| {
             conn.execute(
@@ -25151,6 +25292,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn inspection_copy_retains_original_role_receipts_and_same_lease() {
+        let serial = lillux_sqlite::test_host::serial();
         let tmp = TempDir::new().unwrap();
         let name = OsStr::new("scheduler.sqlite3");
         fs::write(tmp.path().join(name), b"original main").unwrap();
@@ -25158,6 +25300,7 @@ mod tests {
         let source = lillux::PinnedDirectory::open(tmp.path()).unwrap().unwrap();
         let namespace = source.lock_exclusive().unwrap();
         let (_state_lock, copy_work) = crate::execution_history_reset::fixture_inspection_copy_work(
+            &serial,
             &source,
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
@@ -25199,11 +25342,13 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn original_destination_intent_precedes_creation_and_error_retains_root() {
+        let serial = lillux_sqlite::test_host::serial();
         let tmp = TempDir::new().unwrap();
         fs::write(tmp.path().join("scheduler.sqlite3"), b"original main").unwrap();
         let source = lillux::PinnedDirectory::open(tmp.path()).unwrap().unwrap();
         let namespace = source.lock_exclusive().unwrap();
         let (_state_lock, work) = crate::execution_history_reset::fixture_inspection_copy_work(
+            &serial,
             &source,
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
@@ -25272,6 +25417,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn inspection_copy_failure_retains_partial_copy_after_error_release() {
+        let serial = lillux_sqlite::test_host::serial();
         let tmp = TempDir::new().unwrap();
         fs::write(tmp.path().join("scheduler.sqlite3"), b"original main").unwrap();
         let wal = tmp.path().join("scheduler.sqlite3-wal");
@@ -25279,6 +25425,7 @@ mod tests {
         let source = lillux::PinnedDirectory::open(tmp.path()).unwrap().unwrap();
         let namespace = source.lock_exclusive().unwrap();
         let (_state_lock, copy_work) = crate::execution_history_reset::fixture_inspection_copy_work(
+            &serial,
             &source,
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
@@ -25325,12 +25472,14 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn inspection_copy_refuses_original_role_aliases() {
+        let serial = lillux_sqlite::test_host::serial();
         let tmp = TempDir::new().unwrap();
         let main = tmp.path().join("scheduler.sqlite3");
         fs::write(&main, b"original main").unwrap();
         let source = lillux::PinnedDirectory::open(tmp.path()).unwrap().unwrap();
         let namespace = source.lock_exclusive().unwrap();
         let (_state_lock, copy_work) = crate::execution_history_reset::fixture_inspection_copy_work(
+            &serial,
             &source,
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
@@ -32827,6 +32976,39 @@ mod tests {
     }
 
     #[test]
+    fn a_deadline_reserve_is_sealed_once_and_a_second_seal_reads_the_stored_value() {
+        let (_tmp, db) = fresh_db();
+        db.insert_thread_runtime("t1", "c1").unwrap();
+        db.set_launch_metadata("t1", &RuntimeLaunchMetadata::default())
+            .unwrap();
+
+        // The first launch seals what it computed.
+        assert_eq!(
+            db.seal_launch_deadline_reserve("t1", 20_000).unwrap(),
+            20_000
+        );
+        // A losing second seal, with different limits, returns the stored
+        // value and never overwrites it.
+        assert_eq!(
+            db.seal_launch_deadline_reserve("t1", 5_000).unwrap(),
+            20_000
+        );
+        let stored = db
+            .get_runtime_info("t1")
+            .unwrap()
+            .unwrap()
+            .launch_metadata
+            .expect("launch metadata");
+        assert_eq!(stored.deadline_reserve_ms, Some(20_000));
+        // An unsealed thread has none until its first launch seals it.
+        db.insert_thread_runtime("t2", "c2").unwrap();
+        db.set_launch_metadata("t2", &RuntimeLaunchMetadata::default())
+            .unwrap();
+        let unsealed = db.get_runtime_info("t2").unwrap().unwrap().launch_metadata;
+        assert_eq!(unsealed.expect("launch metadata").deadline_reserve_ms, None);
+    }
+
+    #[test]
     fn durable_process_identity_exclusively_owns_selected_resource() {
         let (_tmp, db) = fresh_db();
         db.insert_thread_runtime("t1", "c1").unwrap();
@@ -34645,6 +34827,30 @@ mod tests {
         );
         assert_eq!(db.launch_window_live_total().unwrap(), 1);
         assert!(!db.launch_window_is_member("nested-chain").unwrap());
+    }
+
+    #[test]
+    fn a_requeued_admitted_member_is_admitted_again() {
+        let (_tmp, mut db) = fresh_db();
+        db.launch_window_insert("c1", "K", 1, 1).unwrap();
+        db.launch_window_insert("c2", "K", 1, 2).unwrap();
+        assert_eq!(db.launch_window_admit("K", None, 3).unwrap(), vec!["c1"]);
+        // The admitted c1 was never launched: back to the queue, in its place.
+        assert!(db.launch_window_requeue_admitted("c1").unwrap());
+        assert!(db.launch_window_is_queued("c1").unwrap());
+        assert_eq!(
+            db.launch_window_admit_global(None, 4).unwrap(),
+            vec!["c1"],
+            "the oldest queued member, c1, is admitted again"
+        );
+        // A queued member, an absent one and a cancelled one are left alone.
+        assert!(!db.launch_window_requeue_admitted("c2").unwrap());
+        assert!(!db.launch_window_requeue_admitted("nope").unwrap());
+        assert_eq!(
+            db.launch_window_cancel_members(&["c1".into()], 5).unwrap(),
+            vec!["c1"]
+        );
+        assert!(!db.launch_window_requeue_admitted("c1").unwrap());
     }
 
     #[test]
@@ -37001,11 +37207,9 @@ mod tests {
                 .unwrap_err(),
         );
         assert_eq!(refusal.code(), "credential_confirm_expired");
-        assert!(
-            refusal
-                .to_string()
-                .contains(&format!("ryeos codex profile abandon-login P-late {epoch}"))
-        );
+        assert!(refusal.to_string().contains(&format!(
+            "ryeos credential-profile abandon-login P-late {epoch}"
+        )));
 
         let wrong_epoch = ceremony_refusal(
             db.confirm_credential_enrollment("P-late", "fp:operator", epoch + 1, &digest)

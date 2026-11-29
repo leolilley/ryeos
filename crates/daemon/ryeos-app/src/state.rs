@@ -87,6 +87,11 @@ pub struct AppState {
     /// retrieve typed state.
     pub extensions: Arc<ExtensionState>,
     pub write_barrier: Arc<WriteBarrier>,
+    /// The one tracker of detached tasks that hold this state. Shutdown joins
+    /// it before the scheduler database and the live Store close. The daemon
+    /// composition root passes in the tracker its UDS listener already runs
+    /// requests through, so there is a single instance.
+    pub state_tasks: crate::app_state_tasks::AppStateTasks,
     pub started_at: Instant,
     pub started_at_iso: String,
     /// Result of the installed in-process registry self-check at startup.
@@ -564,6 +569,7 @@ pub mod test_support {
             controller_lifetime,
             extensions: Arc::new(crate::extension_state::ExtensionState::new()),
             write_barrier: Arc::new(write_barrier),
+            state_tasks: Default::default(),
             started_at: std::time::Instant::now(),
             started_at_iso: String::new(),
             catalog_health: CatalogHealth {
@@ -589,6 +595,7 @@ pub mod test_support {
             node_policy: Arc::new(
                 ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
                     ryeos_node_runtime::node_policy::default_launch_trust_record(),
+                    ryeos_node_runtime::node_policy::shipped_client_address_record(),
                     ryeos_node_runtime::node_policy::default_authorization_record(),
                     ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                     ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),

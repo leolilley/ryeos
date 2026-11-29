@@ -220,24 +220,23 @@ fn a_manifest_for_another_bundle_version_than_the_record_is_refused() {
     assert!(refusal.to_string().contains("version"), "{refusal}");
 }
 
-fn key_doc(fingerprint: &str, version: &str) -> PublicKeyDoc {
+fn key_doc(fingerprint: &str) -> PublicKeyDoc {
     PublicKeyDoc {
         fingerprint: fingerprint.to_owned(),
         signing_key: format!(
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(node_key().verifying_key().as_bytes())
         ),
-        version: version.to_owned(),
     }
 }
 
 #[test]
-fn the_public_key_must_be_the_pinned_node_on_the_same_series() {
+fn the_public_key_must_be_the_pinned_node() {
     let fp = node_fp();
-    assert!(check_public_key(&key_doc(&fp, "0.6.3"), &fp, "0.6.9").is_ok());
-    assert!(check_public_key(&key_doc(&format!("fp:{fp}"), "0.6.3"), &fp, "0.6.9").is_ok());
+    assert!(check_public_key(&key_doc(&fp), &fp).is_ok());
+    assert!(check_public_key(&key_doc(&format!("fp:{fp}")), &fp).is_ok());
     assert_eq!(
-        check_public_key(&key_doc(&fp, "0.6.3"), &"d".repeat(64), "0.6.3")
+        check_public_key(&key_doc(&fp), &"d".repeat(64))
             .unwrap_err()
             .code(),
         "publication_node_mismatch"
@@ -245,20 +244,63 @@ fn the_public_key_must_be_the_pinned_node_on_the_same_series() {
     // A key that does not hash to the fingerprint it is offered under.
     let other = "d".repeat(64);
     assert_eq!(
-        check_public_key(&key_doc(&other, "0.6.3"), &other, "0.6.3")
+        check_public_key(&key_doc(&other), &other)
             .unwrap_err()
             .code(),
         "publication_node_mismatch"
     );
-    for remote in ["0.7.0", "1.6.3", "garbage", ""] {
-        assert_eq!(
-            check_public_key(&key_doc(&fp, remote), &fp, "0.6.3")
-                .unwrap_err()
-                .code(),
-            "publication_version_mismatch",
-            "{remote}"
-        );
-    }
+}
+
+#[test]
+fn a_record_with_an_unknown_schema_is_refused_as_an_unsupported_format() {
+    let mut published = published();
+    published.body["record"]["schema"] = json!("ryeos.publication/v9");
+    let refusal = verify(&published, NOW).unwrap_err();
+    assert_eq!(refusal.code(), "publication_format_unsupported");
+    let text = refusal.to_string();
+    assert!(text.contains("the publication record"), "{text}");
+    assert!(text.contains("ryeos.publication/v9"), "{text}");
+    assert!(text.contains("ryeos.publication/v1"), "{text}");
+}
+
+#[test]
+fn a_manifest_with_an_unknown_kind_is_refused_as_an_unsupported_format() {
+    // The record must name the tampered manifest's hash for the check to be
+    // reached, so build the publication around the tampered manifest.
+    let mut manifest = manifest_for("demo", BODY);
+    manifest.kind = "ryeos.some-other-manifest".to_owned();
+    let published = published_with("demo", &manifest, NOW + 3600, &node_key());
+    let refusal = verify(&published, NOW).unwrap_err();
+    assert_eq!(refusal.code(), "publication_format_unsupported");
+    let text = refusal.to_string();
+    assert!(text.contains("the publication manifest"), "{text}");
+    assert!(text.contains("ryeos.some-other-manifest"), "{text}");
+    assert!(
+        text.contains(ryeos_engine::trust::PUBLICATION_MANIFEST_KIND),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_manifest_with_an_unknown_schema_is_refused_as_an_unsupported_format() {
+    let mut manifest = manifest_for("demo", BODY);
+    manifest.schema = "ryeos.publication.bundle-export-manifest/v9".to_owned();
+    let published = published_with("demo", &manifest, NOW + 3600, &node_key());
+    let refusal = verify(&published, NOW).unwrap_err();
+    assert_eq!(refusal.code(), "publication_format_unsupported");
+    let text = refusal.to_string();
+    assert!(text.contains("the publication manifest"), "{text}");
+    assert!(text.contains("bundle-export-manifest/v9"), "{text}");
+    assert!(text.contains("bundle-export-manifest/v2"), "{text}");
+}
+
+#[test]
+fn a_failed_countersignature_names_the_domain_it_was_checked_under() {
+    let impostor = SigningKey::from_bytes(&[9; 32]);
+    let published = published_with("demo", &manifest_for("demo", BODY), NOW + 3600, &impostor);
+    let refusal = verify(&published, NOW).unwrap_err();
+    assert_eq!(refusal.code(), "publication_signature_invalid");
+    assert!(refusal.to_string().contains(NODE_DOMAIN), "{refusal}");
 }
 
 #[test]
@@ -775,4 +817,84 @@ async fn allow_internal_accepts_a_proxied_position() {
         .await
         .unwrap_err();
     assert_eq!(refusal.code(), "publication_fetch_failed", "{refusal}");
+}
+
+#[test]
+fn a_refused_stage_keeps_its_typed_code_through_classify() {
+    let refusal = ryeos_node::bundle_staging::StagingRefusal::NodeCount { limit: 64 };
+    let error = anyhow::Error::new(super::super::remote_bundle_install::stage_refusal_error(
+        &refusal,
+    ));
+    let HandlerError::Structured { code, status, .. } = classify(error) else {
+        panic!("a structured refusal");
+    };
+    assert_eq!(code, "bundle_stage_node_count_cap");
+    assert_eq!(status, 507);
+}
+
+#[test]
+fn a_manifest_in_the_old_format_is_refused_with_a_typed_code() {
+    let mut manifest = manifest_for("demo", BODY);
+    manifest.schema = ryeos_engine::trust::PUBLICATION_MANIFEST_SCHEMA_V1_REFUSED.to_owned();
+    let published = published_with("demo", &manifest, NOW + 3600, &node_key());
+    let refused = verify(&published, NOW).unwrap_err();
+    assert_eq!(refused.code(), "publication_format_unsupported");
+    let text = refused.to_string();
+    assert!(text.contains("the publication manifest"), "{text}");
+    assert!(text.contains("raw file modes"), "{text}");
+}
+
+#[test]
+fn a_manifest_entry_with_another_mode_is_refused() {
+    for mode in [0o600, 0o664, 0o4755] {
+        let mut manifest = manifest_for("demo", BODY);
+        manifest.entries[0].mode = mode;
+        let published = published_with("demo", &manifest, NOW + 3600, &node_key());
+        let refused = verify(&published, NOW).unwrap_err();
+        assert_eq!(refused.code(), "publication_manifest_mismatch", "{mode:#o}");
+    }
+}
+
+#[test]
+fn core_is_never_pulled() {
+    let refusal = refuse_core_name("core").unwrap_err();
+    assert!(
+        format!("{refusal:?}").contains("bundle_core_never_pulled"),
+        "{refusal:?}"
+    );
+    refuse_core_name("core-extras").unwrap();
+}
+
+#[test]
+fn the_lane_receipt_says_only_what_the_node_enforces() {
+    let default = lane_receipt(
+        &"a".repeat(64),
+        &"b".repeat(64),
+        &ryeos_bundle::lane::LaneGrants::invoked_only(),
+    );
+    assert!(
+        default.starts_with("From a publication, not a release. Publisher fp:"),
+        "{default}"
+    );
+    assert!(default.contains(&format!("node fp:{} served them", "b".repeat(64))));
+    assert!(default.contains("items that act only when invoked, under the caller's own grants"));
+    assert!(!default.contains("kinds ["), "{default}");
+    assert!(
+        default.ends_with("is not checked when a stage is applied."),
+        "{default}"
+    );
+
+    let named = lane_receipt(
+        &"a".repeat(64),
+        &"b".repeat(64),
+        &ryeos_bundle::lane::LaneGrants {
+            invoked: true,
+            kinds: vec!["service".to_string()],
+            facets: vec![ryeos_bundle::lane::Facet::BundleEvents],
+        },
+    );
+    assert!(
+        named.contains("kinds [service], facets [bundle_events]"),
+        "{named}"
+    );
 }

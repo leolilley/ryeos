@@ -145,7 +145,7 @@ pub(super) static WEB_ASSETS: &[WebAssetEntry] = &[
         filename: "ryeos_rune_bg.wasm.gz",
         content_type: "application/wasm",
         cache_control: "no-cache",
-        sha256: "9b5b42c6ff9564661036505100449f9544684fe140d05116faabe5295759e740",
+        sha256: "7544fefc5d785b4fb1b824ef119983e49adfed8f02dee0755c6e536b1a0ccee7",
         encoding: Some("gzip"),
         imports: &[],
         bytes: include_bytes!("../../../clients/rune/pkg/ryeos_rune_bg.wasm.gz"),

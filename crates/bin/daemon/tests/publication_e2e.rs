@@ -14,7 +14,9 @@ use std::collections::BTreeSet;
 use ryeosd::test_support as common;
 
 use common::DaemonHarness;
-use common::fast_fixture::{FastFixture, register_workflow_bundles};
+use common::fast_fixture::{
+    FastFixture, register_config_fixture_bundle, register_workflow_bundles,
+};
 use lillux::crypto::SigningKey;
 use ryeos_engine::trust::{
     PublicationManifest, PublicationRecord, ServedPublication, compute_fingerprint,
@@ -341,10 +343,7 @@ async fn the_version_is_the_frozen_manifests_and_a_mismatch_is_refused() {
     wrong.version = format!("{}-other", frozen.version);
     let (status, refused) = publish(&h, &wrong, &fixture.user).await;
     assert_eq!(status, 400, "{refused:#}");
-    assert_eq!(
-        refused["error"]["code"], "publication_malformed",
-        "{refused:#}"
-    );
+    assert_eq!(refused["code"], "publication_malformed", "{refused:#}");
     let right = record(&frozen, 0x23, 3600);
     let (status, published) = publish(&h, &right, &fixture.user).await;
     assert_eq!(status, 200, "{published:#}");
@@ -497,4 +496,51 @@ async fn the_daily_cap_refuses_reads_once_the_day_is_spent() {
         (status, &value["error"]["code"]),
         (404, &json!("object_not_in_scope"))
     );
+}
+
+/// A bundle whose own manifest does not declare a kind its items have is
+/// refused where it is published, by the same rule every puller's lane check
+/// applies (`ryeos_bundle::lane`), and nothing is frozen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_freeze_of_a_bundle_with_an_undeclared_kind_is_refused_naming_the_kind() {
+    let (h, _fixture) = DaemonHarness::start_fast_with(
+        |state_path, _, fixture| {
+            register_workflow_bundles(state_path, fixture)?;
+            // The fixture's manifest declares only `config`; a `tool` item
+            // directory is then undeclared.
+            register_config_fixture_bundle(state_path, "undeclared", fixture, |root| {
+                let tools = root.join(".ai/tools/fixture-undeclared");
+                std::fs::create_dir_all(&tools)?;
+                std::fs::write(tools.join("t.yaml"), "# not a declared kind\n")?;
+                Ok(())
+            })
+        },
+        |_| {},
+    )
+    .await
+    .expect("start daemon with an undeclared-kind bundle");
+
+    let (status, reply) = service(
+        &h,
+        "service:publication/freeze",
+        json!({ "bundle_name": "undeclared" }),
+    )
+    .await;
+    assert_eq!(status, 422, "{reply:#}");
+    assert_eq!(
+        reply["code"],
+        json!("publication_lane_kind_undeclared"),
+        "{reply:#}"
+    );
+    let message = reply.to_string();
+    assert!(
+        message.contains("`tool`"),
+        "the refusal names the kind: {reply:#}"
+    );
+    assert!(
+        message.contains(".ai/tools/fixture-undeclared/t.yaml"),
+        "the refusal names the path: {reply:#}"
+    );
+    // Nothing was frozen: the refusal carries no manifest.
+    assert!(reply.get("result").is_none(), "{reply:#}");
 }

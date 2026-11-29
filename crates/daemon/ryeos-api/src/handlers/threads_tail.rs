@@ -8,7 +8,7 @@
 //! not CLI-specific.
 //!
 //! Ownership is enforced here at descriptor-issue time AND again by the SSE route
-//! on open. Returns null for an unknown thread (like `threads.get`, to avoid
+//! on open. Returns NotFound for an unknown thread (like `threads.get`, to avoid
 //! leaking existence).
 
 use std::sync::Arc;
@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
 use crate::registry::ServiceDescriptor;
-use ryeos_app::route_raw::RawRouteSpec;
 use ryeos_app::state::AppState;
+use ryeos_engine::route_raw::RawRouteSpec;
 use ryeos_executor::executor::ServiceAvailability;
 
 /// Canonical ids of the SSE routes the descriptor points at, defined in
@@ -52,9 +52,9 @@ pub async fn handle(
         .get_thread_view(&req.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
     let Some(view) = thread else {
-        // Mirror threads.get: null (not 403) for an unknown thread avoids
-        // leaking existence to a non-owner.
-        return Ok(Value::Null);
+        // Mirror threads.get: a missing thread and one that is not the
+        // caller's are one answer (`NotFound`), so existence is not leaked.
+        return Err(HandlerError::NotFound);
     };
     ctx.require_owner(view.thread.requested_by.as_deref())?;
 
@@ -209,7 +209,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_app::route_raw::RawResponseSpec;
+    use ryeos_engine::route_raw::RawResponseSpec;
 
     /// A route matching the expected `thread/events-stream` contract.
     fn valid_route() -> RawRouteSpec {
@@ -232,6 +232,7 @@ mod tests {
             request: Default::default(),
             source_file: Default::default(),
             authority: None,
+            public: false,
         }
     }
 
@@ -256,6 +257,7 @@ mod tests {
             request: Default::default(),
             source_file: Default::default(),
             authority: None,
+            public: false,
         }
     }
 

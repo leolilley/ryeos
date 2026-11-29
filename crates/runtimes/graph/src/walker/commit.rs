@@ -152,22 +152,6 @@ impl Walker {
                 .await
                 .context("publish authoritative state anchor")?;
         }
-        if let Some(child_thread_id) = &observation.child_thread_id {
-            let result = self
-                .client
-                .append_runtime_event(
-                    RuntimeEventType::ChildThreadSpawned,
-                    json!({
-                        "child_thread_id": child_thread_id,
-                        "node": node,
-                        "step": step,
-                        "item_id": &observation.item_id,
-                        "spawn_reason": "dispatch",
-                    }),
-                )
-                .await;
-            self.record_callback_warning("child_thread_spawned", result);
-        }
         for entry in &observation.milestones {
             let Some(kind) = entry.get("kind").and_then(Value::as_str) else {
                 continue;
@@ -210,6 +194,7 @@ impl Walker {
             output: None,
             guard,
             inputs,
+            failure: None,
         })
         .await
     }
@@ -256,6 +241,7 @@ impl Walker {
             base_status,
             error,
             output,
+            failure,
             guard,
             inputs,
         } = input;
@@ -338,6 +324,7 @@ impl Walker {
             steps,
             state: state.clone(),
             result: if history_failed { None } else { output },
+            failure: if history_failed { None } else { failure },
             errors_suppressed: if suppressed_errors.is_empty() {
                 None
             } else {
@@ -390,6 +377,26 @@ impl Walker {
             | GraphRunStatus::Error
             | GraphRunStatus::MaxStepsExceeded => ThreadTerminalStatus::Failed,
         };
+        // A run that ended at a `fail` return node settles as the author's typed
+        // runtime failure, the way a directive's failure does: the typed value is
+        // the terminal's error and the stdout result, so the thread's terminal
+        // event and a following graph both read its code and origin.
+        let typed_failure = graph_result.failure.as_ref().and_then(|failure| {
+            let record = failure.runtime_failure(&self.thread_id);
+            match record.validate() {
+                Ok(()) => Some(serde_json::to_value(record).expect("runtime failure serializes")),
+                Err(reason) => {
+                    // The run still fails with its message; only the typed
+                    // record is withheld, never a settlement.
+                    tracing::warn!(
+                        thread_id = %self.thread_id,
+                        reason,
+                        "a fail node's failure does not satisfy the runtime failure contract"
+                    );
+                    None
+                }
+            }
+        });
         let completion = TerminalCompletion {
             status: thread_status,
             outcome_code: Some(
@@ -402,11 +409,17 @@ impl Walker {
             // Callback settlement and stdout carry the identical typed graph
             // result. The executor can therefore reject any post-finalization
             // payload contradiction without a graph-specific normalizer.
-            result: Some(
-                serde_json::to_value(&graph_result)
-                    .expect("GraphResult is an infallibly serializable runtime DTO"),
-            ),
-            error: graph_result.error.as_ref().map(|e| json!(e)),
+            result: if typed_failure.is_some() {
+                None
+            } else {
+                Some(
+                    serde_json::to_value(&graph_result)
+                        .expect("GraphResult is an infallibly serializable runtime DTO"),
+                )
+            },
+            error: typed_failure
+                .clone()
+                .or_else(|| graph_result.error.as_ref().map(|e| json!(e))),
             cost: graph_result.cost.as_ref().map(|cost| {
                 serde_json::to_value(cost)
                     .expect("validated graph cost must serialize for terminal settlement")
@@ -427,5 +440,68 @@ impl Walker {
         }
 
         CommitResult::Terminate(Box::new(graph_result))
+    }
+}
+
+/// A runtime never appends an event type the daemon authors: the daemon writes
+/// lineage, continuation and terminal events itself, and refuses a runtime
+/// append of one. This scans this crate's sources for any runtime event
+/// variant of that set.
+#[cfg(test)]
+mod daemon_authored_event_scan {
+    const DAEMON_AUTHORED_VARIANTS: &[&str] = &[
+        "ThreadCompleted",
+        "ThreadFailed",
+        "ThreadKilled",
+        "ThreadCancelled",
+        "ThreadTimedOut",
+        "ThreadContinued",
+        "ChildThreadSpawned",
+        "ChildThreadSettled",
+        "WorkerContinuationAdmitted",
+        "EdgeRecorded",
+        "AsLaunchedResolution",
+        "AsLaunchedRefBindings",
+        "RuntimeLaunchFacts",
+        "LaunchAugmentationCacheHit",
+        "ProcessInputRootSelected",
+        "LaunchToolReads",
+        "ContinuationRequested",
+        "ContinuationAccepted",
+        "CommandSubmitted",
+        "CommandClaimed",
+        "CommandCompleted",
+    ];
+
+    fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read source dir") {
+            let path = entry.expect("source dir entry").path();
+            if path.is_dir() {
+                rust_sources(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn no_source_names_a_daemon_authored_event_variant() {
+        let mut sources = Vec::new();
+        rust_sources(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut sources,
+        );
+        assert!(!sources.is_empty());
+        for path in sources {
+            let body = std::fs::read_to_string(&path).expect("read source");
+            for variant in DAEMON_AUTHORED_VARIANTS {
+                let needle = format!("RuntimeEventType::{variant}");
+                assert!(
+                    !body.contains(&needle),
+                    "{} names `{needle}`, an event type the daemon authors",
+                    path.display()
+                );
+            }
+        }
     }
 }

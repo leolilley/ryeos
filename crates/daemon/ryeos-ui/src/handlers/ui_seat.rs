@@ -23,7 +23,6 @@ use ryeos_app::handler_error::HandlerError;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::{CutAppendResult, ExactSeat, NewEventRecord, SeatCut};
 use ryeos_executor::executor::ServiceAvailability;
-use ryeos_node_runtime::node_policy::sections::ui_seat_reads::SeatClass;
 use ryeos_ui_presentation_contract::seat_control::{SEAT_APPEND_RECEIPT_SCHEMA, SeatAppendReceipt};
 
 use crate::browser_session::transfer_reservation::CompletedPairedCut;
@@ -1061,7 +1060,12 @@ fn validate_prepared_operation(
         )
         .into());
     }
-    super::ui_invocations_dispatch::validate_prepared_operation_binding(&attachment, operation)
+    super::ui_invocations_dispatch::validate_prepared_operation_binding(
+        state,
+        &session.granted_caps,
+        &attachment,
+        operation,
+    )
 }
 
 fn validate_completed_operation(
@@ -1626,7 +1630,6 @@ pub async fn handle_open(
                                     &compile_context,
                                     &state,
                                     attachment.project_authority.as_deref(),
-                                    SeatClass::of_session(session.user_principal_id.as_deref()),
                                 )?
                             };
                             let seat_project = crate::seat_project::resolve_for_binding(

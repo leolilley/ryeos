@@ -30,6 +30,7 @@ pub mod bundle_release;
 pub(crate) mod bundle_release_execution;
 pub mod bundle_remove;
 pub mod bundle_smoke;
+pub mod bundle_stage_clear;
 pub mod bundle_verify;
 pub mod commands_dispatch;
 pub mod commands_get;
@@ -91,6 +92,7 @@ pub mod objects_put;
 pub mod objects_stage_chunk;
 pub mod offline_operations;
 pub mod product_qualification_launch;
+pub mod project_apply_published;
 pub mod project_apply_snapshot;
 pub mod project_owner;
 pub mod project_snapshot_status;
@@ -150,6 +152,7 @@ pub mod scheduler_register;
 pub mod scheduler_resume;
 #[cfg(feature = "scheduling")]
 pub mod scheduler_show_fires;
+pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;
 pub mod system_routes;
@@ -160,6 +163,7 @@ pub mod threads_get;
 pub mod threads_input;
 pub mod threads_list;
 pub mod threads_receipts;
+pub mod threads_result;
 pub mod threads_set_facet;
 pub mod threads_tail;
 pub mod threads_timeline;
@@ -209,6 +213,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     objects_closure_describe::DESCRIPTOR,
     objects_closure_get::DESCRIPTOR,
     push_head::DESCRIPTOR,
+    project_apply_published::DESCRIPTOR,
     project_apply_snapshot::DESCRIPTOR,
     project_owner::DESCRIPTOR,
     project_status::DESCRIPTOR,
@@ -217,6 +222,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     launch_status::DESCRIPTOR,
     threads_list::DESCRIPTOR,
     threads_get::DESCRIPTOR,
+    threads_result::DESCRIPTOR,
     threads_receipts::DESCRIPTOR,
     threads_tail::DESCRIPTOR,
     threads_timeline::DESCRIPTOR,
@@ -310,6 +316,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     bundle_pull::DESCRIPTOR,
     bundle_export::DESCRIPTOR,
     bundle_list::DESCRIPTOR,
+    bundle_stage_clear::DESCRIPTOR,
     trust_list::LIST_DESCRIPTOR,
     records::GET_DESCRIPTOR,
     records::LIST_DESCRIPTOR,

@@ -22,7 +22,6 @@ use ryeos_client_base::surface::view_sets::{
     validate_saved_view_set_templates,
 };
 use ryeos_executor::executor::ServiceAvailability;
-use ryeos_node_runtime::node_policy::sections::ui_seat_reads::SeatClass;
 
 use crate::browser_session::admission::{
     ParticularSurfaceAdmission, RegisteredProjectSurfaceAdmission, SavedSurfaceAdmission,
@@ -332,7 +331,6 @@ fn compile_saved_surface_context(
         &context,
         state,
         authority.as_deref(),
-        SeatClass::of_session(session.user_principal_id.as_deref()),
     )?;
     let proof = match (&project, &canonical, &authority) {
         (Some(project), Some(path), Some(authority)) => Some(RegisteredProjectSurfaceAdmission {
@@ -897,7 +895,6 @@ pub async fn handle_projects_open(
         &compile_context,
         &state,
         Some(project_authority.as_ref()),
-        SeatClass::of_session(session.user_principal_id.as_deref()),
     )?;
     // Registry -> seat-transition -> session-store is the one publication order.
     // Retain the registry gate through the atomic membership/attachment commit.
@@ -1218,7 +1215,6 @@ pub async fn handle_particular_view_set_resume(
         &compile_context,
         &state,
         project_authority.as_deref(),
-        SeatClass::of_session(session.user_principal_id.as_deref()),
     )?;
     if resume.relationships.iter().any(|relationship| {
         matches!(
@@ -1903,7 +1899,7 @@ fn compiled_user_principal_id(state: &AppState) -> Result<Option<String>> {
         &state.config.app_root,
     )?;
     let principal_id = &attachment.compiled_binding.binding.principal_id;
-    Ok((principal_id.as_str() != operator.principal_id().as_str()).then(|| principal_id.clone()))
+    Ok((!operator.is_key(principal_id)).then(|| principal_id.clone()))
 }
 
 fn require_local_store_principal(ctx: &HandlerContext, state: &AppState) -> Result<()> {
@@ -1911,7 +1907,7 @@ fn require_local_store_principal(ctx: &HandlerContext, state: &AppState) -> Resu
         let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
             &state.config.app_root,
         )?;
-        if attachment.compiled_binding.binding.principal_id != operator.principal_id() {
+        if !operator.is_key(&attachment.compiled_binding.binding.principal_id) {
             return Err(HandlerError::Forbidden(
                 "UI session has no retained local-operator store authority".into(),
             )
@@ -2032,31 +2028,32 @@ pub(crate) fn authorize_launch_project(
     state: &AppState,
     requested_root: &str,
 ) -> Result<(lillux::PinnedDirectory, Option<String>)> {
+    // Only the node's operator names a project root for a seat. A path in a
+    // request is never project authority, and registering a project is the
+    // operator's act, so a non-operator key has no registered project to
+    // launch into: refuse, whatever path it names, before the path is touched.
+    if ryeos_app::operator_authority::require_admitted_operator(state, ctx).is_err() {
+        return Err(HandlerError::Structured {
+            code: "project_seat_operator_only".into(),
+            status: 403,
+            body: serde_json::json!({
+                "code": "project_seat_operator_only",
+                "error": "a project root can be named for a seat only by the node's operator; this key has no registered project",
+            }),
+        }
+        .into());
+    }
     let requested = canonical_project_root(requested_root, &state.config.app_root)?;
     let authority = lillux::PinnedDirectory::open(&requested)?
         .context("authorized UI project root disappeared")?;
-    if ryeos_app::operator_authority::require_admitted_operator(state, ctx).is_ok() {
-        let store = PrincipalStore::resolve_principal(LOCAL_PRINCIPAL_ID)?;
-        let registered_project_id = store
-            .load_projects()?
-            .projects
-            .into_iter()
-            .find(|project| same_existing_dir(&project.root, requested.to_string_lossy().as_ref()))
-            .map(|project| project.local_id);
-        return Ok((authority, registered_project_id));
-    }
-
-    // A non-operator seat has no project identity until the identity cut
-    // lands; the request path is never project authority, so refuse.
-    Err(HandlerError::Structured {
-        code: "project_seat_requires_identity_cut".into(),
-        status: 403,
-        body: serde_json::json!({
-            "code": "project_seat_requires_identity_cut",
-            "error": "project roots are not available to this seat until project identity is cut over",
-        }),
-    }
-    .into())
+    let store = PrincipalStore::resolve_principal(LOCAL_PRINCIPAL_ID)?;
+    let registered_project_id = store
+        .load_projects()?
+        .projects
+        .into_iter()
+        .find(|project| same_existing_dir(&project.root, requested.to_string_lossy().as_ref()))
+        .map(|project| project.local_id);
+    Ok((authority, registered_project_id))
 }
 
 /// Revalidate a registered launch project after binding compilation and keep

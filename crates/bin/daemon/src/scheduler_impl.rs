@@ -187,6 +187,21 @@ impl AppSchedulerContext {
                 let root = Self::project_root(spec)?;
                 let state = self.0.as_ref().clone();
                 let principal = spec.execution.principal_id().to_owned();
+                // The path was admitted when the schedule was registered. It is
+                // judged again now against the registering key's authority, so a
+                // stored path never outlives the right to use it. The key is the
+                // operator only if it is the node's configured local operator.
+                let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
+                    &state.config.app_root,
+                )
+                .map(|operator| operator.is_key(principal.as_str()))
+                .unwrap_or(false);
+                ryeos_app::live_project_path::admit_live_project_path(
+                    &state, &principal, operator, &root,
+                )
+                .map_err(|refusal| {
+                    anyhow::anyhow!("scheduled_live_project_not_admitted: {refusal}")
+                })?;
                 let checkout_id = format!("schedule-live-{thread_id}");
                 let context = ryeos_api::routes::response_modes::execute_mode::resolve_project_context_off_thread(
                     ryeos_api::routes::response_modes::execute_mode::ResolveProjectContextRequest {
@@ -632,40 +647,47 @@ impl SchedulerContext for AppSchedulerContext {
         let expected_thread_id = thread_id.to_owned();
         let dispatch_context = exec_ctx.clone();
         let root_dispatch_evidence = preflight.root_dispatch_evidence;
-        let dispatch_task = tokio::spawn(async move {
-            let request = ryeos_executor::dispatch::DispatchRequest {
-                launch_mode: "wait",
-                target_site_id: None,
-                validate_only: false,
-                params,
-                ref_bindings,
-                product_selections: Vec::new(),
-                acting_principal: &acting_principal,
-                project_path: &project_path,
-                provenance,
-                lifecycle_authority,
-                launch_timings: None,
-                original_root_kind: &original_root_kind,
-                pre_minted_thread_id: Some(expected_thread_id),
-                usage_subject: None,
-                usage_subject_asserted_by: None,
-                previous_thread_id: None,
-                initial_facets: scheduled_title(&schedule_id),
-                root_admission: Some(root_admission),
-                root_dispatch_evidence: Some(root_dispatch_evidence),
-                parent_execution_context: None,
-                effect_authority: None,
-            };
-            ryeos_executor::dispatch::dispatch_with_launch_handoff(
-                &item_ref,
-                Some(handler_context),
-                &request,
-                &dispatch_context,
-                &state,
-                &handoff,
-            )
-            .await
-        });
+        let dispatch_task = self
+            .0
+            .state_tasks
+            .spawn(async move {
+                let request = ryeos_executor::dispatch::DispatchRequest {
+                    launch_mode: "wait",
+                    target_site_id: None,
+                    validate_only: false,
+                    params,
+                    ref_bindings,
+                    product_selections: Vec::new(),
+                    acting_principal: &acting_principal,
+                    project_path: &project_path,
+                    provenance,
+                    lifecycle_authority,
+                    launch_timings: None,
+                    original_root_kind: &original_root_kind,
+                    pre_minted_thread_id: Some(expected_thread_id),
+                    usage_subject: None,
+                    usage_subject_asserted_by: None,
+                    previous_thread_id: None,
+                    initial_facets: scheduled_title(&schedule_id),
+                    root_admission: Some(root_admission),
+                    root_dispatch_evidence: Some(root_dispatch_evidence),
+                    parent_execution_context: None,
+                    effect_authority: None,
+                };
+                ryeos_executor::dispatch::dispatch_with_launch_handoff(
+                    &item_ref,
+                    Some(handler_context),
+                    &request,
+                    &dispatch_context,
+                    &state,
+                    &handoff,
+                )
+                .await
+            })
+            // A refused spawn drops the future, and with it the handoff and the
+            // root admission: the fire settles as any failed launch does and the
+            // next start recovers the thread.
+            .context("scheduled launch not started: the daemon is shutting down")?;
         let handed_thread_id = receiver
             .await
             .context("scheduled launch task ended before durable handoff")?

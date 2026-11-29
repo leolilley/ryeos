@@ -48,7 +48,10 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     lillux::atomic_write_private(path, bytes).with_context(|| format!("write {}", path.display()))
 }
 
-fn operator_key_path(app_root: Option<PathBuf>, signing_key: Option<PathBuf>) -> Result<PathBuf> {
+pub(crate) fn operator_key_path(
+    app_root: Option<PathBuf>,
+    signing_key: Option<PathBuf>,
+) -> Result<PathBuf> {
     match signing_key {
         Some(path) => Ok(path),
         None => Ok(crate::transport::signing::client_signing_key_path(
@@ -274,7 +277,10 @@ fn signer_authority(report: &Value, fingerprint: &str) -> Result<Option<RemoteSi
         return Ok(None);
     }
     let Some(grant_digest) = text("grant_digest") else {
+        // The free-text reason reaches only the operator; any other reader
+        // gets the closed code.
         let reason = text("grant_error")
+            .or_else(|| text("grant_error_code"))
             .map(|error| format!(" ({error})"))
             .unwrap_or_default();
         bail!(
@@ -474,7 +480,7 @@ pub async fn run_remote_facts(
 #[command(
     name = "ryeos node offline-operation submit",
     about = "Send a signed offline-operation request to a running node's route",
-    long_about = "The node verifies the request exactly as it will at its next startup and queues it. It applies nothing while running. The node keeps running unless --stop is given; with --stop it makes a plain operator stop, and its supervisor (or the hosting platform) starts it again, which applies the request. The key that authenticates the delivery must be the key that signed the request. With --remote <name> the request and its input files go to this operator's own node, which forwards them to that remote under the operator's stored delegation (`ryeos remote delegate --remote <name> --scopes ryeos.execute.service.offline-operations/submit,...`); the remote records the operator as the principal and this node's site as the forwarding node.",
+    long_about = "The node verifies the request exactly as it will at its next startup and queues it. It applies nothing while running. The node keeps running unless --stop is given; with --stop it makes a plain operator stop, and its supervisor (or the hosting platform) starts it again, which applies the request. The key that authenticates the delivery must be the key that signed the request. With --remote <name> the request and its input files go to this operator's own node, which forwards them to that remote under the operator's stored delegation (`ryeos remote delegate --remote <name> --scopes ryeos.execute.service.offline-operations/submit,...`; with --stop the delegation must also lend `ryeos.execute.service.offline-operations/stop`, and the remote's grant to you and to this node must hold it: a stop is a separate scope from queueing); the remote records the operator as the principal and this node's site as the forwarding node.",
     no_binary_name = true
 )]
 struct SubmitArgs {
@@ -488,7 +494,8 @@ struct SubmitArgs {
 
     /// Deliver through this operator's own node to the remote of this name,
     /// under the delegation stored for it. The delegation must lend
-    /// `ryeos.execute.service.offline-operations/submit`.
+    /// `ryeos.execute.service.offline-operations/submit`, and with `--stop`
+    /// also `ryeos.execute.service.offline-operations/stop`.
     #[arg(long, conflicts_with = "url")]
     remote: Option<String>,
 
@@ -694,11 +701,7 @@ pub async fn run_list(argv: &[String], console: &crate::tty::Console) -> Result<
     for item in list("receipts") {
         banner.rows.push(crate::tty::Row::key_value(
             format!("receipt {}", cell(&item, "sequence")),
-            format!(
-                "{} {}",
-                cell(&item, "operation"),
-                cell(&item, "request_digest")
-            ),
+            receipt_line(&item),
         ));
     }
     for item in list("refusals") {
@@ -716,9 +719,48 @@ pub async fn run_list(argv: &[String], console: &crate::tty::Console) -> Result<
     Ok(())
 }
 
+/// One receipt as the status prints it. A receipt whose result records a
+/// refusal says so, with its closed code, ahead of the request digest: the
+/// request was consumed and the operation did nothing.
+fn receipt_line(item: &Value) -> String {
+    let text = |field: &str| item.get(field).and_then(Value::as_str).unwrap_or_default();
+    let outcome = match (text("outcome"), text("code")) {
+        ("", _) => String::new(),
+        (outcome, "") => format!("{outcome} "),
+        (outcome, code) => format!("{outcome} ({code}) "),
+    };
+    format!("{} {outcome}{}", text("operation"), text("request_digest"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_receipt_prints_its_outcome_and_code() {
+        let refused = json!({
+            "operation": "node.bundle.apply-staged",
+            "request_digest": "abc",
+            "outcome": "refused",
+            "code": "tree_digest_mismatch",
+        });
+        assert_eq!(
+            receipt_line(&refused),
+            "node.bundle.apply-staged refused (tree_digest_mismatch) abc"
+        );
+        let applied = json!({
+            "operation": "node.bundle.apply-staged",
+            "request_digest": "abc",
+            "outcome": "applied",
+            "code": null,
+        });
+        assert_eq!(
+            receipt_line(&applied),
+            "node.bundle.apply-staged applied abc"
+        );
+        let plain = json!({ "operation": "node.allow-restart", "request_digest": "abc" });
+        assert_eq!(receipt_line(&plain), "node.allow-restart abc");
+    }
 
     fn argv(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_owned()).collect()

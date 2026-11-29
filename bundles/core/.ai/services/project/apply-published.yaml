@@ -1,0 +1,25 @@
+# ryeos:signed:2026-11-27T16:30:28Z:465c49976bf1516c6beb95e4f84205e96fbb32b60d098757e474ecde35ea2986:sEGyYOW0b17u6IFgc1a7SAlb3x1M2UANHCks3r/XnSksbI6d7LH8dlhMJFaDe3LxxRvaThKRFp4TXrseoUPqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: project.apply-published
+required_caps: ["ryeos.execute.service.project/apply-published"]
+schema:
+  project_name: string
+  base_snapshot_hash: string
+  result_snapshot_hash: string
+  checkout: string?
+description: "Apply a published result (the difference between the snapshot it was authored against and the snapshot it produced) to the caller's registered checkout. Only paths the result changes are checked; every conflict is reported at once and nothing is written when there is one; nothing is merged. A caller who is not the operator sees each conflict's reason and the counts, not the conflicting paths"
+disclosure:
+  principal:
+    - "/applied"
+    - "/code"
+    - "/files_updated"
+    - "/files_deleted"
+    - "/total"
+    - "/truncated"
+    - "/base_snapshot_hash"
+    - "/result_snapshot_hash"
+    - "/conflicts/*/reason"
+  free_text:
+    - "/conflicts/*/path"
+  max_result_bytes: 262144
+  max_items: 256

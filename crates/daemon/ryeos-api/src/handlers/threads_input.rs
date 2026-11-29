@@ -389,12 +389,19 @@ async fn redrive_created_operator_successor(
     let task_id = successor_id.to_string();
     let st = (**state).clone();
     let (handoff, ready) = ryeos_executor::execution::launch::LaunchHandoff::channel();
-    let task = tokio::spawn(async move {
-        ryeos_executor::execution::launch::launch_prepared_operator_successor(
-            st, &task_id, prepared, &handoff,
-        )
-        .await
-    });
+    let task = state
+        .state_tasks
+        .spawn(async move {
+            ryeos_executor::execution::launch::launch_prepared_operator_successor(
+                st, &task_id, prepared, &handoff,
+            )
+            .await
+        })
+        .map_err(|_| {
+            HandlerError::Internal(
+                "the daemon is shutting down; the operator successor was not launched".to_string(),
+            )
+        })?;
     let ready_thread_id = await_operator_handoff(task, ready).await?;
     if ready_thread_id != successor_id {
         return Err(HandlerError::Internal(
@@ -686,20 +693,24 @@ pub async fn handle(
             ref_bindings,
         } => {
             authorize_execution_refs(&item_ref, &ref_bindings, &ctx, &state)?;
-            let project_path =
-                crate::routes::abs_path::AbsolutePathBuf::try_new(project_path.into())
-                    .map_err(|error| HandlerError::BadRequest(format!("project_path: {error}")))?;
             let parameters = json!({ "input": input });
             let parsed_ref = crate::routes::parsed_ref::ParsedItemRef::parse(&item_ref)
                 .map_err(|error| HandlerError::BadRequest(format!("item_ref: {error}")))?;
             let thread_id = ryeos_app::thread_lifecycle::new_thread_id();
             ryeos_app::execution_policy::authorize_standard_local_live_execution(&ctx.scopes)
                 .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
+            // Judged before any syntactic check on the path, so a key that is not
+            // the operator gets the one refusal for a relative path too.
+            let admitted_project = ryeos_app::live_project_path::admit_handler_live_path(
+                &state,
+                &ctx,
+                std::path::Path::new(&project_path),
+            )?;
             let mut project_ctx =
                 ryeos_executor::execution::project_source::resolve_project_context(
                     &state,
                     &ryeos_executor::execution::project_source::ProjectSource::LiveFs,
-                    project_path.as_path(),
+                    &admitted_project.canonical,
                     &ctx.fingerprint,
                     &format!("thread-input-{thread_id}"),
                     None,
@@ -1089,6 +1100,7 @@ pub async fn handle(
         usage_subject: None,
         usage_subject_asserted_by: None,
         captured_history_policy: None,
+        owner: None,
     };
     let project_identity = serde_json::to_string(&resume_context.project_context)
         .map_err(|error| HandlerError::Internal(error.to_string()))?;
@@ -1127,12 +1139,20 @@ pub async fn handle(
             let task_id = successor_id.clone();
             let st = (*state).clone();
             let (handoff, ready) = ryeos_executor::execution::launch::LaunchHandoff::channel();
-            let task = tokio::spawn(async move {
-                ryeos_executor::execution::launch::launch_prepared_operator_successor(
-                    st, &task_id, prepared, &handoff,
-                )
-                .await
-            });
+            let task = state
+                .state_tasks
+                .spawn(async move {
+                    ryeos_executor::execution::launch::launch_prepared_operator_successor(
+                        st, &task_id, prepared, &handoff,
+                    )
+                    .await
+                })
+                .map_err(|_| {
+                    HandlerError::Internal(
+                        "the daemon is shutting down; the operator successor was not launched"
+                            .to_string(),
+                    )
+                })?;
             let ready_thread_id = await_operator_handoff(task, ready).await?;
             if ready_thread_id != successor_id {
                 return Err(HandlerError::Internal(

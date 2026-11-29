@@ -182,6 +182,7 @@ impl NodeInitProfile {
             bail!("node policy set exact_bundles is empty");
         }
         validate_sorted_unique_bundle_names(&self.exact_bundles)?;
+        super::sections::membership::check_generation(&self.policies)?;
         for host_class in self.host_classes()? {
             let selected = self.for_host_class(&host_class)?;
             validate_policy_bodies(policy_table, &selected.policies, source_file)
@@ -526,6 +527,7 @@ fn validate_policy_generation(
         }
     }
     super::sections::host_access::check_generation(&policies)?;
+    super::sections::membership::check_generation(&policies)?;
     for section in operator_sections.iter().flatten() {
         if !policies.contains_key(section) {
             bail!(
@@ -1253,6 +1255,74 @@ mod tests {
             *isolation.pointer_mut("/policy/limits/open_files").unwrap() = (open + 1).into();
         });
         assert_ne!(changed_isolation, base_isolation);
+    }
+
+    #[test]
+    fn a_generation_takes_the_shipped_bundle_staging_member_and_refuses_a_bad_or_absent_one() {
+        use crate::node_policy::compile_generation;
+        use crate::node_policy::sections::bundle_staging::BundleStagingPolicy;
+
+        let table = NodePolicyTable::new();
+        let app_root = tempfile::tempdir().unwrap();
+        let path = std::path::Path::new("standard.yaml");
+        let compile = |edit: &dyn Fn(&mut NodeInitProfile)| {
+            let mut profile = authored_profile("standard")
+                .for_host_class("local_unconfined")
+                .unwrap();
+            edit(&mut profile);
+            profile
+                .validated_generation(&table, path)
+                .and_then(|generation| {
+                    compile_generation(app_root.path(), &table, &generation, &"a".repeat(64))
+                })
+        };
+
+        // The shipped member compiles to the shipped bounds.
+        let snapshot = compile(&|_| {}).unwrap();
+        let bounds = snapshot.require::<BundleStagingPolicy>().unwrap();
+        assert_eq!(
+            (
+                bounds.max_node_bytes,
+                bounds.max_node_stages,
+                bounds.max_key_bytes,
+                bounds.max_key_stages
+            ),
+            (2 * 1024 * 1024 * 1024, 64, 512 * 1024 * 1024, 16)
+        );
+
+        // No code default: an absent member is an incomplete generation.
+        assert!(
+            compile(&|profile| {
+                profile.policies.remove("bundle_staging").unwrap();
+            })
+            .is_err()
+        );
+        // A zero cap, an unknown field and a missing field are refused, not
+        // replaced by a default.
+        assert!(
+            compile(&|profile| {
+                profile.policies.get_mut("bundle_staging").unwrap()["max_key_stages"] = 0.into();
+            })
+            .is_err()
+        );
+        assert!(
+            compile(&|profile| {
+                profile.policies.get_mut("bundle_staging").unwrap()["fallback"] = 1.into();
+            })
+            .is_err()
+        );
+        assert!(
+            compile(&|profile| {
+                profile
+                    .policies
+                    .get_mut("bundle_staging")
+                    .unwrap()
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("max_node_bytes");
+            })
+            .is_err()
+        );
     }
 
     #[test]

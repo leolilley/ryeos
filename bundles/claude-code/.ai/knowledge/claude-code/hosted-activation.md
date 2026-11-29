@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-24T07:17:57Z:661ecf011be7ca3caba0eeecde31d06daad436d41594e53b3d2701afee711a80:7U8QKu6F3rDamlAMYBMur7hSbuUunnoPS2i4wp7xXwf3dw1VQFph7aaQYeLdxWxNG94YJ9HL3IihZzkoZMPgAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T01:15:38Z:11af00a62c01031495957ddb99b5e45ae70eb4d7b2355bb5515333460f7c180b:9S6H4BrTm1EBTC/4hIC4t7Ldw/DXeblqpZG/E8QurmSFWxIiQu8e2zRQAdkHvVkk3bciEMHN+O3h94SiurrZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: claude-code
 tags: [claude-code, hosted-worker, activation, runbook]
@@ -12,8 +12,8 @@ description: >-
 
 `claude-code-adapter` is a worker driver: it speaks the structured-session
 wire and runs Claude Code, one `claude -p` process per turn (see "The live
-driver"). Claude Code's own executable is configured by path and not pinned
-yet, so set `CLAUDE_CODE_EXECUTABLE` before launching.
+driver"). Claude Code's own executable is pinned by digest: activate it on the
+node (see "The live driver") before launching.
 
 ## What is installed
 
@@ -34,6 +34,24 @@ yet, so set `CLAUDE_CODE_EXECUTABLE` before launching.
   The adapter refuses a session unless exactly one of the two is present, and
   a subscription token never goes through a gateway.
 
+## Activate the pinned Claude Code executable
+
+The environments mount Claude Code's own executable from a tree pinned by
+digest. Activate it once per node, before the first turn, with the recipe that
+matches the environment (`default`, `trusted-lane`, `subscription` or
+`subscription-trusted-lane`):
+
+    ryeos external-content activate config:claude-code/activation/<name> online
+
+The recipe downloads one package from `registry.npmjs.org`, so the node's
+policy must admit that host. The shipped `development` init profile lists it
+under `managed_activation.limits.allowed_https_hosts`. A node initialised from
+a profile that does not list it refuses the activation with HTTP 403 and the
+code `managed_activation_host_not_admitted`, which names the host and the
+policy field; the node's signed policy is the only thing that can change that
+answer. The activation is refused unless the downloaded tree matches the
+pinned digest.
+
 ## Operator steps (model key)
 
 1. Provide the two host values to the node. Each name must be an admitted
@@ -42,7 +60,8 @@ yet, so set `CLAUDE_CODE_EXECUTABLE` before launching.
 2. Create the credential profile. It activates from the two delivered names
    and needs no login ceremony:
 
-       ryeos claude-code profile create <profile-id>
+       ryeos credential-profile create <profile-id> \
+         --activation '{"kind":"delivered_secret","names":["ANTHROPIC_API_KEY","ANTHROPIC_BASE_URL"]}'
 
 3. Launch a bounded turn with the `environment` binding set to
    `config:claude-code/environments/default` (or `trusted-lane` on a trusted
@@ -56,7 +75,8 @@ yet, so set `CLAUDE_CODE_EXECUTABLE` before launching.
    under the same exact recipient rule as the model key.
 3. Create the credential profile from it:
 
-       ryeos claude-code profile create-subscription <profile-id>
+       ryeos credential-profile create <profile-id> \
+         --activation '{"kind":"delivered_secret","names":["CLAUDE_CODE_OAUTH_TOKEN"]}'
 
 4. Launch with the `environment` binding set to
    `config:claude-code/environments/subscription` (or
@@ -82,11 +102,18 @@ its own end would hang the session, so each outcome still emits
 The adapter runs Claude Code, one `claude -p` process per turn, in its own
 process group. It needs:
 
-- `CLAUDE_CODE_EXECUTABLE`, an absolute path to Claude Code's executable. The
-  environment templates carry the placeholder `/path/to/claude-code/bin/claude`;
-  set it to the real location (later, the `realization_path` of a pinned file
-  realization). The digest is not pinned yet: the executable's redistribution
-  terms and storage are separate decisions.
+- `CLAUDE_CODE_EXECUTABLE`, the path of Claude Code's executable, a file
+  inside the pinned `claude-code` realization each environment declares. The
+  environment carries no path: the node resolves it at placement. Activate the
+  pinned executable once per node and environment, before the first session:
+  `ryeos external-content activate config:claude-code/activation/<environment> online`
+  (`default`, `trusted-lane`, `subscription` or `subscription-trusted-lane`).
+  The recipe downloads the vendor's linux-x64 archive for version 2.1.332 from
+  the npm registry, refuses redirects, and verifies the archive's sha256 and
+  the executable's own sha256 (`a2df1f41...1d026`, the digest Anthropic's
+  release manifest also publishes) before importing it; the bytes are not
+  redistributed with this bundle. Moving to another version is a new signed
+  recipe and environment digest, never an edit of the pin in place.
 - `CLAUDE_CONFIG_DIR`, the credential home the bridge provides. Claude Code's
   sessions are kept under `projects/` there, and the adapter's own files under
   `adapter/` (its session map and its MCP configuration).
@@ -114,8 +141,7 @@ Only the test bundle refresh (`populate-bundles.sh --build-profile test`, which
 `gate.sh --refresh-bundles` selects) builds the adapter with its `stub-driver`
 feature.
 
-## Not yet
+## Configuration absence
 
-Claude Code's executable storage and pinning arrive in a later slice.
 `configuration_absence` already refuses a workspace that carries Claude Code
 project settings, hooks or MCP definitions. The profile is schema 13.

@@ -759,15 +759,17 @@ fn scheduler_settlement_pending(error: anyhow::Error, stage: &str) -> anyhow::Er
 }
 
 /// The reset every refusal of a predecessor runtime store names. It retires
-/// execution history only: project HEADs are untouched, so candidates retained
-/// against them keep their base fences.
+/// execution history only: project HEADs are untouched unless the cut says
+/// otherwise (see the epoch cutover below), so candidates retained against
+/// them keep their base fences.
 pub const EXECUTION_HISTORY_RESET_COMMAND: &str = "ryeos node reset execution-history --confirm";
 
 /// The reset for a runtime operator-epoch cut, bound to the exact stored and
 /// current epochs. `--schema-cut-from` and `--schema-cut-to` are not required
 /// for the reset to cross the cut; they make the authorization exact (a store
-/// at another epoch is refused) and a repeat idempotent. No epoch cut needs
-/// project HEADs retired.
+/// at another epoch is refused) and a repeat idempotent. Most epoch cuts leave
+/// project HEADs alone; the one that changes their keys (epoch 144, the
+/// owner+name project identity cut) also needs `--include-project-heads`.
 pub fn runtime_epoch_cutover_command(stored: u32, current: u32) -> String {
     format!(
         "{EXECUTION_HISTORY_RESET_COMMAND} --schema-cut-from {stored} --schema-cut-to {current}"
@@ -3582,8 +3584,13 @@ fn inspect_scheduler_fire_journals(runtime_directory: &lillux::PinnedDirectory) 
 
 /// Preserve the actual signed claim as well as its original issued work for
 /// production-gate controls. This test-only path is not a synthetic issuer.
+///
+/// The copy and seal calls reach the process-wide native guard, which refuses
+/// while another test thread installs or closes a native host, so a caller
+/// proves it holds the test-host serial guard for the whole test.
 #[cfg(test)]
 fn fixture_inspection_claim(
+    _serial: &lillux_sqlite::test_host::TestHostSerial,
     directory: &lillux::PinnedDirectory,
     namespace: &lillux::PinnedDirectoryLock,
     db_target: &Path,
@@ -3597,13 +3604,15 @@ fn fixture_inspection_claim(
 
 /// Genuine signed-policy/durable-reservation fixture for sibling source controls.
 /// This is not an unsigned quota or production acquisition entry point.
+/// The caller holds the test-host serial guard, as for `fixture_inspection_claim`.
 #[cfg(test)]
 pub(crate) fn fixture_inspection_copy_work(
+    serial: &lillux_sqlite::test_host::TestHostSerial,
     directory: &lillux::PinnedDirectory,
     namespace: &lillux::PinnedDirectoryLock,
     db_target: &Path,
 ) -> (StateLock, Arc<dyn lillux_sqlite::SqliteInspectionCopyWork>) {
-    let (lock, _claim, work) = fixture_inspection_claim(directory, namespace, db_target);
+    let (lock, _claim, work) = fixture_inspection_claim(serial, directory, namespace, db_target);
     (lock, work)
 }
 

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-24T13:50:08Z:7c8651c3026878582c54e3e1c1d4e2351088b8a00e0502343fc943dc3b152423:M7AxfUdWBX1Mv69j2QsqPnE1ugeOxcPOxhnaXe/7PDs0jsGkzJJt3c9XGhCs5BJVWsqkS9e/LU+2kPEyrsI2Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-27T19:46:00Z:d5c95dfc3ecf0a1185f749d2a8aac8ae76408eb08c636e0ce3e6ccd337d7abc1:TQrVH5TqxJbgy/A6PsBrEF6wIuFboFNb9J2mncy4IBJEaz0Um74wVdvwXI/lnSF1wo0dl1UsiEfbVshDiNizBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.public_key
 required_caps: []
@@ -11,11 +11,10 @@ disclosure:
     - "/signing_key"
     - "/site_id"
     - "/version"
-  free_text:
     - "/vault_fingerprint"
   public:
     - /principal_id
     - /fingerprint
     - /signing_key
     - /site_id
-    - /version
+    - /vault_fingerprint

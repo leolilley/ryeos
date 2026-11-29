@@ -26,7 +26,7 @@ use crate::routes::invocation::{
     CompiledRouteInvocation, InvocationCheck, RouteInvocationContext, RouteInvocationOutput,
     RouteInvocationResult, attach_recorded_thread_header,
 };
-use ryeos_app::route_raw::RawRouteSpec;
+use ryeos_engine::route_raw::RawRouteSpec;
 
 pub struct JsonMode {
     /// Service descriptors used to validate `service:` refs at compile time.
@@ -105,7 +105,7 @@ impl ResponseMode for JsonMode {
             )?;
 
         let raw_objects_put_v1 =
-            raw.request.body == ryeos_app::route_raw::RawRequestBody::ObjectsPutV1;
+            raw.request.body == ryeos_engine::route_raw::RawRequestBody::ObjectsPutV1;
         if raw_objects_put_v1 {
             let expected_methods = std::collections::HashSet::from(["POST".to_string()]);
             let valid = raw.id == "objects/put"
@@ -145,6 +145,11 @@ impl ResponseMode for JsonMode {
                     });
                 }
                 Some(obj) => {
+                    interpolation::require_literal_project_path(
+                        &raw.response.source_config,
+                        &raw.id,
+                        "json",
+                    )?;
                     if !obj.contains_key("project_path") {
                         return Err(RouteConfigError::InvalidSourceConfig {
                             id: raw.id.clone(),
@@ -175,8 +180,8 @@ impl ResponseMode for JsonMode {
             source_config_template: raw.response.source_config.clone(),
             body_is_json: matches!(
                 raw.request.body,
-                ryeos_app::route_raw::RawRequestBody::Json
-                    | ryeos_app::route_raw::RawRequestBody::ObjectsPutV1
+                ryeos_engine::route_raw::RawRequestBody::Json
+                    | ryeos_engine::route_raw::RawRequestBody::ObjectsPutV1
             ),
             raw_objects_put_v1,
         }))
@@ -274,7 +279,10 @@ impl CompiledResponseMode for CompiledJsonMode {
                         tracing::debug!(
                             route_id = %compiled.id,
                             method = %request_method,
-                            uri = %request_uri,
+                            uri = %crate::routes::redaction::redact_secret_segments(
+                                &compiled.path_pattern,
+                                request_uri.path(),
+                            ),
                             source = %self.source_ref,
                             "json route source returned null; mapping to HTTP 404"
                         );
@@ -289,7 +297,10 @@ impl CompiledResponseMode for CompiledJsonMode {
                         tracing::error!(
                             route_id = %compiled.id,
                             method = %request_method,
-                            uri = %request_uri,
+                            uri = %crate::routes::redaction::redact_secret_segments(
+                                &compiled.path_pattern,
+                                request_uri.path(),
+                            ),
                             source = %self.source_ref,
                             "json route source returned null for a non-GET (mutation) route; returning HTTP 500"
                         );
@@ -364,7 +375,7 @@ fn extract_path_captures(path: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_app::route_raw::{RawLimits, RawRequest, RawRequestBody, RawResponseSpec};
+    use ryeos_engine::route_raw::{RawLimits, RawRequest, RawRequestBody, RawResponseSpec};
 
     fn make_raw(
         path: &str,
@@ -392,6 +403,7 @@ mod tests {
             },
             source_file: std::path::PathBuf::from("/test/r.yaml"),
             authority: None,
+            public: false,
         }
     }
 
@@ -573,7 +585,7 @@ mod tests {
 
     #[test]
     fn compile_rejects_static_fields() {
-        use ryeos_app::route_raw::{RawLimits, RawRequest, RawRequestBody, RawResponseSpec};
+        use ryeos_engine::route_raw::{RawLimits, RawRequest, RawRequestBody, RawResponseSpec};
         let mode = api_mode();
         let raw = RawRouteSpec {
             id: "test-route".into(),
@@ -596,6 +608,7 @@ mod tests {
             },
             source_file: std::path::PathBuf::from("/test/r.yaml"),
             authority: None,
+            public: false,
         };
         let result = mode.compile(&raw);
         let err = match result {
@@ -611,7 +624,7 @@ mod tests {
 
     #[test]
     fn compile_rejects_execute_block() {
-        use ryeos_app::route_raw::{
+        use ryeos_engine::route_raw::{
             RawExecute, RawLimits, RawRequest, RawRequestBody, RawResponseSpec,
         };
         let mode = api_mode();
@@ -639,6 +652,7 @@ mod tests {
             },
             source_file: std::path::PathBuf::from("/test/r.yaml"),
             authority: None,
+            public: false,
         };
         let result = mode.compile(&raw);
         let err = match result {

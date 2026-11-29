@@ -308,6 +308,37 @@ pub fn read_actual_bind(daemon_json_path: &Path) -> anyhow::Result<SocketAddr> {
         .with_context(|| format!("parse 'bind' value '{s}' from daemon.json"))
 }
 
+/// The last `lines` lines of a daemon's stderr with the backtrace frames
+/// removed. A panic or error run with `RUST_BACKTRACE` set ends in dozens of
+/// frame lines (`  16: symbol` and `             at /path:line`) after a
+/// `Stack backtrace:` line (anyhow's spelling; the panic hook's is lower case); a plain tail shows only those and loses the line
+/// that names the error. Only the lines of that section are dropped, so an
+/// error's own `Caused by:` list (`    0: message`) stays.
+pub fn stderr_digest(log: &str, lines: usize) -> String {
+    fn is_frame(line: &str) -> bool {
+        let trimmed = line.trim_start();
+        let numbered = trimmed
+            .split_once(": ")
+            .map(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+            .unwrap_or(false);
+        numbered || trimmed.starts_with("at ")
+    }
+    let mut in_backtrace = false;
+    let mut kept: Vec<&str> = Vec::new();
+    for line in log.lines() {
+        if line.trim().eq_ignore_ascii_case("stack backtrace:") {
+            in_backtrace = true;
+            continue;
+        }
+        if in_backtrace && is_frame(line) {
+            continue;
+        }
+        in_backtrace = false;
+        kept.push(line);
+    }
+    kept[kept.len().saturating_sub(lines)..].join("\n")
+}
+
 fn daemon_stderr_log_path(fallback_dir: &Path, harness_id: u64) -> PathBuf {
     let directory = std::env::var_os("RYEOSD_TEST_STDERR_DIR")
         .map(PathBuf::from)
@@ -816,6 +847,45 @@ enum FastBundleSelection {
 }
 
 impl DaemonHarness {
+    /// Register `checkout` to the owner `key` acts for on this node, as the
+    /// operator's offline registration would, under the project `name`. A key
+    /// that is not the node operator may run a live project only at a
+    /// checkout registered to its owner, so a test that has a second
+    /// principal run a live project registers it first. The daemon reads
+    /// registrations on every request, so no restart is needed.
+    pub fn register_checkout_for_key(
+        &self,
+        key: &lillux::crypto::SigningKey,
+        checkout: &Path,
+        name: &str,
+    ) -> anyhow::Result<()> {
+        let canonical = checkout.canonicalize()?;
+        let trust = ryeos_engine::trust::TrustStore::load_node_registry(&self.state_path)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let fingerprint = format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&key.verifying_key())
+        );
+        let owner = trust
+            .owner_for(&fingerprint)
+            .map_err(|refusal| anyhow::anyhow!("{refusal}"))?
+            .principal;
+        let node = ryeos_node_runtime::identity::NodeIdentity::load(
+            &self.state_path.join(".ai/node/identity/private_key.pem"),
+        )?;
+        let identity = ryeos_state::project_identity::ProjectIdentity::new(owner, name.parse()?);
+        ryeos_node::project_registry::register(
+            &ryeos_node::project_registry::RegistrationChange {
+                app_root: &self.state_path,
+                node: &node,
+                request_digest: &"0".repeat(64),
+                path: &canonical,
+                identity: &identity,
+            },
+        )?;
+        Ok(())
+    }
+
     /// The daemon's stderr log so far, for tests that must see a refusal the
     /// retained thread record deliberately reduces to a closed code.
     pub fn stderr_so_far(&self) -> String {
@@ -1077,7 +1147,7 @@ impl DaemonHarness {
 
     /// Like [`start_fast_with`], but under the authored Development
     /// composition, which adds central-auth, environment-qualification, the
-    /// Render sandbox adapter and the claude-code worker bundle.
+    /// Render sandbox adapter and the hosted coding worker bundles.
     pub async fn start_fast_development_with<S, F>(
         plant: S,
         tweak: F,
@@ -1161,6 +1231,29 @@ impl DaemonHarness {
         .await
     }
 
+    /// [`start_fast_core_knowledge_with_node_and_user_keys`] with a `plant`
+    /// step that runs after the profile's policy generation is written and
+    /// before the initialization is sealed, so a test can replace one policy
+    /// member (re-signed with the fixture's node key) and have the sealed
+    /// generation carry it.
+    pub async fn start_fast_core_knowledge_with_node_and_user_keys_and_plant<S>(
+        node_key: SigningKey,
+        user_key: SigningKey,
+        plant: S,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+    {
+        Self::start_fast_with_optional_identities(
+            Some(node_key),
+            Some(user_key),
+            FastBundleSelection::CoreKnowledge,
+            plant,
+            |_| {},
+        )
+        .await
+    }
+
     /// Cross-site fixture with distinct node and operator identities. This is
     /// the faithful shape for forwarding tests: the source operator must be an
     /// origin-bound remote authority on the target, never its local operator.
@@ -1207,22 +1300,21 @@ impl DaemonHarness {
             FastBundleSelection::CoreKnowledge => {
                 copy_core_to_temp_prepared(&["core", "knowledge"])?
             }
-            FastBundleSelection::Standard => copy_core_to_temp_prepared(
-                fast_fixture::FastFixtureProfile::Standard
-                    .exact_bundles()
-                    .expect("Standard profile has an exact bundle inventory"),
-            )?,
-            FastBundleSelection::StandardCentralAuth => copy_core_to_temp_prepared(
-                fast_fixture::FastFixtureProfile::StandardCentralAuth
-                    .exact_bundles()
-                    .expect("Standard-central-auth profile has an exact bundle inventory"),
-            )?,
+            FastBundleSelection::Standard => {
+                let names = fast_fixture::FastFixtureProfile::Standard.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
+            }
+            FastBundleSelection::StandardCentralAuth => {
+                let names =
+                    fast_fixture::FastFixtureProfile::StandardCentralAuth.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
+            }
             FastBundleSelection::Development | FastBundleSelection::DevelopmentHosted => {
-                copy_core_to_temp_prepared(
-                    fast_fixture::FastFixtureProfile::Development
-                        .exact_bundles()
-                        .expect("Development profile has an exact bundle inventory"),
-                )?
+                let names = fast_fixture::FastFixtureProfile::Development.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
             }
         };
 
@@ -1552,6 +1644,11 @@ impl DaemonHarness {
                 serde_json::json!({ "thread_id": thread_id }),
             )
             .await?;
+        // A thread the daemon does not know answers NotFound, as one that is
+        // not the caller's does.
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
         anyhow::ensure!(status.is_success(), "threads/get failed: {status} {body}");
         Ok(body.get("result").filter(|value| !value.is_null()).cloned())
     }
@@ -1837,13 +1934,10 @@ impl DaemonHarness {
         };
         anyhow::ensure!(
             status.success(),
-            "daemon orderly stop exited with {status}; stderr log {}\n--- stderr tail ---\n{}",
+            "daemon orderly stop exited with {status}; stderr log {}\n--- stderr tail (backtrace frames dropped) ---\n{}",
             self.stderr_log_path.display(),
             std::fs::read_to_string(&self.stderr_log_path)
-                .map(|log| {
-                    let lines: Vec<&str> = log.lines().collect();
-                    lines[lines.len().saturating_sub(40)..].join("\n")
-                })
+                .map(|log| stderr_digest(&log, 40))
                 .unwrap_or_default()
         );
         Ok(())
@@ -2268,6 +2362,32 @@ impl StandaloneHarness {
         })
     }
 
+    /// Start the stopped node again, as an operator does after a stopped-node
+    /// change. Fails when the daemon refuses to boot on the state left behind.
+    pub async fn restart_node(&mut self) -> anyhow::Result<()> {
+        self.node.restart().await
+    }
+
+    /// Stop the node in order, so a stopped-node service can run again.
+    pub async fn stop_node(&mut self) -> anyhow::Result<()> {
+        self.node.stop_gracefully().await
+    }
+
+    /// The names `service:bundle/list` reports from the running node.
+    pub async fn listed_bundle_names(&self) -> anyhow::Result<Vec<String>> {
+        let (status, body) = self
+            .node
+            .post_execute("service:bundle/list", ".", serde_json::json!({}))
+            .await?;
+        anyhow::ensure!(status.as_u16() == 200, "bundle/list: {status} {body:#}");
+        Ok(body["result"]["bundles"]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("bundle/list carried no bundles: {body:#}"))?
+            .iter()
+            .filter_map(|entry| entry["name"].as_str().map(str::to_owned))
+            .collect())
+    }
+
     /// Run `ryeosd run-service <service_ref> [--params <json>]` against
     /// the persistent state. Returns the process output.
     pub async fn run_service(
@@ -2432,4 +2552,52 @@ pub fn open_stopped_node_store(
     let mut trust = ryeos_state::refs::TrustStore::new();
     trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
     ryeos_app::test_support::TestStateStore::open(state_path, signer, std::sync::Arc::new(trust))
+}
+
+#[cfg(test)]
+mod stderr_digest_tests {
+    use super::stderr_digest;
+
+    #[test]
+    fn the_error_line_survives_a_backtrace_longer_than_the_tail() {
+        let mut log = String::from(
+            "INFO started\nError: state lock held by another process\n\nCaused by:\n    0: refused\n",
+        );
+        log.push_str("Stack backtrace:\n");
+        for frame in 0..60 {
+            log.push_str(&format!(
+                "{frame:>4}: ryeosd::frame_{frame}\n             at /src/lib.rs:{frame}\n"
+            ));
+        }
+        let digest = stderr_digest(&log, 10);
+        assert!(
+            digest.contains("Error: state lock held by another process"),
+            "{digest}"
+        );
+        assert!(digest.contains("Caused by:"), "{digest}");
+        assert!(digest.contains("0: refused"), "{digest}");
+        assert!(!digest.contains("frame_"), "{digest}");
+        assert!(!digest.contains("/src/lib.rs"), "{digest}");
+    }
+
+    #[test]
+    fn a_log_without_frames_keeps_its_last_lines() {
+        let log = "a\nb\nc\nd\n";
+        assert_eq!(stderr_digest(log, 2), "c\nd");
+    }
+}
+
+#[cfg(test)]
+mod stderr_digest_spelling_tests {
+    use super::stderr_digest;
+
+    #[test]
+    fn both_backtrace_spellings_are_recognised() {
+        for header in ["stack backtrace:", "Stack backtrace:"] {
+            let log = format!(
+                "Error: boom\n\n{header}\n   0: a::b\n             at /x.rs:1\n   1: c::d\n"
+            );
+            assert_eq!(stderr_digest(&log, 10), "Error: boom\n", "{header}");
+        }
+    }
 }

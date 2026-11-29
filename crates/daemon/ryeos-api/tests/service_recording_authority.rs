@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
-use arc_swap::ArcSwap;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, Request};
@@ -20,11 +19,13 @@ use ryeos_api::routes::response_modes::ResponseModeRegistry;
 use ryeos_api::routes::webhook_dedupe::WebhookDedupeStore;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::HandlerError;
-use ryeos_app::route_raw::{RawLimits, RawRequest, RawRequestBody, RawResponseSpec, RawRouteSpec};
 use ryeos_app::service_registry::ServiceRegistry;
 use ryeos_app::state::AppState;
 use ryeos_engine::contracts::{
     EffectivePrincipal, ExecutionHints, PlanContext, Principal, ProjectContext,
+};
+use ryeos_engine::route_raw::{
+    RawLimits, RawRequest, RawRequestBody, RawResponseSpec, RawRouteSpec,
 };
 use ryeos_executor::executor::{
     ExecutionContext, ExecutionMode, ServiceRecordingAuthoritySource, ServiceRecordingContext,
@@ -48,7 +49,7 @@ fn route_handler(
     _context: HandlerContext,
     _state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = Result<Value>> + Send>> {
-    Box::pin(async { Ok(json!({"protocol": "ok"})) })
+    Box::pin(async { Ok(json!({"admitted": true})) })
 }
 
 fn failing_route_handler(
@@ -68,7 +69,7 @@ async fn unrecorded_only_rejects_a_recorded_service_before_handler_effects() {
     HANDLER_CALLS.store(0, Ordering::SeqCst);
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
-    services.register_raw("federation.capabilities", counting_handler);
+    services.register_raw("admission.claim", counting_handler);
     state.services = Arc::new(services);
 
     let principal = Principal {
@@ -98,7 +99,7 @@ async fn unrecorded_only_rejects_a_recorded_service_before_handler_effects() {
     };
 
     let error = match execute_service(
-        "service:federation/capabilities",
+        "service:admission/claim",
         json!({}),
         ExecutionMode::Live,
         &execution,
@@ -127,13 +128,13 @@ async fn unrecorded_only_rejects_a_recorded_service_before_handler_effects() {
 async fn compiled_recorded_route_returns_thread_identity_and_persists_attribution() {
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
-    services.register_raw("federation.capabilities", route_handler);
+    services.register_raw("admission.claim", route_handler);
     state.services = Arc::new(services);
 
     let invoker = CompiledServiceInvocation {
-        service_ref: "service:federation/capabilities".to_string(),
+        service_ref: "service:admission/claim".to_string(),
         subject_kind: "service".to_string(),
-        endpoint: "federation.capabilities".to_string(),
+        endpoint: "admission.claim".to_string(),
     };
     let principal = RoutePrincipal {
         id: "route:identity/public-key".to_string(),
@@ -144,6 +145,7 @@ async fn compiled_recorded_route_returns_thread_identity_and_persists_attributio
         authenticated_origin_site_id: None,
         authenticated_grant_authority: None,
         minted_session_grant: None,
+        source_address: None,
         metadata: Default::default(),
     };
     let result = invoker
@@ -167,7 +169,7 @@ async fn compiled_recorded_route_returns_thread_identity_and_persists_attributio
     let RouteInvocationResult::Json { value, thread_id } = result else {
         panic!("compiled service route did not return JSON");
     };
-    assert_eq!(value, json!({"protocol": "ok"}));
+    assert_eq!(value, json!({"admitted": true}));
     let thread_id = thread_id.expect("recorded route must return its durable thread id");
 
     let thread = state
@@ -237,7 +239,7 @@ async fn public_identity_bootstrap_is_unrecorded() {
 async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
-    services.register_raw("federation.capabilities", route_handler);
+    services.register_raw("admission.claim", route_handler);
     state.services = Arc::new(services);
 
     let raw = RawRouteSpec {
@@ -249,7 +251,7 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
         limits: RawLimits::default(),
         response: RawResponseSpec {
             mode: "json".to_string(),
-            source: Some("service:federation/capabilities".to_string()),
+            source: Some("service:admission/claim".to_string()),
             source_config: Value::Null,
             status: None,
             content_type: None,
@@ -261,6 +263,7 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
         },
         source_file: "/test/identity-public-key.yaml".into(),
         authority: None,
+        public: false,
     };
     let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
     let table = ryeos_api::routes::build_route_table(&[raw], &modes)
@@ -270,7 +273,8 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
     let publication = composition.publication(Arc::new(state.clone())).unwrap();
     let api_state = ApiState {
         app: publication.app().clone(),
-        route_table: Arc::new(ArcSwap::from_pointee(table)),
+        route_table: Arc::new(table),
+        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
         publication: Some(publication),
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
     };
@@ -307,7 +311,7 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
 async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity() {
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
-    services.register_raw("federation.capabilities", failing_route_handler);
+    services.register_raw("admission.claim", failing_route_handler);
     state.services = Arc::new(services);
 
     let raw = RawRouteSpec {
@@ -319,7 +323,7 @@ async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity(
         limits: RawLimits::default(),
         response: RawResponseSpec {
             mode: "json".to_string(),
-            source: Some("service:federation/capabilities".to_string()),
+            source: Some("service:admission/claim".to_string()),
             source_config: Value::Null,
             status: None,
             content_type: None,
@@ -331,13 +335,15 @@ async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity(
         },
         source_file: "/test/identity-public-key-failure.yaml".into(),
         authority: None,
+        public: false,
     };
     let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
     let table = ryeos_api::routes::build_route_table(&[raw], &modes)
         .expect("compile failing recorded public route");
     let api_state = ApiState {
         app: Arc::new(state.clone()),
-        route_table: Arc::new(ArcSwap::from_pointee(table)),
+        route_table: Arc::new(table),
+        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
         publication: None,
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
     };
@@ -392,6 +398,7 @@ async fn anonymous_cap_protected_route_is_unauthorized_before_service_execution(
                 authenticated_origin_site_id: None,
                 authenticated_grant_authority: None,
                 minted_session_grant: None,
+                source_address: None,
                 metadata: Default::default(),
             }),
             workspace_lifeline: None,
@@ -439,6 +446,7 @@ async fn authenticated_route_cap_denial_is_forbidden_without_a_durable_thread() 
                 authenticated_origin_site_id: None,
                 authenticated_grant_authority: None,
                 minted_session_grant: None,
+                source_address: None,
                 metadata: Default::default(),
             }),
             workspace_lifeline: None,

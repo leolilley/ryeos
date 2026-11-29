@@ -20,7 +20,7 @@ use std::io::{Read, Seek};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use crate::item_revised::ItemRevised;
+use crate::item_revised::RevisedAt;
 use anyhow::{Context, Result, anyhow, bail};
 use ryeos_bundle::runtime_authority::{item_author_cap, validate_bare_id_pattern};
 use ryeos_engine::canonical_ref::CanonicalRef;
@@ -201,7 +201,7 @@ impl RuntimeItemAuthorService {
         cap: &CallbackCapability,
         thread_auth: &ThreadAuthState,
         heads: &RevisionHeads,
-        announce: &dyn Fn(ItemRevised),
+        announce: &dyn Fn(RevisedAt),
         params: RuntimeAuthorItemParams,
     ) -> Result<RuntimeAuthorItemResponse> {
         // Candidate integration and live publication are separate authorities.
@@ -315,6 +315,7 @@ impl RuntimeItemAuthorService {
             params.format_ext.as_deref(),
             params.mode,
         )?;
+        require_item_name_within_cap(&canonical, &target)?;
         let source_format = kind_schema.resolved_format_for(&ext).ok_or_else(|| {
             anyhow!(
                 "kind `{}` does not declare extension `{ext}`",
@@ -518,7 +519,7 @@ impl RuntimeItemAuthorService {
         authoring: &NodeIdentity,
         engine: &ryeos_engine::engine::Engine,
         heads: &RevisionHeads,
-        announce: Option<&dyn Fn(ItemRevised)>,
+        announce: Option<&dyn Fn(RevisedAt)>,
         target: RemovalTarget<'_>,
         cap: &CallbackCapability,
         thread_auth: &ThreadAuthState,
@@ -628,18 +629,19 @@ impl RuntimeItemAuthorService {
 }
 
 /// The announcement of a recorded change to the item at `item_ref` in
-/// `project_root`. The project is named by its canonical root path, as the
-/// node's revision heads name it.
+/// `project_root`. The checkout is named as the node's revision heads name it;
+/// the identity the announcement carries is stamped by whoever announces it,
+/// from the registration that admitted the checkout.
 fn revised_event(
     project_root: &Path,
     item_ref: &str,
     digest: Option<String>,
     revision: u64,
-) -> ItemRevised {
-    let project = RevisionHeads::project_key(project_root)
+) -> RevisedAt {
+    let checkout = RevisionHeads::project_key(project_root)
         .unwrap_or_else(|_| project_root.display().to_string());
-    ItemRevised {
-        project: Some(project),
+    RevisedAt {
+        checkout,
         item_ref: item_ref.to_owned(),
         digest,
         revision,
@@ -1009,6 +1011,17 @@ fn validate_extension(
         );
     }
     Ok(())
+}
+
+/// Refuse, before anything is written or removed, an item whose file name
+/// (`<stem><ext>`) is longer than a quarantine name can record.
+fn require_item_name_within_cap(canonical: &CanonicalRef, target: &Path) -> Result<()> {
+    lillux::atomic_fs::require_name_within_quarantine_cap(target).with_context(|| {
+        format!(
+            "item `{canonical}` cannot be authored: its file name exceeds the {} byte cap",
+            lillux::QUARANTINE_ORIGINAL_NAME_MAX
+        )
+    })
 }
 
 fn resolve_author_target(
@@ -1542,6 +1555,28 @@ fn require_no_incumbent(target: &Path, prefix: &str, suffix: Option<&str>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_file_name_cap_is_enforced_at_authoring() {
+        let canonical = CanonicalRef::parse("graph:a/b").unwrap();
+        let cap = lillux::QUARANTINE_ORIGINAL_NAME_MAX;
+        let ext = ".yaml";
+        let dir = Path::new("/p/.ai/graphs/a");
+        let at_cap = dir.join(format!("{}{ext}", "x".repeat(cap - ext.len())));
+        require_item_name_within_cap(&canonical, &at_cap).unwrap();
+        let over = dir.join(format!("{}{ext}", "x".repeat(cap - ext.len() + 1)));
+        let err = require_item_name_within_cap(&canonical, &over).unwrap_err();
+        let typed = err
+            .downcast_ref::<lillux::atomic_fs::NameOverQuarantineCap>()
+            .unwrap();
+        assert_eq!(typed.cap, cap);
+        assert_eq!(typed.path, over);
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("graph:a/b") && msg.contains(&cap.to_string()),
+            "{msg}"
+        );
+    }
 
     #[test]
     fn remove_params_parse_without_content() {

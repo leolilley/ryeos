@@ -214,6 +214,11 @@ pub struct BundleManifestSource {
     pub requires_kinds: Vec<String>,
     #[serde(default)]
     pub uses_kinds: Vec<String>,
+    /// Other bundles this one needs, by name and version (exact or caret),
+    /// sorted by name. Absent in most manifests; `skip_serializing_if` keeps a
+    /// manifest that declares none byte-identical.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires_bundles: Vec<ryeos_engine::bundle_requirement::BundleRequirement>,
     #[serde(default, skip_serializing_if = "RuntimeAuthorityDecls::is_empty")]
     pub runtime_authority: RuntimeAuthorityDecls,
     /// Declared smoke executions for `ryeos bundle smoke`. Absent in most
@@ -268,6 +273,9 @@ pub struct BundleManifest {
     pub requires_kinds: Vec<String>,
     #[serde(default)]
     pub uses_kinds: Vec<String>,
+    /// Required bundles, carried verbatim from the source manifest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires_bundles: Vec<ryeos_engine::bundle_requirement::BundleRequirement>,
     #[serde(default, skip_serializing_if = "RuntimeAuthorityDecls::is_empty")]
     pub runtime_authority: RuntimeAuthorityDecls,
     /// Declared smoke executions, carried verbatim from the source manifest
@@ -410,6 +418,8 @@ pub fn materialize_manifest(
         .runtime_authority
         .validate()
         .map_err(|e| anyhow::anyhow!("invalid `runtime_authority` declaration: {e}"))?;
+    ryeos_engine::bundle_requirement::validate_requirements(&source.requires_bundles)
+        .map_err(|e| anyhow::anyhow!("invalid `requires_bundles` declaration: {e}"))?;
     validate_smoke_decls(&source.smoke)
         .map_err(|e| anyhow::anyhow!("invalid `smoke` declaration: {e}"))?;
     validate_shadow_decls(&source.shadows)
@@ -433,6 +443,7 @@ pub fn materialize_manifest(
         provides_kinds,
         requires_kinds: source.requires_kinds,
         uses_kinds: source.uses_kinds,
+        requires_bundles: source.requires_bundles,
         runtime_authority: source.runtime_authority,
         smoke: source.smoke,
         shadows: source.shadows,
@@ -478,6 +489,8 @@ pub fn verify_retained_manifest_bytes(
     ryeos_engine::item_resolution::validate_owned_namespaces(&manifest.owns_namespaces)
         .map_err(anyhow::Error::msg)?;
     ryeos_state::project_sync::validate_sync_include_decls(&manifest.sync_include)?;
+    ryeos_engine::bundle_requirement::validate_requirements(&manifest.requires_bundles)
+        .map_err(anyhow::Error::msg)?;
     validate_isolation_backends(&manifest.isolation_backends).map_err(anyhow::Error::msg)?;
     validate_external_execution_declarations(
         &manifest.external_providers,
@@ -567,6 +580,14 @@ pub fn load_verified_manifest(
         |error| {
             anyhow::anyhow!(
                 "invalid `sync_include` declaration in {}: {error:#}",
+                manifest_path.display()
+            )
+        },
+    )?;
+    ryeos_engine::bundle_requirement::validate_requirements(&manifest.requires_bundles).map_err(
+        |error| {
+            anyhow::anyhow!(
+                "invalid `requires_bundles` declaration in {}: {error}",
                 manifest_path.display()
             )
         },
@@ -727,8 +748,19 @@ pub fn parse_manifest(source: &Path, expected_name: &str) -> Result<BundleManife
 
     let raw = fs::read_to_string(&manifest_path)
         .with_context(|| format!("read manifest {}", manifest_path.display()))?;
-    let body = lillux::signature::strip_signature_lines(&raw);
-    let manifest = parse_current_manifest_body(&body, &manifest_path)?;
+    parse_manifest_text(&raw, &manifest_path, expected_name)
+}
+
+/// Parse and validate the text of a generated bundle manifest, as
+/// [`parse_manifest`] does for the installed file. `manifest_path` names the file in
+/// errors.
+pub fn parse_manifest_text(
+    raw: &str,
+    manifest_path: &Path,
+    expected_name: &str,
+) -> Result<BundleManifest> {
+    let body = lillux::signature::strip_signature_lines(raw);
+    let manifest = parse_current_manifest_body(&body, manifest_path)?;
     manifest.runtime_authority.validate().map_err(|e| {
         anyhow::anyhow!(
             "invalid `runtime_authority` declaration in {}: {e}",
@@ -747,6 +779,14 @@ pub fn parse_manifest(source: &Path, expected_name: &str) -> Result<BundleManife
         |error| {
             anyhow::anyhow!(
                 "invalid `sync_include` declaration in {}: {error:#}",
+                manifest_path.display()
+            )
+        },
+    )?;
+    ryeos_engine::bundle_requirement::validate_requirements(&manifest.requires_bundles).map_err(
+        |error| {
+            anyhow::anyhow!(
+                "invalid `requires_bundles` declaration in {}: {error}",
                 manifest_path.display()
             )
         },
@@ -1506,6 +1546,7 @@ typo_field: oops
             description: "test".to_string(),
             requires_kinds: vec![],
             uses_kinds: vec![],
+            requires_bundles: Vec::new(),
             runtime_authority: RuntimeAuthorityDecls::default(),
             smoke: vec![],
             shadows: vec![],
@@ -1566,6 +1607,7 @@ typo_field: oops
                 description: String::new(),
                 requires_kinds: vec![],
                 uses_kinds: vec![],
+                requires_bundles: Vec::new(),
                 runtime_authority: RuntimeAuthorityDecls::default(),
                 smoke: vec![],
                 shadows: vec![],
@@ -1593,6 +1635,7 @@ typo_field: oops
             description: String::new(),
             requires_kinds: vec![],
             uses_kinds: vec![],
+            requires_bundles: Vec::new(),
             runtime_authority: RuntimeAuthorityDecls {
                 bundle_events: vec![BundleEventDecl {
                     event_kind: "ev_*".to_string(),
@@ -1765,6 +1808,7 @@ smoke:
             description: String::new(),
             requires_kinds: vec![],
             uses_kinds: vec![],
+            requires_bundles: Vec::new(),
             runtime_authority: RuntimeAuthorityDecls::default(),
             smoke: vec![SmokeDecl {
                 item_ref: "tool:probe/health".to_string(),
@@ -1847,6 +1891,7 @@ shadows:
             description: String::new(),
             requires_kinds: vec![],
             uses_kinds: vec![],
+            requires_bundles: Vec::new(),
             runtime_authority: RuntimeAuthorityDecls::default(),
             smoke: vec![],
             shadows: vec!["no-colon".to_string()],
@@ -1926,6 +1971,7 @@ isolation_backends:
             description: String::new(),
             requires_kinds: vec![],
             uses_kinds: vec![],
+            requires_bundles: Vec::new(),
             runtime_authority: RuntimeAuthorityDecls::default(),
             smoke: vec![],
             shadows: vec![],
@@ -1948,6 +1994,7 @@ isolation_backends:
             description: String::new(),
             requires_kinds: vec![],
             uses_kinds: vec![],
+            requires_bundles: Vec::new(),
             runtime_authority: RuntimeAuthorityDecls::default(),
             smoke: vec![],
             shadows: vec![],
@@ -2037,5 +2084,92 @@ isolation_backends:
             "the composed table must equal SyncInclude::for_tests"
         );
         assert_eq!(composed.entries().len(), 18);
+    }
+
+    /// Every shipped manifest reads with no requirements, and a manifest that
+    /// declares none is written without the field and reads back the same: the
+    /// field changes no bytes a bundle signs. (A shipped manifest's own text
+    /// need not be the serializer's: some were written by hand.)
+    #[test]
+    fn a_manifest_declaring_no_requirements_is_written_without_the_field() {
+        let bundles = workspace_root().join("bundles");
+        let mut read = 0;
+        for entry in fs::read_dir(&bundles).unwrap() {
+            let path = entry.unwrap().path().join(".ai/manifest.yaml");
+            if !path.is_file() {
+                continue;
+            }
+            let raw = fs::read_to_string(&path).unwrap();
+            let body = lillux::signature::strip_signature_lines(&raw);
+            let manifest: BundleManifest = serde_yaml::from_str(&body)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            assert!(manifest.requires_bundles.is_empty(), "{}", path.display());
+            let written = serde_yaml::to_string(&manifest).unwrap();
+            assert!(
+                !written.contains("requires_bundles"),
+                "{}: {written}",
+                path.display()
+            );
+            let reread: BundleManifest = serde_yaml::from_str(&written).unwrap();
+            assert_eq!(reread, manifest, "{}", path.display());
+            read += 1;
+        }
+        assert!(read > 0, "no shipped manifest was read");
+    }
+
+    fn bundle_with_requirements(requires: &str) -> tempfile::TempDir {
+        let bundle = tempfile::tempdir().unwrap();
+        fs::create_dir_all(bundle.path().join(".ai")).unwrap();
+        fs::write(
+            bundle.path().join(".ai/manifest.source.yaml"),
+            format!("name: needy\nversion: 1.0.0\nrequires_bundles:\n{requires}"),
+        )
+        .unwrap();
+        bundle
+    }
+
+    #[test]
+    fn declared_requirements_are_signed_as_written_and_read_back() {
+        let bundle = bundle_with_requirements(
+            "  - name: graph\n    version: ^0.5\n  - name: knowledge\n    version: '1.0'\n",
+        );
+        let manifest = materialize_manifest_source(bundle.path(), "needy").unwrap();
+        assert_eq!(
+            manifest.requires_bundles,
+            vec![
+                ryeos_engine::bundle_requirement::BundleRequirement {
+                    name: "graph".into(),
+                    version: "^0.5".into(),
+                },
+                ryeos_engine::bundle_requirement::BundleRequirement {
+                    name: "knowledge".into(),
+                    version: "1.0".into(),
+                },
+            ]
+        );
+        let body = serde_yaml::to_string(&manifest).unwrap();
+        assert!(body.contains("requires_bundles:"), "{body}");
+        let read: BundleManifest = serde_yaml::from_str(&body).unwrap();
+        assert_eq!(read, manifest);
+    }
+
+    #[test]
+    fn requirements_out_of_order_or_not_comparable_are_refused_at_materialize() {
+        let unsorted = bundle_with_requirements(
+            "  - name: knowledge\n    version: '1'\n  - name: graph\n    version: '1'\n",
+        );
+        let error = materialize_manifest_source(unsorted.path(), "needy").unwrap_err();
+        assert!(
+            format!("{error:#}").contains("must be sorted by name"),
+            "{error:#}"
+        );
+
+        let latest = bundle_with_requirements("  - name: graph\n    version: latest\n");
+        let error = materialize_manifest_source(latest.path(), "needy").unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .contains(ryeos_engine::bundle_requirement::REQUIREMENT_VERSION_NOT_COMPARABLE),
+            "{error:#}"
+        );
     }
 }

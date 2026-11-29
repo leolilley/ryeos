@@ -12,6 +12,15 @@
 //! Scenarios that drive HOSTED directly forge requests the way a compromised or
 //! mistaken origin could, signing with ORIGIN's node key, and prove HOSTED
 //! refuses wrong-audience, expired, tampered and transitive delegations.
+//!
+//! Run it under nextest (one process per test), or with `-- --test-threads 1`.
+//! The tests start two daemons each and set up their node policy in the test
+//! process, where the native SQLite host's process-wide guard
+//! (`ryeos_native_process_matches`) refuses a check made while another thread
+//! installs or closes the native region. Plain `cargo test` runs the tests as
+//! threads of one process and can hit "inherited native process authority
+//! refused" during setup; that is the suite sharing the guard, not a fault in
+//! the code under test.
 
 use ryeosd::test_support as common;
 
@@ -35,6 +44,10 @@ const VAULT_LIST: &str = "ryeos.execute.service.vault/list";
 const VAULT_SET: &str = "ryeos.execute.service.vault/set";
 const VAULT_DELETE: &str = "ryeos.execute.service.vault/delete";
 const REVOKE_CAP: &str = "ryeos.execute.service.identity/revoke-delegation";
+const BUNDLE_EXPORT: &str = "ryeos.execute.service.bundle/export";
+const OBJECTS_GET: &str = "ryeos.execute.service.objects/get";
+/// A bundle HOSTED holds and ORIGIN does not, for the staging scenario.
+const STAGED_BUNDLE: &str = "staged-demo";
 
 fn hosted_node_key() -> SigningKey {
     SigningKey::from_bytes(&[171_u8; 32])
@@ -174,6 +187,8 @@ async fn start_pair() -> Result<Pair> {
                     // The remote bundle-install service also requires the
                     // local bundle-install capability before it goes out.
                     "ryeos.execute.service.bundle/install",
+                    // Reading the staged list is a plain principal's view.
+                    "ryeos.execute.service.bundle/list",
                     THREADS_CAP,
                     "ryeos.execute.service.remote/delegation-revoke",
                 ],
@@ -192,7 +207,19 @@ async fn start_pair() -> Result<Pair> {
                 fixture,
                 &u1,
                 &origin_site,
-                &[VAULT_LIST, VAULT_SET, REVOKE_CAP],
+                &[
+                    VAULT_LIST,
+                    VAULT_SET,
+                    REVOKE_CAP,
+                    BUNDLE_EXPORT,
+                    OBJECTS_GET,
+                ],
+            )?;
+            common::fast_fixture::register_config_fixture_bundle(
+                state_path,
+                STAGED_BUNDLE,
+                fixture,
+                |_| Ok(()),
             )?;
             authorize_remote_principal(state_path, fixture, &u2, &origin_site, &[VAULT_LIST])?;
             Ok(())
@@ -450,12 +477,21 @@ async fn a_delegated_call_is_recorded_on_hosted_as_the_principal_and_revocation_
     let probe = lillux::sha256_hex(b"recorded-as-the-principal");
     let (status, text) = pair.hosted_as_node(&delegation, &probe).await?;
     ensure!(status.is_success(), "forwarded request: {status} {text}");
-    let recorded: Value = serde_json::from_str(&text)?;
-    let result = recorded.get("result").unwrap_or(&recorded);
-    assert_eq!(result["revoked_by"], u1_principal.as_str());
-    assert_eq!(
-        result["delegated_via"],
-        pair.origin_fixture.site_id().as_str()
+    // The forwarded principal is not the hosted node's operator, so the
+    // response discloses only the digest and time; the ledger holds who revoked
+    // and through which site.
+    let ledger = std::fs::read_to_string(pair.tombstone_path(&probe))
+        .context("hosted holds no tombstone for the forwarded request")?;
+    assert!(
+        ledger.contains(&format!("revoked_by = \"{u1_principal}\"")),
+        "{ledger}"
+    );
+    assert!(
+        ledger.contains(&format!(
+            "delegated_via = \"{}\"",
+            pair.origin_fixture.site_id()
+        )),
+        "{ledger}"
     );
 
     // Revoking from ORIGIN tombstones the digest on HOSTED and drops the local
@@ -584,7 +620,8 @@ async fn a_principal_without_a_delegation_is_refused_on_origin_and_capped_on_hos
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn authorize_pull_and_bundle_install_go_out_as_the_caller_not_the_node() -> Result<()> {
+async fn authorize_and_bundle_install_go_out_as_the_caller_and_pull_is_the_operators() -> Result<()>
+{
     let pair = start_pair().await?;
     let u2 = u2_key();
     let calls = [
@@ -595,15 +632,6 @@ async fn authorize_pull_and_bundle_install_go_out_as_the_caller_not_the_node() -
                 "public_key": format!("ed25519:{}", public_b64(&hosted_operator_key())),
                 "label": "x",
                 "scopes": ["ryeos.execute.service.threads/list"],
-            }),
-        ),
-        (
-            "service:remote/pull",
-            json!({
-                "remote": HOSTED_REMOTE,
-                "root": {"kind": "thread_result", "thread_id": "T-x"},
-                "object_hashes": ["object:00"],
-                "output_dir": "/nonexistent/out",
             }),
         ),
         (
@@ -619,7 +647,151 @@ async fn authorize_pull_and_bundle_install_go_out_as_the_caller_not_the_node() -
             "{service}: {body}"
         );
     }
+    // A pull writes into a host directory it names, so it is the operator's
+    // alone: a non-operator caller is refused before its delegation is read.
+    let (status, body) = pair
+        .origin_service(
+            &u2,
+            "service:remote/pull",
+            json!({
+                "remote": HOSTED_REMOTE,
+                "root": {"kind": "thread_result", "thread_id": "T-x"},
+                "object_hashes": ["object:00"],
+                "output_dir": "/nonexistent/out",
+            }),
+        )
+        .await?;
+    assert_eq!(
+        status,
+        reqwest::StatusCode::FORBIDDEN,
+        "remote/pull: {body}"
+    );
+    assert!(
+        body.to_string().contains("local_operator_required"),
+        "remote/pull: {body}"
+    );
     Ok(())
+}
+
+/// A caller the origin authorizes (a stored delegation for the remote) has the
+/// bundle fetched, verified and staged on ORIGIN: nothing is registered or put
+/// in a bundle root, ORIGIN boots again, bundle/list shows it as staged and
+/// not installed, an operator sees the stage's detail and another principal
+/// sees the status only.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_authorized_remote_bundle_install_stages_and_registers_nothing() -> Result<()> {
+    let mut pair = start_pair().await?;
+    let u1 = common::fast_fixture::user_signing_key();
+    let u2 = u2_key();
+    pair.delegate(&u1, &[VAULT_LIST, BUNDLE_EXPORT, OBJECTS_GET])
+        .await?;
+    let bundle = STAGED_BUNDLE;
+    let journal = pair.origin.state_path.join(".ai/state/node-journal");
+    let journal_before = listing(&journal);
+
+    let (status, body) = pair
+        .origin_service(
+            &u1,
+            "service:remote/bundle-install",
+            json!({"remote": HOSTED_REMOTE, "bundle_name": bundle}),
+        )
+        .await?;
+    assert_eq!(status.as_u16(), 200, "{body}");
+    let result = &body["result"];
+    assert_eq!(result["status"], "staged", "{body}");
+    assert_eq!(result["installed"], false, "{body}");
+    assert_eq!(
+        result["receipt"],
+        "fetched and verified; staged; takes effect at the next start by a signed operation",
+        "{body}"
+    );
+    let digest = result["tree_digest"]
+        .as_str()
+        .context("tree digest")?
+        .to_owned();
+    assert!(
+        !pair
+            .origin
+            .state_path
+            .join(".ai/bundles")
+            .join(bundle)
+            .exists(),
+        "a staged install put a bundle in the bundle root"
+    );
+    assert!(
+        !pair
+            .origin
+            .state_path
+            .join(".ai/node/bundles")
+            .join(format!("{bundle}.yaml"))
+            .exists(),
+        "a staged install registered a bundle"
+    );
+    assert_eq!(
+        listing(&journal),
+        journal_before,
+        "staging wrote to the ledger"
+    );
+    assert!(
+        pair.origin
+            .state_path
+            .join(".ai/state/bundle-staging")
+            .join(&digest)
+            .join("stage.record")
+            .is_file()
+    );
+
+    pair.origin.restart().await?;
+    for (key, operator) in [(&u1, true), (&u2, false)] {
+        let (status, listed) = pair
+            .origin_service(key, "service:bundle/list", json!({}))
+            .await?;
+        assert_eq!(status.as_u16(), 200, "{listed}");
+        assert!(
+            !listed["result"]["bundles"]
+                .as_array()
+                .context("bundles")?
+                .iter()
+                .any(|entry| entry["name"] == bundle),
+            "a staged bundle is listed as installed: {listed}"
+        );
+        let entry = listed["result"]["staged"]
+            .as_array()
+            .context("staged")?
+            .iter()
+            .find(|entry| entry["name"] == bundle)
+            .with_context(|| format!("the stage is not listed: {listed}"))?;
+        assert_eq!(entry["status"], "staged", "{listed}");
+        if operator {
+            assert_eq!(entry["tree_digest"], digest, "{listed}");
+            assert!(entry["declared"].is_object(), "{listed}");
+        } else {
+            let keys: Vec<&String> = entry.as_object().context("entry")?.keys().collect();
+            assert_eq!(
+                keys.len(),
+                2,
+                "a principal sees the name and status only: {listed}"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn listing(dir: &Path) -> Vec<(String, u64)> {
+    let mut entries: Vec<(String, u64)> = std::fs::read_dir(dir)
+        .map(|read| {
+            read.map(|entry| {
+                let entry = entry.unwrap();
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    entry.metadata().unwrap().len(),
+                )
+            })
+            .collect()
+        })
+        .unwrap_or_default();
+    entries.sort();
+    entries
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -662,5 +834,49 @@ async fn hosted_refuses_wrong_audience_expired_tampered_and_transitive_delegatio
     // Positive control: the untampered delegation is admitted.
     let (status, text) = pair.hosted_as_node(&good, &probe).await?;
     ensure!(status.is_success(), "control request: {status} {text}");
+    Ok(())
+}
+
+/// `remote configure` and `remote status` run against a live peer, not a
+/// config written by the fixture: the peer's public-key document is read
+/// through its service tier as the public reads it, and it must carry the
+/// vault fingerprint the pin binds.
+#[tokio::test(flavor = "multi_thread")]
+async fn configure_and_status_read_a_live_peers_public_key_document() -> Result<()> {
+    let pair = start_pair().await?;
+    let operator = common::fast_fixture::user_signing_key();
+    let hosted_node = hosted_node_key();
+    let (status, configured) = pair
+        .origin_service(
+            &operator,
+            "service:remote/configure",
+            json!({
+                "remote": "live",
+                "url": format!("http://{}", pair.hosted.bind),
+                "expect_fingerprint": fingerprint(&hosted_node),
+            }),
+        )
+        .await?;
+    ensure!(
+        status.is_success(),
+        "remote configure: {status} {configured}"
+    );
+    let vault = configured["result"]["vault_fingerprint"]
+        .as_str()
+        .with_context(|| format!("configure returned no vault fingerprint: {configured}"))?;
+    ensure!(!vault.is_empty(), "empty vault fingerprint: {configured}");
+
+    let (status, report) = pair
+        .origin_service(
+            &operator,
+            "service:remote/status",
+            json!({"remote": "live"}),
+        )
+        .await?;
+    ensure!(status.is_success(), "remote status: {status} {report}");
+    ensure!(
+        report["result"]["remote"]["configured_vault_matches"] == json!(true),
+        "the live peer's vault fingerprint is not the pinned one: {report}"
+    );
     Ok(())
 }

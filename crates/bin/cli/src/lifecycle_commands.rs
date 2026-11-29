@@ -281,6 +281,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "bundle-staging", "apply"],
+        summary: "Queue the signed request that activates a staged bundle at the node's next start",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["trust", "pin"],
         summary: "Pin a signer key from a PUBLISHER_TRUST.toml on a stopped node",
         category: "maintenance",
@@ -303,6 +308,26 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     LocalCommandDescriptor {
         tokens: &["trust", "succeed"],
         summary: "Replace a pinned signer by the key a signed succession statement names",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["key", "link-body"],
+        summary: "Build the body of a key link from the two public keys",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["key", "link-sign"],
+        summary: "Sign a key-link body with one private key",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["key", "link"],
+        summary: "Pin a signed key link on a stopped node",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["key", "unlink"],
+        summary: "Withdraw a key link, or every link one key signed, on a stopped node",
         category: "maintenance",
     },
     LocalCommandDescriptor {
@@ -551,8 +576,17 @@ pub async fn try_dispatch(
                 .map_err(map_local_err)?;
             Ok(true)
         }
+        ("node", Some("bundle-staging")) if argv.get(2).map(String::as_str) == Some("apply") => {
+            crate::lifecycle_bundle_staging::run_apply(&argv[3..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
         ("trust", Some(verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed"))) => {
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("key", Some(verb @ ("link-body" | "link-sign" | "link" | "unlink"))) => {
+            crate::lifecycle_key_link::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("project", Some(verb @ ("register" | "unregister"))) => {
@@ -877,7 +911,7 @@ fn run_node_policy_generation_reset_command(
         .context("measure the image seed")?;
     let substrate_image_digest = match &args.substrate_image_digest {
         Some(digest) => digest.clone(),
-        None => ryeos_node::load_verified_substrate_identity(&app_root)
+        None => ryeos_node::load_substrate_identity_for_policy_reset(&app_root)
             .context("read the substrate image the node was initialized under; pass --substrate-image-digest")?
             .image_digest,
     };
@@ -2797,6 +2831,48 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         }
     };
 
+    // 1b. The substrate image the node was initialized under, so an operator
+    //     never has to find its digest in an install log (`node reset
+    //     policy-generation` asks for it when it cannot read it back).
+    if initialized {
+        let verified = ryeos_node::load_verified_substrate_identity(&config.app_root);
+        let detail = match verified {
+            Ok(identity) => Ok((identity, true)),
+            Err(_) => ryeos_node::load_recorded_substrate_identity(&config.app_root)
+                .map(|identity| (identity, false)),
+        };
+        match detail {
+            Ok((identity, true)) => checks.push(check(
+                "substrate",
+                OK,
+                serde_json::json!({
+                    "image_digest": identity.image_digest,
+                    "protocol": identity.protocol,
+                    "node_profile": identity.node_profile,
+                    "host_class": identity.host_class,
+                    "verified": true,
+                }),
+            )),
+            Ok((identity, false)) => checks.push(check(
+                "substrate",
+                WARN,
+                serde_json::json!({
+                    "image_digest": identity.image_digest,
+                    "protocol": identity.protocol,
+                    "node_profile": identity.node_profile,
+                    "host_class": identity.host_class,
+                    "verified": false,
+                    "note": "the recorded identity, not verified: the init completion does not verify on this node (see the init check and its fix)",
+                }),
+            )),
+            Err(error) => checks.push(check(
+                "substrate",
+                WARN,
+                serde_json::json!({ "error": format!("{error:#}") }),
+            )),
+        }
+    }
+
     // 2. Lifecycle status + binary/metadata skew (the stale-daemon detection
     //    `ryeos node status` warns about, as a first-class check).
     let mut daemon_running = false;
@@ -3380,6 +3456,11 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         checks.push(check("sockets", status, serde_json::Value::Object(detail)));
     }
 
+    checks.push(quarantine_leftovers_check(
+        &config.app_root,
+        &config.app_root.join(".ai").join("state"),
+    ));
+
     // Held external capacity and credential-profile locks, as the running
     // daemon sees them.
     if daemon_running {
@@ -3387,6 +3468,16 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     } else {
         checks.extend(crate::doctor_external_status::not_checked(
             "these rows ask the running daemon, and the node is not running",
+            initialized.then_some("start the node: ryeos start"),
+        ));
+    }
+
+    // Public-page routes the running node left out at its start.
+    if daemon_running {
+        checks.push(crate::doctor_public_routes::check(&config.app_root).await);
+    } else {
+        checks.push(crate::doctor_public_routes::not_checked(
+            "this row asks the running daemon, and the node is not running",
             initialized.then_some("start the node: ryeos start"),
         ));
     }
@@ -3434,6 +3525,18 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                         runtime.mode() == ryeos_engine::isolation::IsolationMode::Enforce
                     }),
                 ));
+                checks.extend(snapshot.bundles.iter().filter_map(lane_marker_check));
+                if let Ok(trust) =
+                    ryeos_engine::trust::TrustStore::load_node_registry(&config.app_root)
+                    && let Ok((_, skipped)) =
+                        (ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+                            app_root: &config.app_root,
+                            trust_store: &trust,
+                        })
+                        .load_bundle_section_reporting_skipped()
+                {
+                    checks.extend(skipped.iter().map(skipped_lane_check));
+                }
                 if !args.no_bundles {
                     for record in &snapshot.bundles {
                         // Skip import dry-runs, but parser-backed verification
@@ -3685,6 +3788,93 @@ fn remote_content_testimonies_check(
             }),
         ),
     }
+}
+
+/// Doctor row for files a process left under Lillux's quarantine name. In the
+/// pending-transition directory and under `.ai/node` a leftover that records
+/// its original name is settled at the next start and only warns; a plain one
+/// refuses the start and fails the row. Anywhere else under the app root or the
+/// runtime state dir (thread runtime tree, file cache, GC cache) nothing
+/// settles it, so each is listed with its path as debris and warns.
+fn quarantine_leftovers_check(
+    app_root: &std::path::Path,
+    runtime_state_dir: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
+    let node_root = app_root.join(".ai").join("node");
+    let pending_root = runtime_state_dir
+        .join("recovery")
+        .join("thread-projection")
+        .join("pending");
+    let settled_roots = [node_root, pending_root];
+    // Every leftover under the app root and the runtime state dir, deduplicated
+    // by path (the state dir sits inside the app root).
+    let mut found: std::collections::BTreeMap<std::path::PathBuf, bool> =
+        std::collections::BTreeMap::new();
+    let mut walk_errors: Vec<(bool, String)> = Vec::new();
+    let mut scan = |root: &std::path::Path, required: bool| {
+        let listed = lillux::PinnedDirectory::open(root).and_then(|directory| match directory {
+            Some(directory) => directory.quarantine_leftovers_tree(),
+            None => Ok(Vec::new()),
+        });
+        match listed {
+            Ok(list) => {
+                for (path, leftover) in list {
+                    found.insert(path, leftover.original().is_some());
+                }
+            }
+            Err(error) => walk_errors.push((required, format!("{}: {error:#}", root.display()))),
+        }
+    };
+    for root in &settled_roots {
+        scan(root, true);
+    }
+    scan(app_root, false);
+    scan(runtime_state_dir, false);
+    let mut settle = Vec::new();
+    let mut plain_form = Vec::new();
+    let mut debris = Vec::new();
+    for (path, recorded) in &found {
+        let text = path.display().to_string();
+        if settled_roots.iter().any(|root| path.starts_with(root)) {
+            if *recorded {
+                settle.push(text);
+            } else {
+                plain_form.push(text);
+            }
+        } else {
+            debris.push(text);
+        }
+    }
+    let required_errors: Vec<&String> = walk_errors
+        .iter()
+        .filter(|(required, _)| *required)
+        .map(|(_, text)| text)
+        .collect();
+    let other_errors: Vec<&String> = walk_errors
+        .iter()
+        .filter(|(required, _)| !*required)
+        .map(|(_, text)| text)
+        .collect();
+    let status = if !plain_form.is_empty() || !required_errors.is_empty() {
+        FAIL
+    } else if !settle.is_empty() || !debris.is_empty() || !other_errors.is_empty() {
+        WARN
+    } else {
+        OK
+    };
+    check(
+        "quarantine_leftovers",
+        status,
+        serde_json::json!({
+            "settled_at_next_start": settle,
+            "plain_refuse_start": plain_form,
+            "debris_not_settled": debris,
+            "errors": required_errors,
+            "listing_incomplete": other_errors,
+            "fix": "a settled leftover needs nothing; for a plain one, or debris outside the settled directories, inspect it, rename it back to its original name or delete it",
+        }),
+    )
 }
 
 /// Doctor row for the node-signed authorized-key grants: which have lapsed,
@@ -5312,6 +5502,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
             }),
         )
     });
+    rows.push(key_link_row(app_root, &node_key, &graph));
     let public_successions: Vec<serde_json::Value> = chain
         .iter()
         .filter(|event| {
@@ -5691,6 +5882,118 @@ fn bundle_state_checks(
         ),
     });
     checks
+}
+
+/// The `key_links` doctor row: every pinned key link grouped by the key that
+/// signed it, with its state. A link into an owner stops working when it
+/// expires, so one that ends within 30 days or already has is a warning.
+fn key_link_row(
+    app_root: &Path,
+    node_key: &lillux::crypto::VerifyingKey,
+    graph: &ryeos_engine::trust::SuccessionGraph,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
+    let ledger = match ryeos_engine::trust::KeyLinkLedger::load(app_root, node_key) {
+        Ok(ledger) => ledger,
+        Err(error) => {
+            return check(
+                "key_links",
+                FAIL,
+                serde_json::json!({ "error": error.to_string() }),
+            );
+        }
+    };
+    let now = lillux::time::unix_secs_now();
+    let mut by_signer: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
+        std::collections::BTreeMap::new();
+    let mut attention = 0_usize;
+    for stored in &ledger.links {
+        let body = &stored.link.body;
+        let (created, not_after) = body.times().unwrap_or((0, 0));
+        let revoked = ledger.is_revoked(&stored.id);
+        let lineage = body.key_fingerprint().ok().is_some_and(|key| {
+            graph.node(key).is_some_and(|node| {
+                node.predecessor.is_some() || graph.successors(key).next().is_some()
+            })
+        });
+        let state = if revoked {
+            "revoked"
+        } else if lineage {
+            "ignored_lineage_wins"
+        } else if not_after <= now {
+            "expired"
+        } else if created > now {
+            "not_yet_valid"
+        } else if not_after - now <= ryeos_engine::trust::LINK_EXPIRY_WARNING_SECS {
+            "expires_within_30_days"
+        } else {
+            "active"
+        };
+        if matches!(
+            state,
+            "expired" | "expires_within_30_days" | "ignored_lineage_wins"
+        ) {
+            attention += 1;
+        }
+        by_signer
+            .entry(body.linked_by.clone())
+            .or_default()
+            .push(serde_json::json!({
+                "id": stored.id,
+                "key": body.key,
+                "principal": body.principal,
+                "not_after": body.not_after,
+                "state": state,
+            }));
+    }
+    let detail = serde_json::json!({
+        "links_by_signer": by_signer,
+        "tombstones": ledger.tombstones.len(),
+        "note": "a link joins a key to a principal's owner; renew one before it expires with `ryeos key link-body`, `link-sign` and `link`, and withdraw a compromised signer's links with `ryeos key unlink --signed-by`",
+    });
+    if attention == 0 {
+        check("key_links", OK, detail)
+    } else {
+        check("key_links", WARN, detail)
+    }
+}
+
+/// The doctor row for a loaded bundle that was installed through a
+/// publication: where its bytes came from, and that no release evidence chain
+/// exists for it.
+fn lane_marker_check(
+    record: &ryeos_node_runtime::node_config_source::BundleRecord,
+) -> Option<ryeos_core_tools::actions::doctor::CheckResult> {
+    let lane = record.lane.as_ref()?;
+    Some(check(
+        &format!("bundle_lane:{}", record.name),
+        ryeos_core_tools::actions::doctor::OK,
+        serde_json::json!({
+            "lane": lane.name,
+            "publisher_fingerprint": lane.publisher_fingerprint,
+            "node_fingerprint": lane.node_fingerprint,
+            "record_hash": lane.record_hash,
+            "note": "installed from a publication, not a release; no release evidence chain exists for this bundle",
+        }),
+    ))
+}
+
+/// The doctor row for a laned bundle the node did not load because it no
+/// longer passes what the node admits: its stable code, the audit's message,
+/// and the way out.
+fn skipped_lane_check(
+    bundle: &ryeos_node_runtime::bundle_bootstrap::SkippedLaneBundle,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    check(
+        "bundle_lane_not_loaded",
+        ryeos_core_tools::actions::doctor::FAIL,
+        serde_json::json!({
+            "bundle": bundle.name,
+            "code": bundle.code,
+            "error": bundle.message,
+            "note": "this publication-lane bundle does not pass what this node admits and is not loaded; remove it with bundle remove and pull the publication again",
+        }),
+    )
 }
 
 fn check(
@@ -6416,7 +6719,99 @@ fn policy_carry_choices(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn doctor_lists_every_quarantine_leftover_with_its_path() {
+        let app = tempfile::tempdir().unwrap();
+        let state = app.path().join(".ai").join("state");
+        let node = app.path().join(".ai").join("node").join("routes");
+        let threads = app.path().join("threads").join("t1");
+        for dir in [&state, &node, &threads] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let recorded = lillux::quarantine_name(std::ffi::OsStr::new("a.yaml"), 7, 1).unwrap();
+        std::fs::write(node.join(&recorded), "q").unwrap();
+        let debris = ".ryeos-quarantine.7.2";
+        std::fs::write(threads.join(debris), "q").unwrap();
+        let row = quarantine_leftovers_check(app.path(), &state);
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::WARN);
+        let text = row.detail.to_string();
+        assert!(
+            text.contains(&recorded.to_string_lossy().to_string()),
+            "{text}"
+        );
+        assert!(text.contains(debris), "{text}");
+        assert_eq!(
+            row.detail["debris_not_settled"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(
+            row.detail["settled_at_next_start"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
     use super::*;
+
+    #[test]
+    fn a_skipped_laned_bundle_is_a_failing_doctor_row_with_its_code_and_the_way_out() {
+        let skipped = ryeos_node_runtime::bundle_bootstrap::SkippedLaneBundle {
+            name: "pulled".to_owned(),
+            code: "publication_lane_never_admitted",
+            message:
+                "publication_lane_never_admitted: bin/tool is in a native executable directory"
+                    .to_owned(),
+        };
+        let row = skipped_lane_check(&skipped);
+        assert_eq!(row.name, "bundle_lane_not_loaded");
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::FAIL);
+        assert_eq!(row.detail["bundle"], "pulled");
+        assert_eq!(row.detail["code"], "publication_lane_never_admitted");
+        assert!(
+            row.detail["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("publication_lane_never_admitted:")
+        );
+        assert!(
+            row.detail["note"]
+                .as_str()
+                .unwrap()
+                .contains("remove it with bundle remove"),
+            "{}",
+            row.detail
+        );
+    }
+
+    #[test]
+    fn a_loaded_laned_bundle_is_an_ok_doctor_row_naming_its_provenance_and_a_native_one_has_none() {
+        let lane = ryeos_engine::trust::BundleLane::publication(
+            "a".repeat(64),
+            "b".repeat(64),
+            "c".repeat(64),
+            "1.0.0",
+        );
+        let record = |lane| ryeos_node_runtime::node_config_source::BundleRecord {
+            name: "pulled".to_owned(),
+            lane,
+            path: std::path::PathBuf::from("/b"),
+            source_file: std::path::PathBuf::new(),
+        };
+        let row = lane_marker_check(&record(Some(lane))).expect("a laned bundle has a row");
+        assert_eq!(row.name, "bundle_lane:pulled");
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::OK);
+        assert_eq!(row.detail["lane"], "publication");
+        assert_eq!(row.detail["record_hash"], "b".repeat(64));
+        assert!(
+            row.detail["note"]
+                .as_str()
+                .unwrap()
+                .contains("not a release")
+        );
+        assert!(lane_marker_check(&record(None)).is_none());
+    }
 
     #[test]
     fn doctor_reports_retired_bindings_as_failing_with_their_fix() {
@@ -7257,6 +7652,7 @@ mod tests {
             },
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+            secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
         };
         let row = |section: &crate::tty::Section, key: &str| {
             section
@@ -7509,6 +7905,7 @@ mod tests {
                 created_at: "2026-01-01T00:00:00Z".to_owned(),
                 expires_at,
                 authorized_by: AuthorizedBy::principal_request(&"a".repeat(64), None),
+                offline_constraints: Vec::new(),
             })),
         }
     }

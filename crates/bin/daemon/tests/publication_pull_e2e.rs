@@ -5,8 +5,9 @@
 //! configured and no copy of the bundle. B's operator runs `bundle/pull` with
 //! A's `/published` URL, A's node key fingerprint and the record hash. The
 //! pull refuses a wrong node pin, a wrong record hash and a non-https URL
-//! without moving a blob, then installs the bundle through B's own admission:
-//! every installed file hashes to its manifest entry.
+//! without moving a blob, then fetches, verifies and stages the bundle in B's
+//! staging area. Nothing is installed or registered, the node still boots, and
+//! bundle/list shows the stage as `staged`.
 
 use ryeosd::test_support as common;
 
@@ -15,7 +16,7 @@ use common::fast_fixture::{
     FAST_FIXTURE_TIME, FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use lillux::crypto::SigningKey;
-use ryeos_engine::trust::{PublicationManifest, PublicationRecord};
+use ryeos_engine::trust::PublicationRecord;
 use serde_json::{Value, json};
 
 /// The demo: a bundle with no command registration, so a fresh node whose policy
@@ -125,7 +126,7 @@ async fn pull(b: &DaemonHarness, url: &str, node: &str, expect: &str) -> (u16, V
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_node_pulls_a_published_bundle_with_the_pins_and_only_with_the_pins() {
     let (a, a_fixture) = start_publisher().await;
-    let (b, _b_fixture) = start_puller().await;
+    let (mut b, _b_fixture) = start_puller().await;
     let publication = publish_on(&a, &a_fixture).await;
     let node_pin = format!("fp:{}", publication.node_fingerprint);
 
@@ -166,39 +167,105 @@ async fn a_second_node_pulls_a_published_bundle_with_the_pins_and_only_with_the_
         "a refused pull left a bundle behind"
     );
 
-    // The pins together install the bundle.
-    let (status, pulled) = pull(&b, &publication.url, &node_pin, &publication.record_hash).await;
-    assert_eq!(status, 200, "{pulled:#}");
-    let result = &pulled["result"];
-    assert_eq!(result["bundle_name"], BUNDLE, "{pulled:#}");
-    assert_eq!(result["publication_id"], json!(publication.id));
-    assert_eq!(result["journal"]["recorded"], true, "{pulled:#}");
+    // The right pins fetch, verify and stage the bundle. Nothing is installed
+    // or registered: a live install cannot change the registrations the signed
+    // init completion record pins.
+    let journal = b.state_path.join(".ai/state/node-journal");
+    let journal_before = dir_listing(&journal);
+    let (status, staged) = pull(&b, &publication.url, &node_pin, &publication.record_hash).await;
+    // The 200 answer is the pull thread's terminal write succeeding: the
+    // pinned completion record was not touched.
+    assert_eq!(status, 200, "{staged:#}");
+    let result = &staged["result"];
+    assert_eq!(result["status"], "staged", "{staged:#}");
+    assert_eq!(result["installed"], false, "{staged:#}");
+    assert_eq!(
+        result["receipt"],
+        "fetched and verified; staged; takes effect at the next start by a signed operation",
+        "{staged:#}"
+    );
+    assert!(
+        !staged.to_string().contains("installed to"),
+        "the answer must not say installed: {staged:#}"
+    );
+    let digest = result["tree_digest"]
+        .as_str()
+        .expect("tree digest")
+        .to_owned();
+    assert!(
+        !b.state_path.join(".ai/bundles").join(BUNDLE).exists(),
+        "a staged pull put a bundle in the bundle root"
+    );
+    assert!(
+        !b.state_path
+            .join(".ai/node/bundles")
+            .join(format!("{BUNDLE}.yaml"))
+            .exists(),
+        "a staged pull registered a bundle"
+    );
+    assert_eq!(
+        dir_listing(&journal),
+        journal_before,
+        "a staged pull wrote to the offline ledger"
+    );
+    let stage_dir = b.state_path.join(".ai/state/bundle-staging").join(&digest);
+    assert!(stage_dir.join("stage.record").is_file());
+    assert!(stage_dir.join("tree").is_dir());
+    assert!(stage_dir.join("publication.json").is_file());
+    assert!(stage_dir.join("manifest.json").is_file());
+    assert!(stage_dir.join("origin-public-key.json").is_file());
 
-    // Every file B installed hashes to the entry A's frozen manifest names.
-    let described: Value = ryeos_http_egress::client_builder()
-        .build()
-        .expect("HTTP client")
-        .get(&publication.url)
-        .send()
-        .await
-        .expect("describe")
-        .json()
-        .await
-        .expect("describe JSON");
-    let manifest: PublicationManifest =
-        serde_json::from_value(described["manifest"].clone()).expect("the manifest");
-    let installed = std::path::PathBuf::from(result["path"].as_str().expect("installed path"));
-    assert_eq!(result["files_installed"], json!(manifest.entries.len()));
-    for entry in &manifest.entries {
-        let bytes = std::fs::read(installed.join(&entry.path))
-            .unwrap_or_else(|error| panic!("{}: {error}", entry.path));
-        assert_eq!(lillux::sha256_hex(&bytes), entry.hash, "{}", entry.path);
-        assert_eq!(bytes.len() as u64, entry.size, "{}", entry.path);
-    }
+    // bundle/list shows it as staged and not installed, with what it declares.
+    assert_staged_not_installed(&b, &digest).await;
 
-    // The bundle is now installed, so a second pull moves nothing.
+    // The node still boots, the stage survives, and it is still not installed.
+    b.restart().await.expect("the node boots with a stage held");
+    assert_staged_not_installed(&b, &digest).await;
+
+    // The same bytes pulled again are the same stage.
     let (status, again) = pull(&b, &publication.url, &node_pin, &publication.record_hash).await;
-    assert_ne!(status, 200, "{again:#}");
+    assert_eq!(status, 200, "{again:#}");
+    assert_eq!(again["result"]["tree_digest"], digest, "{again:#}");
+    assert_eq!(again["result"]["already_staged"], true, "{again:#}");
+}
+
+fn dir_listing(dir: &std::path::Path) -> Vec<(String, u64)> {
+    let mut entries: Vec<(String, u64)> = std::fs::read_dir(dir)
+        .map(|read| {
+            read.map(|entry| {
+                let entry = entry.unwrap();
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    entry.metadata().unwrap().len(),
+                )
+            })
+            .collect()
+        })
+        .unwrap_or_default();
+    entries.sort();
+    entries
+}
+
+async fn assert_staged_not_installed(b: &DaemonHarness, digest: &str) {
+    let (status, listed) = service(b, "service:bundle/list", json!({})).await;
+    assert_eq!(status, 200, "{listed:#}");
+    assert!(
+        !listed["result"]["bundles"]
+            .as_array()
+            .expect("bundles")
+            .iter()
+            .any(|entry| entry["name"] == BUNDLE),
+        "a staged bundle is listed as installed: {listed:#}"
+    );
+    let staged = listed["result"]["staged"].as_array().expect("staged");
+    let entry = staged
+        .iter()
+        .find(|entry| entry["name"] == BUNDLE)
+        .unwrap_or_else(|| panic!("the stage is not listed: {listed:#}"));
+    assert_eq!(entry["status"], "staged", "{listed:#}");
+    assert_eq!(entry["tree_digest"], digest, "{listed:#}");
+    assert!(entry["declared"]["provides_kinds"].is_array(), "{listed:#}");
+    assert!(entry.get("lane").is_none(), "{listed:#}");
 }
 
 /// The unpinned publisher: A holds a bundle whose manifest is signed by a key

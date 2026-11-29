@@ -292,6 +292,41 @@ async fn config_get_grants_the_session_the_ground_pictures_of_its_active_themes(
     drop(other_attachment);
 }
 
+/// An act that grants something to the session derives the grant from signed
+/// data and the caller's own subjects, never from a request field: a hash
+/// named in the request is not granted.
+#[tokio::test]
+async fn config_get_ignores_a_request_field_that_names_a_picture_to_grant() {
+    let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
+    let principal = format!("fp:{}", "ee".repeat(32));
+    let (ctx, attachment) = session_context(&state, &principal);
+    let session_id = ctx.fingerprint.strip_prefix("session:").unwrap().to_owned();
+    let asked = "ab".repeat(32);
+    test_state::with_dispatched_session(
+        &state,
+        &session_id,
+        attachment,
+        ryeos_ui::handlers::ui_projects::handle_config_get(
+            json!({
+                "sha256": asked,
+                "art": [asked],
+                "grant_art": asked,
+                "pictures": { "ground": asked }
+            }),
+            ctx,
+            Arc::new(state.clone()),
+        ),
+    )
+    .await
+    .expect("config reads");
+    let session = get_ui_state(&state)
+        .unwrap()
+        .browser_sessions
+        .get_session(&session_id)
+        .unwrap();
+    assert!(!session.art_grants.contains(&asked));
+}
+
 #[tokio::test]
 async fn ryeos_dimension_exposes_session_user_principal() {
     let (_tmp, _state_owner, state) = build_test_state();
@@ -337,6 +372,36 @@ async fn launch_mint_rejects_invalid_user_principal_as_bad_request() {
 
     let handler_error = extract_handler_error(&err).expect("should preserve typed handler error");
     assert!(matches!(handler_error, HandlerError::BadRequest(_)));
+}
+
+#[tokio::test]
+async fn launch_mint_refuses_a_remote_node_key_whatever_its_scopes() {
+    let (_tmp, _state_owner, state) = build_test_state();
+    let principal = format!("fp:{}", "cd".repeat(32));
+    let req = ryeos_ui::handlers::ui_launch_mint::Request {
+        ui_binding_contract_revision: ryeos_ui::UI_BINDING_CONTRACT_REVISION.to_string(),
+        root_ref: "surface:ryeos/ui/base".into(),
+        project_path: None,
+        user_principal_id: Some(principal.clone()),
+        scopes: None,
+    };
+    let context = HandlerContext::new_with_authority(
+        principal,
+        vec!["*".into()],
+        true,
+        Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode),
+        Some("site:peer".into()),
+    );
+
+    let err = ryeos_ui::handlers::ui_launch_mint::handle(req, context, Arc::new(state))
+        .await
+        .expect_err("a peer node's key must not open a browser session");
+
+    let handler_error = extract_handler_error(&err).expect("should preserve typed handler error");
+    assert!(
+        matches!(&handler_error, HandlerError::Forbidden(message) if message.contains("remote_node")),
+        "{handler_error:?}"
+    );
 }
 
 #[tokio::test]

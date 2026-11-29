@@ -385,9 +385,10 @@ impl AuthorizeClientArguments {
             !self.scopes.iter().any(|scope| scope.contains('*')),
             "a delegated grant names exact scopes; wildcards are refused"
         );
-        // Offline-operation scopes are granted only by the node's local
-        // operator: a delegated grant cannot widen who may sign them.
-        ryeos_node_runtime::identity::reject_offline_scopes(&self.scopes)?;
+        // Offline-operation scopes, and the scope that stops the node, are
+        // granted only by the node's local operator: a delegated grant cannot
+        // widen who may sign or stop.
+        ryeos_node_runtime::identity::reject_offline_grant_scopes(&self.scopes)?;
         ryeos_node_runtime::identity::validate_canonical_site_id(&self.origin_site_id)
             .context("origin site id is not canonical")?;
         Ok(())
@@ -1520,19 +1521,24 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             ctx.app_root,
             ctx.node,
         )?;
+    // Read once: it dates the grant's signed `created_at`, its expiry and the
+    // single-use ceiling, so issue and use measure from one value.
+    let issued_at = lillux::time::unix_secs_now();
     let terms = ryeos_node_runtime::identity::GrantTerms {
         expires_at: policy
-            .expiry_for(
-                class,
-                arguments.lifetime_secs,
-                lillux::time::unix_secs_now(),
-            )
+            .expiry_for(class, arguments.lifetime_secs, issued_at)
             .map_err(|error| anyhow::anyhow!("{}: {error}", error.code()))?,
         authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
             &ctx.request.signer_fingerprint,
             Some(ctx.request_digest.to_owned()),
         ),
+        offline_constraints: Vec::new(),
     };
+    // The table decides which arguments a grant may bind.
+    super::table::validate_grant_constraints(
+        &terms.offline_constraints,
+        policy.single_use_grant_not_after_ceiling(issued_at),
+    )?;
     let subject = match arguments.class {
         GrantClass::RemoteNode => ryeos_node_runtime::identity::AuthorizedKeySubject::RemoteNode {
             origin_site_id: &arguments.origin_site_id,
@@ -1554,7 +1560,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &arguments.scopes,
             &arguments.label,
             &ctx.command_label(),
-            &lillux::time::iso8601_now(),
+            &lillux::time::iso8601_from_unix_secs(issued_at),
             &terms,
             ctx.node,
             ryeos_node_runtime::identity::WildcardPolicy::Reject,
@@ -1724,6 +1730,113 @@ pub(super) fn project_unregister(ctx: &HandlerContext<'_>) -> Result<Value> {
             path: &path,
             identity: &identity,
         })?;
+    Ok(serde_json::to_value(outcome)?)
+}
+
+// ── Key links ────────────────────────────────────────────────────────────
+
+/// The pair-signed link `node.key.link` pins. Both keys signed it where their
+/// private halves are; the node holds neither.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyLinkArguments {
+    pub link: ryeos_engine::trust::SignedKeyLink,
+}
+
+impl KeyLinkArguments {
+    pub fn validate(&self) -> Result<()> {
+        self.link.verify()?;
+        Ok(())
+    }
+}
+
+/// Which links `node.key.unlink` withdraws: one by id, or every link one key
+/// signed (the cleanup after that key is compromised).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyUnlinkArguments {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_id: Option<String>,
+    /// `fp:<hex>` of the linking key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_by: Option<String>,
+    pub reason: String,
+}
+
+impl KeyUnlinkArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.link_id.is_some() != self.signed_by.is_some(),
+            "name exactly one of link_id and signed_by"
+        );
+        if let Some(id) = &self.link_id {
+            ensure!(
+                id.len() == 64
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "link_id is not a lowercase SHA-256 digest"
+            );
+        }
+        if let Some(signer) = &self.signed_by {
+            let hex = signer.strip_prefix("fp:").unwrap_or_default();
+            ensure!(
+                hex.len() == 64
+                    && hex
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "signed_by is not a canonical `fp:` key"
+            );
+        }
+        ensure!(
+            !self.reason.trim().is_empty()
+                && self.reason.len() <= 1024
+                && !self.reason.contains('\0'),
+            "a reason of 1 to 1024 bytes is required"
+        );
+        Ok(())
+    }
+}
+
+pub(super) fn key_link(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: KeyLinkArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
+        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
+    // A delegated request names the grant it was signed under, and the
+    // receipt records it.
+    let grant_digest = ctx.request.signer_grant_digest.clone();
+    let linked_at = lillux::time::unix_secs_now();
+    let outcome =
+        crate::key_link::link_key(ctx.app_root, ctx.node, &trust, arguments.link, linked_at)?;
+    let linked_key = outcome.key.clone();
+    let mut receipt = serde_json::to_value(outcome)?;
+    let fields = receipt
+        .as_object_mut()
+        .context("the link outcome is not a JSON object")?;
+    fields.insert("grant_digest".to_owned(), json!(grant_digest));
+    fields.insert("linked_key".to_owned(), json!(linked_key));
+    fields.insert("linked_at".to_owned(), json!(linked_at));
+    Ok(receipt)
+}
+
+pub(super) fn key_unlink(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: KeyUnlinkArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let selector = match (arguments.link_id, arguments.signed_by) {
+        (Some(id), None) => crate::key_link::UnlinkSelector::Id(id),
+        (None, Some(signer)) => crate::key_link::UnlinkSelector::SignedBy(signer),
+        _ => bail!("name exactly one of link_id and signed_by"),
+    };
+    let revoked_by = operator_public(ctx)?.principal_id();
+    let outcome = crate::key_link::unlink_keys(
+        ctx.app_root,
+        ctx.node,
+        &selector,
+        &revoked_by,
+        &arguments.reason,
+        lillux::time::unix_secs_now(),
+    )?;
     Ok(serde_json::to_value(outcome)?)
 }
 

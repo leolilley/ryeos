@@ -222,6 +222,25 @@ pub fn accept(
     Ok(accepted)
 }
 
+/// [`accept`] for a request the node's own operator signed, queued into the
+/// inbox of the node on this machine, running or not. The operator's key is
+/// the delivering key: a delivery cannot name another.
+pub fn accept_local(
+    app_root: &Path,
+    request: &SignedRequest,
+    inputs: &BTreeMap<String, Vec<u8>>,
+) -> Result<Accepted, DeliveryError> {
+    let node = local_node(app_root).map_err(DeliveryError::Failed)?;
+    accept(
+        app_root,
+        &node,
+        &request.body.signer_fingerprint,
+        request,
+        inputs,
+        lillux::time::unix_secs_now(),
+    )
+}
+
 fn local_node(app_root: &Path) -> Result<NodeIdentity> {
     super::apply::node_identity(app_root)
         .map_err(|error| anyhow::anyhow!("{error}"))?
@@ -302,6 +321,11 @@ pub fn facts_report(app_root: &Path, node: &NodeIdentity, signer: Option<&str>) 
     Ok(report)
 }
 
+/// The closed codes of `signer.grant_error_code`: lowercase letters, digits
+/// and `_` only, never message text, since a non-operator reads them.
+pub const GRANT_ERROR_CODE_OPERATOR_IDENTITY_UNREADABLE: &str = "operator_identity_unreadable";
+pub const GRANT_ERROR_CODE_GRANT_UNVERIFIABLE: &str = "grant_unverifiable";
+
 /// Under what authority the key `fingerprint` signs a request for this node,
 /// as the startup applier will judge it: the local operator, whose authority
 /// is the key on the volume and who names no grant, or a grant, whose current
@@ -310,12 +334,15 @@ pub fn facts_report(app_root: &Path, node: &NodeIdentity, signer: Option<&str>) 
 /// one, the reason in `grant_error`. Read afresh for every report, so a grant
 /// replaced since is reported as it now stands.
 pub fn signer_report(app_root: &Path, node: &NodeIdentity, fingerprint: &str) -> Value {
-    let ungranted = |error: Option<String>| {
+    // `grant_error_code` is the closed form a non-operator may read; the
+    // free-text `grant_error` stays operator-only.
+    let ungranted = |code: Option<&str>, error: Option<String>| {
         json!({
             "fingerprint": fingerprint,
             "local_operator": false,
             "grant_digest": Value::Null,
             "grant_error": error,
+            "grant_error_code": code,
         })
     };
     match super::envelope::local_operator(app_root) {
@@ -324,9 +351,12 @@ pub fn signer_report(app_root: &Path, node: &NodeIdentity, fingerprint: &str) ->
         }
         Ok(_) => {}
         Err(error) => {
-            return ungranted(Some(format!(
-                "the local operator identity cannot be read: {error:#}"
-            )));
+            return ungranted(
+                Some(GRANT_ERROR_CODE_OPERATOR_IDENTITY_UNREADABLE),
+                Some(format!(
+                    "the local operator identity cannot be read: {error:#}"
+                )),
+            );
         }
     }
     let directory = super::envelope::authorized_keys_dir(app_root);
@@ -339,8 +369,11 @@ pub fn signer_report(app_root: &Path, node: &NodeIdentity, fingerprint: &str) ->
             "grant_digest": grant.source_file_hash,
             "origin_site_id": grant.configured_origin_site_id,
         }),
-        Ok(None) => ungranted(None),
-        Err(error) => ungranted(Some(format!("{error:#}"))),
+        Ok(None) => ungranted(None, None),
+        Err(error) => ungranted(
+            Some(GRANT_ERROR_CODE_GRANT_UNVERIFIABLE),
+            Some(format!("{error:#}")),
+        ),
     }
 }
 
@@ -376,6 +409,11 @@ pub fn status_report(app_root: &Path, node: &NodeIdentity) -> Result<Value> {
                 "request_digest": receipt.body.request_digest,
                 "operation": receipt.body.request.body.operation,
                 "recorded_at": receipt.body.recorded_at,
+                // An operation may record a refusal as its result: the request
+                // was consumed and nothing was done. The outcome and its closed
+                // code are the first things a reader of the status needs.
+                "outcome": receipt.body.result.get("outcome").and_then(Value::as_str),
+                "code": receipt.body.result.get("code").and_then(Value::as_str),
             })
         })
         .collect();
@@ -826,5 +864,21 @@ mod tests {
         let ungranted = signer_report(fx.path(), &fx.node, &stranger);
         assert_eq!(ungranted["fingerprint"], stranger.as_str());
         assert!(ungranted["grant_digest"].is_null());
+    }
+
+    #[test]
+    fn the_grant_error_codes_are_closed_identifiers() {
+        for code in [
+            GRANT_ERROR_CODE_OPERATOR_IDENTITY_UNREADABLE,
+            GRANT_ERROR_CODE_GRANT_UNVERIFIABLE,
+        ] {
+            assert!(
+                !code.is_empty()
+                    && code.bytes().all(|byte| byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || byte == b'_'),
+                "{code}"
+            );
+        }
     }
 }

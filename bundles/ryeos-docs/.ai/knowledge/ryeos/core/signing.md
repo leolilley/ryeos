@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-24T03:32:53Z:a047df5de5ccb16b99744e8a472bae76783df78f5a3478e0bd7414880bd558b0:aaDzXccNS7Rvfc0ltqvYUZkxDysjzIWIC4i9eZ6+Fer96C22Mb6XZCFcc4o0zqMsu4cLii1qBFB9PU6Jyg2mDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-28T18:42:50Z:bcf4ae6261b6c778141b40e339ef544847ee18c44be64342f553a69873658875:Xq3uJbmsZdKseZfTPVnfxB8qdVx9l3mJJ1GlQQLoEpRLsMLO0p6IedRaI4eytEBk0rMnr5XlEthN71qP4qiGBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -316,6 +316,23 @@ every signable item is verified:
 
 If any check fails, the entire bundle install is refused with a clear
 error listing every failed item.
+
+## Publication Pull Verification
+
+A node pulling a published bundle from another node pins that node's key
+(its fingerprint, and the signing key that hashes to it) and verifies three
+signed documents: the publication record, the node's countersignature over it,
+and the bundle manifest. It does not compare the other node's build: the
+pinned key and the documents' own formats decide.
+
+- The record and the manifest each name a format, compared exactly. One this
+  build does not read is refused `publication_format_unsupported`, naming the
+  document (the record or the manifest), the format it carries and the
+  format this node reads.
+- A countersignature's format is fixed by the domain it is signed under
+  (`ryeos-publication-node-v1`). A countersignature of another format, like a
+  forged one, does not verify, and is refused with the signature code; the
+  refusal names the domain it was checked under.
 
 ## System Space Is Immutable
 

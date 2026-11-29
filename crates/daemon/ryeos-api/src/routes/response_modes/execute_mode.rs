@@ -32,7 +32,7 @@ use ryeos_app::execution_policy::{
     ExecutionEnvironmentPolicy, ExecutionPolicy, ExecutionResponse, ExecutionTarget,
     PinnedRealization, PinnedSource, ProjectExecutionPolicy, TerminalPublication,
 };
-use ryeos_app::route_raw::{RawRequestBody, RawRouteSpec};
+use ryeos_engine::route_raw::{RawRequestBody, RawRouteSpec};
 use ryeos_executor::execution::project_source::{self, NO_PROJECT_SENTINEL, ProjectSource};
 use ryeos_runtime::authorizer::AuthorizationPolicy;
 use ryeos_state::ignore::IgnoreMatcher;
@@ -1366,6 +1366,20 @@ impl From<(StatusCode, Value)> for AdmissionOutcome {
     }
 }
 
+/// The answer for a refused live project path: 403 with one fixed body for a
+/// key that is not the operator (whatever the cause), and the operator's own
+/// 400 or 403 texts.
+fn live_project_path_response(
+    refusal: &ryeos_app::live_project_path::LiveProjectPathRefusal,
+) -> (StatusCode, Value) {
+    use ryeos_app::live_project_path::LiveProjectPathRefusal as Refusal;
+    let status = match refusal {
+        Refusal::NotRegisteredToCaller | Refusal::NodeInternal(_) => StatusCode::FORBIDDEN,
+        Refusal::BadPath(_) => StatusCode::BAD_REQUEST,
+    };
+    (status, json!({ "error": refusal.to_string() }))
+}
+
 /// Sole buffered/accepted admission owner. Callers supply verified identity,
 /// not reconstructed principals or synthetic HTTP requests. A nested call
 /// retains identity/grants/origin but receives its own service-local root.
@@ -1688,45 +1702,30 @@ async fn admit_execution_with_publication(
                             .into());
                 }
             } else {
-                if !path.is_absolute() {
+                let live_source = matches!(
+                    &project_source,
+                    ProjectSource::LiveFs | ProjectSource::CaptureLiveFullProject
+                );
+                if !live_source && !path.is_absolute() {
                     return Ok((
                         StatusCode::BAD_REQUEST,
                         json!({ "error": "project_path must be absolute" }),
                     )
                         .into());
                 }
-                if matches!(
-                    &project_source,
-                    ProjectSource::LiveFs | ProjectSource::CaptureLiveFullProject
-                ) {
-                    match std::fs::canonicalize(&path) {
-                        Ok(path) => {
-                            if let Err(refusal) =
-                                ryeos_app::project_root_guard::refuse_node_internal_project_root_for_app(
-                                    &path,
-                                    &state.config.app_root,
-                                )
-                            {
-                                return Ok((
-                                    StatusCode::FORBIDDEN,
-                                    json!({ "error": refusal.to_string() }),
-                                )
-                                    .into());
-                            }
-                            path
-                        }
-                        Err(error) => {
-                            return Ok((
-                                    StatusCode::BAD_REQUEST,
-                                    json!({
-                                        "error": format!(
-                                            "live project_path '{}' cannot be resolved for the selected execution policy: {error}",
-                                            path.display()
-                                        )
-                                    }),
-                                )
-                                    .into());
-                        }
+                if live_source {
+                    let operator = ryeos_app::operator_authority::require_admitted_operator(
+                        &state, &principal,
+                    )
+                    .is_ok();
+                    match ryeos_app::live_project_path::admit_live_project_path(
+                        &state,
+                        &caller_principal_id,
+                        operator,
+                        &path,
+                    ) {
+                        Ok(admitted) => admitted.canonical,
+                        Err(refusal) => return Ok(live_project_path_response(&refusal).into()),
                     }
                 } else {
                     path
@@ -2904,7 +2903,7 @@ fn map_forward_error_to_dispatch(
 mod tests {
     use super::*;
     use base64::Engine as _;
-    use ryeos_app::route_raw::{RawLimits, RawRequest, RawResponseSpec};
+    use ryeos_engine::route_raw::{RawLimits, RawRequest, RawResponseSpec};
     use ryeos_node_runtime::node_policy::sections::provider_environment::ProviderEnvironmentName;
     use ryeos_node_runtime::node_policy::sections::recipients::NameRecipients;
 
@@ -3910,6 +3909,7 @@ mod tests {
             request: RawRequest { body },
             source_file: std::path::PathBuf::from("/test/execute.yaml"),
             authority: None,
+            public: false,
         }
     }
 
@@ -3976,7 +3976,7 @@ mod tests {
 
     #[test]
     fn compile_rejects_execute_block() {
-        use ryeos_app::route_raw::RawExecute;
+        use ryeos_engine::route_raw::RawExecute;
         let mode = ExecuteMode;
         let mut raw = make_raw("ryeos_signed", RawRequestBody::Json);
         raw.execute = Some(RawExecute {
