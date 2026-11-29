@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import re
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -704,6 +707,110 @@ class Digest(unittest.TestCase):
         git(root, "rm", "-q", "rust-toolchain.toml")
         with self.assertRaises(SystemExit):
             digest_mod.digest(root)
+
+
+class ReuseOfADispatchedRun(unittest.TestCase):
+    """Decision 53: a push to next or main skips its jobs when a successful
+    workflow_dispatch full-suite run exists on the same head sha. One early job
+    decides and every other job depends on it."""
+
+    CI = TOP / ".github/workflows/ci.yml"
+
+    def jobs(self) -> dict[str, list[str]]:
+        lines = self.CI.read_text().split("\n")
+        start = lines.index("jobs:")
+        headers = [i for i in range(start + 1, len(lines)) if re.match(r"^  [a-z0-9-]+:\s*$", lines[i])]
+        headers.append(len(lines))
+        return {lines[a].strip().rstrip(":"): lines[a:b] for a, b in zip(headers, headers[1:])}
+
+    def field(self, block: list[str], name: str) -> str | None:
+        for line in block:
+            if line.startswith(f"    {name}:"):
+                return line.split(":", 1)[1].strip()
+        return None
+
+    def test_every_other_job_depends_on_the_decision_and_is_skipped_by_it(self):
+        jobs = self.jobs()
+        self.assertIn("reuse", jobs)
+        self.assertGreaterEqual(len(jobs), 20)
+        for name, block in jobs.items():
+            if name == "reuse":
+                continue
+            needs = self.field(block, "needs") or ""
+            self.assertRegex(needs, r"\breuse\b", f"{name} must need the reuse job")
+            condition = self.field(block, "if") or ""
+            self.assertIn("needs.reuse.outputs.skip != 'true'", condition, f"{name} must skip when a run is reused")
+            if "always()" in condition:
+                self.assertTrue(condition.startswith("${{ always() &&"), f"{name}: always() must stay first")
+
+    def test_the_decision_job_reads_nothing_it_may_not(self):
+        block = self.jobs()["reuse"]
+        self.assertIsNone(self.field(block, "needs"))
+        self.assertIsNone(self.field(block, "if"), "the decision job always runs")
+        self.assertIn("      actions: read", block)
+
+    def decide(self, event: str, runs: dict[str, dict], listed: str | None = None) -> str:
+        """Run the decision step's script with a fake gh over canned runs."""
+        text = "\n".join(self.jobs()["reuse"])
+        match = re.search(r"        run: \|\n((?:          .*\n|\n)+)", text + "\n")
+        self.assertIsNotNone(match, "the decision step has a run script")
+        script = "\n".join(line[10:] for line in match.group(1).split("\n"))
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "runs.json").write_text(json.dumps(runs))
+            gh = tmp_path / "gh"
+            gh.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                f"runs = json.load(open({str(tmp_path / 'runs.json')!r}))\n"
+                "a = sys.argv[1:]\n"
+                "if a[:2] == ['run', 'list']:\n"
+                "    if runs.get('__fail__'): sys.exit(1)\n"
+                "    print('\\n'.join(k for k in runs if not k.startswith('__')))\n"
+                "elif a[:2] == ['run', 'view']:\n"
+                "    print(json.dumps({'jobs': runs[a[2]]['jobs']}))\n"
+            )
+            gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+            out = tmp_path / "out"
+            summary = tmp_path / "summary"
+            env = {
+                "PATH": f"{tmp}:{os.environ['PATH']}",
+                "GITHUB_EVENT_NAME": event,
+                "GITHUB_REPOSITORY": "o/r",
+                "GITHUB_SHA": "abc",
+                "GITHUB_RUN_ID": "1",
+                "GITHUB_OUTPUT": str(out),
+                "GITHUB_STEP_SUMMARY": str(summary),
+                "GH_TOKEN": "x",
+            }
+            subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True)
+            return out.read_text().strip()
+
+    @staticmethod
+    def jobs_of(*results: tuple[str, str]) -> dict:
+        return {"jobs": [{"name": name, "conclusion": result} for name, result in results]}
+
+    def test_a_full_suite_run_on_the_same_sha_is_reused_on_a_push(self):
+        full = self.jobs_of(("Workspace tests", "success"), ("Crash recovery qualification", "success"), ("Lint", "success"), ("Browser", "skipped"))
+        self.assertEqual(self.decide("push", {"100": full}), "skip=true")
+
+    def test_every_doubt_runs_everything(self):
+        good = [("Workspace tests", "success"), ("Crash recovery qualification", "success")]
+        self.assertEqual(self.decide("pull_request", {"100": self.jobs_of(*good)}), "skip=false")
+        self.assertEqual(self.decide("push", {}), "skip=false")
+        self.assertEqual(self.decide("push", {"__fail__": True}), "skip=false")
+        # a merge-gate run has no aggregate test job
+        self.assertEqual(self.decide("push", {"100": self.jobs_of(("Lint", "success"))}), "skip=false")
+        # a failed or cancelled job in the run
+        for bad in ("failure", "cancelled"):
+            self.assertEqual(self.decide("push", {"100": self.jobs_of(*good, ("Other", bad))}), "skip=false")
+        # one half of the suite only
+        self.assertEqual(self.decide("push", {"100": self.jobs_of(("Workspace tests", "success"))}), "skip=false")
+
+    def test_a_later_good_run_is_found_after_a_bad_one(self):
+        good = self.jobs_of(("Workspace tests", "success"), ("Crash recovery qualification", "success"))
+        bad = self.jobs_of(("Workspace tests", "success"), ("Other", "failure"))
+        self.assertEqual(self.decide("push", {"100": bad, "101": good}), "skip=true")
 
 
 class RuneBuildPaths(unittest.TestCase):

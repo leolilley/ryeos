@@ -103,6 +103,14 @@ pub trait OfflineHost {
     /// typed report keeps it from here.
     fn observe_report(&self, _report: TypedReport<'_>) {}
 
+    /// Whether this host is the daemon's own startup, which composes the node's
+    /// full configuration and so can apply an operation marked
+    /// `daemon_start_only`. Every other host leaves such a request queued, not
+    /// counted against its attempts, for the daemon's start.
+    fn applies_daemon_start_only(&self) -> bool {
+        false
+    }
+
     /// Pin a remote from its descriptor. The remotes file and its schema
     /// belong to a crate above this one, so the host that has it does the
     /// write; a host without it refuses.
