@@ -15,6 +15,7 @@ use ryeos_node_runtime::state_lock::StateLock;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use super::bundle_apply;
 use super::contract::{RequestBody, SignedRequest};
 use super::facts::{
     FACT_AUTHORIZED_KEYS, FACT_BUNDLE_REGISTRATIONS, FACT_CAPACITY_ACCOUNT,
@@ -183,6 +184,17 @@ pub struct OperationSpec {
     /// Applied alone in its startup: nothing is applied before it in the same
     /// startup, and nothing after.
     pub alone: bool,
+    /// Applied only by the daemon's own startup, the one host that composes the
+    /// node's full configuration ([`super::OfflineHost::applies_daemon_start_only`]).
+    /// Any other host leaves the request queued, uncounted, for that startup.
+    pub daemon_start_only: bool,
+    /// Clears a fact `ryeos start` refuses on before it spawns the daemon (the
+    /// restart inhibition). On a host that is not the daemon's startup, when
+    /// the earliest ready request is `daemon_start_only`, the earliest ready
+    /// request with this set is applied instead: otherwise the start would be
+    /// refused and the daemon never run. The requests it passes pin the same
+    /// ledger head, so they are refused stale and must be signed again.
+    pub clears_start_gate: bool,
     pub inputs: &'static [InputSlot],
     /// Operation-specific facts the request must pin, beyond the mandatory
     /// `init_completion` and `ledger_head`.
@@ -223,6 +235,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_POLICY_GENERATION],
         expected_result: &["policy_generation"],
@@ -244,6 +258,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "policy",
             max_bytes: 256 * KIB,
@@ -265,6 +281,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[
             InputSlot {
                 name: "settings",
@@ -317,6 +335,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[
             InputSlot {
                 name: "tls_roots",
@@ -349,6 +369,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[
             InputSlot {
                 name: "provider_spec",
@@ -381,6 +403,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[
             InputSlot {
                 name: "provider_spec",
@@ -414,6 +438,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "consumer_verifiers",
             max_bytes: 256 * KIB,
@@ -435,6 +461,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_RUNTIME_SNAPSHOTS, FACT_EXTERNAL_EXECUTION],
         expected_result: &[],
@@ -452,6 +480,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_CAPACITY_ACCOUNT],
         expected_result: &[],
@@ -474,6 +504,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_CAPACITY_ACCOUNT],
         expected_result: &[],
@@ -491,6 +523,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_CAPACITY_ACCOUNT],
         expected_result: &[],
@@ -508,6 +542,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: false,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: true,
         inputs: NO_INPUTS,
         preconditions: &[FACT_RESTART_INHIBITION],
         expected_result: &[],
@@ -525,6 +561,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: false,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -542,6 +580,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: false,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -559,6 +599,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: false,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -576,6 +618,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: false,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -593,6 +637,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: false,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -610,6 +656,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_AUTHORIZED_KEYS],
         expected_result: &[],
@@ -631,6 +679,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "descriptor",
             max_bytes: 64 * KIB,
@@ -656,6 +706,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: false,
         alone: false,
+        daemon_start_only: true,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "archive",
             max_bytes: 2 * MIB,
@@ -677,10 +729,42 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.bundle.apply-staged",
+        authority_bearing: true,
+        // Only the node's own operator key may sign it. Without a grant that
+        // names the exact stage, any key holding the scope could activate any
+        // staged digest, so the delegated form is not offered.
+        local_signer_only: true,
+        alone: false,
+        daemon_start_only: true,
+        clears_start_gate: false,
+        // The bytes come from the node's own staging area, never from the
+        // request: an input slot would be a second byte source to verify.
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_BUNDLE_REGISTRATIONS],
+        // The expected bundle set is a signed argument the handler compares
+        // before copying anything, so a refused result never claims a state.
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: bundle_apply::BundleApplyStagedArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(bundle_apply::bundle_apply_staged),
+        recovery: Recovery {
+            record: "the node-signed refusal marker in the stage directory for a refused apply, or the installed bundle whose tree digest equals the request's staged digest for a completed install",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a rerun that finds a marker naming this request returns its refusal, one that finds an interrupted install finishes or undoes it through the bundle journal and reseals only a tree equal to the stage, one that finds the installed tree equal to the stage reseals and removes the stage, and one that finds none of these installs again",
+        },
+    },
+    OperationSpec {
         id: "node.bundle-state.export",
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -702,6 +786,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "archive",
             max_bytes: 128 * MIB,
@@ -727,6 +813,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[],
         expected_result: &[],
@@ -751,6 +839,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: true,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_AUTHORIZED_KEYS],
         expected_result: &[],
@@ -771,6 +861,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_AUTHORIZED_KEYS],
         expected_result: &[],
@@ -795,6 +887,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "signer",
             max_bytes: 16 * KIB,
@@ -820,6 +914,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -841,6 +937,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -862,6 +960,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -883,6 +983,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "succession",
             max_bytes: 16 * KIB,
@@ -904,6 +1006,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: true,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[
             InputSlot {
                 name: "succession",
@@ -934,6 +1038,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: &[InputSlot {
             name: "succession",
             max_bytes: 16 * KIB,
@@ -955,6 +1061,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_PROJECT_REGISTRATIONS, FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -976,6 +1084,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_PROJECT_REGISTRATIONS, FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -997,6 +1107,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -1018,6 +1130,8 @@ static OPERATIONS: &[OperationSpec] = &[
         authority_bearing: true,
         local_signer_only: true,
         alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
         inputs: NO_INPUTS,
         preconditions: &[FACT_TRUST_REGISTRY],
         expected_result: &[],
@@ -1125,6 +1239,7 @@ mod tests {
             "node.authorize-client",
             "node.remote.pin",
             "node.bundle.replace",
+            "node.bundle.apply-staged",
             "node.bundle-state.export",
             "node.bundle-state.import",
             "node.bundle-state.remove",
@@ -1144,7 +1259,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 36);
+        assert_eq!(operations().len(), 37);
     }
 
     #[test]
@@ -1187,6 +1302,7 @@ mod tests {
                 "node.authorize-client",
                 "node.remote.pin",
                 "node.bundle.replace",
+                "node.bundle.apply-staged",
                 "node.bundle-state.export",
                 "node.bundle-state.import",
                 "node.bundle-state.remove",
@@ -1255,7 +1371,58 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_signer_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 19);
+        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 20);
+    }
+
+    #[test]
+    fn apply_staged_is_authority_bearing_local_only_with_no_inputs() {
+        let spec = lookup("node.bundle.apply-staged").unwrap();
+        assert!(spec.authority_bearing && spec.local_signer_only && !spec.alone);
+        assert!(spec.inputs.is_empty());
+        assert_eq!(spec.preconditions, &[FACT_BUNDLE_REGISTRATIONS]);
+        assert!(spec.expected_result.is_empty() && spec.required_expected_result.is_empty());
+        assert_eq!(spec.scope(), "ryeos.offline.node.bundle.apply-staged");
+        assert_eq!(spec.recovery.rerun, Rerun::ConvergesOverEffect);
+    }
+
+    #[test]
+    fn apply_staged_request_validation_checks_name_and_digests() {
+        let spec = lookup("node.bundle.apply-staged").unwrap();
+        let body = |arguments: serde_json::Value| RequestBody {
+            schema: String::new(),
+            node_fingerprint: String::new(),
+            signer_fingerprint: String::new(),
+            signer_grant_digest: None,
+            signer_origin_site_id: None,
+            operation: spec.id.to_owned(),
+            arguments,
+            inputs: BTreeMap::new(),
+            expected_result: BTreeMap::new(),
+            precondition: BTreeMap::new(),
+            issued_at: String::new(),
+            not_after: String::new(),
+        };
+        let good = serde_json::json!({
+            "name": "site",
+            "staged_digest": "a".repeat(64),
+            "expected_bundle_set": "b".repeat(64),
+        });
+        (spec.validate_request)(&body(good.clone())).unwrap();
+        let mut bad_name = good.clone();
+        bad_name["name"] = serde_json::json!("Site/../x");
+        assert!((spec.validate_request)(&body(bad_name)).is_err());
+        let mut bad_digest = good.clone();
+        bad_digest["staged_digest"] = serde_json::json!("sha256:abc");
+        assert!((spec.validate_request)(&body(bad_digest)).is_err());
+        let mut no_expectation = good.clone();
+        no_expectation
+            .as_object_mut()
+            .unwrap()
+            .remove("expected_bundle_set");
+        assert!((spec.validate_request)(&body(no_expectation)).is_err());
+        let mut extra = good;
+        extra["install_from"] = serde_json::json!("/tmp/x");
+        assert!((spec.validate_request)(&body(extra)).is_err());
     }
 
     #[test]

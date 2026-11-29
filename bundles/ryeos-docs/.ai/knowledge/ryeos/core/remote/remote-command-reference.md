@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-23T00:05:35Z:0751040d7a8e033bde17c40f48a83fe955a06712fb1b979f5c4ba818f1cc4b5a:EMSotmHuQz5ziZ7/Nt5zY7+tN0A51NJsICBYXKGxLwXoNDmknjuKaLNc2YWkxqEOLhrJJmZxrVR0aGg85aaLAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-27T23:59:04Z:004a7bf446eb5b7bf8734f16f709baa2cb23b8036c5518dc45ee007db703a9e6:AvGqKerr2og6QVeprS9smRunACozDUNoOYXr6a1v+2HtX6FOf1Huj2c818oB4IT1pI5vNztZnz1t22zNUzXjAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -64,7 +64,7 @@ call made by the node itself is signed by the node key alone.
 | `ryeos remote delegation list` | `ryeos.execute.service.remote/delegation-list` | none | none |
 | `ryeos remote delegation revoke` | `ryeos.execute.service.remote/delegation-revoke` | `ryeos.execute.service.identity/revoke-delegation` (lent by the delegation; the remote operator may instead run `ryeos delegation tombstone`) | `POST /revoke-delegation` |
 | `ryeos node offline-operation facts --remote` | `ryeos.execute.service.remote/offline-operations-facts` | `ryeos.execute.service.offline-operations/facts` (lent by the delegation) | `GET /offline-operations/facts` |
-| `ryeos node offline-operation submit --remote` | `ryeos.execute.service.remote/offline-operations-submit` | `ryeos.execute.service.offline-operations/submit` (lent by the delegation) plus the exact `ryeos.offline.<operation>` scope in the grant | `POST /offline-operations` |
+| `ryeos node offline-operation submit --remote` | `ryeos.execute.service.remote/offline-operations-submit` | `ryeos.execute.service.offline-operations/submit` (lent by the delegation) plus the exact `ryeos.offline.<operation>` scope in the grant; `--stop` also needs the exact `ryeos.execute.service.offline-operations/stop` scope, in the grant and lent by the delegation | `POST /offline-operations` |
 | `ryeos node offline-operation list --remote` | `ryeos.execute.service.remote/offline-operations-status` | `ryeos.execute.service.offline-operations/status` (lent by the delegation) | `GET /offline-operations` |
 | `ryeos remote bundle-install` | `ryeos.execute.service.bundle/install` | `ryeos.execute.service.bundle/export`, `ryeos.execute.service.objects/get` | `POST /bundle/export`, `POST /objects/get` |
 | `ryeos remote vault-set` | `ryeos.execute.service.remote/admin` | `ryeos.execute.service.vault/set` | `POST /vault/set` |
@@ -93,6 +93,9 @@ Notes:
 - `outbound_principal` on `service:remote/push` and `service:remote/run` is
   `delegated` (the caller under its signed delegation, the default) or `node`
   (the source node key alone, the default when the caller is the node itself).
+  A delegated caller pushes and runs as itself. `node` makes the node key sign,
+  so it is the node's admitted operator's alone: any other caller asking for it
+  is refused `outbound_principal_node_operator_only`, with no fallback.
   A retained-current-HEAD accepted launch is always delegated. The target grant
   and independently admitted source-node co-signature preserve remote origin,
   so these calls do not satisfy local-only operator checks. Their remote HEAD
@@ -140,7 +143,8 @@ ryeos remote delegate --remote prod \
 ```
 
 Signs, with the caller's own key, a bounded delegation that lets this node act
-for the caller on one remote, and stores it (node-signed) under
+for the caller, as the caller, on one remote (a delegated caller pushes and runs
+as itself; `outbound_principal: node` stays the operator's alone), and stores it (node-signed) under
 `.ai/node/auth/delegations/<fingerprint>/<remote>.toml`. A later delegation for
 the same remote replaces it. `--scopes` is required: the capabilities lent to
 the remote, a subset of what the caller's grant on the remote allows. The
