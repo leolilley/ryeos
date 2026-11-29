@@ -4019,7 +4019,12 @@ fn dispatch_daemon_owned_inner(
     };
     let state = state.clone();
 
-    tokio::spawn(async move {
+    // Spawned through the state-task tracker so shutdown joins it. A refused
+    // spawn drops the future unrun; nothing durable exists yet (the launch
+    // claim is acquired inside the future), and the caller gets the typed
+    // `ShuttingDown` error through the task result.
+    let tasks = state.state_tasks.clone();
+    match tasks.spawn(async move {
         let request = DispatchRequest {
             launch_mode: &launch_mode,
             target_site_id: target_site_id.as_deref(),
@@ -4058,7 +4063,10 @@ fn dispatch_daemon_owned_inner(
         drop(ctx);
         drop(state);
         result
-    })
+    }) {
+        Ok(task) => task,
+        Err(_) => tokio::spawn(async { Err(DispatchError::ShuttingDown) }),
+    }
 }
 
 /// Dispatch a launch whose caller needs proof that durable execution authority
