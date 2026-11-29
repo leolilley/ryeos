@@ -3773,6 +3773,16 @@ fn select_process_input_root(
         (ProcessProjectClass::PinnedReadOnly, _, false) => {
             ProcessInputRootSelection::PinnedReadOnlyPrivate
         }
+        // Under an enforced class the bindings are mounted, not copied, and a
+        // mount's destination beneath the project root must already exist
+        // there: the sandbox refuses to create it under a source-backed
+        // ancestor. The pinned snapshot's materialization is immutable and
+        // shared, so a pinned project with bindings gets its own scratch
+        // checkout, where the executor prepares the exact targets, as it does
+        // for the live project's sparse root.
+        (ProcessProjectClass::PinnedReadOnly, true, true) => {
+            ProcessInputRootSelection::PinnedReadOnlyPrivate
+        }
         _ => ProcessInputRootSelection::Existing,
     }
 }
@@ -3997,10 +4007,25 @@ mod process_input_selection_tests {
             ),
             ProcessInputRootSelection::PinnedReadOnlyPrivate
         );
+        // Enforced with bindings: the bindings are mounted under the project
+        // root, so the pinned project gets a scratch checkout to hold the
+        // mount targets (X-45). Enforced without bindings keeps the shared,
+        // immutable materialization.
         assert_eq!(
             select_process_input_root(
                 ProcessProjectClass::PinnedReadOnly,
                 true,
+                true,
+                false,
+                false,
+                false,
+            ),
+            ProcessInputRootSelection::PinnedReadOnlyPrivate
+        );
+        assert_eq!(
+            select_process_input_root(
+                ProcessProjectClass::PinnedReadOnly,
+                false,
                 true,
                 false,
                 false,
@@ -4592,7 +4617,7 @@ pub(crate) fn prepare_process_inputs(
             )?,
         )
     };
-    if live_private_root && !private_copy {
+    if (live_private_root || pinned_read_only_private_root) && !private_copy {
         let root = lifeline
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("sparse input root lost its owner"))?
