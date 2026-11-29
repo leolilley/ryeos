@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T10:53:14Z:59f1e3f362b723a883834b94828061f675b2f5fbcb1925a8bed0bfbce2d6244a:xXj2dZnKLvYbHrZWkdlilZxa7DvsenyLu8Br8SLh5FbNPAiPLlfN0iPx7/HKtzDXr+XYtS8KJx3F0DQl4fd4Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T13:13:12Z:50ea4363f6839ef3ba3944c4138252f45ede474b04c7d2b8b1dab2bb97257cba:SQy/sEdQmb/5UwJBjIUQlciVnNsYvaOcsTX7b/Tatr17oqLie75q9Yqeou2DZvYeVufoi3E4AQs5kDu98d2yCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -256,6 +256,7 @@ Mint a one-time, node-local bootstrap token file on the target node.
 ```bash
 ryeos admission-token \
   --class remote_node \
+  --membership-class guest \
   --label "dev-machine" \
   --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
   --ttl-secs 600
@@ -275,6 +276,20 @@ the claimant must also sign the claim with the key being admitted.
 | `remote_node` | another RyeOS node's key | the claimant signature and its own `origin_site_id` |
 | `remote_principal` | a principal key forwarded by its home site | the principal signature and a co-signature by an admitted node of the token's origin site |
 
+`--membership-class` is required and names a class of the node's membership
+policy (`guest` above). The node signs the token record, the class included,
+and keeps it after the claim. A person's key (`--class local_client` or
+`remote_principal`) admitted by it is a member of that class: whatever scopes
+the claim holds, its effective scopes are cut by the class scope ceiling on
+every request, and an unsigned or altered record admits nothing. A class the
+policy does not name is refused at mint with `membership_class_unknown`. A
+`--class remote_node` token admits a peer node, which is never a member and
+keeps the scopes the token grants (including
+`ryeos.attest.request.forwarded-operator` for a forwarding node); only the
+local operator may mint one. A key that speaks for the node operator's owner,
+and a key the operator authorizes directly (`authorize-key`), is never a
+member.
+
 A `remote_principal` token also needs `--origin-site-id "site:<home>"`; no
 other class accepts one. `--grant-lifetime-secs` optionally shortens the
 admitted grant; the node's authorization policy still bounds it by the class
@@ -285,6 +300,7 @@ admitted on this node as a `remote_node` of that site holding the
 ```bash
 ryeos admission-token \
   --class remote_principal \
+  --membership-class guest \
   --origin-site-id "site:home" \
   --scopes "ryeos.execute.service.remote/run"
 ```
@@ -293,7 +309,13 @@ Claims are refused with a typed code that names the cure:
 `admission_class_mismatch`, `admission_origin_site_mismatch`,
 `admission_cosignature_missing`, `admission_cosignature_invalid`, and
 `admission_token_invalid`. A token minted by an earlier release is refused
-with `admission_token_stale`; tokens are not converted, so mint a new one.
+at claim with the same single refusal as an unknown, spent, expired or forged
+token (403, `invalid or already-used admission token`); tokens are not converted, so mint a new
+one with `--membership-class`. A key admitted by a token minted before
+membership classes existed has no class, and its requests are refused
+`membership_class_unknown` until its grant is revoked and the key is admitted
+again by a new token; so are the requests of a key whose class the policy no
+longer names.
 
 ## `ryeos remote admit`
 

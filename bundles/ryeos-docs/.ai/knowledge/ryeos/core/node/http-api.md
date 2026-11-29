@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T08:53:23Z:246349397b21014e561ef26d79989054294b15095ea4eac22a14b5320b970c08:8N+8BJDgbB4Inkuu2KxIRV6HJA2lO06ORSyr9qVHmUXBTY4X8QJbqwR1Y1kLef7oq9UkjYpB0KQsKj2omM+SAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T11:35:55Z:1b822918ef550852904b70b17f74b5a64f77020209faf1c9069f0956a49797b4:yxxTIslht/1eZDc38NOYsfMRjqWrt8PUyv4Zqdmfx7q4pFyoh1sbVzzi79BdxziYtdei5J1TvqS9XaqXbb4/Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -223,9 +223,25 @@ being admitted.
   `forwarding_*` fields.
 - **Response:** authorized-key metadata including fingerprint, class, scopes
   and `expires_at` (bounded by the authorization policy for that class)
-- **Refusals:** `admission_token_stale`, `admission_token_invalid` (400);
+- **Refusals:** an unknown, spent, expired, old-format, unreadable or
+  unsigned-by-this-node token gets one refusal, 403 `invalid or already-used
+  admission token`; `admission_token_invalid` (400) is for a stored token with an
+  inconsistent origin site;
   `admission_class_mismatch`, `admission_origin_site_mismatch`,
   `admission_cosignature_missing`, `admission_cosignature_invalid` (403)
+- **Membership:** the token names the membership class of the admitted key.
+  The node signs the token record at mint and checks the signature at claim
+  and on every later request. A person's key (`local_client` or
+  `remote_principal`) is judged against its class on every request: a grant
+  whose retained token record is missing, unsigned, altered, classless or names
+  a class the node's membership policy does not hold is refused
+  `membership_class_unknown` (403), and the key's scopes are cut by the class
+  scope ceiling. A `remote_node` grant (a peer node) is never a member and keeps
+  its explicit scopes; only the local operator may mint one.
+  A browser session minted for a member keeps the scopes it was cut to at
+  mint: a later change to the class or its ceiling reaches that session when
+  it expires, not before. The member's class is judged on signed requests;
+  a session does not carry it yet.
 - **Used by:** `ryeos remote admit`
 
 ## Thread Routes
