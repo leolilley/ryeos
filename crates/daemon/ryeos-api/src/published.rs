@@ -463,15 +463,6 @@ fn list(app: &AppState) -> Result<Served, Refused> {
     Ok(served)
 }
 
-/// The `<major>.<minor>` of a build version, or `None` when it has none.
-fn major_minor(version: &str) -> Option<String> {
-    let mut parts = version.trim().trim_start_matches('v').split('.');
-    let major = parts.next()?;
-    let minor = parts.next()?;
-    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-    (digits(major) && digits(minor)).then(|| format!("{major}.{minor}"))
-}
-
 /// What the index remembers between requests: the sequence it last served and
 /// the digest of the entries that sequence named. The sequence moves up only
 /// when the entries change, so it is stable across requests and restarts.
@@ -591,8 +582,6 @@ fn index(app: &AppState) -> Result<Served, Refused> {
     let ledger =
         PublicationLedger::load(&app.config.app_root, &node_key).map_err(Refused::from_refusal)?;
     let now = lillux::time::unix_secs_now();
-    let series = major_minor(app.daemon_build.version)
-        .ok_or_else(|| Refused::unavailable("the node build has no major.minor version"))?;
     let mut entries: Vec<IndexEntry> = Vec::new();
     for stored in &ledger.publications {
         let state = ledger.state_of(&stored.record.id);
@@ -624,7 +613,6 @@ fn index(app: &AppState) -> Result<Served, Refused> {
             version: stored.record.version.clone(),
             publisher: loaded.manifest.publisher_fingerprint.clone(),
             requires: requires.as_ref().clone(),
-            node_major_minor: series.clone(),
             not_after: stored.record.not_after.clone(),
         });
     }
