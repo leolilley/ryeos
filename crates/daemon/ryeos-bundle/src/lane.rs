@@ -142,6 +142,7 @@ pub const MANIFEST_FIELDS: &[(&str, FieldClass)] = &[
     ("version", FieldClass::Neutral),
     ("description", FieldClass::Neutral),
     ("requires_kinds", FieldClass::Neutral),
+    ("requires_bundles", FieldClass::Neutral),
     ("uses_kinds", FieldClass::Neutral),
     ("smoke", FieldClass::Neutral),
     ("provides_kinds", FieldClass::Floor),

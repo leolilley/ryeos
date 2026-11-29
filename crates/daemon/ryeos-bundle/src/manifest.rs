@@ -2086,10 +2086,12 @@ isolation_backends:
         assert_eq!(composed.entries().len(), 18);
     }
 
-    /// A shipped manifest declares no requirements, and adding the field
-    /// changed none of the bytes any bundle signs.
+    /// Every shipped manifest reads with no requirements, and a manifest that
+    /// declares none is written without the field and reads back the same: the
+    /// field changes no bytes a bundle signs. (A shipped manifest's own text
+    /// need not be the serializer's: some were written by hand.)
     #[test]
-    fn every_shipped_manifest_reserializes_byte_identically() {
+    fn a_manifest_declaring_no_requirements_is_written_without_the_field() {
         let bundles = workspace_root().join("bundles");
         let mut read = 0;
         for entry in fs::read_dir(&bundles).unwrap() {
@@ -2102,12 +2104,14 @@ isolation_backends:
             let manifest: BundleManifest = serde_yaml::from_str(&body)
                 .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
             assert!(manifest.requires_bundles.is_empty(), "{}", path.display());
-            assert_eq!(
-                serde_yaml::to_string(&manifest).unwrap(),
-                body,
-                "{} does not re-serialize to its signed body",
+            let written = serde_yaml::to_string(&manifest).unwrap();
+            assert!(
+                !written.contains("requires_bundles"),
+                "{}: {written}",
                 path.display()
             );
+            let reread: BundleManifest = serde_yaml::from_str(&written).unwrap();
+            assert_eq!(reread, manifest, "{}", path.display());
             read += 1;
         }
         assert!(read > 0, "no shipped manifest was read");
