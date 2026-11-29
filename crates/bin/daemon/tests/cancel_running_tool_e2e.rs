@@ -244,17 +244,15 @@ async fn cancel_thread(h: &DaemonHarness, thread_id: &str) -> (reqwest::StatusCo
 }
 
 async fn frame_event_count(h: &DaemonHarness, thread_id: &str) -> usize {
-    h.chain_events(thread_id)
+    // A tool the directive calls runs as a child thread, and its streamed
+    // frames are appended to that child's own events, never to the parent's.
+    // The probe has one directive, so every other thread of this harness's
+    // principal is a child of `thread_id`.
+    h.principal_events()
         .await
-        .ok()
-        .flatten()
-        .map(|events| {
-            events
-                .iter()
-                .filter(|(_, t, _)| t == "subprocess_output_observed")
-                .count()
-        })
-        .unwrap_or(0)
+        .iter()
+        .filter(|(thread, ty, _)| thread != thread_id && ty == "subprocess_output_observed")
+        .count()
 }
 
 /// Kills the probe's pids if an assertion fails, so a regression cannot leak
@@ -439,7 +437,6 @@ async fn run_probe(emit_frames: bool) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "known gap: a streaming tool called from a directive publishes no frame events (tool_call_start is followed by nothing); see tie-off inventory 20261111 section 8"]
 async fn cancel_kills_running_streaming_tool_process_group() {
     run_probe(true).await;
 }
