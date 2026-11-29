@@ -18,9 +18,11 @@ use ryeos_api::routes::dispatcher::route_dispatcher;
 use ryeos_api::routes::response_modes::ResponseModeRegistry;
 use ryeos_api::routes::webhook_dedupe::WebhookDedupeStore;
 use ryeos_app::handler_context::HandlerContext;
-use ryeos_app::route_raw::{RawLimits, RawRequest, RawRequestBody, RawResponseSpec, RawRouteSpec};
 use ryeos_app::service_registry::ServiceRegistry;
 use ryeos_app::state::AppState;
+use ryeos_engine::route_raw::{
+    RawLimits, RawRequest, RawRequestBody, RawResponseSpec, RawRouteSpec,
+};
 use ryeos_node_runtime::node_policy::sections::client_address::{
     ClientAddressHeader, ClientAddressPolicy, SourceAddress,
 };
@@ -88,6 +90,7 @@ async fn observed_source_address(
         route_table: Arc::new(table),
         publication: Some(publication),
         webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
+        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
     };
 
     let mut builder = Request::builder().method(Method::GET).uri("/probe");
