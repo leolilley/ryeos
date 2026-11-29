@@ -39,7 +39,7 @@ pub(super) fn reconstruct_current_direct_artifact_identity(
     resolved: &ResolvedExecutionRequest,
     finalized_program: &ryeos_engine::effective_program::FinalizedEffectiveProgram,
     logical_project_root: Option<&std::path::Path>,
-) -> anyhow::Result<AdmittedLaunchArtifactIdentity> {
+) -> anyhow::Result<(AdmittedLaunchArtifactIdentity, String)> {
     super::require_unguarded_resolution("current direct verifier artifact reconstruction")?;
     // The verifier runs on this node, but its owner can be an authenticated
     // remote operator. Use the same admitted-owner boundary as qualification
@@ -128,7 +128,7 @@ pub(super) fn reconstruct_current_direct_artifact_identity(
         // again or require this consumer to have its execution capabilities.
         // The consuming projection returns identity only; actual execution
         // keeps its enforced-isolation binding and descriptor admission.
-        let artifact = super::with_state_guard(authority, |guard| {
+        let (artifact, comparable_plan_hash) = super::with_state_guard(authority, |guard| {
             prepared.into_current_artifact_identity_guarded(
                 authority,
                 guard,
@@ -153,6 +153,6 @@ pub(super) fn reconstruct_current_direct_artifact_identity(
                 "independent product qualification requires exact verifier executable provenance"
             );
         }
-        Ok(artifact)
+        Ok((artifact, comparable_plan_hash))
     })
 }

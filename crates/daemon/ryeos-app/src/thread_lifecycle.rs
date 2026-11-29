@@ -66,7 +66,7 @@ pub use direct_execution::{
     with_prepared_external_qualification_local_worker_plan,
 };
 pub(crate) use direct_execution::{
-    CompiledExternalDirectProgram, compile_external_direct_program,
+    CompiledExternalDirectProgram, compile_external_direct_program, plan_hash_ignoring_run_bound,
     validate_retained_external_direct_program,
 };
 #[cfg(test)]

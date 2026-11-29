@@ -92,6 +92,11 @@ pub(super) struct CurrentBundleVerifierIdentity {
     pub admitted_definition_digest: String,
     pub effective_definition_digest: String,
     pub artifact_identity: ryeos_state::objects::AdmittedLaunchArtifactIdentity,
+    /// The re-derived execution plan's hash with every process timeout left
+    /// out, for a direct verifier; `None` for a managed one, which has no plan.
+    /// A launch clamps that timeout to its caller's deadline and a
+    /// re-derivation does not, so the two plans are compared on this.
+    pub comparable_plan_hash: Option<String>,
     pub request_engine: Arc<ryeos_engine::engine::Engine>,
     // The snapshot path and overlay Engine remain valid through downstream
     // evidence projection and participant identity checks.
@@ -972,7 +977,39 @@ fn prove_unguarded(
         "realization.artifact_identity_digest",
         realization.artifact_identity_digest == artifact_identity_digest,
     )?;
-    if current_artifact_identity != &capsule.artifact_identity {
+    // The two identities are the same when they are equal, or equal apart from
+    // the plan hash while the plans are equal apart from every process timeout:
+    // a launch clamps that timeout to its caller's deadline and the
+    // re-derivation has no deadline. The retained plan, timeout included, is
+    // still the one that was admitted and hashed; this only compares.
+    let artifact_matches = current_artifact_identity == &capsule.artifact_identity
+        || match (
+            &current_verifier.comparable_plan_hash,
+            &capsule.execution_closure,
+        ) {
+            (
+                Some(current_plan),
+                ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
+                    execution_plan,
+                    ..
+                },
+            ) => {
+                let without_plan_hash =
+                    |identity: &ryeos_state::objects::AdmittedLaunchArtifactIdentity| {
+                        let mut value = serde_json::to_value(identity)?;
+                        if let Some(fields) = value.as_object_mut() {
+                            fields.remove("execution_plan_hash");
+                        }
+                        anyhow::Ok(value)
+                    };
+                without_plan_hash(current_artifact_identity)?
+                    == without_plan_hash(&capsule.artifact_identity)?
+                    && crate::thread_lifecycle::plan_hash_ignoring_run_bound(execution_plan)?
+                        == *current_plan
+            }
+            _ => false,
+        };
+    if !artifact_matches {
         // Labels identify the failed authority without exposing parameters,
         // source text, plan environment, or an entire artifact document.
         let fields = differing_artifact_fields(
@@ -5169,15 +5206,17 @@ fn resolve_current_bundle_verifier_identity_in_generation(
                 "wait".to_owned(),
                 verifier_parameters.clone(),
             )?;
-            runtime_identity::reconstruct_current_direct_artifact_identity(
-                state,
-                authority,
-                context,
-                &request_engine,
-                &resolved_request,
-                &finalized,
-                verifier_context.logical_project_root,
-            )?
+            let (identity, comparable_plan_hash) =
+                runtime_identity::reconstruct_current_direct_artifact_identity(
+                    state,
+                    authority,
+                    context,
+                    &request_engine,
+                    &resolved_request,
+                    &finalized,
+                    verifier_context.logical_project_root,
+                )?;
+            (identity, Some(comparable_plan_hash))
         }
         (None, Some(delegation)) => {
             use crate::thread_lifecycle::managed_runtime_identity as managed;
@@ -5198,10 +5237,14 @@ fn resolve_current_bundle_verifier_identity_in_generation(
                 managed::resolve_current_managed_runtime_selection(&request_engine, None, &kind)?;
             let executor =
                 managed::resolve_current_managed_executor_identity(&request_engine, &selection)?;
-            managed::managed_runtime_artifact_identity(&selection, &executor)?
+            (
+                managed::managed_runtime_artifact_identity(&selection, &executor)?,
+                None,
+            )
         }
         _ => bail!("qualification verifier execution route has no reproducible launch artifact"),
     };
+    let (artifact_identity, comparable_plan_hash) = artifact_identity;
     let realizations = ExternalContentRealizationSet::from_value(
         finalized
             .resolution()
@@ -5223,6 +5266,7 @@ fn resolve_current_bundle_verifier_identity_in_generation(
         admitted_definition_digest,
         effective_definition_digest,
         artifact_identity,
+        comparable_plan_hash,
         request_engine,
         _project_context_lease: project_context_lease,
         resolution: finalized.resolution().clone(),
