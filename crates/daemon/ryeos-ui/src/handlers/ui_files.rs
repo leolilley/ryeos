@@ -57,7 +57,7 @@ fn resolve_allowed_root(
             let operator =
                 ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
                     .map_err(|_| no_project_bound())?;
-            if caller.principal_id() != operator.principal_id() {
+            if !operator.is_key(caller.principal_id()) {
                 return Err(no_project_bound().into());
             }
             let path = operator_project_path.ok_or_else(no_project_bound)?;

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T11:35:59Z:141d44edb56a82ebef7d05c1c9db4eb79dd1c59c83b6f60182b54988a5e0ccda:37OibRoeUHVVWLQcXfwgm/7q1z4X6qmQlLuukDjxkxP91/aKZZWB9w9ykGM+0yjRYNU+CDx0nsQDIHP5czvyBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T13:13:12Z:bad1f84163afb6e97d4ad8326357dd1ad9f6230828f76f323fbb7dae2dfc1c5a:B8uYv8HWSA5V1ZfuHT9N6MRY1R1G4w6qOj0EuiIUAWNT4bbSbsouWLBMsMO3byFDxZozIXAm0+HgosWWby8nAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -740,7 +740,7 @@ root are refused with `object_not_in_scope`.
 
 ### Remote Bundle Install
 
-Install a complete bundle from a remote node via CAS pipeline:
+Fetch a complete bundle from a remote node over CAS and stage it on this node:
 
 ```bash
 ryeos remote bundle-install --remote production --bundle-name knowledge
@@ -755,19 +755,20 @@ ryeos remote bundle-install --remote production --bundle-name knowledge
   each object batch have a five-minute total request bound covering both the
   response and bounded body read.
 - Missing, duplicate, malformed, wrong-sized, or hash-mismatched blobs abort
-  the operation and remove the hidden staging generation.
-- Network transfer uses a request-unique hidden generation while no bundle
-  mutation lock is held. The installer reacquires that lock only to reconcile,
-  run prospective admission, journal, and durably activate the completed tree;
-  it rechecks for a concurrent install before activation. A bounded scavenger
-  removes only same-owner, real-directory UUID transfer generations that have
-  remained stale for at least 24 hours; current transfers are not age-eligible.
-- The completed staging tree must pass signed-manifest preflight and the same
-  prospective engine/node-config admission used at node boot. A bundle that
-  would introduce a registry, protocol, runtime, command, or native-executor
-  collision never becomes live.
-- No registration is written unless activation succeeds. Transaction recovery
-  completes an interrupted committed install and invalidates cached engines.
+  the operation and remove the temporary transfer directory.
+- A transfer runs in a request-unique temporary directory. A bounded
+  scavenger removes only same-owner transfer directories whose heartbeat has
+  been stale for at least 24 hours; current transfers are never eligible.
+- The verified tree goes to the node's staging area under a node-signed
+  staging record, written last. A tree whose signed manifest does not verify,
+  or that would pass a staging cap, is refused with a typed code and stages
+  nothing.
+- Nothing is registered and the running node does not change. The receipt
+  says `fetched and verified; staged; takes effect at the next start by a
+  signed operation`. The operator applies the stage with `ryeos node
+  bundle-staging apply`; at the next start the node installs it by the same
+  path as a local `bundle install`, with the same prospective admission used
+  at boot.
 
 Local capability: `ryeos.execute.service.bundle/install`.
 Remote scopes on the target: `ryeos.execute.service.bundle/export`,
