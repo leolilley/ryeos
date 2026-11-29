@@ -829,5 +829,68 @@ class RuneBuildPaths(unittest.TestCase):
         self.assertIn("commit-hash", script)
 
 
+class RustCacheSteps(unittest.TestCase):
+    """A restored workspace crate can be older than the checkout and still be
+    taken as fresh, so a rust-cache step may cache workspace crates only under
+    a key that carries a source hash (X-41; candidate 8's process-scope e2e
+    restored a lillux without the X-35 items)."""
+
+    WORKFLOWS = (".github/workflows/ci.yml", ".github/workflows/remote-cargo.yml")
+
+    def steps(self, text: str) -> list[dict[str, str]]:
+        lines = text.split("\n")
+        steps = []
+        for i, line in enumerate(lines):
+            if "uses: Swatinem/rust-cache@" not in line:
+                continue
+            indent = len(line) - len(line.lstrip())
+            options: dict[str, str] = {"line": str(i + 1)}
+            in_with = False
+            for follow in lines[i + 1 :]:
+                stripped = follow.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                depth = len(follow) - len(follow.lstrip())
+                if depth < indent:
+                    break
+                if depth == indent and stripped.startswith("- "):
+                    break
+                if stripped == "with:":
+                    in_with = True
+                    continue
+                if in_with and depth > indent and ":" in stripped:
+                    name, _, value = stripped.partition(":")
+                    options[name.strip()] = value.strip()
+            steps.append(options)
+        return steps
+
+    def test_workspace_crates_are_cached_only_under_a_source_hashed_key(self):
+        found = 0
+        for workflow in self.WORKFLOWS:
+            for step in self.steps((TOP / workflow).read_text()):
+                found += 1
+                if step.get("cache-workspace-crates", "false") != "true":
+                    continue
+                self.assertIn(
+                    "hashFiles(",
+                    step.get("key", ""),
+                    f"{workflow}:{step['line']} caches workspace crates under a key with no source hash",
+                )
+        self.assertGreaterEqual(found, 15, "the scan must find the rust-cache steps")
+
+    def test_the_scan_flags_a_step_that_caches_workspace_crates_under_a_fixed_key(self):
+        text = "\n".join(
+            [
+                "      - uses: Swatinem/rust-cache@abc # v2",
+                "        with:",
+                "          key: fixed-v1",
+                "          cache-workspace-crates: true",
+            ]
+        )
+        (step,) = self.steps(text)
+        self.assertEqual(step["cache-workspace-crates"], "true")
+        self.assertNotIn("hashFiles(", step["key"])
+
+
 if __name__ == "__main__":
     unittest.main()
