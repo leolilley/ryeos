@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T06:09:11Z:a0e9e20415d2a5bc536fc56c06340466400d473d24b85f4c76b26e5b4742ba00:8EVQLS62Af2lTyq0mN4/EC+f02P8l/7xHssOhyf/u6Qkhxk/JOf2XLsq6pBEqMwBd1EJbTl7FV1DmKIssnx5BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T08:53:23Z:246349397b21014e561ef26d79989054294b15095ea4eac22a14b5320b970c08:8N+8BJDgbB4Inkuu2KxIRV6HJA2lO06ORSyr9qVHmUXBTY4X8QJbqwR1Y1kLef7oq9UkjYpB0KQsKj2omM+SAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -156,7 +156,7 @@ Return the daemon node public identity. No auth required.
 
 ### `GET /ingest-ignore`
 
-Return the node ingest-ignore rules. No auth required.
+Return the node ingest-ignore rules. Requires a signed request.
 
 - **Source:** `service:system/ingest-ignore`
 - **Used by:** `ryeos remote configure`, `remote push`, and
