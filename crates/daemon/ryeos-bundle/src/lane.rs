@@ -616,6 +616,7 @@ mod tests {
             uses_kinds: ["tool", "directive", "graph", "knowledge", "service", "view"]
                 .map(String::from)
                 .to_vec(),
+            requires_bundles: Vec::new(),
             runtime_authority: RuntimeAuthorityDecls::default(),
             smoke: Vec::new(),
             shadows: Vec::new(),

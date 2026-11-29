@@ -6546,6 +6546,7 @@ typo_field: oops
             description: "test".to_string(),
             requires_kinds: vec![],
             uses_kinds: vec![],
+            requires_bundles: Vec::new(),
             runtime_authority: Default::default(),
             smoke: vec![],
             shadows: vec![],
