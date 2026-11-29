@@ -87,6 +87,10 @@ impl AppStateTasks {
         }))
     }
 
+    /// Admission stays open through the running-thread drain, so a runtime that
+    /// finishes during the drain can still finalize and still start a launch;
+    /// every such task is in the count. It closes when this join begins, so
+    /// nothing is admitted after the join starts.
     /// Close admission and wait until every admitted task has finished and
     /// dropped what it held. Returns how many were still running at the
     /// deadline (zero when all were joined).
