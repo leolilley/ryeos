@@ -2605,6 +2605,28 @@ pub(crate) fn plan_hash_ignoring_run_bound(plan_value: &Value) -> Result<String>
     Ok(lillux::sha256_hex(&canonical))
 }
 
+/// Whether a launched verifier's retained plan and a deadline-free
+/// re-derivation are the same plan up to every process timeout. The retained
+/// plan is first checked against the hash its capsule recorded, so a plan and a
+/// recorded hash that disagree are refused (typed, stale) before the
+/// timeout-blind comparison can pass them.
+pub(crate) fn retained_plan_matches_rederivation(
+    retained_plan: &Value,
+    recorded_plan_hash: &str,
+    current_comparable_plan_hash: &str,
+) -> Result<bool> {
+    let canonical = lillux::canonical_json(retained_plan)?;
+    if lillux::sha256_hex(canonical.as_bytes()) != recorded_plan_hash {
+        return Err(
+            ryeos_state::external_content::products::qualification::QualificationRefused::stale(
+                "qualification verifier consistency failed: the retained execution plan does not \
+                 match the capsule's recorded plan hash",
+            ),
+        );
+    }
+    Ok(plan_hash_ignoring_run_bound(retained_plan)? == current_comparable_plan_hash)
+}
+
 /// The most leaves an outline lists; the rest are summarised by a count.
 const PLAN_OUTLINE_MAX_LEAVES: usize = 512;
 
@@ -5754,6 +5776,52 @@ execution:
         assert_ne!(
             plan_hash_ignoring_run_bound(&launch).unwrap(),
             plan_hash_ignoring_run_bound(&other).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_verifier_launched_under_a_deadline_cut_qualifies_against_its_deadline_free_rederivation() {
+        // The launch: the plan's process timeout is cut to the caller's remaining
+        // deadline by the real bound, then admitted, hashed and retained.
+        let plan = portable_direct_plan(Path::new("/tmp/admitted-project"));
+        let declared = first_subprocess_spec_mut(&mut plan.clone())
+            .unwrap()
+            .timeout_secs;
+        let mut launched = prepared_plan(plan.clone());
+        let now_ms = 1_000_000_i64;
+        let cut = launched
+            .bound_timeout_at_deadline(Some(now_ms + 5_000), now_ms)
+            .unwrap();
+        assert!(cut, "the deadline is nearer than the tool's own timeout");
+        let retained = admitted_execution_plan_value(launched.execution_plan()).unwrap();
+        let recorded_hash =
+            lillux::sha256_hex(lillux::canonical_json(&retained).unwrap().as_bytes());
+        // The qualification: the same plan re-derived with no deadline.
+        let rederived = admitted_execution_plan_value(&plan).unwrap();
+        assert_ne!(
+            lillux::sha256_hex(lillux::canonical_json(&rederived).unwrap().as_bytes()),
+            recorded_hash,
+            "the clamp changes the plan hash ({declared} s declared, cut to 5 s)"
+        );
+        let current = plan_hash_ignoring_run_bound(&rederived).unwrap();
+        assert!(retained_plan_matches_rederivation(&retained, &recorded_hash, &current).unwrap());
+        // Another change to the plan is still refused.
+        let mut changed = plan.clone();
+        first_subprocess_spec_mut(&mut changed).unwrap().cwd = Some("/elsewhere".into());
+        let other = plan_hash_ignoring_run_bound(&admitted_execution_plan_value(&changed).unwrap())
+            .unwrap();
+        assert!(!retained_plan_matches_rederivation(&retained, &recorded_hash, &other).unwrap());
+        // A retained plan that is not the one the capsule recorded is refused as stale.
+        let refusal =
+            retained_plan_matches_rederivation(&rederived, &recorded_hash, &current).unwrap_err();
+        let typed =
+            ryeos_state::external_content::products::qualification::QualificationRefused::find(
+                &refusal,
+            )
+            .expect("typed refusal");
+        assert_eq!(
+            typed.code(),
+            ryeos_state::external_content::products::qualification::QualificationRefused::STALE_CODE
         );
     }
 
