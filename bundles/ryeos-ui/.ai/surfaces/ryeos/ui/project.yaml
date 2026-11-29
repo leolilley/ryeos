@@ -1,12 +1,18 @@
-# ryeos:signed:2026-11-18T07:27:02Z:5da0abce5bbc84e3b324c0cdb8bd1427638fdcc3aa254d3b392fed7b52f394a8:DKEBDG7lD+FQoOEmofH3MHhYhiv5nGahiudiJ4KJsR0f38QW3Ki9ga3ZDM/G3j+lzjeG1bxK37SqHyzRX1QiBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T15:48:50Z:6d2d7815826d372cc255ccef2c9a3cbf9ea3a28568ade7e1a0d87459851f2c4d:84Izim66ia1kKNW5TlB63OI13NjzHp/sPmNYUgFpeb9HHJDtpTqNNODOz4A3tYERyD+S9USxgPTu+/ZLr5LVBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-project
 title: Project
 version: "1.0.0"
 description: Active project explorer for files, signed items, and related execution
 
 capabilities:
-  sources: ["ryeos.execute.service.*"]
-  affordances: ["ryeos.execute.service.*"]
+  sources:
+    - ryeos.execute.service.items/effective
+    - ryeos.execute.service.node/status
+    - ryeos.execute.service.scheduler/list
+  affordances:
+    - ryeos.execute.service.commands/dispatch
+    - ryeos.execute.service.commands/submit
+    - ryeos.execute.service.threads/input
 
 tiling:
   mode: master_stack
