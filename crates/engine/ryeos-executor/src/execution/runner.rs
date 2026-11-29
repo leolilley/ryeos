@@ -2165,7 +2165,32 @@ fn fail_settled_unattached_thread(
     outcome_code: &str,
     launch_owner: &str,
 ) -> Result<ExecutionCleanupOutcome> {
-    let outcome = fail_thread_static_owned(state, thread_id, outcome_code, launch_owner)?;
+    fail_settled_unattached_thread_with_error(
+        state,
+        thread_id,
+        outcome_code,
+        json!({ "code": outcome_code }),
+        launch_owner,
+    )
+}
+
+/// [`fail_settled_unattached_thread`] with an explicit error payload, so the
+/// failed terminal keeps the reason the launch ended.
+fn fail_settled_unattached_thread_with_error(
+    state: &AppState,
+    thread_id: &str,
+    outcome_code: &str,
+    error_payload: serde_json::Value,
+    launch_owner: &str,
+) -> Result<ExecutionCleanupOutcome> {
+    let outcome = fail_thread_static_owned_with_error(
+        state,
+        thread_id,
+        outcome_code,
+        error_payload,
+        None,
+        launch_owner,
+    )?;
     if matches!(outcome, ExecutionCleanupOutcome::PreservedForShutdown) {
         return Ok(outcome);
     }
@@ -3837,6 +3862,35 @@ fn prepare_sparse_input_mount_target(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod engine_error_terminal_tests {
+    use super::*;
+
+    /// The thread keeps the code and the failing step, and nothing else.
+    #[test]
+    fn an_engine_error_keeps_its_code_and_step_only() {
+        assert_eq!(
+            engine_error_terminal("spawn"),
+            json!({ "code": "engine_error", "step": "spawn" })
+        );
+    }
+
+    /// Both engine_error sites of a launch record the terminal, not a bare
+    /// code. The needles are assembled so this test's own text does not match.
+    #[test]
+    fn both_spawn_failure_sites_record_the_step() {
+        let source = include_str!("runner.rs");
+        let call = ["let payload = engine_error_", "terminal(\"spawn\");"].concat();
+        assert_eq!(
+            source.matches(call.as_str()).count(),
+            2,
+            "the detached and the waited spawn failures"
+        );
+        let bare_guard = ["guard.fail_thread(", "\"engine_error\")"].concat();
+        assert!(!source.contains(bare_guard.as_str()));
+    }
 }
 
 #[cfg(test)]
@@ -6159,18 +6213,20 @@ pub async fn run_and_wait(
         Ok(Ok(s)) => s,
         Ok(Err(err)) => {
             tracing::error!(error = ?err, "engine error while spawning waited execution");
+            let payload = engine_error_terminal("spawn");
             if err.contact_is_settled() {
-                let outcome = fail_settled_unattached_thread(
+                let outcome = fail_settled_unattached_thread_with_error(
                     &state,
                     &created.thread_id,
                     "engine_error",
+                    payload,
                     &wait_launch_owner,
                 )?;
                 if outcome.disarms_guard() {
                     guard.mark_finalized();
                 }
             } else {
-                guard.fail_thread("engine_error");
+                guard.fail_thread_with_error("engine_error", payload);
             }
             guard.cleanup();
             return Err(err.into_error());
@@ -7636,15 +7692,24 @@ async fn dispatch_detached_bg_task(
                 error = ?err,
                 "engine error during spawn"
             );
+            let payload = engine_error_terminal("spawn");
             let cleanup = if err.contact_is_settled() {
-                fail_settled_unattached_thread(
+                fail_settled_unattached_thread_with_error(
                     &bg_state,
                     &bg_thread_id,
                     "engine_error",
+                    payload,
                     &launch_owner,
                 )
             } else {
-                fail_thread_static_owned(&bg_state, &bg_thread_id, "engine_error", &launch_owner)
+                fail_thread_static_owned_with_error(
+                    &bg_state,
+                    &bg_thread_id,
+                    "engine_error",
+                    payload,
+                    None,
+                    &launch_owner,
+                )
             };
             if let Err(cleanup_error) = cleanup {
                 tracing::error!(
@@ -8342,6 +8407,14 @@ async fn dispatch_detached_bg_task(
     // Drop the Arc<TempDirGuard>. If this is the last holder, the
     // directory is removed by the TempDirGuard Drop impl.
     drop(bg_temp_dir);
+}
+
+/// The error a launch that ended in `engine_error` records on its thread: the
+/// code and the step that failed. The thread is read by its owner, who is not
+/// necessarily the node's operator, so no error text (which can name host
+/// paths) is stored here.
+fn engine_error_terminal(step: &str) -> serde_json::Value {
+    json!({ "code": "engine_error", "step": step })
 }
 
 fn fail_thread_static_owned(
