@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-27T21:16:41Z:5c6a7b42e5e0483f902246d8d12e983f621d815b6e0e68cb4bd8385000559020:GwTuZYj7GrSXjhsTjpnAuaOyg8wegAIfTf3VeeTQMgaBJJau2sZcdZPPeAZq/Ww+Li/m854QBdk5sxbYqR4XDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-28T18:40:14Z:9baf959fd3f400ff1149bec232137f621880dcf71977c1099e9975a59c4b0f00:hWRRpx16n7gJ18TnCrfb9lb8F4UcEaYYDm3TNL6MAMX514RVHOXRgkOcM3enNnYoQbQUINDiLmagrVAgbBFWAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -1045,7 +1045,9 @@ The signer registry lives in `<app_root>/.ai/node/trust/`. See
 verbs are signed offline operations (`node.trust.pin`, `node.trust.scope`,
 `node.trust.retire`, `node.trust.revoke`, `node.trust.succeed`; local signer
 only). On a running node they refuse with `node_running_trust_change`; cure
-by stopping the node, or by `ryeos node offline-operation submit --stop`.
+by stopping the node, or by `ryeos node offline-operation submit --stop`
+(a stop is its own scope, `ryeos.execute.service.offline-operations/stop`,
+separate from queueing; the node's local operator needs no grant for it).
 Each change appends a node-signed, hash-chained key event under
 `<app_root>/.ai/node/trust/events/`.
 

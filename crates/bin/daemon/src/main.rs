@@ -4201,6 +4201,11 @@ async fn run(
         .as_ref()
         .context("daemon state lock is absent")?
         .ensure_protects_app_root(&selected_app_root)?;
+    // The state lock proves no earlier incarnation is still writing, so a
+    // section a failed removal left in quarantine goes back under its own
+    // name now, before the first read of node configuration composes policy.
+    ryeos_state::settle_node_config_quarantine_leftovers(&selected_app_root)
+        .context("settle node-config quarantine leftovers before loading node config")?;
 
     // Mark the attempt before complete config decoding. The explicit app root
     // is already fenced by StateLock, so a malformed bootstrap document now
@@ -5228,6 +5233,7 @@ async fn run(
                     Arc::new(ext)
                 },
                 write_barrier: Arc::new(write_barrier),
+                state_tasks: startup.uds_state().state_tasks(),
                 started_at: process_started,
                 started_at_iso: process_started_at.clone(),
                 catalog_health,
@@ -5903,6 +5909,24 @@ async fn run(
             }, |(state, _)| recheck_registry_legs(state, &recheck_latch, &mut recheck_mode))
             .await;
             drop(custody);
+            // Every task spawned through the state-holding tracker (a UDS
+            // request owner, a launch) still holds the application state, and
+            // with it a clone of the live Store and a possible scheduler gate.
+            // Admission stayed open through the running-thread drain above, so
+            // a launch a finishing runtime started is in the count; join them
+            // all before the scheduler database and the live Store close.
+            let state_tasks_left = startup
+                .uds_state()
+                .join_state_tasks(Duration::from_secs(
+                    process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS,
+                ))
+                .await;
+            if state_tasks_left != 0 {
+                tracing::error!(
+                    state_tasks_left,
+                    "tasks holding the application state outlived the shutdown grace"
+                );
+            }
             #[cfg(feature = "scheduling")]
             {
                 let scheduler_service = state
@@ -5937,15 +5961,19 @@ async fn run(
                         }
                         composition.release_app_state_after_drain();
                     }
-                    Err(_error) => {
+                    Err(error) => {
                         drop(scheduler_service);
                         drop(state);
                         composition.mark_services_drained_with_scheduler_close_pending();
+                        // Keep the real refusal: the generic text alone cannot say
+                        // whether a scheduler gate, its database lock or its terminal
+                        // owner was still held.
                         if result.is_ok() {
                             result =
-                                Err(anyhow::anyhow!("scheduler database close did not complete"));
+                                Err(error.context("scheduler database close did not complete"));
                         } else {
                             tracing::error!(
+                                error = %format!("{error:#}"),
                                 "scheduler database close failed while preserving its owner"
                             );
                         }
@@ -6138,6 +6166,28 @@ async fn dispatch_resume_intents(
 ) -> Result<()> {
     for intent in intents {
         let thread_id = intent.thread_id.clone();
+        // A live-root run resumes only while its project root is still
+        // admitted to the key that launched it. The refusal is recorded on the
+        // thread for every resume kind, so the owner sees why it ended.
+        if let Err(refusal) = ryeos_executor::execution::runner::readmit_resumed_live_project(
+            state,
+            &intent.resume_context,
+        ) {
+            tracing::error!(thread_id, error = %refusal, "resumed live project is no longer admitted");
+            let outcome = ryeos_executor::execution::launch::settle_recovery_preparation_refusal(
+                state,
+                &thread_id,
+                ryeos_executor::execution::runner::RESUME_PROJECT_NOT_ADMITTED,
+                "resume_project_admission",
+                "the project root of this run is no longer admitted to the key that launched it",
+            )?;
+            tracing::warn!(
+                thread_id,
+                ?outcome,
+                "resume project admission refusal classified"
+            );
+            continue;
+        }
         if matches!(
             intent.kind,
             reconcile::ResumeKind::OperatorContinuation | reconcile::ResumeKind::Continuation
@@ -8982,6 +9032,8 @@ async fn run_service_standalone(
         state_lock::StateLock::acquire(&state_lock::default_lock_path(&config.app_root))
             .context("failed to acquire state lock — is the daemon running?")?,
     );
+    ryeos_state::settle_node_config_quarantine_leftovers(&config.app_root)
+        .context("settle node-config quarantine leftovers before loading node config")?;
     bootstrap::verify_initialized(config)?;
 
     let identity = NodeIdentity::load(&config.node_signing_key_path)?;
@@ -9362,6 +9414,7 @@ async fn run_service_standalone(
             Arc::new(extensions)
         },
         write_barrier: Arc::new(write_barrier),
+        state_tasks: Default::default(),
         started_at: Instant::now(),
         started_at_iso: lillux::time::iso8601_now(),
         catalog_health: state::CatalogHealth {
@@ -10880,6 +10933,7 @@ mod node_capability_report_reader_tests {
             capacity: Default::default(),
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+            secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
         };
         report
             .sign(identity.signing_key())
@@ -11008,5 +11062,40 @@ mod node_capability_report_reader_tests {
             ryeos_app::node_requirement_admission::is_report_unreadable(&error),
             "{error:#}"
         );
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
+#[cfg(test)]
+mod quarantine_settlement_order_tests {
+    /// Both start paths hold the state lock, then settle node-config
+    /// quarantine leftovers, and only then load node configuration. The
+    /// production text excludes comments, strings and test modules, so the
+    /// markers match code only.
+    #[test]
+    fn node_config_leftovers_settle_before_the_first_node_config_load() {
+        let production =
+            super::rust_source_text::production_text("daemon main", include_str!("main.rs"));
+        let settle = "settle_node_config_quarantine_leftovers(";
+        let lock_markers = [
+            "let state_lock = state_lock::StateLock::acquire_with_timeout(",
+            "let standalone_state_lock = Arc::new(",
+        ];
+        let load_markers = [
+            "bootstrap::load_node_config_two_phase_with_host_runtime(",
+            "bootstrap::load_node_config_two_phase_standalone(",
+        ];
+        for (lock, load) in lock_markers.iter().zip(load_markers) {
+            let lock_at = production.find(lock).expect(lock);
+            let settle_at = production[lock_at..]
+                .find(settle)
+                .expect("settle after lock")
+                + lock_at;
+            let load_at = production.find(load).expect(load);
+            assert!(lock_at < settle_at && settle_at < load_at, "{load}");
+        }
     }
 }

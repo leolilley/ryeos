@@ -95,6 +95,11 @@ on:
         required: false
         default: ""
         type: string
+      rust_src:
+        description: "browser-package only: install the rust-src component before the build, so the sysroot sources exist on disk as they do on a developer machine (the package must come out byte-identical with and without it)"
+        required: false
+        default: false
+        type: boolean
       sccache:
         description: "auto uses sccache and falls back to plain rustc if its server does not start; off builds with plain rustc from the start"
         required: false
@@ -143,6 +148,10 @@ jobs:
           components: rustfmt, clippy
           targets: wasm32-unknown-unknown
 
+      - name: Install the rust-src component
+        if: ${{ inputs.command == 'browser-package' && inputs.rust_src }}
+        run: rustup component add rust-src
+
       - name: Install cargo-nextest
         if: ${{ inputs.command == 'gate' }}
         uses: taiki-e/install-action@e658debeddbabf20b2b866d9235eb08a2375b1ad # nextest
@@ -158,7 +167,7 @@ jobs:
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           key: workspace-crates-v1
-          cache-workspace-crates: true
+          cache-workspace-crates: false
           save-if: false
           workspaces: |
             . -> target
@@ -284,6 +293,9 @@ jobs:
           {
             echo "### Browser package"
             echo "branch \`${GITHUB_SHA}\`; recorded source_digest \`$after\` (was \`$before\`)."
+            wasm_sha="$(gzip -dc crates/clients/rune/pkg/ryeos_rune_bg.wasm.gz | sha256sum | awk '{print $1}')"
+            echo "rust-src installed: ${{ inputs.rust_src }}; wasm sha256 \`$wasm_sha\`."
+            echo "wasm path strings: \`.rustup\` $(gzip -dc crates/clients/rune/pkg/ryeos_rune_bg.wasm.gz | grep -a -c '\.rustup' || true), \`rustlib/src\` $(gzip -dc crates/clients/rune/pkg/ryeos_rune_bg.wasm.gz | grep -a -c 'rustlib/src' || true)."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the browser package
