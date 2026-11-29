@@ -65,9 +65,6 @@ pub struct IndexEntry {
     /// manifest: one grammar, order and limit with the manifest field. A hint
     /// for planning; the puller judges the manifest it fetches.
     pub requires: Vec<BundleRequirement>,
-    /// `<major>.<minor>` of the node build that serves it. A puller on another
-    /// series refuses before any fetch.
-    pub node_major_minor: String,
     /// RFC 3339 UTC: the record's `not_after`.
     pub not_after: String,
 }
@@ -120,18 +117,6 @@ fn is_version(value: &str) -> bool {
         && crate::bundle_requirement::is_canonical_version(value)
 }
 
-fn is_major_minor(value: &str) -> bool {
-    let mut parts = value.split('.');
-    matches!(
-        (parts.next(), parts.next(), parts.next()),
-        (Some(major), Some(minor), None)
-            if !major.is_empty()
-                && !minor.is_empty()
-                && major.bytes().all(|b| b.is_ascii_digit())
-                && minor.bytes().all(|b| b.is_ascii_digit())
-    )
-}
-
 impl PublicationIndexBody {
     /// The canonical JSON the node signs.
     pub fn canonical(&self) -> Result<String, IndexRefusal> {
@@ -182,9 +167,6 @@ impl PublicationIndexBody {
             }
             if !is_name(&entry.name) || !is_version(&entry.version) {
                 return malformed("an entry name or version is not canonical");
-            }
-            if !is_major_minor(&entry.node_major_minor) {
-                return malformed("an entry node_major_minor is not `<major>.<minor>`");
             }
             if let Err(error) = validate_requirements(&entry.requires) {
                 return Err(IndexRefusal::Malformed(format!(
@@ -349,7 +331,6 @@ mod tests {
             version: version.to_owned(),
             publisher: "ab".repeat(32),
             requires: Vec::new(),
-            node_major_minor: "0.5".to_owned(),
             not_after: lillux::time::iso8601_from_unix_secs(NOW + 86_400),
         }
     }

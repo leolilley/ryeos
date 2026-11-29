@@ -118,16 +118,6 @@ fn a_full_limiter_answers_publication_busy_and_frees_with_the_slot() {
 }
 
 #[test]
-fn a_bundle_version_has_a_major_and_minor_or_none() {
-    assert_eq!(major_minor("0.5.102").as_deref(), Some("0.5"));
-    assert_eq!(major_minor("v1.2.3-ple.4").as_deref(), Some("1.2"));
-    assert_eq!(major_minor("0.6.0-ple.1").as_deref(), Some("0.6"));
-    assert_eq!(major_minor("7"), None);
-    assert_eq!(major_minor("a.b.c"), None);
-    assert_eq!(major_minor(""), None);
-}
-
-#[test]
 fn the_index_sequence_moves_only_when_the_entries_change_and_survives_a_restart() {
     let app_root = tempfile::TempDir::new().unwrap();
     std::fs::create_dir_all(
