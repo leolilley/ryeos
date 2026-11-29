@@ -69,6 +69,7 @@ impl NodePolicyTable {
             Box::new(sections::authorization::NodeAuthorizationPolicySection),
             Box::new(sections::bundle_publication::BundlePublicationPolicySection),
             Box::new(sections::bundle_staging::BundleStagingPolicySection),
+            Box::new(sections::client_address::ClientAddressPolicySection),
             Box::new(sections::command_registration::CommandRegistrationPolicySection),
             Box::new(sections::event_storage::EventStoragePolicySection),
             Box::new(sections::execution::NodeExecutionPolicySection),
@@ -79,10 +80,12 @@ impl NodePolicyTable {
             Box::new(sections::isolation::IsolationPolicySection),
             Box::new(sections::launch_trust::NodeLaunchTrustPolicySection),
             Box::new(sections::maintenance::NodeMaintenancePolicySection),
+            Box::new(sections::membership::MembershipPolicySection),
             Box::new(sections::native_capacity::NodeNativeCapacityPolicySection),
             Box::new(sections::object_closure::NodeObjectClosurePolicySection),
             Box::new(sections::persistent_sessions::PersistentSessionPolicySection),
             Box::new(sections::provider_environment::ProviderEnvironmentPolicySection),
+            Box::new(sections::public_routes::PublicRoutesPolicySection),
             Box::new(sections::publication::PublicationPolicySection),
             Box::new(sections::publication_lane::PublicationLanePolicySection),
             Box::new(sections::sealed_vault_names::SealedVaultNamesPolicySection),
@@ -198,6 +201,16 @@ impl NodePolicySnapshot {
     }
 }
 
+impl NodePolicySnapshot {
+    /// This snapshot with one test record replacing the record of the same
+    /// section, or added when the section is absent.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_test_record(mut self, record: Arc<dyn ErasedNodePolicy>) -> Self {
+        self.records.insert(record.section_name(), record);
+        self
+    }
+}
+
 /// The shipped `launch_trust` policy record, admitting nothing beyond each
 /// kind's default. Exact test snapshots include it wherever a launch is judged.
 pub fn default_launch_trust_record() -> Arc<dyn ErasedNodePolicy> {
@@ -249,6 +262,17 @@ pub fn shipped_thread_attachments_record() -> Arc<dyn ErasedNodePolicy> {
 /// lifetimes. Exact test snapshots include it wherever a grant is issued.
 pub fn default_authorization_record() -> Arc<dyn ErasedNodePolicy> {
     Arc::new(sections::authorization::NodeAuthorizationPolicy::standard())
+}
+
+/// A `client_address` policy record that trusts no proxy: the socket peer is
+/// the address. Exact test snapshots include it wherever a request is
+/// dispatched.
+pub fn shipped_client_address_record() -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::client_address::ClientAddressPolicy {
+        schema: 1,
+        trusted_proxies: Vec::new(),
+        header: sections::client_address::ClientAddressHeader::Forwarded,
+    })
 }
 
 /// Compile one already validated raw generation through every registered

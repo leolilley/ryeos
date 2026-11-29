@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-28T04:38:52Z:37e5da92cc477103aee3d91c04c25b4bc5bbb138b18a1a4f3f3a031e494ed969:1JlTT0dtFy9gLjUHGxHgFFWcBpjzK4mVQEWKi3p2N8JZsl/5Su9MXrlls7URxy5PXRsMms5btQRsAiaxX/OzDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T11:34:13Z:d0a04e47ddb6b7615652fdc4724306c1ca97663d0fda271b6e76fb770156f73a:7uqHXtXzbuYVT/RAJ4WllDVC0NL/wZ5QC47VWhAmXmPxRwYKC0ZPRxCeEB9OnesxBQrbJkTMNXuY6ysbw50xAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -181,6 +181,13 @@ policies:
     # `refuse` is final. A class not listed is refused, so no class is accepted
     # until it is listed `allow` here.
     classes: {}
+  public_routes:
+    schema: 1
+    # The keyless routes of the public page this node serves, by route id,
+    # with the bytes each may send in a day and the requests it may work on
+    # at once. A route not named here is not served. Empty on every node but
+    # the public node.
+    routes: {}
   publication:
     schema: 1
     # What this node publishes to strangers. daily_bytes caps the bytes the
@@ -306,6 +313,13 @@ policies:
     admission_enabled: false
     admission_token_ttl_secs: null
     allow_loopback_http: true
+  membership:
+    schema: 1
+    classes: {}
+  client_address:
+    schema: 1
+    trusted_proxies: []
+    header: forwarded
   isolation:
     schema: 1
     policy:
@@ -410,12 +424,13 @@ policies:
   # only one issued without an expiry. warn_before_secs (14 days) is how
   # early `ryeos node doctor` reports a grant as expiring.
   authorization:
-    schema: 1
+    schema: 2
     max_lifetime_secs:
       local_client: 31536000
       remote_node: 7776000
       remote_principal: 2592000
     warn_before_secs: 1209600
+    single_use_grant_max_lifetime_secs: 86400
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:

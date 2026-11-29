@@ -2142,12 +2142,17 @@ async fn adopt_authorized(
     let task_state = (*state).clone();
     let task_id = operation.successor_placement_thread_id.clone();
     let (handoff, ready) = ryeos_executor::execution::launch::LaunchHandoff::channel();
-    let task = tokio::spawn(async move {
-        ryeos_executor::execution::launch::launch_prepared_machine_successor_with_handoff(
-            task_state, &task_id, prepared, &handoff,
-        )
-        .await
-    });
+    let task = state
+        .state_tasks
+        .spawn(async move {
+            ryeos_executor::execution::launch::launch_prepared_machine_successor_with_handoff(
+                task_state, &task_id, prepared, &handoff,
+            )
+            .await
+        })
+        .map_err(|_| {
+            internal("the daemon is shutting down; the adoption successor was not launched")
+        })?;
     let ready_thread_id = await_worker_adoption_handoff(task, ready).await?;
     if ready_thread_id != operation.successor_placement_thread_id {
         return Err(internal(

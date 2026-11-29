@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-28T04:38:52Z:26c47bb428c053783c2e0ba0f6defbdb40bcab1d9657045710381d1cb0a8c70c:4YXVoTCqCx7WpX4JkZlnpFaCjlliOUODIZC2LVw4k8btFuN1ncbglq+q+p4Fmexgz6HaHHVYTk1Q1xoTqysKAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T11:34:13Z:d574cdbc1fd5407f43d07ec548b87681a8e9b758cd5b881f1c0c4c943cb88f5f:zfez8MGhWRD5D0Jl4sBrdDU33MXWKwR7+Ou5EcD+dhhoqJWlNxIwjEqS2WJvt+TcddR0Utkfw3Av6KKsTn2NAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -192,6 +192,13 @@ policies:
     # `refuse` is final. A class not listed is refused, so no class is accepted
     # until it is listed `allow` here.
     classes: {}
+  public_routes:
+    schema: 1
+    # The keyless routes of the public page this node serves, by route id,
+    # with the bytes each may send in a day and the requests it may work on
+    # at once. A route not named here is not served. Empty on every node but
+    # the public node.
+    routes: {}
   publication:
     schema: 1
     # What this node publishes to strangers. daily_bytes caps the bytes the
@@ -317,6 +324,13 @@ policies:
     admission_enabled: false
     admission_token_ttl_secs: null
     allow_loopback_http: true
+  membership:
+    schema: 1
+    classes: {}
+  client_address:
+    schema: 1
+    trusted_proxies: []
+    header: forwarded
   isolation:
     schema: 1
     policy:
@@ -425,12 +439,13 @@ policies:
   # only one issued without an expiry. warn_before_secs (14 days) is how
   # early `ryeos node doctor` reports a grant as expiring.
   authorization:
-    schema: 1
+    schema: 2
     max_lifetime_secs:
       local_client: 31536000
       remote_node: 7776000
       remote_principal: 2592000
     warn_before_secs: 1209600
+    single_use_grant_max_lifetime_secs: 86400
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:

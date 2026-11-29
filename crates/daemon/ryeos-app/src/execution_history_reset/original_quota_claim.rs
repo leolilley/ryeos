@@ -5280,12 +5280,14 @@ mod clock_controls {
 
     #[test]
     fn genuine_copy_interval_drains_without_renewal_and_missing_aggregate_refuses() {
+        let serial = lillux_sqlite::test_host::serial();
         let tmp = tempfile::tempdir().unwrap();
         let name = OsStr::new("runtime.sqlite3");
         std::fs::write(tmp.path().join(name), b"original bytes").unwrap();
         let source = PinnedDirectory::open(tmp.path()).unwrap().unwrap();
         let namespace = source.lock_exclusive().unwrap();
         let (_lock, claim, work) = crate::execution_history_reset::fixture_inspection_claim(
+            &serial,
             &source,
             &namespace,
             &tmp.path().join(name),

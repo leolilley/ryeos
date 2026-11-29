@@ -441,7 +441,12 @@ fn submit_operation_with_status(
     if let Some(attempt_id) = submitted.attempt_id {
         let task_state = Arc::clone(&state);
         let task_job_id = job_id.clone();
-        tokio::spawn(async move {
+        let refused_attempt_id = attempt_id.clone();
+        // Spawned through the state-task tracker so shutdown joins it. The
+        // attempt is already claimed as running, and a dropped future would
+        // leave it running forever, so a refused spawn settles it as a
+        // retryable failure.
+        let spawned = state.state_tasks.spawn(async move {
             if let Err(error) =
                 execute_claimed_operation(task_state, activation, operation, attempt_id).await
             {
@@ -452,6 +457,22 @@ fn submit_operation_with_status(
                 );
             }
         });
+        if spawned.is_err() {
+            let detail = "the daemon is shutting down; the activation attempt was not started";
+            if let Err(error) = settle_retryable_attempt_failure(
+                &state,
+                &job_id,
+                &refused_attempt_id,
+                detail.to_owned(),
+            ) {
+                tracing::error!(
+                    job_id = %job_id,
+                    %error,
+                    "failed to settle a managed activation attempt refused at shutdown"
+                );
+            }
+            return Err(typed_refusal("daemon_shutting_down", 503, detail).into());
+        }
     }
     Ok(ActivationSubmission {
         response,
@@ -1102,6 +1123,10 @@ fn reconcile_activation_cache(cache: &lillux::PinnedDirectory) -> Result<()> {
                 entry.path().display()
             ),
             lillux::SecureTempOwnership::NotTemp => {
+                // A live remove_if_same may own a file under Lillux's quarantine name; skip it.
+                if lillux::is_quarantine_leftover_name(entry.name()) {
+                    continue;
+                }
                 bail!("managed activation cache contains an unexpected entry")
             }
         }
@@ -3293,6 +3318,27 @@ mod tests {
         );
         assert!(cache.open_regular(retired_format, false).unwrap().is_some());
         assert!(cache.open_regular(foreign_name, false).unwrap().is_some());
+    }
+
+    #[test]
+    fn cache_reconciliation_skips_exact_quarantine_name_but_refuses_near_miss() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = lillux::PinnedDirectory::open(root.path()).unwrap().unwrap();
+        let exact = OsStr::new(".ryeos-quarantine.4242.1.YS5qc29u");
+        cache.open_regular_create(exact, true, true, 0o600).unwrap();
+        reconcile_activation_cache(&cache).unwrap();
+        assert!(cache.open_regular(exact, false).unwrap().is_some());
+
+        cache
+            .open_regular_create(
+                OsStr::new(".ryeos-quarantine.4242.01.YS5qc29u"),
+                true,
+                true,
+                0o600,
+            )
+            .unwrap();
+        let error = reconcile_activation_cache(&cache).unwrap_err();
+        assert!(error.to_string().contains("unexpected entry"), "{error:#}");
     }
 
     #[test]

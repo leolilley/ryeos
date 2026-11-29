@@ -3,8 +3,12 @@
 //! may see nothing. A service with neither is refused to that caller at run
 //! time, so a new service that forgets its block fails here instead of in the
 //! browser.
+//!
+//! The same file holds the three-way guard: every service is operator-only,
+//! owner-filtered or node-public in `service_classes.toml`, and the handler's
+//! own production text must bear the class out (the table section below).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 #[path = "../../../../tests/support/rust_source_text.rs"]
@@ -1095,4 +1099,1515 @@ fn the_publication_services_disclose_nothing_to_a_non_operator() {
             "{name}: the capability requirement must stay"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// The three-way service table.
+//
+// Every service is operator-only, owner-filtered or node-public, and the class
+// is data in `service_classes.toml`, not a field of the service item. The
+// guard reads the handler's own production text, so a `disclosure: {}` block
+// alone (which refuses the answer only after the handler has run) never
+// counts as an operator check.
+// ---------------------------------------------------------------------------
+
+/// Calls that refuse every key but the admitted operator. A handler whose
+/// text names none of them has not judged the caller before it acts.
+const OPERATOR_CHECKS: &[&str] = &[
+    "require_admitted_operator(",
+    "require_admitted_operator_or_this_node(",
+    "require_local_configured_operator(",
+    "require_local_operator_seat(",
+    "operator_caller(",
+    "require_operator(",
+    "require_operator_call(",
+];
+
+/// The only services allowed a public (keyless) tier. Each answers a caller
+/// holding no key, so each carries a written limit on what it may say.
+const KEYLESS: &[&str] = &[
+    "admission/claim",
+    "health/status",
+    "identity/public_key",
+    "ui/launch",
+];
+
+/// Where service handlers live. A service's handler file is the one file
+/// here that registers its `endpoint`.
+const HANDLER_DIRS: &[&str] = &[
+    "crates/daemon/ryeos-api/src/handlers",
+    "crates/daemon/ryeos-ui/src/handlers",
+];
+
+/// The keys an entry of `service_classes.toml` may carry.
+const ENTRY_KEYS: &[&str] = &[
+    "class",
+    "handler_fns",
+    "gate_in",
+    "filter",
+    "reason",
+    "operator_tier_leaves",
+];
+
+/// Most gaps the list below may hold. Lower it when a gap is removed; raising
+/// it is a reviewed edit.
+const GAP_CEILING: usize = 71;
+
+/// Classifications that do not hold on this tree yet: (service, check that
+/// fails, what does not hold and what is owed, the fixing branch, date listed).
+/// The fixing branch is `work/<name>` for a branch that makes the check hold,
+/// or the literal `none` when no branch does yet. The list can only shrink:
+/// the guard fails when a listed gap now holds, when a check fails with no
+/// entry here, and when a fixing branch is neither `none` nor `work/<name>`.
+const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "admission/attestations-for-subject",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "admission/attestations-for-subject",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "admission/status",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "admission/status",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "admission/submit",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "admission/submit",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "bundle-catalog/export-recovery",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "bundle-catalog/export-recovery",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "bundle/export",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "bundle/export",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "bundle/smoke",
+        "no_operator_check",
+        "the handler judges disclosure_class_for only for the graph's own disclosure; no operator check precedes the smoke run; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "commands/dispatch",
+        "filter_absent:AuthorizationPolicy::require_all(",
+        "the group-token listing path has no capability filter: `AuthorizationPolicy::require_all(` (the filter commands/list applies) is not called by the handler; owed: filter the group-token listing to the caller",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "credential-profiles/confirm",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "credential-profiles/create",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "credential-profiles/list",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "credential-profiles/revoke",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "external-content/qualify-content",
+        "no_operator_check",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "external-content/run-product-qualification-worker",
+        "no_operator_check",
+        "its operator gate sits one layer below the handler and the guard cannot name it; the operator check is owed first in the handler; owed: operator check first in the handler (not on work/ih2-act-before-refusal)",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "node/journal",
+        "no_operator_check",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "node/locality/groups",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "node/locality/groups",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "node/status",
+        "principal_tier_lists_operator_leaf:/accounting",
+        "the principal tier still lists `/accounting`, which belongs to an operator tier; owed: move the bind address and accounting to an operator tier",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "node/status",
+        "principal_tier_lists_operator_leaf:/bind",
+        "the principal tier still lists `/bind`, which belongs to an operator tier; owed: move the bind address and accounting to an operator tier",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "objects/get-any",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "objects/stage-chunk",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "offline-operations/status",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "offline-operations/status",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "records/get",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "records/get",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "records/kinds",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "records/kinds",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "records/list",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "records/list",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/admit",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/admit",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/bundle-install",
+        "no_operator_check",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/descriptor",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/import-admitted-head",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/import-admitted-head",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/import-admitted-root-advanced",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/import-admitted-root-advanced",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/list",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/list",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/project-status",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/status",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/status",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/sync-admitted-heads",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/sync-admitted-heads",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/sync-project-ai",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "remote/threads",
+        "no_operator_check",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "system/routes",
+        "no_operator_check",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "threads/accounting/summary",
+        "no_operator_check",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "trust/list",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "trust/list",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "trust/show",
+        "no_operator_check",
+        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "ui/launch/mint",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "ui/ryeos-ui/remotes/list",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "ui/ryeos-ui/remotes/list",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "ui/ryeos-ui/remotes/probe",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "ui/ryeos-ui/remotes/probe",
+        "no_operator_check",
+        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "ui/sessions/revoke",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "worker-executions/approvals",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "worker-executions/checkpoint",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "worker-executions/command-observation",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "worker-executions/handoff",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "worker-executions/handoff-preflight",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "worker-executions/resolve-approval",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "worker-executions/resume",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "worker-executions/start-candidate-evaluation",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "worker-executions/terminate",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+    (
+        "worker-executions/validate-candidate-closure-and-base",
+        "disclosure_not_operator_only",
+        "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
+        "none",
+        "2026-11-29",
+    ),
+];
+
+/// Filter calls that show the service acts as, or for, the caller (an
+/// outbound call under the caller's delegation, a push origin or source node
+/// authenticated by its key, an execution authorised for the caller) rather
+/// than narrowing a result to rows the caller owns.
+const WEAK_FILTER_CALLS: &[&str] = &[
+    "authenticate_push_origin(",
+    "authorize_execution_refs(",
+    "caller_fingerprint(",
+    "delegator_fingerprint(",
+    "named_remote_client(",
+    "owner_principal(",
+    "require_authenticated_source_node(",
+    "resolve_admitted(",
+];
+
+/// Owner-filtered services whose only proof is a weak filter call. Each must
+/// be read, handler by handler, before members are admitted: the class is
+/// recorded, but the filter does not yet show that a member sees only what is
+/// its own. Adding to this list is a reviewed edit: the test below derives the
+/// set from the table and requires exact agreement.
+const WEAKER_OWNER_PROOF: &[&str] = &[
+    "endorsements/list",
+    "endorsements/record",
+    "endorsements/revoke",
+    "external-content/accept-qualification-testimony",
+    "external-content/product-accept",
+    "external-content/product-offer",
+    "items/revised",
+    "remote/admit-principal",
+    "remote/authorize",
+    "remote/delegate",
+    "remote/delegation-list",
+    "remote/delegation-revoke",
+    "remote/execute",
+    "remote/offline-operations-facts",
+    "remote/offline-operations-status",
+    "remote/offline-operations-submit",
+    "remote/pull",
+    "remote/push",
+    "remote/revoke",
+    "remote/run",
+    "remote/thread-status",
+    "remote/vault-delete",
+    "remote/vault-list",
+    "remote/vault-set",
+    "worker-placements/abort",
+    "worker-placements/adopt",
+    "worker-placements/preflight",
+    "worker-placements/prepare",
+];
+
+/// `source` with comments, string literals and character literals blanked, so
+/// a marker named only in prose or in text never counts. Length in characters
+/// and every newline are kept, and the result is ASCII.
+fn code_only(source: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let length = chars.len();
+    let mut out: Vec<char> = chars
+        .iter()
+        .map(|c| if c.is_ascii() { *c } else { ' ' })
+        .collect();
+    fn blank(out: &mut [char], from: usize, to: usize) {
+        for slot in out.iter_mut().take(to).skip(from) {
+            if *slot != '\n' {
+                *slot = ' ';
+            }
+        }
+    }
+    let identifier = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut index = 0;
+    while index < length {
+        let current = chars[index];
+        let next = chars.get(index + 1).copied();
+        let previous = if index == 0 {
+            None
+        } else {
+            Some(chars[index - 1])
+        };
+        if current == '/' && next == Some('/') {
+            let start = index;
+            while index < length && chars[index] != '\n' {
+                index += 1;
+            }
+            blank(&mut out, start, index);
+        } else if current == '/' && next == Some('*') {
+            let start = index;
+            let mut depth = 0_usize;
+            while index < length {
+                if chars[index] == '/' && chars.get(index + 1) == Some(&'*') {
+                    depth += 1;
+                    index += 2;
+                } else if chars[index] == '*' && chars.get(index + 1) == Some(&'/') {
+                    depth = depth.saturating_sub(1);
+                    index += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    index += 1;
+                }
+            }
+            blank(&mut out, start, index);
+        } else if current == 'r'
+            && previous.is_none_or(|p| !identifier(p) || p == 'b')
+            && raw_string_hashes(&chars, index).is_some()
+        {
+            let hashes = raw_string_hashes(&chars, index).unwrap_or(0);
+            let open = index + 1 + hashes + 1;
+            let mut close = open;
+            loop {
+                if close >= length {
+                    break;
+                }
+                if chars[close] == '"'
+                    && (1..=hashes).all(|offset| chars.get(close + offset) == Some(&'#'))
+                {
+                    break;
+                }
+                close += 1;
+            }
+            blank(&mut out, open, close);
+            index = (close + 1 + hashes).min(length);
+        } else if current == '"' {
+            let start = index + 1;
+            index += 1;
+            while index < length {
+                if chars[index] == '\\' {
+                    index += 2;
+                } else if chars[index] == '"' {
+                    break;
+                } else {
+                    index += 1;
+                }
+            }
+            blank(&mut out, start, index.min(length));
+            index += 1;
+        } else if current == '\'' {
+            if next == Some('\\') {
+                let mut close = index + 3;
+                while close < length && close < index + 14 && chars[close] != '\'' {
+                    close += 1;
+                }
+                if close < length && chars[close] == '\'' {
+                    blank(&mut out, index + 1, close);
+                    index = close + 1;
+                } else {
+                    index += 1;
+                }
+            } else if chars.get(index + 2) == Some(&'\'') && next != Some('\'') {
+                blank(&mut out, index + 1, index + 2);
+                index += 3;
+            } else {
+                index += 1;
+            }
+        } else {
+            index += 1;
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// The number of `#` in a raw string opener (`r"`, `r#"`, ...) at `index`.
+fn raw_string_hashes(chars: &[char], index: usize) -> Option<usize> {
+    let mut at = index + 1;
+    let mut hashes = 0;
+    while chars.get(at) == Some(&'#') {
+        hashes += 1;
+        at += 1;
+    }
+    (chars.get(at) == Some(&'"')).then_some(hashes)
+}
+
+fn identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Where the item that starts at `start` ends: at the `;` that closes it, or
+/// at the `}` that returns the nesting to zero.
+fn item_end(code: &str, start: usize) -> usize {
+    let bytes = code.as_bytes();
+    let mut depth = 0_i64;
+    let mut index = start;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return index + 1;
+                }
+            }
+            b';' if depth == 0 => return index + 1,
+            _ => {}
+        }
+        index += 1;
+    }
+    bytes.len()
+}
+
+/// The text of the first `fn`, `const` or `static` item called `name` in
+/// `code` (already reduced by `code_only`).
+fn item_body<'a>(code: &'a str, name: &str) -> Option<&'a str> {
+    let bytes = code.as_bytes();
+    let mut best: Option<usize> = None;
+    for keyword in ["fn", "const", "static"] {
+        let mut from = 0;
+        while let Some(found) = code[from..].find(keyword) {
+            let at = from + found;
+            from = at + keyword.len();
+            if at > 0 && identifier_byte(bytes[at - 1]) {
+                continue;
+            }
+            let mut name_at = at + keyword.len();
+            if name_at >= bytes.len() || !bytes[name_at].is_ascii_whitespace() {
+                continue;
+            }
+            while name_at < bytes.len() && bytes[name_at].is_ascii_whitespace() {
+                name_at += 1;
+            }
+            let name_end = name_at + name.len();
+            if code[name_at..].starts_with(name)
+                && (name_end >= bytes.len() || !identifier_byte(bytes[name_end]))
+            {
+                best = Some(best.map_or(at, |earlier| earlier.min(at)));
+                break;
+            }
+        }
+    }
+    best.map(|start| &code[start..item_end(code, start)])
+}
+
+/// Whether `body` calls `name`: `name(`, `name::<..>(`, or names it as a
+/// handler or an argument. With no `qualifier` the call is bare or
+/// `Self::`/`self::`; with one it is `qualifier::name`. A method call
+/// (`.name(`) is never a call of the free item.
+fn calls_item(body: &str, name: &str, qualifier: Option<&str>) -> bool {
+    let bytes = body.as_bytes();
+    let mut from = 0;
+    while let Some(found) = body[from..].find(name) {
+        let at = from + found;
+        let end = at + name.len();
+        from = at + 1;
+        if at > 0 && identifier_byte(bytes[at - 1]) {
+            continue;
+        }
+        if end < bytes.len() && identifier_byte(bytes[end]) {
+            continue;
+        }
+        let before = body[..at].trim_end();
+        let after = body[end..].trim_start();
+        if before.ends_with('.') {
+            continue;
+        }
+        let called = after.starts_with('(') || after.starts_with("::<");
+        let by_reference = before.ends_with("handler:");
+        let as_argument = (before.ends_with(',') || before.ends_with('('))
+            && (after.starts_with(')') || after.starts_with(','));
+        if !(called || by_reference || as_argument) {
+            continue;
+        }
+        if let Some(path) = before.strip_suffix("::") {
+            let head = path.trim_end();
+            let segment: String = head
+                .chars()
+                .rev()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect::<Vec<char>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let wanted = match qualifier {
+                None => segment == "Self" || segment == "self",
+                Some(module) => segment == module,
+            };
+            if wanted {
+                return true;
+            }
+            continue;
+        }
+        if qualifier.is_none() {
+            return true;
+        }
+    }
+    false
+}
+
+/// The production code of one file, with comments and literals blanked.
+fn production_code(relative: &str) -> String {
+    let source = std::fs::read_to_string(repo().join(relative))
+        .unwrap_or_else(|error| panic!("{relative}: {error}"));
+    code_only(&rust_source_text::production_text(relative, &source))
+}
+
+/// The module a file is named by in a path: its stem, or its directory for a
+/// `mod.rs`.
+fn module_name(relative: &str) -> String {
+    let path = Path::new(relative);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    if stem == "mod" {
+        path.parent()
+            .and_then(|parent| parent.file_name())
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_owned()
+    } else {
+        stem.to_owned()
+    }
+}
+
+/// Every handler source file with its production text (strings kept), so a
+/// service's endpoint literal can be found in the file that registers it.
+fn handler_sources() -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for dir in HANDLER_DIRS {
+        let mut names: Vec<String> = std::fs::read_dir(repo().join(dir))
+            .unwrap_or_else(|error| panic!("{dir}: {error}"))
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+            .filter(|name| name.ends_with(".rs"))
+            .collect();
+        names.sort();
+        for name in names {
+            let relative = format!("{dir}/{name}");
+            let source = std::fs::read_to_string(repo().join(&relative)).unwrap();
+            let text = rust_source_text::production_text(&relative, &source);
+            found.push((relative, text));
+        }
+    }
+    found
+}
+
+/// The handler files that register `endpoint`: a line that is the quoted
+/// endpoint alone (a descriptor macro), an `endpoint:` field, or an
+/// `ENDPOINT` constant.
+fn files_registering(endpoint: &str, sources: &[(String, String)]) -> Vec<String> {
+    sources
+        .iter()
+        .filter(|(_, text)| registration_offset(endpoint, text).is_some())
+        .map(|(relative, _)| relative.clone())
+        .collect()
+}
+
+/// The byte offset of the line in `text` that registers `endpoint`.
+fn registration_offset(endpoint: &str, text: &str) -> Option<usize> {
+    let quoted = format!("\"{endpoint}\"");
+    let alone = format!("\"{endpoint}\",");
+    let mut from = 0;
+    while let Some(found) = text[from..].find(&quoted) {
+        let at = from + found;
+        from = at + quoted.len();
+        let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
+        let stop = text[at..]
+            .find('\n')
+            .map_or(text.len(), |newline| at + newline);
+        let line = text[start..stop].trim();
+        if line == alone || line.contains("endpoint:") || line.contains("ENDPOINT") {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// The registration of a service: the braces or parentheses that enclose its
+/// endpoint (a descriptor struct, or a descriptor macro call together with the
+/// macro's definition). `production` is the file's production text and `code`
+/// its `code_only` form. An endpoint declared as a constant is found where the
+/// descriptor sets `endpoint:` to that constant.
+fn registration_text(production: &str, code: &str, endpoint: &str) -> Option<String> {
+    let at = registration_offset(endpoint, production)?;
+    let line_start = production[..at]
+        .rfind('\n')
+        .map_or(0, |newline| newline + 1);
+    let line_stop = production[at..]
+        .find('\n')
+        .map_or(production.len(), |newline| at + newline);
+    let line = production[line_start..line_stop].trim();
+    let bytes = code.as_bytes();
+    // `code` is ASCII with one character per source character.
+    let mut position = production[..at].chars().count();
+    let declaration = ["pub(crate) ", "pub(super) ", "pub "]
+        .iter()
+        .find_map(|prefix| line.strip_prefix(prefix))
+        .unwrap_or(line);
+    if let Some(rest) = declaration.strip_prefix("const ") {
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        let mut from = 0;
+        let mut found_use = None;
+        while let Some(found) = code[from..].find(&name) {
+            let start = from + found;
+            let end = start + name.len();
+            from = end;
+            let bounded = (start == 0 || !identifier_byte(bytes[start - 1]))
+                && (end >= bytes.len() || !identifier_byte(bytes[end]));
+            if bounded && code[..start].trim_end().ends_with("endpoint:") {
+                found_use = Some(start);
+                break;
+            }
+        }
+        position = found_use?;
+    }
+    let mut depth = 0_usize;
+    let mut open = None;
+    let mut index = position as isize;
+    while index >= 0 {
+        match bytes[index as usize] {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' | b'{' => {
+                if depth == 0 {
+                    open = Some(index as usize);
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+        index -= 1;
+    }
+    let open = open?;
+    let mut depth = 0_usize;
+    let mut close = open;
+    while close < bytes.len() {
+        match bytes[close] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        close += 1;
+    }
+    let mut text = code[open..(close + 1).min(bytes.len())].to_owned();
+    let before = code[..open].trim_end();
+    if bytes[open] == b'(' && before.ends_with('!') {
+        let macro_name: String = before[..before.len() - 1]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect::<Vec<char>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let mut from = 0;
+        while let Some(found) = code[from..].find("macro_rules!") {
+            let start = from + found;
+            from = start + 1;
+            let rest = code[start + "macro_rules!".len()..].trim_start();
+            let after = rest.get(macro_name.len()..).and_then(|r| r.bytes().next());
+            if !macro_name.is_empty()
+                && rest.starts_with(&macro_name)
+                && after.is_none_or(|b| !identifier_byte(b))
+            {
+                text.push('\n');
+                text.push_str(&code[start..item_end(code, start)]);
+                break;
+            }
+        }
+    }
+    Some(text)
+}
+
+/// Whether the registration's handler is a closure written in place.
+/// Whether the descriptor's handler is a closure that does its own work. A
+/// closure whose body only delegates, `Box::pin(name(..))`, names its handler
+/// instead and is not inline.
+fn inline_closure(registration: &str) -> bool {
+    let Some(at) = registration.find("handler:") else {
+        return false;
+    };
+    let rest = registration[at + "handler:".len()..].trim_start();
+    let Some(after_open) = rest.strip_prefix('|') else {
+        return false;
+    };
+    let Some(close) = after_open.find('|') else {
+        return false;
+    };
+    let body = after_open[close + 1..].trim_start();
+    let Some(inner) = body.strip_prefix("Box::pin(") else {
+        return true;
+    };
+    let name_len = inner
+        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
+        .unwrap_or(inner.len());
+    let delegates =
+        name_len > 0 && inner[name_len..].starts_with('(') && &inner[..name_len] != "async";
+    !delegates
+}
+
+fn strings_of(entry: &toml::Value, key: &str) -> Vec<String> {
+    entry
+        .get(key)
+        .and_then(toml::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// What the table says that does not hold: structural errors (a malformed
+/// entry or a chain that does not link, never a gap) and failed checks, each
+/// as (service, check).
+struct TableOutcome {
+    structure: Vec<String>,
+    failures: BTreeSet<(String, String)>,
+}
+
+fn evaluate_table() -> TableOutcome {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/service_classes.toml");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path:?}: {error}"));
+    let table: toml::Value = text
+        .parse()
+        .unwrap_or_else(|error| panic!("service_classes.toml: {error}"));
+    let entries = table
+        .get("services")
+        .and_then(toml::Value::as_table)
+        .expect("service_classes.toml has a `services` table");
+    let mut structure = Vec::new();
+    let mut failures = BTreeSet::new();
+    let sources = handler_sources();
+    let handler_code: BTreeMap<String, String> = sources
+        .iter()
+        .map(|(relative, text)| (relative.clone(), code_only(text)))
+        .collect();
+    let mut gate_cache: BTreeMap<String, String> = BTreeMap::new();
+    let all = services();
+    for (name, body) in &all {
+        let name = name.clone();
+        let Some(entry) = entries.get(&name) else {
+            structure.push(format!("{name}: no entry in service_classes.toml"));
+            continue;
+        };
+        let class = entry
+            .get("class")
+            .and_then(toml::Value::as_str)
+            .unwrap_or("");
+        for key in entry.as_table().map(|t| t.keys()).into_iter().flatten() {
+            if !ENTRY_KEYS.contains(&key.as_str()) {
+                structure.push(format!("{name}: unknown key `{key}`"));
+            }
+        }
+        if !matches!(class, "operator_only" | "owner_filtered" | "node_public") {
+            structure.push(format!("{name}: class `{class}` is not one of the three"));
+            continue;
+        }
+        let mut fail = |check: String| {
+            failures.insert((name.clone(), check));
+        };
+
+        // The declared disclosure must agree with the class.
+        let block = body.get("disclosure");
+        let lists = |tier: &str| {
+            block
+                .and_then(|block| block.get(tier))
+                .and_then(Value::as_array)
+                .is_some_and(|items| !items.is_empty())
+        };
+        let declared_operator_only = block.is_some() && !lists("principal") && !lists("public");
+        if class == "operator_only" && !declared_operator_only {
+            fail("disclosure_not_operator_only".to_owned());
+        }
+        if class != "operator_only" && declared_operator_only {
+            fail("disclosure_operator_only_for_served_class".to_owned());
+        }
+        let keyless = KEYLESS.contains(&name.as_str());
+        if lists("public") && !keyless {
+            fail("public_tier_not_ruled_keyless".to_owned());
+        }
+        if keyless && class != "node_public" {
+            structure.push(format!("{name}: a keyless service is node_public"));
+        }
+
+        // A service no daemon handler serves is refused before any handler.
+        let availability = body
+            .get("availability")
+            .and_then(Value::as_str)
+            .unwrap_or("both");
+        if matches!(availability, "local" | "stopped_node") {
+            if class != "operator_only" {
+                structure.push(format!("{name}: `{availability}` is operator_only"));
+            }
+            continue;
+        }
+
+        // The handler's own text: its named items, then the gates it reaches.
+        let endpoint = body.get("endpoint").and_then(Value::as_str).unwrap_or("");
+        let files = files_registering(endpoint, &sources);
+        let [file] = files.as_slice() else {
+            structure.push(format!("{name}: endpoint `{endpoint}` is in {files:?}"));
+            continue;
+        };
+        let Some(code) = handler_code.get(file) else {
+            structure.push(format!("{name}: no source text for {file}"));
+            continue;
+        };
+        let Some(production) = sources
+            .iter()
+            .find(|(relative, _)| relative == file)
+            .map(|(_, text)| text.as_str())
+        else {
+            structure.push(format!("{name}: no source text for {file}"));
+            continue;
+        };
+        let Some(registration) = registration_text(production, code, endpoint) else {
+            structure.push(format!("{name}: no registration found in {file}"));
+            continue;
+        };
+        let functions = strings_of(entry, "handler_fns");
+        match functions.first() {
+            Some(first) => {
+                if !calls_item(&registration, first, None) {
+                    structure.push(format!(
+                        "{name}: the descriptor does not name `{first}` as its handler"
+                    ));
+                }
+            }
+            None => {
+                // With no handler of its own in the file, the descriptor's
+                // closure either does the work itself or delegates straight to
+                // the first item it reaches in another file.
+                let delegates_to_gate = strings_of(entry, "gate_in").first().is_some_and(|path| {
+                    let Some((file, item)) = path.rsplit_once("::") else {
+                        return false;
+                    };
+                    let module = std::path::Path::new(file)
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or_default();
+                    calls_item(&registration, item, Some(module))
+                        || calls_item(&registration, item, None)
+                });
+                if !inline_closure(&registration) && !delegates_to_gate {
+                    structure.push(format!(
+                        "{name}: no handler_fns, and the descriptor's handler is neither a closure doing its own work nor a call to its first gate_in item"
+                    ));
+                    continue;
+                }
+            }
+        }
+        let mut bodies: Vec<(String, String)> = vec![(file.clone(), registration)];
+        for function in &functions {
+            let Some(item) = item_body(code, function) else {
+                structure.push(format!("{name}: {function} is not an item of {file}"));
+                continue;
+            };
+            if !bodies
+                .iter()
+                .any(|(_, earlier)| calls_item(earlier, function, None))
+            {
+                structure.push(format!(
+                    "{name}: {function} is not called by an earlier item"
+                ));
+            }
+            bodies.push((file.clone(), item.to_owned()));
+        }
+        for gate in strings_of(entry, "gate_in") {
+            let Some((relative, function)) = gate.split_once("::") else {
+                structure.push(format!("{name}: gate_in `{gate}` is not path::item"));
+                continue;
+            };
+            let gate_code = gate_cache
+                .entry(relative.to_owned())
+                .or_insert_with(|| production_code(relative));
+            let Some(item) = item_body(gate_code, function) else {
+                structure.push(format!("{name}: {function} is not an item of {relative}"));
+                continue;
+            };
+            let module = module_name(relative);
+            if !bodies.iter().any(|(earlier_file, earlier)| {
+                calls_item(earlier, function, None)
+                    || (earlier_file != relative
+                        && calls_item(earlier, function, Some(module.as_str())))
+            }) {
+                structure.push(format!(
+                    "{name}: {function} is not called by an earlier item"
+                ));
+            }
+            bodies.push((relative.to_owned(), item.to_owned()));
+        }
+        let handler_text: String = bodies
+            .iter()
+            .map(|(_, item)| item.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        match class {
+            "operator_only" => {
+                if !OPERATOR_CHECKS
+                    .iter()
+                    .any(|marker| handler_text.contains(marker))
+                {
+                    fail("no_operator_check".to_owned());
+                }
+            }
+            "owner_filtered" => {
+                let filters = strings_of(entry, "filter");
+                if filters.is_empty() {
+                    structure.push(format!("{name}: owner_filtered names no filter"));
+                }
+                for filter in filters {
+                    if !handler_text.contains(&filter) {
+                        fail(format!("filter_absent:{filter}"));
+                    }
+                }
+            }
+            _ => {
+                let reason = entry.get("reason").and_then(toml::Value::as_str);
+                if reason.is_none_or(|reason| reason.trim().is_empty()) {
+                    structure.push(format!("{name}: node_public carries no reason"));
+                }
+                let principal: Vec<&str> = block
+                    .and_then(|block| block.get("principal"))
+                    .and_then(Value::as_array)
+                    .map(|items| items.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                for leaf in strings_of(entry, "operator_tier_leaves") {
+                    if principal.contains(&leaf.as_str()) {
+                        fail(format!("principal_tier_lists_operator_leaf:{leaf}"));
+                    }
+                }
+            }
+        }
+    }
+    let known: BTreeSet<&str> = all.iter().map(|(service, _)| service.as_str()).collect();
+    for name in entries.keys() {
+        if !known.contains(name.as_str()) {
+            structure.push(format!(
+                "{name}: the table names a service that does not exist"
+            ));
+        }
+    }
+    TableOutcome {
+        structure,
+        failures,
+    }
+}
+
+#[test]
+fn every_service_is_classified_exactly_once() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/service_classes.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    // A TOML parser refuses a repeated table, so one entry per name is
+    // guaranteed by the parse; the sets must then be the same.
+    let table: toml::Value = text.parse().expect("service_classes.toml parses");
+    let entries = table
+        .get("services")
+        .and_then(toml::Value::as_table)
+        .expect("a `services` table");
+    let listed: BTreeSet<String> = entries.keys().cloned().collect();
+    let items: BTreeSet<String> = services().into_iter().map(|(name, _)| name).collect();
+    assert_eq!(
+        items.difference(&listed).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "service items with no entry in service_classes.toml"
+    );
+    assert_eq!(
+        listed.difference(&items).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "entries in service_classes.toml naming no service item"
+    );
+}
+
+#[test]
+fn the_three_way_table_holds_except_the_dated_gaps() {
+    let outcome = evaluate_table();
+    assert!(
+        outcome.structure.is_empty(),
+        "service_classes.toml is malformed or does not link to the handlers: {:#?}",
+        outcome.structure
+    );
+    let mut listed: BTreeSet<(String, String)> = BTreeSet::new();
+    for (service, check, why, fixed_by, date) in EXPECTED_GAPS {
+        assert!(
+            !why.trim().is_empty(),
+            "{service} {check}: a gap says what does not hold and what is owed"
+        );
+        let pinned = *fixed_by == "none"
+            || fixed_by.strip_prefix("work/").is_some_and(|branch| {
+                !branch.is_empty() && !branch.chars().any(|c| c.is_whitespace())
+            });
+        assert!(
+            pinned,
+            "{service} {check}: fixing branch `{fixed_by}` is neither `none` nor `work/<name>`"
+        );
+        let shaped = date.len() == 10
+            && date.char_indices().all(|(at, c)| match at {
+                4 | 7 => c == '-',
+                _ => c.is_ascii_digit(),
+            });
+        assert!(
+            shaped,
+            "{service} {check}: gap date `{date}` is not YYYY-MM-DD"
+        );
+        assert!(
+            listed.insert(((*service).to_owned(), (*check).to_owned())),
+            "{service} {check}: listed twice"
+        );
+    }
+    assert!(
+        EXPECTED_GAPS.len() <= GAP_CEILING,
+        "the gap list grew past {GAP_CEILING}: it can only shrink"
+    );
+    let unlisted: Vec<_> = outcome.failures.difference(&listed).collect();
+    assert!(
+        unlisted.is_empty(),
+        "classes that do not hold and are not listed as gaps: {unlisted:#?}"
+    );
+    let holding: Vec<_> = listed.difference(&outcome.failures).collect();
+    assert!(
+        holding.is_empty(),
+        "listed gaps that now hold: remove them from EXPECTED_GAPS and lower GAP_CEILING: \
+         {holding:#?}"
+    );
+}
+
+#[test]
+fn only_the_ruled_keyless_services_may_carry_a_public_tier() {
+    let all = services();
+    for name in KEYLESS {
+        assert!(
+            all.iter().any(|(service, _)| service == name),
+            "{name} is not a service"
+        );
+    }
+    // A public tier on any other service is a failed check of the table
+    // (`public_tier_not_ruled_keyless`), which must be a listed gap.
+    let outcome = evaluate_table();
+    let carrying: BTreeSet<&str> = all
+        .iter()
+        .filter(|(_, body)| {
+            body.get("disclosure")
+                .and_then(|block| block.get("public"))
+                .and_then(Value::as_array)
+                .is_some_and(|items| !items.is_empty())
+        })
+        .map(|(name, _)| name.as_str())
+        .collect();
+    for name in &carrying {
+        let ruled = KEYLESS.contains(name);
+        let flagged = outcome.failures.contains(&(
+            (*name).to_owned(),
+            "public_tier_not_ruled_keyless".to_owned(),
+        ));
+        assert_eq!(
+            !ruled, flagged,
+            "{name}: the public-tier check disagrees with the keyless list"
+        );
+    }
+}
+
+#[test]
+fn the_table_scan_helpers_read_code_not_prose() {
+    let source = "// require_admitted_operator(&s, &c);\nfn a() { let t = \"require_admitted_operator(\"; b(); }\nfn b() { /* operator_caller( */ }\n";
+    let code = code_only(source);
+    assert!(!code.contains("require_admitted_operator("));
+    assert!(!code.contains("operator_caller("));
+    assert_eq!(code.lines().count(), source.lines().count());
+
+    let a = item_body(&code, "a").expect("item a");
+    assert!(a.contains("b();"));
+    assert!(!a.contains("fn b"));
+    assert!(item_body(&code, "missing").is_none());
+
+    assert!(calls_item("x = foo(1);", "foo", None));
+    assert!(!calls_item("x.foo(1);", "foo", None));
+    assert!(!calls_item("x = other::foo(1);", "foo", None));
+    assert!(calls_item("x = other::foo(1);", "foo", Some("other")));
+    assert!(calls_item("Self::foo(1)", "foo", None));
+    assert!(calls_item("handler: foo,", "foo", None));
+    assert!(!calls_item("let foobar = 1;", "foo", None));
+    assert!(!calls_item("// foo(", "foo", Some("x")));
+
+    let raw = code_only("let s = r#\"fn x() { require_operator( }\"#; fn y() {}");
+    assert!(!raw.contains("require_operator("));
+    assert!(item_body(&raw, "y").is_some());
+    let lifetime = code_only("fn z<'a>(x: &'a str) { let c = '}'; }");
+    assert!(item_body(&lifetime, "z").is_some_and(|body| body.ends_with('}')));
+}
+
+#[test]
+fn the_weaker_owner_proofs_are_exactly_the_listed_services() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/service_classes.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let table: toml::Value = text.parse().expect("service_classes.toml parses");
+    let entries = table
+        .get("services")
+        .and_then(toml::Value::as_table)
+        .expect("a `services` table");
+    let mut weaker = BTreeSet::new();
+    for (name, entry) in entries {
+        let class = entry.get("class").and_then(toml::Value::as_str);
+        let filters = strings_of(entry, "filter");
+        if class == Some("owner_filtered")
+            && !filters.is_empty()
+            && filters
+                .iter()
+                .all(|filter| WEAK_FILTER_CALLS.contains(&filter.as_str()))
+        {
+            weaker.insert(name.clone());
+        }
+    }
+    for name in WEAKER_OWNER_PROOF {
+        let class = entries
+            .get(*name)
+            .and_then(|entry| entry.get("class"))
+            .and_then(toml::Value::as_str);
+        assert_eq!(
+            class,
+            Some("owner_filtered"),
+            "{name} is not owner_filtered"
+        );
+    }
+    let listed: BTreeSet<String> = WEAKER_OWNER_PROOF.iter().map(|n| (*n).to_owned()).collect();
+    assert_eq!(
+        listed, weaker,
+        "the owner-filtered services proved only by a weak filter call changed: review each"
+    );
+}
+
+#[test]
+fn the_registration_scan_finds_the_descriptor_around_an_endpoint() {
+    let source = "pub const D: ServiceDescriptor = ServiceDescriptor {\n    endpoint: \"a.b\",\n    handler: |p, c, s| Box::pin(run(p, c, s)),\n};\nfn run() {}\n";
+    let code = code_only(source);
+    let registration = registration_text(source, &code, "a.b").expect("registration");
+    assert!(calls_item(&registration, "run", None));
+    assert!(!inline_closure(&registration));
+    assert!(!registration.contains("fn run"));
+
+    let inline = "const D: ServiceDescriptor = ServiceDescriptor {\n    endpoint: \"c.d\",\n    handler: |p, c, s| { work(); },\n};\n";
+    let inline_code = code_only(inline);
+    let registration = registration_text(inline, &inline_code, "c.d").expect("registration");
+    assert!(inline_closure(&registration));
+
+    let macro_source = "macro_rules! d { ($n:ident, $e:literal) => { handler::<$n>() }; }\nd!(\n    STATUS,\n    \"e.f\",\n    Req\n);\n";
+    let macro_code = code_only(macro_source);
+    let registration = registration_text(macro_source, &macro_code, "e.f").expect("registration");
+    assert!(calls_item(&registration, "handler", None));
+
+    let constant = "const ENDPOINT: &str = \"g.h\";\nconst D: ServiceDescriptor = ServiceDescriptor {\n    endpoint: ENDPOINT,\n    handler: |p, c, s| Box::pin(go(p)),\n};\n";
+    let constant_code = code_only(constant);
+    let registration = registration_text(constant, &constant_code, "g.h").expect("registration");
+    assert!(calls_item(&registration, "go", None));
 }

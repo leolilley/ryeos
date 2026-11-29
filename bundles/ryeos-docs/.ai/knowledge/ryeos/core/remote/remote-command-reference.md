@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-27T16:25:38Z:4a4908c189f79ec55ffe57bf92a6195ab37fe2e9b177316499d6d20dbcca076b:btENwBlvChRF5TXr4HJB9Ptlyi9hgpzdI0a8WIGc4I9XrxnBtI6mF0EIEHiEV5RiZCQL0o2crJdrmTobFzA7DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T13:13:12Z:50ea4363f6839ef3ba3944c4138252f45ede474b04c7d2b8b1dab2bb97257cba:SQy/sEdQmb/5UwJBjIUQlciVnNsYvaOcsTX7b/Tatr17oqLie75q9Yqeou2DZvYeVufoi3E4AQs5kDu98d2yCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -42,7 +42,7 @@ call made by the node itself is signed by the node key alone.
 
 | Command | Local service cap | Remote scopes on target | Remote routes used |
 |---|---|---|---|
-| `ryeos remote configure` | `ryeos.execute.service.remote/configure` | none | `GET /public-key`, `GET /ingest-ignore` |
+| `ryeos remote configure` | `ryeos.execute.service.remote/configure` | none | `GET /public-key` (ingest-ignore rules come from the pinned descriptor) |
 | `ryeos remote pin` | `ryeos.execute.service.remote/pin` | none | none |
 | `ryeos remote-descriptor` | daemon service (read-only) | `ryeos.execute.service.remote/descriptor` | none |
 | `ryeos admission-token` | local tool execution | none | none |
@@ -64,7 +64,7 @@ call made by the node itself is signed by the node key alone.
 | `ryeos remote delegation list` | `ryeos.execute.service.remote/delegation-list` | none | none |
 | `ryeos remote delegation revoke` | `ryeos.execute.service.remote/delegation-revoke` | `ryeos.execute.service.identity/revoke-delegation` (lent by the delegation; the remote operator may instead run `ryeos delegation tombstone`) | `POST /revoke-delegation` |
 | `ryeos node offline-operation facts --remote` | `ryeos.execute.service.remote/offline-operations-facts` | `ryeos.execute.service.offline-operations/facts` (lent by the delegation) | `GET /offline-operations/facts` |
-| `ryeos node offline-operation submit --remote` | `ryeos.execute.service.remote/offline-operations-submit` | `ryeos.execute.service.offline-operations/submit` (lent by the delegation) plus the exact `ryeos.offline.<operation>` scope in the grant | `POST /offline-operations` |
+| `ryeos node offline-operation submit --remote` | `ryeos.execute.service.remote/offline-operations-submit` | `ryeos.execute.service.offline-operations/submit` (lent by the delegation) plus the exact `ryeos.offline.<operation>` scope in the grant; `--stop` also needs the exact `ryeos.execute.service.offline-operations/stop` scope, in the grant and lent by the delegation | `POST /offline-operations` |
 | `ryeos node offline-operation list --remote` | `ryeos.execute.service.remote/offline-operations-status` | `ryeos.execute.service.offline-operations/status` (lent by the delegation) | `GET /offline-operations` |
 | `ryeos remote bundle-install` | `ryeos.execute.service.bundle/install` | `ryeos.execute.service.bundle/export`, `ryeos.execute.service.objects/get` | `POST /bundle/export`, `POST /objects/get` |
 | `ryeos remote vault-set` | `ryeos.execute.service.remote/admin` | `ryeos.execute.service.vault/set` | `POST /vault/set` |
@@ -73,8 +73,11 @@ call made by the node itself is signed by the node key alone.
 
 Notes:
 
-- `GET /health`, `GET /public-key`, and `GET /ingest-ignore` are
-  intentionally unauthenticated discovery endpoints.
+- `GET /health` (it answers only that the node is alive) and
+  `GET /public-key` (the node's own public key material) are the
+  unauthenticated discovery endpoints. `GET /ingest-ignore` requires a
+  signed request; `remote configure` takes the rules from the signed
+  descriptor it pins.
 - `remote execute` must also satisfy the capabilities required by the
   executed item once the remote daemon dispatches `/execute`.
 - `remote execute` and `remote run` default to
@@ -128,7 +131,7 @@ node-signed record under `.ai/node/remotes/` with `pin_source:
 descriptor_without_contact`. Descriptors exported by `ryeos remote-descriptor`
 carry the node's `ingest_ignore` rules; a remote pinned without them is one this
 node never pushes to: push, execute and project sync refuse with
-`remote_pinned_without_ingest_rules`. A descriptor without a `url` pins an
+`remote_ingest_rules_missing`. A descriptor without a `url` pins an
 inbound-only remote, which every outbound command refuses with
 `remote_inbound_only`. Pinning again replaces the record and keeps its project
 bindings. A hosted node applies the same pin through the signed offline
@@ -207,7 +210,7 @@ Failure modes:
 - fails if the URL contains credentials or non-base components, is not
   canonical in a signed descriptor, uses non-loopback HTTP, or redirects
 - fails if the remote cannot be reached
-- fails if `/public-key` or `/ingest-ignore` returns invalid data
+- fails if `/public-key` returns invalid data
 - refuses with `remote_key_unpinned` (nothing written) when neither
   `--descriptor` nor `--expect-fingerprint` is given; the refusal names the
   fingerprint seen
@@ -253,6 +256,7 @@ Mint a one-time, node-local bootstrap token file on the target node.
 ```bash
 ryeos admission-token \
   --class remote_node \
+  --membership-class guest \
   --label "dev-machine" \
   --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
   --ttl-secs 600
@@ -272,6 +276,20 @@ the claimant must also sign the claim with the key being admitted.
 | `remote_node` | another RyeOS node's key | the claimant signature and its own `origin_site_id` |
 | `remote_principal` | a principal key forwarded by its home site | the principal signature and a co-signature by an admitted node of the token's origin site |
 
+`--membership-class` is required and names a class of the node's membership
+policy (`guest` above). The node signs the token record, the class included,
+and keeps it after the claim. A person's key (`--class local_client` or
+`remote_principal`) admitted by it is a member of that class: whatever scopes
+the claim holds, its effective scopes are cut by the class scope ceiling on
+every request, and an unsigned or altered record admits nothing. A class the
+policy does not name is refused at mint with `membership_class_unknown`. A
+`--class remote_node` token admits a peer node, which is never a member and
+keeps the scopes the token grants (including
+`ryeos.attest.request.forwarded-operator` for a forwarding node); only the
+local operator may mint one. A key that speaks for the node operator's owner,
+and a key the operator authorizes directly (`authorize-key`), is never a
+member.
+
 A `remote_principal` token also needs `--origin-site-id "site:<home>"`; no
 other class accepts one. `--grant-lifetime-secs` optionally shortens the
 admitted grant; the node's authorization policy still bounds it by the class
@@ -282,6 +300,7 @@ admitted on this node as a `remote_node` of that site holding the
 ```bash
 ryeos admission-token \
   --class remote_principal \
+  --membership-class guest \
   --origin-site-id "site:home" \
   --scopes "ryeos.execute.service.remote/run"
 ```
@@ -290,7 +309,13 @@ Claims are refused with a typed code that names the cure:
 `admission_class_mismatch`, `admission_origin_site_mismatch`,
 `admission_cosignature_missing`, `admission_cosignature_invalid`, and
 `admission_token_invalid`. A token minted by an earlier release is refused
-with `admission_token_stale`; tokens are not converted, so mint a new one.
+at claim with the same single refusal as an unknown, spent, expired or forged
+token (403, `invalid or already-used admission token`); tokens are not converted, so mint a new
+one with `--membership-class`. A key admitted by a token minted before
+membership classes existed has no class, and its requests are refused
+`membership_class_unknown` until its grant is revoked and the key is admitted
+again by a new token; so are the requests of a key whose class the policy no
+longer names.
 
 ## `ryeos remote admit`
 
@@ -720,7 +745,7 @@ route: status, result, artifacts, and facets where available.
 
 ## `ryeos remote bundle-install`
 
-Install a bundle from a remote node into the local system space.
+Fetch a bundle from a remote node and stage it on this node.
 
 ```bash
 ryeos remote bundle-install --remote prod --bundle-name knowledge
@@ -733,20 +758,27 @@ must carry `ryeos.execute.service.bundle/export` and
 `remote_delegation_missing`.
 
 The remote exports bundle files as CAS object hashes. The caller fetches
-all required blobs, materializes the local bundle directory, runs
-preflight verification, writes a signed node-config bundle registration,
-and bumps the local engine-cache generation.
+every blob, verifies each against its export entry and the bundle's signed
+manifest, and hands the tree to the node's staging area under a node-signed
+staging record. Nothing is registered and the running node does not change.
+The receipt says: `fetched and verified; staged; takes effect at the next
+start by a signed operation`. `ryeos bundle list` shows the stage. The
+operator applies it with `ryeos node bundle-staging apply --name <bundle>
+--digest <tree digest>`, which queues a signed request that the node applies
+at its next start. `ryeos bundle stage-clear` removes a stage nobody will
+apply.
 
-Failure modes:
+Failure modes (nothing is staged, and the temporary directory is removed):
 
-- local target bundle already exists
 - remote bundle export is empty or unauthorized
-- any required blob is missing
-- preflight verification fails; partial materialization is cleaned up
+- a bundle of that name is already installed (`bundle_already_installed`,
+  409)
+- any required blob is missing or does not verify
+- the bundle's signed manifest does not verify
+- a staging cap would be passed
 
-This differs from local `bundle install/remove`, which require stopped-node
-authority.
-Remote bundle install is daemon-only and updates live local node state.
+`ryeos pull` stages a published bundle the same way. Local `bundle
+install/remove` require stopped-node authority.
 
 ## `ryeos remote vault-set`
 

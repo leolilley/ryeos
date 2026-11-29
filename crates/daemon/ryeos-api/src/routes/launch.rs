@@ -48,6 +48,8 @@ pub enum LaunchSpawnError {
     AbortRegistryCapacityExceeded,
     #[error("failed to register launch task cancellation signal: {0}")]
     AbortRegistrationFailed(String),
+    #[error("the daemon is shutting down; the launch was not started")]
+    ShuttingDown,
     #[error("dispatch failed: {0}")]
     Dispatch(#[from] DispatchError),
 }
@@ -63,6 +65,7 @@ impl LaunchSpawnError {
             Self::PlanningStateCheckFailed(_) => "launch_planning_state_check_failed",
             Self::AbortRegistryCapacityExceeded => "launch_abort_registry_capacity_exceeded",
             Self::AbortRegistrationFailed(_) => "launch_abort_registration_failed",
+            Self::ShuttingDown => "daemon_shutting_down",
             Self::Dispatch(e) => e.code(),
         }
     }
@@ -74,6 +77,7 @@ impl LaunchSpawnError {
             Self::PlanningStateCheckFailed(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             Self::AbortRegistryCapacityExceeded => axum::http::StatusCode::SERVICE_UNAVAILABLE,
             Self::AbortRegistrationFailed(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            Self::ShuttingDown => axum::http::StatusCode::SERVICE_UNAVAILABLE,
             Self::Dispatch(error) => error.http_status(),
         }
     }
@@ -174,6 +178,14 @@ impl Drop for LaunchPlanningTaskGuard {
             );
         }
     }
+}
+
+/// The result carrier of a launch the shutting-down daemon refused: a task that
+/// holds nothing and resolves to the typed error.
+fn refused_launch_task(
+    error: LaunchSpawnError,
+) -> tokio::task::JoinHandle<Result<(), LaunchSpawnError>> {
+    tokio::spawn(async move { Err(error) })
 }
 
 fn abort_launch_task_with_typed_error(
@@ -738,7 +750,12 @@ fn spawn_dispatch_launch_inner(
         state: state_clone.clone(),
         reserved_thread_id: pre_minted_thread_id.clone(),
     };
-    let task = tokio::spawn(async move {
+    // Spawned through the state-task tracker so shutdown joins it. A spawn
+    // refused after close drops the future, and with it the planning guard,
+    // which settles the durable planning row; the caller sees the typed
+    // `ShuttingDown` error through the task result, as for any launch error.
+    let tasks = registration_state.state_tasks.clone();
+    let task = match tasks.spawn(async move {
         let _planning_task_guard = planning_task_guard;
         drop(first_poll_timer);
         if let Some(timings) = launch_timings.as_ref() {
@@ -968,7 +985,10 @@ fn spawn_dispatch_launch_inner(
                 Err(LaunchSpawnError::Dispatch(e))
             }
         }
-    });
+    }) {
+        Ok(task) => task,
+        Err(_) => return refused_launch_task(LaunchSpawnError::ShuttingDown),
+    };
     let registration = registration_state
         .state_store
         .register_launch_task_abort(&registration_thread_id, task.abort_handle());
