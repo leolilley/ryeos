@@ -1392,6 +1392,15 @@ impl PreparedItemPlan {
             ryeos_state::objects::MAX_ADMITTED_LAUNCH_CAPSULE_BYTES,
         )?;
         let execution_plan_hash = lillux::sha256_hex(&canonical_plan);
+        // Retained only in the daemon's log, so a later qualification that
+        // re-derives this plan and finds a different hash can be compared
+        // leaf by leaf without printing any value.
+        tracing::info!(
+            target: "ryeos_app::plan_outline",
+            execution_plan_hash = %execution_plan_hash,
+            outline = %redacted_plan_outline(&plan_value),
+            "admitted execution plan outline"
+        );
         let plan_runtime = self
             .plan
             .runtime_identity
@@ -2567,6 +2576,52 @@ fn admitted_execution_plan_value(plan: &ExecutionPlan) -> Result<Value> {
 /// ordinary direct-command path below intentionally strips a standalone
 /// executable into a content-addressed namespace; applying that rewrite to a
 /// realization member would sever sibling-relative toolchain layout.
+/// The most leaves an outline lists; the rest are summarised by a count.
+const PLAN_OUTLINE_MAX_LEAVES: usize = 512;
+
+/// A plan's leaves as `<json pointer>=<first 12 hex of sha256 of the leaf>`,
+/// sorted, one per line. It names every field path and environment variable
+/// and shows no value, so two outlines differ exactly where two plans do.
+pub(crate) fn redacted_plan_outline(plan: &Value) -> String {
+    fn walk(pointer: &str, value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => {
+                if map.is_empty() {
+                    out.push(format!("{pointer}={{}}"));
+                }
+                for (key, child) in map {
+                    let escaped = key.replace('~', "~0").replace('/', "~1");
+                    walk(&format!("{pointer}/{escaped}"), child, out);
+                }
+            }
+            Value::Array(items) => {
+                if items.is_empty() {
+                    out.push(format!("{pointer}=[]"));
+                }
+                for (index, child) in items.iter().enumerate() {
+                    walk(&format!("{pointer}/{index}"), child, out);
+                }
+            }
+            leaf => {
+                let digest = lillux::sha256_hex(leaf.to_string().as_bytes());
+                out.push(format!("{pointer}={}", &digest[..12]));
+            }
+        }
+    }
+    let mut leaves = Vec::new();
+    walk("", plan, &mut leaves);
+    leaves.sort();
+    let total = leaves.len();
+    leaves.truncate(PLAN_OUTLINE_MAX_LEAVES);
+    if total > PLAN_OUTLINE_MAX_LEAVES {
+        leaves.push(format!(
+            "...{} more leaves",
+            total - PLAN_OUTLINE_MAX_LEAVES
+        ));
+    }
+    leaves.join("\n")
+}
+
 fn admitted_execution_plan_value_for_command(
     plan: &ExecutionPlan,
     preserve_realization_path: bool,
@@ -6070,5 +6125,37 @@ mod captured_verifier_admission_tests {
         // A callback protocol that declares no captured-compatible class stays refused.
         assert!(admit(&protocol("qualification_scoped_callback.yaml")).is_err());
         assert!(admit(&protocol("tool_callback.yaml")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod plan_outline_tests {
+    use super::redacted_plan_outline;
+    use serde_json::json;
+
+    #[test]
+    fn an_outline_names_every_path_and_shows_no_value() {
+        let plan = json!({"nodes":[{"spec":{"cmd":"/secret/path/bin","env":{"TOKEN":"hunter2"},"args":["a","b"]}}]});
+        let outline = redacted_plan_outline(&plan);
+        assert!(outline.contains("/nodes/0/spec/env/TOKEN="));
+        assert!(outline.contains("/nodes/0/spec/args/1="));
+        assert!(!outline.contains("hunter2"));
+        assert!(!outline.contains("/secret/path"));
+    }
+
+    #[test]
+    fn two_outlines_differ_exactly_where_two_plans_differ() {
+        let first = json!({"cmd":"/a","cwd":"/work","env":{"X":"1"}});
+        let second = json!({"cmd":"/a","cwd":"/other","env":{"X":"1"}});
+        let (first, second) = (
+            redacted_plan_outline(&first),
+            redacted_plan_outline(&second),
+        );
+        let differing: Vec<_> = first
+            .lines()
+            .filter(|line| !second.lines().any(|other| other == *line))
+            .collect();
+        assert_eq!(differing.len(), 1);
+        assert!(differing[0].starts_with("/cwd="));
     }
 }

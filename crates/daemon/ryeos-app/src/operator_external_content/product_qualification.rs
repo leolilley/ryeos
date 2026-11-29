@@ -53,7 +53,8 @@ use ryeos_state::external_content::products::qualification::{
     ProductQualificationConsumerDefinitionIdentity,
     ProductQualificationConsumerRuntimeMemberIdentity, ProductQualificationEvidence,
     ProductQualificationOriginHoldings, ProductQualificationPolicySource,
-    ProductQualificationResult, ProductQualificationVerifier, VerifierProcessSettlementAuthority,
+    ProductQualificationResult, ProductQualificationVerifier, QualificationRefused,
+    VerifierProcessSettlementAuthority,
 };
 use ryeos_state::external_content::products::qualification_publication::{
     QualificationCoordinate, QualificationWitnessLookup, VerifiedQualificationWitness,
@@ -978,7 +979,12 @@ fn prove_unguarded(
             &serde_json::to_value(&capsule.artifact_identity)?,
             &serde_json::to_value(current_artifact_identity)?,
         );
-        bail!("qualification verifier consistency failed: current.artifact_identity ({fields})");
+        // The verifier that ran no longer matches what is re-derived now: a
+        // typed, caller-visible refusal (409), never a server fault. The
+        // daemon log carries a redacted outline of each plan, keyed by hash.
+        return Err(QualificationRefused::stale(format!(
+            "qualification verifier consistency failed: current.artifact_identity ({fields})"
+        )));
     }
     require_verifier_consistency(
         "realization.content_hash",
@@ -5820,7 +5826,9 @@ pub(crate) fn verify_retained_qualification_guarded(
 
 fn require_verifier_consistency(field: &'static str, matches: bool) -> anyhow::Result<()> {
     if !matches {
-        bail!("qualification verifier consistency failed: {field}");
+        return Err(QualificationRefused::stale(format!(
+            "qualification verifier consistency failed: {field}"
+        )));
     }
     Ok(())
 }
@@ -5897,9 +5905,13 @@ mod tests {
     #[test]
     fn verifier_consistency_diagnostics_refuse_without_disclosing_values() {
         super::require_verifier_consistency("policy.admitted_parameters_digest", true).unwrap();
-        let error = super::require_verifier_consistency("policy.admitted_parameters_digest", false)
-            .unwrap_err()
-            .to_string();
+        let refusal =
+            super::require_verifier_consistency("policy.admitted_parameters_digest", false)
+                .unwrap_err();
+        // A consistency refusal is typed (a 409 conflict), never a server fault.
+        let typed = super::QualificationRefused::find(&refusal).expect("typed refusal");
+        assert_eq!(typed.code(), super::QualificationRefused::STALE_CODE);
+        let error = refusal.to_string();
         assert_eq!(
             error,
             "qualification verifier consistency failed: policy.admitted_parameters_digest"
