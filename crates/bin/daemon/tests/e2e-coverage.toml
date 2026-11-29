@@ -177,6 +177,10 @@ covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
 
+[tests.directive_reads_e2e]
+covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-http-egress", "ryeos-knowledge-runtime", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
+paths = ["crates/daemon/ryeos-app/src/reads_projection.rs", "crates/daemon/ryeos-app/src/state_store/terminal_envelope.rs"]
+
 [tests.directive_runtime_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
@@ -226,6 +230,10 @@ paths = ["crates/daemon/ryeos-app/src/item_revised.rs"]
 covers = ["ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-app/src/node_config/**"]
 
+[tests.finish_check_e2e]
+covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
+paths = ["crates/engine/ryeos-engine/src/hooks.rs"]
+
 [tests.grant_lifecycle_e2e]
 covers = ["ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/daemon/ryeos-app/src/operator_authority.rs", "crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
@@ -238,6 +246,13 @@ paths = ["crates/daemon/ryeos-app/src/callback_token.rs"]
 [tests.graph_crash_recovery_e2e]
 covers = ["lillux", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/offline_native.rs", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
+
+[tests.graph_fail_node_e2e]
+covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
+
+[tests.launch_refusal_e2e]
+covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
+paths = ["crates/engine/ryeos-executor/src/execution/launch.rs", "crates/daemon/ryeos-app/src/thread_lifecycle.rs"]
 
 [tests.graph_follow_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-http-egress", "ryeos-knowledge-runtime", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
@@ -362,6 +377,9 @@ paths = ["crates/engine/ryeos-engine/src/execution_workspace.rs"]
 covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-node-runtime", "ryeos-project-capture", "ryeos-runtime", "ryeos-state", "ryeos-vault"]
 paths = ["crates/state/ryeos-state/src/project_materialization.rs"]
 
+[tests.plan_tool_e2e]
+covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
+
 [tests.product_transport_large_content_e2e]
 covers = ["ryeos-api", "ryeos-http-transport", "ryeos-node", "ryeos-node-runtime", "ryeos-project-capture", "ryeos-state"]
 paths = ["crates/state/ryeos-state/src/large_object_store.rs", "crates/state/ryeos-state/src/sync.rs"]
@@ -407,6 +425,10 @@ paths = ["crates/bin/daemon/src/startup.rs", "crates/daemon/ryeos-api/src/publis
 [tests.publication_pull_e2e]
 covers = ["ryeos-api", "ryeos-engine", "ryeos-http-egress", "ryeos-node"]
 paths = ["crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull/**", "crates/daemon/ryeos-api/src/handlers/remote_bundle_install.rs", "crates/daemon/ryeos-api/src/published.rs"]
+
+[tests.publication_pull_cli_e2e]
+covers = ["ryeos-api", "ryeos-cli", "ryeos-client-transport", "ryeos-engine", "ryeos-http-egress", "ryeos-node"]
+paths = ["crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull/**", "crates/daemon/ryeos-api/src/published.rs"]
 
 [tests.python_runtime_contract]
 covers = ["ryeos-engine", "ryeos-executor", "ryeos-graph-runtime", "ryeos-knowledge-runtime"]

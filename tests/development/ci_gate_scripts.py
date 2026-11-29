@@ -835,7 +835,28 @@ class RustCacheSteps(unittest.TestCase):
     a key that carries a source hash (X-41; candidate 8's process-scope e2e
     restored a lillux without the X-35 items)."""
 
-    WORKFLOWS = (".github/workflows/ci.yml", ".github/workflows/remote-cargo.yml")
+    @staticmethod
+    def workflow_files() -> list[Path]:
+        """Every YAML file under .github (workflows and composite actions)."""
+        github = TOP / ".github"
+        return sorted([*github.rglob("*.yml"), *github.rglob("*.yaml")])
+
+    @staticmethod
+    def covers_the_sources(key: str) -> bool:
+        """A key carries a source hash only when a hashFiles( argument names the
+        workspace sources: a Cargo.lock-only hash would not stop a stale restore."""
+        return re.search(r"hashFiles\([^)]*crates/\*\*", key) is not None
+
+    def violations(self, name: str, text: str) -> list[str]:
+        out = []
+        for step in self.steps(text):
+            if step.get("cache-workspace-crates", "false") != "true":
+                continue
+            if not self.covers_the_sources(step.get("key", "")):
+                out.append(
+                    f"{name}:{step['line']} caches workspace crates under a key whose hash does not cover crates/**"
+                )
+        return out
 
     def steps(self, text: str) -> list[dict[str, str]]:
         lines = text.split("\n")
@@ -865,31 +886,42 @@ class RustCacheSteps(unittest.TestCase):
         return steps
 
     def test_workspace_crates_are_cached_only_under_a_source_hashed_key(self):
+        files = self.workflow_files()
+        self.assertGreaterEqual(len(files), 2, "the scan must find the workflow files")
         found = 0
-        for workflow in self.WORKFLOWS:
-            for step in self.steps((TOP / workflow).read_text()):
-                found += 1
-                if step.get("cache-workspace-crates", "false") != "true":
-                    continue
-                self.assertIn(
-                    "hashFiles(",
-                    step.get("key", ""),
-                    f"{workflow}:{step['line']} caches workspace crates under a key with no source hash",
-                )
+        problems: list[str] = []
+        for file in files:
+            text = file.read_text()
+            found += len(self.steps(text))
+            problems += self.violations(str(file.relative_to(TOP)), text)
         self.assertGreaterEqual(found, 15, "the scan must find the rust-cache steps")
+        self.assertEqual(problems, [])
 
-    def test_the_scan_flags_a_step_that_caches_workspace_crates_under_a_fixed_key(self):
-        text = "\n".join(
+    def step_text(self, key: str, workspace_crates: str = "true") -> str:
+        return "\n".join(
             [
                 "      - uses: Swatinem/rust-cache@abc # v2",
                 "        with:",
-                "          key: fixed-v1",
-                "          cache-workspace-crates: true",
+                f"          key: {key}",
+                f"          cache-workspace-crates: {workspace_crates}",
             ]
         )
-        (step,) = self.steps(text)
-        self.assertEqual(step["cache-workspace-crates"], "true")
-        self.assertNotIn("hashFiles(", step["key"])
+
+    def test_the_scan_flags_a_fixed_key_and_a_lock_only_hash(self):
+        self.assertEqual(len(self.violations("w", self.step_text("fixed-v1"))), 1)
+        lock_only = "x-${{ hashFiles('Cargo.lock') }}"
+        self.assertEqual(len(self.violations("w", self.step_text(lock_only))), 1)
+
+    def test_the_scan_accepts_a_key_hashing_the_crates_or_not_caching_them(self):
+        hashed = "x-${{ hashFiles('Cargo.lock', 'crates/**/*.rs') }}"
+        self.assertEqual(self.violations("w", self.step_text(hashed)), [])
+        self.assertEqual(self.violations("w", self.step_text("fixed-v1", "false")), [])
+
+    def test_the_scan_covers_composite_actions_too(self):
+        names = {file.name for file in self.workflow_files()}
+        self.assertIn("ci.yml", names)
+        self.assertIn("remote-cargo.yml", names)
+        self.assertTrue(any(file.parent.name != "workflows" for file in self.workflow_files()))
 
 
 if __name__ == "__main__":

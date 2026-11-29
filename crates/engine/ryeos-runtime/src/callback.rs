@@ -402,12 +402,36 @@ pub struct TerminalCompletion {
 /// child's durable, lossless terminal diagnostic.
 pub const RUNTIME_FAILURE_KIND: &str = "runtime_failure";
 
+/// The only supported version of the runtime failure payload. Version 1 had no
+/// `origin`; it is refused, not read.
+pub const RUNTIME_FAILURE_VERSION: u8 = 2;
+
+/// Who chose a failure's code: the platform (a runtime's own typed failure) or
+/// an author (a graph return node's `fail`). A reader that sees a code that
+/// looks like a platform code tells the two apart by this field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureOrigin {
+    Platform,
+    Author,
+}
+
+impl FailureOrigin {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Platform => "platform",
+            Self::Author => "author",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeFailure {
     pub kind: String,
     pub version: u8,
     pub code: String,
+    pub origin: FailureOrigin,
     pub summary: String,
     pub diagnostic_locator: RuntimeFailureDiagnosticLocator,
     pub retryable: bool,
@@ -425,11 +449,60 @@ pub struct RuntimeFailureDiagnosticLocator {
 }
 
 impl RuntimeFailure {
+    /// A failure the platform itself decided (a launch refusal, say): the
+    /// refusal's own code when it fits the contract, else `fallback_code`;
+    /// a summary with control characters replaced and cut to the bound, never
+    /// empty. The locator names `thread_id`, the thread that failed.
+    pub fn platform(
+        thread_id: &str,
+        code: &str,
+        fallback_code: &str,
+        summary: &str,
+        retryable: bool,
+    ) -> Self {
+        const SUMMARY_CHARS: usize = 4_096;
+        let code_fits = !code.is_empty()
+            && code.len() <= 64
+            && code
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_' || byte.is_ascii_digit());
+        let cleaned: String = summary
+            .chars()
+            .map(|character| {
+                if character.is_control() && !matches!(character, '\n' | '\r' | '\t') {
+                    ' '
+                } else {
+                    character
+                }
+            })
+            .take(SUMMARY_CHARS)
+            .collect();
+        let cleaned = if cleaned.trim().is_empty() {
+            "the platform refused the launch".to_string()
+        } else {
+            cleaned
+        };
+        Self {
+            kind: RUNTIME_FAILURE_KIND.to_string(),
+            version: RUNTIME_FAILURE_VERSION,
+            code: if code_fits { code } else { fallback_code }.to_string(),
+            origin: FailureOrigin::Platform,
+            summary: cleaned,
+            diagnostic_locator: RuntimeFailureDiagnosticLocator {
+                thread_id: thread_id.to_string(),
+                turn: None,
+                attempt_id: None,
+                event_type: "thread_failed".to_string(),
+            },
+            retryable,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.kind != RUNTIME_FAILURE_KIND {
             return Err(format!("unsupported runtime failure kind `{}`", self.kind));
         }
-        if self.version != 1 {
+        if self.version != RUNTIME_FAILURE_VERSION {
             return Err(format!(
                 "unsupported runtime failure version {}",
                 self.version
@@ -1329,8 +1402,9 @@ mod tests {
     fn runtime_failure_contract_rejects_unsupported_or_unbounded_values() {
         let valid = RuntimeFailure {
             kind: RUNTIME_FAILURE_KIND.to_string(),
-            version: 1,
+            version: RUNTIME_FAILURE_VERSION,
             code: "provider_protocol_error".to_string(),
+            origin: FailureOrigin::Platform,
             summary: "precise failure".to_string(),
             diagnostic_locator: RuntimeFailureDiagnosticLocator {
                 thread_id: "T-child".to_string(),
@@ -1343,7 +1417,7 @@ mod tests {
         assert!(valid.validate().is_ok());
 
         let mut unsupported = valid.clone();
-        unsupported.version = 2;
+        unsupported.version = 1;
         assert!(unsupported.validate().unwrap_err().contains("unsupported"));
 
         let mut oversized = valid;
@@ -1356,6 +1430,38 @@ mod tests {
                 "{unsafe_id}"
             );
         }
+    }
+
+    #[test]
+    fn a_platform_failure_keeps_a_fitting_code_and_falls_back_otherwise() {
+        let kept = RuntimeFailure::platform(
+            "T-child",
+            "hard_spend_bound_ineligible",
+            "launch_refused",
+            "hard spend limit 1 requires a proven bound",
+            false,
+        );
+        assert!(kept.validate().is_ok());
+        assert_eq!(kept.code, "hard_spend_bound_ineligible");
+        assert_eq!(kept.origin, FailureOrigin::Platform);
+        assert_eq!(kept.diagnostic_locator.thread_id, "T-child");
+
+        let fallback =
+            RuntimeFailure::platform("T-child", "Not-A-Code.x", "launch_refused", "\u{7}", true);
+        assert!(fallback.validate().is_ok());
+        assert_eq!(fallback.code, "launch_refused");
+        assert!(!fallback.summary.trim().is_empty());
+        assert!(fallback.retryable);
+
+        let long = RuntimeFailure::platform(
+            "T-child",
+            "x_y",
+            "launch_refused",
+            &"é".repeat(5_000),
+            false,
+        );
+        assert!(long.validate().is_ok());
+        assert_eq!(long.summary.chars().count(), 4_096);
     }
 
     #[test]

@@ -36,10 +36,20 @@ pub async fn handle(
             super::grant_terms::operator_grant_refusal(),
         ));
     }
+    // The operation table decides which arguments a grant may bind.
+    let policy = super::grant_terms::authorization_policy(&state)?;
+    ryeos_node::offline_operation::table::validate_grant_constraints(
+        &params.offline_constraints,
+        policy.single_use_grant_not_after_ceiling(params.issued_at),
+    )?;
+    ryeos_node::offline_operation::table::validate_scopes_carry_required_constraints(
+        &params.scopes,
+        &params.offline_constraints,
+    )?;
     let terms = ryeos_core_tools::actions::authorize::authorize_client_terms(
         &params,
         lifetime_secs,
-        &super::grant_terms::authorization_policy(&state)?,
+        &policy,
         super::grant_terms::caller_authorized_by(&context),
     )
     .map_err(|error| anyhow::Error::from(super::grant_terms::lifetime_refusal(error)))?;

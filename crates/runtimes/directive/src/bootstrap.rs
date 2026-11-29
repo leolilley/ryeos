@@ -234,6 +234,7 @@ pub fn bootstrap(
             hooks,
             outputs: header.outputs,
             return_nudge: header.return_nudge,
+            plan: header.plan,
             continuation: header.continuation,
             continuation_runtime,
             risk_policy,
@@ -315,13 +316,12 @@ fn project_tool_inventory(
                 .collect()
         })
         .unwrap_or_default();
-    if let Some(reserved) = tools
-        .iter()
-        .find(|tool| tool.name == crate::directive::TIME_LEFT_TOOL)
-    {
+    if let Some(reserved) = tools.iter().find(|tool| {
+        tool.name == crate::directive::TIME_LEFT_TOOL || tool.name == crate::directive::PLAN_TOOL
+    }) {
         anyhow::bail!(
             "tool `{}` uses the name `{}`, which the directive runtime reserves for its \
-             built-in time-left tool",
+             built-in tools",
             reserved.item_id,
             reserved.name
         );
@@ -371,7 +371,7 @@ fn compile_admitted_directive_hooks(
 /// an event the runtime never fires, and a hook on it would sit silently
 /// inert. It is refused instead, so a launch never carries a hook that cannot
 /// run. A test holds this list equal to the kind-schema's events.
-pub(super) const FIRED_HOOK_EVENTS: [&str; 8] = [
+pub(super) const FIRED_HOOK_EVENTS: [&str; 9] = [
     "after_step",
     "continuation",
     "provider_error",
@@ -380,6 +380,7 @@ pub(super) const FIRED_HOOK_EVENTS: [&str; 8] = [
     "after_tool",
     "turn_incomplete",
     "idle",
+    "finish_check",
 ];
 
 fn refuse_hooks_on_unfired_events(hooks: &[ryeos_runtime::CompiledHook]) -> Result<()> {
@@ -410,6 +411,7 @@ pub(super) fn compile_directive_hook_sources(
         ryeos_runtime::HookContextSchema::new("after_tool", ["event"]),
         ryeos_runtime::HookContextSchema::new("turn_incomplete", ["event"]),
         ryeos_runtime::HookContextSchema::new("idle", ["event"]),
+        ryeos_runtime::HookContextSchema::new("finish_check", ["event"]),
     ];
     ryeos_runtime::compile_hooks(
         sources,
@@ -575,6 +577,7 @@ mod tests {
             event: event.to_string(),
             result: HookResultMode::Control,
             condition: ExpressionCondition::Absent,
+            steer: None,
             action,
         }
     }
