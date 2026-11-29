@@ -1300,22 +1300,21 @@ impl DaemonHarness {
             FastBundleSelection::CoreKnowledge => {
                 copy_core_to_temp_prepared(&["core", "knowledge"])?
             }
-            FastBundleSelection::Standard => copy_core_to_temp_prepared(
-                fast_fixture::FastFixtureProfile::Standard
-                    .exact_bundles()
-                    .expect("Standard profile has an exact bundle inventory"),
-            )?,
-            FastBundleSelection::StandardCentralAuth => copy_core_to_temp_prepared(
-                fast_fixture::FastFixtureProfile::StandardCentralAuth
-                    .exact_bundles()
-                    .expect("Standard-central-auth profile has an exact bundle inventory"),
-            )?,
+            FastBundleSelection::Standard => {
+                let names = fast_fixture::FastFixtureProfile::Standard.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
+            }
+            FastBundleSelection::StandardCentralAuth => {
+                let names =
+                    fast_fixture::FastFixtureProfile::StandardCentralAuth.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
+            }
             FastBundleSelection::Development | FastBundleSelection::DevelopmentHosted => {
-                copy_core_to_temp_prepared(
-                    fast_fixture::FastFixtureProfile::Development
-                        .exact_bundles()
-                        .expect("Development profile has an exact bundle inventory"),
-                )?
+                let names = fast_fixture::FastFixtureProfile::Development.exact_bundles()?;
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                copy_core_to_temp_prepared(&names)?
             }
         };
 
