@@ -660,3 +660,86 @@ async fn a_dedicated_session_owned_by_another_principal_is_not_found_to_the_thre
         "a session owned by B is NotFound to the thread's requester: {read:?}"
     );
 }
+
+/// A graph step event on `thread_id`'s chain, which the execution field
+/// reports as the occurrence `occurrence:<thread_id>:G-1:4:0:0`.
+fn append_graph_step(state: &AppState, thread_id: &str) {
+    state
+        .state_store
+        .append_events(
+            thread_id,
+            thread_id,
+            &[ryeos_app::state_store::NewEventRecord {
+                event_type: ryeos_state::event_types::GRAPH_STEP_STARTED.to_string(),
+                storage_class: "indexed".to_string(),
+                payload: json!({
+                    "graph_run_id": "G-1",
+                    "definition_ref": "graph:test/build",
+                    "effective_definition_digest": "d".repeat(64),
+                    "node": "build",
+                    "step": 4,
+                }),
+            }],
+        )
+        .expect("append fixture graph step");
+}
+
+#[tokio::test]
+async fn another_principals_seat_reads_none_of_its_execution_occurrence() {
+    // The execution field reads its event policy from the live bundles.
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
+    let checkout = tempfile::TempDir::new().unwrap();
+    create_thread(&state, "T-alpha-occ", ALPHA, checkout.path(), unstated());
+    append_graph_step(&state, "T-alpha-occ");
+    let beta_seat = seat_on(&state, BETA, checkout.path());
+    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
+    let state = Arc::new(state);
+    let descriptor = &ryeos_ui::handlers::ui_field_execution::OCCURRENCE_DESCRIPTOR;
+    let params = json!({
+        "thread_id": "T-alpha-occ",
+        "occurrence_id": "occurrence:T-alpha-occ:G-1:4:0:0",
+    });
+
+    let read = call_service(descriptor, &state, beta_seat, params.clone()).await;
+    assert!(
+        is_not_found(&read),
+        "A's occurrence must be NotFound to B: {read:?}"
+    );
+
+    let own = call_service(descriptor, &state, alpha_seat, params)
+        .await
+        .expect("A reads its own occurrence");
+    assert_eq!(
+        own["occurrence"][0]["id"], "occurrence:T-alpha-occ:G-1:4:0:0",
+        "{own}"
+    );
+}
+
+#[tokio::test]
+async fn another_principals_seat_reads_none_of_its_field_execution() {
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
+    let checkout = tempfile::TempDir::new().unwrap();
+    create_thread(&state, "T-alpha-field", ALPHA, checkout.path(), unstated());
+    append_graph_step(&state, "T-alpha-field");
+    let beta_seat = seat_on(&state, BETA, checkout.path());
+    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
+    let state = Arc::new(state);
+    let descriptor = &ryeos_ui::handlers::ui_field_execution::DESCRIPTOR;
+    let params = json!({"thread_id": "T-alpha-field"});
+
+    let read = call_service(descriptor, &state, beta_seat, params.clone()).await;
+    assert!(
+        is_not_found(&read),
+        "A's field execution must be NotFound to B: {read:?}"
+    );
+
+    let own = call_service(descriptor, &state, alpha_seat, params)
+        .await
+        .expect("A reads its own field execution");
+    assert_eq!(own["subject"]["id"], "T-alpha-field", "{own}");
+    assert!(
+        own.to_string()
+            .contains("occurrence:T-alpha-field:G-1:4:0:0"),
+        "A's field holds its occurrence: {own}"
+    );
+}
