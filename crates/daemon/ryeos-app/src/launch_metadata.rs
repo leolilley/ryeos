@@ -58,7 +58,7 @@ fn validate_canonical_capabilities(label: &str, capabilities: &[String]) -> anyh
 /// authority shape bumps it; a stored record of any other version is refused
 /// before its nested authority is decoded, and the execution-history reset
 /// discards it.
-pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 40;
+pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 41;
 
 /// Per-thread daemon-owned state directory.
 ///
@@ -263,6 +263,14 @@ pub struct RuntimeLaunchMetadata {
     /// the first launch seals it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deadline_hold_back_ms: Option<u64>,
+    /// The reserve window this thread keeps for its own wrap-up before its
+    /// effective end, in milliseconds. Sealed once, at the thread's first
+    /// launch, from the limits that launch computed; every later launch of the
+    /// thread reads it and every continuation seed copies it, so the run's
+    /// terms are the sealed ones even if the limits or node caps change. The
+    /// key is always present; `null` only until the first launch seals it.
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub deadline_reserve_ms: Option<u64>,
 }
 
 /// The caller that lent a thread its declared capabilities.
@@ -338,6 +346,7 @@ impl Default for RuntimeLaunchMetadata {
             effect_authority: None,
             covering_authority: None,
             deadline_hold_back_ms: None,
+            deadline_reserve_ms: None,
         }
     }
 }
@@ -992,6 +1001,11 @@ impl RuntimeLaunchMetadata {
                 &self.deadline_hold_back_ms,
                 &attempt.deadline_hold_back_ms,
             )?,
+            deadline_reserve_ms: exact(
+                "deadline reserve",
+                &self.deadline_reserve_ms,
+                &attempt.deadline_reserve_ms,
+            )?,
         };
         merged.validate()?;
         Ok(merged)
@@ -1035,6 +1049,7 @@ impl RuntimeLaunchMetadata {
                 || self.isolation.is_some()
                 || self.effect_authority.is_some()
                 || self.deadline_hold_back_ms.is_some()
+                || self.deadline_reserve_ms.is_some()
             {
                 anyhow::bail!(
                     "in-process handler launch metadata contains subprocess-only authority"
@@ -1181,6 +1196,7 @@ impl RuntimeLaunchMetadata {
             effect_authority: None,
             covering_authority: None,
             deadline_hold_back_ms: None,
+            deadline_reserve_ms: None,
         }
     }
 
@@ -1209,6 +1225,7 @@ impl RuntimeLaunchMetadata {
             && self.accounting_scope.is_none()
             && self.effect_authority.is_none()
             && self.deadline_hold_back_ms.is_none()
+            && self.deadline_reserve_ms.is_none()
     }
 
     /// Build the immutable CAS launch closure at admission. The runtime ledger
@@ -1451,6 +1468,7 @@ impl RuntimeLaunchMetadata {
             effect_authority: self.effect_authority.clone(),
             covering_authority: self.covering_authority.clone(),
             deadline_hold_back_ms: self.deadline_hold_back_ms,
+            deadline_reserve_ms: self.deadline_reserve_ms,
         }
     }
 
@@ -1489,6 +1507,7 @@ impl RuntimeLaunchMetadata {
             effect_authority: self.effect_authority.clone(),
             covering_authority: self.covering_authority.clone(),
             deadline_hold_back_ms: self.deadline_hold_back_ms,
+            deadline_reserve_ms: self.deadline_reserve_ms,
             ..Self::default()
         }
     }
@@ -1560,6 +1579,12 @@ impl RuntimeLaunchMetadata {
     /// Seal the share of the run deadline this thread leaves to its ancestors.
     pub fn with_deadline_hold_back_ms(mut self, hold_back_ms: u64) -> Self {
         self.deadline_hold_back_ms = Some(hold_back_ms);
+        self
+    }
+
+    /// Carry a sealed reserve window into a seed built from a predecessor.
+    pub fn with_deadline_reserve_ms(mut self, reserve_ms: u64) -> Self {
+        self.deadline_reserve_ms = Some(reserve_ms);
         self
     }
 
@@ -2335,6 +2360,7 @@ mod tests {
                 grant_digest: Some("a".repeat(64)),
             }),
             deadline_hold_back_ms: Some(30_000),
+            deadline_reserve_ms: Some(20_000),
         };
         let json = serde_json::to_string(&m).unwrap();
         let back: RuntimeLaunchMetadata = serde_json::from_str(&json).unwrap();
@@ -2416,6 +2442,7 @@ mod tests {
             }),
             admitted_execution_closure: Some(execution_closure.clone()),
             deadline_hold_back_ms: Some(40_000),
+            deadline_reserve_ms: Some(20_000),
             ..RuntimeLaunchMetadata::default()
         };
         let successor_resume = resume_context(ProjectContext::SnapshotHash {
@@ -2453,6 +2480,10 @@ mod tests {
             successor.deadline_hold_back_ms,
             Some(40_000),
             "a continued child keeps the window its parent reserved"
+        );
+        assert_eq!(
+            successor.deadline_reserve_ms, source.deadline_reserve_ms,
+            "a continuation keeps the reserve its predecessor sealed"
         );
     }
 

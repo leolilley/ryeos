@@ -541,18 +541,19 @@ pub(crate) fn verify_request(
     let req_time: u64 = timestamp
         .parse()
         .map_err(|_| "invalid timestamp".to_string())?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let now_exact = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let now = now_exact.as_secs();
     if now.abs_diff(req_time) > TIMESTAMP_MAX_AGE_SECS {
         return Err("request expired".into());
     }
     // The remembered nonces live in memory and are gone after a restart, so
     // a request signed before this daemon started could be replayed inside
     // the freshness window. Any such request is refused: the client signs
-    // again.
-    let started_at = now.saturating_sub(state.started_at.elapsed().as_secs());
+    // again. The start is taken in whole seconds from the exact instant, so a
+    // request signed in the same second the daemon started still verifies.
+    let started_at = now_exact
+        .saturating_sub(state.started_at.elapsed())
+        .as_secs();
     if req_time < started_at {
         return Err(format!(
             "{REQUEST_PREDATES_NODE_START}: the request was signed before this node started; sign it again"
