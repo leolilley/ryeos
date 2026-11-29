@@ -776,7 +776,7 @@ fn append_usage(state: &AppState, thread_id: &str, input: u64, output: u64, nano
                     "completed_turns": 2,
                     "input_tokens": input,
                     "output_tokens": output,
-                    "spend_usd": ryeos_accounting::UsdNanos::from_nanos(nanos).unwrap(),
+                    "spend_usd": ryeos_accounting::UsdNanos::from_nanos(i64::try_from(nanos).unwrap()).unwrap(),
                     "spawns_used": 0,
                     "started_at": settled_at,
                     "settled_at": settled_at,
