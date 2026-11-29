@@ -2972,7 +2972,16 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // `stop_intent`: who wrote the stop (`explicit` or `parent_end`), written
 // with the intent by the first writer and kept. CHECKs: an origin is one of
 // the two values, and an origin carries an intent.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 146;
+// Epoch 147: stored `launch_metadata` is launch-metadata schema 41, which
+// adds the required-nullable `deadline_reserve_ms` (the reserve window a
+// thread seals once, at its first launch, from the limits that launch
+// computed, and every later launch and continuation reads unchanged). An
+// epoch-146 store holds launch rows without it, which the strict launch
+// decode refuses, so it is a predecessor and is reset without decoding:
+// `--schema-cut-from 146 --schema-cut-to 147`. The same cut moves the typed
+// runtime failure to version 2 with its `origin`; stored failures of version 1
+// are discarded with the execution history.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 147;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
@@ -21606,6 +21615,56 @@ impl RuntimeDb {
         })
     }
 
+    /// Seal a thread's deadline reserve in its launch metadata, once. The
+    /// write is a compare-and-set from `null`: when the stored metadata already
+    /// carries a reserve (another launch sealed it first, or this thread
+    /// launched before), that stored value is returned and nothing is
+    /// overwritten. Returns the reserve the thread is bound to.
+    pub fn seal_launch_deadline_reserve(&self, thread_id: &str, reserve_ms: u64) -> Result<u64> {
+        self.conn.with_sql(|conn| {
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT launch_metadata FROM thread_runtime WHERE thread_id = ?1",
+                    params![thread_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| anyhow::anyhow!("thread_runtime row missing for thread_id: {thread_id}"))?;
+            let raw = raw.ok_or_else(|| {
+                anyhow::anyhow!("thread {thread_id} has no launch metadata to seal a reserve in")
+            })?;
+            let mut metadata = decode_current_launch_metadata(&raw)?;
+            if let Some(stored) = metadata.deadline_reserve_ms {
+                return Ok(stored);
+            }
+            metadata.deadline_reserve_ms = Some(reserve_ms);
+            let sealed = encode_current_launch_metadata(&metadata)
+                .context("failed to encode launch_metadata with a sealed reserve")?;
+            let updated = conn.execute(
+                "UPDATE thread_runtime SET launch_metadata = ?3 \
+                 WHERE thread_id = ?1 AND launch_metadata = ?2",
+                params![thread_id, raw, sealed],
+            )?;
+            if updated == 1 {
+                return Ok(reserve_ms);
+            }
+            // Lost the race: the row changed under us. Read what is stored and
+            // bind to it; never overwrite a sealed value.
+            let current: String = conn.query_row(
+                "SELECT launch_metadata FROM thread_runtime WHERE thread_id = ?1",
+                params![thread_id],
+                |row| row.get(0),
+            )?;
+            decode_current_launch_metadata(&current)?
+                .deadline_reserve_ms
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "launch metadata of {thread_id} changed while sealing its reserve, and carries none"
+                    )
+                })
+        })
+    }
+
     pub fn get_runtime_info(&self, thread_id: &str) -> Result<Option<RuntimeInfo>> {
         self.conn.with_sql(|conn| {
             // Decode loudly outside the rusqlite mapper so we can log the
@@ -32914,6 +32973,39 @@ mod tests {
         assert_eq!(info.pgid, Some(5678));
         let back = info.launch_metadata.expect("launch_metadata");
         assert_eq!(back.cancellation_mode, lm.cancellation_mode);
+    }
+
+    #[test]
+    fn a_deadline_reserve_is_sealed_once_and_a_second_seal_reads_the_stored_value() {
+        let (_tmp, db) = fresh_db();
+        db.insert_thread_runtime("t1", "c1").unwrap();
+        db.set_launch_metadata("t1", &RuntimeLaunchMetadata::default())
+            .unwrap();
+
+        // The first launch seals what it computed.
+        assert_eq!(
+            db.seal_launch_deadline_reserve("t1", 20_000).unwrap(),
+            20_000
+        );
+        // A losing second seal, with different limits, returns the stored
+        // value and never overwrites it.
+        assert_eq!(
+            db.seal_launch_deadline_reserve("t1", 5_000).unwrap(),
+            20_000
+        );
+        let stored = db
+            .get_runtime_info("t1")
+            .unwrap()
+            .unwrap()
+            .launch_metadata
+            .expect("launch metadata");
+        assert_eq!(stored.deadline_reserve_ms, Some(20_000));
+        // An unsealed thread has none until its first launch seals it.
+        db.insert_thread_runtime("t2", "c2").unwrap();
+        db.set_launch_metadata("t2", &RuntimeLaunchMetadata::default())
+            .unwrap();
+        let unsealed = db.get_runtime_info("t2").unwrap().unwrap().launch_metadata;
+        assert_eq!(unsealed.expect("launch metadata").deadline_reserve_ms, None);
     }
 
     #[test]
