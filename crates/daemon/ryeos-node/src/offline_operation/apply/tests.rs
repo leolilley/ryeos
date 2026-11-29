@@ -3079,11 +3079,14 @@ mod apply_staged {
     fn a_rerun_after_the_first_stage_was_installed_and_removed_converges() {
         let fx = fixture();
         let stages = stage_plan(&fx, &["base", "site"]);
-        let request = fx.sign(plan_body(&fx, &stages, None));
         // An earlier run installed the first stage and removed it, then the
         // node died before the second.
         install_like_the_host(&fx, "base", b"content of base");
         area(&fx).remove(&stages[0].1).unwrap();
+        // Signed against the node as the rerun finds it: a real rerun
+        // resumes through its intent record, which does not re-check the
+        // registrations the first install changed.
+        let request = fx.sign(plan_body(&fx, &stages, None));
         fx.drop_request(&request);
         let host = StagingHost::new(Behaviour::Install);
         let report = run_with(&fx, &host);
@@ -3107,11 +3110,14 @@ mod apply_staged {
     fn a_missing_stage_with_no_matching_installed_bundle_is_not_found() {
         let fx = fixture();
         let stages = stage_plan(&fx, &["base", "site"]);
-        let request = fx.sign(plan_body(&fx, &stages, None));
         // The first stage is gone and what is installed under its name holds
         // other bytes.
         install_like_the_host(&fx, "base", b"other bytes");
         area(&fx).remove(&stages[0].1).unwrap();
+        // Signed against the node as the rerun finds it: a real rerun
+        // resumes through its intent record, which does not re-check the
+        // registrations the first install changed.
+        let request = fx.sign(plan_body(&fx, &stages, None));
         fx.drop_request(&request);
         let host = StagingHost::new(Behaviour::Install);
         run_with(&fx, &host);
