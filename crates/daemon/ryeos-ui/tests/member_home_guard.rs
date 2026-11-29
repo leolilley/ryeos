@@ -70,10 +70,10 @@ fn ceiling(surface: &str) -> BTreeSet<String> {
 /// signed item's body.
 fn refs(value: &serde_yaml::Value, found: &mut BTreeSet<String>) {
     match value {
-        serde_yaml::Value::String(text) => {
-            if text.starts_with("view:") || text.starts_with("service:") {
-                found.insert(text.clone());
-            }
+        serde_yaml::Value::String(text)
+            if text.starts_with("view:") || text.starts_with("service:") =>
+        {
+            found.insert(text.clone());
         }
         serde_yaml::Value::Sequence(items) => items.iter().for_each(|item| refs(item, found)),
         serde_yaml::Value::Mapping(map) => map.values().for_each(|item| refs(item, found)),
