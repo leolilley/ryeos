@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-27T19:52:45Z:568669970582613e1decd514dbd85c7d9b7404d17490d6d91911620e78a6f2fc:6IupglBC5bPEKUHWMDk1DWIGYDt+01ULUTO41TmH7HLk7CFCo6gnaBTFdN7thya7B8Cz2Baf82nJF2VMAdXSBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T11:35:55Z:0acad659f4839d3d161390b3f38461f01976d5e08e1b9ba894848bbc0d84c405:EmFJeYMIDY5pyLT22GbVsttPvLj8TDEHFtYWRlQwh4gtNs1FxjdLelS/aYBrh9IxfEu8vaQFquut5ECFfWScDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -112,7 +112,15 @@ and an expiry bounded by the node's signed authorization policy. Its
 `authorized_by` is the claimant and the digest of its signed claim, and its
 `granted_by` names the token. Tokens are a stored format with no reader for
 older versions: a token of any other version is refused with
-`admission_token_stale`, and the cure is to mint a new one.
+the same single refusal as an unknown, spent or forged token, and the cure is to
+mint a new one. Version 3 tokens
+record the membership class the admitted key belongs to
+(`membership_class`, required at mint and naming a class of the node's
+membership policy); the claimed token file keeps it, and request
+authentication reads it back through the grant's `granted_by`. A token grant
+whose retained record is missing, altered or classless, or whose class the
+policy no longer names, is refused `membership_class_unknown`; a key that
+speaks for the operator's owner is never judged by membership.
 
 The claim signature covers:
 
