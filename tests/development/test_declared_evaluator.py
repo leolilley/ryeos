@@ -4,8 +4,12 @@ import hashlib
 import importlib.util
 import os
 import tempfile
+import json
+import re
 import unittest
 from pathlib import Path
+
+import yaml
 
 TOOL = (
     Path(__file__).resolve().parents[2]
@@ -123,6 +127,43 @@ class DeclaredEvaluator(unittest.TestCase):
         unknown = run(self.root, [{"id": "n", "kind": "changed_paths_count", "max": 1, "extra": 1}], changed=sealed([]))
         self.assertEqual(unknown["evidence"]["scope"], "no checks declared")
 
+
+    def test_the_help_examples_of_the_evaluate_command_satisfy_each_tools_config_schema(self):
+        """Each `worker session evaluate` example names a tool and an --input that
+        its config_schema accepts once the daemon has sealed what only it may set."""
+        root = Path(__file__).resolve().parents[2]
+        command = root / "bundles/core/.ai/node/commands/worker-session-evaluate.yaml"
+        text = "\n".join(
+            line for line in command.read_text().splitlines() if not line.startswith("# ryeos:signed")
+        )
+        examples = yaml.safe_load(text)["help"]["examples"]
+        sealed_by_the_daemon = {"base_config", "changed_paths"}
+        seen = set()
+        for example in examples:
+            tool = re.search(r"tool:ryeos/core/evaluate/(\w+)", example).group(1)
+            raw = example.split("--input '", 1)[1].rsplit("'", 1)[0]
+            raw = re.sub(r"<[^>]*>", "0" * 64, raw)
+            body = json.loads(raw)
+            self.assertIn("launch_id", body)
+            parameters = dict(body.get("evaluator_parameters", {}))
+            header = []
+            for line in (root / f"bundles/core/.ai/tools/ryeos/core/evaluate/{tool}.py").read_text().splitlines():
+                if line.startswith("#   config_schema:"):
+                    header.append("config_schema:")
+                elif header and line.startswith("#     "):
+                    header.append(line[len("#   "):])
+                elif header:
+                    break
+            schema = yaml.safe_load("\n".join(header))["config_schema"]
+            if "evaluator_base_config_ref" in body:
+                parameters.update({key: {} for key in sealed_by_the_daemon & set(schema["properties"])})
+            self.assertTrue(set(schema["required"]) <= set(parameters), f"{tool}: {sorted(set(schema['required']) - set(parameters))} missing")
+            self.assertTrue(set(parameters) <= set(schema["properties"]), f"{tool}: {sorted(set(parameters) - set(schema['properties']))} not in the schema")
+            for name, spec in schema["properties"].items():
+                if name in parameters and spec.get("pattern"):
+                    self.assertRegex(parameters[name], spec["pattern"])
+            seen.add(tool)
+        self.assertEqual(seen, {"declared", "unchecked"})
 
     def test_no_checks_declared_never_accepts(self):
         for checks in (None, []):
