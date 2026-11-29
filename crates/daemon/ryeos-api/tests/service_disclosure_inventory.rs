@@ -2495,9 +2495,23 @@ fn evaluate_table() -> TableOutcome {
                 }
             }
             None => {
-                if !inline_closure(&registration) {
+                // With no handler of its own in the file, the descriptor's
+                // closure either does the work itself or delegates straight to
+                // the first item it reaches in another file.
+                let delegates_to_gate = strings_of(entry, "gate_in").first().is_some_and(|path| {
+                    let Some((file, item)) = path.rsplit_once("::") else {
+                        return false;
+                    };
+                    let module = std::path::Path::new(file)
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or_default();
+                    calls_item(&registration, item, Some(module))
+                        || calls_item(&registration, item, None)
+                });
+                if !inline_closure(&registration) && !delegates_to_gate {
                     structure.push(format!(
-                        "{name}: no handler_fns, and the descriptor's handler is not a closure"
+                        "{name}: no handler_fns, and the descriptor's handler is neither a closure doing its own work nor a call to its first gate_in item"
                     ));
                     continue;
                 }
