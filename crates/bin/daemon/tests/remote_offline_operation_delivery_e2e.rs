@@ -105,7 +105,12 @@ async fn start_pair(link_origin_operator: bool) -> Result<Pair> {
                 &authorized_keys_dir(state_path),
                 &fingerprint(&origin_node),
                 &public_b64(&origin_node),
-                &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_owned()],
+                // A forwarded stop also needs the stop scope in the
+                // forwarding node's own grant.
+                &[
+                    ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_owned(),
+                    STOP_CAP.to_owned(),
+                ],
                 "remote-offline-e2e-origin-node",
                 &fixture.node_fp(),
                 &lillux::time::iso8601_now(),
