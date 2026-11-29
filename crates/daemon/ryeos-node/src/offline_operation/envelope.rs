@@ -782,6 +782,75 @@ mod tests {
     }
 
     #[test]
+    fn use_reads_the_single_use_ceiling_from_the_signed_authorization_policy() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = RuntimeRoot::new(root.path().to_path_buf());
+        let node = NodeIdentity::create(&runtime.node_signing_key_path()).unwrap();
+        let envelope = Envelope {
+            app_root: root.path(),
+            node: &node,
+            now: 10,
+            enforce_clock: false,
+        };
+        let arguments = arguments_for(&signer_key());
+        let constraints = [constraint(&signer_key(), Some(100))];
+        let check = |ceiling| {
+            check_grant_constraints(
+                lookup("node.key.link").unwrap(),
+                &constraints,
+                &arguments,
+                &signer(),
+                10,
+                ceiling,
+            )
+        };
+        // No policy generation states no ceiling.
+        let ceiling = envelope.grant_not_after_ceiling(&constraints).unwrap();
+        assert_eq!(ceiling, None);
+        assert_eq!(
+            reason(check(ceiling)),
+            RefusalReason::GrantCeilingUnavailable
+        );
+        let directory = ryeos_node_runtime::node_policy::generation::policy_directory(root.path());
+        std::fs::create_dir_all(&directory).unwrap();
+        let plant = |stated: &str| {
+            let body = format!(
+                "schema: 2\nmax_lifetime_secs:\n  local_client: 31536000\n  remote_node: 7776000\n  \
+                 remote_principal: 2592000\nwarn_before_secs: 1209600\n\
+                 single_use_grant_not_after_ceiling: {stated}\n"
+            );
+            std::fs::write(
+                directory.join("authorization.yaml"),
+                lillux::signature::sign_content(&body, node.signing_key(), "#", None),
+            )
+            .unwrap();
+        };
+        // A policy that states null refuses a single-use grant at use.
+        plant("null");
+        let ceiling = envelope.grant_not_after_ceiling(&constraints).unwrap();
+        assert_eq!(ceiling, None);
+        assert_eq!(
+            reason(check(ceiling)),
+            RefusalReason::GrantCeilingUnavailable
+        );
+        // A stated ceiling admits a grant that ends by it and refuses one past it.
+        plant("100");
+        let ceiling = envelope.grant_not_after_ceiling(&constraints).unwrap();
+        assert_eq!(ceiling, Some(100));
+        check(ceiling).unwrap();
+        plant("99");
+        let ceiling = envelope.grant_not_after_ceiling(&constraints).unwrap();
+        assert_eq!(
+            reason(check(ceiling)),
+            RefusalReason::GrantConstraintViolated
+        );
+        // A grant with no single-use constraint never reads the policy.
+        let mut many = constraint(&signer_key(), Some(100));
+        many.max_uses = 2;
+        assert_eq!(envelope.grant_not_after_ceiling(&[many]).unwrap(), None);
+    }
+
+    #[test]
     fn a_single_use_grant_is_refused_while_the_node_has_no_ceiling() {
         let arguments = arguments_for(&signer_key());
         let constraints = [constraint(&signer_key(), Some(100))];
