@@ -89,6 +89,19 @@ impl StateStore {
                 storage_class: "indexed".to_string(),
                 payload: json!({}),
             });
+            // A launched thread this node did not birth (a successor adopted
+            // from another node) is attested here, by the node that runs it,
+            // in the commit that lets it run. A thread attested at birth is
+            // never signed twice.
+            if !thread_has_job_attestation(&g, &thread_row.chain_root_id, thread_id)? {
+                initial_events.extend(job_attestation_event(
+                    &self.state_authority,
+                    permit.cas_guard(),
+                    g.signer.as_ref(),
+                    &updated_snapshot,
+                    runtime.launch_metadata.as_ref(),
+                )?);
+            }
             vec![SnapshotUpdate {
                 thread_id: thread_id.to_string(),
                 new_snapshot: updated_snapshot,

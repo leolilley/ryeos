@@ -119,6 +119,24 @@ pub(super) fn job_attestation_event(
     }))
 }
 
+/// Whether `thread_id` already carries its `job_attested` event.
+pub(super) fn thread_has_job_attestation(
+    inner: &Inner,
+    chain_root_id: &str,
+    thread_id: &str,
+) -> Result<bool> {
+    let page = queries::replay_events_of_types_bounded(
+        inner.state_db.projection(),
+        chain_root_id,
+        Some(thread_id),
+        None,
+        1,
+        64 * 1024,
+        Some(&[ryeos_state::event_types::JOB_ATTESTED.to_owned()]),
+    )?;
+    Ok(!page.rows.is_empty())
+}
+
 pub(super) fn load_admitted_launch_capsule(
     state_authority: &ryeos_state::PinnedStateAuthority,
     bundle_admission_trust: &BundleAdmissionTrust,
