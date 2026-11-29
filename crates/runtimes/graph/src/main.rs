@@ -250,12 +250,18 @@ fn main() -> anyhow::Result<()> {
         success: status.is_success(),
         status,
         thread_id: resolved.thread_id.clone(),
-        result: Some(match &graph_result.failure {
+        result: Some(
             // A run that ended at a `fail` return node reports the author's
             // typed failure, as a directive does, so a follower reads the code.
-            Some(failure) => graph_failure_value(failure, &resolved.thread_id),
-            None => serde_json::to_value(&graph_result)?,
-        }),
+            match graph_result
+                .failure
+                .as_ref()
+                .and_then(|failure| graph_failure_value(failure, &resolved.thread_id))
+            {
+                Some(typed) => typed,
+                None => serde_json::to_value(&graph_result)?,
+            },
+        ),
         outputs: serde_json::Value::Null,
         // Surface the graph's aggregate token/spend so the daemon's
         // `/execute` response carries non-null cost for a graph that
@@ -335,12 +341,10 @@ fn runtime_status_for_graph(
 fn graph_failure_value(
     failure: &ryeos_runtime::graph_result::GraphFailure,
     thread_id: &str,
-) -> serde_json::Value {
+) -> Option<serde_json::Value> {
     let record = failure.runtime_failure(thread_id);
-    record
-        .validate()
-        .expect("a graph fail node's code and message satisfy the runtime failure contract");
-    serde_json::to_value(record).expect("runtime failure serializes")
+    record.validate().ok()?;
+    serde_json::to_value(record).ok()
 }
 
 fn make_error_runtime_result(thread_id: &str, error: &str) -> RuntimeResult {
@@ -519,13 +523,22 @@ mod tests {
             code: "depth_limit_exceeded".to_string(),
             message: "the goal was not met".to_string(),
         };
-        let value = graph_failure_value(&failure, "T-graph");
+        let value = graph_failure_value(&failure, "T-graph").expect("a valid failure");
         let parsed: ryeos_runtime::RuntimeFailure = serde_json::from_value(value).unwrap();
         assert!(parsed.validate().is_ok());
         assert_eq!(parsed.code, "depth_limit_exceeded");
         assert_eq!(parsed.origin, ryeos_runtime::FailureOrigin::Author);
         assert_eq!(parsed.summary, "the goal was not met");
         assert_eq!(parsed.diagnostic_locator.thread_id, "T-graph");
+    }
+
+    #[test]
+    fn a_fail_node_failure_that_does_not_fit_the_contract_is_withheld_not_a_panic() {
+        let failure = ryeos_runtime::graph_result::GraphFailure {
+            code: "goal_not_met".to_string(),
+            message: "x".to_string(),
+        };
+        assert!(graph_failure_value(&failure, "not-a-thread-id").is_none());
     }
 
     #[test]

@@ -381,12 +381,21 @@ impl Walker {
         // runtime failure, the way a directive's failure does: the typed value is
         // the terminal's error and the stdout result, so the thread's terminal
         // event and a following graph both read its code and origin.
-        let typed_failure = graph_result.failure.as_ref().map(|failure| {
+        let typed_failure = graph_result.failure.as_ref().and_then(|failure| {
             let record = failure.runtime_failure(&self.thread_id);
-            record.validate().expect(
-                "a graph fail node's code and message satisfy the runtime failure contract",
-            );
-            serde_json::to_value(record).expect("runtime failure serializes")
+            match record.validate() {
+                Ok(()) => Some(serde_json::to_value(record).expect("runtime failure serializes")),
+                Err(reason) => {
+                    // The run still fails with its message; only the typed
+                    // record is withheld, never a settlement.
+                    tracing::warn!(
+                        thread_id = %self.thread_id,
+                        reason,
+                        "a fail node's failure does not satisfy the runtime failure contract"
+                    );
+                    None
+                }
+            }
         });
         let completion = TerminalCompletion {
             status: thread_status,
