@@ -1151,7 +1151,7 @@ const ENTRY_KEYS: &[&str] = &[
 
 /// Most gaps the list below may hold. Lower it when a gap is removed; raising
 /// it is a reviewed edit.
-const GAP_CEILING: usize = 101;
+const GAP_CEILING: usize = 91;
 
 /// Classifications that do not hold on this tree yet: (service, check that
 /// fails, what does not hold and what is owed, the fixing branch, date listed).
@@ -1224,20 +1224,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "2026-11-29",
     ),
     (
-        "bundle-release/catalog-remote-publish",
-        "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/catalog-request-publication",
-        "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
-        "none",
-        "2026-11-29",
-    ),
-    (
         "bundle-release/core-seed-build",
         "no_operator_check",
         "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
@@ -1280,13 +1266,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "2026-11-29",
     ),
     (
-        "bundle-release/generation-finalize",
-        "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
-        "none",
-        "2026-11-29",
-    ),
-    (
         "bundle-release/generation-qualify",
         "no_operator_check",
         "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
@@ -1294,45 +1273,10 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "2026-11-29",
     ),
     (
-        "bundle-release/genesis-set-compose",
-        "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
-        "none",
-        "2026-11-29",
-    ),
-    (
         "bundle-release/input-inspect",
         "no_operator_check",
         "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
         "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/request-authorization",
-        "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/request-tree-signing",
-        "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/set-compose",
-        "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/status",
-        "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
-        "none",
         "2026-11-29",
     ),
     (
@@ -1354,20 +1298,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "no_operator_check",
         "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
         "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/substrate-release-authorization",
-        "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/substrate-release-finalize",
-        "no_operator_check",
-        "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
-        "none",
         "2026-11-29",
     ),
     (

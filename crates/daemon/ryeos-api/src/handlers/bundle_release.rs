@@ -2193,6 +2193,7 @@ async fn catalog_remote_publish_handler(
     context: HandlerContext,
     state: Arc<AppState>,
 ) -> anyhow::Result<Value> {
+    ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
     // The CAS guard is deliberately thread-bound. Keep its entire lifetime,
     // including network waits, on one blocking worker instead of moving it
     // between async executor threads or dropping GC protection during upload.
@@ -2513,11 +2514,14 @@ async fn dispatch(
 
 fn handler<T: DeserializeOwned + Send + 'static>(
     params: Value,
-    _context: HandlerContext,
+    context: HandlerContext,
     state: Arc<AppState>,
     wrap: fn(T) -> BundleReleaseOperation,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
+        // Release operations act with this node's authority: the admitted
+        // operator is judged before the request is read or anything runs.
+        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request = crate::handler_error::parse_request(params)?;
         dispatch(state, wrap(request)).await
     })
@@ -3909,6 +3913,7 @@ fn generation_finalize_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
+        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: GenerationFinalizeRequest = crate::handler_error::parse_request(params)?;
         BundleReleaseOperation::GenerationFinalize(request.clone()).validate()?;
         let proof = contextual_proof(&state, &context)?;
@@ -3940,6 +3945,7 @@ fn substrate_release_finalize_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
+        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: SubstrateReleaseFinalizeRequest = crate::handler_error::parse_request(params)?;
         BundleReleaseOperation::SubstrateReleaseFinalize(request.clone()).validate()?;
         let proof = contextual_proof(&state, &context)?;
@@ -3984,6 +3990,7 @@ fn genesis_set_compose_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
+        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: GenesisSetComposeRequest = crate::handler_error::parse_request(params)?;
         BundleReleaseOperation::GenesisSetCompose(request.clone()).validate()?;
         let proof = contextual_proof(&state, &context)?;
@@ -4035,6 +4042,7 @@ fn set_compose_handler(
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
+        ryeos_app::operator_authority::require_admitted_operator(&state, &context)?;
         let request: SetComposeRequest = crate::handler_error::parse_request(params)?;
         BundleReleaseOperation::SetCompose(request.clone()).validate()?;
         let proof = contextual_proof(&state, &context)?;
@@ -4475,6 +4483,48 @@ mod tests {
             refused.is_err(),
             "a principal with no pushed head must not obtain a release source generation"
         );
+    }
+
+    #[tokio::test]
+    async fn operator_only_release_services_refuse_a_non_operator_key_before_acting() {
+        let (_node, _state_owner, state) = crate::test_support::build_test_state_with_bundles();
+        let state = Arc::new(state);
+        // An admitted, verified local-client key that is not the configured
+        // operator, holding every capability the services require.
+        let intruder = HandlerContext::new_with_authority(
+            format!("fp:{}", "ab".repeat(32)),
+            vec!["*".to_owned()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        );
+        for descriptor in [
+            CATALOG_REMOTE_PUBLISH,
+            CATALOG_REQUEST_PUBLICATION,
+            GENERATION_FINALIZE,
+            GENESIS_SET_COMPOSE,
+            REQUEST_AUTHORIZATION,
+            REQUEST_TREE_SIGNING,
+            SET_COMPOSE,
+            STATUS,
+            SUBSTRATE_RELEASE_AUTHORIZATION,
+            SUBSTRATE_RELEASE_FINALIZE,
+        ] {
+            // Empty parameters: the refusal comes before the request is
+            // read, so a request that could never parse is still refused as
+            // an operator refusal and not as a malformed request. This test
+            // composition has no release authority adapter, so any attempt to
+            // act would fail with a different error.
+            let refused = (descriptor.handler)(json!({}), intruder.clone(), Arc::clone(&state))
+                .await
+                .expect_err("a non-operator key must be refused");
+            let text = format!("{refused:#}");
+            assert!(
+                text.contains("local action requires the configured local operator"),
+                "{}: refused for the wrong reason: {text}",
+                descriptor.endpoint
+            );
+        }
     }
 
     #[test]
