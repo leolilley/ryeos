@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T00:00:26Z:850762621091cf0c7354ceb9bdc0a5e6384ab7a4072cecdab7b4db25e5cd4fa6:Lh5wtXLJ3Lo/v8bnsL+hi4aqmNuygCby+laZWvJ5lrqLsC2zVPD/Uy2UX/gP3Cho2NHE71/WZ/STjO93vnLkAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T08:53:23Z:91ac41587002f1ce16e57f3468532d02c72c10f6a43e6dba9a736f1bd7190668:EloaFe0quLSR3S6a9dGeH8E58aB0m0F5ysICQGCT9v9tRiYLVtStLerDrxMsfG5VFkoj0zMgcykLb3s2IcFPAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -443,7 +443,7 @@ descriptor_without_contact`). The descriptor is the trust anchor, so it must
 reach the pinning node through a channel its operator trusts. A version 1 or
 unsigned descriptor is refused with `remote_descriptor_unsigned`. One without
 ingest rules pins a remote this node never pushes to: push, execute and project
-sync to it refuse with `remote_pinned_without_ingest_rules` until `remote
+sync to it refuse with `remote_ingest_rules_missing` until `remote
 configure` (or a pin with the rules) replaces the entry.
 
 **Inbound-only peers.** A descriptor without a `url` pins an inbound-only

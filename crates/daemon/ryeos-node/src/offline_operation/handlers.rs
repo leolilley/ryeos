@@ -1521,19 +1521,24 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             ctx.app_root,
             ctx.node,
         )?;
+    // Read once: it dates the grant's signed `created_at`, its expiry and the
+    // single-use ceiling, so issue and use measure from one value.
+    let issued_at = lillux::time::unix_secs_now();
     let terms = ryeos_node_runtime::identity::GrantTerms {
         expires_at: policy
-            .expiry_for(
-                class,
-                arguments.lifetime_secs,
-                lillux::time::unix_secs_now(),
-            )
+            .expiry_for(class, arguments.lifetime_secs, issued_at)
             .map_err(|error| anyhow::anyhow!("{}: {error}", error.code()))?,
         authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
             &ctx.request.signer_fingerprint,
             Some(ctx.request_digest.to_owned()),
         ),
+        offline_constraints: Vec::new(),
     };
+    // The table decides which arguments a grant may bind.
+    super::table::validate_grant_constraints(
+        &terms.offline_constraints,
+        policy.single_use_grant_not_after_ceiling(issued_at),
+    )?;
     let subject = match arguments.class {
         GrantClass::RemoteNode => ryeos_node_runtime::identity::AuthorizedKeySubject::RemoteNode {
             origin_site_id: &arguments.origin_site_id,
@@ -1555,7 +1560,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &arguments.scopes,
             &arguments.label,
             &ctx.command_label(),
-            &lillux::time::iso8601_now(),
+            &lillux::time::iso8601_from_unix_secs(issued_at),
             &terms,
             ctx.node,
             ryeos_node_runtime::identity::WildcardPolicy::Reject,
@@ -1798,14 +1803,21 @@ pub(super) fn key_link(ctx: &HandlerContext<'_>) -> Result<Value> {
     arguments.validate()?;
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
         .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
-    let outcome = crate::key_link::link_key(
-        ctx.app_root,
-        ctx.node,
-        &trust,
-        arguments.link,
-        lillux::time::unix_secs_now(),
-    )?;
-    Ok(serde_json::to_value(outcome)?)
+    // A delegated request names the grant it was signed under, and the
+    // receipt records it.
+    let grant_digest = ctx.request.signer_grant_digest.clone();
+    let linked_at = lillux::time::unix_secs_now();
+    let outcome =
+        crate::key_link::link_key(ctx.app_root, ctx.node, &trust, arguments.link, linked_at)?;
+    let linked_key = outcome.key.clone();
+    let mut receipt = serde_json::to_value(outcome)?;
+    let fields = receipt
+        .as_object_mut()
+        .context("the link outcome is not a JSON object")?;
+    fields.insert("grant_digest".to_owned(), json!(grant_digest));
+    fields.insert("linked_key".to_owned(), json!(linked_key));
+    fields.insert("linked_at".to_owned(), json!(linked_at));
+    Ok(receipt)
 }
 
 pub(super) fn key_unlink(ctx: &HandlerContext<'_>) -> Result<Value> {
