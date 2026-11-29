@@ -51,6 +51,19 @@ pub struct Cli {
     #[arg(long, requires = "image_seed_root")]
     pub substrate_image_digest: Option<String>,
 
+    /// Loopback address of this node's constrained bundle publisher. Host
+    /// setup passes it with `--bundle-publisher-bearer-file` when the node's
+    /// publisher service is declared; the daemon derives the publisher's base
+    /// URL from it and reads nothing about the publisher from its environment
+    /// or its app root.
+    #[arg(long, requires = "bundle_publisher_bearer_file")]
+    pub bundle_publisher_bind: Option<SocketAddr>,
+
+    /// Absolute path of the bearer the daemon shares with its publisher: a
+    /// single-link file owned by the node's account, mode exactly 0600.
+    #[arg(long, requires = "bundle_publisher_bind")]
+    pub bundle_publisher_bearer_file: Option<PathBuf>,
+
     /// Test-only selection paired with a Lillux-owned inherited channel.
     #[cfg(feature = "handoff-test-support")]
     #[arg(long, hide = true)]
@@ -75,6 +88,33 @@ impl Cli {
             authorized_keys_dir: self.authorized_keys_dir.clone(),
             force: self.force,
         }
+    }
+
+    /// The constrained publisher this process was launched to reach, if any.
+    pub fn bundle_publisher_launch(&self) -> Option<BundlePublisherLaunch> {
+        Some(BundlePublisherLaunch {
+            bind: self.bundle_publisher_bind?,
+            bearer_file: self.bundle_publisher_bearer_file.clone()?,
+        })
+    }
+}
+
+/// The publisher's launch data as the composition root received it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundlePublisherLaunch {
+    pub bind: SocketAddr,
+    pub bearer_file: PathBuf,
+}
+
+impl BundlePublisherLaunch {
+    /// The publisher's base URL, derived from its loopback bind.
+    pub fn endpoint(&self) -> anyhow::Result<url::Url> {
+        anyhow::ensure!(
+            self.bind.ip().is_loopback(),
+            "the bundle publisher must bind to a loopback address"
+        );
+        url::Url::parse(&format!("http://{}/", self.bind))
+            .map_err(|error| anyhow::anyhow!("derive bundle publisher endpoint: {error}"))
     }
 }
 
@@ -369,5 +409,56 @@ mod tests {
                 ..
             }) if active_bundles == ["core", "test-bundle"]
         ));
+    }
+}
+
+#[cfg(test)]
+mod bundle_publisher_launch_tests {
+    use super::*;
+
+    #[test]
+    fn the_publisher_bind_and_bearer_file_come_together_or_not_at_all() {
+        assert!(
+            Cli::try_parse_from(["ryeosd"])
+                .unwrap()
+                .bundle_publisher_launch()
+                .is_none()
+        );
+        assert!(
+            Cli::try_parse_from(["ryeosd", "--bundle-publisher-bind", "127.0.0.1:7432"]).is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["ryeosd", "--bundle-publisher-bearer-file", "/run/bearer"])
+                .is_err()
+        );
+        let launch = Cli::try_parse_from([
+            "ryeosd",
+            "--bundle-publisher-bind",
+            "127.0.0.1:7432",
+            "--bundle-publisher-bearer-file",
+            "/run/bearer",
+        ])
+        .unwrap()
+        .bundle_publisher_launch()
+        .unwrap();
+        assert_eq!(
+            launch.endpoint().unwrap().as_str(),
+            "http://127.0.0.1:7432/"
+        );
+        assert_eq!(launch.bearer_file, PathBuf::from("/run/bearer"));
+    }
+
+    #[test]
+    fn the_publisher_endpoint_is_loopback_only() {
+        let launch = BundlePublisherLaunch {
+            bind: "192.0.2.10:7432".parse().unwrap(),
+            bearer_file: PathBuf::from("/run/bearer"),
+        };
+        assert!(launch.endpoint().is_err());
+        let launch = BundlePublisherLaunch {
+            bind: "[::1]:7432".parse().unwrap(),
+            bearer_file: PathBuf::from("/run/bearer"),
+        };
+        assert_eq!(launch.endpoint().unwrap().as_str(), "http://[::1]:7432/");
     }
 }

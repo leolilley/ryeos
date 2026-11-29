@@ -608,6 +608,11 @@ pub trait BundlePublisherAuthority: Send + Sync + 'static {
     ) -> ProducerFuture<'a>;
 }
 
+/// Bound on one authenticated request to the constrained publisher. Online
+/// gc's write-barrier quiesce must give up before this does, so a gc that
+/// meets an in-flight publication aborts instead of failing the publication.
+pub const PUBLISHER_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Explicit authenticated client for publisher custody outside the RyeOS
 /// daemon. The remote authority must share (or explicitly import into) this
 /// node's CAS; responses only return typed CAS coordinates and never key
@@ -649,7 +654,7 @@ impl AuthenticatedPublisherClient {
         token(&bearer, 4096)?;
         let client = ryeos_http_egress::client_builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(120))
+            .timeout(PUBLISHER_REQUEST_TIMEOUT)
             .build()?;
         Ok(Self {
             endpoint,
