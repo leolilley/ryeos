@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-14T05:54:19Z:4a873303cc5ee8e1374371f5608d819c2b92885d1408da2539e5ff18df428f1d:VfB6z0Z1rCumVlhN9JTN6jM2ewovJKuhD4um6uz9QEoFLVlALahFhErBisKCShobQfywWjlXic4ghOnyQlsWAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T07:06:51Z:f246c1f6ce80b03b0a46afbaafabff8b0be5bab1f157e8946b9c6b6d71abc2b8:WWGE43OLIDWm9YpZJ7pAVsXnrN3brv17PLTPr53Sn95rqr5Dcs/2vONits7/PYqUl7z8KAmz7RsSxXvi3nzeAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/services
 tags: [service, remote, pushed-head, transfer, capabilities]
@@ -87,8 +87,10 @@ The authoritative matrix is in
   two-parent generation, publishes remote-first, and advances the local HEAD
   through a durable recovery job. It never silently rebases a handoff.
 - `remote execute` is synchronous in v1: push, execute, pull, apply.
-- `remote bundle-install` is live daemon-side installation; local
-  `bundle install/remove` require stopped-node authority.
+- `remote bundle-install` stages the fetched bundle: nothing is installed
+  while the node runs. A signed `node.bundle.apply-staged` request applies
+  the stage at the next start. Local `bundle install/remove` require
+  stopped-node authority.
 - `remote vault-*` proxies to the target node vault. In v1 the vault is
   a node-level capability-gated store, not per-principal isolated.
 

@@ -169,12 +169,176 @@ async fn admission_claim_writes_authorized_key_and_rejects_reuse() {
         &lillux::cas::sha256_hex(token.as_bytes())[..12]
     )));
 
+    // The claimed token file keeps the membership class the key was admitted
+    // into; request authentication reads it back from there.
+    let retained = std::fs::read_to_string(token_file_paths(&state, token).1).unwrap();
+    assert!(retained.contains("version = 3"), "{retained}");
+    assert!(
+        retained.contains("membership_class = \"guest\""),
+        "{retained}"
+    );
+
     let reused = admission_claim::handle(
         signed_claim_request(&state, token, &claimant, PUSH_SCOPES, Some("dev-machine")),
         state,
     )
     .await;
     assert!(matches!(reused, Err(HandlerError::Forbidden(_))));
+}
+
+/// A token the node did not sign, signed by another key, or edited after
+/// signing is refused before anything is granted, and stays unclaimed.
+#[tokio::test]
+async fn a_token_record_the_node_did_not_sign_is_refused_at_claim() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
+    let other = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let cases: [(&str, Box<dyn Fn(&str) -> String>); 3] = [
+        (
+            "unsigned-token",
+            Box::new(lillux::signature::strip_signature_lines),
+        ),
+        (
+            "wrong-signer-token",
+            Box::new(move |body| {
+                lillux::signature::sign_content(
+                    &lillux::signature::strip_signature_lines(body),
+                    &other,
+                    "#",
+                    None,
+                )
+            }),
+        ),
+        (
+            "edited-token",
+            Box::new(|body| {
+                body.replace(
+                    "membership_class = \"guest\"",
+                    "membership_class = \"admin\"",
+                )
+            }),
+        ),
+    ];
+    for (token, rewrite) in cases {
+        write_admission_token_file(&state, token, PUSH_SCOPES, None, 600);
+        let path = token_file_paths(&state, token).0;
+        let body = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, rewrite(&body)).unwrap();
+        let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let result = admission_claim::handle(
+            signed_claim_request(&state, token, &claimant, PUSH_SCOPES, None),
+            Arc::new(state.clone()),
+        )
+        .await;
+        assert!(
+            matches!(&result, Err(HandlerError::Forbidden(message))
+                if message == "invalid or already-used admission token"),
+            "{token}: {result:?}"
+        );
+        assert!(path.is_file(), "{token} must stay unclaimed");
+    }
+}
+
+#[tokio::test]
+async fn only_the_local_operator_in_person_mints_a_remote_node_token() {
+    let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_hosted_policy(600);
+    test_state::set_membership_classes(&mut state, &[("guest", &["ryeos.fetch.item.*"])]);
+    let state = Arc::new(state);
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .unwrap();
+    let request = || ryeos_core_tools::actions::authorize::MintAdmissionTokenRequest {
+        scopes: "ryeos.fetch.item.read".to_owned(),
+        label: None,
+        ttl_secs: 60,
+        class: AuthorizedKeyPrincipalClass::RemoteNode,
+        membership_class: "guest".to_owned(),
+        origin_site_id: None,
+        grant_lifetime_secs: None,
+    };
+    let local = |fingerprint: String| {
+        ryeos_app::handler_context::HandlerContext::new_with_authority(
+            fingerprint,
+            vec![],
+            true,
+            Some(AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        )
+    };
+    let stranger = local(format!("fp:{}", "ab".repeat(32)));
+    let member = local(operator.principal_id()).with_member_class(Some("guest".to_owned()));
+    let delegated = local(operator.principal_id()).with_delegated_via(Some("site:peer".to_owned()));
+    let forwarded = ryeos_app::handler_context::HandlerContext::new_with_authority(
+        operator.principal_id(),
+        vec![],
+        true,
+        Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
+        Some("site:peer".to_owned()),
+    );
+    for (label, context) in [
+        ("a non-operator key", stranger),
+        ("a member", member),
+        ("a delegated request", delegated),
+        ("a forwarded request", forwarded),
+    ] {
+        let error = ryeos_api::handlers::admission_token::handle(request(), context, state.clone())
+            .await
+            .expect_err(label);
+        assert!(
+            ryeos_api::handler_error::extract_handler_error(&error).is_some()
+                || format!("{error:#}").contains("configured local operator"),
+            "{label}: {error:#}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn minting_refuses_a_membership_class_the_node_policy_does_not_name() {
+    let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_hosted_policy(600);
+    test_state::set_membership_classes(&mut state, &[("guest", &["ryeos.fetch.item.*"])]);
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .unwrap();
+    let context = ryeos_app::handler_context::HandlerContext::new_with_authority(
+        operator.principal_id(),
+        vec![],
+        true,
+        Some(AuthorizedKeyPrincipalClass::LocalClient),
+        None,
+    );
+    let state = Arc::new(state);
+    for unknown in ["nobody", "Guest", ""] {
+        let error = ryeos_api::handlers::admission_token::handle(
+            ryeos_core_tools::actions::authorize::MintAdmissionTokenRequest {
+                scopes: "ryeos.fetch.item.read".to_owned(),
+                label: None,
+                ttl_secs: 60,
+                class: AuthorizedKeyPrincipalClass::LocalClient,
+                membership_class: unknown.to_owned(),
+                origin_site_id: None,
+                grant_lifetime_secs: None,
+            },
+            context.clone(),
+            state.clone(),
+        )
+        .await
+        .expect_err("a class the policy does not name must not mint");
+        match ryeos_api::handler_error::extract_handler_error(&error) {
+            Some(HandlerError::Structured { code, status, .. }) => {
+                assert_eq!(code, "membership_class_unknown", "{unknown:?}");
+                assert_eq!(status, 400);
+            }
+            other => panic!("expected a typed refusal for {unknown:?}, got {other:?}: {error:#}"),
+        }
+    }
+    let tokens = state
+        .config
+        .app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("node/admission/tokens");
+    assert!(
+        !tokens.exists() || std::fs::read_dir(tokens).unwrap().next().is_none(),
+        "a refused mint must leave no token file"
+    );
 }
 
 #[tokio::test]
@@ -319,6 +483,41 @@ async fn admission_claim_refuses_explicitly_disabled_policy_before_token_use() {
     );
 }
 
+/// An unknown, a spent and an expired token are refused with the same status
+/// and the same body, so a refusal does not say whether a token ever existed.
+#[tokio::test]
+async fn unknown_spent_and_expired_tokens_get_the_same_refusal() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
+    write_admission_token_file(&state, "spent-token", PUSH_SCOPES, None, 600);
+    write_admission_token_file_with_issued_at(
+        &state,
+        "expired-token",
+        PUSH_SCOPES,
+        None,
+        now_unix() - 1000,
+        600,
+    );
+    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let state = Arc::new(state);
+    let spent_claim = signed_claim_request(&state, "spent-token", &claimant, PUSH_SCOPES, None);
+    admission_claim::handle(spent_claim, state.clone())
+        .await
+        .unwrap();
+
+    let other = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let mut refusals = Vec::new();
+    for token in ["never-minted", "spent-token", "expired-token"] {
+        let req = signed_claim_request(&state, token, &other, PUSH_SCOPES, None);
+        let error = admission_claim::handle(req, state.clone())
+            .await
+            .expect_err("the token is not redeemable");
+        assert!(matches!(error, HandlerError::Forbidden(_)), "{token}");
+        refusals.push(error.to_string());
+    }
+    assert_eq!(refusals[0], refusals[1]);
+    assert_eq!(refusals[0], refusals[2]);
+}
+
 fn write_admission_token_file(
     state: &ryeos_app::state::AppState,
     token: &str,
@@ -356,7 +555,7 @@ fn write_admission_token_file_with_issued_at(
     std::fs::create_dir_all(&token_dir).unwrap();
     let expires_at_unix = issued_at_unix + ttl_secs;
     let mut doc = format!(
-        "version = 2\nclass = \"remote_node\"\ntoken_hash = \"{token_hash}\"\nscopes = [{}]\nissued_at_unix = {issued_at_unix}\nttl_secs = {ttl_secs}\nexpires_at_unix = {expires_at_unix}\n",
+        "version = 3\nclass = \"remote_node\"\nmembership_class = \"guest\"\ntoken_hash = \"{token_hash}\"\nscopes = [{}]\nissued_at_unix = {issued_at_unix}\nttl_secs = {ttl_secs}\nexpires_at_unix = {expires_at_unix}\n",
         scopes
             .iter()
             .map(|scope| format!("\"{scope}\""))
@@ -368,7 +567,7 @@ fn write_admission_token_file_with_issued_at(
     }
     std::fs::write(
         admission_token_path(&state.config.app_root, &token_hash),
-        doc,
+        ryeos_node_runtime::identity::sign_node_toml(&doc, &state.identity),
     )
     .unwrap();
 }
@@ -556,8 +755,9 @@ fn write_class_token(state: &ryeos_app::state::AppState, fixture: &ClassFixture,
         PUSH_SCOPES[0],
         issued_at_unix + 600,
     );
-    if version == 2 {
+    if version == 3 {
         doc.push_str(&format!("class = \"{}\"\n", fixture.class));
+        doc.push_str("membership_class = \"guest\"\n");
     }
     if let Some(origin) = fixture.origin {
         doc.push_str(&format!("origin_site_id = \"{origin}\"\n"));
@@ -565,6 +765,11 @@ fn write_class_token(state: &ryeos_app::state::AppState, fixture: &ClassFixture,
     if let Some(lifetime) = fixture.grant_lifetime_secs {
         doc.push_str(&format!("grant_lifetime_secs = {lifetime}\n"));
     }
+    let doc = if version == 3 {
+        ryeos_node_runtime::identity::sign_node_toml(&doc, &state.identity)
+    } else {
+        doc
+    };
     std::fs::write(
         admission_token_path(&state.config.app_root, &token_hash),
         doc,
@@ -685,7 +890,7 @@ const PRINCIPAL_TOKEN: ClassFixture = ClassFixture {
 #[tokio::test]
 async fn principal_token_requires_principal_and_node_cosignature() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
-    write_class_token(&state, &PRINCIPAL_TOKEN, 2);
+    write_class_token(&state, &PRINCIPAL_TOKEN, 3);
     let token = PRINCIPAL_TOKEN.token;
     let (toml, _) = token_file_paths(&state, token);
     let principal = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
@@ -788,8 +993,8 @@ async fn node_token_cannot_admit_principal_class_and_the_reverse() {
         origin: None,
         grant_lifetime_secs: None,
     };
-    write_class_token(&state, &node_token, 2);
-    write_class_token(&state, &PRINCIPAL_TOKEN, 2);
+    write_class_token(&state, &node_token, 3);
+    write_class_token(&state, &PRINCIPAL_TOKEN, 3);
     let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
     let state = Arc::new(state);
 
@@ -833,7 +1038,7 @@ async fn node_token_cannot_admit_principal_class_and_the_reverse() {
 #[tokio::test]
 async fn principal_token_refuses_a_claim_for_another_origin_site() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
-    write_class_token(&state, &PRINCIPAL_TOKEN, 2);
+    write_class_token(&state, &PRINCIPAL_TOKEN, 3);
     let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
     let forwarder = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
     admit_forwarding_node(&state, &forwarder, "site:elsewhere", &attestation_scopes());
@@ -859,7 +1064,7 @@ async fn principal_token_refuses_a_claim_for_another_origin_site() {
 #[tokio::test]
 async fn forwarding_node_without_attestation_scope_cannot_cosign() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
-    write_class_token(&state, &PRINCIPAL_TOKEN, 2);
+    write_class_token(&state, &PRINCIPAL_TOKEN, 3);
     let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
     let forwarder = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
     admit_forwarding_node(
@@ -888,7 +1093,7 @@ async fn forwarding_node_without_attestation_scope_cannot_cosign() {
 }
 
 #[tokio::test]
-async fn old_format_token_is_refused_as_stale() {
+async fn old_format_token_gets_the_one_invalid_token_refusal() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_hosted_policy(600);
     let old = ClassFixture {
         token: "old-token",
@@ -906,11 +1111,11 @@ async fn old_format_token_is_refused_as_stale() {
         Some("site:home"),
     );
     let result = admission_claim::handle(req, Arc::new(state)).await;
-    assert_eq!(refusal_code(&result), "admission_token_stale");
-    let Err(HandlerError::Structured { body, .. }) = result else {
-        unreachable!()
-    };
-    assert!(body["error"].as_str().unwrap().contains("mint a new one"));
+    assert!(
+        matches!(&result, Err(HandlerError::Forbidden(message))
+            if message == "invalid or already-used admission token"),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]
@@ -922,7 +1127,7 @@ async fn token_grant_lifetime_is_bounded_by_the_authorization_policy() {
         origin: None,
         grant_lifetime_secs: Some(10_000_000_000),
     };
-    write_class_token(&state, &long, 2);
+    write_class_token(&state, &long, 3);
     let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
     let req = class_claim(
         &state,
@@ -949,7 +1154,7 @@ async fn local_client_token_admits_a_local_client_grant_without_origin_site() {
         origin: None,
         grant_lifetime_secs: Some(3600),
     };
-    write_class_token(&state, &local, 2);
+    write_class_token(&state, &local, 3);
     let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
     let state = Arc::new(state);
 

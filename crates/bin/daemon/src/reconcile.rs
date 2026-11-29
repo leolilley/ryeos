@@ -293,6 +293,16 @@ pub fn decide_resume(
     if let Some(end_at_ms) = run_end_at_ms.filter(|end| now_ms >= *end) {
         return ResumeDecision::DeadlineReached { end_at_ms };
     }
+    // A resume with less time left than the thread's sealed reserve cannot
+    // start a runtime and let it settle its own hard stop: the process timeout
+    // would end it at the effective end before it finalized. Settle it as the
+    // deadline stop instead. A thread that never sealed a reserve (its first
+    // launch did not complete) keeps the rule above.
+    if let (Some(end_at_ms), Some(reserve_ms)) = (run_end_at_ms, m.deadline_reserve_ms)
+        && end_at_ms.saturating_sub(now_ms) < i64::try_from(reserve_ms).unwrap_or(i64::MAX)
+    {
+        return ResumeDecision::DeadlineReached { end_at_ms };
+    }
     ResumeDecision::Resume {
         next_attempt: current_attempts + 1,
         max: policy.max_auto_resume_attempts,
@@ -594,12 +604,15 @@ fn finalize_deadline_elapsed(
         None,
         ryeos_accounting::ReconciliationReason::OwnerGenerationFenced,
     )?;
-    let params = ryeos_app::run_deadline::elapsed_finalize_params(
-        thread_id,
-        ryeos_app::run_deadline::REASON_ELAPSED_WHILE_DOWN,
-        end_at_ms,
-        now_ms,
-    );
+    // The end itself passed while the node was down, or the end is still ahead
+    // but nearer than the thread's sealed reserve: both settle the same stop.
+    let reason = if now_ms >= end_at_ms {
+        ryeos_app::run_deadline::REASON_ELAPSED_WHILE_DOWN
+    } else {
+        ryeos_app::run_deadline::REASON_RESERVE_UNMET_AFTER_RESTART
+    };
+    let params =
+        ryeos_app::run_deadline::elapsed_finalize_params(thread_id, reason, end_at_ms, now_ms);
     match plan_deadline_settlement(interrupted_head_advance(state, thread_id)) {
         DeadlineSettlement::RetainGeneration(generation) => {
             tracing::warn!(
@@ -3888,13 +3901,36 @@ fn repair_root_runtime_action_links(state: &AppState) -> Result<()> {
                     );
                 }
                 let execution =
-                    ryeos_executor::execution::runner::execution_params_from_sealed_root_request(
+                    match ryeos_executor::execution::runner::execution_params_from_sealed_root_request(
                         state,
                         &intent.child_thread_id,
                         resume,
                         sealed,
                         None,
-                    )?;
+                    ) {
+                        Ok(execution) => execution,
+                        Err(error)
+                            if error
+                                .downcast_ref::<ryeos_executor::execution::runner::ResumeProjectNotAdmitted>()
+                                .is_some() =>
+                        {
+                            // The child has no row yet, so there is no thread
+                            // to settle. The project root is no longer
+                            // admitted to the key that sealed the intent:
+                            // keep the reservation for an authenticated
+                            // replay, which meets the same typed refusal,
+                            // and let the rest of reconciliation proceed.
+                            tracing::error!(
+                                operation_id = %intent.operation_id,
+                                child_thread_id = %intent.child_thread_id,
+                                code = ryeos_executor::execution::runner::RESUME_PROJECT_NOT_ADMITTED,
+                                error = %error,
+                                "detached child not born: its project root is no longer admitted"
+                            );
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    };
                 state
                     .threads
                     .create_root_thread_with_events_and_launch_metadata(
@@ -6521,6 +6557,44 @@ mod tests {
             DeadlineSettlement::RetainGeneration(generation)
         );
         assert_eq!(plan_deadline_settlement(None), DeadlineSettlement::Plain);
+    }
+
+    #[test]
+    fn a_resume_with_less_than_the_sealed_reserve_left_is_a_deadline_stop() {
+        let m = RuntimeLaunchMetadata {
+            native_resume: Some(NativeResumeSpec {
+                checkpoint_interval_secs: 30,
+                max_auto_resume_attempts: 3,
+            }),
+            resume_context: Some(ctx()),
+            deadline_reserve_ms: Some(20_000),
+            ..Default::default()
+        };
+        // 19.345 s left of a 20 s reserve: no runtime can settle in that time.
+        assert_eq!(
+            decide_resume(Some(&m), 0, Some(100_000), 80_655),
+            ResumeDecision::DeadlineReached { end_at_ms: 100_000 }
+        );
+        // Exactly the reserve left, or more, resumes.
+        assert_eq!(
+            decide_resume(Some(&m), 0, Some(100_000), 80_000),
+            ResumeDecision::Resume {
+                next_attempt: 1,
+                max: 3
+            }
+        );
+        // A thread that never sealed a reserve keeps the plain rule.
+        let unsealed = RuntimeLaunchMetadata {
+            deadline_reserve_ms: None,
+            ..m.clone()
+        };
+        assert_eq!(
+            decide_resume(Some(&unsealed), 0, Some(100_000), 99_999),
+            ResumeDecision::Resume {
+                next_attempt: 1,
+                max: 3
+            }
+        );
     }
 
     #[test]

@@ -831,6 +831,16 @@ pub(crate) async fn execute_protected_qualification(
         "auxiliary_selections": auxiliary_product_selections,
     });
     let launch_id = release_stage_launch_id(&snapshot, &stage)?;
+    // Take the owner's place, and the place of the retention loop it may start
+    // after an uncertain handoff, in the state-task tracker before the staged
+    // snapshot leaves the overlay: a daemon that is shutting down refuses
+    // here, with nothing taken, and neither spawn below can be refused.
+    let owner_place = state.state_tasks.reserve().map_err(|_| {
+        anyhow::anyhow!("the daemon is shutting down; the release qualification was not started")
+    })?;
+    let retention_place = state.state_tasks.reserve().map_err(|_| {
+        anyhow::anyhow!("the daemon is shutting down; the release qualification was not started")
+    })?;
     let captured = overlay
         .take_captured_generation()
         .context("release qualification lost its staged overlay snapshot")?;
@@ -838,6 +848,8 @@ pub(crate) async fn execute_protected_qualification(
     // still admitting its root. Move the staged snapshot into a detached task
     // before awaiting handoff so cancellation cannot release its CAS roots.
     let launch_owner = spawn_protected_qualification_launch_owner(
+        owner_place,
+        retention_place,
         captured,
         super::product_qualification_launch::Request {
             launch_id: launch_id.clone(),
@@ -893,6 +905,8 @@ pub(crate) async fn execute_protected_qualification(
 }
 
 fn spawn_protected_qualification_launch_owner(
+    owner_place: ryeos_app::app_state_tasks::AppStateTasksReservation,
+    retention_place: ryeos_app::app_state_tasks::AppStateTasksReservation,
     captured: ryeos_executor::execution::CapturedProjectGeneration,
     request: super::product_qualification_launch::Request,
     context: HandlerContext,
@@ -904,7 +918,7 @@ fn spawn_protected_qualification_launch_owner(
 ) -> tokio::task::JoinHandle<anyhow::Result<Value>> {
     let task_launch_id = request.launch_id.clone();
     let owner_fingerprint = context.fingerprint.clone();
-    tokio::spawn(async move {
+    owner_place.spawn(async move {
         #[cfg(test)]
         if let Some(before_handoff) = before_handoff {
             let _ = before_handoff.await;
@@ -922,6 +936,7 @@ fn spawn_protected_qualification_launch_owner(
             Ok(accepted) => accepted,
             Err(error) => {
                 retain_uncertain_release_capture(
+                    retention_place,
                     captured,
                     state,
                     task_launch_id.clone(),
@@ -936,6 +951,7 @@ fn spawn_protected_qualification_launch_owner(
             || accepted.get("thread_id").and_then(Value::as_str).is_none()
         {
             retain_uncertain_release_capture(
+                retention_place,
                 captured,
                 state,
                 task_launch_id.clone(),
@@ -965,26 +981,41 @@ fn release_stage_launch_id(
 }
 
 fn retain_uncertain_release_capture(
+    retention_place: ryeos_app::app_state_tasks::AppStateTasksReservation,
     captured: ryeos_executor::execution::CapturedProjectGeneration,
     state: Arc<AppState>,
     launch_id: String,
     owner_fingerprint: String,
 ) {
-    tokio::spawn(async move {
-        loop {
-            match state
-                .state_store
-                .launch_planning_status(&launch_id, &owner_fingerprint)
-            {
-                Ok(Some(status)) if status.status != "planning" => break,
-                Ok(None) => break,
-                Ok(Some(_)) | Err(_) => {
-                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let closing = state.state_tasks.clone();
+    retention_place.spawn(async move {
+        let wait = async {
+            loop {
+                match state
+                    .state_store
+                    .launch_planning_status(&launch_id, &owner_fingerprint)
+                {
+                    Ok(Some(status)) if status.status != "planning" => break,
+                    Ok(None) => break,
+                    Ok(Some(_)) | Err(_) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    }
                 }
             }
-        }
-        if let Err(error) = captured.publish() {
-            tracing::warn!(%error, %launch_id, "release qualification snapshot roots could not be released");
+        };
+        tokio::select! {
+            () = wait => {
+                if let Err(error) = captured.publish() {
+                    tracing::warn!(%error, %launch_id, "release qualification snapshot roots could not be released");
+                }
+            }
+            // Shutdown ends the wait. The capture is dropped unpublished: a
+            // dropped capture discards its staged roots exactly as `publish`
+            // does, and the next start settles a still-planning launch from
+            // its planning row alone, never from these roots.
+            () = closing.closed() => {
+                tracing::info!(%launch_id, "release qualification capture dropped at shutdown");
+            }
         }
     });
 }
@@ -1232,6 +1263,8 @@ mod tests {
         let outer_request = request.clone();
         let outer = tokio::spawn(async move {
             let owner = spawn_protected_qualification_launch_owner(
+                outer_state.state_tasks.reserve().unwrap(),
+                outer_state.state_tasks.reserve().unwrap(),
                 captured,
                 outer_request,
                 outer_context,

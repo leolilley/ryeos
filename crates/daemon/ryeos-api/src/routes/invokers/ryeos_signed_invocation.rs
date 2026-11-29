@@ -66,6 +66,17 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
                         thread_id: None,
                     }
                 }
+                crate::auth::RequestAuthError::Membership(refusal) => {
+                    RouteDispatchError::Structured {
+                        code: refusal.code().to_owned(),
+                        status: 403,
+                        body: serde_json::json!({
+                            "error": refusal.to_string(),
+                            "error_code": refusal.code(),
+                        }),
+                        thread_id: None,
+                    }
+                }
                 crate::auth::RequestAuthError::Refused(_) => RouteDispatchError::Unauthorized,
             }
         })?;
@@ -80,6 +91,18 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
                 site,
             );
         }
+        if let Some(class) = principal.member_class {
+            metadata.insert(
+                crate::routes::invocation::MEMBER_CLASS_METADATA_KEY.to_owned(),
+                class,
+            );
+        }
+        if let Some(scopes) = &principal.forwarding_scopes {
+            metadata.insert(
+                crate::routes::invocation::FORWARDING_SCOPES_METADATA_KEY.to_owned(),
+                serde_json::to_string(scopes).map_err(|_| RouteDispatchError::Unauthorized)?,
+            );
+        }
         Ok(RouteInvocationResult::Principal(RoutePrincipal {
             id: format!("fp:{}", principal.fingerprint),
             scopes: principal.scopes,
@@ -89,6 +112,7 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
             authenticated_origin_site_id: principal.authenticated_site_id,
             authenticated_grant_authority: Some(principal.grant_authority),
             minted_session_grant: None,
+            source_address: None,
             metadata,
         }))
     }

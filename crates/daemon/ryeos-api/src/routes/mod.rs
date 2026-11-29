@@ -9,6 +9,7 @@ pub mod limits;
 pub mod matcher;
 pub mod parsed_ref;
 pub mod public_limits;
+pub mod redaction;
 pub mod response_modes;
 pub mod route_authority;
 pub mod stream_envelope;
@@ -23,7 +24,7 @@ use compile::CompiledRoute;
 use invokers::AuthInvokerRegistry;
 use matcher::PathMatcher;
 use response_modes::ResponseModeRegistry;
-use ryeos_app::route_raw::RawRouteSpec;
+use ryeos_engine::route_raw::RawRouteSpec;
 
 #[derive(Clone)]
 pub struct RouteExtensionRegistry {
@@ -252,7 +253,7 @@ pub fn build_route_table_with_extensions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_app::route_raw::{
+    use ryeos_engine::route_raw::{
         RawLimits, RawRequest, RawRequestBody, RawResponseSpec, RawRouteSpec,
     };
 

@@ -911,7 +911,7 @@ fn run_node_policy_generation_reset_command(
         .context("measure the image seed")?;
     let substrate_image_digest = match &args.substrate_image_digest {
         Some(digest) => digest.clone(),
-        None => ryeos_node::load_verified_substrate_identity(&app_root)
+        None => ryeos_node::load_substrate_identity_for_policy_reset(&app_root)
             .context("read the substrate image the node was initialized under; pass --substrate-image-digest")?
             .image_digest,
     };
@@ -2830,6 +2830,48 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             false
         }
     };
+
+    // 1b. The substrate image the node was initialized under, so an operator
+    //     never has to find its digest in an install log (`node reset
+    //     policy-generation` asks for it when it cannot read it back).
+    if initialized {
+        let verified = ryeos_node::load_verified_substrate_identity(&config.app_root);
+        let detail = match verified {
+            Ok(identity) => Ok((identity, true)),
+            Err(_) => ryeos_node::load_recorded_substrate_identity(&config.app_root)
+                .map(|identity| (identity, false)),
+        };
+        match detail {
+            Ok((identity, true)) => checks.push(check(
+                "substrate",
+                OK,
+                serde_json::json!({
+                    "image_digest": identity.image_digest,
+                    "protocol": identity.protocol,
+                    "node_profile": identity.node_profile,
+                    "host_class": identity.host_class,
+                    "verified": true,
+                }),
+            )),
+            Ok((identity, false)) => checks.push(check(
+                "substrate",
+                WARN,
+                serde_json::json!({
+                    "image_digest": identity.image_digest,
+                    "protocol": identity.protocol,
+                    "node_profile": identity.node_profile,
+                    "host_class": identity.host_class,
+                    "verified": false,
+                    "note": "the recorded identity, not verified: the init completion does not verify on this node (see the init check and its fix)",
+                }),
+            )),
+            Err(error) => checks.push(check(
+                "substrate",
+                WARN,
+                serde_json::json!({ "error": format!("{error:#}") }),
+            )),
+        }
+    }
 
     // 2. Lifecycle status + binary/metadata skew (the stale-daemon detection
     //    `ryeos node status` warns about, as a first-class check).
@@ -7610,6 +7652,7 @@ mod tests {
             },
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+            secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
         };
         let row = |section: &crate::tty::Section, key: &str| {
             section
@@ -7862,6 +7905,7 @@ mod tests {
                 created_at: "2026-01-01T00:00:00Z".to_owned(),
                 expires_at,
                 authorized_by: AuthorizedBy::principal_request(&"a".repeat(64), None),
+                offline_constraints: Vec::new(),
             })),
         }
     }

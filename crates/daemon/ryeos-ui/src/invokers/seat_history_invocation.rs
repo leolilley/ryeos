@@ -13,10 +13,10 @@ use ryeos_api::routes::invocation::{
 use ryeos_api::routes::response_modes::event_stream_mode::{
     EventStreamStrategy, StreamSourceCompiler,
 };
-use ryeos_app::route_raw::{RawRequestBody, RawRouteSpec};
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::PersistedEventRecord;
 use ryeos_app::stream_envelope::RouteStreamEnvelope;
+use ryeos_engine::route_raw::{RawRequestBody, RawRouteSpec};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -189,6 +189,7 @@ impl CompiledRouteInvocation for CompiledSeatHistoryInvocation {
                 RouteDispatchError::Internal("seat history has no signed anchor".into())
             })?;
         let (sender, receiver) = tokio::sync::mpsc::channel::<RouteStreamEnvelope>(2);
+        let tasks = state.state_tasks.clone();
         let stream = HistoryStream {
             state,
             session_id,
@@ -197,9 +198,21 @@ impl CompiledRouteInvocation for CompiledSeatHistoryInvocation {
             sender,
             bounds,
         };
-        tokio::spawn(async move {
-            stream.run(anchor, live).await;
-        });
+        // The stream holds the application state, so it runs in the tracker
+        // shutdown joins, and it ends when the tracker closes: it is a long
+        // follower and would otherwise run into the shutdown grace.
+        let closing = tasks.clone();
+        tasks
+            .spawn(async move {
+                tokio::select! {
+                    () = stream.run(anchor, live) => {}
+                    () = closing.closed() => {}
+                }
+            })
+            .map_err(|_| RouteDispatchError::ServiceUnavailable {
+                code: "shutting_down".to_owned(),
+                message: "the daemon is shutting down".to_owned(),
+            })?;
         let events = Box::pin(async_stream::stream! {
             let mut receiver = receiver;
             while let Some(frame) = receiver.recv().await {

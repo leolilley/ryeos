@@ -829,5 +829,244 @@ class RuneBuildPaths(unittest.TestCase):
         self.assertIn("commit-hash", script)
 
 
+class RustCacheSteps(unittest.TestCase):
+    """A restored workspace crate can be older than the checkout and still be
+    taken as fresh, so a rust-cache step may cache workspace crates only under
+    a key that carries a source hash (X-41; candidate 8's process-scope e2e
+    restored a lillux without the X-35 items)."""
+
+    @staticmethod
+    def workflow_files() -> list[Path]:
+        """Every YAML file under .github (workflows and composite actions)."""
+        github = TOP / ".github"
+        return sorted([*github.rglob("*.yml"), *github.rglob("*.yaml")])
+
+    @staticmethod
+    def covers_the_sources(key: str) -> bool:
+        """A key carries a source hash only when a hashFiles( argument names the
+        workspace sources: a Cargo.lock-only hash would not stop a stale restore."""
+        return re.search(r"hashFiles\([^)]*crates/\*\*", key) is not None
+
+    def violations(self, name: str, text: str) -> list[str]:
+        out = []
+        for step in self.steps(text):
+            if step.get("cache-workspace-crates", "false") != "true":
+                continue
+            if not self.covers_the_sources(step.get("key", "")):
+                out.append(
+                    f"{name}:{step['line']} caches workspace crates under a key whose hash does not cover crates/**"
+                )
+        return out
+
+    def steps(self, text: str) -> list[dict[str, str]]:
+        lines = text.split("\n")
+        steps = []
+        for i, line in enumerate(lines):
+            if "uses: Swatinem/rust-cache@" not in line:
+                continue
+            indent = len(line) - len(line.lstrip())
+            options: dict[str, str] = {"line": str(i + 1)}
+            in_with = False
+            for follow in lines[i + 1 :]:
+                stripped = follow.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                depth = len(follow) - len(follow.lstrip())
+                if depth < indent:
+                    break
+                if depth == indent and stripped.startswith("- "):
+                    break
+                if stripped == "with:":
+                    in_with = True
+                    continue
+                if in_with and depth > indent and ":" in stripped:
+                    name, _, value = stripped.partition(":")
+                    options[name.strip()] = value.strip()
+            steps.append(options)
+        return steps
+
+    def test_workspace_crates_are_cached_only_under_a_source_hashed_key(self):
+        files = self.workflow_files()
+        self.assertGreaterEqual(len(files), 2, "the scan must find the workflow files")
+        found = 0
+        problems: list[str] = []
+        for file in files:
+            text = file.read_text()
+            found += len(self.steps(text))
+            problems += self.violations(str(file.relative_to(TOP)), text)
+        self.assertGreaterEqual(found, 15, "the scan must find the rust-cache steps")
+        self.assertEqual(problems, [])
+
+    def step_text(self, key: str, workspace_crates: str = "true") -> str:
+        return "\n".join(
+            [
+                "      - uses: Swatinem/rust-cache@abc # v2",
+                "        with:",
+                f"          key: {key}",
+                f"          cache-workspace-crates: {workspace_crates}",
+            ]
+        )
+
+    def test_the_scan_flags_a_fixed_key_and_a_lock_only_hash(self):
+        self.assertEqual(len(self.violations("w", self.step_text("fixed-v1"))), 1)
+        lock_only = "x-${{ hashFiles('Cargo.lock') }}"
+        self.assertEqual(len(self.violations("w", self.step_text(lock_only))), 1)
+
+    def test_the_scan_accepts_a_key_hashing_the_crates_or_not_caching_them(self):
+        hashed = "x-${{ hashFiles('Cargo.lock', 'crates/**/*.rs') }}"
+        self.assertEqual(self.violations("w", self.step_text(hashed)), [])
+        self.assertEqual(self.violations("w", self.step_text("fixed-v1", "false")), [])
+
+    def test_the_scan_covers_composite_actions_too(self):
+        names = {file.name for file in self.workflow_files()}
+        self.assertIn("ci.yml", names)
+        self.assertIn("remote-cargo.yml", names)
+        self.assertTrue(any(file.parent.name != "workflows" for file in self.workflow_files()))
+
+
+class AcknowledgedAdvisoryNeedsStableToolchain(unittest.TestCase):
+    """RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, AVX-512 backend) is ignored in
+    deny.toml because that backend compiles only under a nightly rustc and every
+    build here uses a pinned stable toolchain (X-50). The ignore holds only
+    while that stays true: it fails when a toolchain pin names a non-numeric
+    channel or a workflow sets RUSTC_BOOTSTRAP."""
+
+    ADVISORY = "RUSTSEC-2026-0620"
+
+    def violations(self, deny_text: str, toolchain_text: str, workflows: dict[str, str]) -> list[str]:
+        if not any(self.ADVISORY in line and not line.lstrip().startswith("#") for line in deny_text.split("\n")):
+            return []
+        out = []
+        numeric = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        for line in toolchain_text.split("\n"):
+            match = re.match(r"\s*channel\s*=\s*\"([^\"]*)\"", line)
+            if match and not numeric.match(match.group(1)):
+                out.append(f"rust-toolchain.toml names the channel `{match.group(1)}`")
+        for name, text in workflows.items():
+            for number, line in enumerate(text.split("\n"), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                if "RUSTC_BOOTSTRAP" in line:
+                    out.append(f"{name}:{number} sets RUSTC_BOOTSTRAP")
+                match = re.match(r"\s*-?\s*toolchain:\s*['\"]?([^'\"\s#]+)", line)
+                if match and not numeric.match(match.group(1)):
+                    out.append(f"{name}:{number} names the toolchain `{match.group(1)}`")
+        return out
+
+    def test_the_tree_keeps_the_ignore_true(self):
+        deny = (TOP / "deny.toml").read_text()
+        toolchain = (TOP / "rust-toolchain.toml").read_text()
+        github = TOP / ".github"
+        workflows = {
+            str(file.relative_to(TOP)): file.read_text()
+            for file in sorted([*github.rglob("*.yml"), *github.rglob("*.yaml")])
+        }
+        self.assertGreaterEqual(len(workflows), 2, "the scan must find the workflow files")
+        self.assertIn(self.ADVISORY, deny, "the guard is tied to the ignore entry")
+        self.assertEqual(self.violations(deny, toolchain, workflows), [])
+
+    def test_the_scan_flags_a_nightly_pin_and_a_bootstrap_override(self):
+        deny = '    "RUSTSEC-2026-0620",\n'
+        self.assertEqual(self.violations(deny, 'channel = "1.95.0"\n', {"w": "toolchain: 1.95.0\n"}), [])
+        self.assertEqual(len(self.violations(deny, 'channel = "nightly"\n', {})), 1)
+        self.assertEqual(len(self.violations(deny, 'channel = "1.95.0"\n', {"w": "      toolchain: nightly-2026-11-01\n"})), 1)
+        self.assertEqual(len(self.violations(deny, 'channel = "1.95.0"\n', {"w": "        RUSTC_BOOTSTRAP: 1\n"})), 1)
+        self.assertEqual(len(self.violations(deny, 'channel = "stable"\n', {})), 1)
+
+    def test_the_scan_is_silent_once_the_ignore_is_gone(self):
+        self.assertEqual(self.violations("# RUSTSEC-2026-0620 removed\n", 'channel = "nightly"\n', {"w": "RUSTC_BOOTSTRAP: 1\n"}), [])
+
+
+class UnsignedItems(unittest.TestCase):
+    """Every YAML item under .ai/ or bundles/*/.ai/ carries a signature header
+    (X-42: two committed-unsigned configs broke a release step). The exceptions
+    are pinned here, each naming its owner; a pin whose file is now signed or
+    gone fails, so the list only shrinks."""
+
+    # path -> owner (and the row that decides it). Registry's three are unsigned
+    # configs and a graph that the release path does not load as signed items;
+    # R-70 reads them and signs or deletes them.
+    PINNED = {
+        ".ai/config/development/ryeos/gnu-python-private-products.yaml": "Registry (R-70)",
+        ".ai/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry (R-70)",
+        ".ai/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry (R-70)",
+    }
+    # A bundle's source manifest is the build input the signed manifest is
+    # generated from; it is unsigned by design, whatever the bundle.
+    BUILD_INPUT_NAME = "manifest.source.yaml"
+
+    @staticmethod
+    def in_item_directory(path: str) -> bool:
+        return path.endswith(".yaml") and (
+            path.startswith(".ai/") or re.match(r"^bundles/[^/]+/\.ai/", path) is not None
+        )
+
+    @staticmethod
+    def is_signed(first_two_lines: bytes) -> bool:
+        return b"ryeos:signed:" in first_two_lines
+
+    def unsigned(self, root: Path, tracked: list[str]) -> list[str]:
+        out = []
+        for path in tracked:
+            if not self.in_item_directory(path) or Path(path).name == self.BUILD_INPUT_NAME:
+                continue
+            full = root / path
+            if full.is_symlink() or not full.is_file():
+                continue
+            head = b"\n".join(full.read_bytes().split(b"\n")[:2])
+            if not self.is_signed(head):
+                out.append(path)
+        return sorted(out)
+
+    def problems(self, root: Path, tracked: list[str]) -> list[str]:
+        unsigned = self.unsigned(root, tracked)
+        found = []
+        for path in unsigned:
+            if path not in self.PINNED:
+                found.append(f"{path} is an unsigned item: sign it (sign-dev.sh) or name its owner in PINNED")
+        for path, owner in self.PINNED.items():
+            if path not in unsigned:
+                found.append(f"{path} is pinned as unsigned ({owner}) but is signed or gone: remove the pin")
+        return found
+
+    def test_the_repository_has_no_unsigned_item_beyond_the_pins(self):
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z"], cwd=TOP, check=True, capture_output=True
+        ).stdout.decode().split("\0")
+        self.assertGreater(len(tracked), 1000, "the scan must see the tracked files")
+        self.assertEqual(self.problems(TOP, [p for p in tracked if p]), [])
+
+    def plant(self, files: dict[str, str]) -> tuple[tempfile.TemporaryDirectory, list[str]]:
+        tmp = tempfile.TemporaryDirectory()
+        for name, text in files.items():
+            write(Path(tmp.name), name, text)
+        return tmp, list(files)
+
+    def test_a_planted_unsigned_item_is_refused(self):
+        tmp, tracked = self.plant({"bundles/x/.ai/config/a.yaml": "name: a\n"})
+        self.addCleanup(tmp.cleanup)
+        found = self.problems(Path(tmp.name), tracked)
+        self.assertTrue(any("bundles/x/.ai/config/a.yaml is an unsigned item" in line for line in found), found)
+
+    def test_a_signed_item_a_source_manifest_and_other_files_pass(self):
+        tmp, tracked = self.plant(
+            {
+                ".ai/config/a.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n",
+                "bundles/x/.ai/manifest.source.yaml": "name: x\n",
+                "bundles/x/.ai/pictures/blobs/b.webp": "bin",
+                "docs/a.yaml": "name: a\n",
+            }
+        )
+        self.addCleanup(tmp.cleanup)
+        found = [line for line in self.problems(Path(tmp.name), tracked) if "is an unsigned item" in line]
+        self.assertEqual(found, [])
+
+    def test_a_stale_pin_is_refused(self):
+        tmp, tracked = self.plant({".ai/config/development/ryeos/gnu-python-private-products.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n"})
+        self.addCleanup(tmp.cleanup)
+        found = self.problems(Path(tmp.name), tracked)
+        self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry (R-70))" in line for line in found), found)
+
+
 if __name__ == "__main__":
     unittest.main()

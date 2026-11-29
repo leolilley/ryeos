@@ -2165,7 +2165,32 @@ fn fail_settled_unattached_thread(
     outcome_code: &str,
     launch_owner: &str,
 ) -> Result<ExecutionCleanupOutcome> {
-    let outcome = fail_thread_static_owned(state, thread_id, outcome_code, launch_owner)?;
+    fail_settled_unattached_thread_with_error(
+        state,
+        thread_id,
+        outcome_code,
+        json!({ "code": outcome_code }),
+        launch_owner,
+    )
+}
+
+/// [`fail_settled_unattached_thread`] with an explicit error payload, so the
+/// failed terminal keeps the reason the launch ended.
+fn fail_settled_unattached_thread_with_error(
+    state: &AppState,
+    thread_id: &str,
+    outcome_code: &str,
+    error_payload: serde_json::Value,
+    launch_owner: &str,
+) -> Result<ExecutionCleanupOutcome> {
+    let outcome = fail_thread_static_owned_with_error(
+        state,
+        thread_id,
+        outcome_code,
+        error_payload,
+        None,
+        launch_owner,
+    )?;
     if matches!(outcome, ExecutionCleanupOutcome::PreservedForShutdown) {
         return Ok(outcome);
     }
@@ -3773,6 +3798,16 @@ fn select_process_input_root(
         (ProcessProjectClass::PinnedReadOnly, _, false) => {
             ProcessInputRootSelection::PinnedReadOnlyPrivate
         }
+        // Under an enforced class the bindings are mounted, not copied, and a
+        // mount's destination beneath the project root must already exist
+        // there: the sandbox refuses to create it under a source-backed
+        // ancestor. The pinned snapshot's materialization is immutable and
+        // shared, so a pinned project with bindings gets its own scratch
+        // checkout, where the executor prepares the exact targets, as it does
+        // for the live project's sparse root.
+        (ProcessProjectClass::PinnedReadOnly, true, true) => {
+            ProcessInputRootSelection::PinnedReadOnlyPrivate
+        }
         _ => ProcessInputRootSelection::Existing,
     }
 }
@@ -3790,6 +3825,18 @@ fn bindings_require_private_copy(
                 project,
                 ProcessProjectClass::Projectless | ProcessProjectClass::PinnedCow
             ))
+}
+
+/// Whether the executor prepares the exact mount targets itself in the
+/// scratch input root: the bindings are mounted rather than copied into the
+/// private root, and the root is one the executor owns (the live project's
+/// sparse root or a pinned project's scratch checkout).
+fn prepares_mount_targets(
+    live_private_root: bool,
+    pinned_read_only_private_root: bool,
+    private_copy: bool,
+) -> bool {
+    (live_private_root || pinned_read_only_private_root) && !private_copy
 }
 
 /// Mount attachment may not create entries beneath a bound source directory.
@@ -3815,6 +3862,35 @@ fn prepare_sparse_input_mount_target(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod engine_error_terminal_tests {
+    use super::*;
+
+    /// The thread keeps the code and the failing step, and nothing else.
+    #[test]
+    fn an_engine_error_keeps_its_code_and_step_only() {
+        assert_eq!(
+            engine_error_terminal("spawn"),
+            json!({ "code": "engine_error", "step": "spawn" })
+        );
+    }
+
+    /// Both engine_error sites of a launch record the terminal, not a bare
+    /// code. The needles are assembled so this test's own text does not match.
+    #[test]
+    fn both_spawn_failure_sites_record_the_step() {
+        let source = include_str!("runner.rs");
+        let call = ["let payload = engine_error_", "terminal(\"spawn\");"].concat();
+        assert_eq!(
+            source.matches(call.as_str()).count(),
+            2,
+            "the detached and the waited spawn failures"
+        );
+        let bare_guard = ["guard.fail_thread(", "\"engine_error\")"].concat();
+        assert!(!source.contains(bare_guard.as_str()));
+    }
 }
 
 #[cfg(test)]
@@ -3997,10 +4073,25 @@ mod process_input_selection_tests {
             ),
             ProcessInputRootSelection::PinnedReadOnlyPrivate
         );
+        // Enforced with bindings: the bindings are mounted under the project
+        // root, so the pinned project gets a scratch checkout to hold the
+        // mount targets. Enforced without bindings keeps the shared,
+        // immutable materialization.
         assert_eq!(
             select_process_input_root(
                 ProcessProjectClass::PinnedReadOnly,
                 true,
+                true,
+                false,
+                false,
+                false,
+            ),
+            ProcessInputRootSelection::PinnedReadOnlyPrivate
+        );
+        assert_eq!(
+            select_process_input_root(
+                ProcessProjectClass::PinnedReadOnly,
+                false,
                 true,
                 false,
                 false,
@@ -4041,6 +4132,67 @@ mod process_input_selection_tests {
             ),
             ProcessInputRootSelection::PinnedReadOnlyPrivate
         );
+    }
+
+    #[test]
+    fn mount_targets_are_prepared_for_the_live_and_pinned_scratch_roots_only_when_mounted() {
+        // live sparse root, mounted: prepared (as before)
+        assert!(prepares_mount_targets(true, false, false));
+        // pinned scratch checkout under an enforced class, mounted: prepared
+        assert!(prepares_mount_targets(false, true, false));
+        // copied into the private root: the copy creates the directories
+        assert!(!prepares_mount_targets(true, false, true));
+        assert!(!prepares_mount_targets(false, true, true));
+        // the shared pinned materialization or any other root: never touched
+        assert!(!prepares_mount_targets(false, false, false));
+        assert!(!prepares_mount_targets(false, false, true));
+    }
+
+    /// The scratch root of a pinned project carries no `.ai/tools/...` of the
+    /// bundle-provided tool, so the item-directory mount's target is made
+    /// there, and only there: an exact empty directory, nothing copied.
+    #[test]
+    fn the_item_directory_target_is_made_under_a_pinned_scratch_root() {
+        let scratch = tempfile::tempdir().unwrap();
+        // A scratch checkout of a candidate project: it has its own tree and
+        // no copy of the core bundle's tool directory.
+        std::fs::create_dir_all(scratch.path().join(".ai/knowledge")).unwrap();
+        std::fs::write(scratch.path().join("README.md"), b"candidate").unwrap();
+        let root = lillux::PinnedDirectory::open(scratch.path())
+            .unwrap()
+            .unwrap();
+        let target = ".ai/tools/ryeos/core/evaluate";
+        assert!(!scratch.path().join(target).exists());
+
+        prepare_sparse_input_mount_target(
+            &root,
+            target,
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap();
+
+        let made = scratch.path().join(target);
+        assert!(
+            made.is_dir(),
+            "the mount target exists under the scratch root"
+        );
+        assert_eq!(
+            std::fs::read_dir(&made).unwrap().count(),
+            0,
+            "nothing is copied in"
+        );
+        assert_eq!(
+            std::fs::read(scratch.path().join("README.md")).unwrap(),
+            b"candidate",
+            "the project's own files are untouched"
+        );
+        // Preparing it again is idempotent (a retried launch).
+        prepare_sparse_input_mount_target(
+            &root,
+            target,
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap();
     }
 
     /// A detached child's workspace input is data mounted by hash into a
@@ -4592,7 +4744,11 @@ pub(crate) fn prepare_process_inputs(
             )?,
         )
     };
-    if live_private_root && !private_copy {
+    if prepares_mount_targets(
+        live_private_root,
+        pinned_read_only_private_root,
+        private_copy,
+    ) {
         let root = lifeline
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("sparse input root lost its owner"))?
@@ -6057,18 +6213,20 @@ pub async fn run_and_wait(
         Ok(Ok(s)) => s,
         Ok(Err(err)) => {
             tracing::error!(error = ?err, "engine error while spawning waited execution");
+            let payload = engine_error_terminal("spawn");
             if err.contact_is_settled() {
-                let outcome = fail_settled_unattached_thread(
+                let outcome = fail_settled_unattached_thread_with_error(
                     &state,
                     &created.thread_id,
                     "engine_error",
+                    payload,
                     &wait_launch_owner,
                 )?;
                 if outcome.disarms_guard() {
                     guard.mark_finalized();
                 }
             } else {
-                guard.fail_thread("engine_error");
+                guard.fail_thread_with_error("engine_error", payload);
             }
             guard.cleanup();
             return Err(err.into_error());
@@ -6933,6 +7091,15 @@ pub async fn run_detached(
         guard.track_thread_auth_token(token);
     }
 
+    // Take the task's place in the state-task tracker before the guard's
+    // fallback is disarmed: a daemon that is shutting down refuses here, while
+    // the guard can still settle the thread as failed, and a place once taken
+    // cannot be refused at the spawn below.
+    let reservation = state
+        .state_tasks
+        .reserve()
+        .map_err(|error| guard.fail_before_spawn(anyhow::Error::new(error)))?;
+
     // Move guard parts into the background task
     let parts = guard.into_detached_parts();
     let bg_state = parts.state;
@@ -6969,7 +7136,7 @@ pub async fn run_detached(
     let bg_isolation_workspace =
         process_isolation_workspace(process_project_class(&params.provenance), &effective_path);
 
-    tokio::spawn(dispatch_detached_bg_task(
+    reservation.spawn(dispatch_detached_bg_task(
         bg_state,
         bg_thread_id,
         bg_chain_root_id,
@@ -7525,15 +7692,24 @@ async fn dispatch_detached_bg_task(
                 error = ?err,
                 "engine error during spawn"
             );
+            let payload = engine_error_terminal("spawn");
             let cleanup = if err.contact_is_settled() {
-                fail_settled_unattached_thread(
+                fail_settled_unattached_thread_with_error(
                     &bg_state,
                     &bg_thread_id,
                     "engine_error",
+                    payload,
                     &launch_owner,
                 )
             } else {
-                fail_thread_static_owned(&bg_state, &bg_thread_id, "engine_error", &launch_owner)
+                fail_thread_static_owned_with_error(
+                    &bg_state,
+                    &bg_thread_id,
+                    "engine_error",
+                    payload,
+                    None,
+                    &launch_owner,
+                )
             };
             if let Err(cleanup_error) = cleanup {
                 tracing::error!(
@@ -8233,6 +8409,14 @@ async fn dispatch_detached_bg_task(
     drop(bg_temp_dir);
 }
 
+/// The error a launch that ended in `engine_error` records on its thread: the
+/// code and the step that failed. The thread is read by its owner, who is not
+/// necessarily the node's operator, so no error text (which can name host
+/// paths) is stored here.
+fn engine_error_terminal(step: &str) -> serde_json::Value {
+    json!({ "code": "engine_error", "step": step })
+}
+
 fn fail_thread_static_owned(
     state: &AppState,
     thread_id: &str,
@@ -8458,12 +8642,62 @@ fn reattach_resumed_workspace_input(
     }
 }
 
+/// Outcome code of a resumed live-root run whose project root is no longer
+/// admitted to the key that launched it.
+pub const RESUME_PROJECT_NOT_ADMITTED: &str = "resume_project_not_admitted";
+
+/// A resumed run's live project root was refused by the same admission a
+/// launch of that path goes through. Carries the code the thread ends with.
+#[derive(Debug, thiserror::Error)]
+#[error("resume_project_not_admitted: {0}")]
+pub struct ResumeProjectNotAdmitted(pub String);
+
+/// Admit the live project root of a resumed run again, at the node's time now,
+/// for the key that requested the run. A run that is not a live-root run is
+/// not judged here. See [`readmit_live_project`].
+pub fn readmit_resumed_live_project(
+    state: &AppState,
+    resume: &ResumeContext,
+) -> Result<(), ResumeProjectNotAdmitted> {
+    match decide_resume_provenance(resume) {
+        ResumeProvenanceDecision::LiveProject(project_root) => {
+            readmit_live_project(state, &resume.requested_by, project_root)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Admit `project_root` as a live project for the key `requested_by` acts
+/// with, through the same admission a launch of that path goes through. The
+/// key is judged by key alone at the node's time now: the node's operator
+/// names any directory the node allows; any other key needs a checkout
+/// registered to an owner it speaks for. A key that has been revoked or
+/// retired, an operator link that has expired and a checkout that has been
+/// unregistered all refuse.
+pub fn readmit_live_project(
+    state: &AppState,
+    requested_by: &ryeos_engine::contracts::EffectivePrincipal,
+    project_root: &Path,
+) -> Result<(), ResumeProjectNotAdmitted> {
+    let key = ryeos_app::operator_authority::requesting_key(requested_by);
+    let operator = ryeos_app::operator_authority::is_admitted_operator_key(
+        &state.config.app_root,
+        &state.engine.trust_store,
+        key,
+        lillux::time::unix_secs_now(),
+    );
+    ryeos_app::live_project_path::admit_live_project_path(state, key, operator, project_root)
+        .map(|_| ())
+        .map_err(|refusal| ResumeProjectNotAdmitted(refusal.to_string()))
+}
+
 fn execution_provenance_from_resume_context(
     state: &AppState,
     resume: &ResumeContext,
 ) -> Result<(ExecutionProvenance, ProjectContext)> {
     match decide_resume_provenance(resume) {
         ResumeProvenanceDecision::LiveProject(project_root) => {
+            readmit_resumed_live_project(state, resume)?;
             let canonical = std::fs::canonicalize(project_root).map_err(|error| {
                 anyhow::anyhow!(
                     "resume: live project authority {} is unavailable for {}: {error}",
@@ -9901,46 +10135,55 @@ async fn run_existing_recovered_thread(
     let bg_runtime_state_dir = state.config.app_root.clone();
     let bg_isolation_workspace =
         process_isolation_workspace(process_project_class(&params.provenance), &effective_path);
-    tokio::spawn(dispatch_detached_bg_task(
-        bg_state,
-        bg_thread_id,
-        bg_chain_root_id,
-        bg_resolved,
-        bg_prepared_plan,
-        bg_engine,
-        bg_secret_env,
-        bg_protocol_env_bindings,
-        bg_stdout_shape,
-        bg_acting_principal,
-        bg_pre_tree_hash,
-        bg_pre_policy_hash,
-        bg_resume_snapshot_hash,
-        bg_tree_publication,
-        bg_project_path,
-        bg_project_authority,
-        bg_candidate_operation_authority,
-        bg_state_root,
-        bg_isolation_workspace,
-        bg_isolation_project_authority,
-        bg_isolation_immutable_project,
-        bg_isolation_live_access_authority,
-        bg_bundle_state_home,
-        isolation_daemon_socket_path,
-        bg_temp_dir,
-        bg_process_input_dir,
-        bg_skip_resume_snapshot_pin,
-        bg_terminal_publication,
-        bg_external_realizations,
-        bg_source_closure,
-        bg_runtime_state_dir,
-        None,
-        dispatch_kind,
-        Some(prior_status),
-        bg_cb_token,
-        bg_tat_token,
-        Some(resume_claim),
-        false,
-    ));
+    // Spawned through the state-task tracker so shutdown joins it. A spawn
+    // refused after close drops the future and with it `resume_claim`, which
+    // releases the launch claim, so the thread is recovered at the next start.
+    if state
+        .state_tasks
+        .spawn(dispatch_detached_bg_task(
+            bg_state,
+            bg_thread_id,
+            bg_chain_root_id,
+            bg_resolved,
+            bg_prepared_plan,
+            bg_engine,
+            bg_secret_env,
+            bg_protocol_env_bindings,
+            bg_stdout_shape,
+            bg_acting_principal,
+            bg_pre_tree_hash,
+            bg_pre_policy_hash,
+            bg_resume_snapshot_hash,
+            bg_tree_publication,
+            bg_project_path,
+            bg_project_authority,
+            bg_candidate_operation_authority,
+            bg_state_root,
+            bg_isolation_workspace,
+            bg_isolation_project_authority,
+            bg_isolation_immutable_project,
+            bg_isolation_live_access_authority,
+            bg_bundle_state_home,
+            isolation_daemon_socket_path,
+            bg_temp_dir,
+            bg_process_input_dir,
+            bg_skip_resume_snapshot_pin,
+            bg_terminal_publication,
+            bg_external_realizations,
+            bg_source_closure,
+            bg_runtime_state_dir,
+            None,
+            dispatch_kind,
+            Some(prior_status),
+            bg_cb_token,
+            bg_tat_token,
+            Some(resume_claim),
+            false,
+        ))
+        .is_err()
+    {
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
 
     Ok(RecoveryLaunchOutcome::Enqueued)
 }
