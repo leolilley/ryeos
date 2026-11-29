@@ -60,14 +60,36 @@ fn report(mismatches: Vec<String>) {
 fn the_bundle_registration_body_is_pinned() {
     use lillux::crypto::EncodePrivateKey as _;
     let dir = tempfile::tempdir().expect("tempdir");
-    let key_path = dir.path().join("node.pem");
+    let app_root = dir.path().join("node");
+    let identity_dir = app_root.join(".ai/node/identity");
+    std::fs::create_dir_all(&identity_dir).expect("identity dir");
+    let key_path = identity_dir.join("private_key.pem");
     let key = lillux::crypto::SigningKey::from_bytes(&[0x11; 32]);
     let pem = key.to_pkcs8_pem(Default::default()).expect("pem");
     lillux::atomic_write_private(&key_path, pem.as_bytes()).expect("write key");
+    let trust =
+        ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
+            fingerprint: ryeos_engine::trust::compute_fingerprint(&key.verifying_key()),
+            verifying_key: key.verifying_key(),
+            label: None,
+        }]);
 
-    // A node with no registrations: nothing laned to refuse a replacement of.
-    let app_root = dir.path().join("node");
-    let trust = ryeos_engine::trust::TrustStore::from_signers(Vec::new());
+    // A node holding one native registration, `base`, signed by the node key:
+    // nothing laned to refuse a replacement of.
+    let registrations = app_root.join(".ai/node/bundles");
+    std::fs::create_dir_all(&registrations).expect("registrations dir");
+    let base = app_root.join(".ai/bundles/base");
+    std::fs::create_dir_all(&base).expect("base bundle dir");
+    std::fs::write(
+        registrations.join("base.yaml"),
+        lillux::signature::sign_content(
+            &format!("kind: node\npath: {}\n", base.display()),
+            &key,
+            "#",
+            None,
+        ),
+    )
+    .expect("write base registration");
     let signed = ryeos_app::bundle_transaction::prepare_signed_bundle_registration(
         &app_root,
         &trust,
