@@ -114,6 +114,7 @@
     "hosted-node": "core",
     "hosted-workflow": "hosted-workflow",
     "local-inference": "local-inference",
+    "member": "standard",
     "release-authority": "release-authority",
     "standard": "standard",
     "standard-central-auth": "standard-central-auth"
