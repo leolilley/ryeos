@@ -305,13 +305,24 @@ impl Envelope<'_> {
             if spec.operator_issued_grant {
                 self.check_issued_by_operator_owner(grant)?;
             }
+            let ceiling = self
+                .grant_not_after_ceiling(&grant.offline_constraints)
+                .map_err(|error| {
+                    Refusal::retryable(
+                        RefusalReason::GrantCeilingUnavailable,
+                        format!(
+                            "the node's signed authorization policy cannot be read to find the \
+                         single-use grant ceiling: {error:#}"
+                        ),
+                    )
+                })?;
             check_grant_constraints(
                 spec,
                 &grant.offline_constraints,
                 &body.arguments,
                 &body.signer_fingerprint,
                 self.now,
-                self.grant_not_after_ceiling(),
+                ceiling,
             )?;
             if spec.authority_bearing {
                 match delegated_remote_operations(self.app_root) {
@@ -344,11 +355,36 @@ impl Envelope<'_> {
     }
 
     /// The latest `not_after`, as an absolute Unix time, a single-use grant's
-    /// constraint may carry. This is where the node's own bound on how far
-    /// ahead a delegated grant may reach plugs in: it is node data, and no
-    /// such data exists yet, so no bound is applied.
-    fn grant_not_after_ceiling(&self) -> Option<u64> {
-        super::table::grant_not_after_ceiling()
+    /// constraint may carry: the `authorization` policy's
+    /// `single_use_grant_not_after_ceiling`. A node with no policy generation
+    /// states none, so single-use grants are refused there; a generation that
+    /// is present and cannot be read is an error for the caller to retry.
+    /// The policy is read only for a grant that carries a single-use
+    /// constraint, the only kind the ceiling bounds.
+    fn grant_not_after_ceiling(
+        &self,
+        constraints: &[ryeos_node_runtime::identity::OfflineConstraint],
+    ) -> anyhow::Result<Option<u64>> {
+        if !constraints
+            .iter()
+            .any(|constraint| constraint.max_uses == 1)
+        {
+            return Ok(None);
+        }
+        if lillux::inspect_optional_entry_no_follow(
+            &ryeos_node_runtime::node_policy::generation::policy_directory(self.app_root),
+        )?
+        .is_none()
+        {
+            return Ok(None);
+        }
+        Ok(
+            ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy::load_offline(
+                self.app_root,
+                self.node,
+            )?
+            .single_use_grant_not_after_ceiling,
+        )
     }
 
     /// The grant must have been asked for by an active key of the principal

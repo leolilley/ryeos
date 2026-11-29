@@ -1277,21 +1277,6 @@ pub fn lookup(id: &str) -> Option<&'static OperationSpec> {
     OPERATIONS.iter().find(|spec| spec.id == id)
 }
 
-/// Check the constraints of a grant about to be issued against this table:
-/// each names a known operation's scope, and binds only a pointer that
-/// operation lets a grant bind. The grant writer checks the constraints'
-/// shape; the table, which only this crate sees, decides what may be bound.
-pub fn validate_grant_constraints(constraints: &[OfflineConstraint]) -> Result<()> {
-    validate_grant_constraints_within(constraints, grant_not_after_ceiling())
-}
-
-/// The latest `not_after` a single-use constraint may carry. It is node data
-/// that no signed section carries yet, so none is applied and a single-use
-/// grant can be neither issued nor used until a cut carries the ceiling.
-pub fn grant_not_after_ceiling() -> Option<u64> {
-    None
-}
-
 /// A grant that names a scope whose operation requires a constraint must
 /// carry one for it: otherwise every use of the grant is refused.
 pub fn validate_scopes_carry_required_constraints(
@@ -1315,8 +1300,14 @@ pub fn validate_scopes_carry_required_constraints(
     Ok(())
 }
 
-/// [`validate_grant_constraints`] against an explicit ceiling.
-fn validate_grant_constraints_within(
+/// Check the constraints of a grant about to be issued against this table:
+/// each names a known operation's scope, and binds only a pointer that
+/// operation lets a grant bind. The grant writer checks the constraints'
+/// shape; the table, which only this crate sees, decides what may be bound.
+/// `ceiling` is the latest `not_after` a single-use constraint may carry, read
+/// by the caller from the node's signed `authorization` policy; `None` means
+/// the policy states none, and a single-use grant is then refused.
+pub fn validate_grant_constraints(
     constraints: &[OfflineConstraint],
     ceiling: Option<u64>,
 ) -> Result<()> {
@@ -1488,25 +1479,25 @@ mod tests {
         let link = "ryeos.offline.node.key.link";
         let mut many = constraint(link, "/link/body/key");
         many.max_uses = 2;
-        assert!(validate_grant_constraints(&[many]).is_err());
+        assert!(validate_grant_constraints(&[many], None).is_err());
         let mut forever = constraint(link, "/link/body/key");
         forever.not_after = None;
-        assert!(validate_grant_constraints(&[forever]).is_err());
+        assert!(validate_grant_constraints(&[forever], None).is_err());
         let mut none = constraint(link, "/link/body/key");
         none.max_uses = 0;
-        assert!(validate_grant_constraints(&[none]).is_err());
+        assert!(validate_grant_constraints(&[none], None).is_err());
     }
 
     #[test]
     fn a_single_use_grant_is_refused_without_a_ceiling_and_beyond_one() {
         let link = "ryeos.offline.node.key.link";
         let one = constraint(link, "/link/body/key");
-        // No ceiling exists yet: the node refuses to issue what no use admits.
-        let refused = validate_grant_constraints(std::slice::from_ref(&one)).unwrap_err();
+        // With no ceiling in the policy the node refuses to issue what no use admits.
+        let refused = validate_grant_constraints(std::slice::from_ref(&one), None).unwrap_err();
         assert!(refused.to_string().starts_with("grant_ceiling_unavailable"));
         // With a ceiling, a not_after at or under it passes and one past it fails.
-        validate_grant_constraints_within(std::slice::from_ref(&one), Some(2_000_000_000)).unwrap();
-        let err = validate_grant_constraints_within(&[one], Some(1_999_999_999)).unwrap_err();
+        validate_grant_constraints(std::slice::from_ref(&one), Some(2_000_000_000)).unwrap();
+        let err = validate_grant_constraints(&[one], Some(1_999_999_999)).unwrap_err();
         assert!(err.to_string().contains("ends by"));
     }
 
@@ -1529,20 +1520,21 @@ mod tests {
     fn a_grant_may_bind_only_a_pointer_the_operation_lists() {
         let link = "ryeos.offline.node.key.link";
         let within = |constraints: &[OfflineConstraint]| {
-            validate_grant_constraints_within(constraints, Some(3_000_000_000))
+            validate_grant_constraints(constraints, Some(3_000_000_000))
         };
         within(&[constraint(link, "/link/body/key")]).unwrap();
         assert!(within(&[constraint(link, "/link/body/principal")]).is_err());
         assert!(within(&[constraint(link, "/link")]).is_err());
         assert!(
-            validate_grant_constraints(&[constraint(
-                "ryeos.offline.node.allow-restart",
-                "/anything"
-            )])
+            validate_grant_constraints(
+                &[constraint("ryeos.offline.node.allow-restart", "/anything")],
+                None
+            )
             .is_err()
         );
         assert!(
-            validate_grant_constraints(&[constraint("ryeos.offline.node.nope", "/x")]).is_err()
+            validate_grant_constraints(&[constraint("ryeos.offline.node.nope", "/x")], None)
+                .is_err()
         );
     }
 
