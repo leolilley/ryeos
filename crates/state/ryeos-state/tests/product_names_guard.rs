@@ -180,11 +180,9 @@ fn package_name(manifest: &str) -> Option<String> {
             in_package = line == "[package]";
             continue;
         }
-        if in_package {
-            if let Some(rest) = line.strip_prefix("name") {
-                let value = rest.trim_start().strip_prefix('=')?.trim();
-                return Some(value.trim_matches('"').to_owned());
-            }
+        if in_package && let Some(rest) = line.strip_prefix("name") {
+            let value = rest.trim_start().strip_prefix('=')?.trim();
+            return Some(value.trim_matches('"').to_owned());
         }
     }
     None
@@ -197,10 +195,10 @@ fn crate_directories(directory: &Path, out: &mut Vec<(PathBuf, String)>) {
         return;
     };
     let manifest = directory.join("Cargo.toml");
-    if let Ok(text) = std::fs::read_to_string(&manifest) {
-        if let Some(name) = package_name(&text) {
-            out.push((directory.to_path_buf(), name));
-        }
+    if let Ok(text) = std::fs::read_to_string(&manifest)
+        && let Some(name) = package_name(&text)
+    {
+        out.push((directory.to_path_buf(), name));
     }
     for entry in entries.flatten() {
         let path = entry.path();
