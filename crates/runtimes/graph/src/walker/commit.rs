@@ -194,6 +194,7 @@ impl Walker {
             output: None,
             guard,
             inputs,
+            failure: None,
         })
         .await
     }
@@ -240,6 +241,7 @@ impl Walker {
             base_status,
             error,
             output,
+            failure,
             guard,
             inputs,
         } = input;
@@ -322,6 +324,7 @@ impl Walker {
             steps,
             state: state.clone(),
             result: if history_failed { None } else { output },
+            failure: if history_failed { None } else { failure },
             errors_suppressed: if suppressed_errors.is_empty() {
                 None
             } else {
@@ -374,6 +377,26 @@ impl Walker {
             | GraphRunStatus::Error
             | GraphRunStatus::MaxStepsExceeded => ThreadTerminalStatus::Failed,
         };
+        // A run that ended at a `fail` return node settles as the author's typed
+        // runtime failure, the way a directive's failure does: the typed value is
+        // the terminal's error and the stdout result, so the thread's terminal
+        // event and a following graph both read its code and origin.
+        let typed_failure = graph_result.failure.as_ref().and_then(|failure| {
+            let record = failure.runtime_failure(&self.thread_id);
+            match record.validate() {
+                Ok(()) => Some(serde_json::to_value(record).expect("runtime failure serializes")),
+                Err(reason) => {
+                    // The run still fails with its message; only the typed
+                    // record is withheld, never a settlement.
+                    tracing::warn!(
+                        thread_id = %self.thread_id,
+                        reason,
+                        "a fail node's failure does not satisfy the runtime failure contract"
+                    );
+                    None
+                }
+            }
+        });
         let completion = TerminalCompletion {
             status: thread_status,
             outcome_code: Some(
@@ -386,11 +409,17 @@ impl Walker {
             // Callback settlement and stdout carry the identical typed graph
             // result. The executor can therefore reject any post-finalization
             // payload contradiction without a graph-specific normalizer.
-            result: Some(
-                serde_json::to_value(&graph_result)
-                    .expect("GraphResult is an infallibly serializable runtime DTO"),
-            ),
-            error: graph_result.error.as_ref().map(|e| json!(e)),
+            result: if typed_failure.is_some() {
+                None
+            } else {
+                Some(
+                    serde_json::to_value(&graph_result)
+                        .expect("GraphResult is an infallibly serializable runtime DTO"),
+                )
+            },
+            error: typed_failure
+                .clone()
+                .or_else(|| graph_result.error.as_ref().map(|e| json!(e))),
             cost: graph_result.cost.as_ref().map(|cost| {
                 serde_json::to_value(cost)
                     .expect("validated graph cost must serialize for terminal settlement")
