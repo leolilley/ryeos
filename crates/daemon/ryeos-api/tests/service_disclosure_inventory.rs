@@ -2337,12 +2337,30 @@ fn registration_text(production: &str, code: &str, endpoint: &str) -> Option<Str
 }
 
 /// Whether the registration's handler is a closure written in place.
+/// Whether the descriptor's handler is a closure that does its own work. A
+/// closure whose body only delegates, `Box::pin(name(..))`, names its handler
+/// instead and is not inline.
 fn inline_closure(registration: &str) -> bool {
-    registration.find("handler:").is_some_and(|at| {
-        registration[at + "handler:".len()..]
-            .trim_start()
-            .starts_with('|')
-    })
+    let Some(at) = registration.find("handler:") else {
+        return false;
+    };
+    let rest = registration[at + "handler:".len()..].trim_start();
+    let Some(after_open) = rest.strip_prefix('|') else {
+        return false;
+    };
+    let Some(close) = after_open.find('|') else {
+        return false;
+    };
+    let body = after_open[close + 1..].trim_start();
+    let Some(inner) = body.strip_prefix("Box::pin(") else {
+        return true;
+    };
+    let name_len = inner
+        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
+        .unwrap_or(inner.len());
+    let delegates =
+        name_len > 0 && inner[name_len..].starts_with('(') && &inner[..name_len] != "async";
+    !delegates
 }
 
 fn strings_of(entry: &toml::Value, key: &str) -> Vec<String> {
