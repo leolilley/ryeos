@@ -995,7 +995,8 @@ fn prove_unguarded(
             "qualification verifier consistency failed: current.artifact_identity ({fields}); the \
              daemon log lines of target ryeos_app::plan_outline that carry execution_plan_hash \
              {launch_plan_hash} (launch, thread {thread}) and {current_plan_hash} (now) list the \
-             plan leaves to compare",
+             plan leaves to compare; the digests are keyed per daemon run, so the two compare \
+             only if the daemon has not restarted since the launch",
             thread = terminal.thread_id
         )));
     }
