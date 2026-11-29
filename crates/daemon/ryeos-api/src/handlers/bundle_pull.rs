@@ -543,6 +543,7 @@ fn lane_grants_for(
 /// manifest.
 enum LaneCheckError {
     Lane(ryeos_bundle::lane::LaneRefusal),
+    Unmet(ryeos_bundle::requirements::UnmetRequirement),
     Pull(PullRefusal),
 }
 
@@ -551,13 +552,19 @@ fn lane_error(error: LaneCheckError, refuse: fn(PullRefusal) -> HandlerError) ->
         LaneCheckError::Lane(refusal) => {
             ryeos_app::handler_error::typed_refusal(refusal.code(), 422, refusal.to_string())
         }
+        LaneCheckError::Unmet(refusal) => {
+            ryeos_app::handler_error::typed_refusal(refusal.code(), 422, refusal.to_string())
+        }
         LaneCheckError::Pull(refusal) => refuse(refusal),
     }
 }
 
 /// Fetch and check the bundle's own manifest, then refuse the publication's
 /// file list if the lane rules do: provided kinds, authority this node does
-/// not admit, undeclared or node-loaded kinds, stray files, executables.
+/// not admit, undeclared or node-loaded kinds, stray files, executables. Then
+/// refuse a bundle whose required bundles are not installed at a satisfying
+/// version, or whose required or used kinds this node does not know. All of
+/// it before any other blob is fetched.
 async fn check_lane_before_fetch(
     source: &PublicBlobSource,
     entries: &[BundleExportEntry],
@@ -623,7 +630,42 @@ async fn check_lane_before_fetch(
             grants,
         },
     )
-    .map_err(LaneCheckError::Lane)
+    .map_err(LaneCheckError::Lane)?;
+    let installed = installed_bundle_versions(state).map_err(|error| {
+        LaneCheckError::Pull(PullRefusal::Malformed(format!(
+            "read this node's installed bundles: {error:#}"
+        )))
+    })?;
+    ryeos_bundle::requirements::refuse_unmet_requirements(&manifest, &installed, &|kind| {
+        state.engine.kinds.contains(kind)
+    })
+    .map_err(LaneCheckError::Unmet)
+}
+
+/// Each bundle registered on this node, by name, with the version its
+/// verified manifest declares. A laned bundle the boot loader skipped is
+/// still registered and counted.
+fn installed_bundle_versions(
+    state: &AppState,
+) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+    let trust_store = &state.engine.node_trust_store;
+    let records = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+        app_root: &state.config.app_root,
+        trust_store,
+    }
+    .load_registrations()?;
+    records
+        .into_iter()
+        .map(|record| {
+            let manifest = ryeos_bundle::manifest::load_verified_manifest(
+                &record.path.join(ryeos_engine::AI_DIR),
+                &record.name,
+                trust_store,
+            )
+            .with_context(|| format!("verify installed bundle `{}`", record.name))?;
+            Ok((record.name, manifest.manifest.version))
+        })
+        .collect()
 }
 
 /// The statement the stage and the apply return about a publication-lane
