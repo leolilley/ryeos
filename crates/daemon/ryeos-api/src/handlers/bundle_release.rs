@@ -4167,7 +4167,9 @@ async fn dispatch_release_graph(
         .context("bundle release lifecycle authority is unavailable")?;
     let operation_id = authorities.begin_external(&operation)?;
     let task_operation_id = operation_id.clone();
-    tokio::spawn(async move {
+    let tasks = state.state_tasks.clone();
+    let refused_authorities = Arc::clone(&authorities);
+    let spawned = tasks.spawn(async move {
         let outcome = run_release_graph(request, context, state).await;
         match outcome {
             Ok(result) => {
@@ -4192,6 +4194,20 @@ async fn dispatch_release_graph(
             }
         }
     });
+    // Spawned through the state-task tracker so shutdown joins it. The
+    // operation is already recorded as begun, and a dropped future would leave
+    // it begun forever, so a refused spawn records it as failed.
+    if spawned.is_err() {
+        let message = "the daemon is shutting down; the release graph was not started";
+        if let Err(error) = refused_authorities.fail_external(&operation_id, message) {
+            tracing::error!(
+                operation_id = %operation_id,
+                error = %format!("{error:#}"),
+                "failed to record a bundle release operation refused at shutdown"
+            );
+        }
+        anyhow::bail!(message);
+    }
 
     Ok(json!({
         "schema": "ryeos.bundle_release_submission.v1",

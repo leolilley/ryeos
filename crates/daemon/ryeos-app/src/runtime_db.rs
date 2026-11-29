@@ -24909,6 +24909,23 @@ impl RuntimeDb {
         })
     }
 
+    /// Return an admitted member that was never launched to the queue, so the
+    /// next global admission offers it again. A launcher that could not start
+    /// (the daemon is shutting down) uses this: an admitted member already has
+    /// `launched_at_ms`, and the window sweep only launches members it admits
+    /// itself. A queued, cancelled or absent member is left as it is.
+    pub fn launch_window_requeue_admitted(&self, child_chain_root_id: &str) -> Result<bool> {
+        self.conn.with_sql(|conn| {
+            let changed = conn.execute(
+                "UPDATE launch_window SET launched_at_ms = NULL
+                  WHERE child_chain_root_id = ?1
+                    AND launched_at_ms IS NOT NULL AND cancelled_at_ms IS NULL",
+                params![child_chain_root_id],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
     pub fn launch_window_discard_member(&self, chain_root: &str) -> Result<()> {
         self.conn.with_sql(|conn| {
             conn.execute(
@@ -34718,6 +34735,30 @@ mod tests {
         );
         assert_eq!(db.launch_window_live_total().unwrap(), 1);
         assert!(!db.launch_window_is_member("nested-chain").unwrap());
+    }
+
+    #[test]
+    fn a_requeued_admitted_member_is_admitted_again() {
+        let (_tmp, mut db) = fresh_db();
+        db.launch_window_insert("c1", "K", 1, 1).unwrap();
+        db.launch_window_insert("c2", "K", 1, 2).unwrap();
+        assert_eq!(db.launch_window_admit("K", None, 3).unwrap(), vec!["c1"]);
+        // The admitted c1 was never launched: back to the queue, in its place.
+        assert!(db.launch_window_requeue_admitted("c1").unwrap());
+        assert!(db.launch_window_is_queued("c1").unwrap());
+        assert_eq!(
+            db.launch_window_admit_global(None, 4).unwrap(),
+            vec!["c1"],
+            "the oldest queued member, c1, is admitted again"
+        );
+        // A queued member, an absent one and a cancelled one are left alone.
+        assert!(!db.launch_window_requeue_admitted("c2").unwrap());
+        assert!(!db.launch_window_requeue_admitted("nope").unwrap());
+        assert_eq!(
+            db.launch_window_cancel_members(&["c1".into()], 5).unwrap(),
+            vec!["c1"]
+        );
+        assert!(!db.launch_window_requeue_admitted("c1").unwrap());
     }
 
     #[test]
