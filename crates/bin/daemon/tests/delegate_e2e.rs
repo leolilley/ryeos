@@ -168,7 +168,7 @@ async fn spawned_children(rig: &Rig, chain: &str) -> usize {
 
 async fn rig_with(parent: String, child: Option<String>, header: String) -> Rig {
     let header: &'static str = Box::leak(header.into_boxed_str());
-    let rig = start_rig(
+    let mut rig = start_rig(
         &parent,
         RigOptions {
             exec_yaml: Some(execution()),
@@ -193,7 +193,7 @@ async fn a_delegate_runs_and_the_parent_is_told_once_with_the_childs_words_quote
         "steps:\n  - text: {}\n",
         serde_json::to_string(HOSTILE).unwrap()
     );
-    let rig = rig_with(parent, Some(child), delegates_header("")).await;
+    let mut rig = rig_with(parent, Some(child), delegates_header("")).await;
     let id = launch_on(&rig).await.expect("launch");
     let (status, _) = wait_terminal(&rig.h, &id, MAX_WAIT).await;
     assert_eq!(
@@ -257,7 +257,7 @@ async fn a_delegate_runs_and_the_parent_is_told_once_with_the_childs_words_quote
 
 #[tokio::test(flavor = "multi_thread")]
 async fn without_the_header_field_there_are_no_delegation_tools() {
-    let rig = start_rig(
+    let mut rig = start_rig(
         "steps:\n  - text: done\n",
         RigOptions {
             exec_yaml: Some(execution()),
@@ -281,7 +281,7 @@ async fn a_ref_outside_the_signed_list_is_refused_and_nothing_starts() {
         "steps:\n{}  - text: done\n",
         delegate_call("d1", "directive:probe/run")
     );
-    let rig = rig_with(
+    let mut rig = rig_with(
         parent,
         Some("steps: []\n".to_string()),
         delegates_header(""),
@@ -308,7 +308,7 @@ async fn a_child_the_runs_caps_do_not_reach_is_refused_typed_and_never_starts() 
     let parent = format!("steps:\n{}  - text: done\n", delegate_call("d1", CHILD_REF));
     let header = delegates_header("");
     let header_static: &'static str = Box::leak(header.into_boxed_str());
-    let rig = start_rig(
+    let mut rig = start_rig(
         &parent,
         RigOptions {
             exec_yaml: Some(execution()),
@@ -344,7 +344,7 @@ async fn a_run_at_its_spawn_limit_cannot_start_another_delegate() {
         "steps:\n  - tool_calls:\n      - {{ id: \"d1\", name: delegate, arguments: {{ ref: \"{CHILD_REF}\" }} }}\n      - {{ id: \"d2\", name: delegate, arguments: {{ ref: \"{CHILD_REF}\" }} }}\n  - repeat: 4\n    text: done\n"
     );
     let child = "steps:\n  - repeat: 4\n    text: child done\n".to_string();
-    let rig = rig_with(
+    let mut rig = rig_with(
         parent,
         Some(child),
         format!("limits:\n  spawns: 1\n{}", delegates_header("")),
@@ -375,7 +375,7 @@ async fn a_delegate_that_outlasts_the_wait_fails_the_run_delegate_outstanding() 
         delegate_call("d1", CHILD_REF)
     );
     let child = "steps:\n  - delay_ms: 600000\n    text: never\n".to_string();
-    let rig = rig_with(parent, Some(child), delegates_header("  wait_seconds: 3\n")).await;
+    let mut rig = rig_with(parent, Some(child), delegates_header("  wait_seconds: 3\n")).await;
     let started = Instant::now();
     let id = launch_on(&rig).await.expect("launch");
     let (status, _) = wait_terminal(&rig.h, &id, MAX_WAIT).await;
@@ -397,7 +397,7 @@ async fn with_detach_the_run_finishes_while_its_delegate_runs() {
         delegate_call("d1", CHILD_REF)
     );
     let child = "steps:\n  - delay_ms: 600000\n    text: never\n".to_string();
-    let rig = rig_with(parent, Some(child), delegates_header("  detach: true\n")).await;
+    let mut rig = rig_with(parent, Some(child), delegates_header("  detach: true\n")).await;
     let id = launch_on(&rig).await.expect("launch");
     let (status, _) = wait_terminal(&rig.h, &id, MAX_WAIT).await;
     assert_eq!(
@@ -423,7 +423,7 @@ async fn another_chain_of_the_same_owner_cannot_read_the_delegate() {
         delegate_call("d1", CHILD_REF)
     );
     let child = "steps:\n  - text: child done\n".to_string();
-    let rig = rig_with(parent, Some(child), delegates_header("")).await;
+    let mut rig = rig_with(parent, Some(child), delegates_header("")).await;
     let first = launch_on(&rig).await.expect("launch");
     let (status, _) = wait_terminal(&rig.h, &first, MAX_WAIT).await;
     assert_eq!(
