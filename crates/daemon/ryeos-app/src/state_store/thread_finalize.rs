@@ -968,7 +968,11 @@ impl StateStore {
         if successor_with_upstream.upstream_thread_id.is_none() {
             successor_with_upstream.upstream_thread_id = Some(source_thread_id.to_string());
         }
-        let (successor_snapshot, source_snapshot_before) = attach_continuation_launch_capsule(
+        let AttachedContinuation {
+            successor: successor_snapshot,
+            source: source_snapshot_before,
+            attested,
+        } = attach_continuation_launch_capsule(
             &self.state_authority,
             &self.bundle_admission_trust,
             permit.cas_guard(),
@@ -1031,6 +1035,7 @@ impl StateStore {
         let mut successor_events = Vec::with_capacity(initial_events.len() + 1);
         successor_events.push(successor_event);
         successor_events.extend(initial_events);
+        successor_events.extend(attested);
         let successor_thread_events =
             convert_events(&successor_events, chain_root_id, &successor.thread_id);
         let expected_successor_events = successor_thread_events.clone();

@@ -805,7 +805,9 @@ impl StateStore {
             launch_metadata: Some(successor_meta.clone()),
             ..RuntimeInfo::default()
         };
-        let (successor_snapshot, source_snapshot_before) =
+        // A remote adoption's capsule was admitted by the target node, which
+        // attests its own launch; this node attests only what it launches.
+        let (successor_snapshot, source_snapshot_before, attested) =
             if let RunningContinuationKind::RemoteAdoption { authority } = &kind {
                 let mut snapshot = build_continuation_snapshot(
                     &successor_with_upstream,
@@ -816,9 +818,10 @@ impl StateStore {
                 (
                     snapshot,
                     authoritative_snapshot_for_transition(&g, chain_root_id, source_thread_id)?,
+                    None,
                 )
             } else {
-                attach_continuation_launch_capsule(
+                let attached = attach_continuation_launch_capsule(
                     &self.state_authority,
                     &self.bundle_admission_trust,
                     permit.cas_guard(),
@@ -834,7 +837,8 @@ impl StateStore {
                         expected_result_generation: source_result_generation,
                         kind: crate::launch_metadata::ContinuationAuthorityTransitionKind::Inherit,
                     },
-                )?
+                )?;
+                (attached.successor, attached.source, attached.attested)
             };
 
         // Same-node successors become locally runnable, so their runtime seed
@@ -974,6 +978,7 @@ impl StateStore {
         let mut successor_events = Vec::with_capacity(initial_events.len() + 1);
         successor_events.push(successor_event);
         successor_events.extend(initial_events);
+        successor_events.extend(attested);
         let successor_thread_events =
             convert_events(&successor_events, chain_root_id, &successor.thread_id);
         let expected_successor_events = successor_thread_events.clone();
@@ -1266,7 +1271,11 @@ impl StateStore {
             Some(resume) => build_continuation_snapshot(&successor_with_upstream, resume)?,
             None => build_snapshot(&successor_with_upstream),
         };
-        let (successor_snapshot, source_snapshot_before) = attach_continuation_launch_capsule(
+        let AttachedContinuation {
+            successor: successor_snapshot,
+            source: source_snapshot_before,
+            attested,
+        } = attach_continuation_launch_capsule(
             &self.state_authority,
             &self.bundle_admission_trust,
             permit.cas_guard(),
@@ -1329,6 +1338,7 @@ impl StateStore {
         let mut successor_events = Vec::with_capacity(initial_events.len() + 1);
         successor_events.push(successor_event);
         successor_events.extend(initial_events);
+        successor_events.extend(attested);
         let successor_thread_events =
             convert_events(&successor_events, chain_root_id, &successor.thread_id);
         let expected_successor_events = successor_thread_events.clone();
