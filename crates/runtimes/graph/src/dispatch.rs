@@ -159,6 +159,9 @@ pub struct ActionSuccess {
     /// through the unary callback boundary and therefore carry `None` here;
     /// unary, retry, and foreach actions always carry it.
     pub dispatch: Option<ryeos_runtime::callback_contract::RuntimeDispatchEvidence>,
+    /// What the followed directive child's recorded tool calls show it read
+    /// (`dispatch.reads`), when the daemon projected it. `None` otherwise.
+    pub reads: Option<ryeos_runtime::envelope::FollowReads>,
 }
 
 impl ActionSuccess {
@@ -173,6 +176,7 @@ impl ActionSuccess {
             child_thread_id: None,
             replayed_from: None,
             dispatch: None,
+            reads: None,
         }
     }
 }
@@ -323,6 +327,7 @@ pub async fn dispatch_action(
             child_thread_id: None,
             replayed_from: retained.replayed_from,
             dispatch: None,
+            reads: None,
         }),
         None => classify_callback_result(response.result, item_id, &response.thread),
     };
@@ -646,6 +651,8 @@ struct FollowResultEnvelope {
     status: RuntimeResultStatus,
     result: Value,
     cost: Value,
+    #[serde(default)]
+    reads: Option<ryeos_runtime::envelope::FollowReads>,
 }
 
 /// A followed worker child's settled value is its own outcome record: an
@@ -747,7 +754,13 @@ fn classify_follow_envelope_value(value: Value) -> Result<ClassifiedFollowEnvelo
         status,
         result,
         cost,
+        reads,
     } = envelope;
+    if let Some(reads) = &reads {
+        reads
+            .validate()
+            .map_err(|error| format!("malformed follow result envelope reads: {error}"))?;
+    }
 
     if projection != ryeos_runtime::envelope::FOLLOW_ACTION_RESULT_PROJECTION {
         return Err(format!(
@@ -789,6 +802,7 @@ fn classify_follow_envelope_value(value: Value) -> Result<ClassifiedFollowEnvelo
             child_thread_id: Some(envelope_child_thread_id),
             replayed_from: None,
             dispatch: None,
+            reads,
         })
     } else {
         let structured_failure = parse_runtime_failure(&result);
@@ -989,6 +1003,7 @@ fn classify_native_runtime_envelope(
                 child_thread_id: None,
                 replayed_from,
                 dispatch: None,
+                reads: None,
             }),
             Err(diagnostic) => malformed_native_runtime_failure(diagnostic, cost),
         }
@@ -1062,6 +1077,7 @@ fn classify_subprocess_envelope(value: Value) -> ActionOutcome {
             child_thread_id: None,
             replayed_from,
             dispatch: None,
+            reads: None,
         })
     } else {
         ActionOutcome::Failure(ActionFailure {
