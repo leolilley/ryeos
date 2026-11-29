@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-29T23:10:13Z:4e2301fb90af1f303ae672e2e0af2749a0dee7de4cde9bbecff8eb8bceebb286:GPM7rc+Hk6jo5pWLhWyccYMgN/eLMYUlQN9uglDS3rhYPLHy6r0eI3/dvGRatyTsFovG44TOMkfE3Y6eQTcRAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T23:12:16Z:611da03a26cd14c16d882b3998a47539f1eb0393f31978fe2ff8d58226bd7a86:NefuvUlbkCqe/0r6OCQIHbwY18aoAWTvN/I1H9dFL37VMSuNC9+gnzvzdYpSXYABPhyau67H2feNFjY7EALvBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked release helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -9,7 +9,9 @@
 # the building job made.
 #
 #   staged-artifacts.sh stage OUT DIR...
-#       Copy each DIR (regular files only) to OUT/<basename of DIR>/, refuse
+#       Copy each DIR (regular files only) to OUT/<basename of DIR>/; a DIR
+#       that does not exist fails (the building job always leaves one, built or,
+#       on a retry, downloaded from the release and verified there). Refuse
 #       any file, or any member of a .tar.gz, that carries a private-key
 #       header, write OUT/SHA256SUMS over every staged file, and print the
 #       digest of that list, the one value later jobs check against.
@@ -41,8 +43,8 @@ case "${1:-}" in
         mkdir -p "$out"
         for dir in "$@"; do
             name="$(basename "$dir")"
+            [[ -d "$dir" && ! -L "$dir" ]] || fail "no archive directory at $dir"
             mkdir -p "$out/$name"
-            [[ -d "$dir" ]] || continue
             if [[ -n "$(find "$dir" -mindepth 1 ! -type f ! -type d -print -quit)" ]]; then
                 fail "$dir holds something that is not a regular file"
             fi
@@ -56,8 +58,16 @@ case "${1:-}" in
             if grep -a -q -E -- "$key_header" "$file"; then
                 fail "private-key header in $file"
             fi
-            if [[ "$file" == *.tar.gz ]] && tar -xzOf "$file" | grep -a -q -E -- "$key_header"; then
-                fail "private-key header inside $file"
+            if [[ "$file" == *.tar.gz ]]; then
+                # grep reads all of tar's output (no -q), so tar never stops
+                # early on a closed pipe and both statuses are real.
+                set +e
+                tar -xzOf "$file" | grep -a -E -- "$key_header" >/dev/null
+                statuses=("${PIPESTATUS[@]}")
+                set -e
+                ((statuses[0] == 0)) || fail "cannot read the archive $file"
+                ((statuses[1] != 0)) || fail "private-key header inside $file"
+                ((statuses[1] == 1)) || fail "could not scan $file"
             fi
         done < <(find "$out" -type f | sort)
         listing "$out" > "$out/SHA256SUMS"

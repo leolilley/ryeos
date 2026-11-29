@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-29T23:01:00Z:6274e4a76da9d9c1f107694a200b5563c8ec929d9e63eaf1093eb676a3b09531:abafcqpyhFoOO429s51Jz/HBN2cDEMSuZUGmIArfaHWlXDb2zk07qAubCZrS69DJS+OWgo9tpRmkJircOQ5+Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T23:12:16Z:c4ccc6dabb19fba969b51a881a430a03831f537d9979b3ea7343f7a2515c5058:hztUoAXjZRiysMQCuNJmFwVSpgcKAfM4ov+U9R4LnarWwXNb7izGDo8gVoafa9oQXKlnENemFdedZZsg3D8QAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI and release helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -20,6 +20,11 @@
 #   5. the capacity account carried across: the restarted node reports the
 #      epoch the rollover renewed to, one more than the epoch it ran in.
 # The node is stopped and its directory removed, pass or fail.
+#
+# `ryeos init` requires a substrate identity (`--substrate-image-digest`); this
+# throwaway node is not a deployed substrate, so it is given the digest of the
+# daemon binary under test. It satisfies init's input and decides nothing in
+# any check below.
 #
 # A release passes no trust file: the binary's compiled-in pin verifies the
 # tree. CI passes the dev publisher's trust file for its dev-signed tree.

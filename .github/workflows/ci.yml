@@ -323,6 +323,9 @@ jobs:
       - name: Check deterministic official bundle packaging
         run: ./scripts/release/test-package-bundle-artifact.sh
 
+      - name: Check the staged release archive handoff
+        run: ./.ai/tools/ryeos/development/release-rollover/lib/test-staged-artifacts.sh
+
       - name: Check released bundle materialization
         run: ./scripts/release/test-materialize-release-bundles.sh
 
