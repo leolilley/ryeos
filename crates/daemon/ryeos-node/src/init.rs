@@ -2471,9 +2471,11 @@ pub fn load_recorded_substrate_identity(app_root: &Path) -> Result<SubstrateIden
 /// that requires sections the installed generation lacks), and that is exactly
 /// when the reset is needed: the completion's verification loads the policy
 /// generation before it reads the identity. Only then, and only after proving
-/// that the generation itself fails to load, the recorded identity is used;
-/// the reset re-seals the completion under the operator's confirmation. Any
-/// other failure keeps its own error.
+/// that the generation itself fails to load, the recorded identity is read,
+/// and it is never used unseen: the refusal prints its digest, protocol,
+/// profile and host class, and the operator re-runs with
+/// `--substrate-image-digest` naming that digest, because the reset re-seals
+/// the completion from it. Any other failure keeps its own error.
 pub fn load_substrate_identity_for_policy_reset(app_root: &Path) -> Result<SubstrateIdentity> {
     let verification = match load_verified_substrate_identity(app_root) {
         Ok(identity) => return Ok(identity),
@@ -2489,13 +2491,26 @@ pub fn load_substrate_identity_for_policy_reset(app_root: &Path) -> Result<Subst
         &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
     ) {
         Ok(_) => Err(verification),
-        Err(generation) => load_substrate_identity_record(app_root).with_context(|| {
-            format!(
-                "the substrate identity could not be verified ({verification:#}) because the \
-                 policy generation does not load ({generation:#}), and the recorded identity \
-                 could not be read"
+        Err(generation) => {
+            let recorded = load_substrate_identity_record(app_root).with_context(|| {
+                format!(
+                    "the substrate identity could not be verified ({verification:#}) because \
+                     the policy generation does not load ({generation:#}), and the recorded \
+                     identity could not be read"
+                )
+            })?;
+            bail!(
+                "the substrate identity could not be verified because the policy generation \
+                 does not load ({generation:#}). The node recorded, unverified: image digest \
+                 `{}`, protocol {}, profile {}, host class {}. If that is the image this node \
+                 was initialized under, re-run with `--substrate-image-digest {}`",
+                recorded.image_digest,
+                recorded.protocol,
+                recorded.node_profile.as_deref().unwrap_or("none"),
+                recorded.host_class.as_deref().unwrap_or("none"),
+                recorded.image_digest,
             )
-        }),
+        }
     }
 }
 
@@ -4466,9 +4481,14 @@ mod tests {
         bytes.extend_from_slice(b"\n# damaged\n");
         fs::write(&section, bytes).unwrap();
         assert!(load_verified_substrate_identity(&state).is_err());
-        let recorded = load_substrate_identity_for_policy_reset(&state)
-            .expect("the recorded identity is read when the generation does not load");
-        assert_eq!(recorded.image_digest, expected);
+        let refusal = load_substrate_identity_for_policy_reset(&state)
+            .expect_err("an unverified recorded identity is never used unseen");
+        let text = format!("{refusal:#}");
+        assert!(
+            text.contains(&expected),
+            "the refusal names the recorded digest"
+        );
+        assert!(text.contains("--substrate-image-digest"));
         assert_eq!(
             load_recorded_substrate_identity(&state)
                 .unwrap()
