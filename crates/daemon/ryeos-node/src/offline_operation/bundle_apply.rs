@@ -668,10 +668,28 @@ fn apply_plan(
         }) {
             Ok(report) => report,
             Err(error) => {
-                let Some(refusal) = ApplyRefusal::find(&error) else {
+                if let Some(refusal) = ApplyRefusal::find(&error) {
+                    let stopped_by = json!({
+                        "name": stage.name,
+                        "code": refusal.code().as_str(),
+                        "detail": refusal.detail(),
+                    });
+                    return partially_applied(ctx, arguments, index, stopped_by);
+                }
+                // A fault before any stage of this plan is in place changes
+                // nothing, so it is retried at the next start. After one is,
+                // the registrations the request pins have moved, so a retry
+                // would be refused on its preconditions: the receipt records
+                // the applied prefix instead, and the rest stays staged.
+                if index == 0 {
                     return Err(error);
-                };
-                return partially_applied(ctx, arguments, index, refusal);
+                }
+                let stopped_by = json!({
+                    "name": stage.name,
+                    "code": "install_fault",
+                    "detail": format!("{error:#}"),
+                });
+                return partially_applied(ctx, arguments, index, stopped_by);
             }
         };
         // The stage has been applied; failing to remove it is reported, never
@@ -711,14 +729,15 @@ fn apply_plan(
     }))
 }
 
-/// The result of a plan whose install of stage `refused_at` was refused: the
+/// The result of a plan whose install of stage `refused_at` was refused, or
+/// failed after an earlier stage was in place (`stopped_by` says which): the
 /// stages before it stay installed, and it and the stages after it stay
 /// staged. The result claims no expected set; it reports the set as it stands.
 fn partially_applied(
     ctx: &HandlerContext<'_>,
     arguments: &BundleApplyStagedPlanArguments,
     refused_at: usize,
-    refusal: &ApplyRefusal,
+    stopped_by: Value,
 ) -> Result<Value> {
     let installed = installed_bundle_names(ctx.app_root)?;
     let prefix = plan_pairs(&arguments.bundles[..refused_at]);
@@ -729,11 +748,7 @@ fn partially_applied(
             .iter()
             .map(|stage| stage.name.as_str())
             .collect::<Vec<_>>(),
-        "refused": {
-            "name": arguments.bundles[refused_at].name,
-            "code": refusal.code().as_str(),
-            "detail": refusal.detail(),
-        },
+        "refused": stopped_by,
         "still_staged": arguments.bundles[refused_at..]
             .iter()
             .map(|stage| stage.name.as_str())

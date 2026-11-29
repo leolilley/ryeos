@@ -2253,6 +2253,9 @@ mod apply_staged {
         RefuseName(String, ApplyRefusalCode),
         /// A fault of the environment.
         Fault,
+        /// Install every bundle but the one of this name, whose install fails
+        /// with a fault of the environment.
+        FaultName(String),
     }
 
     struct StagingHost {
@@ -2319,7 +2322,12 @@ mod apply_staged {
                     anyhow::Error::new(ApplyRefusal::new(*code, "refused by the host"))
                         .context("install"),
                 ),
-                Behaviour::Fault => Err(anyhow::anyhow!("the disk is full")),
+                Behaviour::FaultName(name) if *name != request.staged.record.bundle_name => {
+                    install()
+                }
+                Behaviour::Fault | Behaviour::FaultName(_) => {
+                    Err(anyhow::anyhow!("the disk is full"))
+                }
             }
         }
     }
@@ -3060,6 +3068,79 @@ mod apply_staged {
         ));
         assert_eq!(fx.ledger().last_sequence, 0);
         assert_eq!(stages_left(&fx), 2);
+    }
+
+    /// A fault after the first stage is in place is not retried: the request
+    /// pins the registrations that install moved. The receipt records the
+    /// applied prefix and the rest stays staged.
+    #[test]
+    fn a_fault_after_a_stage_is_in_place_records_the_prefix_and_is_not_retried() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        let request = fx.sign(plan_body(&fx, &stages, None));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::FaultName("site".into()));
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "partially_applied", "{result}");
+        assert_eq!(result["applied"], json!(["base"]));
+        assert_eq!(result["refused"]["name"], "site");
+        assert_eq!(result["refused"]["code"], "install_fault");
+        assert_eq!(result["still_staged"], json!(["site"]));
+        assert_eq!(stages_left(&fx), 1);
+        assert!(fx.store.pending_digests().unwrap().is_empty());
+    }
+
+    /// The crash rerun itself: the first attempt installed the first stage and
+    /// removed it, then the process died, leaving its intent record. The next
+    /// start resumes through that record (its preconditions are not re-checked,
+    /// since the first install changed them) and converges to the whole plan
+    /// under one receipt.
+    #[test]
+    fn an_interrupted_plan_resumes_through_its_intent_record_and_converges() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        // Signed before anything was installed, as the first attempt was.
+        let request = fx.sign(plan_body(&fx, &stages, None));
+        let request_digest = request.digest().unwrap();
+        install_like_the_host(&fx, "base", b"content of base");
+        area(&fx).remove(&stages[0].1).unwrap();
+        let inbox_name = fx.drop_request(&request);
+        fx.store
+            .save_pending(&Pending {
+                request_digest: request_digest.clone(),
+                inbox_name,
+                request: request.clone(),
+                phase: Phase::Running,
+                measured_preconditions: BTreeMap::new(),
+                result: None,
+                discarded_grant_digests: Vec::new(),
+                started_at: stamp(-10),
+            })
+            .unwrap();
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(
+            report.applied.len(),
+            1,
+            "{:?} {:?}",
+            report.stopped,
+            report.refused
+        );
+        assert_eq!(
+            *host.seen.borrow(),
+            [("site".to_owned(), stages[1].1.clone(), false)]
+        );
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "applied", "{result}");
+        let applied = result["applied"].as_array().unwrap();
+        assert_eq!(applied[0]["name"], "base");
+        assert_eq!(applied[0]["converged"], true);
+        assert_eq!(applied[1]["name"], "site");
+        assert_eq!(stages_left(&fx), 0);
+        assert_eq!(fx.ledger().last_sequence, 1);
+        assert!(fx.store.pending_digests().unwrap().is_empty());
     }
 
     /// Put the tree a stage holds where an install of it would leave it:
