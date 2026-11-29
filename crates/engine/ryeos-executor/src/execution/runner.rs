@@ -3933,16 +3933,18 @@ mod engine_error_payload_tests {
     }
 
     /// Both engine_error sites of a launch record the payload, not a bare code.
+    /// The needles are assembled so this test's own text does not match them.
     #[test]
     fn both_spawn_failure_sites_record_the_reason() {
         let source = include_str!("runner.rs");
-        let production = source.split("#[cfg(test)]").next().unwrap();
+        let payload_call = ["engine_error_payload(", "\"spawn\""].concat();
         assert_eq!(
-            production.matches("engine_error_payload(\"spawn\"").count(),
+            source.matches(payload_call.as_str()).count(),
             2,
             "the detached and the waited spawn failures"
         );
-        assert!(!production.contains("guard.fail_thread(\"engine_error\")"));
+        let bare_guard = ["guard.fail_thread(", "\"engine_error\")"].concat();
+        assert!(!source.contains(bare_guard.as_str()));
     }
 }
 
