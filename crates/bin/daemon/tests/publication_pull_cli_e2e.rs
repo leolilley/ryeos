@@ -5,7 +5,7 @@
 //! reads what it prints and how it exits. The success case stages the bundle.
 //! Each refusal exits non-zero, names its typed code, and stages nothing:
 //! a retired publication, an expired one, a publisher whose daily read cap is
-//! spent, a node of another release series, and a non-https URL.
+//! spent, a manifest in a format this node does not read, and a non-https URL.
 //!
 //! The publisher's own refusals (retired, expired, quota) reach the puller as
 //! `publication_fetch_failed` carrying the publisher's code, because the pull
@@ -309,24 +309,73 @@ async fn ryeos_pull_from_a_publisher_whose_day_is_spent_is_refused_and_stages_no
     assert_nothing_staged(&b);
 }
 
-/// Serve the publisher's own `/public-key` answer with its version changed to
-/// another release series, on a loopback port of its own. Only the version
-/// differs from what the real node says.
-async fn serve_public_key_of_another_release(a: &DaemonHarness) -> std::net::SocketAddr {
-    let mut doc: Value = reqwest::get(format!("http://{}/public-key", a.bind))
+/// Serve the publisher's own publication with its manifest rewritten to name a
+/// manifest format this node does not read, on a loopback port of its own. The
+/// record is rebuilt to name the rewritten manifest and countersigned with the
+/// publisher's node key, so every check before the format check passes: the
+/// answer differs from the real node's only in the manifest's schema. Returns
+/// the stub's address and the rebuilt record's hash, which the pull must pin.
+async fn serve_publication_with_an_unread_manifest(
+    a: &DaemonHarness,
+    node: &SigningKey,
+    id: &str,
+) -> (std::net::SocketAddr, String) {
+    use base64::Engine as _;
+    use lillux::crypto::Signer as _;
+    use ryeos_engine::trust::{NODE_DOMAIN, PublicationRecord};
+
+    let key_doc: Value = reqwest::get(format!("http://{}/public-key", a.bind))
         .await
         .expect("GET the publisher's /public-key")
         .json()
         .await
         .expect("the publisher's /public-key is JSON");
-    doc["version"] = json!("99.0.0");
-    let app = axum::Router::new().route(
-        "/public-key",
-        axum::routing::get(move || {
-            let doc = doc.clone();
-            async move { axum::Json(doc) }
-        }),
+    let mut described: Value = reqwest::get(format!("http://{}/published/{id}", a.bind))
+        .await
+        .expect("GET the publication")
+        .json()
+        .await
+        .expect("the publication answer is JSON");
+
+    described["manifest"]["schema"] = json!("ryeos.publication.bundle-export-manifest/v9");
+    let canonical = lillux::canonical_json(&described["manifest"]).expect("canonical manifest");
+    described["record"]["root"]["manifest_hash"] = json!(lillux::sha256_hex(canonical.as_bytes()));
+    let record: PublicationRecord =
+        serde_json::from_value(described["record"].clone()).expect("the served record");
+    let record_hash = record.body_hash().expect("record hash");
+    let operator_digest = described["operator_signature_digest"]
+        .as_str()
+        .expect("the answer carries the operator signature digest")
+        .to_owned();
+    // The digest is of the operator signature the node verified; the puller
+    // does not recompute it, so it stays as served.
+    let text = format!(
+        "{NODE_DOMAIN}\n{}\n{record_hash}\n{operator_digest}",
+        record.node_fingerprint
     );
+    described["record_hash"] = json!(record_hash);
+    described["node_signature"] = json!(
+        base64::engine::general_purpose::STANDARD.encode(node.sign(text.as_bytes()).to_bytes())
+    );
+
+    let app = axum::Router::new()
+        .route(
+            "/public-key",
+            axum::routing::get({
+                let key_doc = key_doc.clone();
+                move || {
+                    let key_doc = key_doc.clone();
+                    async move { axum::Json(key_doc) }
+                }
+            }),
+        )
+        .route(
+            "/published/:id",
+            axum::routing::get(move || {
+                let described = described.clone();
+                async move { axum::Json(described) }
+            }),
+        );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind the stub");
@@ -334,23 +383,32 @@ async fn serve_public_key_of_another_release(a: &DaemonHarness) -> std::net::Soc
     tokio::spawn(async move {
         axum::serve(listener, app).await.expect("serve the stub");
     });
-    addr
+    (addr, record_hash)
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ryeos_pull_from_a_node_of_another_release_series_is_refused_and_stages_nothing() {
-    let (a, _a_fixture) = start_publisher().await;
+async fn ryeos_pull_of_a_manifest_in_an_unread_format_is_refused_and_stages_nothing() {
+    let (a, a_fixture) = start_publisher().await;
     let (b, _b_fixture) = start_puller().await;
     let shared = publish(&a, &an_hour_from_now());
-    let stub = serve_public_key_of_another_release(&a).await;
+    let (stub, expect) =
+        serve_publication_with_an_unread_manifest(&a, &a_fixture.node, &shared.id).await;
+    let rewritten = Shared {
+        id: shared.id.clone(),
+        url: format!("http://{stub}/published/{}", shared.id),
+        node: shared.node.clone(),
+        expect,
+    };
 
+    let output = pull(&b, &rewritten.url, &rewritten);
     assert_refused(
-        &pull(
-            &b,
-            &format!("http://{stub}/published/{}", shared.id),
-            &shared,
-        ),
-        &["publication_version_mismatch", "99.0.0"],
+        &output,
+        &[
+            "publication_format_unsupported",
+            "publication manifest",
+            "bundle-export-manifest/v9",
+            "bundle-export-manifest/v2",
+        ],
     );
     assert_nothing_staged(&b);
 }

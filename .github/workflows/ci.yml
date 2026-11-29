@@ -329,6 +329,9 @@ jobs:
       - name: Check the shipped candidate evaluator
         run: python3 -B tests/development/test_unchecked_evaluator.py
 
+      - name: Check the declared-checks candidate evaluator
+        run: python3 -B tests/development/test_declared_evaluator.py
+
       - name: Check worker capability ceilings name tools only
         run: python3 -B tests/development/test_worker_cap_ceilings.py
 
@@ -468,6 +471,13 @@ jobs:
       # root lock must resolve identically.
       - name: Check the browser renderer lock agrees with the root lock
         run: python3 -I .ai/tools/ryeos/development/repository-validation/rune-lock.py --check --project-path "$PWD"
+
+      # While the release products pin the exact root Cargo.lock, a lock change has to edit
+      # Cargo.lock.freeze in the same change (a re-pin) or delete it (a thaw).
+      - name: Check Cargo.lock against the freeze
+        run: |
+          python3 -I .ai/tools/ryeos/development/repository-validation/cargo-lock-freeze.py --check --project-path "$PWD"
+          python3 -I .ai/tools/ryeos/development/repository-validation/cargo-lock-freeze.py --self-test
 
       # A dispatch of the release workflow that omits dry_run must rehearse,
       # never publish with the official key. The self-test runs the check over
