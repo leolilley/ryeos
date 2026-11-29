@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T15:49:12Z:292b2da9065562131434ef3e1aa2b115922ffe083ac8b312b20fddd1006045fb:pF9jZIGgKicR+ZDhWCRzYzkOO9bMgIJJMX5dM04wrUrmnfzCpLV/8Haz9imihUsbNZfQmsCAcXFAuPp4gCxSCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-18T22:21:29Z:862c435bd950cf8856122ec57f60a7177eb712850c4c0d6286265f4fdf141b2f:GrGG/x7qJT5JBL6v3HdRgepvM4Rw4JH+CUWL84ezSLu/MN70jh4Ac49vVZ7vY3ky9D37AlUgqx49UlakWroaAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-node
 title: Node
 version: "1.0.0"
@@ -10,6 +10,7 @@ chip:
 capabilities:
   sources:
     - ryeos.execute.service.node/status
+    - ryeos.execute.service.node/locality/groups
     - ryeos.execute.service.bundle/list
     - ryeos.execute.service.projects/list
     - ryeos.execute.service.commands/list
