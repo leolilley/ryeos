@@ -52,12 +52,12 @@ pub struct HostServiceBinding {
 /// The constrained bundle publisher a node's operator declares to host setup.
 /// It is launch data kept in the administrator-owned host association, never
 /// in the app root. The publisher's CAS root is not declared: it is always the
-/// node's own object store.
+/// node's own object store. Its executable is not declared either: it is
+/// always `ryeos-bundle-publisher` beside the node's own administrator-owned
+/// daemon image, so root can never be asked to supervise another program.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BundlePublisherDeclaration {
-    /// Publisher executable, in an administrator-owned directory hierarchy.
-    pub executable: PathBuf,
     /// The publisher's signing key: node-owned, mode 0600.
     pub key_file: PathBuf,
     /// The bearer the daemon shares with the publisher: node-owned, mode 0600.
@@ -72,9 +72,8 @@ pub struct BundlePublisherDeclaration {
 
 impl BundlePublisherDeclaration {
     /// Every declared path with what it names.
-    pub fn paths(&self) -> [(&'static str, &Path); 5] {
+    pub fn paths(&self) -> [(&'static str, &Path); 4] {
         [
-            ("publisher executable", self.executable.as_path()),
             ("publisher key file", self.key_file.as_path()),
             ("publisher bearer file", self.bearer_file.as_path()),
             ("publisher policy file", self.policy_file.as_path()),
@@ -85,14 +84,20 @@ impl BundlePublisherDeclaration {
         ]
     }
 
-    /// Shape checks only: every path is absolute, normalized and UTF-8, and
-    /// the bind is loopback. Ownership and content are checked where each
-    /// file is opened.
+    /// Shape checks only: every path is absolute, normalized, UTF-8 and free
+    /// of control characters and quotes, and the bind is loopback. Ownership
+    /// and content are checked where each file is opened.
     pub fn validate(&self) -> Result<()> {
         for (what, path) in self.paths() {
             require_normalized_absolute(path, what)?;
-            if path.to_str().is_none() {
+            let Some(text) = path.to_str() else {
                 bail!("{what} {} is not UTF-8", path.display());
+            };
+            if text
+                .chars()
+                .any(|character| character.is_control() || matches!(character, '"' | '\'' | '\\'))
+            {
+                bail!("{what} {text:?} contains a control character or a quote");
             }
         }
         if !self.bind.ip().is_loopback() {
@@ -103,6 +108,29 @@ impl BundlePublisherDeclaration {
         }
         Ok(())
     }
+}
+
+/// The one program a node's publisher association may run: this file name,
+/// in the node's own administrator-owned daemon image directory.
+pub const BUNDLE_PUBLISHER_EXECUTABLE_NAME: &str = "ryeos-bundle-publisher";
+
+/// The publisher executable beside `executable`, opened without following
+/// links through a fully administrator-owned directory hierarchy. The
+/// returned descriptor is what runs; its path is never resolved again.
+pub fn open_sibling_bundle_publisher(executable: &Path) -> Result<lillux::PinnedRegularFile> {
+    let directory = executable
+        .parent()
+        .context("executable image has no parent directory")?;
+    ryeos_app::bundle_publication::standalone_publisher::open_administrator_owned_executable(
+        &directory.join(BUNDLE_PUBLISHER_EXECUTABLE_NAME),
+    )
+}
+
+/// The publisher executable beside the binary running this process: each
+/// binary that checks or launches the publisher looks beside itself.
+pub fn open_own_sibling_bundle_publisher() -> Result<lillux::PinnedRegularFile> {
+    let own = lillux::current_executable_path().map_err(anyhow::Error::msg)?;
+    open_sibling_bundle_publisher(&own)
 }
 
 /// Which RyeOS service one native association supervises.
@@ -340,9 +368,9 @@ pub fn provision_host_service(
     node_resources.validate().map_err(anyhow::Error::msg)?;
     if let Some(declaration) = &bundle_publisher {
         declaration.validate()?;
-        ryeos_app::bundle_publication::standalone_publisher::open_administrator_owned_executable(
-            &declaration.executable,
-        )?;
+        // The only program root will supervise for a publisher is the one
+        // beside this administrator daemon image.
+        open_own_sibling_bundle_publisher()?;
     }
     // The administrator boundary receives only the explicit app root. Retain
     // the same two locks as ordinary lifecycle/config mutation so a concurrent
@@ -377,7 +405,9 @@ pub fn provision_host_service(
     )?;
     let node_fingerprint = identity.verified_fingerprint()?;
 
-    let daemon_executable = std::env::current_exe().context("locate host setup daemon image")?;
+    let daemon_executable = lillux::current_executable_path()
+        .map_err(anyhow::Error::msg)
+        .context("locate host setup daemon image")?;
     let daemon_parent = PinnedDirectory::open_owned_hierarchy(
         daemon_executable
             .parent()
@@ -730,10 +760,17 @@ pub fn exec_publisher_service(app_root: &Path) -> Result<std::convert::Infallibl
             .context("host association has no bundle publisher process scope")?;
         declaration.validate()?;
         require_launch_allowed(service.desired_state()?, service.upgrade_intent()?.as_ref())?;
-        let executable =
-            ryeos_app::bundle_publication::standalone_publisher::open_administrator_owned_executable(
-                &declaration.executable,
-            )?;
+        // This entry runs as the association's recorded daemon image; the
+        // publisher it executes is the one beside that image, nothing named.
+        let own = lillux::current_executable_path().map_err(anyhow::Error::msg)?;
+        if own != service.binding.daemon_executable {
+            bail!(
+                "publisher entry runs as {}, not the associated daemon image {}",
+                own.display(),
+                service.binding.daemon_executable.display()
+            );
+        }
+        let executable = open_sibling_bundle_publisher(&own)?;
         let arguments = publisher_arguments(&service.binding, declaration)?;
         process_scopes
             .exec_controller(
@@ -2060,7 +2097,6 @@ mod tests {
 
     fn declaration() -> BundlePublisherDeclaration {
         BundlePublisherDeclaration {
-            executable: PathBuf::from("/opt/ryeos/bin/ryeos-bundle-publisher"),
             key_file: PathBuf::from("/srv/publisher/key.pem"),
             bearer_file: PathBuf::from("/srv/publisher/bearer"),
             policy_file: PathBuf::from("/srv/publisher/policy.json"),
@@ -2119,6 +2155,63 @@ mod tests {
         let mut unknown = serde_json::to_value(declaration()).unwrap();
         unknown["cas_root"] = serde_json::json!("/elsewhere");
         assert!(serde_json::from_value::<BundlePublisherDeclaration>(unknown).is_err());
+    }
+
+    #[test]
+    fn a_declaration_cannot_name_the_program_root_supervises() {
+        // The publisher program is never declared: a declaration naming one,
+        // such as /usr/bin/env, is refused before anything runs.
+        let mut named = serde_json::to_value(declaration()).unwrap();
+        named["executable"] = serde_json::json!("/usr/bin/env");
+        assert!(serde_json::from_value::<BundlePublisherDeclaration>(named).is_err());
+    }
+
+    #[test]
+    fn declared_paths_with_control_characters_or_quotes_are_refused() {
+        for path in [
+            "/srv/publisher/key\npem",
+            "/srv/publisher/key\u{0}pem",
+            "/srv/publisher/key\"pem",
+            "/srv/publisher/key'pem",
+            "/srv/publisher/key\\pem",
+        ] {
+            let unsafe_path = BundlePublisherDeclaration {
+                key_file: PathBuf::from(path),
+                ..declaration()
+            };
+            assert!(unsafe_path.validate().is_err(), "{path:?}");
+        }
+        let newline = BundlePublisherDeclaration {
+            bearer_file: PathBuf::from("/srv/publisher/bear\ner"),
+            ..declaration()
+        };
+        let error = newline.validate().unwrap_err();
+        assert!(
+            format!("{error:#}").contains("control character"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn the_publisher_is_only_ever_the_sibling_of_the_checking_binary() {
+        // A test binary runs from a build directory the test account owns, so
+        // its sibling is refused: the publisher must sit in an
+        // administrator-owned hierarchy beside the checking binary.
+        assert!(open_own_sibling_bundle_publisher().is_err());
+        let root = tempfile::tempdir().unwrap();
+        let daemon = root.path().join("ryeosd");
+        std::fs::write(&daemon, b"daemon").unwrap();
+        std::fs::write(
+            root.path().join(BUNDLE_PUBLISHER_EXECUTABLE_NAME),
+            b"publisher",
+        )
+        .unwrap();
+        let error = open_sibling_bundle_publisher(&daemon).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("administrator-owned"),
+            "{error:#}"
+        );
+        assert!(open_sibling_bundle_publisher(Path::new("/usr/bin/env")).is_err());
     }
 
     #[test]

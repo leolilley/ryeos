@@ -453,7 +453,6 @@ mod bundle_publisher_launch_tests {
 
     fn declaration_json() -> String {
         lillux::canonical_json(&serde_json::json!({
-            "executable": "/opt/ryeos/bin/ryeos-bundle-publisher",
             "key_file": "/srv/publisher/key.pem",
             "bearer_file": "/srv/publisher/bearer",
             "policy_file": "/srv/publisher/policy.json",

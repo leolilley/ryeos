@@ -32,13 +32,15 @@ authorities. There is deliberately no generic signing route.
 ### Declaring the publisher to host setup
 
 On a supervised node the publisher runs as a second host service beside the
-node. Declare it to `ryeos node host setup --confirm` with all six publisher
-flags, or with none of them:
+node. Declare it to `ryeos node host setup --confirm` with all five publisher
+flags, or with none of them. The publisher program itself is never declared:
+it is always the `ryeos-bundle-publisher` installed beside the node's own
+binaries, in their administrator-owned directory, and each binary that checks
+or launches it looks beside itself.
 
 ```sh
 ryeos node host setup --confirm \
   --node-memory-bytes <BYTES> --node-processes <COUNT> \
-  --publisher-executable /opt/ryeos/bin/ryeos-bundle-publisher \
   --publisher-key /secure/publisher/key.pem \
   --publisher-bearer-file /secure/publisher/bearer \
   --publisher-policy /secure/publisher/policy.json \
@@ -48,12 +50,13 @@ ryeos node host setup --confirm \
 
 Before it elevates, host setup checks, as the node's account, that every
 declared path lies outside every registered project checkout; that the key and
-bearer are node-owned 0600 files; that the executable's hierarchy is
-administrator-owned; that the applied `bundle_publication` section's
+bearer are node-owned 0600 files; that the publisher beside its binaries sits
+in an administrator-owned hierarchy; that the applied `bundle_publication` section's
 `official` catalog names the key's fingerprint and the executable's measured
 bytes; and that the prepared policy file is exactly the one derived from that
-catalog. The administrator half re-checks the paths, the loopback bind and the
-executable hierarchy, records the declaration in the administrator-owned host
+catalog. The administrator half re-checks the paths (absolute, normalized, no
+control characters or quotes), the loopback bind and the publisher beside its
+own daemon image, records the declaration in the administrator-owned host
 association, and installs the node service and the publisher service both or
 neither. `ryeos node host retire` removes both.
 

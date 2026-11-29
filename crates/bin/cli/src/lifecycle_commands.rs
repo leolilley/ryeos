@@ -653,7 +653,7 @@ pub async fn try_dispatch(
 #[command(
     name = "ryeos node host setup",
     about = "Provision one explicit administrator-owned hosted-worker service",
-    long_about = "Creates the supported local host association for this existing node and account. It records the selected account, durable app-root identity, installed daemon image and Lillux process-scope delegation in administrator-owned host configuration, then leaves the service down. With the six --publisher-* flags it also declares the node's constrained bundle publisher, checked first as this account against the applied bundle_publication section, and installs it as a second supervised service beside the node, both or neither. It never reads worker input or node policy as root. This is a one-time host operation; normal ryeos start/stop/status remain unprivileged afterwards.",
+    long_about = "Creates the supported local host association for this existing node and account. It records the selected account, durable app-root identity, installed daemon image and Lillux process-scope delegation in administrator-owned host configuration, then leaves the service down. With the five --publisher-* flags it also declares the node's constrained bundle publisher, checked first as this account against the applied bundle_publication section, and installs it as a second supervised service beside the node, both or neither. It never reads worker input or node policy as root. This is a one-time host operation; normal ryeos start/stop/status remain unprivileged afterwards.",
     no_binary_name = true
 )]
 struct NodeHostSetupArgs {
@@ -681,13 +681,10 @@ struct NodeHostSetupArgs {
     #[arg(long)]
     node_processes: u32,
 
-    /// Constrained bundle publisher executable, in an administrator-owned
-    /// directory hierarchy. The six publisher flags come together or not at
-    /// all; with them, the publisher runs as a second supervised service.
-    #[arg(long, requires = "publisher_key")]
-    publisher_executable: Option<PathBuf>,
-
     /// The publisher's signing key: owned by the node's account, mode 0600.
+    /// The five publisher flags come together or not at all; with them, the
+    /// `ryeos-bundle-publisher` beside this installation's binaries runs as a
+    /// second supervised service. Its program is never named by a flag.
     #[arg(long, requires = "publisher_bearer_file")]
     publisher_key: Option<PathBuf>,
 
@@ -705,23 +702,21 @@ struct NodeHostSetupArgs {
     publisher_bundle_release_root: Option<PathBuf>,
 
     /// Loopback address the publisher listens on.
-    #[arg(long, requires = "publisher_executable")]
+    #[arg(long, requires = "publisher_key")]
     publisher_bind: Option<SocketAddr>,
 }
 
-/// The publisher declared by the six publisher flags, when given.
+/// The publisher declared by the five publisher flags, when given.
 fn declared_bundle_publisher(
     args: &NodeHostSetupArgs,
 ) -> Result<Option<ryeos_node::supervision::BundlePublisherDeclaration>> {
     let (
-        Some(executable),
         Some(key_file),
         Some(bearer_file),
         Some(policy_file),
         Some(bundle_release_root),
         Some(bind),
     ) = (
-        &args.publisher_executable,
         &args.publisher_key,
         &args.publisher_bearer_file,
         &args.publisher_policy,
@@ -730,8 +725,7 @@ fn declared_bundle_publisher(
     )
     else {
         anyhow::ensure!(
-            args.publisher_executable.is_none()
-                && args.publisher_key.is_none()
+            args.publisher_key.is_none()
                 && args.publisher_bearer_file.is_none()
                 && args.publisher_policy.is_none()
                 && args.publisher_bundle_release_root.is_none()
@@ -741,7 +735,6 @@ fn declared_bundle_publisher(
         return Ok(None);
     };
     let declaration = ryeos_node::supervision::BundlePublisherDeclaration {
-        executable: executable.clone(),
         key_file: key_file.clone(),
         bearer_file: bearer_file.clone(),
         policy_file: policy_file.clone(),
@@ -776,9 +769,10 @@ fn verify_bundle_publisher_before_setup(
     let snapshot = crate::node_descriptors::load_verified_policy_snapshot(app_root)?;
     let section = snapshot
         .require::<ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy>()?;
+    let executable = ryeos_node::supervision::open_own_sibling_bundle_publisher()?;
     ryeos_app::bundle_publication::standalone_publisher::verify_declared_publisher(
         section,
-        &declaration.executable,
+        &executable,
         &declaration.key_file,
         &declaration.policy_file,
     )
@@ -5542,7 +5536,6 @@ fn bundle_publisher_service_check(
     let detail = |extra: serde_json::Value| {
         let mut detail = serde_json::json!({
             "bind": declaration.bind.to_string(),
-            "executable": declaration.executable,
             "desired": desired.as_ref().ok(),
         });
         if let (Some(detail), Some(extra)) = (detail.as_object_mut(), extra.as_object()) {
@@ -7545,9 +7538,7 @@ mod tests {
         );
     }
 
-    const PUBLISHER_FLAGS: [&str; 12] = [
-        "--publisher-executable",
-        "/opt/ryeos/bin/ryeos-bundle-publisher",
+    const PUBLISHER_FLAGS: [&str; 10] = [
         "--publisher-key",
         "/srv/publisher/key.pem",
         "--publisher-bearer-file",
@@ -7598,6 +7589,12 @@ mod tests {
             );
         }
         assert!(host_setup_args(&PUBLISHER_FLAGS[..2]).is_err());
+
+        // The publisher's program is never a flag: it is always the one beside
+        // this installation's binaries.
+        let mut named = PUBLISHER_FLAGS.to_vec();
+        named.extend(["--publisher-executable", "/usr/bin/env"]);
+        assert!(host_setup_args(&named).is_err());
     }
 
     #[test]

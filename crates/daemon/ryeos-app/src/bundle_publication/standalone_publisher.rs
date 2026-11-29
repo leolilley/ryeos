@@ -215,18 +215,18 @@ pub const DECLARED_PUBLISHER_CATALOG: &str = "official";
 
 /// Check a node's declared publisher against the applied `bundle_publication`
 /// section, unprivileged, as the node's account: at host setup and at each
-/// daemon start. The executable is opened through its administrator-owned
-/// hierarchy and measured from that pinned file; the key is opened as a
-/// node-owned 0600 secret; the prepared policy is read without following
-/// links. Any mismatch is refused, naming what differs.
+/// daemon start. `executable` is the publisher the caller already opened
+/// through its administrator-owned hierarchy, beside the caller's own binary;
+/// it is measured from that pinned file. The key is opened as a node-owned
+/// 0600 secret; the prepared policy is read without following links. Any
+/// mismatch is refused, naming what differs.
 pub fn verify_declared_publisher(
     section: &ryeos_node_runtime::node_policy::sections::bundle_publication::BundlePublicationPolicy,
-    executable: &std::path::Path,
+    executable: &lillux::PinnedRegularFile,
     key_file: &std::path::Path,
     policy_file: &std::path::Path,
 ) -> anyhow::Result<()> {
-    let pinned = open_administrator_owned_executable(executable)?;
-    let observed = observe_pinned_publisher_tool(&pinned)?;
+    let observed = observe_pinned_publisher_tool(executable)?;
     let key = open_private_secret_file(key_file, "publisher signing key")?;
     let identity = ryeos_node_runtime::identity::NodeIdentity::load_from_pinned_file(&key)
         .context("load publisher signing key")?;
@@ -2279,32 +2279,6 @@ mod declared_publisher_tests {
             .unwrap_err();
         assert!(
             format!("{error:#}").contains("no `official` catalog"),
-            "{error:#}"
-        );
-    }
-
-    #[test]
-    fn a_declared_publisher_executable_the_node_account_can_write_is_refused() {
-        // A test runs as an ordinary account, so its temporary directory is
-        // exactly a node-writable place a declared executable must not be.
-        let root = tempfile::tempdir().unwrap();
-        let executable = root.path().join("ryeos-bundle-publisher");
-        std::fs::write(&executable, b"publisher").unwrap();
-        let file = std::fs::File::open(&executable).unwrap();
-        lillux::set_open_regular_file_mode(&file, 0o755).unwrap();
-        let section = BundlePublicationPolicy {
-            schema: 2,
-            catalogs: vec![],
-        };
-        let error = verify_declared_publisher(
-            &section,
-            &executable,
-            &root.path().join("key.pem"),
-            &root.path().join("policy.json"),
-        )
-        .unwrap_err();
-        assert!(
-            format!("{error:#}").contains("administrator-owned"),
             "{error:#}"
         );
     }

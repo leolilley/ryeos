@@ -110,9 +110,10 @@ fn require_declared_bundle_publisher(
         launch.bearer_file.display(),
         declaration.bearer_file.display()
     );
+    let executable = ryeos_node::supervision::open_own_sibling_bundle_publisher()?;
     ryeos_app::bundle_publication::standalone_publisher::verify_declared_publisher(
         policy,
-        &declaration.executable,
+        &executable,
         &declaration.key_file,
         &declaration.policy_file,
     )
