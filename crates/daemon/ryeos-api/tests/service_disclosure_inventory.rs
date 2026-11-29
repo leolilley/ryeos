@@ -1151,7 +1151,7 @@ const ENTRY_KEYS: &[&str] = &[
 
 /// Most gaps the list below may hold. Lower it when a gap is removed; raising
 /// it is a reviewed edit.
-const GAP_CEILING: usize = 73;
+const GAP_CEILING: usize = 71;
 
 /// Classifications that do not hold on this tree yet: (service, check that
 /// fails, what does not hold and what is owed, the fixing branch, date listed).
@@ -1284,13 +1284,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "no_operator_check",
         "its operator gate sits one layer below the handler and the guard cannot name it; the operator check is owed first in the handler; owed: operator check first in the handler (not on work/ih2-act-before-refusal)",
         "none",
-        "2026-11-29",
-    ),
-    (
-        "federation/capabilities",
-        "public_tier_not_ruled_keyless",
-        "the item still declares a public (keyless) tier but is not in the ruled keyless set",
-        "work/ih2-keyless-services",
         "2026-11-29",
     ),
     (
@@ -1515,13 +1508,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "no_operator_check",
         "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
         "none",
-        "2026-11-29",
-    ),
-    (
-        "system/ingest-ignore",
-        "public_tier_not_ruled_keyless",
-        "the item still declares a public (keyless) tier but is not in the ruled keyless set",
-        "work/ih2-keyless-services",
         "2026-11-29",
     ),
     (
