@@ -375,7 +375,7 @@ pub fn refuse_undeclared_kinds<'a>(
         let Some((kind, _)) = kind_in_directory(directory) else {
             continue;
         };
-        refuse_undeclared_kind(kind, path, manifest)?;
+        refuse_undeclared_kind(&kind, path, manifest)?;
     }
     Ok(())
 }
@@ -392,7 +392,7 @@ fn item_directory(path: &str) -> Option<&str> {
 /// publisher's freeze and the puller's lane check apply, so they cannot
 /// disagree.
 fn refuse_undeclared_kind(
-    kind: String,
+    kind: &str,
     path: &str,
     manifest: &BundleManifest,
 ) -> Result<(), LaneRefusal> {
@@ -401,12 +401,12 @@ fn refuse_undeclared_kind(
         .iter()
         .chain(manifest.requires_kinds.iter())
         .chain(manifest.provides_kinds.iter())
-        .any(|declared| *declared == kind);
+        .any(|declared| declared == kind);
     if declared {
         Ok(())
     } else {
         Err(LaneRefusal::KindUndeclared {
-            kind,
+            kind: kind.to_string(),
             path: path.to_string(),
         })
     }
@@ -436,7 +436,7 @@ pub fn refuse_lane_path(path: &str, ctx: &LaneContext<'_>) -> Result<(), LaneRef
             reason: "no kind this node knows owns that directory".to_string(),
         });
     };
-    refuse_undeclared_kind(kind, path, ctx.manifest)?;
+    refuse_undeclared_kind(&kind, path, ctx.manifest)?;
     let admitted = match activation {
         Activation::Invoked => ctx.grants.invoked,
         Activation::NodeLoaded => ctx.grants.kinds.contains(&kind),
