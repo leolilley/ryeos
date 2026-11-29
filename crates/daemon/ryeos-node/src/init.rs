@@ -2457,6 +2457,48 @@ pub fn load_verified_substrate_identity(app_root: &Path) -> Result<SubstrateIden
     Ok(completion.substrate_identity)
 }
 
+/// The substrate identity the node recorded at initialization, read from its
+/// record WITHOUT verifying the init completion that vouches for it. For
+/// display (`node doctor`) and for the one stopped-node command that replaces
+/// the policy generation; never as authority for anything else.
+pub fn load_recorded_substrate_identity(app_root: &Path) -> Result<SubstrateIdentity> {
+    load_substrate_identity_record(app_root)
+}
+
+/// The substrate identity for `node reset policy-generation` when the operator
+/// did not pass it. The verified identity is used whenever it can be read. It
+/// cannot be read when the node's policy generation no longer loads (a build
+/// that requires sections the installed generation lacks), and that is exactly
+/// when the reset is needed: the completion's verification loads the policy
+/// generation before it reads the identity. Only then, and only after proving
+/// that the generation itself fails to load, the recorded identity is used;
+/// the reset re-seals the completion under the operator's confirmation. Any
+/// other failure keeps its own error.
+pub fn load_substrate_identity_for_policy_reset(app_root: &Path) -> Result<SubstrateIdentity> {
+    let verification = match load_verified_substrate_identity(app_root) {
+        Ok(identity) => return Ok(identity),
+        Err(error) => error,
+    };
+    let trust_store = match TrustStore::load_node_registry(app_root) {
+        Ok(store) => store,
+        Err(_) => return Err(verification),
+    };
+    match ryeos_node_runtime::node_policy::generation::load_policy_generation(
+        app_root,
+        &trust_store,
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+    ) {
+        Ok(_) => Err(verification),
+        Err(generation) => load_substrate_identity_record(app_root).with_context(|| {
+            format!(
+                "the substrate identity could not be verified ({verification:#}) because the \
+                 policy generation does not load ({generation:#}), and the recorded identity \
+                 could not be read"
+            )
+        }),
+    }
+}
+
 fn prospective_bundle_records(
     plan: &ryeos_bundle::plan::BundlePlan,
     replacement: Option<(&str, &Path)>,
