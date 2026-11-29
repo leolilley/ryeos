@@ -54,8 +54,7 @@ const SAFE_SITES: &[(&str, usize, &str)] = &[
 
 /// (file, raw `tokio::spawn(` lines in production text). Every line is an X-39
 /// part 2b site still to do: a detached task that may hold the application
-/// state, not yet tracked, or not yet judged (product_qualification_launch.rs
-/// holds a PinnedStateAuthority and is put to Review-A). 2b removes a line as
+/// state and is not yet tracked. 2b removes a line as
 /// it routes the site through the tracker or moves it to SAFE_SITES with its
 /// reason.
 const PART_2B_SITES: &[(&str, usize)] = &[
@@ -66,10 +65,6 @@ const PART_2B_SITES: &[(&str, usize)] = &[
     ),
     (
         "crates/daemon/ryeos-api/src/handlers/external_content_activate.rs",
-        1,
-    ),
-    (
-        "crates/daemon/ryeos-api/src/handlers/product_qualification_launch.rs",
         1,
     ),
     ("crates/daemon/ryeos-api/src/routes/dispatcher.rs", 1),
