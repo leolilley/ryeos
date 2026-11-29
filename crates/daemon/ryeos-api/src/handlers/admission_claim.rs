@@ -92,6 +92,10 @@ struct AdmissionTokenFile {
     expires_at_unix: u64,
     /// Class of the grant redeeming this token writes.
     class: AuthorizedKeyPrincipalClass,
+    /// Membership class the redeemed key belongs to. The claimed token file
+    /// keeps it, and request authentication reads it back from there.
+    #[serde(rename = "membership_class")]
+    _membership_class: String,
     /// Site a `remote_principal` token is bound to.
     #[serde(default)]
     origin_site_id: Option<String>,
@@ -148,23 +152,26 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
             "origin_site_id must use the canonical `site:<name>` form".to_string(),
         ));
     }
-    let maximum_token_ttl_secs = hosted_admission_token_ttl_secs(&state)?;
     let token_hash = token_hash(&req.token);
     let token_path = admission_token_path(&state.config.app_root, &token_hash);
-    let token = read_token_file(&token_path)?;
+    let token = read_token_file(&token_path, &state.identity)?;
 
-    if token.token_hash != token_hash {
-        return Err(HandlerError::BadRequest(
-            "admission token hash mismatch".to_string(),
-        ));
+    // The file is found by the hash of the presented token; the stored hash
+    // must agree, compared in constant time.
+    if !bool::from(subtle::ConstantTimeEq::ct_eq(
+        token.token_hash.as_bytes(),
+        token_hash.as_bytes(),
+    )) {
+        return Err(invalid_token_refusal());
     }
 
+    // An expired token is refused exactly as an unknown or spent one is, so
+    // the refusal does not say that the token once existed.
     let now = now_unix();
     if token.expires_at_unix < now {
-        return Err(HandlerError::Forbidden(
-            "admission token expired".to_string(),
-        ));
+        return Err(invalid_token_refusal());
     }
+    let maximum_token_ttl_secs = hosted_admission_token_ttl_secs(&state)?;
     enforce_hosted_policy_token_ttl(maximum_token_ttl_secs, &token, now)?;
     let origin_site_id = check_claim_matches_token(&req, &token)?;
     if now.abs_diff(req.signed_at) > CLAIM_MAX_AGE_SECS {
@@ -301,33 +308,115 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
     serde_json::to_value(response).map_err(|e| HandlerError::Internal(e.to_string()))
 }
 
-fn admission_token_path(app_root: &Path, token_hash: &str) -> PathBuf {
+fn admission_tokens_dir(app_root: &Path) -> PathBuf {
     app_root
         .join(ryeos_engine::AI_DIR)
         .join("node")
         .join("admission")
         .join("tokens")
-        .join(format!("{token_hash}.toml"))
 }
 
-fn read_token_file(path: &Path) -> HandlerResult<AdmissionTokenFile> {
-    let raw = std::fs::read_to_string(path).map_err(|_| {
-        HandlerError::Forbidden("invalid or already-used admission token".to_string())
+fn admission_token_path(app_root: &Path, token_hash: &str) -> PathBuf {
+    admission_tokens_dir(app_root).join(format!("{token_hash}.toml"))
+}
+
+/// What request authentication reads from a claimed token file: its format,
+/// its hash and the membership class it kept.
+#[derive(serde::Deserialize)]
+struct RetainedTokenRecord {
+    version: u32,
+    token_hash: String,
+    #[serde(default)]
+    membership_class: Option<String>,
+}
+
+/// The membership class retained on the claimed admission token that a
+/// grant's `granted_by` (`admission:<first 12 hex of the token hash>`) names.
+/// Exactly one claimed token file must carry that hash prefix, signed by this
+/// node, in the current token format, with its stored hash matching its file name and a class.
+/// Anything else is refused with the reason, so a missing, altered, ambiguous
+/// or classless record never yields a class.
+pub(crate) fn retained_membership_class(
+    app_root: &Path,
+    granted_by: &str,
+    node_identity: &ryeos_node_runtime::identity::NodeIdentity,
+) -> Result<String, String> {
+    let prefix = granted_by
+        .strip_prefix("admission:")
+        .filter(|prefix| !prefix.is_empty() && prefix.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or_else(|| format!("grant issuer `{granted_by}` does not name an admission token"))?;
+    let entries = std::fs::read_dir(admission_tokens_dir(app_root))
+        .map_err(|_| format!("no claimed admission token `{prefix}` is retained"))?;
+    let mut named = Vec::new();
+    for entry in entries {
+        let path = entry
+            .map_err(|error| format!("read the retained admission tokens: {error}"))?
+            .path();
+        let is_named = path
+            .extension()
+            .is_some_and(|extension| extension == "claimed")
+            && path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.starts_with(prefix));
+        if is_named {
+            named.push(path);
+        }
+    }
+    let [path] = named.as_slice() else {
+        return Err(if named.is_empty() {
+            format!("no claimed admission token `{prefix}` is retained")
+        } else {
+            format!("more than one claimed admission token carries the hash prefix `{prefix}`")
+        });
+    };
+    let raw = std::fs::read_to_string(path)
+        .map_err(|error| format!("read the claimed admission token `{prefix}`: {error}"))?;
+    let body = ryeos_node_runtime::identity::verify_node_signed_toml(&raw, node_identity).map_err(
+        |error| {
+            format!("the claimed admission token `{prefix}` is not signed by this node: {error}")
+        },
+    )?;
+    let record: RetainedTokenRecord = toml::from_str(&body).map_err(|error| {
+        format!("the claimed admission token `{prefix}` is unreadable: {error}")
     })?;
-    let stored: AdmissionTokenVersion = toml::from_str(&raw)
-        .map_err(|e| HandlerError::BadRequest(format!("invalid token file: {e}")))?;
-    if stored.version != ADMISSION_TOKEN_FORMAT_VERSION {
-        return Err(refusal(
-            "admission_token_stale",
-            400,
-            format!(
-                "admission token is format version {}, but this node reads version {}; \
-                 tokens are not converted, so mint a new one with `ryeos admission-token`",
-                stored.version, ADMISSION_TOKEN_FORMAT_VERSION
-            ),
+    if record.version != ADMISSION_TOKEN_FORMAT_VERSION {
+        return Err(format!(
+            "the claimed admission token `{prefix}` is format version {}, which predates membership classes",
+            record.version
         ));
     }
-    toml::from_str(&raw).map_err(|e| HandlerError::BadRequest(format!("invalid token file: {e}")))
+    if path.file_stem().and_then(|stem| stem.to_str()) != Some(record.token_hash.as_str()) {
+        return Err(format!(
+            "the claimed admission token `{prefix}` does not match its file name"
+        ));
+    }
+    match record.membership_class {
+        Some(class) if !class.is_empty() => Ok(class),
+        _ => Err(format!(
+            "the claimed admission token `{prefix}` records no membership class"
+        )),
+    }
+}
+
+fn read_token_file(
+    path: &Path,
+    node_identity: &ryeos_node_runtime::identity::NodeIdentity,
+) -> HandlerResult<AdmissionTokenFile> {
+    let raw = std::fs::read_to_string(path).map_err(|_| invalid_token_refusal())?;
+    // A record that is unreadable, of another format version, or not signed by
+    // this node is refused exactly as an unknown, spent or expired token is: one
+    // refusal body, so it does not say what is wrong with the token.
+    let stored: AdmissionTokenVersion =
+        toml::from_str(&raw).map_err(|_| invalid_token_refusal())?;
+    if stored.version != ADMISSION_TOKEN_FORMAT_VERSION {
+        return Err(invalid_token_refusal());
+    }
+    // Only a record the node signed at mint is read: its membership class is
+    // part of what was signed.
+    let body = ryeos_node_runtime::identity::verify_node_signed_toml(&raw, node_identity)
+        .map_err(|_| invalid_token_refusal())?;
+    toml::from_str(&body).map_err(|_| invalid_token_refusal())
 }
 
 /// Check that the claim is the one the token admits and return the origin
@@ -395,11 +484,9 @@ fn check_claim_matches_token<'a>(
                 return Err(refusal(
                     "admission_origin_site_mismatch",
                     403,
-                    format!(
-                        "this token is bound to origin site {bound}, but the claim names {}; \
-                         claim through a node of {bound}, or mint a token for the claimant's site",
-                        req.origin_site_id.as_deref().unwrap_or("no origin site"),
-                    ),
+                    "the claim's origin site is not the site this token is bound to; claim \
+                     through a node of the site the token was minted for"
+                        .to_string(),
                 ));
             }
             Ok(Some(bound))
@@ -461,11 +548,10 @@ fn verify_origin_cosignature(
         return Err(refusal(
             "admission_cosignature_missing",
             403,
-            format!(
-                "a remote_principal claim must carry the co-signature of an admitted node of \
-                 {origin_site_id}; have that node co-sign the claim (forwarding_key_id and \
-                 forwarding_signature) and claim again"
-            ),
+            "a remote_principal claim must carry the co-signature of an admitted node of \
+             its origin site; have that node co-sign the claim (forwarding_key_id and \
+             forwarding_signature) and claim again"
+                .to_string(),
         ));
     };
     let content_hash = cosignature_content_hash(
@@ -487,23 +573,28 @@ fn verify_origin_cosignature(
     )
     .map(|_| ())
     .map_err(|reason| {
+        tracing::debug!(%reason, "admission origin co-signature refused");
         refusal(
             "admission_cosignature_invalid",
             403,
-            format!(
-                "the origin-node co-signature is refused: {reason}; the co-signing node must be \
-                 admitted here as a remote_node of {origin_site_id} holding the \
-                 forwarded-operator attestation scope"
-            ),
+            "the origin-node co-signature is refused; the co-signing node must be admitted \
+             here as a remote_node of the claim's origin site holding the forwarded-operator \
+             attestation scope"
+                .to_string(),
         )
     })
+}
+
+/// The one refusal an unknown, spent or expired token receives.
+fn invalid_token_refusal() -> HandlerError {
+    HandlerError::Forbidden("invalid or already-used admission token".to_string())
 }
 
 fn consume_token_file(path: &Path) -> HandlerResult<()> {
     let claimed = path.with_extension("claimed");
     std::fs::rename(path, &claimed).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            HandlerError::Forbidden("invalid or already-used admission token".to_string())
+            invalid_token_refusal()
         } else {
             HandlerError::Internal(format!("failed to consume admission token: {e}"))
         }

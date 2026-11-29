@@ -38,6 +38,36 @@ impl GraphRunStatus {
     }
 }
 
+/// The typed failure a graph's own `fail` return node ends the run with: the
+/// author's literal code and the rendered message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphFailure {
+    pub code: String,
+    pub message: String,
+}
+
+impl GraphFailure {
+    /// The runtime failure this graph failure settles as: the author's code and
+    /// message, marked as the author's, naming the graph's own thread.
+    pub fn runtime_failure(&self, thread_id: &str) -> crate::RuntimeFailure {
+        crate::RuntimeFailure {
+            kind: crate::RUNTIME_FAILURE_KIND.to_string(),
+            version: crate::RUNTIME_FAILURE_VERSION,
+            code: self.code.clone(),
+            origin: crate::FailureOrigin::Author,
+            summary: self.message.clone(),
+            diagnostic_locator: crate::RuntimeFailureDiagnosticLocator {
+                thread_id: thread_id.to_string(),
+                turn: None,
+                attempt_id: None,
+                event_type: "thread_failed".to_string(),
+            },
+            retryable: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GraphResult {
@@ -57,6 +87,9 @@ pub struct GraphResult {
     pub errors: Option<Vec<ErrorRecord>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Set only when the run ended at a return node that declares `fail`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<GraphFailure>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<RuntimeCost>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

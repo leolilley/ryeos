@@ -53,7 +53,8 @@ use ryeos_state::external_content::products::qualification::{
     ProductQualificationConsumerDefinitionIdentity,
     ProductQualificationConsumerRuntimeMemberIdentity, ProductQualificationEvidence,
     ProductQualificationOriginHoldings, ProductQualificationPolicySource,
-    ProductQualificationResult, ProductQualificationVerifier, VerifierProcessSettlementAuthority,
+    ProductQualificationResult, ProductQualificationVerifier, QualificationRefused,
+    VerifierProcessSettlementAuthority,
 };
 use ryeos_state::external_content::products::qualification_publication::{
     QualificationCoordinate, QualificationWitnessLookup, VerifiedQualificationWitness,
@@ -91,6 +92,11 @@ pub(super) struct CurrentBundleVerifierIdentity {
     pub admitted_definition_digest: String,
     pub effective_definition_digest: String,
     pub artifact_identity: ryeos_state::objects::AdmittedLaunchArtifactIdentity,
+    /// The re-derived execution plan's hash with every process timeout left
+    /// out, for a direct verifier; `None` for a managed one, which has no plan.
+    /// A launch clamps that timeout to its caller's deadline and a
+    /// re-derivation does not, so the two plans are compared on this.
+    pub comparable_plan_hash: Option<String>,
     pub request_engine: Arc<ryeos_engine::engine::Engine>,
     // The snapshot path and overlay Engine remain valid through downstream
     // evidence projection and participant identity checks.
@@ -971,14 +977,79 @@ fn prove_unguarded(
         "realization.artifact_identity_digest",
         realization.artifact_identity_digest == artifact_identity_digest,
     )?;
-    if current_artifact_identity != &capsule.artifact_identity {
+    // The two identities are the same when they are equal, or equal apart from
+    // the plan hash while the plans are equal apart from every process timeout:
+    // a launch clamps that timeout to its caller's deadline and the
+    // re-derivation has no deadline. The retained plan, timeout included, is
+    // still the one that was admitted and hashed; this only compares.
+    let artifact_matches = current_artifact_identity == &capsule.artifact_identity
+        || match (
+            &current_verifier.comparable_plan_hash,
+            &capsule.execution_closure,
+        ) {
+            (
+                Some(current_plan),
+                ryeos_state::objects::AdmittedExecutionClosure::DirectItemExecutor {
+                    execution_plan,
+                    ..
+                },
+            ) => {
+                // The relaxed comparison trusts the retained plan, so it must
+                // first be the plan the capsule's own hash recorded.
+                let ryeos_state::objects::AdmittedLaunchArtifactIdentity::DirectItemExecutor {
+                    execution_plan_hash: recorded_plan_hash,
+                    ..
+                } = &capsule.artifact_identity
+                else {
+                    bail!(
+                        "qualification verifier retained a direct plan with a non-direct identity"
+                    );
+                };
+                let without_plan_hash =
+                    |identity: &ryeos_state::objects::AdmittedLaunchArtifactIdentity| {
+                        let mut value = serde_json::to_value(identity)?;
+                        if let Some(fields) = value.as_object_mut() {
+                            fields.remove("execution_plan_hash");
+                        }
+                        anyhow::Ok(value)
+                    };
+                without_plan_hash(current_artifact_identity)?
+                    == without_plan_hash(&capsule.artifact_identity)?
+                    && crate::thread_lifecycle::retained_plan_matches_rederivation(
+                        execution_plan,
+                        recorded_plan_hash,
+                        current_plan,
+                    )?
+            }
+            _ => false,
+        };
+    if !artifact_matches {
         // Labels identify the failed authority without exposing parameters,
         // source text, plan environment, or an entire artifact document.
         let fields = differing_artifact_fields(
             &serde_json::to_value(&capsule.artifact_identity)?,
             &serde_json::to_value(current_artifact_identity)?,
         );
-        bail!("qualification verifier consistency failed: current.artifact_identity ({fields})");
+        let plan_hash = |identity: &serde_json::Value| {
+            identity
+                .get("execution_plan_hash")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("absent")
+                .to_owned()
+        };
+        let launch_plan_hash = plan_hash(&serde_json::to_value(&capsule.artifact_identity)?);
+        let current_plan_hash = plan_hash(&serde_json::to_value(current_artifact_identity)?);
+        // The verifier that ran no longer matches what is re-derived now: a
+        // typed, caller-visible refusal (409), never a server fault. The
+        // daemon log carries a redacted outline of each plan, keyed by hash.
+        return Err(QualificationRefused::stale(format!(
+            "qualification verifier consistency failed: current.artifact_identity ({fields}); the \
+             daemon log lines of target ryeos_app::plan_outline that carry execution_plan_hash \
+             {launch_plan_hash} (launch, thread {thread}) and {current_plan_hash} (now) list the \
+             plan leaves to compare; the digests are keyed per daemon run, so the two compare \
+             only if the daemon has not restarted since the launch",
+            thread = terminal.thread_id
+        )));
     }
     require_verifier_consistency(
         "realization.content_hash",
@@ -5035,6 +5106,11 @@ fn resolve_current_bundle_verifier_identity_in_generation(
         &mut publication,
         None,
     )?;
+    let project_mint = crate::runtime_capability_admission::ProjectMint::for_requesting_key(
+        &state.config.app_root,
+        &request_engine.trust_store,
+        &context.fingerprint,
+    );
     let preselection_snapshots =
         crate::effective_program_preparation::prepare_preselection_effective_program(
             &request_engine,
@@ -5043,6 +5119,7 @@ fn resolve_current_bundle_verifier_identity_in_generation(
             &roots,
             &request_engine.trust_store,
             None,
+            project_mint,
         )?;
     if let Some(admitted) = admitted_resolution
         && resolution
@@ -5143,15 +5220,17 @@ fn resolve_current_bundle_verifier_identity_in_generation(
                 "wait".to_owned(),
                 verifier_parameters.clone(),
             )?;
-            runtime_identity::reconstruct_current_direct_artifact_identity(
-                state,
-                authority,
-                context,
-                &request_engine,
-                &resolved_request,
-                &finalized,
-                verifier_context.logical_project_root,
-            )?
+            let (identity, comparable_plan_hash) =
+                runtime_identity::reconstruct_current_direct_artifact_identity(
+                    state,
+                    authority,
+                    context,
+                    &request_engine,
+                    &resolved_request,
+                    &finalized,
+                    verifier_context.logical_project_root,
+                )?;
+            (identity, Some(comparable_plan_hash))
         }
         (None, Some(delegation)) => {
             use crate::thread_lifecycle::managed_runtime_identity as managed;
@@ -5172,10 +5251,14 @@ fn resolve_current_bundle_verifier_identity_in_generation(
                 managed::resolve_current_managed_runtime_selection(&request_engine, None, &kind)?;
             let executor =
                 managed::resolve_current_managed_executor_identity(&request_engine, &selection)?;
-            managed::managed_runtime_artifact_identity(&selection, &executor)?
+            (
+                managed::managed_runtime_artifact_identity(&selection, &executor)?,
+                None,
+            )
         }
         _ => bail!("qualification verifier execution route has no reproducible launch artifact"),
     };
+    let (artifact_identity, comparable_plan_hash) = artifact_identity;
     let realizations = ExternalContentRealizationSet::from_value(
         finalized
             .resolution()
@@ -5197,6 +5280,7 @@ fn resolve_current_bundle_verifier_identity_in_generation(
         admitted_definition_digest,
         effective_definition_digest,
         artifact_identity,
+        comparable_plan_hash,
         request_engine,
         _project_context_lease: project_context_lease,
         resolution: finalized.resolution().clone(),
@@ -5814,7 +5898,9 @@ pub(crate) fn verify_retained_qualification_guarded(
 
 fn require_verifier_consistency(field: &'static str, matches: bool) -> anyhow::Result<()> {
     if !matches {
-        bail!("qualification verifier consistency failed: {field}");
+        return Err(QualificationRefused::stale(format!(
+            "qualification verifier consistency failed: {field}"
+        )));
     }
     Ok(())
 }
@@ -5891,9 +5977,13 @@ mod tests {
     #[test]
     fn verifier_consistency_diagnostics_refuse_without_disclosing_values() {
         super::require_verifier_consistency("policy.admitted_parameters_digest", true).unwrap();
-        let error = super::require_verifier_consistency("policy.admitted_parameters_digest", false)
-            .unwrap_err()
-            .to_string();
+        let refusal =
+            super::require_verifier_consistency("policy.admitted_parameters_digest", false)
+                .unwrap_err();
+        // A consistency refusal is typed (a 409 conflict), never a server fault.
+        let typed = super::QualificationRefused::find(&refusal).expect("typed refusal");
+        assert_eq!(typed.code(), super::QualificationRefused::STALE_CODE);
+        let error = refusal.to_string();
         assert_eq!(
             error,
             "qualification verifier consistency failed: policy.admitted_parameters_digest"

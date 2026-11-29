@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-26T02:44:16Z:e74a2031156942d2886c18c89c048b60ccb34f4178fe3ef80acb62ce18789b15:zIZs0wpaqAU+YeSZJi7aWKfmt6KUPjlZ2FxkdkYQANZyN1eUAOZc4MhDVd41oTmj4Xv3xedJXbr6w4HPRnvDAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T13:13:12Z:f1dc31098a61c5cbbb0d93cca69a3296d4ebe69987b47215cebf7178d29f116e:r11vFXVpLlzeqNkmxc6wSDXuSd66Tbt31SPPomhmBZ8Pcle7d/lXEhas20RddDac6IOff9kXY6y631adp9qlDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -381,7 +381,15 @@ Rotation and keys:
 - A key rotated with `ryeos node operator rotate` keeps its projects on the node where the rotation was recorded. Remotes see it only once they record it.
 - Retired and revoked keys own nothing. Revocation is per key.
 - Per-key state (principal space, schedules, the UI project list) does not move on rotation.
-- A second key is a second owner until key pairing exists.
+- A second key acts for the same owner only through a key link; without one it
+  is a second owner. Build the link with `ryeos key link-body`, sign it with
+  `ryeos key link-sign` twice (once by the owner's active key, once by the added
+  key, each where its private half is), and apply it on a stopped node with
+  `ryeos key link`. A link carries ownership only: the linked key still needs
+  its own grant, which is what carries scope. Every link expires (`not_after`,
+  at most 365 days; a link into the operator's owner defaults to 90), an
+  expired link owns nothing, and `ryeos node doctor` warns 30 days before.
+  `ryeos key unlink` withdraws a link by id, or every link one key signed.
 
 Before installing, on the old binary: run `ryeos trust list` and re-scope every signer record that lists project paths (a v1 record with paths is refused by name). On the release authority, take the public dev key out of project space with `--space bundle --any-project`.
 
@@ -1001,8 +1009,10 @@ until the external snapshot driver is retired.
 - `ryeos trust ...` — manage the node's signer registry (table below).
 - `ryeos authorize-key --public-key <ed25519:...> --label <label> --scopes <scope,...>` — authorize a caller locally.
 - `ryeos remote-descriptor --name <name> --url <url>` — ask the running daemon for this node's signed remote descriptor (a trust pin signed by the node key inside the daemon). The reply carries the descriptor and its signed `yaml`.
-- `ryeos admission-token --class <local_client|remote_node|remote_principal> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]` — mint a one-time local admission token file that admits one grant class. `--origin-site-id` is required for `remote_principal` and refused otherwise.
-- `ryeos publish <bundle-dir> --key <private-key.pem> --owner <label>` — sign/publish bundle contents.
+- `ryeos admission-token --class <local_client|remote_node|remote_principal> --membership-class <class id> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]` — mint a one-time local admission token file that admits one grant class into one membership class. `--membership-class` is required and must name a class of the node's membership policy, or the mint is refused `membership_class_unknown`. `--origin-site-id` is required for `remote_principal` and refused otherwise.
+- `ryeos bundle publish <source>` — the full bundle release pipeline (sign, manifest, trust doc).
+- `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>` — publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI.
+- `ryeos pull <https://host/published/id> --node fp:<node key fingerprint> --expect <record hash> [--allow-internal true]` — fetch, verify and stage a published bundle. It is staged, not installed; it takes effect at the next start by a signed operation (`ryeos node bundle-staging apply`).
 
 ## Endorsement verbs
 
@@ -1037,7 +1047,9 @@ The signer registry lives in `<app_root>/.ai/node/trust/`. See
 verbs are signed offline operations (`node.trust.pin`, `node.trust.scope`,
 `node.trust.retire`, `node.trust.revoke`, `node.trust.succeed`; local signer
 only). On a running node they refuse with `node_running_trust_change`; cure
-by stopping the node, or by `ryeos node offline-operation submit --stop`.
+by stopping the node, or by `ryeos node offline-operation submit --stop`
+(a stop is its own scope, `ryeos.execute.service.offline-operations/stop`,
+separate from queueing; the node's local operator needs no grant for it).
 Each change appends a node-signed, hash-chained key event under
 `<app_root>/.ai/node/trust/events/`.
 
@@ -1222,7 +1234,7 @@ verbs such as `thread list`, `thread get`, `events replay`,
 ## Remote Operations
 
 Remote verbs cover cross-node configure/status, push/pull, execute,
-threads, token-based admission, remote authorization, live bundle
+threads, token-based admission, remote authorization, staged bundle
 install, and vault proxying.
 
 - `ryeos remote pin <name> --descriptor <file>` — pin a remote from its

@@ -3584,8 +3584,13 @@ fn inspect_scheduler_fire_journals(runtime_directory: &lillux::PinnedDirectory) 
 
 /// Preserve the actual signed claim as well as its original issued work for
 /// production-gate controls. This test-only path is not a synthetic issuer.
+///
+/// The copy and seal calls reach the process-wide native guard, which refuses
+/// while another test thread installs or closes a native host, so a caller
+/// proves it holds the test-host serial guard for the whole test.
 #[cfg(test)]
 fn fixture_inspection_claim(
+    _serial: &lillux_sqlite::test_host::TestHostSerial,
     directory: &lillux::PinnedDirectory,
     namespace: &lillux::PinnedDirectoryLock,
     db_target: &Path,
@@ -3599,13 +3604,15 @@ fn fixture_inspection_claim(
 
 /// Genuine signed-policy/durable-reservation fixture for sibling source controls.
 /// This is not an unsigned quota or production acquisition entry point.
+/// The caller holds the test-host serial guard, as for `fixture_inspection_claim`.
 #[cfg(test)]
 pub(crate) fn fixture_inspection_copy_work(
+    serial: &lillux_sqlite::test_host::TestHostSerial,
     directory: &lillux::PinnedDirectory,
     namespace: &lillux::PinnedDirectoryLock,
     db_target: &Path,
 ) -> (StateLock, Arc<dyn lillux_sqlite::SqliteInspectionCopyWork>) {
-    let (lock, _claim, work) = fixture_inspection_claim(directory, namespace, db_target);
+    let (lock, _claim, work) = fixture_inspection_claim(serial, directory, namespace, db_target);
     (lock, work)
 }
 

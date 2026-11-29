@@ -36,6 +36,7 @@ impl CompiledRouteInvocation for CompiledNoneVerifier {
             authenticated_origin_site_id: None,
             authenticated_grant_authority: None,
             minted_session_grant: None,
+            source_address: None,
             metadata: BTreeMap::new(),
         }))
     }
@@ -154,6 +155,7 @@ mod tests {
             controller_lifetime,
             extensions: Arc::new(ryeos_app::extension_state::ExtensionState::new()),
             write_barrier: Arc::new(write_barrier),
+            state_tasks: Default::default(),
             started_at: std::time::Instant::now(),
             started_at_iso: String::new(),
             catalog_health: ryeos_app::state::CatalogHealth {

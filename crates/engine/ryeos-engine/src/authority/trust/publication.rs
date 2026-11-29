@@ -47,7 +47,31 @@ use crate::roots::RuntimeRoot;
 /// Schema tag of the publication record body.
 pub const PUBLICATION_SCHEMA: &str = "ryeos.publication/v1";
 /// Schema tag of the frozen export manifest.
-pub const PUBLICATION_MANIFEST_SCHEMA: &str = "ryeos.publication.bundle-export-manifest/v1";
+pub const PUBLICATION_MANIFEST_SCHEMA: &str = "ryeos.publication.bundle-export-manifest/v2";
+
+/// Format version 1 recorded whatever mode the exporting host's files had.
+/// Version 2 records exactly one of [`NORMALISED_FILE_MODES`]; version 1 is
+/// refused, never read.
+pub const PUBLICATION_MANIFEST_SCHEMA_V1_REFUSED: &str =
+    "ryeos.publication.bundle-export-manifest/v1";
+
+/// The only file modes a frozen export records: the executable bit is the
+/// whole content.
+pub const NORMALISED_FILE_MODES: [u32; 2] = [0o644, 0o755];
+
+/// The normalised export mode of a source file mode.
+pub fn normalised_file_mode(source_mode: u32) -> u32 {
+    if source_mode & 0o111 != 0 {
+        0o755
+    } else {
+        0o644
+    }
+}
+
+/// Whether `mode` is one of the two modes a frozen export may record.
+pub fn is_normalised_file_mode(mode: u32) -> bool {
+    NORMALISED_FILE_MODES.contains(&mode)
+}
 /// Object kind the frozen manifest carries, so the content store's
 /// reachability walk can follow its entries to their blobs.
 pub const PUBLICATION_MANIFEST_KIND: &str = "publication_manifest";
@@ -61,7 +85,10 @@ pub const PUBLICATION_RETIREMENT_NOTE: &str = "version 1 does not record which o
 pub const PUBLICATION_KEY_ROTATION_NOTE: &str = "a node key rotation invalidates every printed node pin: existing publication links stop verifying; re-share them";
 
 const OPERATOR_DOMAIN: &str = "ryeos-publication-v1";
-const NODE_DOMAIN: &str = "ryeos-publication-node-v1";
+/// Domain the node countersignature is signed under. It is the countersignature's
+/// format identifier: a different domain is a different format, and such a
+/// countersignature does not verify.
+pub const NODE_DOMAIN: &str = "ryeos-publication-node-v1";
 const STORE_SCHEMA_VERSION: u32 = 1;
 /// Name of the directory below the state directory.
 pub const PUBLICATIONS_DIR: &str = "publications";
@@ -87,6 +114,17 @@ pub const MAX_PUBLICATION_MANIFEST_ENTRIES: usize = 10_000;
 pub enum PublicationRefusal {
     #[error("publication_malformed: {0}")]
     Malformed(String),
+    /// This build cannot read the document: it names a format other than the
+    /// one this build reads.
+    #[error(
+        "publication_format_unsupported: the {document} is format {found}; this node reads only \
+         {supported}"
+    )]
+    FormatUnsupported {
+        document: &'static str,
+        found: String,
+        supported: String,
+    },
     #[error(
         "publication_bad_signature: the record does not verify under the operator key. Sign it \
          again with the operator key"
@@ -118,6 +156,7 @@ impl PublicationRefusal {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Malformed(_) => "publication_malformed",
+            Self::FormatUnsupported { .. } => "publication_format_unsupported",
             Self::BadSignature => "publication_bad_signature",
             Self::SignerNotOperator => "publication_signer_not_operator",
             Self::Expired => "publication_expired",
@@ -256,7 +295,11 @@ impl PublicationRecord {
     pub fn validate_shape(&self) -> Result<(), PublicationRefusal> {
         let malformed = |text: &str| Err(PublicationRefusal::Malformed(text.to_owned()));
         if self.schema != PUBLICATION_SCHEMA {
-            return malformed("unknown schema");
+            return Err(PublicationRefusal::FormatUnsupported {
+                document: "publication record",
+                found: self.schema.clone(),
+                supported: PUBLICATION_SCHEMA.to_owned(),
+            });
         }
         if !is_publication_id(&self.id) {
             return malformed("id is not 32 lowercase hex digits");
@@ -508,7 +551,13 @@ impl PublicationManifest {
     pub fn validate_shape(&self) -> Result<(), PublicationRefusal> {
         let malformed = |text: &str| Err(PublicationRefusal::Malformed(text.to_owned()));
         if self.kind != PUBLICATION_MANIFEST_KIND || self.schema != PUBLICATION_MANIFEST_SCHEMA {
-            return malformed("manifest has an unknown kind or schema");
+            return Err(PublicationRefusal::FormatUnsupported {
+                document: "publication manifest",
+                found: format!("kind `{}`, schema `{}`", self.kind, self.schema),
+                supported: format!(
+                    "kind `{PUBLICATION_MANIFEST_KIND}`, schema `{PUBLICATION_MANIFEST_SCHEMA}`"
+                ),
+            });
         }
         if !is_bundle_version(&self.bundle_version) {
             return malformed("bundle_version must be 1 to 64 bytes of [0-9A-Za-z.+_-]");
@@ -522,6 +571,7 @@ impl PublicationManifest {
         let mut total = 0_u64;
         for entry in &self.entries {
             if !is_publication_hash(&entry.hash)
+                || !is_normalised_file_mode(entry.mode)
                 || entry.path.is_empty()
                 || entry.path.starts_with('/')
                 || entry

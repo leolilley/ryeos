@@ -1,27 +1,31 @@
-//! `bundle/pull` — install a published bundle from a link and two pins.
+//! `bundle/pull` — fetch and stage a published bundle from a link and two pins.
 //!
 //! The operator gives a `/published/<id>` URL, the node key fingerprint they
 //! trust (`--node`) and the publication record hash they expect (`--expect`).
-//! The local daemon fetches, verifies and installs, so staging, the install
-//! journal and admission stay daemon-side, exactly as for
-//! `remote/bundle-install`.
+//! The local daemon fetches, verifies and stages the bundle, exactly as for
+//! `remote/bundle-install`. Nothing is installed or registered: a stage takes
+//! effect at the next start by a signed operation.
 //!
 //! The node verified that its active operator signed; the puller verifies the
 //! node. Checks run in this order, each with a typed refusal, and no blob is
 //! fetched before the last of them passes:
 //!
 //! 1. the node's `/public-key` answers with the pinned fingerprint, a key that
-//!    hashes to it, and a build of the same major.minor as this daemon;
+//!    hashes to it;
 //! 2. the served record hashes to `--expect` (and that hash is the recomputed
 //!    canonical body hash), names the pinned node, carries a countersignature
 //!    that verifies under the node key, and has not passed `not_after`;
 //! 3. the served manifest hashes to the record's `manifest_hash` and names the
-//!    record's bundle;
+//!    record's bundle; the record and the manifest each carry a schema this
+//!    build knows (an unknown one is `publication_format_unsupported`), and the
+//!    countersignature's format is fixed by the domain it is signed under;
 //! 4. the manifest's publisher is a signer this node trusts.
 //!
 //! Then every blob is fetched with one GET, hashed against its manifest entry
-//! and materialised, and the completed staging goes through the same admission
-//! and activation `remote/bundle-install` uses. The pull never carries, offers
+//! and materialised into the node's staging area, with a node-signed staging
+//! record that names the record hash and pins it was verified against and
+//! keeps the verified publication record and manifest beside the tree. The
+//! pull never carries, offers
 //! or adds trust: an unpinned publisher is refused with the command that pins
 //! one.
 //!
@@ -39,16 +43,16 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use ryeos_engine::trust::{
-    MAX_PUBLICATION_MANIFEST_BYTES, PublicationManifest, ServedPublication, TrustStore,
-    compute_fingerprint,
+    MAX_PUBLICATION_MANIFEST_BYTES, NODE_DOMAIN, PublicationManifest, PublicationRefusal,
+    ServedPublication, TrustStore, compute_fingerprint,
 };
 use ryeos_executor::executor::ServiceAvailability;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use super::remote_bundle_install::{
-    BlobMismatch, BlobSource, BundleExportEntry, BundleExportResponse, install_entries,
-    precheck_install, validate_export_response,
+    BlobMismatch, BlobSource, BundleExportEntry, BundleExportResponse, StageOrigin,
+    precheck_install, stage_entries, validate_export_response,
 };
 use crate::handler_context::HandlerContext;
 use crate::handler_error::{HandlerError, HandlerResult};
@@ -92,23 +96,27 @@ pub enum PullRefusal {
     ProxyUnchecked { host: String, proxy: String },
     #[error("publication_node_mismatch: {0}")]
     NodeMismatch(String),
-    #[error(
-        "publication_version_mismatch: the node runs {remote}, this daemon runs {local}; pulls \
-         need the same major.minor on both, so a node upgrade can invalidate a shared link until \
-         the other node is upgraded too"
-    )]
-    VersionMismatch { local: String, remote: String },
     #[error("publication_hash_mismatch: {0}")]
     HashMismatch(String),
     #[error(
         "publication_signature_invalid: the node countersignature does not verify under the \
-         pinned node key"
+         pinned node key and the domain {}",
+        NODE_DOMAIN
     )]
     SignatureInvalid,
     #[error("publication_expired: the publication's not_after has passed")]
     Expired,
     #[error("publication_manifest_mismatch: {0}")]
     ManifestMismatch(String),
+    #[error(
+        "publication_format_unsupported: the {document} is format {found}; this node reads only \
+         {supported}"
+    )]
+    FormatUnsupported {
+        document: &'static str,
+        found: String,
+        supported: String,
+    },
     #[error("publication_blob_mismatch: {0}")]
     BlobMismatch(String),
     #[error(
@@ -130,11 +138,11 @@ impl PullRefusal {
             Self::HostInternal { .. } => "publication_host_internal",
             Self::ProxyUnchecked { .. } => "publication_proxy_unchecked",
             Self::NodeMismatch(_) => "publication_node_mismatch",
-            Self::VersionMismatch { .. } => "publication_version_mismatch",
             Self::HashMismatch(_) => "publication_hash_mismatch",
             Self::SignatureInvalid => "publication_signature_invalid",
             Self::Expired => "publication_expired",
             Self::ManifestMismatch(_) => "publication_manifest_mismatch",
+            Self::FormatUnsupported { .. } => "publication_format_unsupported",
             Self::BlobMismatch(_) => "publication_blob_mismatch",
             Self::PublisherUnpinned { .. } => "publication_publisher_unpinned",
         }
@@ -160,11 +168,19 @@ impl PullRefusal {
 /// Map an install-path error onto the pull's typed refusals. Anything else is
 /// the install's own failure (admission, activation) and keeps its message.
 fn classify(error: anyhow::Error) -> HandlerError {
+    // A refused stage already carries its typed code and status.
+    let error = match error.downcast::<HandlerError>() {
+        Ok(typed) => return typed,
+        Err(error) => error,
+    };
     if let Some(refusal) = error.downcast_ref::<PullRefusal>() {
         return refusal.clone().into_handler_error();
     }
     if let Some(mismatch) = error.downcast_ref::<BlobMismatch>() {
         return PullRefusal::BlobMismatch(mismatch.0.clone()).into_handler_error();
+    }
+    if let Some(typed) = crate::handler_error::extract_handler_error(&error) {
+        return typed;
     }
     HandlerError::Structured {
         code: "publication_install_failed".to_owned(),
@@ -331,23 +347,12 @@ pub(crate) fn parse_target(raw: &str, allow_internal: bool) -> Result<PullTarget
 pub(crate) struct PublicKeyDoc {
     pub fingerprint: String,
     pub signing_key: String,
-    pub version: String,
 }
 
-/// The release series a build belongs to: its major and minor numbers.
-fn release_series(version: &str) -> Option<(u64, u64)> {
-    let mut parts = version.trim().trim_start_matches('v').split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    Some((major, minor))
-}
-
-/// Step 1: the node at the URL is the pinned node and a build this daemon
-/// can pull from. Returns the key its countersignature must verify under.
+/// Step 1: the node at the URL is the pinned node. Returns the key its countersignature must verify under.
 pub(crate) fn check_public_key(
     doc: &PublicKeyDoc,
     pinned_node: &str,
-    local_version: &str,
 ) -> Result<lillux::crypto::VerifyingKey, PullRefusal> {
     let reported = doc
         .fingerprint
@@ -365,13 +370,7 @@ pub(crate) fn check_public_key(
             "the node's signing_key does not hash to its fingerprint".into(),
         ));
     }
-    match (release_series(&doc.version), release_series(local_version)) {
-        (Some(remote), Some(local)) if remote == local => Ok(key),
-        _ => Err(PullRefusal::VersionMismatch {
-            local: local_version.to_owned(),
-            remote: doc.version.clone(),
-        }),
-    }
+    Ok(key)
 }
 
 /// A publication whose record, countersignature and manifest all verified.
@@ -381,12 +380,41 @@ pub(crate) struct VerifiedPublication {
     pub manifest: PublicationManifest,
 }
 
+/// A record shape refusal as the pull reports it: an unreadable format keeps
+/// its typed code, anything else is a malformed document.
+fn shape_refusal(what: &str, error: PublicationRefusal) -> PullRefusal {
+    match error {
+        PublicationRefusal::FormatUnsupported {
+            document,
+            found,
+            supported,
+        } => PullRefusal::FormatUnsupported {
+            document,
+            found,
+            supported,
+        },
+        other => PullRefusal::Malformed(format!("{what}: {other}")),
+    }
+}
+
 /// Steps 2 and 3: the describe answer against the pins and the node key.
 pub(crate) fn verify_publication(
     body: &Value,
     node_key: &lillux::crypto::VerifyingKey,
     pins: &Pins,
     now_secs: u64,
+) -> Result<VerifiedPublication, PullRefusal> {
+    verify_publication_at(body, node_key, pins, Some(now_secs))
+}
+
+/// [`verify_publication`], with the offer window checked only when `now_secs`
+/// is given. A stage's evidence is verified again at apply without it: the
+/// window governs serving and pulling, and the bytes were verified inside it.
+pub(crate) fn verify_publication_at(
+    body: &Value,
+    node_key: &lillux::crypto::VerifyingKey,
+    pins: &Pins,
+    now_secs: Option<u64>,
 ) -> Result<VerifiedPublication, PullRefusal> {
     let malformed = |what: &str, error: &dyn std::fmt::Display| {
         PullRefusal::Malformed(format!("{what}: {error}"))
@@ -405,7 +433,7 @@ pub(crate) fn verify_publication(
     let record = &served.record;
     record
         .validate_shape()
-        .map_err(|error| malformed("the record", &error))?;
+        .map_err(|error| shape_refusal("the record", error))?;
 
     let recomputed = record
         .body_hash()
@@ -425,7 +453,7 @@ pub(crate) fn verify_publication(
     served
         .verify(node_key)
         .map_err(|_| PullRefusal::SignatureInvalid)?;
-    if record.not_after_secs() <= now_secs {
+    if now_secs.is_some_and(|now| record.not_after_secs() <= now) {
         return Err(PullRefusal::Expired);
     }
 
@@ -443,9 +471,37 @@ pub(crate) fn verify_publication(
             "the manifest does not hash to the record's manifest_hash".into(),
         ));
     }
-    manifest
-        .validate_shape()
-        .map_err(|error| PullRefusal::ManifestMismatch(error.to_string()))?;
+    if manifest.schema != ryeos_engine::trust::PUBLICATION_MANIFEST_SCHEMA {
+        // The first format recorded the publishing host's raw file modes; say
+        // so, since that is why it is not read.
+        let found =
+            if manifest.schema == ryeos_engine::trust::PUBLICATION_MANIFEST_SCHEMA_V1_REFUSED {
+                format!(
+                    "{} (it recorded the host's raw file modes; publish again from a node on this \
+                 release)",
+                    manifest.schema
+                )
+            } else {
+                manifest.schema.clone()
+            };
+        return Err(PullRefusal::FormatUnsupported {
+            document: "publication manifest",
+            found,
+            supported: ryeos_engine::trust::PUBLICATION_MANIFEST_SCHEMA.to_owned(),
+        });
+    }
+    manifest.validate_shape().map_err(|error| match error {
+        PublicationRefusal::FormatUnsupported {
+            document,
+            found,
+            supported,
+        } => PullRefusal::FormatUnsupported {
+            document,
+            found,
+            supported,
+        },
+        other => PullRefusal::ManifestMismatch(other.to_string()),
+    })?;
     if manifest.bundle_name != record.bundle_name {
         return Err(PullRefusal::ManifestMismatch(
             "the manifest is for another bundle than the record names".into(),
@@ -461,14 +517,185 @@ pub(crate) fn verify_publication(
 
 /// Step 4: the manifest's publisher is a signer this node already trusts.
 /// Scope and the rest of admission are left to the install's own preflight.
+/// The publisher's fingerprint as 64 hex digits, without any `fp:` prefix.
+pub(crate) fn publisher_fingerprint(manifest: &PublicationManifest) -> &str {
+    manifest
+        .publisher_fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(&manifest.publisher_fingerprint)
+}
+
+/// What this node's `publication_lane` policy admits for `bundle_name`.
+fn lane_grants_for(
+    bundle_name: &str,
+    state: &AppState,
+) -> HandlerResult<ryeos_bundle::lane::LaneGrants> {
+    let policy = state
+        .node_policy
+        .require::<ryeos_node_runtime::node_policy::sections::publication_lane::PublicationLanePolicy>()
+        .map_err(|error| {
+            HandlerError::Internal(format!("this node's publication_lane policy: {error:#}"))
+        })?;
+    Ok(policy.grants_for(bundle_name))
+}
+
+/// A refusal of the lane check, or a pull refusal met while reading the
+/// manifest.
+enum LaneCheckError {
+    Lane(ryeos_bundle::lane::LaneRefusal),
+    Pull(PullRefusal),
+}
+
+fn lane_error(error: LaneCheckError, refuse: fn(PullRefusal) -> HandlerError) -> HandlerError {
+    match error {
+        LaneCheckError::Lane(refusal) => {
+            ryeos_app::handler_error::typed_refusal(refusal.code(), 422, refusal.to_string())
+        }
+        LaneCheckError::Pull(refusal) => refuse(refusal),
+    }
+}
+
+/// Fetch and check the bundle's own manifest, then refuse the publication's
+/// file list if the lane rules do: provided kinds, authority this node does
+/// not admit, undeclared or node-loaded kinds, stray files, executables.
+async fn check_lane_before_fetch(
+    source: &PublicBlobSource,
+    entries: &[BundleExportEntry],
+    bundle_name: &str,
+    grants: &ryeos_bundle::lane::LaneGrants,
+    state: &AppState,
+) -> Result<(), LaneCheckError> {
+    const MANIFEST_PATH: &str = ".ai/manifest.yaml";
+    let entry = entries
+        .iter()
+        .find(|entry| entry.path == MANIFEST_PATH)
+        .ok_or_else(|| {
+            LaneCheckError::Pull(PullRefusal::ManifestMismatch(
+                "the publication has no .ai/manifest.yaml".into(),
+            ))
+        })?;
+    let mut blobs = source
+        .fetch_batch(std::slice::from_ref(&entry.hash))
+        .await
+        .map_err(|error| {
+            LaneCheckError::Pull(PullRefusal::FetchFailed(format!(
+                "read the bundle manifest: {error:#}"
+            )))
+        })?;
+    let bytes = blobs.remove(&entry.hash).ok_or_else(|| {
+        LaneCheckError::Pull(PullRefusal::BlobMismatch(
+            "the bundle manifest blob was not returned".into(),
+        ))
+    })?;
+    if lillux::sha256_hex(&bytes) != entry.hash {
+        return Err(LaneCheckError::Pull(PullRefusal::BlobMismatch(
+            "the bundle manifest does not hash to its manifest entry".into(),
+        )));
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| {
+        LaneCheckError::Pull(PullRefusal::Malformed(
+            "the bundle manifest is not UTF-8".into(),
+        ))
+    })?;
+    let manifest = ryeos_bundle::manifest::parse_manifest_text(
+        text,
+        std::path::Path::new(MANIFEST_PATH),
+        bundle_name,
+    )
+    .map_err(|error| {
+        LaneCheckError::Pull(PullRefusal::Malformed(format!(
+            "the bundle manifest: {error:#}"
+        )))
+    })?;
+    ryeos_bundle::lane::refuse_lane_manifest(&manifest, grants).map_err(LaneCheckError::Lane)?;
+    let lookup = |directory: &str| {
+        state
+            .engine
+            .kinds
+            .kind_in_directory(directory)
+            .map(|(kind, activation)| (kind.to_string(), activation))
+    };
+    ryeos_bundle::lane::refuse_lane_paths(
+        entries.iter().map(|entry| entry.path.as_str()),
+        &ryeos_bundle::lane::LaneContext {
+            kind_in_directory: &lookup,
+            manifest: &manifest,
+            grants,
+        },
+    )
+    .map_err(LaneCheckError::Lane)
+}
+
+/// The statement the stage and the apply return about a publication-lane
+/// bundle. It states the assurance the bundle does not have, and says only
+/// what this node enforces.
+pub(crate) fn lane_receipt(
+    publisher: &str,
+    node: &str,
+    grants: &ryeos_bundle::lane::LaneGrants,
+) -> String {
+    let mut receipt = format!(
+        "From a publication, not a release. Publisher fp:{publisher} signed these \
+         bytes and this node pinned that key; node fp:{node} served them. No release evidence \
+         chain exists for this bundle: it was not built, qualified or attested by a release \
+         node. This node admits it under its publication_lane policy: items that act only \
+         when invoked, under the caller's own grants"
+    );
+    if !grants.kinds.is_empty() || !grants.facets.is_empty() {
+        let facets: Vec<&str> = grants.facets.iter().map(|facet| facet.name()).collect();
+        receipt.push_str(&format!(
+            ", and what the policy names for this bundle: kinds [{}], facets [{}]",
+            grants.kinds.join(", "),
+            facets.join(", ")
+        ));
+    }
+    receipt.push_str(
+        ". The publisher signed these bytes; nothing authorizes an exact set. The offer \
+         window (not_after) is not checked when a stage is applied.",
+    );
+    receipt
+}
+
+/// `core` is never installed through a publication pull.
+fn refuse_core_name(bundle_name: &str) -> HandlerResult<()> {
+    if bundle_name == "core" {
+        return Err(ryeos_app::handler_error::typed_refusal(
+            "bundle_core_never_pulled",
+            422,
+            "the `core` bundle is never installed through a publication pull",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse, before any blob moves, a name a pull may not take: `core`, and a
+/// name this node already holds as a natively installed bundle. A name held by
+/// a laned bundle falls through to the install precheck's own refusal.
+fn precheck_pull_name(bundle_name: &str, state: &AppState) -> HandlerResult<()> {
+    refuse_core_name(bundle_name)?;
+    if state
+        .node_config
+        .bundles
+        .iter()
+        .any(|record| record.name == bundle_name && record.lane.is_none())
+    {
+        return Err(ryeos_app::handler_error::typed_refusal(
+            "bundle_name_held_by_native_lane",
+            409,
+            format!(
+                "bundle '{bundle_name}' is already installed on this node by a native install; \
+                 a publication pull never takes or replaces a natively installed name"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn check_publisher_pinned(
     trust: &TrustStore,
     manifest: &PublicationManifest,
 ) -> Result<(), PullRefusal> {
-    let fingerprint = manifest
-        .publisher_fingerprint
-        .strip_prefix("fp:")
-        .unwrap_or(&manifest.publisher_fingerprint);
+    let fingerprint = publisher_fingerprint(manifest);
     if trust
         .signers()
         .any(|signer| signer.fingerprint == fingerprint)
@@ -485,6 +712,7 @@ pub(crate) fn check_publisher_pinned(
 /// helpers take.
 pub(crate) fn export_response(manifest: &PublicationManifest) -> BundleExportResponse {
     BundleExportResponse {
+        format: super::bundle_export::BUNDLE_EXPORT_FORMAT.to_owned(),
         bundle_name: manifest.bundle_name.clone(),
         file_count: manifest.entries.len(),
         total_bytes: manifest.total_bytes,
@@ -836,6 +1064,11 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
+    // The URL is fetched by the node, so the service is the operator's alone,
+    // judged before anything is fetched; `operator_caller` then also refuses a
+    // forwarded request, which a publication pull never accepts.
+    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)
+        .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
     super::publication::operator_caller(&ctx, &state)?;
     let refuse = PullRefusal::into_handler_error;
 
@@ -843,7 +1076,7 @@ pub async fn handle(
     let target = parse_target(&req.url, req.allow_internal).map_err(refuse)?;
     let http = PublicHttp::new(req.allow_internal).map_err(refuse)?;
 
-    // 1. The node at the URL is the pinned node, on a compatible build.
+    // 1. The node at the URL is the pinned node.
     let key_doc: PublicKeyDoc = serde_json::from_value(
         http.get_json(
             &format!("{}/public-key", target.origin),
@@ -854,8 +1087,7 @@ pub async fn handle(
     )
     .map_err(|error| PullRefusal::Malformed(format!("the node's /public-key answer: {error}")))
     .map_err(refuse)?;
-    let node_key =
-        check_public_key(&key_doc, &pins.node, state.daemon_build.version).map_err(refuse)?;
+    let node_key = check_public_key(&key_doc, &pins.node).map_err(refuse)?;
 
     // 2 and 3. The record, its countersignature and its manifest.
     let described = http
@@ -886,11 +1118,14 @@ pub async fn handle(
             "the manifest has no files".into(),
         )));
     }
+    precheck_pull_name(&bundle_name, &state)?;
     if let Some(report) = precheck_install(&bundle_name, &state).map_err(classify)? {
         return Ok(report);
     }
 
-    // Fetch every blob, hash it against its manifest entry, and install.
+    // Fetch every blob, hash it against its manifest entry, and stage the
+    // tree. Nothing is registered: a live install cannot change the
+    // registrations the signed completion record pins.
     let source = PublicBlobSource {
         http,
         origin: target.origin.clone(),
@@ -901,28 +1136,65 @@ pub async fn handle(
             .map(|entry| (entry.hash.clone(), entry.size))
             .collect(),
     };
-    // Nothing has been fetched but the record and its manifest, and nothing
-    // is written: a live install cannot change the registrations the signed
-    // completion record pins.
-    if !super::remote_bundle_install::LIVE_INSTALLS_ARE_STAGED {
-        return Err(super::remote_bundle_install::live_install_refused());
-    }
-    let mut installed = install_entries(
+    // The lane's rules run on the publication's own manifest and file list
+    // before any other blob is fetched: the manifest is the one blob read
+    // first, hashed against its entry, and the paths are compared with it.
+    let grants = lane_grants_for(&bundle_name, &state)?;
+    check_lane_before_fetch(&source, &response.entries, &bundle_name, &grants, &state)
+        .await
+        .map_err(|error| lane_error(error, refuse))?;
+    let canonical_manifest = lillux::canonical_json(
+        &serde_json::to_value(&verified.manifest)
+            .map_err(|error| refuse(PullRefusal::Malformed(format!("the manifest: {error}"))))?,
+    )
+    .map_err(|_| {
+        refuse(PullRefusal::ManifestMismatch(
+            "the manifest is not canonicalizable".into(),
+        ))
+    })?;
+    let evidence = vec![
+        (
+            "publication.json".to_owned(),
+            serde_json::to_vec(&verified.served)
+                .map_err(|error| refuse(PullRefusal::Malformed(format!("the record: {error}"))))?,
+        ),
+        ("manifest.json".to_owned(), canonical_manifest.into_bytes()),
+        (
+            "origin-public-key.json".to_owned(),
+            serde_json::to_vec(&json!({
+                "fingerprint": key_doc.fingerprint,
+                "signing_key": key_doc.signing_key,
+            }))
+            .map_err(|error| {
+                refuse(PullRefusal::Malformed(format!("the key document: {error}")))
+            })?,
+        ),
+    ];
+    let mut staged = stage_entries(
         &state,
         &ctx.fingerprint,
         &bundle_name,
         &source,
         &response.entries,
-        &format!("publication:{}", target.id),
+        StageOrigin {
+            source: ryeos_node::bundle_staging::StagedSource {
+                kind: ryeos_node::bundle_staging::SOURCE_PUBLICATION.to_owned(),
+                origin: format!("publication:{}", target.id),
+                publication_record_hash: Some(pins.expect.clone()),
+                pinned_node: Some(pins.node.clone()),
+                manifest_hash: Some(verified.served.record.root.manifest_hash.clone()),
+            },
+            evidence,
+        },
     )
     .await
     .map_err(classify)?;
-    if let Some(object) = installed.as_object_mut() {
+    if let Some(object) = staged.as_object_mut() {
         object.insert("publication_id".to_owned(), json!(target.id));
         object.insert("record_hash".to_owned(), json!(pins.expect));
         object.insert("node_fingerprint".to_owned(), json!(pins.node));
     }
-    Ok(installed)
+    Ok(staged)
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {

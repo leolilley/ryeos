@@ -39,37 +39,58 @@ impl RuntimePhaseCutGate {
     }
 
     pub async fn wait_reached(&mut self) -> Result<()> {
+        self.read_records(1).await.map(|_| ())
+    }
+
+    /// Wait for a boundary that writes a second record after its phase (the
+    /// daemon-side boundaries do), and return that second record.
+    pub async fn wait_reached_with_evidence(&mut self) -> Result<String> {
+        let mut records = self.read_records(2).await?;
+        records.pop().context("runtime phase-cut evidence record")
+    }
+
+    async fn read_records(&mut self, count: usize) -> Result<Vec<String>> {
         let mut reader = self
             .reader
             .take()
             .context("runtime phase-cut gate was already consumed")?;
         let expected = self.expected.clone();
-        let observed = tokio::time::timeout(
+        let records = tokio::time::timeout(
             Duration::from_secs(45),
-            tokio::task::spawn_blocking(move || -> Result<String> {
-                let mut record = Vec::with_capacity(129);
-                for _ in 0..=128 {
-                    let mut byte = [0u8; 1];
-                    reader
-                        .read_exact(&mut byte)
-                        .context("read runtime phase-cut evidence")?;
-                    if byte[0] == b'\n' {
-                        return String::from_utf8(record)
-                            .context("runtime phase-cut evidence is not UTF-8");
+            tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
+                let mut records = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let mut record = Vec::with_capacity(129);
+                    let mut ended = false;
+                    for _ in 0..=128 {
+                        let mut byte = [0u8; 1];
+                        reader
+                            .read_exact(&mut byte)
+                            .context("read runtime phase-cut evidence")?;
+                        if byte[0] == b'\n' {
+                            ended = true;
+                            break;
+                        }
+                        record.push(byte[0]);
                     }
-                    record.push(byte[0]);
+                    anyhow::ensure!(ended, "runtime phase-cut evidence exceeds 128 bytes");
+                    records.push(
+                        String::from_utf8(record)
+                            .context("runtime phase-cut evidence is not UTF-8")?,
+                    );
                 }
-                anyhow::bail!("runtime phase-cut evidence exceeds 128 bytes")
+                Ok(records)
             }),
         )
         .await
         .context("timed out waiting for runtime phase-cut evidence")?
         .context("join runtime phase-cut reader")??;
         anyhow::ensure!(
-            observed == expected,
-            "runtime phase-cut gate expected `{expected}` but observed `{observed}`"
+            records[0] == expected,
+            "runtime phase-cut gate expected `{expected}` but observed `{}`",
+            records[0]
         );
-        Ok(())
+        Ok(records)
     }
 }
 

@@ -100,6 +100,79 @@ fn yaml_value(path: &Path) -> Value {
         .unwrap_or_else(|error| panic!("{} does not parse: {error}", path.display()))
 }
 
+/// A Surface's ceiling lists exactly the services its views bind: opening it
+/// refuses no source or act for being outside the ceiling. An observation
+/// Surface keeps an empty act lane, so its views' acts are refused for that
+/// and only that.
+#[tokio::test]
+async fn narrowed_surfaces_refuse_no_view_source_as_outside_their_ceiling() {
+    let (_state_dir, _state_owner, state) = test_state::build_test_state_with_live_bundles();
+    for surface_ref in [
+        "surface:ryeos/ui/base-observe",
+        "surface:ryeos/ui/assistant-observe",
+        "surface:ryeos/ui/lens-observe",
+        "surface:ryeos/ui/member-home",
+    ] {
+        open_and_check_ceiling(&state, surface_ref, true).await;
+    }
+    // A Surface with an act lane names every service its views act on, so
+    // opening it refuses nothing for being outside the ceiling.
+    for surface_ref in [
+        "surface:ryeos/ui/node",
+        "surface:ryeos/ui/thread-crystal",
+        "surface:ryeos/ui/thread",
+        "surface:ryeos/ui/project",
+        "surface:ryeos/ui/workbench",
+    ] {
+        open_and_check_ceiling(&state, surface_ref, false).await;
+    }
+}
+
+async fn open_and_check_ceiling(
+    state: &ryeos_app::state::AppState,
+    surface_ref: &str,
+    observation_only: bool,
+) {
+    let (session_id, _ctx, _producer, coordinate) =
+        test_state::live_presentation_with_surface(state, surface_ref).await;
+    let attachment = attachment(state, &session_id, &coordinate.binding_attachment_id);
+    let by_ceiling: Vec<_> = attachment
+        .compiled_binding
+        .binding
+        .attenuated
+        .iter()
+        .filter(|entry| {
+            entry
+                .reason
+                .contains(ryeos_ui::compiled_binding::REFUSAL_TARGET_OUTSIDE_SURFACE_CEILING)
+        })
+        .collect();
+    if !observation_only {
+        assert!(
+            by_ceiling.is_empty(),
+            "{surface_ref}: refused by the ceiling although it lists every service its views bind or act on: {by_ceiling:?}"
+        );
+        return;
+    }
+    let sources: Vec<_> = by_ceiling
+        .iter()
+        .filter(|entry| entry.reason.contains("source lane"))
+        .collect();
+    assert!(
+        sources.is_empty(),
+        "{surface_ref}: sources refused by the ceiling: {sources:?}"
+    );
+    // Every other ceiling refusal is an act (an affordance or the Surface's
+    // route) refused because the act lane is empty; nothing else may be
+    // refused by the ceiling.
+    for entry in by_ceiling {
+        assert!(
+            entry.reason.contains("affordance lane"),
+            "{surface_ref}: {entry:?} is refused by the ceiling but is not an act"
+        );
+    }
+}
+
 /// Each shipped Surface opens with the very compositions its inline list
 /// declared, in the same order, and every view they arrange is in the
 /// binding's admitted closure. The binding names exactly the view sets the
@@ -134,6 +207,10 @@ async fn shipped_surfaces_open_with_the_compositions_their_inline_lists_declared
                 "view_set:ryeos/ui/review",
                 "view_set:ryeos/ui/work",
             ],
+        ),
+        (
+            "surface:ryeos/ui/member-home",
+            vec!["view_set:ryeos/ui/member-overview"],
         ),
     ]);
     let golden = golden();
@@ -247,7 +324,14 @@ fn every_shipped_view_set_item_parses_and_matches_its_captured_declaration() {
     }
     assert_eq!(
         by_file_id.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["development", "home-overview", "overview", "review", "work"]
+        [
+            "development",
+            "home-overview",
+            "member-overview",
+            "overview",
+            "review",
+            "work"
+        ]
     );
     // Every captured inline declaration is exactly one shipped item.
     for (surface, seeds) in &golden {

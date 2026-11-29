@@ -782,7 +782,11 @@ pub(crate) async fn spawn_detached_child(
         let launch_state = state.clone();
         let launch_child_id = child_thread_id.clone();
         let (launch_handoff, launch_ready) = crate::execution::launch::LaunchHandoff::channel();
-        tokio::spawn(async move {
+        // Spawned through the state-task tracker so shutdown joins it. A spawn
+        // refused after close drops the future and with it the handoff, so
+        // `launch_ready` below errors and settles the child as a handoff
+        // failure, exactly as a launch task that ended early does.
+        let _ = state.state_tasks.spawn(async move {
             if let Err(e) = crate::execution::launch::launch_prepared_follow_child(
                 launch_state,
                 &launch_child_id,

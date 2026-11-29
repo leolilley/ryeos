@@ -53,7 +53,7 @@ use crate::routes::compile::{
 use crate::routes::invocation::{
     InvocationCheck, RouteInvocationContext, RouteInvocationOutput, RouteInvocationResult,
 };
-use ryeos_app::route_raw::{RawRequestBody, RawRouteSpec};
+use ryeos_engine::route_raw::{RawRequestBody, RawRouteSpec};
 
 #[derive(Default)]
 pub struct LaunchMode {
@@ -373,7 +373,7 @@ fn build_launch_envelope(
 mod tests {
     use super::*;
     use crate::routes::invocation::RoutePrincipal;
-    use ryeos_app::route_raw::{
+    use ryeos_engine::route_raw::{
         RawExecute, RawLimits, RawRequest, RawRequestBody, RawResponseSpec,
     };
 
@@ -413,6 +413,7 @@ mod tests {
             },
             source_file: std::path::PathBuf::from(format!("/test/{id}.yaml")),
             authority: None,
+            public: false,
         }
     }
 
@@ -616,6 +617,7 @@ mod tests {
             authenticated_origin_site_id: None,
             authenticated_grant_authority: None,
             minted_session_grant: None,
+            source_address: None,
             metadata,
         };
         let body = serde_json::json!({"action": "opened"});

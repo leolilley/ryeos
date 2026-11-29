@@ -48,6 +48,12 @@ pub struct RoutePrincipal {
     /// The grant of the live browser session this principal was admitted
     /// from. Only the session verifier sets it, from the session it loaded.
     pub minted_session_grant: Option<ryeos_app::handler_context::MintedSessionGrant>,
+    /// Where the request came from. Set only by the route dispatcher after
+    /// authentication, overwriting anything present; auth verifiers leave it
+    /// `None`. `None` means the source was not resolved, and a consumer that
+    /// limits by address must refuse.
+    pub source_address:
+        Option<ryeos_node_runtime::node_policy::sections::client_address::SourceAddress>,
     /// Verifier-supplied metadata for downstream consumption.
     ///
     /// `BTreeMap` for deterministic JSON serialization order.
@@ -62,6 +68,13 @@ pub(crate) const SIGNED_REQUEST_DIGEST_METADATA_KEY: &str = "signed_request_dige
 /// node that forwarded a delegated request.
 pub(crate) const DELEGATED_VIA_METADATA_KEY: &str = "delegated_via";
 
+/// Metadata key under which the `ryeos_signed` verifier records the
+/// membership class it resolved for the caller.
+pub(crate) const MEMBER_CLASS_METADATA_KEY: &str = "member_class";
+/// Metadata key under which the `ryeos_signed` verifier records, as a JSON
+/// array, the scopes the forwarding node's own grant holds.
+pub(crate) const FORWARDING_SCOPES_METADATA_KEY: &str = "forwarding_scopes";
+
 impl RoutePrincipal {
     /// Convenience constructor with empty scopes + metadata.
     pub fn anonymous(id: String, verifier_key: &'static str) -> Self {
@@ -74,6 +87,7 @@ impl RoutePrincipal {
             authenticated_origin_site_id: None,
             authenticated_grant_authority: None,
             minted_session_grant: None,
+            source_address: None,
             metadata: BTreeMap::new(),
         }
     }
@@ -111,6 +125,13 @@ impl RoutePrincipal {
             .with_minted_session_grant(self.minted_session_grant.clone())
             .with_signed_request_digest(signed_request_digest)
             .with_delegated_via(self.metadata.get(DELEGATED_VIA_METADATA_KEY).cloned())
+            .with_source_address(self.source_address)
+            .with_member_class(self.metadata.get(MEMBER_CLASS_METADATA_KEY).cloned())
+            .with_forwarding_scopes(
+                self.metadata
+                    .get(FORWARDING_SCOPES_METADATA_KEY)
+                    .and_then(|encoded| serde_json::from_str(encoded).ok()),
+            )
     }
 }
 
@@ -421,5 +442,22 @@ mod origin_tests {
         let mut unrecorded = axum::Json(serde_json::json!({"ok": true})).into_response();
         attach_recorded_thread_header(&mut unrecorded, None).unwrap();
         assert!(unrecorded.headers().get("x-ryeos-thread-id").is_none());
+    }
+}
+
+#[cfg(test)]
+mod source_address_tests {
+    use super::*;
+    use ryeos_node_runtime::node_policy::sections::client_address::SourceAddress;
+
+    #[test]
+    fn handler_context_carries_the_typed_source_address() {
+        let mut principal = RoutePrincipal::anonymous("anon".into(), "none");
+        assert_eq!(principal.handler_context().source_address, None);
+        principal.source_address = Some(SourceAddress::Network("203.0.113.9".parse().unwrap()));
+        assert_eq!(
+            principal.handler_context().source_address,
+            Some(SourceAddress::Network("203.0.113.9".parse().unwrap()))
+        );
     }
 }

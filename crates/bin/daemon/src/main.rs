@@ -3530,22 +3530,10 @@ fn bind_retention_store(store: &Arc<state_store::StateStore>) -> Result<()> {
         .context("bind the retention qualifier's store")
 }
 
-fn service_descriptors() -> &'static [ryeos_app::service_registry::ServiceDescriptor] {
-    static DESCRIPTORS: once_cell::sync::Lazy<Vec<ryeos_app::service_registry::ServiceDescriptor>> =
-        once_cell::sync::Lazy::new(|| {
-            ryeos_api::handlers::ALL
-                .iter()
-                .chain(ryeos_ui::handlers::ALL.iter())
-                .copied()
-                .collect()
-        });
-    &DESCRIPTORS
-}
-
 fn build_service_registry() -> Result<ryeos_app::service_registry::ServiceRegistry> {
     let mut refs = BTreeSet::new();
     let mut endpoints = BTreeSet::new();
-    for descriptor in service_descriptors() {
+    for descriptor in ryeosd::route_composition::service_descriptors() {
         anyhow::ensure!(
             refs.insert(descriptor.service_ref),
             "duplicate compiled service ref `{}`",
@@ -3558,7 +3546,7 @@ fn build_service_registry() -> Result<ryeos_app::service_registry::ServiceRegist
         );
     }
     Ok(ryeos_api::registry::build_service_registry_from(
-        service_descriptors(),
+        ryeosd::route_composition::service_descriptors(),
     ))
 }
 
@@ -3670,58 +3658,23 @@ fn installed_service_refs(
     .context("enumerate installed Services-registry items")
 }
 
-fn build_route_table(
-    snapshot: &ryeos_app::node_config::NodeConfigSnapshot,
-    ui: std::sync::Arc<ryeos_ui::UiState>,
-    kinds: &ryeos_engine::kind_registry::KindRegistry,
-) -> anyhow::Result<ryeos_api::routes::RouteTable> {
-    let mut mode_registry =
-        ryeos_api::routes::response_modes::ResponseModeRegistry::with_api_builtins_from(
-            service_descriptors(),
-            Arc::new(kinds.clone()),
-        );
-    let mut extensions = ryeos_api::routes::RouteExtensionRegistry {
-        auth: ryeos_api::routes::invokers::AuthInvokerRegistry::with_api_builtins(),
-    };
-    extensions.auth.register(
-        "external_occurrence",
-        Arc::new(
-            ryeos_api::routes::invokers::external_occurrence_invocation::ExternalOccurrenceAuthFactory,
-        ),
-    );
-    extensions.auth.register(
-        "external_channel",
-        Arc::new(
-            ryeos_api::routes::invokers::external_occurrence_invocation::ExternalChannelAuthFactory,
-        ),
-    );
-
-    ryeos_ui::register_extensions(&mut extensions, &mut mode_registry, ui);
-
-    ryeos_api::routes::build_route_table_from_snapshot_with_extensions(
-        snapshot,
-        &mode_registry,
-        &extensions,
-    )
-    .map_err(|errors| {
-        let msgs: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
-        anyhow::anyhow!(
-            "route table build failed at startup ({} error(s)): {}",
-            errors.len(),
-            msgs.join("; ")
-        )
-    })
-}
-
 fn prospective_node_config_validator(
     ui: Arc<ryeos_ui::UiState>,
     engine: Arc<ryeos_engine::engine::Engine>,
+    public_routes: Arc<
+        ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy,
+    >,
 ) -> Arc<ryeos_app::prospective_admission::ProspectiveNodeConfigValidator> {
     Arc::new(
         ryeos_app::prospective_admission::ProspectiveNodeConfigValidator::new(move |snapshot| {
-            build_route_table(snapshot, ui.clone(), &engine.kinds)
-                .map(|_| ())
-                .context("prospective route-table compilation failed")
+            ryeosd::route_composition::compose_route_table(
+                snapshot,
+                &public_routes,
+                ui.clone(),
+                &engine.kinds,
+            )
+            .map(|_| ())
+            .context("prospective route-table compilation failed")
         }),
     )
 }
@@ -4248,6 +4201,11 @@ async fn run(
         .as_ref()
         .context("daemon state lock is absent")?
         .ensure_protects_app_root(&selected_app_root)?;
+    // The state lock proves no earlier incarnation is still writing, so a
+    // section a failed removal left in quarantine goes back under its own
+    // name now, before the first read of node configuration composes policy.
+    ryeos_state::settle_node_config_quarantine_leftovers(&selected_app_root)
+        .context("settle node-config quarantine leftovers before loading node config")?;
 
     // Mark the attempt before complete config decoding. The explicit app root
     // is already fenced by StateLock, so a malformed bootstrap document now
@@ -4441,9 +4399,15 @@ async fn run(
     ));
     let shutdown = shutdown_signal();
     let mut http_task = tokio::spawn(async move {
-        serve(tcp_listener, startup::build_outer_router(http_state))
-            .with_graceful_shutdown(shutdown)
-            .await
+        // Connect info carries the TCP peer to the request dispatcher; the
+        // unix sockets are served elsewhere and never reach it.
+        serve(
+            tcp_listener,
+            startup::build_outer_router(http_state)
+                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(shutdown)
+        .await
     });
     let progress_task = tokio::spawn(startup::progress_ticker(startup.clone()));
     // Give both spawned servers a scheduling turn before any synchronous
@@ -4645,7 +4609,7 @@ async fn run(
                             }
                             Ok(true) => {}
                         }
-                        match service_descriptors()
+                        match ryeosd::route_composition::service_descriptors()
                             .iter()
                             .find(|candidate| candidate.service_ref == service_ref)
                         {
@@ -4730,26 +4694,57 @@ async fn run(
             // Build UI state (browser sessions + session bus).
             let ui_state = std::sync::Arc::new(ryeos_ui::UiState::new());
             let ui_state_for_hints = ui_state.clone();
-            let prospective_node_config_validator =
-                prospective_node_config_validator(ui_state.clone(), engine.clone());
+            let public_routes = Arc::new(
+                node_policy_snapshot
+                    .require::<ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy>()?
+                    .clone(),
+            );
+            let prospective_node_config_validator = prospective_node_config_validator(
+                ui_state.clone(),
+                engine.clone(),
+                public_routes.clone(),
+            );
 
-            // Build the route table from the node-config snapshot.
-            let route_table = {
-                let table =
-                    build_route_table(&node_config_snapshot, ui_state.clone(), &engine.kinds)
-                        .context("route table build failed at startup — check route YAML files")?;
-                Arc::new(arc_swap::ArcSwap::from_pointee(table))
+            // Build the route table from the node-config snapshot. A public
+            // route the policy does not name is left out; the node starts
+            // without it and says so.
+            let (route_table, skipped_public_routes) = {
+                let composed = ryeosd::route_composition::compose_route_table(
+                    &node_config_snapshot,
+                    &public_routes,
+                    ui_state.clone(),
+                    &engine.kinds,
+                )
+                .context("route table build failed at startup — check route YAML files")?;
+                for skipped in &composed.skipped {
+                    tracing::warn!(
+                        route = %skipped.id,
+                        path = %skipped.path,
+                        code = skipped.reason,
+                        "public route not served: the node's public_routes policy does not name it"
+                    );
+                }
+                (Arc::new(composed.table), composed.skipped)
             };
-            tracing::info!(routes = route_table.load().all.len(), "route table built");
+            tracing::info!(routes = route_table.all.len(), "route table built");
 
             // Publish the route diagnostics snapshot consumed by
             // `service:system/routes`.
             let route_diagnostics = Arc::new(ryeos_app::route_diagnostics::RouteDiagnostics::new());
             {
-                let table = route_table.load();
                 route_diagnostics.publish(
-                    table.fingerprint.clone(),
-                    ryeos_api::routes::route_diagnostic_entries(&table),
+                    route_table.fingerprint.clone(),
+                    ryeos_api::routes::route_diagnostic_entries(&route_table),
+                    skipped_public_routes
+                        .iter()
+                        .map(
+                            |skipped| ryeos_app::route_diagnostics::SkippedRouteDiagnostic {
+                                id: skipped.id.clone(),
+                                path: skipped.path.clone(),
+                                code: skipped.reason.to_owned(),
+                            },
+                        )
+                        .collect(),
                 );
             }
 
@@ -5244,11 +5239,12 @@ async fn run(
                     Arc::new(ext)
                 },
                 write_barrier: Arc::new(write_barrier),
+                state_tasks: startup.uds_state().state_tasks(),
                 started_at: process_started,
                 started_at_iso: process_started_at.clone(),
                 catalog_health,
                 services,
-                service_descriptors: service_descriptors(),
+                service_descriptors: ryeosd::route_composition::service_descriptors(),
                 node_config: node_config_snapshot,
                 external_placement_backends: Arc::new(
                     external_artifacts.placement_backends.with_guest_runtime_upload_source(Arc::new(
@@ -5362,15 +5358,24 @@ async fn run(
                 ),
             }
             let admission_store = app_state.state_store.clone();
-            tokio::spawn(async move {
-                shutdown_signal().await;
-                if let Err(error) = admission_store.close_process_attachment_admission() {
-                    tracing::error!(
-                        error = %format!("{error:#}"),
-                        "failed to close process attachment admission from shutdown signal"
-                    );
-                }
-            });
+            // It holds a Store clone, so it runs in the state-task tracker that
+            // shutdown joins before the Store closes. It ends as soon as the
+            // shutdown signal fires, which is before the join begins.
+            if app_state
+                .state_tasks
+                .spawn(async move {
+                    shutdown_signal().await;
+                    if let Err(error) = admission_store.close_process_attachment_admission() {
+                        tracing::error!(
+                            error = %format!("{error:#}"),
+                            "failed to close process attachment admission from shutdown signal"
+                        );
+                    }
+                })
+                .is_err()
+            {
+                anyhow::bail!("the state-task tracker closed during startup");
+            }
 
             // Accounting audit outbox publisher: drains committed ledger
             // transitions to the thread chain exactly once, in per-attempt
@@ -5578,6 +5583,13 @@ async fn run(
                 app: publication.app().clone(),
                 publication: Some(publication.clone()),
                 route_table,
+                public_routes: Arc::new(
+                    ryeos_api::routes::public_limits::PublicRouteLimiter::build(
+                        &ryeos_engine::roots::RuntimeRoot::new(config.app_root.clone()).state(),
+                        &public_routes,
+                        lillux::time::timestamp_millis(),
+                    ),
+                ),
                 webhook_dedupe,
             };
 
@@ -5912,6 +5924,24 @@ async fn run(
             }, |(state, _)| recheck_registry_legs(state, &recheck_latch, &mut recheck_mode))
             .await;
             drop(custody);
+            // Every task spawned through the state-holding tracker (a UDS
+            // request owner, a launch) still holds the application state, and
+            // with it a clone of the live Store and a possible scheduler gate.
+            // Admission stayed open through the running-thread drain above, so
+            // a launch a finishing runtime started is in the count; join them
+            // all before the scheduler database and the live Store close.
+            let state_tasks_left = startup
+                .uds_state()
+                .join_state_tasks(Duration::from_secs(
+                    process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS,
+                ))
+                .await;
+            if state_tasks_left != 0 {
+                tracing::error!(
+                    state_tasks_left,
+                    "tasks holding the application state outlived the shutdown grace"
+                );
+            }
             #[cfg(feature = "scheduling")]
             {
                 let scheduler_service = state
@@ -5946,15 +5976,19 @@ async fn run(
                         }
                         composition.release_app_state_after_drain();
                     }
-                    Err(_error) => {
+                    Err(error) => {
                         drop(scheduler_service);
                         drop(state);
                         composition.mark_services_drained_with_scheduler_close_pending();
+                        // Keep the real refusal: the generic text alone cannot say
+                        // whether a scheduler gate, its database lock or its terminal
+                        // owner was still held.
                         if result.is_ok() {
                             result =
-                                Err(anyhow::anyhow!("scheduler database close did not complete"));
+                                Err(error.context("scheduler database close did not complete"));
                         } else {
                             tracing::error!(
+                                error = %format!("{error:#}"),
                                 "scheduler database close failed while preserving its owner"
                             );
                         }
@@ -6147,6 +6181,28 @@ async fn dispatch_resume_intents(
 ) -> Result<()> {
     for intent in intents {
         let thread_id = intent.thread_id.clone();
+        // A live-root run resumes only while its project root is still
+        // admitted to the key that launched it. The refusal is recorded on the
+        // thread for every resume kind, so the owner sees why it ended.
+        if let Err(refusal) = ryeos_executor::execution::runner::readmit_resumed_live_project(
+            state,
+            &intent.resume_context,
+        ) {
+            tracing::error!(thread_id, error = %refusal, "resumed live project is no longer admitted");
+            let outcome = ryeos_executor::execution::launch::settle_recovery_preparation_refusal(
+                state,
+                &thread_id,
+                ryeos_executor::execution::runner::RESUME_PROJECT_NOT_ADMITTED,
+                "resume_project_admission",
+                "the project root of this run is no longer admitted to the key that launched it",
+            )?;
+            tracing::warn!(
+                thread_id,
+                ?outcome,
+                "resume project admission refusal classified"
+            );
+            continue;
+        }
         if matches!(
             intent.kind,
             reconcile::ResumeKind::OperatorContinuation | reconcile::ResumeKind::Continuation
@@ -7190,12 +7246,47 @@ async fn run_ui_hint_loop(
     }
 }
 
+/// What the node says now about project identities and who may read a project,
+/// for the item hint relay: the registry as it stands and the disclosure class
+/// of the session's key, asked at every delivery.
+struct NodeItemHintAuthority {
+    state: AppState,
+}
+
+impl ryeos_ui::item_hints::ItemHintAuthority for NodeItemHintAuthority {
+    fn checkout_identity(
+        &self,
+        checkout: &std::path::Path,
+    ) -> Option<ryeos_state::project_identity::ProjectIdentity> {
+        ryeos_app::live_project_path::registered_identity_for_checkout(&self.state, checkout)
+    }
+
+    fn may_read(
+        &self,
+        key: &str,
+        project: Option<&ryeos_state::project_identity::ProjectIdentity>,
+    ) -> bool {
+        if ryeos_app::operator_authority::disclosure_class_for_key(&self.state, key).is_operator() {
+            return true;
+        }
+        let Some(project) = project else {
+            return false;
+        };
+        self.state
+            .engine
+            .trust_store
+            .owner_for(key)
+            .is_ok_and(|owner| &owner.principal == project.owner())
+    }
+}
+
 /// Relay item revisions to the sessions whose attachments name them. When the
 /// hub drops announcements because this relay lagged, the revision chain heads
 /// are re-read and whatever is newer is passed on.
 async fn run_ui_item_hint_loop(
     mut events: tokio::sync::broadcast::Receiver<ryeos_app::item_revised::ItemRevised>,
     ui: Arc<ryeos_ui::UiState>,
+    authority: Arc<dyn ryeos_ui::item_hints::ItemHintAuthority>,
 ) -> Result<()> {
     let fanout = Arc::new(ryeos_ui::ItemHintFanout::new());
     let shutdown = shutdown_signal();
@@ -7205,11 +7296,16 @@ async fn run_ui_item_hint_loop(
             _ = &mut shutdown => return Ok(()),
             recv = events.recv() => match recv {
                 Ok(event) => {
-                    fanout.publish(&ui, &event);
+                    fanout.publish(&ui, authority.as_ref(), &event);
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                     let passed =
-                        ryeos_ui::item_hints::catch_up_blocking(fanout.clone(), ui.clone()).await;
+                        ryeos_ui::item_hints::catch_up_blocking(
+                            fanout.clone(),
+                            ui.clone(),
+                            authority.clone(),
+                        )
+                        .await;
                     tracing::info!(skipped, passed, "item revision relay lagged and caught up");
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
@@ -7231,8 +7327,18 @@ async fn reconcile_item_revisions(
     let app_root = state.config.app_root.clone();
     let node_key = *state.identity.verifying_key();
     let hub = hub.clone();
+    // The identity the registry holds for each checkout, resolved by the
+    // registry as it stands now; a checkout it holds none for announces with
+    // none.
+    let registered: Vec<(
+        std::path::PathBuf,
+        ryeos_state::project_identity::ProjectIdentity,
+    )> = ryeos_app::live_project_path::registered_checkout_identities(state);
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::item_revised::reconcile_published_heads(&app_root, node_key, &hub)
+        let identity_of = |checkout: &std::path::Path| {
+            ryeos_app::live_project_path::sole_identity_for_checkout(&registered, checkout)
+        };
+        ryeos_app::item_revised::reconcile_published_heads(&app_root, node_key, &hub, &identity_of)
     })
     .await;
     match result {
@@ -7403,6 +7509,10 @@ async fn supervise_background_tasks(
     let item_revisions = state.event_streams.item_revisions().clone();
     let item_revision_events = item_revisions.subscribe();
     let item_ui = ui.clone();
+    let item_authority: Arc<dyn ryeos_ui::item_hints::ItemHintAuthority> =
+        Arc::new(NodeItemHintAuthority {
+            state: state.clone(),
+        });
     tasks.spawn(async move {
         (
             "UI hint fanout",
@@ -7412,7 +7522,7 @@ async fn supervise_background_tasks(
     tasks.spawn(async move {
         (
             "UI item hint fanout",
-            run_ui_item_hint_loop(item_revision_events, item_ui).await,
+            run_ui_item_hint_loop(item_revision_events, item_ui, item_authority).await,
         )
     });
     reconcile_item_revisions(&state, &item_revisions).await;
@@ -8991,6 +9101,8 @@ async fn run_service_standalone(
         state_lock::StateLock::acquire(&state_lock::default_lock_path(&config.app_root))
             .context("failed to acquire state lock — is the daemon running?")?,
     );
+    ryeos_state::settle_node_config_quarantine_leftovers(&config.app_root)
+        .context("settle node-config quarantine leftovers before loading node config")?;
     bootstrap::verify_initialized(config)?;
 
     let identity = NodeIdentity::load(&config.node_signing_key_path)?;
@@ -9308,8 +9420,15 @@ async fn run_service_standalone(
 
     let standalone_auth = Arc::new(ryeos_runtime::authorizer::Authorizer::new());
     let standalone_ui_state = Arc::new(ryeos_ui::UiState::new());
-    let standalone_node_config_validator =
-        prospective_node_config_validator(standalone_ui_state.clone(), engine.clone());
+    let standalone_node_config_validator = prospective_node_config_validator(
+        standalone_ui_state.clone(),
+        engine.clone(),
+        Arc::new(
+            node_policy_snapshot
+                .require::<ryeos_node_runtime::node_policy::sections::public_routes::PublicRoutesPolicy>()?
+                .clone(),
+        ),
+    );
     let app_state = state::AppState {
         config: Arc::new(config.clone()),
         daemon_build: ryeos_app::build_info::get_for_version(env!("CARGO_PKG_VERSION")),
@@ -9364,6 +9483,7 @@ async fn run_service_standalone(
             Arc::new(extensions)
         },
         write_barrier: Arc::new(write_barrier),
+        state_tasks: Default::default(),
         started_at: Instant::now(),
         started_at_iso: lillux::time::iso8601_now(),
         catalog_health: state::CatalogHealth {
@@ -9371,7 +9491,7 @@ async fn run_service_standalone(
             missing_services: vec![],
         },
         services,
-        service_descriptors: service_descriptors(),
+        service_descriptors: ryeosd::route_composition::service_descriptors(),
         node_config: node_config_snapshot.clone(),
         external_placement_backends: Arc::new(
             external_artifacts.placement_backends.with_guest_runtime_upload_source(Arc::new(
@@ -10882,6 +11002,7 @@ mod node_capability_report_reader_tests {
             capacity: Default::default(),
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+            secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
         };
         report
             .sign(identity.signing_key())
@@ -11010,5 +11131,40 @@ mod node_capability_report_reader_tests {
             ryeos_app::node_requirement_admission::is_report_unreadable(&error),
             "{error:#}"
         );
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
+#[cfg(test)]
+mod quarantine_settlement_order_tests {
+    /// Both start paths hold the state lock, then settle node-config
+    /// quarantine leftovers, and only then load node configuration. The
+    /// production text excludes comments, strings and test modules, so the
+    /// markers match code only.
+    #[test]
+    fn node_config_leftovers_settle_before_the_first_node_config_load() {
+        let production =
+            super::rust_source_text::production_text("daemon main", include_str!("main.rs"));
+        let settle = "settle_node_config_quarantine_leftovers(";
+        let lock_markers = [
+            "let state_lock = state_lock::StateLock::acquire_with_timeout(",
+            "let standalone_state_lock = Arc::new(",
+        ];
+        let load_markers = [
+            "bootstrap::load_node_config_two_phase_with_host_runtime(",
+            "bootstrap::load_node_config_two_phase_standalone(",
+        ];
+        for (lock, load) in lock_markers.iter().zip(load_markers) {
+            let lock_at = production.find(lock).expect(lock);
+            let settle_at = production[lock_at..]
+                .find(settle)
+                .expect("settle after lock")
+                + lock_at;
+            let load_at = production.find(load).expect(load);
+            assert!(lock_at < settle_at && settle_at < load_at, "{load}");
+        }
     }
 }

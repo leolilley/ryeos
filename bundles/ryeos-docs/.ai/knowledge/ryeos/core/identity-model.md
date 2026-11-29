@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-22T00:22:30Z:be0025b1deb5eeef03307c8aaf5689d4a406fc4703a34efcb61955ad183d820d:w8xvikxxtIaD3TstdwOIvuW6GYw9jMB7gPTUneyd1vrnp4ZQJGz02+m0N8w+/NOIfl45aIL7x8Mog6NkPaQeAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T07:06:51Z:ca8d97482e427c860f27e4f5bf0399c05506076834fa435c01aa5551fa8a623e:8LG/HXU9TjKB2D6qP8pLIKiIPPhGj74563E6RpiCNrsFxlcA3H2zBYf/dUbesIa/nW7WW8oRxCAuNmVaqk2BAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -164,7 +164,7 @@ state:
 | Bundle registrations | `<system>/.ai/node/bundles/` | node key |
 | Any other node config under the app root (routes, commands, external execution, runtime snapshots) | `<system>/.ai/node/<section>/` | node key |
 | Authorized-key grants | `<system>/.ai/node/auth/authorized_keys/` | node key |
-| Init completion record | `<system>/.ai/config/onboarding/init-completion.json` | the operator key when `ryeos init` runs in the operator's process; the node key when the node reseals it, carrying the operator-signed offline request that authorized the change (or no request, after a live bundle install or removal) |
+| Init completion record | `<system>/.ai/config/onboarding/init-completion.json` | the operator key when `ryeos init` runs in the operator's process; the node key when the node reseals it, carrying the operator-signed offline request that authorized the change (or no request, after a stopped-node bundle install or removal, or a staged bundle applied at start) |
 | Offline operation requests | request envelope | the local operator key, or an operator granted by the node |
 
 **Node-signed documents that record the operator's consent.** The daemon holds
@@ -266,13 +266,20 @@ in its `authorized_keys` row.
 
 ### Naming principals across nodes
 
-A principal is its key fingerprint, `fp:<64 lowercase hex>`, on every node:
+A key is named by its fingerprint, `fp:<64 lowercase hex>`, on every node:
 request authentication, grants, thread records and per-principal storage keys
 all use that one spelling, and a handler that takes a principal from input
 accepts nothing else (`principal_storage_key` refuses any other form). A site
 is `site:<name>`. A principal that arrives from another site is shown as
 `fp:<hex>@site:<origin>` when its grant records an origin; that string is for
 display and is never parsed back into authority.
+
+An owner is a different name: the principal that owns projects,
+`pid:v1:<sha256 of the key's inception record>`. Every key in a key's rotation
+lineage speaks for the same owner, and so does a key joined to it by a key
+link (see the CLI reference, "Rotation and keys"). A link carries ownership
+only, never scope, and expires. A key with neither lineage nor link is its own
+owner.
 
 A grant's `label` is free text for people. Two grants may share a label and
 stay distinct, and code never matches on a label. The configured operator's
