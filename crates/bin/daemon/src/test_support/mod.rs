@@ -1116,7 +1116,7 @@ impl DaemonHarness {
 
     /// Like [`start_fast_with`], but under the authored Development
     /// composition, which adds central-auth, environment-qualification, the
-    /// Render sandbox adapter and the claude-code worker bundle.
+    /// Render sandbox adapter and the hosted coding worker bundles.
     pub async fn start_fast_development_with<S, F>(
         plant: S,
         tweak: F,
@@ -1195,6 +1195,29 @@ impl DaemonHarness {
             Some(user_key),
             FastBundleSelection::CoreKnowledge,
             |_state_path, _user_space, _fixture| Ok(()),
+            |_| {},
+        )
+        .await
+    }
+
+    /// [`start_fast_core_knowledge_with_node_and_user_keys`] with a `plant`
+    /// step that runs after the profile's policy generation is written and
+    /// before the initialization is sealed, so a test can replace one policy
+    /// member (re-signed with the fixture's node key) and have the sealed
+    /// generation carry it.
+    pub async fn start_fast_core_knowledge_with_node_and_user_keys_and_plant<S>(
+        node_key: SigningKey,
+        user_key: SigningKey,
+        plant: S,
+    ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
+    where
+        S: FnOnce(&Path, &Path, &fast_fixture::FastFixture) -> anyhow::Result<()>,
+    {
+        Self::start_fast_with_optional_identities(
+            Some(node_key),
+            Some(user_key),
+            FastBundleSelection::CoreKnowledge,
+            plant,
             |_| {},
         )
         .await
