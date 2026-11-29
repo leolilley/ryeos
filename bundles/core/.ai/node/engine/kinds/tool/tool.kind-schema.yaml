@@ -1,5 +1,7 @@
-# ryeos:signed:2026-11-28T02:49:24Z:3dc7435cba2e4ea6406e433e17bd0124f45874de89929f575c5e521e981fe725:V8r1mW9cAieeFaEX92cmWLw4QuFNdhwZkQ8g9XBgjTlBxyC5v8j4X05zkS0yI57NBOCtr9PEffA7xg7L1Dh1DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T08:12:50Z:48c9a66a0a3cdfffa46c6504e9043cca8bf2f8a10005824321c078a11a11b821:XuyDk2t8ANwVwDH+Xkh+YZjM42hjZLcYndBkY/eawrWjUEFIGT9l50xfSeGP51aBBG4GT3STNOesqp5TBVLICw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/tool"
+# Items of this kind act only when a caller invokes them, under that caller's own grants.
+activation: invoked
 version: "1.7.0"
 location:
   directory: tools
