@@ -670,6 +670,10 @@ pub(crate) async fn spawn_detached_child(
         prepared.launch_metadata(),
         &initial_events,
     )?;
+    // The reservation is sealed and no child row exists: a restart here leaves
+    // exactly the unborn child that startup reconcile must birth or refuse.
+    #[cfg(feature = "crash-qualification-test-support")]
+    reach_detached_birth_crash_cut().await;
     state
         .threads
         .create_root_thread_with_events_and_launch_metadata(
@@ -926,6 +930,24 @@ fn settle_detached_pre_handoff_failure(
         crate::execution::launch::kick_follow_resume_if_ready(state, child_thread_id);
     }
     Ok(())
+}
+
+/// Park the spawning task forever at the sealed-but-unborn boundary when the
+/// qualification environment selects it, after announcing it on stderr. The
+/// harness SIGKILLs the daemon there, so no unwinding or settlement can run
+/// after the reservation's durable effects.
+#[cfg(feature = "crash-qualification-test-support")]
+async fn reach_detached_birth_crash_cut() {
+    const BOUNDARY: &str = "sealed_unborn";
+    let selected = std::env::var_os(ryeos_app::env_contract::DETACHED_BIRTH_TEST_CUT_ENV);
+    if selected.as_deref() != Some(std::ffi::OsStr::new(BOUNDARY)) {
+        return;
+    }
+    eprintln!(
+        "{}detached_birth:{BOUNDARY}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    std::future::pending::<()>().await;
 }
 
 /// The answer a detached operation gives when startup reconcile stored why its
