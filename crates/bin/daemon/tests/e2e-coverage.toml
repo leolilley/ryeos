@@ -152,6 +152,10 @@ covers = ["ryeos-codex-external-configuration", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
 authority = true
 
+[tests.delegate_e2e]
+covers = ["ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-provider-contract", "ryeos-runtime"]
+authority = true
+
 [tests.directive_compaction_crash_e2e]
 covers = ["lillux", "ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/state/ryeos-state/src/chain/**", "crates/state/ryeos-state/src/projection/**"]
