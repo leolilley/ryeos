@@ -314,6 +314,9 @@ jobs:
       - name: Check deterministic AUR metadata preparation
         run: ./scripts/release/test-prepare-aur.sh
 
+      - name: Check the release archive installer
+        run: ./deploy/install/test-ryeos-install.sh
+
       - name: Check deterministic official bundle packaging
         run: ./scripts/release/test-package-bundle-artifact.sh
 
