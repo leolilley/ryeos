@@ -924,6 +924,59 @@ class RustCacheSteps(unittest.TestCase):
         self.assertTrue(any(file.parent.name != "workflows" for file in self.workflow_files()))
 
 
+class AcknowledgedAdvisoryNeedsStableToolchain(unittest.TestCase):
+    """RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, AVX-512 backend) is ignored in
+    deny.toml because that backend compiles only under a nightly rustc and every
+    build here uses a pinned stable toolchain (X-50). The ignore holds only
+    while that stays true: it fails when a toolchain pin names a non-numeric
+    channel or a workflow sets RUSTC_BOOTSTRAP."""
+
+    ADVISORY = "RUSTSEC-2026-0620"
+
+    def violations(self, deny_text: str, toolchain_text: str, workflows: dict[str, str]) -> list[str]:
+        if not any(self.ADVISORY in line and not line.lstrip().startswith("#") for line in deny_text.split("\n")):
+            return []
+        out = []
+        numeric = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        for line in toolchain_text.split("\n"):
+            match = re.match(r"\s*channel\s*=\s*\"([^\"]*)\"", line)
+            if match and not numeric.match(match.group(1)):
+                out.append(f"rust-toolchain.toml names the channel `{match.group(1)}`")
+        for name, text in workflows.items():
+            for number, line in enumerate(text.split("\n"), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                if "RUSTC_BOOTSTRAP" in line:
+                    out.append(f"{name}:{number} sets RUSTC_BOOTSTRAP")
+                match = re.match(r"\s*-?\s*toolchain:\s*['\"]?([^'\"\s#]+)", line)
+                if match and not numeric.match(match.group(1)):
+                    out.append(f"{name}:{number} names the toolchain `{match.group(1)}`")
+        return out
+
+    def test_the_tree_keeps_the_ignore_true(self):
+        deny = (TOP / "deny.toml").read_text()
+        toolchain = (TOP / "rust-toolchain.toml").read_text()
+        github = TOP / ".github"
+        workflows = {
+            str(file.relative_to(TOP)): file.read_text()
+            for file in sorted([*github.rglob("*.yml"), *github.rglob("*.yaml")])
+        }
+        self.assertGreaterEqual(len(workflows), 2, "the scan must find the workflow files")
+        self.assertIn(self.ADVISORY, deny, "the guard is tied to the ignore entry")
+        self.assertEqual(self.violations(deny, toolchain, workflows), [])
+
+    def test_the_scan_flags_a_nightly_pin_and_a_bootstrap_override(self):
+        deny = '    "RUSTSEC-2026-0620",\n'
+        self.assertEqual(self.violations(deny, 'channel = "1.95.0"\n', {"w": "toolchain: 1.95.0\n"}), [])
+        self.assertEqual(len(self.violations(deny, 'channel = "nightly"\n', {})), 1)
+        self.assertEqual(len(self.violations(deny, 'channel = "1.95.0"\n', {"w": "      toolchain: nightly-2026-11-01\n"})), 1)
+        self.assertEqual(len(self.violations(deny, 'channel = "1.95.0"\n', {"w": "        RUSTC_BOOTSTRAP: 1\n"})), 1)
+        self.assertEqual(len(self.violations(deny, 'channel = "stable"\n', {})), 1)
+
+    def test_the_scan_is_silent_once_the_ignore_is_gone(self):
+        self.assertEqual(self.violations("# RUSTSEC-2026-0620 removed\n", 'channel = "nightly"\n', {"w": "RUSTC_BOOTSTRAP: 1\n"}), [])
+
+
 class UnsignedItems(unittest.TestCase):
     """Every YAML item under .ai/ or bundles/*/.ai/ carries a signature header
     (X-42: two committed-unsigned configs broke a release step). The exceptions
