@@ -38,9 +38,28 @@ pub enum UnmetRequirement {
         installed: String,
     },
     #[error(
+        "{DEPENDENCY_UNSATISFIABLE}: `{bundle}` requires bundle `{name}` {version}, and `{name}` is installed but not admitted on this node: {reason}"
+    )]
+    DependencyNotAdmitted {
+        bundle: String,
+        name: String,
+        version: String,
+        reason: String,
+    },
+    #[error(
         "{MISSING_KIND}: `{bundle}` requires kind `{kind}`, which no bundle installed on this node provides"
     )]
     MissingKind { bundle: String, kind: String },
+}
+
+/// What this node has under one installed bundle's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Installed {
+    /// Loaded at boot, with the version its verified manifest declares.
+    Admitted { version: String },
+    /// Registered but not running: the boot loader leaves it out, or its
+    /// manifest does not verify. It satisfies no requirement.
+    NotAdmitted { reason: String },
 }
 
 impl UnmetRequirement {
@@ -48,20 +67,23 @@ impl UnmetRequirement {
     pub fn code(&self) -> &'static str {
         match self {
             Self::MissingDependency { .. } => MISSING_DEPENDENCY,
-            Self::DependencyUnsatisfiable { .. } => DEPENDENCY_UNSATISFIABLE,
+            Self::DependencyUnsatisfiable { .. } | Self::DependencyNotAdmitted { .. } => {
+                DEPENDENCY_UNSATISFIABLE
+            }
             Self::MissingKind { .. } => MISSING_KIND,
         }
     }
 }
 
-/// Refuse `manifest` when a bundle it requires is not installed at a
-/// satisfying version (`installed` maps each installed bundle's name to its
-/// declared version, core included), or when a kind it requires or uses,
-/// other than one it provides itself, is not one `kind_known` admits.
+/// Refuse `manifest` when a bundle it requires is not installed and admitted
+/// at a satisfying version (`installed` maps each registered bundle's name to
+/// what this node has under it, core included; a bundle not admitted satisfies
+/// nothing), or when a kind it requires or uses, other than one it provides
+/// itself, is not one `kind_known` admits.
 /// Requirements are checked in the manifest's order, then kinds.
 pub fn refuse_unmet_requirements(
     manifest: &BundleManifest,
-    installed: &BTreeMap<String, String>,
+    installed: &BTreeMap<String, Installed>,
     kind_known: &dyn Fn(&str) -> bool,
 ) -> Result<(), UnmetRequirement> {
     for requirement in &manifest.requires_bundles {
@@ -73,7 +95,15 @@ pub fn refuse_unmet_requirements(
                     version: requirement.version.clone(),
                 });
             }
-            Some(version) if !requirement.is_satisfied_by(version) => {
+            Some(Installed::NotAdmitted { reason }) => {
+                return Err(UnmetRequirement::DependencyNotAdmitted {
+                    bundle: manifest.name.clone(),
+                    name: requirement.name.clone(),
+                    version: requirement.version.clone(),
+                    reason: reason.clone(),
+                });
+            }
+            Some(Installed::Admitted { version }) if !requirement.is_satisfied_by(version) => {
                 return Err(UnmetRequirement::DependencyUnsatisfiable {
                     bundle: manifest.name.clone(),
                     name: requirement.name.clone(),
@@ -81,7 +111,7 @@ pub fn refuse_unmet_requirements(
                     installed: version.clone(),
                 });
             }
-            Some(_) => {}
+            Some(Installed::Admitted { .. }) => {}
         }
     }
     for kind in manifest
@@ -122,10 +152,17 @@ mod tests {
         manifest
     }
 
-    fn installed() -> BTreeMap<String, String> {
+    fn installed() -> BTreeMap<String, Installed> {
         [("core", "0.5.0"), ("knowledge", "0.5.0")]
             .into_iter()
-            .map(|(name, version)| (name.to_owned(), version.to_owned()))
+            .map(|(name, version)| {
+                (
+                    name.to_owned(),
+                    Installed::Admitted {
+                        version: version.to_owned(),
+                    },
+                )
+            })
             .collect()
     }
 
@@ -166,7 +203,12 @@ mod tests {
     #[test]
     fn an_installed_version_that_is_not_comparable_satisfies_nothing() {
         let mut odd = installed();
-        odd.insert("knowledge".into(), "0.5.0-dev".into());
+        odd.insert(
+            "knowledge".into(),
+            Installed::Admitted {
+                version: "0.5.0-dev".into(),
+            },
+        );
         let refusal =
             refuse_unmet_requirements(&manifest(&[("knowledge", "^0.5")], &[]), &odd, &known)
                 .unwrap_err();
@@ -186,5 +228,30 @@ mod tests {
         let mut provides = manifest(&[], &["graph"]);
         provides.provides_kinds = vec!["graph".into()];
         refuse_unmet_requirements(&provides, &installed(), &known).unwrap();
+    }
+
+    #[test]
+    fn a_bundle_that_is_registered_but_not_admitted_satisfies_nothing() {
+        for reason in [
+            "the boot loader leaves it out: publication_lane_policy_unavailable",
+            "its manifest does not verify: signature mismatch",
+        ] {
+            let mut held = installed();
+            held.insert(
+                "pulled".into(),
+                Installed::NotAdmitted {
+                    reason: reason.into(),
+                },
+            );
+            let refusal =
+                refuse_unmet_requirements(&manifest(&[("pulled", "1")], &[]), &held, &known)
+                    .unwrap_err();
+            assert_eq!(refusal.code(), DEPENDENCY_UNSATISFIABLE);
+            assert!(refusal.to_string().contains("not admitted"), "{refusal}");
+            assert!(refusal.to_string().contains(reason), "{refusal}");
+            // A bundle that does not require it is not held back by it.
+            refuse_unmet_requirements(&manifest(&[("knowledge", "^0.5")], &[]), &held, &known)
+                .unwrap();
+        }
     }
 }

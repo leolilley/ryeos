@@ -642,30 +642,48 @@ async fn check_lane_before_fetch(
     .map_err(LaneCheckError::Unmet)
 }
 
-/// Each bundle registered on this node, by name, with the version its
-/// verified manifest declares. A laned bundle the boot loader skipped is
-/// still registered and counted.
+/// What this node has under each registered bundle's name. A bundle the boot
+/// loader loads is admitted at the version its verified manifest declares. A
+/// laned bundle it leaves out, or one whose manifest does not verify, is
+/// registered but not admitted: it is not running, so it satisfies no
+/// requirement, and it holds back only a pull that requires it.
 fn installed_bundle_versions(
     state: &AppState,
-) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+) -> anyhow::Result<std::collections::BTreeMap<String, ryeos_bundle::requirements::Installed>> {
+    use ryeos_bundle::requirements::Installed;
     let trust_store = &state.engine.node_trust_store;
-    let records = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+    let (loaded, skipped) = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
         app_root: &state.config.app_root,
         trust_store,
     }
-    .load_registrations()?;
-    records
+    .load_bundle_section_reporting_skipped()?;
+    let mut installed: std::collections::BTreeMap<String, Installed> = loaded
         .into_iter()
         .map(|record| {
-            let manifest = ryeos_bundle::manifest::load_verified_manifest(
+            let held = match ryeos_bundle::manifest::load_verified_manifest(
                 &record.path.join(ryeos_engine::AI_DIR),
                 &record.name,
                 trust_store,
-            )
-            .with_context(|| format!("verify installed bundle `{}`", record.name))?;
-            Ok((record.name, manifest.manifest.version))
+            ) {
+                Ok(verified) => Installed::Admitted {
+                    version: verified.manifest.version,
+                },
+                Err(error) => Installed::NotAdmitted {
+                    reason: format!("its manifest does not verify: {error:#}"),
+                },
+            };
+            (record.name, held)
         })
-        .collect()
+        .collect();
+    for left_out in skipped {
+        installed.insert(
+            left_out.name,
+            Installed::NotAdmitted {
+                reason: format!("the boot loader leaves it out: {}", left_out.code),
+            },
+        );
+    }
+    Ok(installed)
 }
 
 /// The statement the stage and the apply return about a publication-lane
