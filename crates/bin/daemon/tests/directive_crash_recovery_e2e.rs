@@ -1813,6 +1813,15 @@ async fn orderly_stop_during_a_successor_launch_closes_clean_and_the_successor_r
         .expect("an orderly stop with a successor launch in flight exits 0");
     execute.abort();
     let stderr = harness.stderr_so_far();
+    // Timing evidence for the log: the shutdown lines with their timestamps.
+    for line in stderr.lines().filter(|line| {
+        line.contains("shutdown")
+            || line.contains("state_tasks")
+            || line.contains("successor launch")
+            || line.contains("scheduler database")
+    }) {
+        eprintln!("[successor-stop] {line}");
+    }
     for refused in [
         "scheduler database close did not complete",
         "still has service owners",
