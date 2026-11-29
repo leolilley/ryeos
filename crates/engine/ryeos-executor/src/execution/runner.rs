@@ -9951,46 +9951,55 @@ async fn run_existing_recovered_thread(
     let bg_runtime_state_dir = state.config.app_root.clone();
     let bg_isolation_workspace =
         process_isolation_workspace(process_project_class(&params.provenance), &effective_path);
-    tokio::spawn(dispatch_detached_bg_task(
-        bg_state,
-        bg_thread_id,
-        bg_chain_root_id,
-        bg_resolved,
-        bg_prepared_plan,
-        bg_engine,
-        bg_secret_env,
-        bg_protocol_env_bindings,
-        bg_stdout_shape,
-        bg_acting_principal,
-        bg_pre_tree_hash,
-        bg_pre_policy_hash,
-        bg_resume_snapshot_hash,
-        bg_tree_publication,
-        bg_project_path,
-        bg_project_authority,
-        bg_candidate_operation_authority,
-        bg_state_root,
-        bg_isolation_workspace,
-        bg_isolation_project_authority,
-        bg_isolation_immutable_project,
-        bg_isolation_live_access_authority,
-        bg_bundle_state_home,
-        isolation_daemon_socket_path,
-        bg_temp_dir,
-        bg_process_input_dir,
-        bg_skip_resume_snapshot_pin,
-        bg_terminal_publication,
-        bg_external_realizations,
-        bg_source_closure,
-        bg_runtime_state_dir,
-        None,
-        dispatch_kind,
-        Some(prior_status),
-        bg_cb_token,
-        bg_tat_token,
-        Some(resume_claim),
-        false,
-    ));
+    // Spawned through the state-task tracker so shutdown joins it. A spawn
+    // refused after close drops the future and with it `resume_claim`, which
+    // releases the launch claim, so the thread is recovered at the next start.
+    if state
+        .state_tasks
+        .spawn(dispatch_detached_bg_task(
+            bg_state,
+            bg_thread_id,
+            bg_chain_root_id,
+            bg_resolved,
+            bg_prepared_plan,
+            bg_engine,
+            bg_secret_env,
+            bg_protocol_env_bindings,
+            bg_stdout_shape,
+            bg_acting_principal,
+            bg_pre_tree_hash,
+            bg_pre_policy_hash,
+            bg_resume_snapshot_hash,
+            bg_tree_publication,
+            bg_project_path,
+            bg_project_authority,
+            bg_candidate_operation_authority,
+            bg_state_root,
+            bg_isolation_workspace,
+            bg_isolation_project_authority,
+            bg_isolation_immutable_project,
+            bg_isolation_live_access_authority,
+            bg_bundle_state_home,
+            isolation_daemon_socket_path,
+            bg_temp_dir,
+            bg_process_input_dir,
+            bg_skip_resume_snapshot_pin,
+            bg_terminal_publication,
+            bg_external_realizations,
+            bg_source_closure,
+            bg_runtime_state_dir,
+            None,
+            dispatch_kind,
+            Some(prior_status),
+            bg_cb_token,
+            bg_tat_token,
+            Some(resume_claim),
+            false,
+        ))
+        .is_err()
+    {
+        return Ok(RecoveryLaunchOutcome::Skipped("admission_closed"));
+    }
 
     Ok(RecoveryLaunchOutcome::Enqueued)
 }

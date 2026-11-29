@@ -389,12 +389,13 @@ async fn redrive_created_operator_successor(
     let task_id = successor_id.to_string();
     let st = (**state).clone();
     let (handoff, ready) = ryeos_executor::execution::launch::LaunchHandoff::channel();
-    let task = tokio::spawn(async move {
+    let task = state.state_tasks.spawn(async move {
         ryeos_executor::execution::launch::launch_prepared_operator_successor(
             st, &task_id, prepared, &handoff,
         )
         .await
-    });
+    })
+        .map_err(|_| HandlerError::Internal("the daemon is shutting down; the operator successor stays created and recovers at the next start".to_string()))?;
     let ready_thread_id = await_operator_handoff(task, ready).await?;
     if ready_thread_id != successor_id {
         return Err(HandlerError::Internal(
@@ -1132,12 +1133,13 @@ pub async fn handle(
             let task_id = successor_id.clone();
             let st = (*state).clone();
             let (handoff, ready) = ryeos_executor::execution::launch::LaunchHandoff::channel();
-            let task = tokio::spawn(async move {
+            let task = state.state_tasks.spawn(async move {
                 ryeos_executor::execution::launch::launch_prepared_operator_successor(
                     st, &task_id, prepared, &handoff,
                 )
                 .await
-            });
+            })
+        .map_err(|_| HandlerError::Internal("the daemon is shutting down; the operator successor stays created and recovers at the next start".to_string()))?;
             let ready_thread_id = await_operator_handoff(task, ready).await?;
             if ready_thread_id != successor_id {
                 return Err(HandlerError::Internal(
