@@ -1151,7 +1151,7 @@ const ENTRY_KEYS: &[&str] = &[
 
 /// Most gaps the list below may hold. Lower it when a gap is removed; raising
 /// it is a reviewed edit.
-const GAP_CEILING: usize = 101;
+const GAP_CEILING: usize = 83;
 
 /// Classifications that do not hold on this tree yet: (service, check that
 /// fails, what does not hold and what is owed, the fixing branch, date listed).
@@ -1217,13 +1217,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "2026-11-29",
     ),
     (
-        "bundle-release/authority-measure",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
         "bundle-release/catalog-remote-publish",
         "no_operator_check",
         "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
@@ -1238,48 +1231,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "2026-11-29",
     ),
     (
-        "bundle-release/core-seed-build",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/core-seed-capture",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/core-seed-inspect",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/core-seed-qualify",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/generation-build",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/generation-capture",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
         "bundle-release/generation-finalize",
         "no_operator_check",
         "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
@@ -1287,24 +1238,10 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "2026-11-29",
     ),
     (
-        "bundle-release/generation-qualify",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
         "bundle-release/genesis-set-compose",
         "no_operator_check",
         "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
         "none",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/input-inspect",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
         "2026-11-29",
     ),
     (
@@ -1333,27 +1270,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "no_operator_check",
         "the handler is the generic release handler, which ignores its context and has no operator check; the empty disclosure block refuses only the answer; owed: the generic release handler requires the admitted operator",
         "none",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/submit",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/substrate-build",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
-        "bundle-release/substrate-qualify",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
         "2026-11-29",
     ),
     (
@@ -1427,13 +1343,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "2026-11-29",
     ),
     (
-        "events/chain_replay",
-        "filter_absent:ctx.is_owner(",
-        "only the chain root's owner is checked; events of descendant threads requested by other principals are returned (`ctx.is_owner(` per event is not called)",
-        "work/ih2-chain-replay-owner",
-        "2026-11-29",
-    ),
-    (
         "external-content/qualify-content",
         "no_operator_check",
         "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
@@ -1448,24 +1357,10 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "2026-11-29",
     ),
     (
-        "external-execution/settle-unknown-allocation",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
-        "2026-11-29",
-    ),
-    (
         "federation/capabilities",
         "public_tier_not_ruled_keyless",
         "the item still declares a public (keyless) tier but is not in the ruled keyless set",
         "work/ih2-keyless-services",
-        "2026-11-29",
-    ),
-    (
-        "maintenance/gc",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run",
-        "work/ih2-act-before-refusal",
         "2026-11-29",
     ),
     (
@@ -1529,13 +1424,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "no_operator_check",
         "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
         "none",
-        "2026-11-29",
-    ),
-    (
-        "project/status",
-        "filter_absent:admit_handler_live_path(",
-        "the project path is read and canonicalized without admission: `admit_handler_live_path(` is not called",
-        "work/ih77-path-admission",
         "2026-11-29",
     ),
     (
@@ -1697,20 +1585,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "no_operator_check",
         "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
         "none",
-        "2026-11-29",
-    ),
-    (
-        "revisions/get",
-        "filter_absent:admit_handler_live_path(",
-        "the project path is read from node disk without admission: `admit_handler_live_path(` is not called by the handler; the fix adds a helper that handler_fns must then name",
-        "work/ih77-path-admission",
-        "2026-11-29",
-    ),
-    (
-        "revisions/list",
-        "filter_absent:admit_handler_live_path(",
-        "the project path is read from node disk without admission: `admit_handler_live_path(` is not called by the handler; the fix adds a helper that handler_fns must then name",
-        "work/ih77-path-admission",
         "2026-11-29",
     ),
     (

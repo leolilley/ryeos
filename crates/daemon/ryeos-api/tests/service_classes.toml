@@ -916,12 +916,12 @@ filter = ["named_remote_client("]
 
 [services."revisions/get"]
 class = "owner_filtered"
-handler_fns = ["get"]
+handler_fns = ["get", "admit_project_root"]
 filter = ["admit_handler_live_path("]
 
 [services."revisions/list"]
 class = "owner_filtered"
-handler_fns = ["list"]
+handler_fns = ["list", "admit_project_root"]
 filter = ["admit_handler_live_path("]
 
 [services."scheduler/deregister"]
