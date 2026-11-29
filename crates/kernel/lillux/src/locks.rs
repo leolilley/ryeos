@@ -1394,4 +1394,69 @@ mod tests {
         assert!(result.is_err());
         assert!(!outside.join("nested").exists());
     }
+
+    // A lock dropped while another thread holds the protected fork window has
+    // its descriptor close deferred. Its re-acquisition must still never be
+    // refused as held: acquisition first takes the fork-sensitive lease, which
+    // waits for the window, and the window reopens only after every deferred
+    // close has settled. No timing is asserted: the re-acquire can't report
+    // before the window reopens, and every wait is bounded.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_lock_dropped_in_a_closed_fork_window_is_reacquired_once_the_window_reopens() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        const NAME: &str =
+            "a_lock_dropped_in_a_closed_fork_window_is_reacquired_once_the_window_reopens";
+        if !crate::exec::fork_creation_custody_tests::run_isolated_in(module_path!(), NAME) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.lock");
+        let lock = ExactExclusiveFileLock::acquire(&path).unwrap();
+
+        let window = crate::exec::quiesce_fork_sensitive_descriptors(
+            Instant::now() + Duration::from_secs(5),
+        )
+        .expect("the fork window must be available");
+        // Dropped with the window closed: the descriptor close is deferred.
+        drop(lock);
+
+        let window_open = Arc::new(AtomicBool::new(false));
+        let (sender, receiver) = mpsc::channel();
+        let reacquirer = {
+            let path = path.clone();
+            let window_open = Arc::clone(&window_open);
+            std::thread::spawn(move || {
+                let result = ExactExclusiveFileLock::acquire(&path).map(drop);
+                let _ = sender.send((
+                    result.map_err(|e| format!("{e:#}")),
+                    window_open.load(Ordering::SeqCst),
+                ));
+            })
+        };
+
+        // While the window is closed the re-acquire has not returned.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(
+            matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty)),
+            "a re-acquire returned while the fork window was closed"
+        );
+
+        window_open.store(true, Ordering::SeqCst);
+        drop(window);
+
+        let (result, saw_open) = receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the re-acquire must finish once the window reopens");
+        assert!(
+            saw_open,
+            "the re-acquire returned before the window reopened"
+        );
+        result.expect("a lock dropped in a closed window is free once the window reopens");
+        reacquirer.join().unwrap();
+    }
 }
