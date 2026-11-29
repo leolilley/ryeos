@@ -541,20 +541,9 @@ mod tests {
         // and dropped here: lillux defers the close of a registered lock
         // descriptor while any thread of the process is spawning a child, so a
         // released flock can outlive its drop and refuse the next acquisition
-        // as held by another process under plain `cargo test`.
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            let lock_path = default_lock_path(&config.app_root);
-            let state_dir = lock_path.parent().unwrap();
-            std::fs::create_dir_all(state_dir).unwrap();
-            std::fs::set_permissions(state_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&lock_path)
-                .unwrap();
-        }
+        // as held by another process under plain `cargo test`. The state
+        // directory is the runtime directory made above.
+        lillux::atomic_fs::atomic_write_private(&default_lock_path(&config.app_root), b"").unwrap();
         drop(ryeos_state::CasMutationGuard::acquire_exclusive(&runtime).unwrap());
         Node { _tmp: tmp, config }
     }
