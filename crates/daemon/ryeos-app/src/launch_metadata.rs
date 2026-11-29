@@ -1600,7 +1600,27 @@ impl RuntimeLaunchMetadata {
             covering_authority: self.covering_authority.clone(),
             deadline_hold_back_ms: self.deadline_hold_back_ms,
             deadline_reserve_ms: self.deadline_reserve_ms,
-            ..Self::default()
+            // The seed is written by this build, in this build's format.
+            schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
+            // A continuation is part of the same admitted launch, so it keeps
+            // the policy generation that launch was admitted under.
+            admitted_policy_generation: self.admitted_policy_generation.clone(),
+            // A checkpoint directory belongs to one thread; launch preparation
+            // allocates the successor's own before it attaches.
+            checkpoint_dir: None,
+            // The successor's source is recorded by the continuation that
+            // attaches it, not by the seed.
+            continuation_source_thread_id: None,
+            // A runtime bootstrap is chosen for one successor by the caller
+            // that builds it (`with_continuation_runtime_bootstrap`).
+            continuation_runtime_bootstrap: None,
+            // Follow-child admission is owned by one concrete thread and is
+            // never copied to a different thread identity.
+            follow_parent_context: None,
+            follow_launch_window: None,
+            // Isolation is compiled against one concrete spawn; the successor
+            // receives its own when its launch plan is compiled.
+            isolation: None,
         }
     }
 
