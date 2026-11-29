@@ -1908,6 +1908,10 @@ impl OfflineHost for RecordingHost {
         None
     }
 
+    fn applies_daemon_start_only(&self) -> bool {
+        true
+    }
+
     fn scheduler_history_participant(
         &self,
         _app_root: &Path,
@@ -2106,6 +2110,10 @@ mod apply_staged {
     impl OfflineHost for StagingHost {
         fn image_seed(&self) -> Option<crate::offline_operation::host::ImageSeed> {
             None
+        }
+
+        fn applies_daemon_start_only(&self) -> bool {
+            true
         }
 
         fn scheduler_history_participant(
@@ -2546,12 +2554,182 @@ mod apply_staged {
     }
 
     #[test]
-    fn the_host_default_refuses_because_only_the_daemon_can_install() {
+    fn a_host_that_is_not_the_daemons_start_leaves_it_queued_and_uncounted() {
         let fx = fixture();
         let digest = stage(&fx, "site", b"hello");
-        fx.drop_request(&fx.sign(apply_body(&fx, "site", &digest, None)));
+        let request = fx.sign(apply_body(&fx, "site", &digest, None));
+        let request_digest = request.digest().unwrap();
+        fx.drop_request(&request);
+
         let report = fx.run();
         assert!(report.applied.is_empty());
+        assert_eq!(
+            report.stopped,
+            Some(StopReason::WaitsForDaemonStart {
+                operation: OPERATION.to_owned(),
+                request_digest: request_digest.clone(),
+            })
+        );
+        // Nothing was counted or recorded, and the request is still queued.
+        assert_eq!(fx.store.attempts(&request_digest), 0);
+        assert!(fx.store.load_pending(&request_digest).unwrap().is_none());
+        assert!(fx.refusals().is_empty());
+        assert!(fx.inbox_names().contains(&format!("{request_digest}.json")));
         assert_eq!(fx.ledger().last_sequence, 0);
+        assert!(
+            report.log_lines().iter().any(|line| line
+                == &format!(
+                    "offline-operations: waits for the daemon's start: {OPERATION} request {request_digest} is applied only by the daemon's own startup"
+                )),
+            "{:?}",
+            report.log_lines()
+        );
+
+        // The daemon's startup then reaches the handler, at its first attempt.
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(host.calls.get(), 1);
+        assert_eq!(receipt_result(&fx, &request)["outcome"], "applied");
     }
+
+    #[test]
+    fn a_fault_under_the_daemons_start_is_still_a_counted_failure() {
+        let fx = fixture();
+        let digest = stage(&fx, "site", b"hello");
+        let request = fx.sign(apply_body(&fx, "site", &digest, None));
+        let request_digest = request.digest().unwrap();
+        fx.drop_request(&request);
+        let report = run_with(&fx, &StagingHost::new(Behaviour::Fault));
+        assert!(
+            matches!(report.stopped, Some(StopReason::HandlerFailed { .. })),
+            "{:?}",
+            report.stopped
+        );
+        assert_eq!(fx.store.attempts(&request_digest), 1);
+        assert!(
+            report
+                .log_lines()
+                .iter()
+                .any(|line| line.starts_with(&format!(
+                    "offline-operations: stopped: handler failed: {OPERATION} request {request_digest}: "
+                ))),
+            "{:?}",
+            report.log_lines()
+        );
+    }
+
+    /// An inhibited node, with an apply queued before an inhibition clear,
+    /// both signed against the same head.
+    fn inhibited_with_apply_then_clear(fx: &Fixture) -> (SignedRequest, SignedRequest) {
+        let state_dir = RuntimeRoot::new(fx.path().to_path_buf()).state();
+        crate::lifecycle_marker::inhibit_restart(&state_dir, "test_inhibition", None).unwrap();
+        let digest = stage(fx, "site", b"hello");
+        let mut apply = apply_body(fx, "site", &digest, None);
+        apply.issued_at = stamp(-60);
+        let apply = fx.sign(apply);
+        let clear = fx.sign(fx.restart_body());
+        fx.drop_request(&apply);
+        fx.drop_request(&clear);
+        (apply, clear)
+    }
+
+    #[test]
+    fn the_start_pass_applies_a_start_gate_clear_past_a_daemon_only_request() {
+        let fx = fixture();
+        let (apply, clear) = inhibited_with_apply_then_clear(&fx);
+        let apply_digest = apply.digest().unwrap();
+        let clear_digest = clear.digest().unwrap();
+
+        // A host that is not the daemon's start: the clear is applied, so the
+        // start is not refused, and the apply it passed is refused stale with
+        // a detail saying why.
+        let report = fx.run();
+        assert_eq!(
+            report
+                .applied
+                .iter()
+                .map(|applied| applied.operation.as_str())
+                .collect::<Vec<_>>(),
+            ["node.allow-restart"]
+        );
+        let state_dir = RuntimeRoot::new(fx.path().to_path_buf()).state();
+        assert!(
+            crate::lifecycle_marker::read_restart_inhibition(&state_dir)
+                .unwrap()
+                .is_none()
+        );
+        let refusals = fx.refusals();
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert_eq!(refusals[0].body.request_digest, apply_digest);
+        assert_eq!(refusals[0].body.reason, RefusalReason::StaleLedgerHead);
+        assert!(
+            refusals[0].body.detail.contains(&format!(
+                "superseded by the start-gate clear node.allow-restart request {clear_digest}, applied on the start pass before the daemon ran; sign it again after the start"
+            )),
+            "{}",
+            refusals[0].body.detail
+        );
+        assert_eq!(fx.store.attempts(&apply_digest), 0);
+        assert!(fx.inbox_names().is_empty(), "{:?}", fx.inbox_names());
+    }
+
+    #[test]
+    fn the_daemons_start_keeps_the_earliest_issued_winner() {
+        let fx = fixture();
+        let (apply, clear) = inhibited_with_apply_then_clear(&fx);
+        let host = StagingHost::new(Behaviour::Install);
+        // apply-staged is authority-bearing: the round stops after it, and the
+        // clear signed against the old head is refused stale at the next
+        // evaluation, with no pass to name.
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(report.applied[0].operation, OPERATION);
+        assert_eq!(receipt_result(&fx, &apply)["outcome"], "applied");
+        let report = run_with(&fx, &host);
+        assert!(report.applied.is_empty());
+        let refusals = fx.refusals();
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert_eq!(refusals[0].body.request_digest, clear.digest().unwrap());
+        assert_eq!(refusals[0].body.reason, RefusalReason::StaleLedgerHead);
+        assert!(!refusals[0].body.detail.contains("superseded"));
+    }
+}
+
+#[test]
+fn every_stop_reason_has_a_typed_log_line() {
+    let line = |stopped: StopReason| {
+        let report = ApplyReport {
+            stopped: Some(stopped),
+            ..ApplyReport::default()
+        };
+        report.log_lines().pop().unwrap()
+    };
+    assert_eq!(
+        line(StopReason::AuthorityBearingApplied("node.x".to_owned())),
+        "offline-operations: stopped after authority-bearing node.x: further requests wait for the next startup"
+    );
+    assert_eq!(
+        line(StopReason::AloneDeferred("node.x".to_owned())),
+        "offline-operations: waits for a later startup: node.x is applied alone and another request came first"
+    );
+    assert_eq!(
+        line(StopReason::WaitsForDaemonStart {
+            operation: "node.x".to_owned(),
+            request_digest: "abc".to_owned(),
+        }),
+        "offline-operations: waits for the daemon's start: node.x request abc is applied only by the daemon's own startup"
+    );
+    assert_eq!(
+        line(StopReason::TimeBudget),
+        "offline-operations: stopped: the startup's time budget is spent"
+    );
+    assert_eq!(
+        line(StopReason::HandlerFailed {
+            operation: "node.x".to_owned(),
+            request_digest: "abc".to_owned(),
+            error: "boom".to_owned(),
+        }),
+        "offline-operations: stopped: handler failed: node.x request abc: boom"
+    );
 }

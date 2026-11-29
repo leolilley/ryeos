@@ -438,6 +438,63 @@ async fn a_staged_bundle_is_installed_by_the_operators_signed_request_at_the_nex
     assert!(is_installed(&listing(&b).await, BUNDLE));
 }
 
+/// `ryeos start` applies the offline inbox in its own process before it
+/// checks for a restart inhibition. Only the daemon's startup applies a staged
+/// bundle, so that pass leaves the request queued, uncounted, and says it
+/// waits for the daemon's start. An inhibited node is refused right after the
+/// pass, so no daemon runs and the pass is all there is to see.
+#[tokio::test(flavor = "multi_thread")]
+async fn ryeos_start_leaves_an_apply_queued_and_uncounted_for_the_daemons_start() {
+    let (_a, mut b, _fixture, _publication, digest) = puller_with_a_stage().await;
+    let request_digest = queue_apply(&b, &arguments(&b, BUNDLE, &digest)).await;
+    b.stop_gracefully().await.expect("stop");
+    let state_dir = RuntimeRoot::new(b.state_path.clone()).state();
+    ryeos_node::lifecycle_marker::inhibit_restart(&state_dir, "test_inhibition", None)
+        .expect("inhibit the node");
+
+    let out = std::process::Command::new(common::ryeos_binary())
+        .arg("start")
+        .env("RYEOS_APP_ROOT", &b.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", b.user_space.path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run ryeos start");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!out.status.success(), "{text}");
+    assert!(text.contains("start refused"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "offline-operations: waits for the daemon's start: {OPERATION} request {request_digest}"
+        )),
+        "{text}"
+    );
+    assert!(!text.contains("HandlerFailed"), "{text}");
+    assert!(!text.contains("handler failed"), "{text}");
+
+    let store = state_dir.join("offline-operations");
+    assert!(
+        store
+            .join("inbox")
+            .join(format!("{request_digest}.json"))
+            .is_file(),
+        "the request left the inbox"
+    );
+    assert!(
+        !store
+            .join("attempts")
+            .join(format!("{request_digest}.json"))
+            .exists(),
+        "the start pass counted an attempt"
+    );
+    assert!(stage_dir(&b, &digest).is_dir(), "the stage was touched");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_apply_leaves_the_node_booting_without_the_bundle_and_says_why() {
     let (_a, mut b, fixture, _publication, digest) = puller_with_a_stage().await;
