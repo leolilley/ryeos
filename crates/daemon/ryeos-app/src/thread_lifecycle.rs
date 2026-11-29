@@ -67,7 +67,7 @@ pub use direct_execution::{
 };
 pub(crate) use direct_execution::{
     CompiledExternalDirectProgram, compile_external_direct_program, plan_hash_ignoring_run_bound,
-    validate_retained_external_direct_program,
+    retained_plan_matches_rederivation, validate_retained_external_direct_program,
 };
 #[cfg(test)]
 use sealed_request::SEALED_ROOT_EXECUTION_REQUEST_SCHEMA_VERSION;

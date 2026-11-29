@@ -1005,7 +1005,6 @@ fn prove_unguarded(
                         "qualification verifier retained a direct plan with a non-direct identity"
                     );
                 };
-                require_retained_plan_hash(execution_plan, recorded_plan_hash)?;
                 let without_plan_hash =
                     |identity: &ryeos_state::objects::AdmittedLaunchArtifactIdentity| {
                         let mut value = serde_json::to_value(identity)?;
@@ -1016,8 +1015,11 @@ fn prove_unguarded(
                     };
                 without_plan_hash(current_artifact_identity)?
                     == without_plan_hash(&capsule.artifact_identity)?
-                    && crate::thread_lifecycle::plan_hash_ignoring_run_bound(execution_plan)?
-                        == *current_plan
+                    && crate::thread_lifecycle::retained_plan_matches_rederivation(
+                        execution_plan,
+                        recorded_plan_hash,
+                        current_plan,
+                    )?
             }
             _ => false,
         };
@@ -5894,21 +5896,6 @@ pub(crate) fn verify_retained_qualification_guarded(
     Ok(())
 }
 
-/// A retained execution plan is the plan its capsule recorded the hash of.
-fn require_retained_plan_hash(
-    execution_plan: &serde_json::Value,
-    recorded_plan_hash: &str,
-) -> anyhow::Result<()> {
-    let canonical = lillux::canonical_json(execution_plan)?;
-    if lillux::sha256_hex(canonical.as_bytes()) != recorded_plan_hash {
-        return Err(QualificationRefused::stale(
-            "qualification verifier consistency failed: the retained execution plan does not \
-             match the capsule's recorded plan hash",
-        ));
-    }
-    Ok(())
-}
-
 fn require_verifier_consistency(field: &'static str, matches: bool) -> anyhow::Result<()> {
     if !matches {
         return Err(QualificationRefused::stale(format!(
@@ -5985,17 +5972,6 @@ mod tests {
             manifest["entries"][1]["mode"] = serde_json::json!(420);
             assert!(super::exact_runtime_member_hash(&manifest, "bin/codex").is_err());
         }
-    }
-
-    #[test]
-    fn a_retained_plan_must_match_the_capsules_recorded_hash() {
-        let plan = serde_json::json!({"nodes": [{"spec": {"cmd": "/a", "timeout_secs": 30}}]});
-        let recorded = lillux::sha256_hex(lillux::canonical_json(&plan).unwrap().as_bytes());
-        super::require_retained_plan_hash(&plan, &recorded).unwrap();
-        let other = serde_json::json!({"nodes": [{"spec": {"cmd": "/b", "timeout_secs": 30}}]});
-        let refusal = super::require_retained_plan_hash(&other, &recorded).unwrap_err();
-        let typed = super::QualificationRefused::find(&refusal).expect("typed refusal");
-        assert_eq!(typed.code(), super::QualificationRefused::STALE_CODE);
     }
 
     #[test]
