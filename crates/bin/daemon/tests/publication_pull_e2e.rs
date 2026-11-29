@@ -60,6 +60,7 @@ struct Publication {
     record_hash: String,
     node_fingerprint: String,
     url: String,
+    version: String,
 }
 
 async fn publish_on(a: &DaemonHarness, fixture: &FastFixture) -> Publication {
@@ -107,6 +108,7 @@ async fn publish_bundle_on(a: &DaemonHarness, fixture: &FastFixture, bundle: &st
         .to_owned();
     assert_eq!(record_hash, record.body_hash().unwrap());
     Publication {
+        version: result["bundle_version"].as_str().unwrap().to_owned(),
         url: format!("http://{}/published/{}", a.bind, record.id),
         id: record.id,
         record_hash,
@@ -359,4 +361,204 @@ async fn a_publication_signed_by_a_publisher_the_puller_does_not_trust_is_refuse
         signers_before,
         "the pull changed B's trust"
     );
+}
+
+/// The registry name every registry test pins.
+const REGISTRY: &str = "pub";
+
+fn puller_node_key() -> SigningKey {
+    SigningKey::from_bytes(&[0x5b; 32])
+}
+
+/// A puller whose registry pin (signed by its own node key) and optionally a
+/// seeded high-water are written before it starts.
+async fn start_puller_pinning(
+    registry_url: String,
+    pinned_fingerprint: String,
+    seeded_high_water: Option<(u64, String)>,
+) -> (DaemonHarness, FastFixture) {
+    DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
+        puller_node_key(),
+        SigningKey::from_bytes(&[0x5c; 32]),
+        move |app_root, _, _| {
+            ryeos_api::registry_pin::write_registry_pin(
+                app_root,
+                &puller_node_key(),
+                REGISTRY,
+                &registry_url,
+                &pinned_fingerprint,
+            )?;
+            if let Some((sequence, digest)) = &seeded_high_water {
+                let path = ryeos_api::registry_pin::high_water_path(app_root, REGISTRY)?;
+                let dir = path.parent().expect("high-water directory");
+                std::fs::create_dir_all(app_root.join(".ai/state"))?;
+                lillux::create_dir_exact_mode(dir, 0o700)?;
+                lillux::atomic_write_private(
+                    &path,
+                    json!({ "sequence": sequence, "entries_digest": digest })
+                        .to_string()
+                        .as_bytes(),
+                )?;
+            }
+            Ok(())
+        },
+    )
+    .await
+    .expect("start the pulling node with a registry pin")
+}
+
+fn high_water_file(b: &DaemonHarness) -> std::path::PathBuf {
+    ryeos_api::registry_pin::high_water_path(&b.state_path, REGISTRY).expect("high-water path")
+}
+
+fn assert_nothing_staged(b: &DaemonHarness) {
+    assert!(
+        dir_listing(&b.state_path.join(".ai/state/bundle-staging")).is_empty(),
+        "a refused pull staged something"
+    );
+    assert!(
+        !b.state_path.join(".ai/bundles").join(BUNDLE).exists(),
+        "a refused pull left a bundle behind"
+    );
+}
+
+async fn pull_by_name(b: &DaemonHarness, version: &str) -> (u16, Value) {
+    service(
+        b,
+        "service:bundle/pull",
+        json!({
+            "registry": REGISTRY,
+            "bundle": BUNDLE,
+            "version": version,
+        }),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_by_name_and_version_through_a_pinned_registry_stages_the_bundle() {
+    let (a, a_fixture) = start_publisher().await;
+    let publication = publish_on(&a, &a_fixture).await;
+    let (b, _b_fixture) = start_puller_pinning(
+        format!("http://{}", a.bind),
+        publication.node_fingerprint.clone(),
+        None,
+    )
+    .await;
+
+    let (status, staged) = pull_by_name(&b, &publication.version).await;
+    assert_eq!(status, 200, "{staged:#}");
+    let result = &staged["result"];
+    assert_eq!(result["status"], "staged", "{staged:#}");
+    assert_eq!(result["installed"], false, "{staged:#}");
+    assert_eq!(result["registry"], REGISTRY, "{staged:#}");
+    assert!(result["index_sequence"].is_u64(), "{staged:#}");
+    assert_eq!(result["index_entry_id"], publication.id, "{staged:#}");
+    assert!(
+        high_water_file(&b).is_file(),
+        "the pull did not record the index high-water"
+    );
+    assert!(
+        !b.state_path.join(".ai/bundles").join(BUNDLE).exists(),
+        "a staged pull put a bundle in the bundle root"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_by_name_of_an_unknown_version_is_refused_naming_the_versions() {
+    let (a, a_fixture) = start_publisher().await;
+    let publication = publish_on(&a, &a_fixture).await;
+    let (b, _b_fixture) = start_puller_pinning(
+        format!("http://{}", a.bind),
+        publication.node_fingerprint.clone(),
+        None,
+    )
+    .await;
+
+    let (status, refused) = pull_by_name(&b, "9.9.9").await;
+    assert_ne!(status, 200, "{refused:#}");
+    let text = refused.to_string();
+    assert!(text.contains("index_unknown_version"), "{refused:#}");
+    assert!(text.contains(&publication.version), "{refused:#}");
+    assert_nothing_staged(&b);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replayed_lower_index_is_refused_and_stages_nothing() {
+    let (a, a_fixture) = start_publisher().await;
+    let publication = publish_on(&a, &a_fixture).await;
+    let (b, _b_fixture) = start_puller_pinning(
+        format!("http://{}", a.bind),
+        publication.node_fingerprint.clone(),
+        Some((1000, "a".repeat(64))),
+    )
+    .await;
+    let before = std::fs::read(high_water_file(&b)).expect("the seeded high-water");
+
+    let (status, refused) = pull_by_name(&b, &publication.version).await;
+    assert_ne!(status, 200, "{refused:#}");
+    assert!(
+        refused.to_string().contains("index_rollback_refused"),
+        "{refused:#}"
+    );
+    assert_eq!(
+        std::fs::read(high_water_file(&b)).expect("the high-water"),
+        before,
+        "a refused replay changed the high-water"
+    );
+    assert_nothing_staged(&b);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_index_signed_by_another_key_is_refused() {
+    let (a, a_fixture) = start_publisher().await;
+    let publication = publish_on(&a, &a_fixture).await;
+    let (b, _b_fixture) =
+        start_puller_pinning(format!("http://{}", a.bind), "d".repeat(64), None).await;
+
+    let (status, refused) = pull_by_name(&b, &publication.version).await;
+    assert_ne!(status, 200, "{refused:#}");
+    assert!(
+        refused.to_string().contains("publication_node_mismatch"),
+        "{refused:#}"
+    );
+    assert!(
+        !high_water_file(&b).exists(),
+        "a refused index advanced the high-water"
+    );
+    assert_nothing_staged(&b);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_by_name_with_both_forms_is_refused() {
+    let (a, a_fixture) = start_publisher().await;
+    let publication = publish_on(&a, &a_fixture).await;
+    let (b, _b_fixture) = start_puller_pinning(
+        format!("http://{}", a.bind),
+        publication.node_fingerprint.clone(),
+        None,
+    )
+    .await;
+
+    let (status, refused) = service(
+        &b,
+        "service:bundle/pull",
+        json!({
+            "url": publication.url,
+            "node": format!("fp:{}", publication.node_fingerprint),
+            "expect": publication.record_hash,
+            "registry": REGISTRY,
+            "bundle": BUNDLE,
+            "version": publication.version,
+        }),
+    )
+    .await;
+    assert_eq!(status, 400, "{refused:#}");
+    assert!(
+        refused
+            .to_string()
+            .contains("publication_request_form_invalid"),
+        "{refused:#}"
+    );
+    assert_nothing_staged(&b);
 }
