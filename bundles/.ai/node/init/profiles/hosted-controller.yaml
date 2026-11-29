@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-28T08:59:26Z:6d31ff22232cf3bf1080c739ad6898c1987aa7ec349e415f17b2c1a3771d3f20:80TE9r055mt3koPkeofAFXbZJ2QQdpp+XIqAf0cSmCaMoBWfjlPSv3+KOkb09+0nLO9EYVB0sIjx91rALAYABw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T03:59:10Z:fb0225bf983f8df625fb77da2588d81c915a1148bfc67c9c4c3df010202d4fd1:MF1PYSEry2jnMKUNsgacwYZ1hRrthBdlSDEG5ZEv6MjGhoB3AMmpZGlQYAULXSCEI9cDCMCermcoz3GoVAfeDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -446,12 +446,13 @@ policies:
   # only one issued without an expiry. warn_before_secs (14 days) is how
   # early `ryeos node doctor` reports a grant as expiring.
   authorization:
-    schema: 1
+    schema: 2
     max_lifetime_secs:
       local_client: 31536000
       remote_node: 7776000
       remote_principal: 2592000
     warn_before_secs: 1209600
+    single_use_grant_max_lifetime_secs: 86400
   # Trust classes the operator admits for launch roots beyond each kind's
   # default, per kind (only what the kind schema lets an operator admit).
   launch_trust:

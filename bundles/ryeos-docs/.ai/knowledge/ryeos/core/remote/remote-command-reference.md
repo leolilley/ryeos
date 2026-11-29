@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T09:43:00Z:11b5feea94754c01c25f5bb6d20af3537c340b6ac1872399004ccbb0276ab924:AeEQiRwEHhDplRfPa6v1Wf5OaIaPc5qmFO9QRPS80eZ6kJf7icCeuHYKIOaWvhd4c72Vl1pZCxsq6zUvpChkCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T10:53:14Z:59f1e3f362b723a883834b94828061f675b2f5fbcb1925a8bed0bfbce2d6244a:xXj2dZnKLvYbHrZWkdlilZxa7DvsenyLu8Br8SLh5FbNPAiPLlfN0iPx7/HKtzDXr+XYtS8KJx3F0DQl4fd4Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]
@@ -42,7 +42,7 @@ call made by the node itself is signed by the node key alone.
 
 | Command | Local service cap | Remote scopes on target | Remote routes used |
 |---|---|---|---|
-| `ryeos remote configure` | `ryeos.execute.service.remote/configure` | none | `GET /public-key`, `GET /ingest-ignore` |
+| `ryeos remote configure` | `ryeos.execute.service.remote/configure` | none | `GET /public-key` (ingest-ignore rules come from the pinned descriptor) |
 | `ryeos remote pin` | `ryeos.execute.service.remote/pin` | none | none |
 | `ryeos remote-descriptor` | daemon service (read-only) | `ryeos.execute.service.remote/descriptor` | none |
 | `ryeos admission-token` | local tool execution | none | none |
@@ -73,8 +73,11 @@ call made by the node itself is signed by the node key alone.
 
 Notes:
 
-- `GET /health`, `GET /public-key`, and `GET /ingest-ignore` are
-  intentionally unauthenticated discovery endpoints.
+- `GET /health` (it answers only that the node is alive) and
+  `GET /public-key` (the node's own public key material) are the
+  unauthenticated discovery endpoints. `GET /ingest-ignore` requires a
+  signed request; `remote configure` takes the rules from the signed
+  descriptor it pins.
 - `remote execute` must also satisfy the capabilities required by the
   executed item once the remote daemon dispatches `/execute`.
 - `remote execute` and `remote run` default to
@@ -128,7 +131,7 @@ node-signed record under `.ai/node/remotes/` with `pin_source:
 descriptor_without_contact`. Descriptors exported by `ryeos remote-descriptor`
 carry the node's `ingest_ignore` rules; a remote pinned without them is one this
 node never pushes to: push, execute and project sync refuse with
-`remote_pinned_without_ingest_rules`. A descriptor without a `url` pins an
+`remote_ingest_rules_missing`. A descriptor without a `url` pins an
 inbound-only remote, which every outbound command refuses with
 `remote_inbound_only`. Pinning again replaces the record and keeps its project
 bindings. A hosted node applies the same pin through the signed offline
@@ -207,7 +210,7 @@ Failure modes:
 - fails if the URL contains credentials or non-base components, is not
   canonical in a signed descriptor, uses non-loopback HTTP, or redirects
 - fails if the remote cannot be reached
-- fails if `/public-key` or `/ingest-ignore` returns invalid data
+- fails if `/public-key` returns invalid data
 - refuses with `remote_key_unpinned` (nothing written) when neither
   `--descriptor` nor `--expect-fingerprint` is given; the refusal names the
   fingerprint seen

@@ -49,7 +49,7 @@ fn route_handler(
     _context: HandlerContext,
     _state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = Result<Value>> + Send>> {
-    Box::pin(async { Ok(json!({"protocol": "ok"})) })
+    Box::pin(async { Ok(json!({"admitted": true})) })
 }
 
 fn failing_route_handler(
@@ -69,7 +69,7 @@ async fn unrecorded_only_rejects_a_recorded_service_before_handler_effects() {
     HANDLER_CALLS.store(0, Ordering::SeqCst);
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
-    services.register_raw("federation.capabilities", counting_handler);
+    services.register_raw("admission.claim", counting_handler);
     state.services = Arc::new(services);
 
     let principal = Principal {
@@ -99,7 +99,7 @@ async fn unrecorded_only_rejects_a_recorded_service_before_handler_effects() {
     };
 
     let error = match execute_service(
-        "service:federation/capabilities",
+        "service:admission/claim",
         json!({}),
         ExecutionMode::Live,
         &execution,
@@ -128,13 +128,13 @@ async fn unrecorded_only_rejects_a_recorded_service_before_handler_effects() {
 async fn compiled_recorded_route_returns_thread_identity_and_persists_attribution() {
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
-    services.register_raw("federation.capabilities", route_handler);
+    services.register_raw("admission.claim", route_handler);
     state.services = Arc::new(services);
 
     let invoker = CompiledServiceInvocation {
-        service_ref: "service:federation/capabilities".to_string(),
+        service_ref: "service:admission/claim".to_string(),
         subject_kind: "service".to_string(),
-        endpoint: "federation.capabilities".to_string(),
+        endpoint: "admission.claim".to_string(),
     };
     let principal = RoutePrincipal {
         id: "route:identity/public-key".to_string(),
@@ -168,7 +168,7 @@ async fn compiled_recorded_route_returns_thread_identity_and_persists_attributio
     let RouteInvocationResult::Json { value, thread_id } = result else {
         panic!("compiled service route did not return JSON");
     };
-    assert_eq!(value, json!({"protocol": "ok"}));
+    assert_eq!(value, json!({"admitted": true}));
     let thread_id = thread_id.expect("recorded route must return its durable thread id");
 
     let thread = state
@@ -238,7 +238,7 @@ async fn public_identity_bootstrap_is_unrecorded() {
 async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
-    services.register_raw("federation.capabilities", route_handler);
+    services.register_raw("admission.claim", route_handler);
     state.services = Arc::new(services);
 
     let raw = RawRouteSpec {
@@ -250,7 +250,7 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
         limits: RawLimits::default(),
         response: RawResponseSpec {
             mode: "json".to_string(),
-            source: Some("service:federation/capabilities".to_string()),
+            source: Some("service:admission/claim".to_string()),
             source_config: Value::Null,
             status: None,
             content_type: None,
@@ -310,7 +310,7 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
 async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity() {
     let (_tmp, _state_owner, mut state) = test_state::build_test_state_with_bundles();
     let mut services = ServiceRegistry::new();
-    services.register_raw("federation.capabilities", failing_route_handler);
+    services.register_raw("admission.claim", failing_route_handler);
     state.services = Arc::new(services);
 
     let raw = RawRouteSpec {
@@ -322,7 +322,7 @@ async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity(
         limits: RawLimits::default(),
         response: RawResponseSpec {
             mode: "json".to_string(),
-            source: Some("service:federation/capabilities".to_string()),
+            source: Some("service:admission/claim".to_string()),
             source_config: Value::Null,
             status: None,
             content_type: None,

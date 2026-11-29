@@ -2969,6 +2969,9 @@ mod tests {
         let fx = grant_fixture();
         let constraint = link_constraint(&format!("fp:{}", "b".repeat(64)));
         issue_constrained(&fx, &[LINK_SCOPE.to_owned()], vec![constraint.clone()]).unwrap();
+        let issued = load_verified_authorized_key(&fx.fingerprint, &fx.auth_dir, &fx.node)
+            .unwrap()
+            .unwrap();
         renew_authorized_key_toml(
             &fx.auth_dir,
             &fx.fingerprint,
@@ -2983,6 +2986,9 @@ mod tests {
             .unwrap();
         assert_eq!(grant.expires_at, GrantExpiry::At(2_100_000_000));
         assert_eq!(grant.offline_constraints, [constraint]);
+        // The signed issue time a single-use ceiling counts from is carried
+        // through renewal, so a renewed grant has the ceiling it had before.
+        assert_eq!(grant.created_at, issued.created_at);
     }
 
     #[test]
