@@ -1001,16 +1001,28 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         let prepared = prepared_by_child
             .remove(&launch_child_id)
             .ok_or_else(|| anyhow::anyhow!("follow: admitted unknown child {launch_child_id}"))?;
-        // The cohort's membership and admission are already durable, so a
-        // child the shutting-down daemon cannot launch stays a `created`
-        // admitted window member: the startup window sweep launches it, as it
-        // does for any member whose launcher did not survive. Its prepared
-        // authority is dropped here, and the callback does not wait for it.
+        // The cohort's membership and admission are already durable. A child
+        // the shutting-down daemon cannot launch goes back to the queue, so
+        // the next global admission offers it again: an admitted member has
+        // `launched_at_ms` set and the window sweep launches only the members
+        // it admits itself. Its prepared authority is dropped here, and the
+        // callback does not wait for it.
         let Ok(reservation) = state.state_tasks.reserve() else {
-            tracing::warn!(
-                child_thread_id = %launch_child_id,
-                "follow child launch not started: the daemon is shutting down; the window sweep launches it at the next start"
-            );
+            match state
+                .state_store
+                .launch_window_requeue_admitted(&launch_child_id)
+            {
+                Ok(requeued) => tracing::warn!(
+                    child_thread_id = %launch_child_id,
+                    requeued,
+                    "follow child launch not started: the daemon is shutting down; the window admits it again at the next start"
+                ),
+                Err(error) => tracing::error!(
+                    child_thread_id = %launch_child_id,
+                    error = %format!("{error:#}"),
+                    "follow child launch not started and the window member could not be requeued"
+                ),
+            }
             continue;
         };
         let (launch_handoff, launch_ready) = crate::execution::launch::LaunchHandoff::channel();
