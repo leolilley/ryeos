@@ -169,24 +169,60 @@ fn no_revision_producer_builds_an_identity_of_its_own() {
     );
 }
 
+fn rust_sources(directory: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(directory).unwrap_or_else(|error| {
+        panic!("read {}: {error}", directory.display());
+    }) {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_sources(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(path);
+        }
+    }
+}
+
 #[test]
-fn the_operator_key_comparison_has_one_home_in_authority_code() {
+fn the_operator_key_comparison_has_one_home_in_the_workspace() {
     // Whether a key is the configured local operator is decided by
-    // `OperatorPublicIdentity::is_key`; the authority module never compares a
-    // key with the operator's principal id by hand.
-    let source = production("crates/daemon/ryeos-app/src/operator_authority.rs");
-    for line in source.lines() {
-        let compares = line.contains("principal_id()")
-            && (line.contains("==") || line.contains("!="))
-            && line.contains("operator");
-        assert!(
-            !compares,
-            "operator_authority.rs compares a key with the operator's principal id by hand: `{}`",
-            line.trim()
-        );
+    // `OperatorPublicIdentity::is_key`; no other code compares a key with the
+    // operator's principal id by hand.
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let exempt = [
+        "crates/engine/ryeos-node-runtime/src/operator_identity.rs",
+        "crates/daemon/ryeos-ui/tests/project_identity_sites_guard.rs",
+    ];
+    let mut files = Vec::new();
+    rust_sources(&root.join("crates"), &mut files);
+    assert!(files.len() > 100, "the walk found the workspace sources");
+    let mut by_hand = Vec::new();
+    for path in files {
+        let relative = path
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        if exempt.contains(&relative.as_str()) {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap_or_default();
+        for (number, line) in source.lines().enumerate() {
+            let compares = line.contains("operator")
+                && line.contains("principal_id()")
+                && (line.contains("==") || line.contains("!="));
+            if compares {
+                by_hand.push(format!("{relative}:{}: {}", number + 1, line.trim()));
+            }
+        }
     }
     assert!(
-        source.matches("operator.is_key(").count() >= 2,
+        by_hand.is_empty(),
+        "a key is compared with the operator's principal id by hand; use OperatorPublicIdentity::is_key:\n{}",
+        by_hand.join("\n")
+    );
+    let authority = workspace_file("crates/daemon/ryeos-app/src/operator_authority.rs");
+    assert!(
+        authority.matches("operator.is_key(").count() >= 2,
         "require_local_configured_operator and disclosure_class_for_key both use is_key"
     );
 }
