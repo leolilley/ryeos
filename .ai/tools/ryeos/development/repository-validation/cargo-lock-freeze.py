@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-27T23:05:43Z:887c379643f580fd39f966be94b81e1615d95c6cc1893c6d3ac8c80af4d20646:+/+B+a7DOPDySSp73ZeppwVbLBzIWn8gC9aDpoW7sJ4pQ7p1a8MybcnquGMzlEnaT1lAiiDQUnfL8esX9W3nAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T10:16:06Z:e95fa5984e91efd6307217f030f96446032e25fa21278e7a95d0bff868a04f20:uNCsiNDNVU7HxPr5VbD2jliziKZSIJTNWU9/y4eiDLAUl5RAr0ItFb9CdpE1B5M25p+INmVVC4austFVRI5BDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/repository-validation
 #   version: "1.0.0"
@@ -29,7 +29,9 @@ check (a deliberate re-pin edits both; thawing deletes the file). With no
 freeze file the check passes and says it is not frozen. A malformed freeze file
 is a failure, never a pass.
 
---check       check --project-path; exit 1 on failure
+--check       check --project-path; exit 1 on failure. While frozen it also
+              requires the signed cargo-vendor-lock-intent.yaml's expected_sha256
+              to equal the freeze's sha256
 --self-test   alter copies and require each alteration to fail with its own
               message and the unaltered pair to pass
 
@@ -45,7 +47,9 @@ from pathlib import Path
 
 FREEZE = "Cargo.lock.freeze"
 LOCK = "Cargo.lock"
+INTENT = "bundles/environment-qualification/.ai/config/development/ryeos/cargo-vendor-lock-intent.yaml"
 HEX = re.compile(r"^[0-9a-f]{64}$")
+EXPECTED = re.compile(r"^expected_sha256:\s*([0-9a-f]{64})\s*$", re.MULTILINE)
 
 
 def check(root: Path):
@@ -71,7 +75,21 @@ def check(root: Path):
             "The release products pin the recorded lock; a re-pin edits both files in one change, "
             f"a thaw deletes {FREEZE}"
         )
-    return True, f"{LOCK} matches {FREEZE} ({recorded[:12]})"
+    # The signed intent pins the same lock: editing Cargo.lock and the freeze
+    # together must also re-pin the intent's expected_sha256, or the signed pin
+    # and the freeze drift apart.
+    intent = root / INTENT
+    if not intent.is_file():
+        return False, f"{INTENT} is missing while {FREEZE} exists"
+    found = EXPECTED.search(intent.read_text(encoding="utf-8"))
+    if found is None:
+        return False, f"{INTENT} has no expected_sha256 line of 64 lowercase hex digits"
+    if found.group(1) != recorded:
+        return False, (
+            f"{INTENT} expects {found.group(1)}, {FREEZE} records {recorded}: "
+            "a re-pin of the lock must re-sign the intent in the same change"
+        )
+    return True, f"{LOCK} matches {FREEZE} and the signed intent ({recorded[:12]})"
 
 
 def self_test():
@@ -81,6 +99,13 @@ def self_test():
         lock = b"# lock\n[[package]]\nname = \"a\"\n"
         (root / LOCK).write_bytes(lock)
         digest = hashlib.sha256(lock).hexdigest()
+        intent = root / INTENT
+        intent.parent.mkdir(parents=True)
+
+        def write_intent(value):
+            intent.write_text(f"name: x\nexpected_sha256: {value}\n", encoding="utf-8")
+
+        write_intent(digest)
 
         def case(name, freeze_text, lock_bytes, want_ok, want_text):
             f = root / FREEZE
@@ -102,6 +127,16 @@ def self_test():
         case("empty reason", f"sha256 {digest}\nreason \n", lock, False, "reason is empty")
         case("extra line", good + "note\n", lock, False, "exactly two lines")
         case("missing reason line", f"sha256 {digest}\n", lock, False, "exactly two lines")
+        write_intent("0" * 64)
+        case("intent not re-pinned", good, lock, False, "re-sign the intent")
+        write_intent("not-hex")
+        case("intent hash malformed", good, lock, False, "no expected_sha256 line")
+        intent.write_text("name: x\n", encoding="utf-8")
+        case("intent has no pin", good, lock, False, "no expected_sha256 line")
+        intent.unlink()
+        case("intent missing", good, lock, False, "is missing while")
+        write_intent(digest)
+        case("intent re-pinned with the freeze", good, lock, True, "signed intent")
         (root / LOCK).unlink()
         (root / FREEZE).write_text(good, encoding="utf-8")
         ok, message = check(root)

@@ -924,5 +924,95 @@ class RustCacheSteps(unittest.TestCase):
         self.assertTrue(any(file.parent.name != "workflows" for file in self.workflow_files()))
 
 
+class UnsignedItems(unittest.TestCase):
+    """Every YAML item under .ai/ or bundles/*/.ai/ carries a signature header
+    (X-42: two committed-unsigned configs broke a release step). The exceptions
+    are pinned here, each naming its owner; a pin whose file is now signed or
+    gone fails, so the list only shrinks."""
+
+    # path -> owner. Registry's three are unsigned configs and a graph that
+    # the release path does not load as signed items yet.
+    PINNED = {
+        ".ai/config/development/ryeos/gnu-python-private-products.yaml": "Registry",
+        ".ai/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry",
+        ".ai/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry",
+    }
+    # A bundle's source manifest is the build input the signed manifest is
+    # generated from; it is unsigned by design, whatever the bundle.
+    BUILD_INPUT_NAME = "manifest.source.yaml"
+
+    @staticmethod
+    def in_item_directory(path: str) -> bool:
+        return path.endswith(".yaml") and (
+            path.startswith(".ai/") or re.match(r"^bundles/[^/]+/\.ai/", path) is not None
+        )
+
+    @staticmethod
+    def is_signed(first_two_lines: bytes) -> bool:
+        return b"ryeos:signed:" in first_two_lines
+
+    def unsigned(self, root: Path, tracked: list[str]) -> list[str]:
+        out = []
+        for path in tracked:
+            if not self.in_item_directory(path) or Path(path).name == self.BUILD_INPUT_NAME:
+                continue
+            full = root / path
+            if full.is_symlink() or not full.is_file():
+                continue
+            head = b"\n".join(full.read_bytes().split(b"\n")[:2])
+            if not self.is_signed(head):
+                out.append(path)
+        return sorted(out)
+
+    def problems(self, root: Path, tracked: list[str]) -> list[str]:
+        unsigned = self.unsigned(root, tracked)
+        found = []
+        for path in unsigned:
+            if path not in self.PINNED:
+                found.append(f"{path} is an unsigned item: sign it (sign-dev.sh) or name its owner in PINNED")
+        for path, owner in self.PINNED.items():
+            if path not in unsigned:
+                found.append(f"{path} is pinned as unsigned ({owner}) but is signed or gone: remove the pin")
+        return found
+
+    def test_the_repository_has_no_unsigned_item_beyond_the_pins(self):
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z"], cwd=TOP, check=True, capture_output=True
+        ).stdout.decode().split("\0")
+        self.assertGreater(len(tracked), 1000, "the scan must see the tracked files")
+        self.assertEqual(self.problems(TOP, [p for p in tracked if p]), [])
+
+    def plant(self, files: dict[str, str]) -> tuple[tempfile.TemporaryDirectory, list[str]]:
+        tmp = tempfile.TemporaryDirectory()
+        for name, text in files.items():
+            write(Path(tmp.name), name, text)
+        return tmp, list(files)
+
+    def test_a_planted_unsigned_item_is_refused(self):
+        tmp, tracked = self.plant({"bundles/x/.ai/config/a.yaml": "name: a\n"})
+        self.addCleanup(tmp.cleanup)
+        found = self.problems(Path(tmp.name), tracked)
+        self.assertTrue(any("bundles/x/.ai/config/a.yaml is an unsigned item" in line for line in found), found)
+
+    def test_a_signed_item_a_source_manifest_and_other_files_pass(self):
+        tmp, tracked = self.plant(
+            {
+                ".ai/config/a.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n",
+                "bundles/x/.ai/manifest.source.yaml": "name: x\n",
+                "bundles/x/.ai/pictures/blobs/b.webp": "bin",
+                "docs/a.yaml": "name: a\n",
+            }
+        )
+        self.addCleanup(tmp.cleanup)
+        found = [line for line in self.problems(Path(tmp.name), tracked) if "is an unsigned item" in line]
+        self.assertEqual(found, [])
+
+    def test_a_stale_pin_is_refused(self):
+        tmp, tracked = self.plant({".ai/config/development/ryeos/gnu-python-private-products.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n"})
+        self.addCleanup(tmp.cleanup)
+        found = self.problems(Path(tmp.name), tracked)
+        self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry)" in line for line in found), found)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T09:51:24Z:1457a602053ec01e390cb72773edad66cbd4347effb316f082d9efa3abc7c63a:96qmkj3BsZbk5gqR8BSfBhZ179p6pbzpphsXxl1Z+zGCr8359CiCcqJIL2OjBSZEWixn2scj1HCCwlSa8HIkBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T11:35:55Z:1b822918ef550852904b70b17f74b5a64f77020209faf1c9069f0956a49797b4:yxxTIslht/1eZDc38NOYsfMRjqWrt8PUyv4Zqdmfx7q4pFyoh1sbVzzi79BdxziYtdei5J1TvqS9XaqXbb4/Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -156,7 +156,7 @@ Return the daemon node public identity. No auth required.
 
 ### `GET /ingest-ignore`
 
-Return the node ingest-ignore rules. No auth required.
+Return the node ingest-ignore rules. Requires a signed request.
 
 - **Source:** `service:system/ingest-ignore`
 - **Used by:** `ryeos remote configure`, `remote push`, and
@@ -223,7 +223,10 @@ being admitted.
   `forwarding_*` fields.
 - **Response:** authorized-key metadata including fingerprint, class, scopes
   and `expires_at` (bounded by the authorization policy for that class)
-- **Refusals:** `admission_token_stale`, `admission_token_invalid` (400);
+- **Refusals:** an unknown, spent, expired, old-format, unreadable or
+  unsigned-by-this-node token gets one refusal, 403 `invalid or already-used
+  admission token`; `admission_token_invalid` (400) is for a stored token with an
+  inconsistent origin site;
   `admission_class_mismatch`, `admission_origin_site_mismatch`,
   `admission_cosignature_missing`, `admission_cosignature_invalid` (403)
 - **Membership:** the token names the membership class of the admitted key.

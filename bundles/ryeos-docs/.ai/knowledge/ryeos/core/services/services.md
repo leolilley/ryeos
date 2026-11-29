@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T00:35:01Z:6bff7ba41b162a8025b5394686001e62b1a2c55b7e35641521563f5b7ca95eb7:ZnNtP723q5EhzSnenlR76VmakfiwfWyaSSH9ftyRKgiHVZEWBXyRh8hXuU1OROuST+Al/bXqTPXOB26Nb+oFAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T11:35:55Z:0acad659f4839d3d161390b3f38461f01976d5e08e1b9ba894848bbc0d84c405:EmFJeYMIDY5pyLT22GbVsttPvLj8TDEHFtYWRlQwh4gtNs1FxjdLelS/aYBrh9IxfEu8vaQFquut5ECFfWScDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -63,8 +63,9 @@ a receipt; it refuses with `settle_inventory_refused` unless the receipt is
 fresh, complete, for the allocation's provider account and lists no unknown
 running sandbox created inside the allocation's contact window.
 
-`health/status`, `identity/public_key`, and `system/ingest-ignore` back
-unauthenticated discovery routes. Mutating routes such as
+`health/status` (a fixed "alive") and `identity/public_key` (the node's
+own public key material) back unauthenticated discovery routes;
+`system/ingest-ignore` requires signed auth. Mutating routes such as
 `identity/authorize-key` and `system/push-head` require signed auth plus
 the listed capability.
 
@@ -111,7 +112,8 @@ and an expiry bounded by the node's signed authorization policy. Its
 `authorized_by` is the claimant and the digest of its signed claim, and its
 `granted_by` names the token. Tokens are a stored format with no reader for
 older versions: a token of any other version is refused with
-`admission_token_stale`, and the cure is to mint a new one. Version 3 tokens
+the same single refusal as an unknown, spent or forged token, and the cure is to
+mint a new one. Version 3 tokens
 record the membership class the admitted key belongs to
 (`membership_class`, required at mint and naming a class of the node's
 membership policy); the claimed token file keeps it, and request

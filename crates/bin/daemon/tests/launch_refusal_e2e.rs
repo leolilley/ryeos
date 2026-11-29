@@ -1,0 +1,312 @@
+//! A child refused at launch records its typed code, end to end.
+//!
+//! The mock route is priced at zero, so its sealed financial authority is
+//! `advisory_only`, and a directive that declares a hard `spend_usd` limit is
+//! refused at launch with `hard_spend_bound_ineligible`. The child thread must
+//! end failed with that code (origin platform) on its terminal event, and a
+//! graph that follows it must read the code in `state._outcome`. A detached
+//! child goes through the same launch, so it must end the same way.
+//!
+//! Mechanism only. These need the bundle bins, so run them with a bundle state
+//! that matches the branch.
+
+use ryeosd::test_support as common;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use common::DaemonHarness;
+use common::fast_fixture::{
+    FastFixture, register_config_fixture_bundle, register_workflow_bundles,
+};
+use common::mock_provider::MockProvider;
+use lillux::crypto::SigningKey;
+use serde_json::Value;
+
+const REFUSAL: &str = "hard_spend_bound_ineligible";
+
+fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
+    use std::collections::HashMap;
+    let pub_path = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("vault")
+        .join("public_key.pem");
+    let pub_key = lillux::vault::read_public_key(&pub_path)?;
+    let store_path = ryeos_app::vault::default_sealed_store_path(state_path);
+    let secrets = HashMap::from([(
+        "ZEN_API_KEY".to_string(),
+        "test-zen-api-key-value".to_string(),
+    )]);
+    ryeos_app::vault::write_sealed_secrets(&store_path, &pub_key, &secrets)?;
+    Ok(())
+}
+
+fn plant_mock_provider(root: &Path, base_url: &str, signer: &SigningKey) -> anyhow::Result<()> {
+    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    std::fs::create_dir_all(&dir)?;
+    let body = format!(
+        r#"family: chat_completions
+transport:
+  kind: remote_http
+  base_url: "{base_url}"
+body_template:
+  model: "{{model}}"
+  messages: "{{messages}}"
+  tools: "{{tools}}"
+  stream: "{{stream}}"
+auth: {{}}
+headers: {{}}
+schemas:
+  accounting:
+    require_usage: true
+  streaming:
+    mode: delta_merge
+  output_limit:
+    path: max_tokens
+    semantics: provider_native_output_tokens
+pricing:
+  input_per_million: "0.0"
+  output_per_million: "0.0"
+"#
+    );
+    let signed = lillux::signature::sign_content(&body, signer, "#", None);
+    std::fs::write(dir.join("mock.yaml"), signed)?;
+    Ok(())
+}
+
+fn plant_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+    let dir = root.join(".ai/config/ryeos-runtime");
+    std::fs::create_dir_all(&dir)?;
+    let body = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n";
+    let signed = lillux::signature::sign_content(body, signer, "#", None);
+    std::fs::write(dir.join("model_routing.yaml"), signed)?;
+    Ok(())
+}
+
+fn plant_directive(project: &Path, signer: &SigningKey) {
+    let dir = project.join(".ai/directives");
+    std::fs::create_dir_all(&dir).expect("directives dir");
+    let body = "---\nname: refused\ncategory: \"\"\ndescription: \"declares a hard spend limit\"\nmodel:\n  tier: general\nlimits:\n  spend_usd: \"1\"\n---\nSay hello.\n";
+    let signed = lillux::signature::sign_content(body, signer, "<!--", Some("-->"));
+    std::fs::write(dir.join("refused.md"), signed).expect("write directive");
+}
+
+fn plant_graph(project: &Path, signer: &SigningKey, name: &str, body: &str) {
+    let dir = project.join(".ai/graphs");
+    std::fs::create_dir_all(&dir).expect("graphs dir");
+    let signed = lillux::signature::sign_content(body, signer, "#", None);
+    std::fs::write(dir.join(format!("{name}.yaml")), signed).expect("write graph");
+}
+
+/// Follows the refused directive; a failed child routes to `recover`, which
+/// returns what the follower read.
+const FOLLOW_PARENT: &str = r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.directive.refused
+config:
+  start: fetch
+  nodes:
+    fetch:
+      node_type: action
+      follow: true
+      action:
+        item_id: "directive:refused"
+        ref_bindings:
+          model: "directive:refused"
+        params: {}
+      on_error: recover
+      next: {type: unconditional, to: unreached}
+    recover:
+      node_type: return
+      output:
+        code: "${state._outcome.failure_code}"
+        origin: "${state._outcome.failure_origin}"
+    unreached:
+      node_type: return
+      output: {reached: "the success branch"}
+"#;
+
+/// Launches the same directive detached and returns at once.
+const DETACH_PARENT: &str = r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.directive.refused
+config:
+  start: launch
+  nodes:
+    launch:
+      node_type: action
+      detach: true
+      action:
+        item_id: "directive:refused"
+        ref_bindings:
+          model: "directive:refused"
+        params: {}
+      next: {type: unconditional, to: done}
+    done:
+      node_type: return
+      output: {launched: true}
+"#;
+
+struct Run {
+    h: DaemonHarness,
+    project: tempfile::TempDir,
+    _mock: MockProvider,
+}
+
+async fn start() -> Run {
+    let mock = MockProvider::start(Vec::new()).await;
+    let url = mock.base_url.clone();
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_config_fixture_bundle(
+            state_path,
+            "fixture-refusal-model-config",
+            fixture,
+            |root| plant_mock_provider(root, &url, &fixture.publisher),
+        )?;
+        plant_vault_with_zen_key(state_path)?;
+        Ok(())
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_routing(project.path(), &fixture.publisher).expect("routing");
+    plant_directive(project.path(), &fixture.publisher);
+    plant_graph(
+        project.path(),
+        &fixture.publisher,
+        "follow_parent",
+        FOLLOW_PARENT,
+    );
+    plant_graph(
+        project.path(),
+        &fixture.publisher,
+        "detach_parent",
+        DETACH_PARENT,
+    );
+    Run {
+        h,
+        project,
+        _mock: mock,
+    }
+}
+
+async fn execute(run: &Run, graph: &str) -> String {
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(60),
+        run.h.post_execute(
+            graph,
+            run.project.path().to_str().unwrap(),
+            serde_json::json!({}),
+        ),
+    )
+    .await
+    .expect("execute timed out")
+    .expect("post /execute");
+    assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+    body["thread"]["thread_id"]
+        .as_str()
+        .expect("thread id")
+        .to_string()
+}
+
+/// The terminal event of the refused child: its thread id and payload.
+async fn refused_child_terminal(run: &mut Run, not_thread: &str) -> (String, String, Value) {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let events = run.h.principal_events().await;
+        let found = events.iter().find(|(tid, ty, _)| {
+            tid != not_thread
+                && (ty == "thread_failed" || ty == "thread_killed")
+                && events.iter().any(|(t2, ty2, p2)| {
+                    t2 == tid && ty2 == "thread_created" && p2["item_ref"] == "directive:refused"
+                })
+        });
+        if let Some((tid, ty, payload)) = found {
+            return (tid.clone(), ty.clone(), payload.clone());
+        }
+        if Instant::now() >= deadline {
+            let stderr = run.h.drain_stderr_nonblocking().await;
+            panic!(
+                "the refused child never settled.\nevents={events:#?}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+fn assert_typed_refusal(event_type: &str, payload: &Value) {
+    assert_eq!(
+        event_type, "thread_failed",
+        "a refused launch ends failed, not killed; payload={payload:#}"
+    );
+    let error = payload["error"].to_string();
+    assert!(
+        error.contains(REFUSAL),
+        "the code is on the terminal: {payload:#}"
+    );
+    assert!(
+        error.contains("platform"),
+        "the failure says the platform chose the code: {payload:#}"
+    );
+    assert!(
+        !error.contains("durable_stop_intent"),
+        "no kill intent stands in for the code: {payload:#}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_followed_child_refused_at_launch_ends_failed_with_its_code_and_the_parent_reads_it() {
+    let mut run = start().await;
+    let parent = execute(&run, "graph:follow_parent").await;
+    let (_, event_type, payload) = refused_child_terminal(&mut run, &parent).await;
+    assert_typed_refusal(&event_type, &payload);
+
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let successor = loop {
+        let events = run.h.principal_events().await;
+        if let Some((tid, _, _)) = events
+            .iter()
+            .find(|(tid, ty, _)| ty == "graph_completed" && *tid != parent)
+        {
+            break tid.clone();
+        }
+        assert!(Instant::now() < deadline, "the parent never completed");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert!(
+        run.h
+            .wait_for_thread_terminal_event(&successor, Duration::from_secs(60))
+            .await
+    );
+    let (status, body) = run
+        .h
+        .post_execute(
+            "service:threads/get",
+            run.project.path().to_str().unwrap(),
+            serde_json::json!({ "thread_id": successor }),
+        )
+        .await
+        .expect("threads/get");
+    assert!(status.is_success(), "{body:#}");
+    let text = body.to_string();
+    assert!(text.contains(REFUSAL), "the follower read the code: {text}");
+    assert!(text.contains("platform"), "and its origin: {text}");
+    assert!(!text.contains("the success branch"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_child_refused_at_launch_ends_failed_with_its_code() {
+    let mut run = start().await;
+    let parent = execute(&run, "graph:detach_parent").await;
+    let (_, event_type, payload) = refused_child_terminal(&mut run, &parent).await;
+    assert_typed_refusal(&event_type, &payload);
+}
