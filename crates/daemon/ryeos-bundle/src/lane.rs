@@ -142,6 +142,7 @@ pub const MANIFEST_FIELDS: &[(&str, FieldClass)] = &[
     ("version", FieldClass::Neutral),
     ("description", FieldClass::Neutral),
     ("requires_kinds", FieldClass::Neutral),
+    ("requires_bundles", FieldClass::Neutral),
     ("uses_kinds", FieldClass::Neutral),
     ("smoke", FieldClass::Neutral),
     ("provides_kinds", FieldClass::Floor),
@@ -616,6 +617,7 @@ mod tests {
             uses_kinds: ["tool", "directive", "graph", "knowledge", "service", "view"]
                 .map(String::from)
                 .to_vec(),
+            requires_bundles: Vec::new(),
             runtime_authority: RuntimeAuthorityDecls::default(),
             smoke: Vec::new(),
             shadows: Vec::new(),
