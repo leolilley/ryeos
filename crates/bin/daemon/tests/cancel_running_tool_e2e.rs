@@ -358,10 +358,36 @@ async fn run_probe(emit_frames: bool) {
                         .join(", "),
                     other => format!("{other:?}"),
                 };
+                // The spawned child is its own thread: its events (where the
+                // tool's frames would be appended) are not in the parent's
+                // chain, so list every other thread the principal can see,
+                // with its event types and the count of frame events.
+                let mut others: std::collections::BTreeMap<String, Vec<String>> =
+                    std::collections::BTreeMap::new();
+                for (other, ty, _) in h.principal_events().await {
+                    if other != thread_id {
+                        others.entry(other).or_default().push(ty);
+                    }
+                }
+                let children = others
+                    .iter()
+                    .map(|(other, types)| {
+                        let frames = types
+                            .iter()
+                            .filter(|t| t.as_str() == "subprocess_output_observed")
+                            .count();
+                        format!(
+                            "{other}: {} events, {frames} frame events: [{}]",
+                            types.len(),
+                            types.join(", ")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
                 let stderr = h.drain_stderr_nonblocking().await;
                 panic!(
                     "streamed frames never became events (saw {n}); thread status={}; \
-                     chain events=[{summary}]\n--- daemon stderr ---\n{stderr}",
+                     chain events=[{summary}]\n--- other threads' events ---\n{children}\n--- daemon stderr ---\n{stderr}",
                     thread_status(&h, &thread_id).await
                 );
             }
