@@ -952,6 +952,7 @@ async fn e2e_a_launched_directive_verifies_its_job_attestation_against_a_pinned_
 
     let wrong_pin = format!("fp:{}", "0".repeat(64));
     let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, Some(&wrong_pin)).await;
+    assert!(!ok, "a pin naming another node fails the command: {text}");
     assert!(
         !text.contains("\"verified\": true") && !text.contains("\"verified\":true"),
         "a pin naming another node never reports the attestation verified (exit ok={ok}): {text}"
