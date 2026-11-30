@@ -401,10 +401,11 @@ pub enum EngineError {
     #[error("isolation policy refused execution: {reason}")]
     IsolationPolicyRefused { reason: String },
 
-    /// The isolation backend refused an overlay mount placeholder, with its
-    /// closed reason and project-relative path, decoded strictly from the
-    /// adapter's refusal document.
-    #[error("overlay placeholder {path} refused: {}", reason.as_str())]
+    /// A mount placeholder was refused, with its closed reason and
+    /// project-relative path: an overlay placeholder decoded strictly from the
+    /// adapter's refusal document, or a mount target the executor would not
+    /// place in an admitted-input root.
+    #[error("mount placeholder {path} refused: {}", reason.as_str())]
     OverlayPlaceholderRefused {
         reason: lillux::LinuxOverlayPlaceholderReason,
         path: String,

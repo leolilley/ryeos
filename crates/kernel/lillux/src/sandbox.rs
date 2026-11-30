@@ -2011,8 +2011,9 @@ pub struct LinuxOverlayMutation {
     pub kind: LinuxOverlayMutationKind,
 }
 
-/// Why an overlay mount placeholder was refused, at creation in the
-/// sandbox child or when the workspace is observed. The set is closed.
+/// Why a mount placeholder was refused: an overlay placeholder at creation in
+/// the sandbox child or when the workspace is observed, or a mount target the
+/// executor prepares in an admitted-input root. The set is closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinuxOverlayPlaceholderReason {
     NotBeneathOverlay,
@@ -2024,10 +2025,12 @@ pub enum LinuxOverlayPlaceholderReason {
     LowerWhiteout,
     AncestorOverLowerNonDirectory,
     OpaqueAncestorOverNonEmptyLower,
+    /// A file mount's target exists as another kind of entry.
+    PlaceholderNotRegularFile,
 }
 
 impl LinuxOverlayPlaceholderReason {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::NotBeneathOverlay,
         Self::NotNormalized,
         Self::ComponentNotDirectory,
@@ -2037,6 +2040,7 @@ impl LinuxOverlayPlaceholderReason {
         Self::LowerWhiteout,
         Self::AncestorOverLowerNonDirectory,
         Self::OpaqueAncestorOverNonEmptyLower,
+        Self::PlaceholderNotRegularFile,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -2050,6 +2054,7 @@ impl LinuxOverlayPlaceholderReason {
             Self::LowerWhiteout => "lower_whiteout",
             Self::AncestorOverLowerNonDirectory => "ancestor_over_lower_non_directory",
             Self::OpaqueAncestorOverNonEmptyLower => "opaque_ancestor_over_non_empty_lower",
+            Self::PlaceholderNotRegularFile => "placeholder_not_regular_file",
         }
     }
 

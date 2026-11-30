@@ -3870,33 +3870,6 @@ fn prepares_mount_targets(
         && !private_copy
 }
 
-/// A prepared mount target the executor will not place: an ancestor or the
-/// target itself already exists in the scratch root as another kind of entry.
-/// Nothing is created over it and nothing is followed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum MountTargetConflict {
-    #[error(
-        "source mount `{path}` cannot be placed: `{ancestor}` is a {found}, not a directory, in the admitted input"
-    )]
-    AncestorNotDirectory {
-        path: String,
-        ancestor: String,
-        found: String,
-    },
-    #[error(
-        "source mount `{path}` cannot be placed: it is a {found}, not a {expected}, in the admitted input"
-    )]
-    LeafWrongKind {
-        path: String,
-        found: String,
-        expected: &'static str,
-    },
-}
-
-fn entry_kind_name(kind: lillux::secure_fs::PinnedEntryType) -> String {
-    format!("{kind:?}").to_lowercase()
-}
-
 /// Mount attachment may not create entries beneath a bound source directory.
 /// The executor therefore prepares exact empty targets in its freshly owned
 /// sparse input root, before handing that root to isolation. No admitted bytes
@@ -3908,8 +3881,9 @@ fn prepare_sparse_input_mount_target(
 ) -> Result<()> {
     use lillux::secure_fs::PinnedEntryType;
     ryeos_state::objects::validate_canonical_project_relative_path(relative)?;
-    // An entry of the wrong kind at an ancestor or at the target is refused,
-    // typed, before anything is created; every look is no-follow.
+    // An entry of the wrong kind at an ancestor or at the target is refused
+    // with the shared placeholder reasons, before anything is created; every
+    // look is no-follow.
     let mut walked = root.try_clone()?;
     let components: Vec<&str> = relative.split('/').collect();
     for (index, component) in components.iter().enumerate() {
@@ -3918,13 +3892,14 @@ fn prepare_sparse_input_mount_target(
         if index + 1 < components.len() {
             match found {
                 Some(PinnedEntryType::Directory) => {}
-                Some(other) => {
-                    return Err(MountTargetConflict::AncestorNotDirectory {
-                        path: relative.to_owned(),
-                        ancestor: components[..=index].join("/"),
-                        found: entry_kind_name(other),
-                    }
-                    .into());
+                Some(_) => {
+                    return Err(
+                        ryeos_engine::error::EngineError::OverlayPlaceholderRefused {
+                            reason: lillux::LinuxOverlayPlaceholderReason::ComponentNotDirectory,
+                            path: components[..=index].join("/"),
+                        }
+                        .into(),
+                    );
                 }
                 None => break,
             }
@@ -3937,16 +3912,21 @@ fn prepare_sparse_input_mount_target(
             ryeos_engine::external_content::ExternalContentKind::Tree => PinnedEntryType::Directory,
             ryeos_engine::external_content::ExternalContentKind::File => PinnedEntryType::Regular,
         };
-        if let Some(other) = found.filter(|found| *found != expected) {
-            return Err(MountTargetConflict::LeafWrongKind {
-                path: relative.to_owned(),
-                found: entry_kind_name(other),
-                expected: match kind {
-                    ryeos_engine::external_content::ExternalContentKind::Tree => "directory",
-                    ryeos_engine::external_content::ExternalContentKind::File => "file",
-                },
-            }
-            .into());
+        if found.is_some_and(|found| found != expected) {
+            return Err(
+                ryeos_engine::error::EngineError::OverlayPlaceholderRefused {
+                    reason: match kind {
+                        ryeos_engine::external_content::ExternalContentKind::Tree => {
+                            lillux::LinuxOverlayPlaceholderReason::PlaceholderNotDirectory
+                        }
+                        ryeos_engine::external_content::ExternalContentKind::File => {
+                            lillux::LinuxOverlayPlaceholderReason::PlaceholderNotRegularFile
+                        }
+                    },
+                    path: relative.to_owned(),
+                }
+                .into(),
+            );
         }
     }
     let (parent, name) = super::pinned_output_parent(root, relative)?;
@@ -4568,12 +4548,12 @@ mod process_input_selection_tests {
         )
         .unwrap_err();
         assert_eq!(
-            error.downcast_ref::<MountTargetConflict>(),
-            Some(&MountTargetConflict::AncestorNotDirectory {
-                path: ".ai/tools/ryeos/core/integrate".into(),
-                ancestor: ".ai/tools".into(),
-                found: "regular".into(),
-            })
+            overlay_placeholder_failure(&error),
+            Some(json!({
+                "code": OVERLAY_PLACEHOLDER_REFUSED,
+                "reason": "component_not_directory",
+                "path": ".ai/tools",
+            }))
         );
         assert_eq!(listing(scratch.path()), before);
 
@@ -4591,12 +4571,29 @@ mod process_input_selection_tests {
         )
         .unwrap_err();
         assert_eq!(
-            error.downcast_ref::<MountTargetConflict>(),
-            Some(&MountTargetConflict::LeafWrongKind {
-                path: ".ai/tools/ryeos/core/integrate".into(),
-                found: "symlink".into(),
-                expected: "directory",
-            })
+            overlay_placeholder_failure(&error),
+            Some(json!({
+                "code": OVERLAY_PLACEHOLDER_REFUSED,
+                "reason": "placeholder_not_directory",
+                "path": ".ai/tools/ryeos/core/integrate",
+            }))
+        );
+
+        // A file mount whose target is a directory.
+        std::fs::create_dir_all(scratch.path().join("contracts/input.json")).unwrap();
+        let error = prepare_sparse_input_mount_target(
+            &root,
+            "contracts/input.json",
+            ryeos_engine::external_content::ExternalContentKind::File,
+        )
+        .unwrap_err();
+        assert_eq!(
+            overlay_placeholder_failure(&error),
+            Some(json!({
+                "code": OVERLAY_PLACEHOLDER_REFUSED,
+                "reason": "placeholder_not_regular_file",
+                "path": "contracts/input.json",
+            }))
         );
     }
 
