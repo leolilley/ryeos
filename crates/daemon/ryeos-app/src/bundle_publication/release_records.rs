@@ -1320,4 +1320,42 @@ mod tests {
             ReleaseRecordState::Completed
         );
     }
+
+    #[test]
+    fn a_closed_run_stays_closed_and_a_follow_up_step_after_it_is_refused() {
+        let (_root, store) = store();
+        let run = store.begin_run("submit", "T-root", None).unwrap();
+        let ended = [("T-root", "completed", None)];
+        assert_eq!(
+            store
+                .reconcile_runs(|root| run_root_thread_through_successors(root, chain(&ended)))
+                .unwrap(),
+            1
+        );
+        // An operator follow-up continues the completed root after the close.
+        // The record is final: no reconcile reopens it.
+        let followed = [
+            ("T-root", "completed", Some("T-follow")),
+            ("T-follow", "running", None),
+        ];
+        assert_eq!(
+            store
+                .reconcile_runs(|root| run_root_thread_through_successors(root, chain(&followed)))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            store.read(&run).unwrap().state,
+            ReleaseRecordState::Completed
+        );
+        // A release step from the follow-up shares the chain root, which no
+        // unfinished run holds any more.
+        let error = store
+            .begin_step("request_authorization", Some("T-root"))
+            .unwrap_err();
+        assert!(
+            format!("{error:?}").contains(RELEASE_STEP_UNROOTED_CODE),
+            "{error:?}"
+        );
+    }
 }

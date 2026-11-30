@@ -511,6 +511,136 @@ async fn release_records_hold_step_outputs_through_gc_until_the_run_ends() {
 
 /// Rewrite the node-signed publication policy so the day's cap is `bytes`,
 /// before the init completion seals the generation.
+/// A release step called from a graph that no release submission or pinned
+/// launch recorded is refused before it acts, and the chain it names is the
+/// graph's own root: the executor's chain root reaches the release adapter.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_release_step_from_an_unlaunched_graph_is_refused_as_unrooted() {
+    use ryeos_app::bundle_publication::release_records::{
+        RELEASE_STEP_UNROOTED_CODE, ReleaseRecordStore,
+    };
+    let (mut h, fixture) = DaemonHarness::start_fast_with(
+        |state_path, _, fixture| {
+            register_workflow_bundles(state_path, fixture)?;
+            common::fast_fixture::register_bundle_release_bundle(state_path, fixture)
+        },
+        |_| {},
+    )
+    .await
+    .expect("start daemon with the workflow and bundle-release bundles");
+    let project = tempfile::tempdir().expect("project tempdir");
+    let graphs = project.path().join(".ai/graphs");
+    std::fs::create_dir_all(&graphs).unwrap();
+    let digest = "a".repeat(64);
+    let generation = "b".repeat(64);
+    let evidence = "c".repeat(64);
+    let publisher = "d".repeat(64);
+    let body = format!(
+        r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.service.bundle-release/request-authorization
+config:
+  start: authorize
+  nodes:
+    authorize:
+      action:
+        item_id: "service:bundle-release/request-authorization"
+        ref_bindings: {{}}
+        params:
+          bundle_publication_policy_section_digest: "{digest}"
+          trust_epoch: 1
+          catalog_namespace: "unlaunched"
+          generation_hash: "{generation}"
+          qualification_evidence_hashes: ["{evidence}"]
+          expected_publisher_fingerprint: "{publisher}"
+      next:
+        type: unconditional
+        to: done
+    done:
+      node_type: return
+"#
+    );
+    let signed = lillux::signature::sign_content(&body, &fixture.publisher, "#", None);
+    std::fs::write(graphs.join("unlaunched_release_step.yaml"), signed).unwrap();
+
+    let (status, body) = h
+        .post_execute(
+            "graph:unlaunched_release_step",
+            project.path().to_str().unwrap(),
+            json!({}),
+        )
+        .await
+        .expect("post /execute");
+    assert!(status.is_success(), "the graph run is admitted: {body:#}");
+    assert_eq!(
+        body.pointer("/result/success").and_then(Value::as_bool),
+        Some(false),
+        "the release step must fail: {body:#}"
+    );
+    let graph_thread = body
+        .pointer("/thread/thread_id")
+        .and_then(Value::as_str)
+        .expect("graph thread id")
+        .to_owned();
+    // The refusal is the step's outcome: read the graph thread, the child
+    // threads it names, and the daemon's log of the failure.
+    let mut text = body.to_string();
+    let graph = h
+        .get_thread(&graph_thread)
+        .await
+        .expect("read the graph thread")
+        .expect("the graph thread exists");
+    assert_eq!(
+        graph
+            .pointer("/thread/chain_root_id")
+            .and_then(Value::as_str),
+        Some(graph_thread.as_str()),
+        "the graph run is the root of its own chain: {graph:#}"
+    );
+    text.push('\n');
+    text.push_str(&graph.to_string());
+    let children: Vec<String> = text
+        .split("child_thread_id")
+        .skip(1)
+        .filter_map(|rest| {
+            let id: String = rest
+                .trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            (!id.is_empty()).then_some(id)
+        })
+        .collect();
+    for child in children {
+        if let Ok(Some(child)) = h.get_thread(&child).await {
+            text.push('\n');
+            text.push_str(&child.to_string());
+        }
+    }
+    text.push('\n');
+    text.push_str(&h.drain_stderr_nonblocking().await);
+    assert!(
+        text.contains(RELEASE_STEP_UNROOTED_CODE)
+            || text.contains("which no unfinished release run holds"),
+        "the step must be refused as unrooted: {text}"
+    );
+    assert!(
+        text.contains(&format!("invoked from execution chain {graph_thread},")),
+        "the refusal must name the graph's own root as the invoking chain: {text}"
+    );
+    // Refused before it acted: no step record was written.
+    let records = ReleaseRecordStore::for_app_root(&h.state_path)
+        .load_all()
+        .expect("read release records");
+    assert!(
+        records.is_empty(),
+        "no record for a refused step: {records:?}"
+    );
+}
+
 fn set_daily_cap(
     state_path: &std::path::Path,
     node: &SigningKey,
