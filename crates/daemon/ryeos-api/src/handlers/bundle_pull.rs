@@ -572,6 +572,7 @@ fn lane_grants_for(
 /// manifest.
 enum LaneCheckError {
     Lane(ryeos_bundle::lane::LaneRefusal),
+    Unmet(ryeos_bundle::requirements::UnmetRequirement),
     Pull(PullRefusal),
 }
 
@@ -580,13 +581,19 @@ fn lane_error(error: LaneCheckError, refuse: fn(PullRefusal) -> HandlerError) ->
         LaneCheckError::Lane(refusal) => {
             ryeos_app::handler_error::typed_refusal(refusal.code(), 422, refusal.to_string())
         }
+        LaneCheckError::Unmet(refusal) => {
+            ryeos_app::handler_error::typed_refusal(refusal.code(), 422, refusal.to_string())
+        }
         LaneCheckError::Pull(refusal) => refuse(refusal),
     }
 }
 
 /// Fetch and check the bundle's own manifest, then refuse the publication's
 /// file list if the lane rules do: provided kinds, authority this node does
-/// not admit, undeclared or node-loaded kinds, stray files, executables.
+/// not admit, undeclared or node-loaded kinds, stray files, executables. Then
+/// refuse a bundle whose required bundles are not installed at a satisfying
+/// version, or whose required or used kinds this node does not know. All of
+/// it before any other blob is fetched.
 async fn check_lane_before_fetch(
     source: &PublicBlobSource,
     entries: &[BundleExportEntry],
@@ -653,7 +660,60 @@ async fn check_lane_before_fetch(
         },
     )
     .map_err(LaneCheckError::Lane)?;
+    let installed = installed_bundle_versions(state).map_err(|error| {
+        LaneCheckError::Pull(PullRefusal::Malformed(format!(
+            "read this node's installed bundles: {error:#}"
+        )))
+    })?;
+    ryeos_bundle::requirements::refuse_unmet_requirements(&manifest, &installed, &|kind| {
+        state.engine.kinds.contains(kind)
+    })
+    .map_err(LaneCheckError::Unmet)?;
     Ok(manifest)
+}
+
+/// What this node has under each registered bundle's name. A bundle the boot
+/// loader loads is admitted at the version its verified manifest declares. A
+/// laned bundle it leaves out, or one whose manifest does not verify, is
+/// registered but not admitted: it is not running, so it satisfies no
+/// requirement, and it holds back only a pull that requires it.
+fn installed_bundle_versions(
+    state: &AppState,
+) -> anyhow::Result<std::collections::BTreeMap<String, ryeos_bundle::requirements::Installed>> {
+    use ryeos_bundle::requirements::Installed;
+    let trust_store = &state.engine.node_trust_store;
+    let (loaded, skipped) = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+        app_root: &state.config.app_root,
+        trust_store,
+    }
+    .load_bundle_section_reporting_skipped()?;
+    let mut installed: std::collections::BTreeMap<String, Installed> = loaded
+        .into_iter()
+        .map(|record| {
+            let held = match ryeos_bundle::manifest::load_verified_manifest(
+                &record.path.join(ryeos_engine::AI_DIR),
+                &record.name,
+                trust_store,
+            ) {
+                Ok(verified) => Installed::Admitted {
+                    version: verified.manifest.version,
+                },
+                Err(error) => Installed::NotAdmitted {
+                    reason: format!("its manifest does not verify: {error:#}"),
+                },
+            };
+            (record.name, held)
+        })
+        .collect();
+    for left_out in skipped {
+        installed.insert(
+            left_out.name,
+            Installed::NotAdmitted {
+                reason: format!("the boot loader leaves it out: {}", left_out.code),
+            },
+        );
+    }
+    Ok(installed)
 }
 
 /// The statement the stage and the apply return about a publication-lane
