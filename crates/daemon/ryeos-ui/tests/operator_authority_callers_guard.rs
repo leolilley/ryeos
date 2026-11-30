@@ -199,6 +199,12 @@ const CALLERS: &[Caller] = &[
         test: "the shared narrowing test; a non-operator remote principal is refused by require_admitted_operator",
     },
     Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/threads_diagnostics.rs"],
+        class: "DATA",
+        unlocks: "threads/diagnostics: the operator-side reason a launch ended in engine_error at spawn (redacted, bounded, kept in thread_runtime.failure_diagnostics); the thread itself carries only code and step, so the member-readable thread views never hold the reason; the operator check is the handler's first statement and an unknown thread is not found",
+        test: "only_the_operator_reads_a_launch_failure_reason (ryeos-api/tests/threads_diagnostics.rs): a non-operator local key and a remote node key are refused, the operator reads the reason",
+    },
+    Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/bundle_stage_clear.rs"],
         class: "ACT",
         unlocks: "bundle/stage-clear removes staged bundles from the node's staging area: by digest, every apply-refused stage, or all; no ledger receipt, a tracing line names the operator",
