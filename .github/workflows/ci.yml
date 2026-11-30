@@ -1654,7 +1654,10 @@ jobs:
   release-rollover:
     name: Release rollover gate (one real service window)
     needs: [reuse]
-    runs-on: ubuntu-latest
+    # Pinned like every host-service and process-scope job: ubuntu-latest's
+    # Rust coreutils `install` is a multi-call link that host setup's
+    # root-owned executable check refuses.
+    runs-on: ubuntu-24.04
     # Build, init, a window of at most 2 h 10 min, restart, doctor, teardown.
     timeout-minutes: 180
     permissions:

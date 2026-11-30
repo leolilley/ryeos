@@ -579,7 +579,10 @@ jobs:
     name: Rollover gate on the staged release
     needs: [qualify, publish]
     if: ${{ !inputs.dry_run }}
-    runs-on: ubuntu-latest
+    # Pinned like every host-service and process-scope job: ubuntu-latest's
+    # Rust coreutils `install` is a multi-call link that host setup's
+    # root-owned executable check refuses.
+    runs-on: ubuntu-24.04
     # Download, init, a window of at most 2 h 10 min, restart, doctor, teardown.
     timeout-minutes: 180
     permissions:
@@ -1263,7 +1266,10 @@ jobs:
     name: Rehearse the rollover gate
     needs: [qualify, rehearse]
     if: ${{ inputs.dry_run }}
-    runs-on: ubuntu-latest
+    # Pinned like every host-service and process-scope job: ubuntu-latest's
+    # Rust coreutils `install` is a multi-call link that host setup's
+    # root-owned executable check refuses.
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     permissions:
       contents: read
