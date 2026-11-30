@@ -1,11 +1,11 @@
-<!-- ryeos:signed:2026-11-23T21:25:06Z:28f7de990c263c3274a6cb33a048cf68886e81a53877d19c78f6825b612c255c:CyvIC3t0uZFFWFB5H5ZbFjs4QUXPnR7ZhFXT8Gei0UA6aevX89PPG5S4u/5D0Wsf8X2cg3VBpiSFlRWl1doWDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T11:58:51Z:c46d558ee8363529e47b29ac98a1b00d97e21276a090177c6fb5d509bda2499e:5vlWLtI4rZ1X+P7ZfLuCU41EGFr6U7pud06+P8DqCc0gE0h6sUUbOiwSJi0q7Qr7eb2Qz+Av96DlCwRgs4kZCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/ryeos-ui"
 name: "frame-v2"
 title: "RyeOS UI Frame Contract v2"
 description: "The closed widget-primitive set and view-binding schema renderers implement; content composes against this, never against client source"
 entry_type: reference
-version: "2.5.0"
+version: "2.6.0"
 ```
 
 # RyeOS UI Frame Contract v2
@@ -515,6 +515,42 @@ presentation does not own is refused. A dispatch refused with
 `ui_binding_stale` revises the attachment once; a second stale for the same
 attachment is reported as before. An unsigned hand edit announces nothing and
 still surfaces through that dispatch-time refusal.
+
+## Acts and the Surface ceiling
+
+An act is anything a view invokes that changes state: a transition
+(`projects/open`, `ui/session/surfaces/open`, `surfaces/resume`,
+`view-sets/resume`, whose result is a binding descriptor), a session act
+(`attachments/*`, `seat/*`) or a write (`config/update`, `recent/touch`,
+`work/acknowledge`, a form submit). Every act, and every read, passes four
+checks in this order, each a check of its own:
+
+1. **The Surface's ceiling.** The Surface's signed `capabilities.sources`
+   (reads) and `capabilities.affordances` (acts) name every service its views
+   bind, each by its exact name. A ceiling is never a wildcard, whole
+   (`ryeos.execute.service.*`) or partial (`ui/ryeos-ui/*`). A root Surface's
+   ceiling is exactly the union of what it and its descendants bind, and a
+   child's list must be covered by its parent's. The binding compiler refuses
+   a view source outside the ceiling, and `ui/invocations/dispatch` checks it
+   again on every call, so a request the browser crafts for a coordinate its
+   Surface's compiled binding does not hold is refused. A service listed as an act must declare non-empty `required_caps`; no act is
+   admitted by disclosure tiers alone.
+2. **The session's grant.** What the seat's key and principal were granted
+   when the session was minted. Authority comes from key, grant and
+   capability only; the kind of caller is never consulted.
+3. **The service's capability.** The service item's `required_caps` and, for
+   a read whose `required_caps` is empty, the read-disclosure tiers for the
+   caller.
+4. **Result shaping.** What the act returns is cut to the caller's tier. Any
+   grant an act makes to the session (a picture hash, an attachment) comes
+   only from signed data and the caller's own authorised subjects, never from
+   a request field.
+
+The ceiling is the first check, not a substitute for the others: a listed
+service still passes checks 2 to 4. A `when:` condition decides none of the
+four. Observation Surfaces declare `affordances: []`, so their views' acts
+compile out and they list sources only. No Surface may name
+`ui/ryeos-ui/node/capabilities`.
 
 ## Laws
 

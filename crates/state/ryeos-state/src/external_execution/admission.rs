@@ -1599,14 +1599,24 @@ pub mod test_support {
         admitted_direct_command_execution_path, canonical_value_digest,
     };
 
+    /// The provider declaration id fixtures use unless a caller passes its own.
+    pub const FIXTURE_PROVIDER_ID: &str = "provider-hosted";
+    /// The workload realization id and mount fixtures use unless a caller
+    /// passes its own.
+    pub const FIXTURE_REALIZATION_ID: &str = "worker-runtime";
+
     pub fn fixture_requirement() -> ExternalCandidateRequirement {
+        fixture_requirement_for(FIXTURE_PROVIDER_ID)
+    }
+
+    pub fn fixture_requirement_for(provider_declaration_id: &str) -> ExternalCandidateRequirement {
         ExternalCandidateRequirement {
             schema: 7,
             protocol: PROTOCOL.into(),
             connector_protocol: CONNECTOR_PROTOCOL.into(),
             execution_route: ExternalCandidateExecutionRoute::ConnectorOnly,
             required_lifecycle_capabilities: BTreeSet::new(),
-            provider_declaration_id: "codex-hosted".into(),
+            provider_declaration_id: provider_declaration_id.into(),
             provider_configuration_destination: "environments.toml".into(),
             runtime_product_declaration_id: "auxiliary".into(),
             runtime_authority: crate::external_execution::admission::ExternalCandidateRuntimeAuthority::CapturedProduct,
@@ -1630,11 +1640,18 @@ pub mod test_support {
     pub fn fixture_profile(
         requirement: &ExternalCandidateRequirement,
     ) -> anyhow::Result<AdmittedStructuredSessionProfile> {
+        fixture_profile_for(requirement, FIXTURE_REALIZATION_ID)
+    }
+
+    pub fn fixture_profile_for(
+        requirement: &ExternalCandidateRequirement,
+        realization_id: &str,
+    ) -> anyhow::Result<AdmittedStructuredSessionProfile> {
         let contract = json!({
             "schema_version": crate::objects::STRUCTURED_SESSION_PROFILE_SCHEMA_VERSION,
             "external_candidate": requirement,
             "workload_client": null,
-            "workload_realization_id": "codex",
+            "workload_realization_id": realization_id,
             "auxiliary_configs": [],
             "runtime_configs": [],
             "configuration_absence": {"absolute_paths":[],"startup_ancestor_paths":[],"route_ancestor_paths":[]},
@@ -1667,15 +1684,21 @@ pub mod test_support {
     }
 
     pub fn fixture_provider_realizations() -> anyhow::Result<ExternalContentRealizationSet> {
+        fixture_provider_realizations_for(FIXTURE_REALIZATION_ID)
+    }
+
+    pub fn fixture_provider_realizations_for(
+        realization_id: &str,
+    ) -> anyhow::Result<ExternalContentRealizationSet> {
         ExternalContentRealizationSet::new(vec![ExternalContentRealization {
-            id: "codex".into(),
+            id: realization_id.into(),
             kind: ExternalContentKind::File,
             mode: ExternalContentMode::Pinned,
             manifest_hash: "e".repeat(64),
             entry_count: 1,
             total_bytes: 1,
             mount_root: ExternalContentMountRoot::ExecutionRuntime,
-            mount: "codex".into(),
+            mount: realization_id.into(),
         }])
     }
 
@@ -1843,7 +1866,7 @@ pub mod test_support {
             connector_protocol: super::CONNECTOR_PROTOCOL.into(),
             execution_route: super::ExternalCandidateExecutionRoute::ConnectorOnly,
             required_lifecycle_capabilities: BTreeSet::new(),
-            provider_declaration_id: "codex-hosted".into(),
+            provider_declaration_id: FIXTURE_PROVIDER_ID.into(),
             provider_configuration_destination: "environments.toml".into(),
             runtime_product_declaration_id: "auxiliary".into(),
             runtime_authority: crate::external_execution::admission::ExternalCandidateRuntimeAuthority::CapturedProduct,

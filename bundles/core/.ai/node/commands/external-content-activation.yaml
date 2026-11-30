@@ -1,0 +1,16 @@
+# ryeos:signed:2026-11-30T13:36:23Z:b41eea6dd9f25bba4e912ed6f53bb3c21c7c93290401dfe5109c2ee0d59e44be:rMjNG+Auf8W9/a6cpBLInDY6skNW9aXlaKocoKr1hJIC0zk7XkhFQctvNH8X987nrxgie6i+ztKhXyqOLqKFAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [external-content, activation]
+description: Show a managed activation's durable job, current receipt and component bindings by job id or activation id
+help:
+  usage: "ryeos external-content activation (--job-id <job-id> | --activation-id <activation-id>)"
+  examples:
+    - "ryeos external-content activation --job-id external-activation:<operation-digest>"
+    - "ryeos external-content activation --activation-id <activation-id>"
+forms:
+  - slots:
+      - field: job_id
+  - slots:
+      - field: activation_id
+dispatch:
+  kind: execute_ref
+  execute: service:external-content/activation

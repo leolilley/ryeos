@@ -44,7 +44,6 @@ pub(crate) fn to_wire(state: &SeatProjectState) -> UiSeatProject {
 pub(crate) fn resolve_for_binding(
     state: &AppState,
     compiled: &SessionCompiledUiBinding,
-    scopes: &[String],
 ) -> Result<UiSeatProject> {
     let binding = &compiled.binding;
     let subject = match (binding.project_root.as_deref(), &binding.signer_project) {
@@ -53,11 +52,15 @@ pub(crate) fn resolve_for_binding(
             identity: identity.clone(),
             checkout: PathBuf::from(root),
         },
-        (Some(_), sealed @ LogicalProject::Absent(_)) => {
-            return Ok(to_wire(&SeatProjectState::from_sealed(true, sealed)));
-        }
+        // Sealed with no identity: the launch was not admitted as a scoped
+        // signer (no live project write, say). The seat still states what its
+        // key's registration says the checkout is; the seal stays the
+        // authority every act judges by.
+        (Some(root), LogicalProject::Absent(_)) => SeatProjectSubject::Checkout {
+            checkout: PathBuf::from(root),
+        },
     };
-    let resolved = resolve_seat_project(state, &binding.principal_id, scopes, &subject)?;
+    let resolved = resolve_seat_project(state, &binding.principal_id, &subject)?;
     Ok(to_wire(&resolved))
 }
 

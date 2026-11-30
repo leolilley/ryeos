@@ -1,0 +1,11 @@
+# ryeos:signed:2026-11-30T15:48:47Z:7e6db25193e2e268fd58e3e00e859a4c1f95ad956b03731f730300555fad4e7f:MG4aQe3uzRvM0cP1abDRDxUo9GatZgP2Hmv8GHi1kPXinq8RmIK2vBkrj7Vh39pv0tpulbJJxHESHGUSswA+CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.activation
+required_caps: ["ryeos.execute.service.external-content/activation"]
+record_thread: false
+schema:
+  job_id: string?
+  activation_id: string?
+description: "Read a managed activation's durable job, current receipt and component bindings by job id or activation id"
+# The handler requires the admitted node operator (external content acquisition and qualification).
+disclosure: {}

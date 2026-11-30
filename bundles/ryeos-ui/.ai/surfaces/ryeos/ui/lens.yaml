@@ -1,12 +1,55 @@
-# ryeos:signed:2026-11-20T01:32:56Z:5189008e88b25bb24706af23d2adf1ac01af371fe68cb5721e9efe60424b053c:fY0U+ajQ+yELLoOFT5/hT9v/uJ+qwIREWS75xKTm5Bl7orKFji9YnbEmsmtlWzbjO+JhUbuL6zCeVB99ihWoBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T21:47:18Z:0de4fbc6fa75f9681c4094a5470b9b8860b0786025f99b4380d5915c66a3f8e8:DDUj9xGdNhg8CEmxqaJKQNzRV+Bgs7AT7WHdQohnWj7j1jln9hUefHRSIjB5HbXtDN8S5o2BiJFw4k7QfvezAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-lens
 title: Lens
 version: "1.1.0"
 description: Single-lens composition over the shared presentation model
 
+# The root-most declaration is the ceiling every descendant narrows from, so
+# this is the exact union of what lens, assistant and the three observation
+# Surfaces need: no wildcard, and no name no Surface uses.
 capabilities:
-  sources: ["ryeos.execute.service.*"]
-  affordances: ["ryeos.execute.service.*"]
+  sources:
+    - ryeos.execute.service.bundle/list
+    - ryeos.execute.service.commands/list
+    - ryeos.execute.service.items/effective
+    - ryeos.execute.service.node/status
+    - ryeos.execute.service.projects/list
+    - ryeos.execute.service.scheduler/list
+    - ryeos.execute.service.worker-executions/approvals
+    - ryeos.execute.service.ui/ryeos-ui/config/get
+    - ryeos.execute.service.ui/ryeos-ui/coverage/wording
+    - ryeos.execute.service.ui/ryeos-ui/dimension/get
+    - ryeos.execute.service.ui/ryeos-ui/execution/occurrence
+    - ryeos.execute.service.ui/ryeos-ui/field/execution
+    - ryeos.execute.service.ui/ryeos-ui/files/read
+    - ryeos.execute.service.ui/ryeos-ui/files/tree
+    - ryeos.execute.service.ui/ryeos-ui/gc/status
+    - ryeos.execute.service.ui/ryeos-ui/item/inspect
+    - ryeos.execute.service.ui/ryeos-ui/items/list
+    - ryeos.execute.service.ui/ryeos-ui/node/activity
+    - ryeos.execute.service.ui/ryeos-ui/node/usage
+    - ryeos.execute.service.ui/ryeos-ui/remotes/list
+    - ryeos.execute.service.ui/ryeos-ui/thread/inspect
+    - ryeos.execute.service.ui/ryeos-ui/thread/tree
+    - ryeos.execute.service.ui/ryeos-ui/threads/list
+    - ryeos.execute.service.ui/ryeos-ui/timeline/raw
+    - ryeos.execute.service.ui/ryeos-ui/timeline/thread
+    - ryeos.execute.service.ui/ryeos-ui/work/approval-history
+    - ryeos.execute.service.ui/ryeos-ui/work/attention
+    - ryeos.execute.service.ui/ryeos-ui/work/candidate
+    - ryeos.execute.service.ui/ryeos-ui/work/list
+  affordances:
+    - ryeos.execute.service.commands/dispatch
+    - ryeos.execute.service.commands/submit
+    - ryeos.execute.service.projects/add
+    - ryeos.execute.service.projects/open
+    - ryeos.execute.service.threads/input
+    - ryeos.execute.service.worker-executions/resolve-approval
+    - ryeos.execute.service.ui/ryeos-ui/config/update
+    - ryeos.execute.service.ui/ryeos-ui/surfaces/resume
+    - ryeos.execute.service.ui/ryeos-ui/view-sets/resume
+    - ryeos.execute.service.ui/ryeos-ui/work/acknowledge
+    - ryeos.execute.service.ui/session/surfaces/open
 
 # Shell observations remain explicit on each independently composed surface;
 # inheriting the base layout merely to obtain data authority would couple

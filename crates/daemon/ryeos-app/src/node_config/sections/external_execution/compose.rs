@@ -1127,7 +1127,8 @@ pub(crate) mod tests {
             protocol: PROTOCOL.into(),
             connector_protocol: CONNECTOR_PROTOCOL.into(),
             execution_route: ExternalCandidateExecutionRoute::ConnectorOnly,
-            provider_declaration_id: "codex-hosted".into(),
+            provider_declaration_id:
+                ryeos_state::external_execution::admission::test_support::FIXTURE_PROVIDER_ID.into(),
             provider_configuration_destination: "environments.toml".into(),
             runtime_product_declaration_id: "runtime".into(),
             runtime_authority: ExternalCandidateRuntimeAuthority::CapturedProduct,
@@ -1901,7 +1902,8 @@ pub(crate) mod tests {
 
     use crate::external_placement::compose_test_support as installed;
 
-    const PROVIDER_ID: &str = "codex-hosted";
+    const PROVIDER_ID: &str =
+        ryeos_state::external_execution::admission::test_support::FIXTURE_PROVIDER_ID;
     const BINDING_ID: &str = "operator";
     const SETTINGS_SCHEMA: &str =
         "3333333333333333333333333333333333333333333333333333333333333333";

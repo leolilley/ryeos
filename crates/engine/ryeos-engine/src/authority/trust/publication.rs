@@ -252,13 +252,19 @@ pub struct PublicationRecord {
 /// A bundle version: 1 to 64 bytes of the semver set `[0-9A-Za-z.+_-]`. The
 /// record and the manifest both check it with this one function. The value
 /// reaches public listings, so it is an identifier, never free text. It is a
-/// label: nothing orders two bundles by it or calls one newer or fresher.
+/// label: nothing orders two bundles by it or calls one newer or fresher. A
+/// numeric version is written in all three parts, so a version has one
+/// written form and an index never lists one bundle twice under `1.0` and
+/// `1.0.0`.
 fn is_bundle_version(version: &str) -> bool {
     (1..=64).contains(&version.len())
         && version
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'_' | b'-'))
+        && crate::bundle_requirement::is_canonical_version(version)
 }
+
+const BUNDLE_VERSION_RULE: &str = "must be 1 to 64 bytes of [0-9A-Za-z.+_-], and a numeric version is written in three parts (1.0.0, not 1.0)";
 
 impl PublicationRecord {
     /// Build a record for the manifest at `manifest_hash`.
@@ -322,7 +328,9 @@ impl PublicationRecord {
             return malformed("bundle_name must be 1 to 128 bytes without `/`");
         }
         if !is_bundle_version(&self.version) {
-            return malformed("version must be 1 to 64 bytes of [0-9A-Za-z.+_-]");
+            return Err(PublicationRefusal::Malformed(format!(
+                "version {BUNDLE_VERSION_RULE}"
+            )));
         }
         if lillux::time::unix_secs_from_iso8601(&self.not_after).is_none()
             || lillux::time::unix_secs_from_iso8601(&self.created_at).is_none()
@@ -560,7 +568,9 @@ impl PublicationManifest {
             });
         }
         if !is_bundle_version(&self.bundle_version) {
-            return malformed("bundle_version must be 1 to 64 bytes of [0-9A-Za-z.+_-]");
+            return Err(PublicationRefusal::Malformed(format!(
+                "bundle_version {BUNDLE_VERSION_RULE}"
+            )));
         }
         if self.entries.len() > MAX_PUBLICATION_MANIFEST_ENTRIES
             || self.file_count != self.entries.len() as u64

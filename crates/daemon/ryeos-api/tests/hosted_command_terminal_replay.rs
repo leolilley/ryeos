@@ -168,6 +168,7 @@ fn root_thread(thread_id: &str, owner: &str) -> NewThreadRecord {
         origin_site_id: "site:testhost".to_owned(),
         upstream_thread_id: None,
         requested_by: Some(owner.to_owned()),
+        backend_kind: None,
         project_root: None,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
         base_project_snapshot_hash: None,
