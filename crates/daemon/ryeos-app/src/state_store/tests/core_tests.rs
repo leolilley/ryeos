@@ -2998,10 +2998,21 @@ fn finalizing_a_child_settles_its_link() {
             .unwrap()
             .unwrap();
     }
-    for child in ["T-link-ended", "T-link-live"] {
-        store
-            .record_child_link("T-link-parent", child, "dispatch")
-            .unwrap();
+    {
+        // Written through the runtime database directly, as the parent thread
+        // itself is not part of this test.
+        let g = store.lock().unwrap();
+        for child in ["T-link-ended", "T-link-live"] {
+            g.runtime_db
+                .record_child_link_with_options(
+                    "T-link-parent",
+                    child,
+                    "dispatch",
+                    runtime_db::ChildLinkStopPolicy::None,
+                    true,
+                )
+                .unwrap();
+        }
     }
     assert_eq!(store.unsettled_child_links("", 10).unwrap().len(), 2);
     finish_workspace_test_thread(&store, "T-link-ended");
