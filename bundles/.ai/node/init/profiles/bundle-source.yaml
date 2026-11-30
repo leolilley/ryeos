@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T22:56:52Z:fc43410b0d1f1dba91b8fd4317d1b00191847e5a67d45e0b35d278ef1b3e1cb7:X754qx2GaU6sx+zA1raGZYtsvdof2E5URHQkF+bqkmb9fZT7HuuVdzCiUVoep6NGpGoS72bMR7MRr7ha9G0LDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T06:26:57Z:c9e0bb1ea3c10d8dec20de3a058b88f03111437029f928cd3bb616a8db86638b:sm8xN3cHEreKIr7xWQvzkOqz8w391CvWbNlByr0MqVT+lBwDe41z3RhofnLFXOQtE4+nB0pwxuBthO/EHY6GAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-source
@@ -46,8 +46,8 @@ policies:
       maximum_duration_ms: 120000
     # Each epoch is a fresh allowance under the same issuance; nothing is refunded.
     renewal:
-      at_orderly_rollover: false
-      operator_reissue: false
+      at_orderly_rollover: true
+      operator_reissue: true
       maximum_epochs: null
 
   accounting:
