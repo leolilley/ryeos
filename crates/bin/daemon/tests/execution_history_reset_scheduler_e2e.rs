@@ -1341,7 +1341,7 @@ async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> R
         .as_str()
         .context("the launch returned no thread id")?
         .to_owned();
-    let timer = MonotonicTimer::start();
+    let timer = lillux::time::MonotonicTimer::start();
     loop {
         let thread = h.get_thread(&old_thread).await?;
         let terminal = thread
@@ -1354,7 +1354,7 @@ async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> R
             break;
         }
         anyhow::ensure!(
-            timer.elapsed() < Duration::from_secs(60),
+            timer.elapsed() < lillux::time::Duration::from_secs(60),
             "the thread before the cut never ended: {thread:?}"
         );
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
