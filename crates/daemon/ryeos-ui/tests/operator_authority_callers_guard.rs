@@ -17,9 +17,9 @@ mod rust_source_text;
 /// after a test module counts). The seventh is a substring of the third, as the
 /// scan counts text.
 const EXPECTED: &[(&str, usize)] = &[
-    ("require_admitted_operator(", 108),
+    ("require_admitted_operator(", 109),
     ("require_admitted_operator_or_this_node(", 1),
-    ("disclosure_class_for(", 11),
+    ("disclosure_class_for(", 12),
     ("admitted_operator_authority_digest(", 11),
     ("admitted_operator_authority_for_principal(", 10),
     ("admitted_binding_owner_authority_for_principal(", 1),
@@ -209,6 +209,15 @@ const CALLERS: &[Caller] = &[
         class: "DATA",
         unlocks: "threads/diagnostics: the operator-side reason a launch ended in engine_error at spawn (redacted, bounded, kept in thread_runtime.failure_diagnostics); the thread itself carries only code and step, so the member-readable thread views never hold the reason; the operator check is the handler's first statement and an unknown thread is not found",
         test: "only_the_operator_reads_a_launch_failure_reason (ryeos-api/tests/threads_diagnostics.rs): a non-operator local key and a remote node key are refused, the operator reads the reason",
+    },
+    Caller {
+        files: &[
+            "crates/daemon/ryeos-api/src/objects_read_scope.rs",
+            "crates/daemon/ryeos-api/src/routes/secret_floor_gate.rs",
+        ],
+        class: "DATA",
+        unlocks: "IH-76 stage 2, whether the caller is spared the secret floor: the operator reads thread and event objects and streams unmasked; any other key gets owner-only thread records and secret-masked streams and answers (ThreadRecordGate::for_caller asks require_admitted_operator, caller_floor asks disclosure_class_for); operator-ness only removes the floor, never adds a read",
+        test: "secret_floor_gate.rs unit tests (operator, non-operator, fail-closed), the objects_read_scope.rs gate tests, placement_read_floor.rs",
     },
     Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/bundle_stage_clear.rs"],

@@ -239,7 +239,8 @@ pub struct SecretFloorReport {
     pub service_answers_withheld: bool,
     /// The stable code of that refusal.
     pub refusal_code: String,
-    /// Whether event and stream records are masked too. They are not yet.
+    /// Whether event and stream records served to a non-operator are masked:
+    /// each matched secret replaced by the fixed marker, the record kept.
     pub event_streams_masked: bool,
     /// How a secret is matched: `exact` is a byte-for-byte equality match.
     pub matching: String,
@@ -252,14 +253,15 @@ impl SecretFloorReport {
     /// The floor this build enforces.
     pub fn current() -> Self {
         let minimum = ryeos_app::secret_floor::MINIMUM_MATCHED_BYTES;
+        let marker = ryeos_app::secret_floor::SECRET_FLOOR_MARKER;
         Self {
             service_answers_withheld: true,
             refusal_code: ryeos_app::secret_floor::SECRET_FLOOR_WITHHELD.to_owned(),
-            event_streams_masked: false,
+            event_streams_masked: true,
             matching: "exact".to_owned(),
             minimum_matched_bytes: minimum as u64,
             note: format!(
-                "the match is an equality match on secret values of at least {minimum} bytes, in raw, JSON-escaped or ASCII-escaped form: a reader who controls answer text can confirm a guessed secret, so the floor protects high-entropy secrets only; encoded, hashed, split or shortened values, shorter secrets and values the node does not hold are not matched; event and stream records are not yet masked; the operator's own answers are never filtered"
+                "the match is an equality match on secret values of at least {minimum} bytes, in raw, JSON-escaped or ASCII-escaped form: a reader who controls answer text can confirm a guessed secret, so the floor protects high-entropy secrets only; encoded, hashed, split or shortened values, shorter secrets and values the node does not hold are not matched; in an event or stream record every matched secret is replaced by the fixed marker {marker}; matching is per record, so a secret streamed across two records, part in each, is not matched; and a stored thread event or snapshot that holds one is refused to a raw read; the operator's own answers are never filtered"
             ),
         }
     }
@@ -1233,11 +1235,29 @@ mod tests {
     }
 
     #[test]
+    fn secret_floor_stream_flag_and_note_agree_with_the_masking_code() {
+        // The flag and the note are claims about what the floor does to a
+        // stream record; the record here goes through that same masking.
+        let report = SecretFloorReport::current();
+        let secret = "s".repeat(ryeos_app::secret_floor::MINIMUM_MATCHED_BYTES + 8);
+        let floor = ryeos_app::secret_floor::SecretFloor::from_values(vec![secret.clone()]);
+        let mut record =
+            serde_json::json!({"event_type": "tool_output", "text": format!("a {secret} b")});
+        let masked = floor.mask(&mut record);
+        let marker = ryeos_app::secret_floor::SECRET_FLOOR_MARKER;
+        assert_eq!(report.event_streams_masked, masked);
+        assert!(!record.to_string().contains(&secret), "{record}");
+        assert_eq!(record["text"], format!("a {marker} b"));
+        assert!(report.note.contains(&format!("fixed marker {marker}")));
+        assert!(!report.note.contains("not yet masked"));
+    }
+
+    #[test]
     fn secret_floor_section_states_what_the_floor_does_and_does_not_do() {
         let floor = SecretFloorReport::current();
         assert!(floor.service_answers_withheld);
         assert_eq!(floor.refusal_code, "secret_floor_withheld");
-        assert!(!floor.event_streams_masked);
+        assert!(floor.event_streams_masked);
         assert_eq!(floor.matching, "exact");
         assert_eq!(
             floor.minimum_matched_bytes,
@@ -1248,7 +1268,9 @@ mod tests {
             "high-entropy secrets only",
             "encoded, hashed, split or shortened",
             "values the node does not hold",
-            "event and stream records are not yet masked",
+            "replaced by the fixed marker [withheld]",
+            "matching is per record, so a secret streamed across two records",
+            "refused to a raw read",
             "operator's own answers are never filtered",
         ] {
             assert!(floor.note.contains(part), "{part}");
