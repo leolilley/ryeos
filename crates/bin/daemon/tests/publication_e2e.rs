@@ -437,7 +437,7 @@ async fn release_records_hold_step_outputs_through_gc_until_the_run_ends() {
     let (h, _fixture) = start().await;
     let frozen = freeze(&h).await;
     let cas = lillux::CasStore::new(h.state_path.join(".ai/state/objects"));
-    assert!(cas.open_blob(&frozen.manifest_hash).unwrap().is_some());
+    assert!(cas.has_object(&frozen.manifest_hash).unwrap());
     let records = ReleaseRecordStore::for_app_root(&h.state_path);
 
     // A run whose root thread has not ended, and one completed step of it
@@ -450,13 +450,13 @@ async fn release_records_hold_step_outputs_through_gc_until_the_run_ends() {
         .record_completed_step(
             "generation_finalize",
             Some(root_thread),
-            vec![CasOutput::blob(frozen.manifest_hash.clone())],
+            vec![CasOutput::object(frozen.manifest_hash.clone())],
             &json!({}),
         )
         .expect("the step record");
     let swept = gc(&h).await;
     assert!(
-        cas.open_blob(&frozen.manifest_hash).unwrap().is_some(),
+        cas.has_object(&frozen.manifest_hash).unwrap(),
         "an unfinished run keeps its completed step's output: {swept:#}"
     );
 
@@ -466,7 +466,7 @@ async fn release_records_hold_step_outputs_through_gc_until_the_run_ends() {
         .unwrap();
     let swept = gc(&h).await;
     assert!(
-        cas.open_blob(&frozen.manifest_hash).unwrap().is_none(),
+        !cas.has_object(&frozen.manifest_hash).unwrap(),
         "a finished run's step outputs are no longer rooted: {swept:#}"
     );
 
