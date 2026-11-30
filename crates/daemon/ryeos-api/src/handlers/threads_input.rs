@@ -1091,6 +1091,7 @@ pub async fn handle(
         origin_site_id: resume_context.origin_site_id.clone(),
         upstream_thread_id: Some(previous.thread_id.clone()),
         requested_by: Some(ctx.fingerprint.clone()),
+        backend_kind: prepared.launch_metadata().launch_driver,
         project_root: previous.project_root.as_ref().map(std::path::PathBuf::from),
         base_project_snapshot_hash: resume_context
             .project_authority
@@ -1248,6 +1249,15 @@ mod tests {
     fn resume_identity(
         project_authority: ryeos_state::objects::ExecutionProjectAuthority,
     ) -> ryeos_app::launch_metadata::ResumeContext {
+        let live_root_identity = matches!(
+            &project_authority,
+            ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+        )
+        .then(|| lillux::DirectoryIdentity {
+            boot_id: None,
+            dev: 1,
+            ino: 1,
+        });
         ryeos_app::launch_metadata::ResumeContext {
             kind: "directive_run".to_string(),
             item_ref: "directive:test/identity".to_string(),
@@ -1283,6 +1293,7 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: Some("executor:test/directive".to_string()),
             runtime_ref: Some("runtime:test/directive".to_string()),
+            live_root_identity,
         }
     }
 

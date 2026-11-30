@@ -21,7 +21,7 @@ options=('!strip' '!lto')
 depends=('gcc-libs' 'glibc' 'python')
 
 # cc needed for bundled libsqlite3-sys C compilation
-makedepends=('rust' 'cargo' 'cc')
+makedepends=('rust' 'cargo' 'cc' 'python-cryptography')
 
 source=(
     "$pkgname-$pkgver.tar.gz::https://github.com/leolilley/ryeos/archive/refs/tags/v${pkgver}.tar.gz"
@@ -32,14 +32,33 @@ sha256sums=(
     'RELEASE_BUNDLE_ARCHIVE_SHA256'
 )
 
+# The node pair is built exactly as the release's standard image builds it: the
+# standard set's features, read from the repository's one list, one Cargo
+# invocation per package, then the daemon's compiled features checked.
+_ryeos_standard_features() {
+    source scripts/pkg/bundle-sets.sh
+    source scripts/pkg/composition-features.sh
+    features=()
+    local package selected
+    for package in ryeosd ryeos-cli; do
+        selected="$(ryeos_bundle_set_cargo_features standard "$package")" || return 1
+        [[ -z "$selected" ]] || features+=("$selected")
+    done
+}
+
 build() {
     cd "ryeos-${pkgver}"
-    cargo build --release --locked
+    _ryeos_standard_features
+    RYEOS_PAIR_TARGET_DIR="$PWD/target" ryeos_build_daemon_pair aur-standard
+    ryeos_assert_compiled_features aur-standard target/release/ryeosd
+    cargo build --release --locked -p lillux
 }
 
 check() {
     cd "ryeos-${pkgver}"
-    cargo test --release --locked
+    _ryeos_standard_features
+    RYEOS_PAIR_TARGET_DIR="$PWD/target" ryeos_test_daemon_pair aur-standard
+    cargo test --release --locked -p lillux --lib --bins
 }
 
 package() {

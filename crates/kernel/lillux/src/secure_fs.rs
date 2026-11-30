@@ -653,6 +653,110 @@ impl PinnedDirectoryIdentity {
     }
 }
 
+/// Identity of an open directory within one boot of its host: the device and
+/// inode its descriptor names, with the boot they were read in.
+///
+/// Within one boot `(dev, ino)` is unique among existing files on every
+/// filesystem, and a directory held open cannot have its inode reused. Across
+/// a reboot neither number is stable (devices are renumbered, and inodes are
+/// not reliable on every filesystem), so a comparison across boots proves
+/// nothing and is never made: see [`DirectoryIdentity::compare`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectoryIdentity {
+    /// The kernel boot the numbers were read in; `None` where the host gives
+    /// none.
+    #[serde(deserialize_with = "deserialize_required_nullable_boot_id")]
+    pub boot_id: Option<String>,
+    pub dev: u64,
+    pub ino: u64,
+}
+
+fn deserialize_required_nullable_boot_id<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <Option<String> as serde::Deserialize>::deserialize(deserializer)
+}
+
+/// Why two directory identities were not compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectoryIdentityUnchecked {
+    /// Both boot ids are known and differ: the numbers belong to different
+    /// boots.
+    DifferentBoot,
+    /// One boot id, or both, is unknown.
+    BootIdUnavailable,
+}
+
+impl DirectoryIdentityUnchecked {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DifferentBoot => "different_boot",
+            Self::BootIdUnavailable => "boot_id_unavailable",
+        }
+    }
+}
+
+/// The result of comparing a stored directory identity with a current one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectoryIdentityComparison {
+    /// Same boot, same device and inode.
+    Same,
+    /// Same boot, and the device or inode differs: the directory at the path
+    /// is another directory.
+    Replaced,
+    /// The numbers are not comparable, so nothing is concluded.
+    Unchecked(DirectoryIdentityUnchecked),
+}
+
+impl DirectoryIdentity {
+    /// The identity of the directory behind a pinned directory's open
+    /// descriptor (an `fstat` of the descriptor, not a walk of its path).
+    pub fn of(directory: &PinnedDirectory) -> Result<Self> {
+        #[cfg(not(unix))]
+        {
+            let _ = directory;
+            anyhow::bail!("secure directory identity is unavailable on this platform");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let metadata = directory
+                .directory
+                .metadata()
+                .context("observe the pinned directory's descriptor")?;
+            Ok(Self {
+                boot_id: crate::platform::current_boot_id(),
+                dev: metadata.dev(),
+                ino: metadata.ino(),
+            })
+        }
+    }
+
+    /// Compare this stored identity with the `current` one. The device and
+    /// inode are compared only when both boot ids are known and equal.
+    pub fn compare(&self, current: &Self) -> DirectoryIdentityComparison {
+        match (&self.boot_id, &current.boot_id) {
+            (Some(stored), Some(now)) if stored == now => {
+                if self.dev == current.dev && self.ino == current.ino {
+                    DirectoryIdentityComparison::Same
+                } else {
+                    DirectoryIdentityComparison::Replaced
+                }
+            }
+            (Some(_), Some(_)) => {
+                DirectoryIdentityComparison::Unchecked(DirectoryIdentityUnchecked::DifferentBoot)
+            }
+            _ => DirectoryIdentityComparison::Unchecked(
+                DirectoryIdentityUnchecked::BootIdUnavailable,
+            ),
+        }
+    }
+}
+
 /// Serializable stable identity of an already-open regular file. This omits
 /// mutable size and timestamp observations so an outer recovery owner can bind
 /// a durable child inode across legitimate in-place SQLite transactions while
@@ -4900,6 +5004,23 @@ impl PinnedDirectory {
         }
         value.truncate(usize::try_from(read).context("extended attribute length overflow")?);
         Ok(Some(value))
+    }
+
+    /// The ordinary permission bits of this exact open directory inode.
+    pub fn permission_mode(&self) -> Result<u32> {
+        #[cfg(not(unix))]
+        anyhow::bail!("pinned directory permissions are unavailable on this platform");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            Ok(self
+                .directory
+                .metadata()
+                .with_context(|| format!("inspect pinned directory {}", self.path.display()))?
+                .permissions()
+                .mode()
+                & 0o777)
+        }
     }
 
     /// Set permissions on this exact open directory inode.
@@ -12844,5 +12965,82 @@ mod unlink_regular_if_same_tests {
                 .unlink_regular_if_same(OsStr::new("moved"), &pin)
                 .unwrap()
         );
+    }
+
+    fn identity(boot: Option<&str>, dev: u64, ino: u64) -> DirectoryIdentity {
+        DirectoryIdentity {
+            boot_id: boot.map(str::to_owned),
+            dev,
+            ino,
+        }
+    }
+
+    #[test]
+    fn directory_identities_compare_numbers_only_within_one_known_boot() {
+        use DirectoryIdentityComparison::{Replaced, Same, Unchecked};
+        use DirectoryIdentityUnchecked::{BootIdUnavailable, DifferentBoot};
+        let stored = identity(Some("boot-a"), 7, 100);
+        assert_eq!(stored.compare(&identity(Some("boot-a"), 7, 100)), Same);
+        assert_eq!(stored.compare(&identity(Some("boot-a"), 7, 101)), Replaced);
+        assert_eq!(stored.compare(&identity(Some("boot-a"), 8, 100)), Replaced);
+        assert_eq!(
+            stored.compare(&identity(Some("boot-b"), 8, 101)),
+            Unchecked(DifferentBoot)
+        );
+        assert_eq!(
+            stored.compare(&identity(None, 7, 100)),
+            Unchecked(BootIdUnavailable)
+        );
+        assert_eq!(
+            identity(None, 7, 100).compare(&identity(Some("boot-a"), 7, 100)),
+            Unchecked(BootIdUnavailable)
+        );
+        assert_eq!(DifferentBoot.as_str(), "different_boot");
+        assert_eq!(BootIdUnavailable.as_str(), "boot_id_unavailable");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pinned_directory_identity_names_the_open_directory_not_its_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("project");
+        std::fs::create_dir(&path).unwrap();
+        let first = PinnedDirectory::open(&path).unwrap().unwrap();
+        let first_identity = DirectoryIdentity::of(&first).unwrap();
+        // The same directory again is the same identity.
+        let again = PinnedDirectory::open(&path).unwrap().unwrap();
+        assert_eq!(
+            first_identity.compare(&DirectoryIdentity::of(&again).unwrap()),
+            DirectoryIdentityComparison::Same
+        );
+        // Replacing the directory at the path leaves the held descriptor
+        // naming the old inode; the path now names another directory.
+        std::fs::rename(&path, temp.path().join("old")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(
+            DirectoryIdentity::of(&first).unwrap(),
+            first_identity,
+            "the held descriptor still names the admitted directory"
+        );
+        let replaced = PinnedDirectory::open(&path).unwrap().unwrap();
+        let comparison = first_identity.compare(&DirectoryIdentity::of(&replaced).unwrap());
+        if first_identity.boot_id.is_some() {
+            assert_eq!(comparison, DirectoryIdentityComparison::Replaced);
+        } else {
+            assert_eq!(
+                comparison,
+                DirectoryIdentityComparison::Unchecked(
+                    DirectoryIdentityUnchecked::BootIdUnavailable
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_stored_directory_identity_requires_its_boot_id_field() {
+        let with_null: DirectoryIdentity =
+            serde_json::from_str(r#"{"boot_id":null,"dev":1,"ino":2}"#).unwrap();
+        assert_eq!(with_null.boot_id, None);
+        assert!(serde_json::from_str::<DirectoryIdentity>(r#"{"dev":1,"ino":2}"#).is_err());
     }
 }

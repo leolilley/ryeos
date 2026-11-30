@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T10:35:21Z:1e26ced8ba1054be455f06e7f6445cb66f9ab7c08de573e81f70594b5d05cf80:33zAvX46TpVB3b9cyq2Fl3D8Ip0ARa9IeWtcaQYB69E/4CyYrWCSy93y4z3mQGv3srxuPUAkpcpcr1kpAFiGDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T15:52:51Z:07db801372138583030f61141fcf0d018147a9c3e397508ec5afaee6a7a4ec98:GALugbi7JG0i16jpll5ath9ED2I0UuAETUnDMX9hmZOJfctrEthqaPqIUxWimHmS9LeCqeWqsME10Vhr8hUpCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -355,6 +355,10 @@ The fix, named exactly in each row and refusal, is
 `ryeos node external-execution retire <section>/<id>` on the stopped node, then
 compose the binding again. Recompose skips and lists each stale id with this
 cure; see [`retire`](#ryeos-node-external-execution-retire).
+
+Operator note for the live root identity cut, epoch 149.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 148 --schema-cut-to 149` on its next upgrade. Launch metadata schema 42 records, for every live-project run, the device, inode and boot of the project directory as the launch admitted it, and a detached child that cannot be born at restart because its project root is no longer admitted keeps its reservation with a stored `resume_project_not_admitted` refusal, which the parent's operation result and `ryeos doctor` show. A resumed live-root run compares the recorded directory with the re-admitted one only within the same boot, where a replaced directory ends the run `resume_project_not_admitted`; after a reboot the recorded numbers prove nothing, so nothing is compared, the run continues, and its thread records a `live_root_identity_unchecked` event naming `different_boot` or `boot_id_unavailable`. The node capability report states which check this host supports as `resume_root_identity`: `same_boot` where a boot identity is readable, `absent` where not.
 
 Operator note for the detached workspace input cut, epoch 146.
 

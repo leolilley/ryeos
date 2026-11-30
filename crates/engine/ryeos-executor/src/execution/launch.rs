@@ -6089,7 +6089,14 @@ async fn prepare_managed_launch_authority_in_mode(
     let launch_metadata = {
         let original_pushed_head_ref =
             ryeos_app::launch_metadata::OriginalPushedHeadRef::from_provenance(params.provenance);
-        let mut metadata = metadata_template.cloned().unwrap_or_default();
+        // A continuation keeps the generation its source was admitted under;
+        // a fresh launch records the node's current one.
+        let mut metadata = metadata_template.cloned().unwrap_or_else(|| {
+            ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+                "sha256:{}",
+                params.state.node_policy.generation_digest()
+            ))
+        });
         let inherited_stable_project_identity = pending_project_snapshot
             .as_ref()
             .map(|generation| generation.stable_project_identity.clone())
@@ -6121,6 +6128,18 @@ async fn prepare_managed_launch_authority_in_mode(
             ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
         )
         .then(|| params.provenance.original_project_path().to_path_buf());
+        // A continuation keeps the identity its source recorded when the live
+        // root was first admitted; a fresh launch records its own.
+        let live_root_identity = match metadata_template
+            .and_then(|template| template.resume_context.as_ref())
+            .and_then(|resume| resume.live_root_identity.clone())
+        {
+            Some(identity) => Some(identity),
+            None => ryeos_app::launch_metadata::ResumeContext::live_root_identity_for(
+                &project_authority,
+            )
+            .map_err(BuildAndLaunchError::Internal)?,
+        };
         metadata = metadata
             .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
             .with_admitted_artifact_identity(admitted_artifact_identity)
@@ -6170,6 +6189,7 @@ async fn prepare_managed_launch_authority_in_mode(
                 evaluator_origin_chain: resolve_evaluator_origin_chain(params, metadata_template),
                 executor_ref: Some(executor_ref.clone()),
                 runtime_ref: Some(selected_runtime.canonical_ref.to_string()),
+                live_root_identity,
             });
         // A continuation keeps the authority that covered its seed (the
         // admitting principal, or the operator follow-up's sender); a fresh
@@ -6879,7 +6899,12 @@ async fn build_and_launch_inner(
         )?;
     authority
         .launch_metadata
-        .get_or_insert_with(Default::default)
+        .as_mut()
+        .ok_or_else(|| {
+            BuildAndLaunchError::Internal(anyhow::anyhow!(
+                "managed launch lost its admitted metadata before sealing its root request"
+            ))
+        })?
         .set_sealed_root_request(sealed_request);
     if let Some(effect_authority) = params.effect_authority {
         let metadata = authority.launch_metadata.as_mut().ok_or_else(|| {
@@ -10738,8 +10763,10 @@ async fn prepare_machine_successor_launch_with_bootstrap(
     // must never replace the source's durable ResumeContext. The state boundary
     // verifies exact equality before committing the continuation edge.
     prepared.resume_context = resume.clone();
-    prepared.launch_metadata =
-        std::mem::take(&mut prepared.launch_metadata).with_resume_context(resume.clone());
+    prepared.launch_metadata = prepared
+        .launch_metadata
+        .clone()
+        .with_resume_context(resume.clone());
     prepared.authority.launch_metadata = Some(prepared.launch_metadata.clone());
     prepared.launch_claim = Some(
         ThreadLaunchClaim::acquire_fresh(state, successor_thread_id)
@@ -10770,17 +10797,20 @@ pub async fn prepare_remote_machine_successor_launch(
             resume_rebind,
         )
         .map_err(BuildAndLaunchError::Internal)?;
-    let mut template = ryeos_app::launch_metadata::RuntimeLaunchMetadata::default()
-        .with_launch_driver(source_launch_capsule.launch_driver)
-        .with_admitted_artifact_identity(source_launch_capsule.artifact_identity.clone())
-        .with_admitted_execution_closure(source_launch_capsule.execution_closure.clone())
-        .with_execution_realization_hash(source_launch_capsule.execution_realization_hash.clone())
-        .with_resume_context(target_resume.clone())
-        .with_continuation_source(source_thread_id)
-        .with_continuation_runtime_bootstrap(
-            ryeos_app::launch_metadata::ContinuationRuntimeBootstrap::ExternallyRestoredState,
-        )
-        .with_sealed_root_request(target_sealed);
+    let mut template = ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+        "sha256:{}",
+        state.node_policy.generation_digest()
+    ))
+    .with_launch_driver(source_launch_capsule.launch_driver)
+    .with_admitted_artifact_identity(source_launch_capsule.artifact_identity.clone())
+    .with_admitted_execution_closure(source_launch_capsule.execution_closure.clone())
+    .with_execution_realization_hash(source_launch_capsule.execution_realization_hash.clone())
+    .with_resume_context(target_resume.clone())
+    .with_continuation_source(source_thread_id)
+    .with_continuation_runtime_bootstrap(
+        ryeos_app::launch_metadata::ContinuationRuntimeBootstrap::ExternallyRestoredState,
+    )
+    .with_sealed_root_request(target_sealed);
     template.accounting_scope = target_accounting_scope;
     let mut prepared = prepare_successor_launch(
         state,
@@ -10835,7 +10865,9 @@ pub async fn prepare_remote_machine_successor_launch(
     if prepared.authority.pending_external_realization.is_none() {
         prepared.authority.pending_external_realization = realization_admission.publication;
     }
-    prepared.launch_metadata = std::mem::take(&mut prepared.launch_metadata)
+    prepared.launch_metadata = prepared
+        .launch_metadata
+        .clone()
         .with_execution_realization_hash(realization_admission.hash);
     prepared.authority.selected_resources = Some(selected_resources);
     prepared.resume_context = target_resume.clone();
@@ -10849,7 +10881,9 @@ pub async fn prepare_remote_machine_successor_launch(
                 ))
             })?,
     );
-    prepared.launch_metadata = std::mem::take(&mut prepared.launch_metadata)
+    prepared.launch_metadata = prepared
+        .launch_metadata
+        .clone()
         .with_resume_context(target_resume.clone())
         .with_continuation_source(source_thread_id);
     prepared.authority.launch_metadata = Some(prepared.launch_metadata.clone());
@@ -16093,6 +16127,7 @@ mod tests {
                 evaluator_origin_chain: None,
                 executor_ref: None,
                 runtime_ref: None,
+                live_root_identity: None,
             },
         )
     }
