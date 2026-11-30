@@ -165,6 +165,9 @@ pub fn shell(
     if let Some(dot) = hidden_health_dot(vm) {
         page = page.child(dot);
     }
+    if let Some(chip) = hidden_project_chip(vm) {
+        page = page.child(chip);
+    }
     if !vm.notices.is_empty() || !documents.is_empty() {
         page = page.child(notices(&vm.notices, documents, edges));
     }
@@ -1232,8 +1235,70 @@ fn hidden_health_dot(vm: &RyeOsViewModel) -> Option<El> {
     )
 }
 
+/// The project the seat states: its name, or the signed sentence for why it
+/// states none, in the chip's tone. Words only, keyed `shell:project`: no
+/// handler and no focus; nothing here decides what the seat may do. Drawn
+/// first in the right status island, or, with the status bar hidden, as a
+/// pill left of the lone health dot. `None` when the seat is bound to no
+/// project.
+fn project_chip(vm: &RyeOsViewModel) -> Option<El> {
+    let t = Tokens::get();
+    let chip = vm.session.project_chip.as_ref()?;
+    let mut part = row()
+        .min_w(0.0)
+        .shrink()
+        .gap(6.0)
+        .center_y()
+        .key("shell:project")
+        .role("status")
+        .label(format!("Project: {}", chip.text));
+    if let Some(color) = t.tone(chip.tone) {
+        part = part.child(el().size(6.0, 6.0).radius(3.0).fill(color));
+    }
+    Some(
+        part.child(
+            text(chip.text.clone())
+                .font(theme::medium(theme::TYPE_SMALL))
+                .color(t.ink_at(0.90))
+                .truncate(),
+        ),
+    )
+}
+
+/// With the status bar hidden, the project chip as a pill at the bottom
+/// right, left of the lone health dot.
+fn hidden_project_chip(vm: &RyeOsViewModel) -> Option<El> {
+    let edges = Edges::of(vm);
+    if edges.status_top || edges.status_bottom {
+        return None;
+    }
+    let t = Tokens::get();
+    let chip = project_chip(vm)?;
+    Some(
+        row()
+            .h(theme::ISLAND_HEIGHT)
+            .px(12.0)
+            .center_y()
+            .radius(theme::radius_pill(theme::ISLAND_HEIGHT))
+            .fill(t.bg_at(theme::BAR_FILL))
+            .border(1.0, t.ink_at(theme::BAR_BORDER))
+            .pin(
+                None,
+                None,
+                Some(PROJECT_PILL_RIGHT),
+                Some(17.0 - theme::ISLAND_HEIGHT / 2.0),
+            )
+            .child(chip),
+    )
+}
+
+/// The hidden-bar project pill's right inset: clear of the health dot (6
+/// wide, 14 in from the edge) with a gap of 8.
+const PROJECT_PILL_RIGHT: f32 = 14.0 + 6.0 + 8.0;
+
 /// The floating status bar: two islands, the key hints at the left, the
-/// core's status segments and the node's health at the right.
+/// seat's project, the core's status segments and the node's health at the
+/// right.
 fn status_bar(vm: &RyeOsViewModel, edges: Edges, narrow: bool) -> El {
     let t = Tokens::get();
     let model = &vm.presentation.chrome.status_bar;
@@ -1279,6 +1344,9 @@ fn status_bar(vm: &RyeOsViewModel, edges: Edges, narrow: bool) -> El {
             .child(hints)
     };
     let mut status = island();
+    if let Some(chip) = project_chip(vm) {
+        status = status.child(chip).child(rule());
+    }
     // Attention tints only a dot.
     if let Some(color) = model.attention.and_then(|tone| t.tone(tone)) {
         status = status.child(dot(color));
