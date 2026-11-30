@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T11:34:13Z:af0f10f04e6a4508f0bec516fbc93838bf37d6561c8e0c7f263cf156daae0913:5a7rAdwXk7G1reKzHMkegwrZx2V2qz+lQi+0EMy2179s/NI/UU5S6+vJZkI3ZK6eiajfd3KduVn97rD1/5oKBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T17:55:04Z:7d911b1caf11b01a682a65102699448227164142c400c960f9e92aa446a39bd9:K/amBiLk9lEBrz89Kvwbne+THiKldt/W7gIbV6GX2YB/pUXqTbTcinUq30UKuOvSt9Yrbt2OGRyih7mQzZfjDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -52,8 +52,11 @@ policies:
       maximum_epochs: null
 
   accounting:
-    schema: 2
+    schema: 3
     issue_acceptance_window_ms: 60000
+    # Unbounded: hosted admission is off, so only the operator's own sessions
+    # run here and the operator's provider account is the limit.
+    session_spend_cap_usd_nanos: null
   command_registration:
     schema: 1
     claim_rules:

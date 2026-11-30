@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T11:34:13Z:3a9f2cf0ede564a89022108246c49e50386f75c0699c473b3c7d8d87aa537f0f:xsdfqAmQJspJBAbhEmH7pyrSlURmMOwg/k3tHzHc//189XkPv9KpHo/WQDDsL/ez3ARp7YgNHb1eoHXWq3CWBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T17:55:04Z:748dd73749a5682c8df449f71e8c4b49d4e614d50b80c7a0d4f267f39abbc3f3:8BNq0PGhjkE+HCZAL3ZRe14hsMtZuJFXeT2fgX393EjEMrZlzsRFcUjd0q6NgE3x08/nOF6e9x3F0pvZ85DwAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -50,8 +50,11 @@ policies:
       maximum_epochs: null
 
   accounting:
-    schema: 2
+    schema: 3
     issue_acceptance_window_ms: 60000
+    # One session's ledger spend ceiling (admits hosted principals, so their sessions are bounded).
+    # It bounds what RyeOS reserves, never a hosted worker's own provider bill.
+    session_spend_cap_usd_nanos: 1000000000
   command_registration:
     schema: 1
     claim_rules:

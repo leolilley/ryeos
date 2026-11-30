@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T11:34:39Z:fdd3fe4aafbdd171c8b8ff8815e2115c051c108e05928ce386d6fe15b12bde89:WPotPO/eyjOIma+GU5vi8qXmu2l0fktaUWl9X5q41EON//t5deymrVbx7fmscqEBt7NKTbkmHBsOjyxOqf2rCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T17:55:05Z:5a10dc071737cdd0486be90191fc95b2ccd896f5ecd63c054c151f020582efc1:ziLZxH0Ho554vXfYB0WcOXa1JsbDnGjVMuCk13IbsndkGGJMn0qmI0bl8Qrf/d/YXHUED4qmKUlo8rSQCZHjAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -63,8 +63,11 @@ policies:
       maximum_epochs: null
 
   accounting:
-    schema: 2
+    schema: 3
     issue_acceptance_window_ms: 60000
+    # One session's ledger spend ceiling (admits hosted principals, so their sessions are bounded).
+    # It bounds what RyeOS reserves, never a hosted worker's own provider bill.
+    session_spend_cap_usd_nanos: 1000000000
   command_registration:
     schema: 1
     claim_rules:

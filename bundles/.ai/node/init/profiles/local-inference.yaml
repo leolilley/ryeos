@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T11:34:13Z:d574cdbc1fd5407f43d07ec548b87681a8e9b758cd5b881f1c0c4c943cb88f5f:zfez8MGhWRD5D0Jl4sBrdDU33MXWKwR7+Ou5EcD+dhhoqJWlNxIwjEqS2WJvt+TcddR0Utkfw3Av6KKsTn2NAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T17:55:05Z:4762dca71e67c9babc9877fa77752247b40fd1be282496beb613be2a3e0856a5:e2z+dWM20kei9kpAltSsLwuSCfyjs26fAZtj3ph6J+oaZGpsI8SAT6hN4tcjTzxHDCioKfgrNQNwbEe16AEGBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -56,8 +56,11 @@ policies:
       maximum_epochs: null
 
   accounting:
-    schema: 2
+    schema: 3
     issue_acceptance_window_ms: 60000
+    # Unbounded: hosted admission is off, so only the operator's own sessions
+    # run here and the operator's provider account is the limit.
+    session_spend_cap_usd_nanos: null
   command_registration:
     schema: 1
     claim_rules:

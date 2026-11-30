@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T11:34:13Z:acad8c50cb2434426ae17d9e3386252a6839c510483051488bbc8a074ca2d23c:vb6/3cWbQi/m2MhGE78R+eZ4kFOCub0Eth7ByFiHgKWLsJRzutTRD1o0fHbQM1a2OH8g8SX7WFDKx+iBkGd0AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T17:55:04Z:21e24de54be77bd0f89dee14271504bd616aa0178fbbc96578a0999f4d66f867:h8Ci/fBCWHdzz30lbxGbrY1GA9SePlnvOkIBOWbviepc6XpwdC8ZDS+7EbyjIA2/ejbrE3iXDx/5yqXcBPsDCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -51,8 +51,11 @@ policies:
       maximum_epochs: null
 
   accounting:
-    schema: 2
+    schema: 3
     issue_acceptance_window_ms: 60000
+    # Unbounded: hosted admission is off, so only the operator's own sessions
+    # run here and the operator's provider account is the limit.
+    session_spend_cap_usd_nanos: null
   command_registration:
     schema: 1
     claim_rules:

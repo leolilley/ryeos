@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T11:34:13Z:054490bbe687f59a93e3666041ec78f281390a8a5edd3269e74aeb9bb8c6e4bb:JN3S1RpzAT4TjjmoLVNYWNcEjEefmPxZLucJ/Pkvb/COMNdCPdxNxh20EJZEDW7MBTvvfjgQ0B91C0VkRHf4Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T17:55:04Z:60bab5fba993a4883f15479d25c92ef41f9d65247c212e892c134a9a98637f48:dO+OiLjtxvhmNNfC4ESCTn9oLUBSbI5ANXnnRKRQVgXy7sFlsOzqh+X4d6NwEyYtCYsqEy1cRQQurPBzeTHGAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -56,8 +56,11 @@ policies:
       maximum_epochs: null
 
   accounting:
-    schema: 2
+    schema: 3
     issue_acceptance_window_ms: 60000
+    # Unbounded: hosted admission is off, so only the operator's own sessions
+    # run here and the operator's provider account is the limit.
+    session_spend_cap_usd_nanos: null
   command_registration:
     schema: 1
     claim_rules:
