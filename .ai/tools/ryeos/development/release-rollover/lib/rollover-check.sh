@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-30T08:52:24Z:3a44ef7fff9a6ff463a56d7c452e20e71804df316550d9023db98a38bc4ed685:dd5SLpGQshhasP/tVFz3f3AUeTxCafLju/NVmG5fVT1wWTiefvFLxTNdFXYt7bG/vJzWDJAg012oLg8Z3ExmDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:04:40Z:7d3780b1ef383a345011995304bf5ed586f5b26ed295b25ec3f42dc19ae4d5af:5Cd+fk4IvI+9gluOvXcW+/Gzd2UFoOtz0YiCdeAJFSVSTMiew0vN+fAQlpwYVQ2eRC+QJcNI9McfczQg78WLDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI and release helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -11,7 +11,10 @@
 # the profile's own, two hours for every shipped profile), an explicit
 # loopback bind. The standard profile's floor names per-scope guarantees that
 # only a host-service association delegates (a writable cgroup subtree), so
-# the binaries under test are installed root-owned under /opt, the node is
+# the binaries under test are installed root-owned in a directory of their
+# own directly under / (host setup pins every directory up to the root as
+# root-owned and not writable by others, which a runner's /opt is not), the
+# node is
 # associated with `ryeos node host setup --confirm`, started and supervised by
 # runit, and retired with `ryeos node host retire --confirm` at the end. The
 # runner is prepared first by prepare-runner.sh in this directory (runit
@@ -104,7 +107,7 @@ node_dir="$(mktemp -d "$work/rollover-node.XXXXXX")"
 chmod 0700 "$node_dir"
 app_root="$node_dir/app"
 export RYEOS_APP_ROOT="$app_root"
-install_root="/opt/ryeos-rollover-$$"
+install_root="/ryeos-rollover-$$"
 bin_dir="$install_root/bin"
 ryeos_bin="$bin_dir/ryeos"
 ryeosd_bin="$bin_dir/ryeosd"
