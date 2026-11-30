@@ -5037,6 +5037,7 @@ fn admitted_root_launch_metadata(
         ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
     )
     .then(|| params.provenance.original_project_path().to_path_buf());
+    let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
     let resume = ResumeContext {
         kind: params.resolved.kind.clone(),
         item_ref: params.resolved.item_ref.clone(),
@@ -5068,6 +5069,7 @@ fn admitted_root_launch_metadata(
         evaluator_origin_chain: params.evaluator_origin_chain.clone(),
         executor_ref: Some(params.resolved.executor_ref.clone()),
         runtime_ref: Some(runtime_ref),
+        live_root_identity,
     };
     let concrete_project_root = admitted_direct_project_root(params)?;
     let admitted_project_root = prepared_plan.bind_logical_project_root(concrete_project_root)?;
@@ -5108,12 +5110,15 @@ fn admitted_root_launch_metadata(
         admitted_project_root.as_deref(),
         Some(&resume.project_authority),
     )?;
-    let mut metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::default()
-        .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor)
-        .with_admitted_artifact_identity(admitted_artifact_identity)
-        .with_admitted_execution_closure(execution_closure)
-        .with_resume_context(resume)
-        .with_sealed_root_request(sealed);
+    let mut metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+        "sha256:{}",
+        state.node_policy.generation_digest()
+    ))
+    .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor)
+    .with_admitted_artifact_identity(admitted_artifact_identity)
+    .with_admitted_execution_closure(execution_closure)
+    .with_resume_context(resume)
+    .with_sealed_root_request(sealed);
     metadata = super::launch::with_root_covering_authority(
         metadata,
         &params.acting_principal,
@@ -6449,7 +6454,7 @@ pub async fn run_and_wait(
     let attached = match held.attach(AttachOptions {
         workspace_lifeline: guard.temp_dir.as_ref(),
         owns_workspace: wait_owns_workspace,
-        launch_metadata,
+        launch_metadata: Some(launch_metadata),
         rearm_resume_budget: false,
     }) {
         Ok(attached) => attached,
@@ -7968,7 +7973,7 @@ async fn dispatch_detached_bg_task(
     let attached = match held.attach(AttachOptions {
         workspace_lifeline: bg_temp_dir.as_ref(),
         owns_workspace: bg_requires_foldback,
-        launch_metadata,
+        launch_metadata: Some(launch_metadata),
         rearm_resume_budget: false,
     }) {
         Ok(attached) => attached,
@@ -9016,18 +9021,62 @@ pub const RESUME_PROJECT_NOT_ADMITTED: &str = "resume_project_not_admitted";
 #[error("resume_project_not_admitted: {0}")]
 pub struct ResumeProjectNotAdmitted(pub String);
 
+/// What a resumed run's re-admission learned about its live root's identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumeRootIdentity {
+    /// The run is not a live-root run: nothing to compare.
+    NotApplicable,
+    /// Same boot, and the re-admitted directory is the one the run was
+    /// launched on.
+    Checked,
+    /// The recorded and current identities are not comparable, so the resume
+    /// checked less. The run continues and its owner is told why.
+    Unchecked(lillux::DirectoryIdentityUnchecked),
+}
+
+/// Compare the identity recorded when a live-root run was launched with that
+/// of the directory re-admitted now. Device and inode are compared only when
+/// both boot ids are known and equal; a mismatch there proves the directory
+/// at the path is another one. In every other case nothing is concluded from
+/// the numbers.
+pub fn check_resumed_live_root_identity(
+    stored: &lillux::DirectoryIdentity,
+    current: &lillux::DirectoryIdentity,
+) -> Result<ResumeRootIdentity, ResumeProjectNotAdmitted> {
+    match stored.compare(current) {
+        lillux::DirectoryIdentityComparison::Same => Ok(ResumeRootIdentity::Checked),
+        lillux::DirectoryIdentityComparison::Replaced => Err(ResumeProjectNotAdmitted(
+            "the project directory is not the one this run was launched on".to_owned(),
+        )),
+        lillux::DirectoryIdentityComparison::Unchecked(reason) => {
+            Ok(ResumeRootIdentity::Unchecked(reason))
+        }
+    }
+}
+
 /// Admit the live project root of a resumed run again, at the node's time now,
-/// for the key that requested the run. A run that is not a live-root run is
-/// not judged here. See [`readmit_live_project`].
+/// for the key that requested the run, then compare the re-admitted
+/// directory's identity with the one recorded at launch. A run that is not a
+/// live-root run is not judged here. See [`readmit_live_project`] and
+/// [`check_resumed_live_root_identity`].
 pub fn readmit_resumed_live_project(
     state: &AppState,
     resume: &ResumeContext,
-) -> Result<(), ResumeProjectNotAdmitted> {
+) -> Result<ResumeRootIdentity, ResumeProjectNotAdmitted> {
     match decide_resume_provenance(resume) {
         ResumeProvenanceDecision::LiveProject(project_root) => {
-            readmit_live_project(state, &resume.requested_by, project_root)
+            let admitted = admit_resumed_live_directory(state, &resume.requested_by, project_root)?;
+            let stored = resume.live_root_identity.as_ref().ok_or_else(|| {
+                ResumeProjectNotAdmitted("the run recorded no live root identity".to_owned())
+            })?;
+            let current = lillux::DirectoryIdentity::of(&admitted.directory).map_err(|error| {
+                ResumeProjectNotAdmitted(format!(
+                    "the re-admitted project directory cannot be identified: {error:#}"
+                ))
+            })?;
+            check_resumed_live_root_identity(stored, &current)
         }
-        _ => Ok(()),
+        _ => Ok(ResumeRootIdentity::NotApplicable),
     }
 }
 
@@ -9043,6 +9092,14 @@ pub fn readmit_live_project(
     requested_by: &ryeos_engine::contracts::EffectivePrincipal,
     project_root: &Path,
 ) -> Result<(), ResumeProjectNotAdmitted> {
+    admit_resumed_live_directory(state, requested_by, project_root).map(|_| ())
+}
+
+fn admit_resumed_live_directory(
+    state: &AppState,
+    requested_by: &ryeos_engine::contracts::EffectivePrincipal,
+    project_root: &Path,
+) -> Result<ryeos_app::live_project_path::AdmittedLiveProject, ResumeProjectNotAdmitted> {
     let key = ryeos_app::operator_authority::requesting_key(requested_by);
     let operator = ryeos_app::operator_authority::is_admitted_operator_key(
         &state.config.app_root,
@@ -9051,7 +9108,6 @@ pub fn readmit_live_project(
         lillux::time::unix_secs_now(),
     );
     ryeos_app::live_project_path::admit_live_project_path(state, key, operator, project_root)
-        .map(|_| ())
         .map_err(|refusal| ResumeProjectNotAdmitted(refusal.to_string()))
 }
 
@@ -11378,6 +11434,15 @@ mod tests {
                 "resume fixture requires an explicit authority for context {context:?} and pushed head {pushed:?}"
             ),
         };
+        let live_root_identity = matches!(
+            &project_authority,
+            ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+        )
+        .then(|| lillux::DirectoryIdentity {
+            boot_id: None,
+            dev: 1,
+            ino: 1,
+        });
         ResumeContext {
             kind: "graph".into(),
             item_ref: "graph:test/item".into(),
@@ -11409,6 +11474,7 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: None,
             runtime_ref: None,
+            live_root_identity,
         }
     }
 
@@ -11527,5 +11593,49 @@ mod tests {
                 other => panic!("expected MissingPushedHeadRef for {pc:?}, got {other:?}"),
             }
         }
+    }
+
+    fn identity(boot: Option<&str>, dev: u64, ino: u64) -> lillux::DirectoryIdentity {
+        lillux::DirectoryIdentity {
+            boot_id: boot.map(str::to_owned),
+            dev,
+            ino,
+        }
+    }
+
+    #[test]
+    fn a_live_root_replaced_within_one_boot_is_refused_as_not_admitted() {
+        let stored = identity(Some("boot-a"), 7, 100);
+        assert_eq!(
+            check_resumed_live_root_identity(&stored, &identity(Some("boot-a"), 7, 100)).unwrap(),
+            ResumeRootIdentity::Checked
+        );
+        let refusal = check_resumed_live_root_identity(&stored, &identity(Some("boot-a"), 7, 101))
+            .unwrap_err();
+        assert!(
+            refusal.to_string().starts_with(RESUME_PROJECT_NOT_ADMITTED),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn a_live_root_identity_from_another_boot_or_without_a_boot_id_is_not_compared() {
+        use lillux::DirectoryIdentityUnchecked::{BootIdUnavailable, DifferentBoot};
+        let stored = identity(Some("boot-a"), 7, 100);
+        // The numbers differ, and still nothing is refused: across boots they
+        // prove nothing.
+        assert_eq!(
+            check_resumed_live_root_identity(&stored, &identity(Some("boot-b"), 8, 999)).unwrap(),
+            ResumeRootIdentity::Unchecked(DifferentBoot)
+        );
+        assert_eq!(
+            check_resumed_live_root_identity(&stored, &identity(None, 8, 999)).unwrap(),
+            ResumeRootIdentity::Unchecked(BootIdUnavailable)
+        );
+        assert_eq!(
+            check_resumed_live_root_identity(&identity(None, 7, 100), &identity(None, 7, 100))
+                .unwrap(),
+            ResumeRootIdentity::Unchecked(BootIdUnavailable)
+        );
     }
 }

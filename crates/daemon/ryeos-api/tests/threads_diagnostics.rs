@@ -41,6 +41,7 @@ fn create_thread(state: &AppState, thread_id: &str, owner: &str) {
             kind: "tool".to_owned(),
             item_ref: "tool:test/retained".to_owned(),
             executor_ref: "native:test".to_owned(),
+            backend_kind: None,
             launch_mode: "wait".to_owned(),
             current_site_id: "site:test".to_owned(),
             origin_site_id: "site:test".to_owned(),
