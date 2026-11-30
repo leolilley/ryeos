@@ -188,6 +188,9 @@ pub enum TrustError {
          with `ryeos node key link`"
     )]
     KeyLinkRecordInvalid { path: PathBuf, reason: String },
+
+    #[error("{reason}")]
+    PrincipalPinInvalid { reason: String },
 }
 
 impl TrustError {
@@ -207,6 +210,7 @@ impl TrustError {
             TrustError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
             TrustError::EndorsementRecordInvalid { .. } => "endorsement_record_invalid",
             TrustError::KeyLinkRecordInvalid { .. } => "key_link_record_invalid",
+            TrustError::PrincipalPinInvalid { .. } => "principal_pin_invalid",
         }
     }
 }

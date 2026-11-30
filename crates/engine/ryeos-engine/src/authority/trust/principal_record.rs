@@ -329,6 +329,7 @@ pub struct VerifiedPrincipalRecord {
     digests: Vec<String>,
     keys: Vec<(String, PrincipalKeyState)>,
     vouched: HashMap<String, HashSet<String>>,
+    events: Vec<(u64, PrincipalEventKind, String)>,
 }
 
 impl VerifiedPrincipalRecord {
@@ -349,6 +350,13 @@ impl VerifiedPrincipalRecord {
     /// The digests of every event, in order.
     pub fn event_digests(&self) -> &[String] {
         &self.digests
+    }
+
+    /// Every event as (sequence number, kind, subject `fp:<hex>`), in order.
+    pub fn events(&self) -> impl Iterator<Item = (u64, PrincipalEventKind, &str)> {
+        self.events
+            .iter()
+            .map(|(seq, kind, subject)| (*seq, *kind, subject.as_str()))
     }
 
     /// State of `fp` (`fp:<hex>`), or `None` when the record never names it.
@@ -483,6 +491,8 @@ impl PrincipalRecord {
         let mut keys: Vec<(String, PrincipalKeyState)> = vec![(root_fp, PrincipalKeyState::Active)];
         let mut digests: Vec<String> = Vec::with_capacity(self.events.len());
         let mut vouched: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut summary: Vec<(u64, PrincipalEventKind, String)> =
+            Vec::with_capacity(self.events.len());
 
         for (index, event) in self.events.iter().enumerate() {
             let body = &event.body;
@@ -589,6 +599,7 @@ impl PrincipalRecord {
                     .extend(body.vouched.iter().cloned());
             }
             digests.push(digest);
+            summary.push((seq, body.kind, body.subject.clone()));
         }
 
         Ok(VerifiedPrincipalRecord {
@@ -597,7 +608,59 @@ impl PrincipalRecord {
             digests,
             keys,
             vouched,
+            events: summary,
         })
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn principal_record_for_tests(
+    root: &SigningKey,
+    events: &[(PrincipalEventKind, &SigningKey, &SigningKey)],
+) -> PrincipalRecord {
+    use base64::Engine as _;
+
+    use ryeos_state::principal_id::PRINCIPAL_ID_V1_PREFIX;
+    let fingerprint = |key: &SigningKey| {
+        format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&key.verifying_key())
+        )
+    };
+    let public = |key: &SigningKey| {
+        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+    };
+    let principal = PrincipalId::solo(&fingerprint(root))
+        .expect("a root fingerprint has a solo principal")
+        .to_string();
+    let mut previous = principal
+        .strip_prefix(PRINCIPAL_ID_V1_PREFIX)
+        .unwrap_or_default()
+        .to_owned();
+    let mut signed = Vec::new();
+    for (index, (kind, signer, subject)) in events.iter().enumerate() {
+        let body = PrincipalEventBody {
+            schema: PRINCIPAL_EVENT_SCHEMA.to_owned(),
+            principal: principal.clone(),
+            seq: index as u64 + 1,
+            previous: previous.clone(),
+            kind: *kind,
+            subject: fingerprint(subject),
+            subject_public: (*kind == PrincipalEventKind::AddKey).then(|| public(subject)),
+            vouched: Vec::new(),
+            signer: fingerprint(signer),
+            signer_public: public(signer),
+        };
+        let subject_signer = (*kind == PrincipalEventKind::AddKey).then_some(*subject);
+        let event = SignedPrincipalEvent::sign(body, signer, subject_signer)
+            .expect("a fixture event signs");
+        previous = event.digest().expect("a fixture event has a digest");
+        signed.push(event);
+    }
+    PrincipalRecord {
+        principal,
+        root_public: public(root),
+        events: signed,
     }
 }
 

@@ -32,6 +32,7 @@ mod bundle_lane;
 mod endorsement;
 mod key_link;
 mod ownership;
+mod principal_pin;
 mod principal_record;
 mod publication;
 mod publication_index;
@@ -40,6 +41,7 @@ pub use bundle_lane::*;
 pub use endorsement::*;
 pub use key_link::*;
 pub use ownership::*;
+pub use principal_pin::*;
 pub use principal_record::*;
 pub use publication::*;
 pub use publication_index::*;
@@ -520,9 +522,15 @@ impl TrustStore {
         let records = load_signer_records(&signers_dir(app_root), &node_key)?;
         let chain = load_event_chain(&events_dir(app_root), &node_key)?;
         let links = KeyLinkLedger::load(app_root, &node_key)?.entries()?;
+        let pins = load_principal_pins(app_root, &node_key).map_err(|error| {
+            TrustError::PrincipalPinInvalid {
+                reason: error.to_string(),
+            }
+        })?;
         let mut store = Self::from_registry(node_key, records)?
             .with_succession_chain(&chain)
-            .with_key_links(links);
+            .with_key_links(links)
+            .with_principal_records(pins);
         let ledger = EndorsementLedger::load(app_root, &node_key)?;
         let index = EndorsementIndex::build(&ledger, &store)?;
         tracing::debug!(
@@ -679,6 +687,17 @@ impl TrustStore {
     pub fn with_key_links(mut self, links: Vec<KeyLinkEntry>) -> Self {
         if let Some(graph) = self.succession.take() {
             self.succession = Some(std::sync::Arc::new((*graph).clone().with_links(links)));
+        }
+        self
+    }
+
+    /// This store with the pinned principal records read into its owner
+    /// graph. A store with no graph is unchanged.
+    pub fn with_principal_records(mut self, pins: Vec<PrincipalPinEntry>) -> Self {
+        if let Some(graph) = self.succession.take() {
+            self.succession = Some(std::sync::Arc::new(
+                (*graph).clone().with_principal_records(pins),
+            ));
         }
         self
     }
