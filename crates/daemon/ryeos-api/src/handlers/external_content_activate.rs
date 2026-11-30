@@ -376,7 +376,7 @@ fn submit_operation_with_status(
         existing.state,
         ryeos_state::SyncJobState::Failed | ryeos_state::SyncJobState::Cancelled
     ) {
-        return Err(terminal_job_refusal(&job_id, &existing)?);
+        return Err(terminal_job_refusal(&job_id, &existing));
     }
 
     let submitted =
@@ -400,7 +400,7 @@ fn submit_operation_with_status(
         submitted.job.state,
         ryeos_state::SyncJobState::Failed | ryeos_state::SyncJobState::Cancelled
     ) {
-        return Err(terminal_job_refusal(&job_id, &submitted.job)?);
+        return Err(terminal_job_refusal(&job_id, &submitted.job));
     }
 
     let response = Response {
@@ -2323,8 +2323,10 @@ fn settle_failed_attempt(
 }
 
 /// The refusal for a job that is terminal. A job the node's policy ended
-/// carries that typed refusal as its cause, read back through a typed parse.
-fn terminal_job_refusal(job_id: &str, job: &ryeos_state::SyncJobRecord) -> Result<anyhow::Error> {
+/// carries that typed refusal as its cause, read back through a typed parse;
+/// a retained refusal that cannot be read is named as unreadable, never shown
+/// raw, and the answer stays the terminal refusal.
+fn terminal_job_refusal(job_id: &str, job: &ryeos_state::SyncJobRecord) -> anyhow::Error {
     let message = format!(
         "managed activation job {} is terminal in state {}: {}",
         job_id,
@@ -2333,10 +2335,12 @@ fn terminal_job_refusal(job_id: &str, job: &ryeos_state::SyncJobRecord) -> Resul
             .as_deref()
             .unwrap_or("no retained diagnostic")
     );
-    let Some(cause) = retained_policy_refusal(job)? else {
-        return Ok(typed_refusal("activation_job_terminal", 409, message).into());
+    let cause = match retained_policy_refusal(job) {
+        Ok(None) => return typed_refusal("activation_job_terminal", 409, message).into(),
+        Ok(Some(refusal)) => serde_json::json!(refusal),
+        Err(_) => serde_json::json!({ "unreadable": true }),
     };
-    Ok(HandlerError::Structured {
+    HandlerError::Structured {
         code: "activation_job_terminal".to_owned(),
         status: 409,
         body: serde_json::json!({
@@ -2346,7 +2350,7 @@ fn terminal_job_refusal(job_id: &str, job: &ryeos_state::SyncJobRecord) -> Resul
             "cause": cause,
         }),
     }
-    .into())
+    .into()
 }
 
 fn retained_policy_refusal(
@@ -3087,7 +3091,7 @@ mod tests {
         );
         assert_eq!(again.job.attempt_count, 1);
 
-        let refusal = terminal_job_refusal(&job_id, &job).unwrap();
+        let refusal = terminal_job_refusal(&job_id, &job);
         let Some(HandlerError::Structured { code, status, body }) =
             ryeos_app::handler_error::extract_handler_error(&refusal)
         else {
@@ -3113,6 +3117,61 @@ mod tests {
         ] {
             assert!(!retained.contains("SECRET-TOKEN"), "{retained}");
             assert!(!retained.contains("secret-path"), "{retained}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_retained_refusal_is_still_the_terminal_409() {
+        let root = tempfile::tempdir().unwrap();
+        let state_store = test_state_store(root.path());
+        for (index, planted) in [
+            None,
+            Some(serde_json::json!({ "refusal": { "code": "planted", "host": "x/y?token=PLANTED" } })),
+            Some(serde_json::json!({ "not_a_refusal": true })),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let operation = serde_json::json!({
+                "operation_type": MANAGED_ACTIVATION_OPERATION,
+                "schema": "fixture",
+                "case": index,
+            });
+            let job_id = activation_job_id(
+                &ryeos_state::objects::canonical_value_digest(&operation).unwrap(),
+            );
+            let (_, reused) =
+                reserve_activation_job(&state_store, &job_id, &operation, 3).unwrap();
+            let attempt_id = claim_activation_attempt(&state_store, &job_id, &operation, reused)
+                .unwrap()
+                .attempt_id
+                .unwrap();
+            settle_attempt(
+                &state_store,
+                &job_id,
+                &attempt_id,
+                ryeos_state::SyncJobAttemptState::Failed,
+                ryeos_state::SyncJobState::Failed,
+                POLICY_REFUSED_PHASE,
+                None,
+                Some("planted".to_owned()),
+                planted,
+            )
+            .unwrap();
+            let job = state_store
+                .with_state_db(|db| db.get_sync_job(&job_id))
+                .unwrap()
+                .unwrap();
+            let refusal = terminal_job_refusal(&job_id, &job);
+            let Some(HandlerError::Structured { code, status, body }) =
+                ryeos_app::handler_error::extract_handler_error(&refusal)
+            else {
+                panic!("case {index}: the terminal refusal is not typed: {refusal:#}");
+            };
+            assert_eq!(code, "activation_job_terminal", "case {index}");
+            assert_eq!(status, 409, "case {index}");
+            assert_eq!(body["cause"], serde_json::json!({ "unreadable": true }), "case {index}");
+            assert!(!body.to_string().contains("PLANTED"), "case {index}: {body}");
         }
     }
 
