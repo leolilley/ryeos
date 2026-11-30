@@ -6685,6 +6685,7 @@ pub async fn build_and_launch(
                     reason_code: &reason_code,
                     detail: &error.to_string(),
                     acting_principal: &acting_principal,
+                    thread_id: None,
                 },
             )
         }
@@ -12550,10 +12551,14 @@ async fn launch_claimed_follow_child(
         effect_authority: metadata.effect_authority.as_ref(),
         launch_handoff,
     };
+    let canonical_ref = params.resolved.item_ref.clone();
+    // The admission chain is the caller's live project's, never a pinned
+    // generation's snapshot directory.
+    let admission_project = params.provenance.original_project_path().to_path_buf();
     // Each run future holds the rebuilt launch envelope and the managed
     // runtime attachment across its awaits; heap-allocate it so the two arms
     // are not both reserved inline in this frame.
-    match prepared_authority {
+    let outcome = match prepared_authority {
         Some(authority) => {
             Box::pin(run_claimed_thread_row_with_authority(
                 launch_params,
@@ -12564,7 +12569,33 @@ async fn launch_claimed_follow_child(
             .await
         }
         None => Box::pin(run_claimed_thread_row(launch_params, thread)).await,
+    };
+    // A follow or detached child never passes `build_and_launch`, so its
+    // refusal is recorded here, on the same project admission chain and under
+    // the same stage mapping. It names the child's thread and is recorded once
+    // per child: a re-drive of the same child appends nothing.
+    if let Err(error) = &outcome {
+        let (stage, reason_code) = admission_stage_for(error);
+        if let Err(emission) = ryeos_app::admission_events::append_admission_refused(
+            &state.state_store,
+            ryeos_app::admission_events::AdmissionRefused {
+                project_path: &admission_project,
+                canonical_ref: &canonical_ref,
+                stage,
+                reason_code: &reason_code,
+                detail: &error.to_string(),
+                acting_principal: &params.acting_principal,
+                thread_id: Some(&thread_id),
+            },
+        ) {
+            tracing::warn!(
+                error = %emission,
+                child = %thread_id,
+                "follow-child admission evidence emission failed; launch outcome unaffected"
+            );
+        }
     }
+    outcome
 }
 
 /// Claim-guarded entry to launch a pre-created, pre-seeded follow CHILD row
