@@ -158,11 +158,20 @@ config:
       assign:
         reads: "${dispatch.reads}"
       next:
-        type: unconditional
-        to: done
-    done:
+        type: conditional
+        branches:
+          - when: 'state.reads.covered == "declared-read-tools-only" && length(state.reads.refs) == 1 && state.reads.refs[0].ref == "notes/a" && state.reads.refs[0].space == "project"'
+            to: verified_read
+          - to: missing_read
+    verified_read:
       node_type: return
       output:
+        branch: "verified_read"
+        reads: "${state.reads}"
+    missing_read:
+      node_type: return
+      output:
+        branch: "missing_read"
         reads: "${state.reads}"
 "#;
     let signed = lillux::signature::sign_content(body, signer, "#", None);
@@ -293,6 +302,14 @@ async fn a_followed_directives_reads_are_projected_from_the_daemons_own_records(
     assert!(
         !text.contains("notes/b"),
         "an undeclared tool's argument is not a read: {text}"
+    );
+    assert!(
+        text.contains(r#""branch":"verified_read""#),
+        "the graph took the verified_read branch: {text}"
+    );
+    assert!(
+        !text.contains(r#""branch":"missing_read""#),
+        "the graph did not take the missing_read branch: {text}"
     );
     drop(mock);
 }
