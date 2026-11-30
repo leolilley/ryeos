@@ -7907,6 +7907,13 @@ const BASE_SNAPSHOT_PARAMETER: &str = "base_snapshot_hash";
 /// A caller of a candidate evaluation never names the snapshot hashes; the
 /// daemon seals them. Refused before any state is read or anything launched.
 fn refuse_reserved_snapshot_parameters(parameters: &Value) -> Result<(), HandlerError> {
+    // Absent parameters are none; anything else that is not an object would
+    // be dropped by sealing, so it is refused rather than silently lost.
+    if !matches!(parameters, Value::Null | Value::Object(_)) {
+        return Err(HandlerError::BadRequest(
+            "evaluator parameters must be an object (or absent): the daemon seals its own values into that object".into(),
+        ));
+    }
     for reserved in [CANDIDATE_SNAPSHOT_PARAMETER, BASE_SNAPSHOT_PARAMETER] {
         if parameters
             .as_object()
@@ -12367,6 +12374,23 @@ mod tests {
         }
         refuse_reserved_snapshot_parameters(&json!({"accept_unchecked": true})).unwrap();
         refuse_reserved_snapshot_parameters(&serde_json::Value::Null).unwrap();
+    }
+
+    #[test]
+    fn evaluator_parameters_that_are_not_an_object_are_refused_not_dropped() {
+        for parameters in [
+            json!(["accept_unchecked"]),
+            json!("accept_unchecked"),
+            json!(true),
+            json!(7),
+        ] {
+            let error = refuse_reserved_snapshot_parameters(&parameters)
+                .expect_err("a non-object is refused before sealing");
+            assert!(
+                matches!(&error, crate::handler_error::HandlerError::BadRequest(message) if message.contains("must be an object")),
+                "{parameters}: {error:?}"
+            );
+        }
     }
 
     #[test]
