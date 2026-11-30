@@ -445,7 +445,7 @@ paths = ["crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/r
 
 [tests.publication_pull_cli_e2e]
 covers = ["ryeos-api", "ryeos-cli", "ryeos-client-transport", "ryeos-engine", "ryeos-http-egress", "ryeos-node"]
-paths = ["crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull/**", "crates/daemon/ryeos-api/src/published.rs"]
+paths = ["crates/bin/cli/src/lifecycle_registry.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull/**", "crates/daemon/ryeos-api/src/published.rs", "crates/daemon/ryeos-api/src/registry_pin/**"]
 
 [tests.python_runtime_contract]
 covers = ["ryeos-engine", "ryeos-executor", "ryeos-graph-runtime", "ryeos-knowledge-runtime"]

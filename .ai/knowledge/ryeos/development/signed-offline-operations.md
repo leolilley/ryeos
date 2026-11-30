@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T07:02:53Z:4fe11de778306f640a11061900cc9ceab9bdbbfdb23a17e893662adf4274e3e8:1jZfpLRy7/o1XPnUqQu7gGkQMfH4jro7ctQWdLaqmSIexVdvupno9xuxPOztf5z3gEbb3h5DTRfOXujRkVfyBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T10:35:21Z:09d4553704c2bc981dce1f0a4b96beef09b0d10a10666611b2ecf875c61a0ccb:Uq48/SM4kwCMXS0ww5jjAuBcNGUElxA8KTNEzOjngD2p7jcUFm63Qcc1rB91PKvSIshwXdqjPs1LBowbpiJ1Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "signed-offline-operations"
@@ -172,9 +172,11 @@ as applied when the installed bundle of its name has the plan's tree digest.
 
 `node.registry.pin` and `node.registry.unpin` set and remove a registry pin: a
 node-signed record at `.ai/node/registries/<name>.yaml` naming a registry
-node's base URL and the fingerprint of the key that signs its index. The pull's
-registry form (`bundle/pull` with `registry`, `bundle` and `version`) resolves
-names through it. Both take arguments only (`name`, `url` and
+node's base URL and the fingerprint of the key that signs its index. A pull by
+name (`bundle/pull` with `source` `<bundle>@<version>` and `from`, or
+`ryeos pull <bundle>@<version> --from <name>`) resolves names through it;
+`ryeos registry add` and `ryeos registry remove` sign and queue the two
+operations with the node's operator key. Both take arguments only (`name`, `url` and
 `node_fingerprint`; `name` alone for the removal), pin the `registries` fact,
 and bear authority as `node.remote.pin` does: not local-signer-only, and open
 to a remote signer only where the node's signed profile delegates them. A pin

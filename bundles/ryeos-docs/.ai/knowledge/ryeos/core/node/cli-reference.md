@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T23:02:14Z:d338157c271d7e4c6cedc099477c2982d0a7746e8c01aff78306346b64bb401a:rpHlkUuf3Ok1vkHUZ8pK81/Ls8ukwlGW8pthzQCqQ98hWi0pJ4Zh8y5Nev45ZqTLrwyz8q7ulTsONuBAsht6BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T10:35:21Z:1e26ced8ba1054be455f06e7f6445cb66f9ab7c08de573e81f70594b5d05cf80:33zAvX46TpVB3b9cyq2Fl3D8Ip0ARa9IeWtcaQYB69E/4CyYrWCSy93y4z3mQGv3srxuPUAkpcpcr1kpAFiGDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -305,6 +305,13 @@ other than the node key (`remote_pin_wrong_signer`), edited after signing
 (`remote_pin_tampered`) or otherwise unusable (`remote_pin_invalid`): re-pin
 the remote with
 `ryeos remote configure <name> --url <url> --expect-fingerprint <fingerprint>`.
+
+The `registry_pins` row verifies every node-signed registry pin record under
+`.ai/node/registries/` and lists each registry's URL and pinned node key. It
+fails for a record that does not verify under the node key
+(`registry_pin_invalid`) or a file there that is not a pin
+(`registry_name_invalid`): remove the file and pin the registry again with
+`ryeos registry add <name> <url> --node fp:<key>`.
 
 The `external_bindings` row compares every pin of every installed
 `external_execution`, `runtime_snapshot_production` and
@@ -1014,6 +1021,8 @@ until the external snapshot driver is retired.
 - `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>` — publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI.
   The node also serves `GET /published/index` with no credential: a node-signed list of its live publications by name and version, with each entry's record hash and the bundle's `requires_bundles`. Its sequence moves up only when the list changes and is kept in `<app root>/.ai/state/publication-index.state`. If that file becomes unreadable, the index answers 503 and the sequence is not reset, because pullers refuse a lower sequence than one they have seen: restore the file, or write `{"sequence": N, "entries_digest": ""}` with N above the last sequence the node served.
 - `ryeos pull <https://host/published/id> --node fp:<node key fingerprint> --expect <record hash> [--allow-internal true]` — fetch, verify and stage a published bundle. It is staged, not installed; it takes effect at the next start by a signed operation (`ryeos node bundle-staging apply`).
+- `ryeos registry add <name> <url> --node fp:<key>` and `ryeos registry remove <name>` — queue the signed request that pins, or unpins, a registry: a node whose signed `/published/index` names resolve through. Nothing changes until the node's next start applies it; the receipt is read with `ryeos node offline-operation list`. A pin grants nothing: the publisher pin and the node key still bind every pulled byte.
+- `ryeos pull <bundle>@<version> [--from <registry>] [--allow-internal true]` — stage that exact bundle through a pinned registry. `--from` may be left out only when exactly one registry is pinned (`registry_choice_required` lists them otherwise), and a version is always required. The node fetches the registry's index, verifies it under the pinned key, refuses one older than (`index_rollback_refused`) or forked from (`index_equivocation_refused`) the last it saw, resolves the entry, then runs the link pull on the entry's record hash and compares the entry with what it verified before staging.
 
 ## Endorsement verbs
 

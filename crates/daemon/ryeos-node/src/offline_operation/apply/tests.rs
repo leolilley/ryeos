@@ -2405,6 +2405,7 @@ mod apply_staged {
                 publication_record_hash: record_hash.map(str::to_owned),
                 pinned_node: None,
                 manifest_hash: None,
+                index_sequence: None,
             },
             // Not the operator: nothing the record says about who asked may
             // matter to the decision.
