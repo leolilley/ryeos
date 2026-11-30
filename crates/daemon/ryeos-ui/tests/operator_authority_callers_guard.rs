@@ -17,7 +17,7 @@ mod rust_source_text;
 /// after a test module counts). The seventh is a substring of the third, as the
 /// scan counts text.
 const EXPECTED: &[(&str, usize)] = &[
-    ("require_admitted_operator(", 107),
+    ("require_admitted_operator(", 108),
     ("require_admitted_operator_or_this_node(", 1),
     ("disclosure_class_for(", 11),
     ("admitted_operator_authority_digest(", 11),
@@ -64,6 +64,12 @@ const CALLERS: &[Caller] = &[
         class: "DURABLE-OP",
         unlocks: "managed activation and its receipt",
         test: "managed_activation_rejects_a_remote_node_principal; managed_activation_admits_an_origin_bound_remote_principal (weakened: it no longer proves the operator path)",
+    },
+    Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/external_content_activation.rs"],
+        class: "DATA",
+        unlocks: "the read-back of a managed activation's durable job, current receipt and component bindings by job id or activation id; the check runs before any lookup",
+        test: "a_non_operator_gets_the_same_refusal_for_an_existing_and_an_unknown_id",
     },
     Caller {
         files: &[
