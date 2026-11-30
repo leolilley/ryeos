@@ -1083,9 +1083,10 @@ mod tests {
         superseded["schema"] = serde_json::Value::from(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);
         let superseded_hash = fixture.cas.store_object(&superseded).unwrap();
 
-        let error = VerifiedProjectSnapshotClosure::load(&fixture.cas, &superseded_hash)
-            .err()
-            .expect("a superseded head never materialises");
+        let Err(error) = VerifiedProjectSnapshotClosure::load(&fixture.cas, &superseded_hash)
+        else {
+            panic!("a superseded head never materialises");
+        };
         assert!(is_superseded_layout_refusal(&error), "{error:#}");
         assert!(format!("{error:#}").contains("capture the project again"));
         let error = load_project_snapshot_bounded(&fixture.cas, &superseded_hash)
