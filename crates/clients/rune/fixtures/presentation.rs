@@ -429,7 +429,11 @@ pub fn core_with_seat_project(
         project_path: Some(file.session.project_path.clone()),
         subject: UiBindingSubject::UnregisteredProject,
         posture: Default::default(),
-        seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
+        // The active Surface's own binding states the project the chip
+        // draws, so the stated project goes on it as well as on the root.
+        seat_project: seat_project
+            .clone()
+            .unwrap_or(ryeos_client_base::ui::UiSeatProject::Projectless),
         binding_request_bounds: UiBindingRequestBounds {
             max_request_bytes: 4096,
             max_input_bytes: 1024,
