@@ -6190,6 +6190,78 @@ async fn integrate_with_writing_wrapper_and_refuse(
         integration_terminal.result_project_snapshot_hash.is_none(),
         "a refused integration freezes no generation"
     );
+    // No integration completion and no publication reservation was recorded,
+    // on the integration's own chain or on the worker's.
+    let facts = vec![
+        "hosted_candidate.integration_process_completed".to_owned(),
+        "hosted_candidate.publication_reserved".to_owned(),
+    ];
+    for chain_root in [integration_thread_id.as_str(), workflow_chain_root] {
+        let page = state
+            .state_store
+            .replay_events_of_types(chain_root, None, None, 64, 1 << 20, Some(&facts))
+            .unwrap();
+        assert!(
+            page.events.is_empty(),
+            "a refused integration records no completion or reservation on {chain_root}: {:?}",
+            page.events
+                .iter()
+                .map(|event| event.event_type.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+    // The qualification's one reserved launch was consumed by this thread
+    // alone: its planning record binds exactly this thread, which holds the
+    // one launch (and its accounting scope), now closed.
+    let consumed = state
+        .state_store
+        .launch_planning_status(integration_launch_id, service_owner)
+        .unwrap()
+        .expect("the consumed integration launch keeps its planning record");
+    assert_eq!(
+        consumed.thread_id.as_deref(),
+        Some(integration_thread_id.as_str())
+    );
+    assert!(
+        state
+            .state_store
+            .get_launch_metadata(&integration_thread_id)
+            .unwrap()
+            .is_some(),
+        "the refused integration ran under its own launch"
+    );
+    if let Some(accounting) = state.accounting.as_ref() {
+        assert!(
+            accounting
+                .open_gates_for_thread(&integration_thread_id)
+                .unwrap()
+                .is_empty(),
+            "the refused integration leaves no accounting gate open"
+        );
+    }
+    // Integrating again on the same qualification is the same operation: it
+    // answers with the same failed thread and launches nothing new, so going
+    // on needs a fresh qualification.
+    let again = execute_recorded_service(
+        state,
+        service_owner,
+        "service:worker-executions/start-candidate-integration",
+        serde_json::json!({
+            "chain_root_id":workflow_chain_root,
+            "candidate_snapshot_hash":candidate_snapshot_hash,
+            "candidate_validation_hash":candidate_validation_hash,
+            "accepted_evaluation_hash":accepted_evaluation_hash,
+            "authoring_wrapper_item_ref":WRITING_INTEGRATION_WRAPPER,
+            "launch_id":integration_launch_id,
+        }),
+    )
+    .await;
+    assert_eq!(
+        again.value["thread_id"].as_str(),
+        Some(integration_thread_id.as_str()),
+        "a repeated integration returns the same failed thread: {}",
+        again.value
+    );
 
     let publication = try_execute_recorded_service(
         state,
