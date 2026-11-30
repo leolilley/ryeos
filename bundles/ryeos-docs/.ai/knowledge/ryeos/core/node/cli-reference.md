@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T07:05:33Z:4e00b710c069637e9342df85dc7d96970b5fc528e089a29c07baa11235ee2102:opFYLk6T8x7NTsuujGDKdzCW9Ue5ZX1BvKXWsnTfTyr5oQICYTHcgxSfAgVcgW0aNZLUrQ7Eh6o1jV6T7rWZBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:53:05Z:ff40ddea70f104d254e2a0c3ea0692b1165a4216b622b87d9c560cbfd52423a1:f6HPwkOSTPvHyqjsMXAZkNhwtJHpbaBfPGkueoz2JPECXpQ4xIazcC1lRd5PUD0NC8pqyxJWPdHe+F7z0f8YCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -1016,6 +1016,7 @@ until the external snapshot driver is retired.
 - `ryeos admission-token --class <local_client|remote_node|remote_principal> --membership-class <class id> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]` — mint a one-time local admission token file that admits one grant class into one membership class. `--membership-class` is required and must name a class of the node's membership policy, or the mint is refused `membership_class_unknown`. `--origin-site-id` is required for `remote_principal` and refused otherwise.
 - `ryeos bundle publish <source>` — the full bundle release pipeline (sign, manifest, trust doc).
 - `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>` — publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI.
+  The node also serves `GET /published/index` with no credential: a node-signed list of its live publications by name and version, with each entry's record hash and the bundle's `requires_bundles`. Its sequence moves up only when the list changes and is kept in `<app root>/.ai/state/publication-index.state`. If that file becomes unreadable, the index answers 503 and the sequence is not reset, because pullers refuse a lower sequence than one they have seen: restore the file, or write `{"sequence": N, "entries_digest": ""}` with N above the last sequence the node served.
 - `ryeos pull <https://host/published/id> --node fp:<node key fingerprint> --expect <record hash> [--allow-internal true]` — fetch, verify and stage a published bundle. It is staged, not installed; it takes effect at the next start by a signed operation (`ryeos node bundle-staging apply`).
 
 ## Endorsement verbs

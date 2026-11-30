@@ -561,7 +561,8 @@ mod tests {
 
     const BINDING_PROTOCOL: &str =
         ryeos_external_execution_contract::qualification_request_binding::QUALIFICATION_REQUEST_BINDING_PROTOCOL;
-    const PROVIDER_ID: &str = "codex-hosted";
+    const PROVIDER_ID: &str =
+        ryeos_state::external_execution::admission::test_support::FIXTURE_PROVIDER_ID;
     const BINDING_ID: &str = "qualification";
     const SETTINGS_SCHEMA: &str =
         "3333333333333333333333333333333333333333333333333333333333333333";

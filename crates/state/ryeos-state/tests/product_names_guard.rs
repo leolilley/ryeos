@@ -115,18 +115,6 @@ const PINS: &[Pin] = &[
         count: 3,
         row: "Q-20",
     },
-    Pin {
-        path: "crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs",
-        word: "codex",
-        count: 1,
-        row: "W-50",
-    },
-    Pin {
-        path: "crates/state/ryeos-state/src/external_execution/admission.rs",
-        word: "codex",
-        count: 5,
-        row: "W-50",
-    },
 ];
 
 /// One allowed dependency of a shared crate on a product crate.
