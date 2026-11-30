@@ -178,7 +178,7 @@ async fn rig_with(parent: String, child: Option<String>, header: String) -> Rig 
     )
     .await
     .expect("start rig");
-    plant_pair(&rig, PARENT_CAPS, header);
+    plant_pair(&rig, PARENT_CAPS, &header);
     rig
 }
 
@@ -318,7 +318,7 @@ async fn a_child_the_runs_caps_do_not_reach_is_refused_typed_and_never_starts() 
     .await
     .expect("start rig");
     // The parent may run tools but holds no cap to start the child.
-    plant_pair(&rig, &["ryeos.execute.tool.*"], header_static);
+    plant_pair(&rig, &["ryeos.execute.tool.*"], &header);
     let id = launch_on(&rig).await.expect("launch");
     let (status, _) = wait_terminal(&rig.h, &id, MAX_WAIT).await;
     assert_eq!(
@@ -484,7 +484,7 @@ async fn a_restart_between_the_child_settling_and_the_notice_gives_it_exactly_on
     )
     .await
     .expect("start rig");
-    plant_pair(&rig, PARENT_CAPS, header_static);
+    plant_pair(&rig, PARENT_CAPS, &header);
     let id = launch_on(&rig).await.expect("launch");
 
     // The parent's second request is held; the child runs on its own stub
