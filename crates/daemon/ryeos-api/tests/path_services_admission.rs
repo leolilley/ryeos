@@ -390,7 +390,7 @@ async fn bundle_pull_trust_show_and_root_import_refuse_every_key_but_the_operato
     // it gets a well-formed one; the refusal still comes before anything is
     // fetched. The other two refuse before their request is read.
     let pull = json!({
-        "url": "https://publisher.invalid/published/none",
+        "source": "https://publisher.invalid/published/none",
         "node": format!("fp:{}", "0".repeat(64)),
         "expect": "0".repeat(64),
     });
