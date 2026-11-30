@@ -224,23 +224,44 @@ pub fn run_as_administrator(program: &Path, arguments: &[OsString]) -> Result<()
     {
         let elevating = pin_administrator_elevator(Path::new("/usr/bin/sudo"))?
             .inherited_descriptor_authority()?;
-        let mut command = Command::new(elevating.path());
-        command.env_clear().arg(program.path()).args(arguments);
+        let mut command = administrator_command(elevating.path(), program.path(), arguments);
         configure_inherited_descriptor_authorities(&mut command, &[elevating])
             .map_err(anyhow::Error::msg)?;
-        let status = command
-            .status()
-            .context("request host administrator authority")?;
-        if !status.success() {
-            bail!("host administrator command failed: {status}");
-        }
-        Ok(())
+        run_administrator_command(command)
     }
     #[cfg(not(unix))]
     {
         let _ = (program, arguments);
         bail!("host administrator elevation is unavailable on this OS")
     }
+}
+
+/// The elevation command for one program. `-k` makes the elevation utility
+/// ignore any credential an earlier interactive use left cached, `-n` makes it
+/// refuse instead of asking for a password, and stdin is closed. So only a
+/// command the host's rules allow without a password runs; any other fails at
+/// once, never waiting on a terminal and never riding a cached credential.
+#[cfg(unix)]
+fn administrator_command(elevator: &Path, program: &Path, arguments: &[OsString]) -> Command {
+    let mut command = Command::new(elevator);
+    command
+        .env_clear()
+        .args(["-k", "-n"])
+        .arg(program)
+        .args(arguments)
+        .stdin(std::process::Stdio::null());
+    command
+}
+
+#[cfg(unix)]
+fn run_administrator_command(mut command: Command) -> Result<()> {
+    let status = command
+        .status()
+        .context("request host administrator authority")?;
+    if !status.success() {
+        bail!("host administrator command failed: {status}");
+    }
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -374,5 +395,69 @@ mod tests {
             return;
         }
         pin_administrator_elevator(sudo).expect("the host's own sudo pins");
+    }
+
+    #[test]
+    fn elevation_ignores_cached_credentials_never_prompts_and_names_the_program() {
+        let command = administrator_command(
+            Path::new("/usr/bin/sudo"),
+            Path::new("/opt/x/bin/ryeosd"),
+            &[
+                OsString::from("host-provision"),
+                OsString::from("--app-root"),
+            ],
+        );
+        let arguments: Vec<_> = command.get_args().collect();
+        assert_eq!(
+            arguments,
+            [
+                "-k",
+                "-n",
+                "/opt/x/bin/ryeosd",
+                "host-provision",
+                "--app-root"
+            ]
+        );
+    }
+
+    /// An elevation utility that behaves as `sudo -k -n` does for a command no
+    /// rule allows: it refuses without a prompt. It also records what it was
+    /// given and fails differently if it was not told to ignore cached
+    /// credentials and not to prompt, or could read a byte from stdin.
+    #[test]
+    fn a_command_outside_the_rules_fails_without_waiting_for_a_password() {
+        let dir = tree();
+        let seen = dir.path().join("seen");
+        let elevator = dir.path().join("elevator");
+        std::fs::write(
+            &elevator,
+            format!(
+                "#!/bin/sh\n\
+                 printf '%s\\n' \"$@\" > '{seen}'\n\
+                 [ \"$1\" = -k ] && [ \"$2\" = -n ] || exit 3\n\
+                 if IFS= read -r _line; then exit 4; fi\n\
+                 echo 'sudo: a password is required' >&2\n\
+                 exit 1\n",
+                seen = seen.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&elevator, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        let error = run_administrator_command(administrator_command(
+            &elevator,
+            Path::new("/opt/x/bin/ryeosd"),
+            &[OsString::from("host-retire"), OsString::from("--orphaned")],
+        ))
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("exit status: 1"),
+            "refused as sudo -n refuses, not for a missing -k -n (3) or an open stdin (4): {error}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+        assert_eq!(
+            std::fs::read_to_string(&seen).unwrap(),
+            "-k\n-n\n/opt/x/bin/ryeosd\nhost-retire\n--orphaned\n"
+        );
     }
 }
