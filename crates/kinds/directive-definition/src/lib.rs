@@ -744,7 +744,7 @@ impl ToolChoiceSchemaConfig {
         }
         for (form, fragment) in [("any", &self.any), ("named", &self.named)] {
             if let Some(fragment) = fragment
-                && !fragment.as_object().is_some_and(|map| !map.is_empty())
+                && fragment.as_object().is_none_or(|map| map.is_empty())
             {
                 bail!(
                     "provider config{context}: schemas.tool_choice.{form} must be a non-empty mapping merged into the request body"

@@ -860,7 +860,7 @@ mod tests {
         );
     }
 
-    fn provider_with(tool_choice: serde_json::Value) -> crate::ProviderConfig {
+    fn provider_with_tool_choice(tool_choice: serde_json::Value) -> crate::ProviderConfig {
         let mut value = json!({
             "family": "chat_completions",
             "transport": {"kind": "remote_http", "base_url": "https://example.invalid/v1"}
@@ -929,7 +929,7 @@ mod tests {
         let after = parse_effective_header(&json!({"require_tool_after_rejection": true})).unwrap();
         let named = parse_effective_header(&json!({"tool_choice": "lookup"})).unwrap();
 
-        let none = provider_with(serde_json::Value::Null);
+        let none = provider_with_tool_choice(serde_json::Value::Null);
         validate_tool_choice_support(&auto, &none).expect("auto needs nothing");
         for header in [&any, &after, &named] {
             let error = validate_tool_choice_support(header, &none).unwrap_err();
@@ -940,13 +940,13 @@ mod tests {
             );
         }
 
-        let any_only = provider_with(json!({"any": {"tool_choice": "required"}}));
+        let any_only = provider_with_tool_choice(json!({"any": {"tool_choice": "required"}}));
         validate_tool_choice_support(&any, &any_only).unwrap();
         validate_tool_choice_support(&after, &any_only).unwrap();
         let error = validate_tool_choice_support(&named, &any_only).unwrap_err();
         assert!(error.to_string().contains("schemas.tool_choice.named"));
 
-        let both = provider_with(json!({
+        let both = provider_with_tool_choice(json!({
             "any": {"tool_choice": "required"},
             "named": {"tool_choice": {"type": "function", "function": {"name": "{name}"}}}
         }));
