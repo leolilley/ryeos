@@ -7729,7 +7729,6 @@ mod tests {
             json,
             "{\"bearer_file\":\"/srv/publisher/bearer\",\"bind\":\"127.0.0.1:7411\",\
              \"bundle_release_root\":\"/srv/publisher/bundle-release\",\
-             \"executable\":\"/opt/ryeos/bin/ryeos-bundle-publisher\",\
              \"key_file\":\"/srv/publisher/key.pem\",\
              \"policy_file\":\"/srv/publisher/policy.json\"}"
         );
