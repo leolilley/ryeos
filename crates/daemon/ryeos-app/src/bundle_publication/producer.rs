@@ -2045,6 +2045,10 @@ impl BundleReleaseAuthorityAdapter for PersistentBundleReleaseAdapter {
             if let BundleReleaseOperation::Status(request) = &operation {
                 return self.status(request);
             }
+            // A step from a chain no unfinished release run holds would be
+            // rooted by nothing once it completed: refused before it acts.
+            self.records
+                .require_rooted_step(operation.name(), invoking_chain_root.as_deref())?;
             self.check_policy(&operation)?;
             // Held from before the request until the record that names the
             // step's outputs is durable. Lock order: GC takes the CAS guard,

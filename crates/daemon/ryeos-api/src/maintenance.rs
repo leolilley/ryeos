@@ -658,6 +658,20 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
         ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
             &state.config.app_root,
         );
+    // A run whose chain continued closes when the chain's head ends, which
+    // the launch that began it does not see. Close those first so their step
+    // outputs stop being held. A failure here only keeps more roots.
+    if let Err(error) = release_records.reconcile_runs(|root_thread_id| {
+        ryeos_app::bundle_publication::release_records::release_run_root_thread(
+            &state.threads,
+            root_thread_id,
+        )
+    }) {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "bundle release run records could not be reconciled before GC"
+        );
+    }
     let (guard_ready_tx, guard_ready_rx) =
         tokio::sync::oneshot::channel::<std::result::Result<(), String>>();
     let (command_tx, command_rx) = std::sync::mpsc::sync_channel(1);
