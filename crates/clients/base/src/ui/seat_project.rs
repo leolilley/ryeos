@@ -18,6 +18,14 @@ use serde::{Deserialize, Serialize};
 /// Longest project name part drawn on the chip, in characters.
 pub const SEAT_PROJECT_NAME_DISPLAY_MAX: usize = 64;
 
+/// Longest absence sentence drawn on the chip, in characters. The shipped
+/// signed sentences fit inside it, so they are never drawn cut; the bound
+/// stands behind any wording that does not.
+pub const SEAT_PROJECT_SENTENCE_DISPLAY_MAX: usize = 160;
+
+/// Ends a chip text that was cut to its bound, so a cut is always visible.
+pub const SEAT_PROJECT_CUT_MARK: char = '…';
+
 /// Drawn when the signed wording has no sentence for an absence, or has not
 /// been read. The signed wording replaces it whenever it holds a sentence.
 pub const SEAT_PROJECT_UNKNOWN_LABEL: &str = "This seat's project is not known.";
@@ -226,9 +234,17 @@ pub struct UiSeatProjectChip {
     pub tone: String,
 }
 
-/// Bound a project name to what the chip draws, by characters.
-fn bounded_name(name: &str) -> String {
-    name.chars().take(SEAT_PROJECT_NAME_DISPLAY_MAX).collect()
+/// Bound `text` to `max` characters. A text that fits is kept whole; a
+/// longer one is cut on a character boundary to `max - 1` characters and
+/// ends with [`SEAT_PROJECT_CUT_MARK`], so the chip never draws a cut that
+/// looks whole.
+fn bounded(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().take(max.saturating_sub(1)).collect();
+    cut.push(SEAT_PROJECT_CUT_MARK);
+    cut
 }
 
 /// The chip a seat's project draws. `stated` draws the name part only;
@@ -243,7 +259,7 @@ pub fn project_chip(
     match seat_project {
         UiSeatProject::Projectless => None,
         UiSeatProject::Stated { .. } => seat_project.name().map(|name| UiSeatProjectChip {
-            text: bounded_name(name),
+            text: bounded(name, SEAT_PROJECT_NAME_DISPLAY_MAX),
             tone: "none".to_owned(),
         }),
         UiSeatProject::Absent { absence } => {
@@ -252,7 +268,7 @@ pub fn project_chip(
                 .and_then(|key| wording.and_then(|wording| wording.reasons.get(&key)));
             Some(match entry {
                 Some(entry) => UiSeatProjectChip {
-                    text: entry.label.clone(),
+                    text: bounded(&entry.label, SEAT_PROJECT_SENTENCE_DISPLAY_MAX),
                     tone: entry.tone.clone(),
                 },
                 None => UiSeatProjectChip {
@@ -414,13 +430,44 @@ mod tests {
     }
 
     #[test]
-    fn the_chip_name_is_bounded() {
-        // A name is at most 64 characters, so the bound is a ceiling the
+    fn the_chip_text_is_bounded_on_characters_with_a_visible_cut() {
+        // A name is at most 64 characters, so the name bound is a ceiling the
         // validator already holds; the chip keeps it independently.
-        let long = "a".repeat(200);
+        let max = SEAT_PROJECT_NAME_DISPLAY_MAX;
+        let fits = "a".repeat(max);
+        assert_eq!(bounded(&fits, max), fits);
+        let cut = bounded(&"a".repeat(max + 1), max);
+        assert_eq!(cut.chars().count(), max);
+        assert!(cut.ends_with(SEAT_PROJECT_CUT_MARK));
         assert_eq!(
-            bounded_name(&long).chars().count(),
-            SEAT_PROJECT_NAME_DISPLAY_MAX
+            cut.trim_end_matches(SEAT_PROJECT_CUT_MARK),
+            "a".repeat(max - 1)
         );
+        // Multi-byte text is cut between characters, never inside one.
+        let wide = "é".repeat(max + 5);
+        let cut = bounded(&wide, max);
+        assert_eq!(cut.chars().count(), max);
+        assert_eq!(
+            &cut[..cut.len() - SEAT_PROJECT_CUT_MARK.len_utf8()],
+            "é".repeat(max - 1)
+        );
+    }
+
+    #[test]
+    fn a_long_absence_sentence_is_cut_with_the_mark() {
+        let long = "w".repeat(SEAT_PROJECT_SENTENCE_DISPLAY_MAX + 40);
+        let words = super::super::dto::RyeOsCoverageWordingDto::from_response(&json!({
+            "schema_version": "ryeos.ui.coverage_wording.v1",
+            "fallback": {"label": "Not known.", "tone": "none"},
+            "states": {},
+            "reasons": {"seat_project_unregistered": {"label": long, "tone": "none"}}
+        }))
+        .unwrap();
+        let absent = UiSeatProject::Absent {
+            absence: UiSeatAbsence::Unregistered,
+        };
+        let text = project_chip(&absent, Some(&words)).unwrap().text;
+        assert_eq!(text.chars().count(), SEAT_PROJECT_SENTENCE_DISPLAY_MAX);
+        assert!(text.ends_with(SEAT_PROJECT_CUT_MARK));
     }
 }
