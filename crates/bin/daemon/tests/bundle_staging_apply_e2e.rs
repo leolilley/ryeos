@@ -37,6 +37,8 @@ use ryeos_node::offline_operation::sign::{Delivery, SignDraft, sign_request_now}
 use serde_json::{Value, json};
 
 const BUNDLE: &str = "ryeos-docs";
+/// A native bundle whose manifest requires `BUNDLE`.
+const NATIVE: &str = "leans-on-docs";
 const OPERATION: &str = "node.bundle.apply-staged";
 const LIST_CAP: &str = "ryeos.execute.service.bundle/list";
 const CLEAR_CAP: &str = "ryeos.execute.service.bundle/stage-clear";
@@ -598,6 +600,101 @@ async fn a_refused_apply_leaves_the_node_booting_without_the_bundle_and_says_why
     assert!(is_installed(&listed, BUNDLE), "{listed:#}");
     assert!(staged_entry(&listed, BUNDLE).is_none(), "{listed:#}");
     assert!(!stage_dir(&b, &digest).exists());
+}
+
+/// Stop `b` and install on it, natively, a bundle whose signed manifest
+/// requires `BUNDLE`, then start it again. The bundle is not installed, only
+/// staged, so the native install itself is not refused.
+async fn install_native_requiring_the_bundle(b: &mut DaemonHarness, fixture: &FastFixture) {
+    b.stop_gracefully().await.expect("stop the node");
+    let source = tempfile::tempdir().expect("source dir");
+    std::fs::create_dir_all(source.path().join(".ai")).expect("source .ai");
+    let manifest = format!(
+        "name: {NATIVE}\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\nrequires_bundles:\n  - name: {BUNDLE}\n    version: ^0\n"
+    );
+    std::fs::write(
+        source.path().join(".ai/manifest.yaml"),
+        lillux::signature::sign_content_at(
+            &manifest,
+            &fixture.publisher,
+            "#",
+            None,
+            common::fast_fixture::FAST_FIXTURE_TIME,
+        ),
+    )
+    .expect("write the signed manifest");
+    let params = json!({ "name": NATIVE, "source_path": source.path() }).to_string();
+    let out = std::process::Command::new(common::ryeosd_binary())
+        .arg("--app-root")
+        .arg(&b.state_path)
+        .arg("--uds-path")
+        .arg(&b.uds_path)
+        .arg("run-service")
+        .arg("service:bundle/install")
+        .arg("--params")
+        .arg(&params)
+        .env("HOSTNAME", "testhost")
+        .env("RYEOS_APP_ROOT", &b.state_path)
+        .env("HOME", b.user_space.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run the native install");
+    assert!(
+        out.status.success(),
+        "the native install failed:\nstdout={}\nstderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    b.respawn_with(|_| {}).await.expect("the node boots");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_native_bundle_requiring_a_publication_bundle_holds_back_its_pull_and_its_apply() {
+    let (_a, mut b, fixture, publication, digest) = puller_with_a_stage().await;
+    install_native_requiring_the_bundle(&mut b, &fixture).await;
+    let registrations_before = registrations(&b);
+
+    // A pull of the name is refused before any blob is fetched.
+    let (status, refused) = service(
+        &b,
+        "service:bundle/pull",
+        json!({
+            "source": publication.url,
+            "node": format!("fp:{}", publication.node_fingerprint),
+            "expect": publication.record_hash,
+        }),
+    )
+    .await;
+    assert_eq!(status, 422, "{refused:#}");
+    let text = refused.to_string();
+    assert!(
+        text.contains("native_requires_publication_bundle"),
+        "{refused:#}"
+    );
+    assert!(
+        text.contains(&format!("`{NATIVE}` requires `{BUNDLE}`")),
+        "{refused:#}"
+    );
+
+    // The stage pulled before the native install is refused at apply, by the
+    // install's check under the registry lock, and nothing is installed.
+    let result = apply(&mut b, &arguments(&b, BUNDLE, &digest)).await;
+    assert_eq!(result["outcome"], "refused", "{result:#}");
+    assert_eq!(result["code"], "lane_refused", "{result:#}");
+    let detail = result["detail"].as_str().expect("detail");
+    assert!(
+        detail.contains("native_requires_publication_bundle"),
+        "{result:#}"
+    );
+    assert!(
+        detail.contains(&format!("`{NATIVE}` requires `{BUNDLE}`")),
+        "{result:#}"
+    );
+    nothing_was_installed(&b);
+    assert_eq!(registrations(&b), registrations_before);
+    let listed = listing(&b).await;
+    assert!(is_installed(&listed, NATIVE), "{listed:#}");
+    assert!(!is_installed(&listed, BUNDLE), "{listed:#}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

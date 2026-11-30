@@ -130,6 +130,71 @@ pub fn refuse_unmet_requirements(
     Ok(())
 }
 
+/// A natively installed bundle requires a bundle from a publication lane.
+pub const NATIVE_REQUIRES_PUBLICATION_BUNDLE: &str = "native_requires_publication_bundle";
+
+/// One bundle registered on this node, as the lane rule reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registered {
+    pub name: String,
+    /// Registered in a lane (a publication), not by a native install.
+    pub laned: bool,
+    /// The names its verified manifest requires. Empty when it requires
+    /// nothing or its manifest does not verify.
+    pub requires: Vec<String>,
+}
+
+/// A native bundle would depend on a publication-lane bundle.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{NATIVE_REQUIRES_PUBLICATION_BUNDLE}: native bundle `{native}` requires `{laned}`, which {how}; a publication-lane bundle may require a native one, never the reverse"
+)]
+pub struct LaneRequirementRefusal {
+    pub native: String,
+    pub laned: String,
+    how: &'static str,
+}
+
+/// Refuse installing `name` (requiring `requires`, in a lane when `laned`)
+/// when it would leave a native bundle requiring a publication-lane bundle:
+/// a native install that requires a name registered in a lane, or a laned
+/// install of a name a registered native bundle requires. A registration of
+/// `name` itself is the one being replaced and is not read.
+pub fn refuse_native_requiring_laned(
+    name: &str,
+    requires: &[String],
+    laned: bool,
+    registered: &[Registered],
+) -> Result<(), LaneRequirementRefusal> {
+    let others = registered.iter().filter(|other| other.name != name);
+    if laned {
+        if let Some(native) = others
+            .filter(|other| !other.laned)
+            .find(|other| other.requires.iter().any(|required| required == name))
+        {
+            return Err(LaneRequirementRefusal {
+                native: native.name.clone(),
+                laned: name.to_owned(),
+                how: "this install would put in a publication lane",
+            });
+        }
+        return Ok(());
+    }
+    for required in requires {
+        if others
+            .clone()
+            .any(|other| other.laned && &other.name == required)
+        {
+            return Err(LaneRequirementRefusal {
+                native: name.to_owned(),
+                laned: required.clone(),
+                how: "is registered on this node in a publication lane",
+            });
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use ryeos_engine::bundle_requirement::BundleRequirement;
@@ -168,6 +233,65 @@ mod tests {
 
     fn known(kind: &str) -> bool {
         matches!(kind, "tool" | "knowledge")
+    }
+
+    fn registered(name: &str, laned: bool, requires: &[&str]) -> Registered {
+        Registered {
+            name: name.to_owned(),
+            laned,
+            requires: requires.iter().map(|r| (*r).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_native_install_requiring_a_laned_bundle_is_refused() {
+        let node = [
+            registered("core", false, &[]),
+            registered("notes", true, &[]),
+        ];
+        let refusal =
+            refuse_native_requiring_laned("site", &["core".into(), "notes".into()], false, &node)
+                .unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .starts_with(NATIVE_REQUIRES_PUBLICATION_BUNDLE),
+            "{refusal}"
+        );
+        assert_eq!(
+            (refusal.native.as_str(), refusal.laned.as_str()),
+            ("site", "notes")
+        );
+    }
+
+    #[test]
+    fn a_laned_install_of_a_name_a_native_bundle_requires_is_refused() {
+        let node = [
+            registered("core", false, &[]),
+            registered("site", false, &["notes"]),
+        ];
+        let refusal = refuse_native_requiring_laned("notes", &[], true, &node).unwrap_err();
+        assert_eq!(
+            (refusal.native.as_str(), refusal.laned.as_str()),
+            ("site", "notes")
+        );
+    }
+
+    #[test]
+    fn a_laned_bundle_may_require_a_native_one_and_natives_may_require_natives() {
+        let node = [
+            registered("core", false, &[]),
+            registered("site", false, &["core"]),
+            registered("notes", true, &["core"]),
+        ];
+        refuse_native_requiring_laned("extra", &["core".into()], true, &node).unwrap();
+        refuse_native_requiring_laned("tools", &["core".into(), "site".into()], false, &node)
+            .unwrap();
+        // A laned bundle requiring a laned one is the plan's concern, not this rule's.
+        refuse_native_requiring_laned("more", &["notes".into()], true, &node).unwrap();
+        // The registration being replaced is not read.
+        refuse_native_requiring_laned("notes", &[], false, &[registered("notes", true, &[])])
+            .unwrap();
     }
 
     #[test]
