@@ -36,6 +36,7 @@ fn create_running_thread(state: &AppState, thread_id: &str, requested_by: &str) 
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: None,
             requested_by: Some(requested_by.to_string()),
+            backend_kind: None,
             project_root: None,
             project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
             base_project_snapshot_hash: None,

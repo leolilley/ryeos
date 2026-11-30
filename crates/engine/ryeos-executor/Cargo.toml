@@ -6,6 +6,9 @@ license.workspace = true
 
 [features]
 test-support = []
+# Feature-only exact process-kill boundary of the detached spawn. Absent from
+# production builds.
+crash-qualification-test-support = ["ryeos-app/crash-qualification-test-support"]
 
 [dependencies]
 ryeos-node-runtime = { workspace = true }

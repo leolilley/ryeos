@@ -100,6 +100,7 @@ fn create_thread_with_usage(
             upstream_thread_id: None,
             requested_by: Some(requested_by.to_string()),
             owner: Some(principal_of(requested_by)),
+            backend_kind: None,
             project_root: Some(root),
             project_authority,
             base_project_snapshot_hash: None,

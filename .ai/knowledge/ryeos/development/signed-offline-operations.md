@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T04:59:02Z:d01cc0855f4734164cf51b8496a472982152f7a5a60fb48fb55a901b805ee268:N9N3D+tGrREBXjBcD6J6ESy3qgR0ZQmo/t1iuQWNrSXu9+I39lupPk3JIj59qs00RlHP8bCPONXd66+K8TaDCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T07:02:53Z:4fe11de778306f640a11061900cc9ceab9bdbbfdb23a17e893662adf4274e3e8:1jZfpLRy7/o1XPnUqQu7gGkQMfH4jro7ctQWdLaqmSIexVdvupno9xuxPOztf5z3gEbb3h5DTRfOXujRkVfyBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "signed-offline-operations"
@@ -147,13 +147,39 @@ the same code (`apply_local`).
 
 `ryeos start` refuses an inhibited node before it spawns `ryeosd`, so it first
 applies the inbox in its own process: a request that clears the inhibition is
-then in effect before that check. Two operations, `node.bundle.replace` and
-`node.bundle.apply-staged`, are applied only by the daemon's own startup,
-because they need the node's full configuration composed as the daemon
-composes it (`daemon_start_only` in the table). On any other host such a
+then in effect before that check. Three operations, `node.bundle.replace`,
+`node.bundle.apply-staged` and `node.bundle.apply-staged-plan`, are applied
+only by the daemon's own startup, because they need the node's full
+configuration composed as the daemon composes it (`daemon_start_only` in the
+table). On any other host such a
 request stops the pass: it stays queued, it is not counted against its three
 startups, and the log line says
 `offline-operations: waits for the daemon's start: <operation> request <digest>`.
+
+`node.bundle.apply-staged-plan` is the plan-level sibling of
+`node.bundle.apply-staged`: it applies several already-staged bundles in one
+start, in the order the signed request names them. The request pins the bundle
+set the whole plan leaves and each stage's publication record hash, and the
+node checks every stage against it before installing any. If an install is
+refused part-way, the receipt is `partially_applied` and names the applied
+prefix and the stages left staged. A fault of the environment on the first
+stage is retried at the next start; a fault after a stage is in place is not,
+because that install moved the registrations the request pins: the receipt is
+`partially_applied` with code `install_fault`, it consumes the request, and the
+operator signs a new plan for the stages left staged. A crash part-way keeps
+the intent record, and the next start resumes it, counting a stage that is gone
+as applied when the installed bundle of its name has the plan's tree digest.
+
+`node.registry.pin` and `node.registry.unpin` set and remove a registry pin: a
+node-signed record at `.ai/node/registries/<name>.yaml` naming a registry
+node's base URL and the fingerprint of the key that signs its index. The pull's
+registry form (`bundle/pull` with `registry`, `bundle` and `version`) resolves
+names through it. Both take arguments only (`name`, `url` and
+`node_fingerprint`; `name` alone for the removal), pin the `registries` fact,
+and bear authority as `node.remote.pin` does: not local-signer-only, and open
+to a remote signer only where the node's signed profile delegates them. A pin
+grants nothing: the publisher pin and the node key still bind every pulled
+byte. Removing a pin that is not there converges.
 
 One exception keeps an inhibited node startable. When the earliest ready
 request is daemon-only and a later ready request clears a gate `ryeos start`

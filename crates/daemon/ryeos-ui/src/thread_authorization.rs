@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::HandlerError;
-use ryeos_app::seat_authority::{SeatProjectState, ThreadReader};
+use ryeos_app::seat_authority::ThreadReader;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::{AuthoritativeThreadSubject, ExecutionTreeEdgeCandidate};
 use ryeos_app::thread_lifecycle::ExecutionTreeResult;
@@ -28,41 +28,40 @@ fn thread_reader(caller: &SeatCaller) -> Result<ThreadReader, HandlerError> {
                 .map_err(|_| HandlerError::NotFound)?
                 .is_some();
             let binding = &attachment.compiled_binding.binding;
-            ThreadReader {
-                key: binding.principal_id.clone(),
-                seat_project: SeatProjectState::from_sealed(
-                    bound_to_checkout,
-                    &binding.signer_project,
-                ),
-                project_authored_source: crate::seat_auth::compiled_ui_source_is_project_authored(),
-            }
+            ThreadReader::for_sealed_seat(
+                &binding.principal_id,
+                bound_to_checkout,
+                &binding.signer_project,
+                crate::seat_auth::compiled_ui_source_is_project_authored(),
+            )
         }
-        SeatCaller::Operator { principal_id } => ThreadReader {
-            key: principal_id.clone(),
-            seat_project: SeatProjectState::Projectless,
-            project_authored_source: false,
-        },
+        SeatCaller::Operator { principal_id } => ThreadReader::for_signed_key(principal_id),
     })
 }
 
-/// Authorize one or two exact thread subjects as one indistinguishable read.
-/// Missing and unauthorized subjects both return `NotFound`.
+/// Authorize one or two exact thread subjects as one indistinguishable read,
+/// through `ryeos_app::seat_authority::authorize_exact_thread_subjects`, which
+/// owns the origin-site check. Missing and unauthorized subjects both return
+/// `NotFound`.
 pub(crate) fn authorize_exact_thread_subjects(
     ctx: &HandlerContext,
     state: &AppState,
     caller: &SeatCaller,
     thread_ids: &[&str],
 ) -> Result<Vec<AuthoritativeThreadSubject>, HandlerError> {
-    if ctx.authenticated_origin_site_id.is_some() {
-        return Err(HandlerError::NotFound);
-    }
-    authorize_exact_thread_subjects_for(state, caller, thread_ids)
+    let reader = thread_reader(caller)?;
+    ryeos_app::seat_authority::authorize_exact_thread_subjects(ctx, state, &reader, thread_ids)
 }
 
 /// The subject check of [`authorize_exact_thread_subjects`] for a caller that
 /// has no handler context, such as an event stream opened by a browser
 /// session. The caller names the seat; the answer is the same signed-subject
 /// judgement, with missing and unauthorized subjects both `NotFound`.
+///
+/// No origin-site check applies: the only callers are a browser session's own
+/// streams, and a browser seat has no origin site (it is minted and read on
+/// this node). A future caller that can carry an origin site uses
+/// [`authorize_exact_thread_subjects`] instead.
 pub(crate) fn authorize_exact_thread_subjects_for(
     state: &AppState,
     caller: &SeatCaller,

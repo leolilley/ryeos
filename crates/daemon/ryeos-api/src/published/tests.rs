@@ -1,13 +1,17 @@
 use super::*;
 
 #[test]
-fn the_table_matches_only_its_three_routes() {
+fn the_table_matches_only_its_four_routes() {
     let hash = "a".repeat(64);
     let id = "1".repeat(32);
     let (route, captures) = match_route("/published").unwrap();
     assert_eq!(route, PublishedRoute::List);
     assert!(captures.is_empty());
     assert_eq!(match_route("/published/").unwrap().0, PublishedRoute::List);
+    // The literal index route is matched before the capturing describe route.
+    let (route, captures) = match_route("/published/index").unwrap();
+    assert_eq!(route, PublishedRoute::Index);
+    assert!(captures.is_empty());
     let (route, captures) = match_route(&format!("/published/{id}")).unwrap();
     assert_eq!(route, PublishedRoute::Describe);
     assert_eq!(captures["id"], id);
@@ -111,4 +115,47 @@ fn a_full_limiter_answers_publication_busy_and_frees_with_the_slot() {
     assert!(busy.retry_after);
     drop(first);
     assert!(take_slot(&limiter).is_ok());
+}
+
+#[test]
+fn the_index_sequence_moves_only_when_the_entries_change_and_survives_a_restart() {
+    let app_root = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir_all(
+        ryeos_engine::roots::RuntimeRoot::new(app_root.path().to_path_buf()).state(),
+    )
+    .unwrap();
+    let first = index_sequence(app_root.path(), "aa").unwrap();
+    assert_eq!(first, 1);
+    assert_eq!(index_sequence(app_root.path(), "aa").unwrap(), 1);
+    assert_eq!(index_sequence(app_root.path(), "bb").unwrap(), 2);
+    assert_eq!(index_sequence(app_root.path(), "bb").unwrap(), 2);
+    // Back to an earlier set of entries is still a change: the sequence only
+    // goes up.
+    assert_eq!(index_sequence(app_root.path(), "aa").unwrap(), 3);
+}
+
+#[test]
+fn the_index_state_is_private_and_an_unreadable_one_is_refused_not_reset() {
+    let app_root = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir_all(
+        ryeos_engine::roots::RuntimeRoot::new(app_root.path().to_path_buf()).state(),
+    )
+    .unwrap();
+    assert_eq!(index_sequence(app_root.path(), "aa").unwrap(), 1);
+    let path = index_state_path(app_root.path());
+    assert_eq!(
+        lillux::permission_mode_for_test(&path).unwrap() & 0o777,
+        0o600
+    );
+
+    lillux::atomic_fs::atomic_write_private(&path, b"not json").unwrap();
+    let error = index_sequence(app_root.path(), "bb").unwrap_err();
+    assert!(error.contains("unreadable"), "{error}");
+    assert!(error.contains(&path.display().to_string()), "{error}");
+    assert!(error.contains("not reset"), "{error}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"not json",
+        "the state is left as it was"
+    );
 }

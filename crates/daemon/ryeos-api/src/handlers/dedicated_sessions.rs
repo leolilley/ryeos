@@ -4206,6 +4206,7 @@ async fn handoff(
         origin_site_id: source_snapshot.origin_site_id.clone(),
         upstream_thread_id: Some(source_thread_id.clone()),
         requested_by: Some(source.owner_principal.clone()),
+        backend_kind: None,
         project_root: successor_project_root,
         project_authority: target_authority.clone(),
         base_project_snapshot_hash: successor_project_snapshot_hash,
@@ -5794,6 +5795,7 @@ async fn recover_exported_source_writer_cut(
         origin_site_id: source_snapshot.origin_site_id.clone(),
         upstream_thread_id: Some(operation.source_placement_thread_id.clone()),
         requested_by: Some(operation.owner_principal.clone()),
+        backend_kind: None,
         project_root: target_authority
             .project_root_projection()
             .map(std::path::PathBuf::from),
@@ -12190,6 +12192,7 @@ mod tests {
             origin_site_id: "site:test".to_owned(),
             upstream_thread_id: (thread_id != chain_root_id).then(|| chain_root_id.to_owned()),
             requested_by: Some("fp:test".to_owned()),
+            backend_kind: None,
             project_root: None,
             project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
             base_project_snapshot_hash: None,

@@ -11,6 +11,7 @@
 pub const STATE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::new("state");
 
 pub mod admission;
+pub mod backend_stamp;
 pub mod bundle_events;
 pub mod bundle_outbox;
 pub mod capability;

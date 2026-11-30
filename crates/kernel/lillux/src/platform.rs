@@ -18,6 +18,23 @@ pub fn current_target() -> PlatformTarget {
     }
 }
 
+/// The kernel's identity for the current boot, where this host exposes one.
+///
+/// It is `None` off Linux and when the value is unreadable or empty. Callers
+/// compare it only for equality and never interpret it.
+pub fn current_boot_id() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let value = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+        let value = value.trim();
+        (!value.is_empty()).then(|| value.to_owned())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 /// Exact bundle binary target implemented by this Lillux build.
 ///
 /// Bundle composition is allowed to compare this opaque label. It must not

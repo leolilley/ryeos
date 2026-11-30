@@ -76,6 +76,18 @@ impl ComparableVersion {
     }
 }
 
+/// Whether a bundle version is in its one written form: a version that parses
+/// as comparable is written in all three parts (`1.0.0`, never `1.0` or `1`),
+/// so two versions that compare equal are never two different strings. A
+/// version that is not comparable is a label, kept as written; it satisfies no
+/// requirement.
+pub fn is_canonical_version(version: &str) -> bool {
+    match ComparableVersion::parse_parts(version) {
+        Some((_, written)) => written == 3,
+        None => true,
+    }
+}
+
 /// Digits only, at least one, and no leading zero unless the number is 0.
 fn is_decimal(piece: &str) -> bool {
     !piece.is_empty()
@@ -205,6 +217,16 @@ pub fn validate_requirements(requirements: &[BundleRequirement]) -> Result<(), R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comparable_version_has_one_written_form() {
+        assert!(is_canonical_version("1.0.0"));
+        assert!(is_canonical_version("0.5.0"));
+        assert!(!is_canonical_version("1.0"));
+        assert!(!is_canonical_version("1"));
+        assert!(is_canonical_version("2026-11-a"));
+        assert!(is_canonical_version("1.0.0-beta"));
+    }
 
     fn req(name: &str, version: &str) -> BundleRequirement {
         BundleRequirement {

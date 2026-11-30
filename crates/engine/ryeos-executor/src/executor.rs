@@ -1301,11 +1301,14 @@ pub async fn execute_service_verified(
         // post-commit step unwinds or returns an error, the exact registered
         // owner remains responsible for terminal settlement.
         lifecycle_guard.arm_terminal();
-        let launch_metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::default()
-            .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler)
-            .with_in_process_lifecycle_authority(
-                ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_NON_RECOVERABLE,
-            );
+        let launch_metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+            "sha256:{}",
+            state.node_policy.generation_digest()
+        ))
+        .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler)
+        .with_in_process_lifecycle_authority(
+            ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_NON_RECOVERABLE,
+        );
         match inline_parent.as_ref() {
             Some(parent) => {
                 let inherited_stop = state.threads.create_recorded_service_child(

@@ -36,7 +36,14 @@ ARG PUBLICATION_STAGE=published
 # set here: they change every commit and would defeat the layer.
 FROM rust:1.95-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082 AS dependency-toolchain
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN set -e; \
+    for attempt in 1 2 3 4; do \
+        if apt-get update; then break; fi; \
+        if [ "$attempt" -eq 4 ]; then exit 1; fi; \
+        echo "apt-get update failed (attempt $attempt of 4); retrying" >&2; \
+        sleep $((attempt * 10)); \
+    done; \
+    apt-get install -y --no-install-recommends \
         ca-certificates curl gzip openssl pkg-config libssl-dev tar xz-utils \
         libcap-dev binutils python3 python3-yaml python3-cryptography && \
     rm -rf /var/lib/apt/lists/*
@@ -145,7 +152,14 @@ PY
 
 FROM rust:1.95-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082 AS compiled-publication
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN set -e; \
+    for attempt in 1 2 3 4; do \
+        if apt-get update; then break; fi; \
+        if [ "$attempt" -eq 4 ]; then exit 1; fi; \
+        echo "apt-get update failed (attempt $attempt of 4); retrying" >&2; \
+        sleep $((attempt * 10)); \
+    done; \
+    apt-get install -y --no-install-recommends \
         ca-certificates curl gzip openssl pkg-config libssl-dev tar xz-utils \
         libcap-dev binutils python3 python3-yaml python3-cryptography && \
     rm -rf /var/lib/apt/lists/*
@@ -241,6 +255,22 @@ RUN --mount=type=cache,id=ryeos-release-cargo-target,target=/build/target-cache,
 FROM compiled-publication AS development-publication
 # Local qualification must not masquerade as official publication.
 RUN python3 -c 'import tomllib; from pathlib import Path; actual=tomllib.loads(Path("bundles/.ai/PUBLISHER_TRUST.toml").read_text()); expected=tomllib.loads(Path(".dev-keys/PUBLISHER_DEV_TRUST.toml").read_text()); assert actual["fingerprint"] == expected["fingerprint"]; assert actual["owner"] != "ryeos-official"'
+
+# A release rehearsal packages the development-signed tree with the same
+# script and gates as `published`, under --rehearsal: the development
+# publisher only, the rehearsal archive name. No official stage or upload
+# names this stage.
+FROM development-publication AS rehearsal-published
+RUN --mount=type=cache,id=ryeos-release-cargo-target,target=/build/target-cache,sharing=locked,from=dependency-build,source=/build/target-cache \
+    --mount=type=cache,id=ryeos-release-verify-root,target=/verify-root,sharing=locked \
+    ./scripts/release/package-bundle-artifact.sh \
+      --rehearsal \
+      --version "$VERSION" \
+      --source /build/bundles \
+      --output "/rehearsal-out/ryeos-bundles-${VERSION}-x86_64.rehearsal.tar.gz" \
+      --source-date-epoch "$SOURCE_DATE_EPOCH" \
+      --verify-root /verify-root \
+      --ryeos-bin /build/target/release/ryeos
 
 # Every runtime image takes its binaries and bundles from the selected
 # publication. Only the distributable archives below name `published`, the one
@@ -519,6 +549,9 @@ FROM ${CONTAINED_PUBLICATION_STAGE} AS contained-publication
 FROM scratch AS bundle-artifact
 COPY --from=published /out/ /
 
+FROM scratch AS rehearsal-bundle-artifact
+COPY --from=rehearsal-published /rehearsal-out/ /
+
 FROM scratch AS workload-client-artifact
 COPY --from=published /workload-out/ /
 
@@ -572,7 +605,14 @@ FROM node:22-trixie-slim@sha256:e6d9a389d34ff9678438af985c9913fbd1eb6ed36e80fea5
 RUN npm install --global npm@12.0.1 && npm cache clean --force
 
 FROM debian:trixie-slim@sha256:020c0d20b9880058cbe785a9db107156c3c75c2ac944a6aa7ab59f2add76a7bd AS workflow-runtime
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN set -e; \
+    for attempt in 1 2 3 4; do \
+        if apt-get update; then break; fi; \
+        if [ "$attempt" -eq 4 ]; then exit 1; fi; \
+        echo "apt-get update failed (attempt $attempt of 4); retrying" >&2; \
+        sleep $((attempt * 10)); \
+    done; \
+    apt-get install -y --no-install-recommends \
         ca-certificates python3 python3-venv python3-pip tini && \
     rm -rf /var/lib/apt/lists/*
 RUN test -x /usr/bin/tini
@@ -719,7 +759,14 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # policy, provisions cgroups, interprets OCI metadata, or falls back to the
 # ordinary hosted-workflow entry contract.
 FROM debian:trixie-slim@sha256:28de0877c2189802884ccd20f15ee41c203573bd87bb6b883f5f46362d24c5c2 AS ryeos-contained-workflow
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN set -e; \
+    for attempt in 1 2 3 4; do \
+        if apt-get update; then break; fi; \
+        if [ "$attempt" -eq 4 ]; then exit 1; fi; \
+        echo "apt-get update failed (attempt $attempt of 4); retrying" >&2; \
+        sleep $((attempt * 10)); \
+    done; \
+    apt-get install -y --no-install-recommends \
         ca-certificates python3 tini && \
     rm -rf /var/lib/apt/lists/*
 RUN test -x /usr/bin/tini
@@ -768,7 +815,14 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/contained-workflow-entrypoint"]
 
 FROM debian:trixie-slim@sha256:28de0877c2189802884ccd20f15ee41c203573bd87bb6b883f5f46362d24c5c2 AS hosted-runtime
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN set -e; \
+    for attempt in 1 2 3 4; do \
+        if apt-get update; then break; fi; \
+        if [ "$attempt" -eq 4 ]; then exit 1; fi; \
+        echo "apt-get update failed (attempt $attempt of 4); retrying" >&2; \
+        sleep $((attempt * 10)); \
+    done; \
+    apt-get install -y --no-install-recommends \
         ca-certificates python3 tini && \
     rm -rf /var/lib/apt/lists/*
 RUN test -x /usr/bin/tini
@@ -1032,7 +1086,14 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # controller's exact native features. The bundles are the released bytes.
 FROM rust:1.95-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082 AS controller-release-binaries
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN set -e; \
+    for attempt in 1 2 3 4; do \
+        if apt-get update; then break; fi; \
+        if [ "$attempt" -eq 4 ]; then exit 1; fi; \
+        echo "apt-get update failed (attempt $attempt of 4); retrying" >&2; \
+        sleep $((attempt * 10)); \
+    done; \
+    apt-get install -y --no-install-recommends \
         ca-certificates curl gzip openssl pkg-config libssl-dev tar xz-utils \
         libcap-dev binutils python3 python3-yaml python3-cryptography && \
     rm -rf /var/lib/apt/lists/*
