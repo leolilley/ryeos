@@ -2651,6 +2651,11 @@ async fn a_fan_out_shares_the_roots_spend_limit() {
     );
 
     // (2) A child that could not reserve is refused durably, not run.
+    let denied_thread_ids: std::collections::BTreeSet<String> = attempts
+        .iter()
+        .filter(|a| a.state == "reservation_denied")
+        .map(|a| a.thread_id.clone())
+        .collect();
     let denied = attempts
         .iter()
         .filter(|a| a.state == "reservation_denied")
@@ -2664,6 +2669,32 @@ async fn a_fan_out_shares_the_roots_spend_limit() {
         CHILDREN - denied,
         "a denied reservation never contacts the provider: {attempts:#?}"
     );
+    for thread_id in denied_thread_ids {
+        let child = listed
+            .iter()
+            .find(|t| t.thread_id == thread_id)
+            .unwrap_or_else(|| {
+                panic!("denied reservation child is not listed: {thread_id}; {listed:#?}")
+            });
+        assert_eq!(
+            child.status, "failed",
+            "a child denied its reservation must fail: {child:#?}"
+        );
+        let record = h
+            .get_thread(&thread_id)
+            .await
+            .expect("get_thread")
+            .expect("thread exists");
+        let error = record
+            .pointer("/result/error")
+            .filter(|error| !error.is_null())
+            .unwrap_or_else(|| panic!("a denied child carries no terminal error: {record}"));
+        assert!(
+            error.to_string().contains("budget_exceeded"),
+            "a child denied its reservation must end with the typed budget refusal \
+             budget_exceeded: {record}"
+        );
+    }
 
     // (3) Every attempt of every child is booked to the root's one execution
     // budget; the ledger holds exactly one execution account, carrying the

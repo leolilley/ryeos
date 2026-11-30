@@ -3043,25 +3043,25 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // `--schema-cut-from 146 --schema-cut-to 147`. The same cut moves the typed
 // runtime failure to version 2 with its `origin`; stored failures of version 1
 // are discarded with the execution history.
-// Epoch 148: stored `launch_metadata` is launch-metadata schema 42, which adds
-// the required-nullable `live_root_identity` to the resume context (the
-// device, inode and boot of the live project directory as the launch admitted
-// it; present exactly for a live-project run) and the required admitted
-// policy generation (the node policy generation digest the launch was admitted
-// under), so an epoch-147 store holds launch rows without them, which the
-// strict launch decode refuses. The same
-// cut gives `runtime_action_intent` the `birth_refusal` column, written once
-// by startup reconcile when a detached child cannot be born. An epoch-147
-// store is a predecessor and is reset without decoding:
-// `--schema-cut-from 147 --schema-cut-to 148`.
-//
 // Epoch 148: failure_diagnostics. `thread_runtime` gains the nullable
 // `failure_diagnostics` column: the operator-side record of why a launch
 // ended in `engine_error` at spawn (the thread itself carries only the code
 // and step), a versioned typed JSON document written once, redacted and
 // bounded. A pre-148 store has no such column, so it is a predecessor and is
 // reset without decoding: `--schema-cut-from 147 --schema-cut-to 148`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 148;
+//
+// Epoch 149: stored `launch_metadata` is launch-metadata schema 42, which adds
+// the required-nullable `live_root_identity` to the resume context (the
+// device, inode and boot of the live project directory as the launch admitted
+// it; present exactly for a live-project run) and the required admitted
+// policy generation (the node policy generation digest the launch was admitted
+// under), so an epoch-148 store holds launch rows without them, which the
+// strict launch decode refuses. The same
+// cut gives `runtime_action_intent` the `birth_refusal` column, written once
+// by startup reconcile when a detached child cannot be born. An epoch-148
+// store is a predecessor and is reset without decoding:
+// `--schema-cut-from 148 --schema-cut-to 149`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 149;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a

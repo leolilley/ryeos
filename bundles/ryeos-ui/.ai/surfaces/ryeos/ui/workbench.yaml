@@ -1,12 +1,32 @@
-# ryeos:signed:2026-11-17T22:09:14Z:6135aa6e8d34faa0f7cd7b746d6a901ac42f004e869968f2147fd76c2bbdb629:b/fwHve6Q6HwInsjxT8u/HNvNlPw+tbx6n6riU4H293Z0PNvLqwuZ8WuKiuyw3B0WDEaf/jCpSJbB9MRTwGgAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T19:39:01Z:959ef758059e0673a2aa2534acb26ae4039df3c269d1222a2952c2d5c696eaad:OijCa53rP+ujtGD4P79VsOEBJNPYa1EdnTYDtAhIGdNH94H6xl1KTHvKnSRl8zSkHkOj+iPdzrvM/Ye63100AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-workbench
 title: Workbench
 version: "1.0.0"
 description: Working seat - home pane beside a content-bound thread list
 
 capabilities:
-  sources: ["ryeos.execute.service.*"]
-  affordances: ["ryeos.execute.service.*"]
+  sources:
+    - ryeos.execute.service.bundle/list
+    - ryeos.execute.service.commands/list
+    - ryeos.execute.service.items/effective
+    - ryeos.execute.service.projects/list
+    - ryeos.execute.service.scheduler/list
+    - ryeos.execute.service.ui/ryeos-ui/files/read
+    - ryeos.execute.service.ui/ryeos-ui/files/tree
+    - ryeos.execute.service.ui/ryeos-ui/gc/status
+    - ryeos.execute.service.ui/ryeos-ui/item/inspect
+    - ryeos.execute.service.ui/ryeos-ui/items/list
+    - ryeos.execute.service.ui/ryeos-ui/node/activity
+    - ryeos.execute.service.ui/ryeos-ui/remotes/list
+    - ryeos.execute.service.ui/ryeos-ui/thread/inspect
+    - ryeos.execute.service.ui/ryeos-ui/thread/tree
+    - ryeos.execute.service.ui/ryeos-ui/threads/list
+  affordances:
+    - ryeos.execute.service.commands/dispatch
+    - ryeos.execute.service.commands/submit
+    - ryeos.execute.service.projects/add
+    - ryeos.execute.service.projects/open
+    - ryeos.execute.service.threads/input
 
 tiling:
   mode: master_stack

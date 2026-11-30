@@ -244,6 +244,22 @@ async fn await_terminal(harness: &mut DaemonHarness, thread_id: &str) -> Value {
     }
 }
 
+/// Copies the directory tree at `src` to a new `dst`: directories and
+/// regular files only, which is all a planted project holds.
+fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let target = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
 /// Launch the live-root directive, park it at a durable boundary, kill the
 /// daemon, optionally replace the project directory at the same path, start
 /// the daemon again (same boot) and return the resumed thread's terminal
@@ -292,7 +308,15 @@ async fn interrupt_and_resume(replace_directory: bool) -> Value {
     if replace_directory {
         std::fs::rename(project.path(), aside.path().join("original"))
             .expect("move the project directory aside");
+        // The replacement carries the same project content, so every path
+        // and content check on resume passes and only the directory's
+        // identity differs from the one recorded at launch.
         std::fs::create_dir(project.path()).expect("create a new directory at the same path");
+        copy_tree(
+            &aside.path().join("original").join(".ai"),
+            &project.path().join(".ai"),
+        )
+        .expect("copy the project content into the replacement directory");
     }
     harness
         .respawn_with(|_| {})
@@ -301,7 +325,7 @@ async fn interrupt_and_resume(replace_directory: bool) -> Value {
     let detail = await_terminal(&mut harness, &root_thread_id).await;
     if replace_directory {
         // Put the original back so the project tempdir removes what it owns.
-        std::fs::remove_dir(project.path()).expect("remove the replacement directory");
+        std::fs::remove_dir_all(project.path()).expect("remove the replacement directory");
         std::fs::rename(aside.path().join("original"), project.path())
             .expect("restore the project directory");
     }
@@ -320,9 +344,18 @@ async fn a_live_root_replaced_at_the_same_path_within_one_boot_ends_resume_proje
         Some("failed"),
         "{detail:#}"
     );
-    assert!(
-        detail.to_string().contains("resume_project_not_admitted"),
+    assert_eq!(
+        detail.pointer("/result/error/code").and_then(Value::as_str),
+        Some("resume_project_not_admitted"),
         "the resumed run must end with the typed refusal: {detail:#}"
+    );
+    assert_eq!(
+        detail
+            .pointer("/result/error/stage")
+            .and_then(Value::as_str),
+        Some("resume_project_admission"),
+        "the refusal comes from the resume's identity comparison, not an earlier \
+         check: {detail:#}"
     );
 }
 
