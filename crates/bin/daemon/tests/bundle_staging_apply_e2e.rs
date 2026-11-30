@@ -116,9 +116,15 @@ struct Publication {
     record_hash: String,
     node_fingerprint: String,
     url: String,
+    not_after_secs: u64,
 }
 
 async fn publish(a: &DaemonHarness, fixture: &FastFixture) -> Publication {
+    publish_for(a, fixture, 3600).await
+}
+
+/// Publish the bundle, offered for `window_secs` from now.
+async fn publish_for(a: &DaemonHarness, fixture: &FastFixture, window_secs: u64) -> Publication {
     let (status, frozen) = service(
         a,
         "service:publication/freeze",
@@ -141,7 +147,7 @@ async fn publish(a: &DaemonHarness, fixture: &FastFixture) -> Publication {
         result["manifest_hash"].as_str().unwrap(),
         BUNDLE,
         result["bundle_version"].as_str().unwrap(),
-        &lillux::time::iso8601_from_unix_secs(now + 3600),
+        &lillux::time::iso8601_from_unix_secs(now + window_secs),
         &lillux::time::iso8601_from_unix_secs(now),
         read_bound,
     );
@@ -160,6 +166,7 @@ async fn publish(a: &DaemonHarness, fixture: &FastFixture) -> Publication {
             .unwrap()
             .to_owned(),
         node_fingerprint,
+        not_after_secs: now + window_secs,
     }
 }
 
@@ -993,4 +1000,33 @@ async fn the_caps_a_node_stages_under_are_the_ones_its_signed_policy_states() {
     let (status, staged) = service(&shipped, "service:bundle/pull", pull_request).await;
     assert_eq!(status, 200, "{staged:#}");
     assert_eq!(staged["result"]["status"], "staged", "{staged:#}");
+}
+
+/// A stage applied once its publication's signed offer window has closed is
+/// refused with its own code; the request is consumed and nothing is
+/// installed. The bundle is pulled again to go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stage_applied_after_its_offer_closed_is_refused_and_installs_nothing() {
+    const WINDOW_SECS: u64 = 20;
+    let (a, a_fixture) = start_publisher().await;
+    let (mut b, _b_fixture) = start_puller().await;
+    let publication = publish_for(&a, &a_fixture, WINDOW_SECS).await;
+    let digest = pull(&b, &publication).await;
+
+    // Let the offer close: the apply runs after not_after.
+    let left = publication
+        .not_after_secs
+        .saturating_sub(lillux::time::unix_secs_now())
+        + 1;
+    tokio::time::sleep(std::time::Duration::from_secs(left)).await;
+
+    let request = arguments(&b, BUNDLE, &digest);
+    let result = apply(&mut b, &request).await;
+    assert_eq!(result["outcome"], "refused", "{result:#}");
+    assert_eq!(result["code"], "publication_offer_expired", "{result:#}");
+    let detail = result["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains(&format!("`{BUNDLE}`")), "{result:#}");
+    assert!(detail.contains("pull it again"), "{result:#}");
+    let listed = listing(&b).await;
+    assert!(!is_installed(&listed, BUNDLE), "{listed:#}");
 }

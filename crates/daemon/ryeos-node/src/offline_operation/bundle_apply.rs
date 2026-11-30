@@ -266,7 +266,7 @@ fn current_policy_generation(app_root: &Path) -> String {
     loaded.unwrap_or_else(|_| "unreadable".to_owned())
 }
 
-const APPLIED_NOTE: &str = "the tree digest was recomputed from the install's own copy and again after it was moved into place; signers were verified against the trust store as it stands at apply; the offer window (not_after) is not checked at apply; the stage's policy generation is recorded beside the current one and neither is compared, except that a stage in the publication lane is audited, and its lifts are derived, from the publication_lane policy as it stands at apply";
+const APPLIED_NOTE: &str = "the tree digest was recomputed from the install's own copy and again after it was moved into place; signers were verified against the trust store as it stands at apply; the publication's offer window (not_after) was open at apply; the stage's policy generation is recorded beside the current one and neither is compared, except that a stage in the publication lane is audited, and its lifts are derived, from the publication_lane policy as it stands at apply";
 
 pub(super) fn bundle_apply_staged(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: BundleApplyStagedArguments = ctx.arguments()?;
