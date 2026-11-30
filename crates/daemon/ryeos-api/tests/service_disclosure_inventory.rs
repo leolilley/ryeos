@@ -201,6 +201,7 @@ const OPERATOR_ONLY: &[&str] = &[
     "sync/jobs/list",
     "system/routes",
     "threads/accounting/summary",
+    "threads/diagnostics",
     "trust/show",
     "ui/sessions/list",
     "verify",
