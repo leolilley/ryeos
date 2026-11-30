@@ -1964,6 +1964,10 @@ impl ThreadAuthStore {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
@@ -3068,9 +3072,7 @@ mod tests {
             assert!(grant.authorize_action(&detached_action()).is_err());
         }
         let source = include_str!("callback_token.rs");
-        let (production, _tests) = source
-            .split_once("#[cfg(test)]")
-            .expect("module has a test section");
+        let production = super::rust_source_text::production_text("callback_token.rs", source);
         assert!(production.contains("workload-client grant admits only unary inline execution"));
     }
 

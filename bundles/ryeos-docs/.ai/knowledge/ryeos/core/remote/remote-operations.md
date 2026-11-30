@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T10:53:14Z:231c5f555b4cb3ed89050b6a70223cc2a0b45c70c9be2b55f7c5c497cd58432d:LNR3YmzYifgNi8HNsSzqhsu8R4EZjlm6Of6IBsRXV7MIar/bCqKKUgconU4oC/DZxbUU6RzYJ2wHx0XjIvVbDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T13:13:12Z:bad1f84163afb6e97d4ad8326357dd1ad9f6230828f76f323fbb7dae2dfc1c5a:B8uYv8HWSA5V1ZfuHT9N6MRY1R1G4w6qOj0EuiIUAWNT4bbSbsouWLBMsMO3byFDxZozIXAm0+HgosWWby8nAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -74,8 +74,8 @@ A principal that has no grant on the remote yet is admitted with a
    band.
 
    ```bash
-   ryeos admission-token --class remote_principal --origin-site-id "site:home" \
-     --scopes "ryeos.execute.service.remote/run,ryeos.execute.service.vault/list"
+   ryeos admission-token --class remote_principal --membership-class guest \
+     --origin-site-id "site:home" --scopes "ryeos.execute.service.remote/run,ryeos.execute.service.vault/list"
    ```
 
    B must already admit the home node (A) as a `remote_node` of `site:home`
@@ -233,6 +233,7 @@ principal's grant ends all of them, and `not_after` bounds the rest.
    ```bash
    ryeos admission-token \
      --class remote_node \
+     --membership-class guest \
      --label "dev-machine" \
      --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
      --ttl-secs 600
@@ -579,6 +580,7 @@ ryeos remote-descriptor \
 
 ryeos admission-token \
   --class remote_node \
+  --membership-class guest \
   --label "dev-machine" \
   --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
   --ttl-secs 600

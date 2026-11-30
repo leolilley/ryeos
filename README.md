@@ -2,395 +2,211 @@
 
 > _In Linux, everything is a file. In RyeOS, everything is data._
 
-RyeOS is portable verified execution. That portability describes signed
-execution data moving between compatible nodes; the current production
-distribution is Linux x86-64. See the
-[platform support matrix](bundles/ryeos-docs/.ai/knowledge/ryeos/core/platform-support.md).
+RyeOS is an execution system where programs, authority and execution history
+are signed data.
 
-(_RYE Your Execution_.)
+You do not just download a program and run it. You receive exact content with
+an identity and provenance. A node checks those signatures, decides whether to
+admit the program under a particular key, grant and capability set, executes it
+within host-enforced limits, and retains a durable record of the run.
 
-Work in RyeOS — a tool run, a multi-step workflow, a scheduled job — is
-data: signed, content-addressed, durable. Durability here means the explicit
-[filesystem and recovery contract](.ai/knowledge/ryeos/development/filesystem-durability.md),
-not cross-filesystem transactions or identical guarantees on every platform.
-Its retained records identify admitted content, authority and reported
-consequences. Compatible, authorised execution can continue from supported
-recovery boundaries rather than depending on one process staying alive.
-Work sent to another node carries evidence for that node's trust and admission
-decisions; signatures alone do not prove external truth or permit continuation.
+That lets you run someone else's code and answer four questions:
 
-That is the whole idea. Everything in this repository is that one property
-at a different layer:
+- Who signed these exact bytes?
+- Why does this node trust them?
+- What is this execution allowed to access?
+- What ran, and what happened?
 
-- **Signed items and bundles** — behavior you can install and trust because
-  resolution verifies its signature and content identity. Enforced isolation
-  additionally pins verified entry bytes through execution.
-- **Threads** — every execution has an identity and a durable event log.
-  The log _is_ the run: tail it live, replay it, resume it, cancel it.
-- **Identity and authority** — keys identify signers; grants define authority;
-  executions retain attributable work. Operator, node, publisher and vault
-  roles remain distinct. A model's prompted identity is not a signing identity
-  or a grant of permission.
-- **Remotes** — push work to another node with signed requests and scoped
-  grants. Trust travels as data, never as ambient machine access.
-- **Content-addressed state** — history is the source of truth; databases
-  and even running processes are rebuildable projections of it.
+Remove every model runtime and RyeOS still stands. AI is one kind of workload.
+Execution, authority, portability and trust are the product.
 
-None of this is AI-specific — remove every LLM runtime and the purpose stands.
-A **directive authors executable intent for a model**, not necessarily an
-enduring assistant persona. Its definition is composed and verified; an
-invocation becomes an admitted execution with its own authority and history.
-The model performs the model-driven work rather than becoming the owner of
-the project or the judge of its own acceptance.
+(_RYE Your Execution._)
 
-Build around the work: tools perform operations, directives exercise judgment,
-and graphs coordinate explicit transitions. Projects define objectives,
-evidence and acceptance. Assistant experiences can use those mechanisms, but
-an "agent" is not a prerequisite abstraction for designing a RyeOS system.
-See [Why RyeOS](bundles/ryeos-docs/.ai/knowledge/ryeos/core/why-ryeos.md).
+## Why RyeOS exists
+
+Software distribution and execution are usually separate systems.
+
+A package manager distributes code. A storefront decides what appears in its
+catalog. An operating system or cloud platform supplies identity. A sandbox
+contains the process. Logs and observability tools try to reconstruct what
+happened afterward.
+
+RyeOS joins those responsibilities around one contract:
+
+- **Distribution**: signed bundles and publications.
+- **Identity**: keys, key links and principals that are not tied to one machine.
+- **Authority**: grants and capabilities rather than ambient machine access.
+- **Execution**: admitted programs, selected runtimes and explicit isolation policy.
+- **History**: durable threads, lineage, results and supported recovery.
+- **Trust**: signed statements that can move between compatible nodes.
+
+The result is not merely a better package format or a better agent harness. It
+is a way to make executable behavior portable without making authority portable
+by accident.
+
+## The properties
+
+### Programs are exact
+
+A program is resolved from signed, content-addressed data. Its identity refers
+to particular bytes, not a mutable name on a server.
+
+A bundle can contain tools, services, workflows, runtime content, schemas,
+commands, views and publisher metadata. Resolution verifies the bundle and its
+contents before use. Enforced isolation additionally pins verified entry bytes
+through execution.
+
+### Authority is explicit
+
+Keys identify principals. Grants and capabilities define what those principals
+may do.
+
+A program does not gain permission because it calls itself an operator, a
+worker or an assistant. Authority comes from the admitted execution context, not
+from a label in a prompt or the kind of caller making a request.
+
+### Nodes tell the truth about their hosts
+
+A signature identifies content; it does not manufacture containment.
+
+Nodes discover and report the isolation, runtime and lifecycle properties they
+can actually enforce. Work declares what it needs. A target node decides whether
+it can satisfy those requirements under its current policy.
+
+"Verified bytes" and "safe to run on this host" are related, but they are not
+the same claim.
+
+### Every execution has durable history
+
+An execution is a thread: an identity, an event log, lifecycle state, lineage,
+results, cancellation and supported continuation.
+
+The log is the run. You can watch it grow, inspect it after the process exits,
+replay it, follow its children, or continue it from a supported recovery
+boundary. Databases and running processes are projections of that history, not
+the only copy of the truth.
+
+### Trust and work travel as data
+
+Signed bundles, project snapshots, publications and scoped requests can move
+between compatible nodes.
+
+Moving work still requires compatible runtimes, available content, target
+authorisation and any custody transfer the execution contract names.
+Portability does not mean bypassing admission on the next machine.
+
+## The ryeosphere
+
+**Ryeosphere** is a useful name for what exists when nodes exchange signed RyeOS
+data: programs, runs, principals and trust statements that another compatible
+node can verify.
+
+It is not a hosted service, a central store or one node per person.
+
+A **node** is one running instance on one machine. It is where signed data
+becomes action.
+
+A **person** is a principal identified by keys. One person may use a laptop
+node, a hosted member node, a worker node and a throwaway test node. Linked keys
+let those nodes speak for the same owner. Projects, publications and execution
+records remain data that can move when the receiving node admits them.
+
+The ryeosphere has four kinds of things:
+
+| Thing | What it is | What it enables |
+| --- | --- | --- |
+| **Programs** | Signed items and bundles: tools, services, workflows, runtimes, views and applications | Install exact behavior without trusting a mutable download server |
+| **Runs** | Threads, lineage, receipts and retained execution evidence | See what ran, under whose authority, with what result |
+| **Principals** | Keys, key links, grants and ownership records | Be the same person across nodes without making a machine your identity |
+| **Trust** | Publisher pins, grants, publications and signed endorsements | Decide whose code to admit and what it may do |
+
+Publishing, endorsing, forking with lineage and sharing a run are operations
+over signed data. A library, launcher, profile page or social feed is a view of
+that data, not a separate system beneath it.
+
+### What exists today
+
+The foundation is present: signed bundles, explicit grants, durable threads,
+content-addressed state, remote nodes, key-based identity and publication-lane
+pull with staged activation.
+
+The broader experience is still being built: endorsement-driven discovery, a
+polished library and launcher, public profiles, richer application hosting, and
+first-class browser and JavaScript runtime paths.
+
+Ryeosphere describes the direction. It does not claim that every later surface
+is complete.
+
+## What runs on RyeOS
+
+RyeOS is not limited to one programming model.
+
+- **Tools and services** perform bounded operations through admitted programs
+  and service contracts.
+- **Graphs** coordinate explicit transitions, branching, fan-out, hooks and
+  persisted workflow state.
+- **Directives** express model-driven intent with signed context, permissions,
+  limits and acceptance mechanisms.
+- **Workers and sessions** host repeated or interactive execution, including
+  coding tools through the structured-session bridge.
+- **Applications** combine admitted code, runtime content, configuration and
+  views.
+- **Existing programs** participate through supported runtime and service
+  contracts.
+
+A coding tool can be a worker on RyeOS. RyeOS's directive and graph harness can
+be the worker instead. Neither is a prerequisite for using the execution system.
+
+AI builders are an important first audience because they produce large amounts
+of code faster than anyone can read it. But they are not the substrate's
+identity. The same properties apply to an ordinary CLI, a workflow, a game, a
+service or a browser application.
 
 ## Mental model
 
 ```text
-╭──────────────╮  MCP: one cli tool
-│ AI client    │──────╮
-╰──────────────╯      ▼
-╭──────────────╮  ╭──────────────╮       ╭──────────────╮                 ╭─────────────╮
-│ operator     │─▶│ ryeos CLI    │ HTTP  │ ryeosd node  │ signed requests │ other nodes │
-╰──────────────╯  │ bundle verbs │──────▶│ execution +  │◀───────────────▶│             │
-                  ╰──────────────╯       │ state        │    CAS sync     ╰─────────────╯
-                                         ╰──────┬───────╯
-                                                │
-                      ╭─────────────────────────┴─────────────────────────╮
-                      │ signed bundles, CAS objects, refs, threads, vault │
-                      ╰───────────────────────────────────────────────────╯
+ operator / client / worker / application
+                   │
+                   ▼
+          ryeos CLI or signed API
+                   │
+                   ▼
+        ryeosd: verify, admit, execute
+          │                        │
+          │                        ├── signed requests ── another node
+          │                        │
+          ▼                        ▼
+    runtime / isolation       CAS objects, signed refs,
+                              threads, projects, vault
 ```
 
-The node, `ryeosd`, is where data becomes act: it holds keys, checks
-signatures, executes at the frontier, and owns durable state. It is
-a host for admitted work, not its permanent identity. Moving work requires
-compatible runtimes, available content, target authorisation and any necessary
-custody transfer; retained data does not eliminate those requirements.
+The node owns admission and durable state. The signed object graph is
+authoritative. SQLite databases and running processes are rebuildable
+projections.
 
-RyeOS is built around a few primitives:
+## Quick start
 
-| Primitive      | Meaning                                                                                                             |
-| -------------- | ------------------------------------------------------------------------------------------------------------------- |
-| **Item**       | A signed unit of behavior or context: `tool:`, `directive:`, `knowledge:`, graph, service, config, runtime, schema. |
-| **Bundle**     | A signed distribution unit containing items, schemas, binaries, CLI descriptors, and publisher trust metadata.      |
-| **Node**       | The local daemon and system space. It verifies bundles, executes items, owns state, and exposes HTTP services.      |
-| **Thread**     | A tracked execution: event log, lifecycle, lineage, continuation chain, receipts, cancellation, and replay.         |
-| **CAS**        | The authoritative append-only state store. Hashes identify events, snapshots, manifests, and project objects.       |
-| **Ref**        | A signed mutable pointer into CAS, such as a project head, chain head, or bundle registration.                      |
-| **MCP bridge** | A local single-user adapter exposing one `cli` tool that shells out to the `ryeos` binary.                          |
+The supported production target is Linux 6.9 or newer on x86-64 with glibc.
+See the [platform support matrix](bundles/ryeos-docs/.ai/knowledge/ryeos/core/platform-support.md).
 
-## What you can do with it
+From a source checkout:
 
-### Execute signed behavior
+```bash
+./scripts/pkg/install-local-direct.sh \
+  --populate --all --trust-source-publishers
+ryeos start
+ryeos node status
+```
+
+Run a signed program and inspect its durable thread:
 
 ```bash
 ryeos execute tool:ryeos/core/identity/public_key
-ryeos execute directive:ryeos/examples/continuing_research
-```
-
-Tools are executable programs. Directives are LLM-evaluated programs with
-permissions, limits, context, and inheritance. Both are resolved from signed
-bundle or project data before execution.
-
-Directive runs (on main, not yet in a tagged release) are bounded by signed execution config
-([execution config](bundles/ryeos-docs/.ai/knowledge/ryeos/standard/execution-config.md)):
-a tool result over `spill_threshold_bytes` is stored whole as a thread
-attachment and the model sees a marked partial preview; four loop and stall
-detectors (repetition, ping-pong, no-progress, idle) warn once and then stop
-the run with `loop_detected`; and the last turn a turn limit allows is a
-wrap-up turn that tells the model to finish.
-
-### Trace, steer, and replay executions
-
-```bash
 ryeos thread list
-ryeos thread get <thread-id>
-ryeos thread tail <thread-id>        # live event stream
-ryeos thread children <thread-id>    # lineage-linked child threads
-ryeos thread chain <thread-id>       # continuation chain
-ryeos thread receipts <thread-id>    # per-node graph receipts
-ryeos threads timeline <chain-root-id>  # a chain as a readable timeline
-ryeos thread cancel <thread-id>
-ryeos events replay <thread-id>
+ryeos thread tail <thread-id>
 ```
 
-The event log is the execution, so tailing a thread is watching the execution
-object grow at its frontier, and replay is reading it back. Steering and
-cancellation act on the same control plane the node uses internally.
-
-### Run declarative workflows
-
-State graphs describe multi-step programs as YAML DAGs with conditional edges,
-foreach execution, hooks, caching, and persisted state. Graphs run through the
-same signed execution and thread machinery as tools and directives: long runs
-continue across segment cuts as chained threads, and work fans out into
-detached, lineage-linked child threads.
-
-### Schedule recurring work
-
-```bash
-ryeos scheduler register <spec>
-ryeos scheduler list
-ryeos scheduler pause <id>
-ryeos scheduler show-fires <id>
-```
-
-Schedules fire items on cron or interval rules. Each fire creates a normal
-thread with normal history and result inspection.
-
-### Push work to another node
-
-```bash
-ryeos remote configure --descriptor ./prod.remote.yaml
-ryeos remote admit \
-  --remote prod \
-  --token "<one-time-token>" \
-  --label dev-machine \
-  --scopes ryeos.execute.service.objects/has \
-  --scopes ryeos.execute.service.objects/put \
-  --scopes ryeos.execute.service.objects/get \
-  --scopes ryeos.execute.service.system/push-head
-ryeos remote doctor --remote prod
-ryeos remote execute \
-  --remote prod \
-  --item-ref tool:my/heavy-compute \
-  --project /absolute/path/to/project
-```
-
-Remote execution uses node keys, signed requests, scoped grants, and
-content-addressed sync. A descriptor is a trust pin, not a credential; runtime
-authority lives in the target node's authorized-key store.
-
-## Install
-
-The supported production target is Linux 6.9 or newer on x86-64 with glibc.
-The kernel floor supplies the pidfd process-group and authenticated Unix-peer
-primitives used for durable cancellation and lifecycle control. Official
-container images are currently `linux/amd64`, and packaged bundle executables target
-`x86_64-unknown-linux-gnu`. Other targets are tracked in the
-[platform support matrix](bundles/ryeos-docs/.ai/knowledge/ryeos/core/platform-support.md) and must not silently bypass
-the isolation or durability contracts.
-
-This README describes the 0.6 line on `main`. The latest stable release is
-v0.5.102; v0.6.0 prereleases (`v0.6.0-ple.N`) are tagged, and 0.6.0 itself is
-not released. The init selectors below (`--node-profile standard --host-class`)
-are not in v0.5.102, whose init takes `--node-profile full`. Use the release's
-own README for the release you install. Features marked "on main, not yet in a
-tagged release" are merged but in no tag.
-
-### Arch Linux / AUR
-
-AUR packages (`ryeos`, `ryeos-mcp`) are coming soon. Once published:
-
-```bash
-yay -S ryeos ryeos-mcp
-ryeos init --node-profile standard --host-class local
-ryeos start
-ryeos node status
-```
-
-On a capable terminal, `ryeos init --node-profile standard --host-class local`
-opens the first-contact ceremony. It
-discovers packaged bundles under `/usr/share/ryeos`, installs them into the
-system space, creates operator and node keys, initializes trust and vault
-material, and optionally connects a verified model provider. Use
-`ryeos setup` to reopen provider/model setup later. Automation must use
-`ryeos init --non-interactive --node-profile standard --host-class local` or
-`ryeos init --json --node-profile standard --host-class local`. Every fresh init
-requires an exact publisher-signed init profile and an explicit host class the
-profile declares (`standard` declares `local`, `local_unconfined` and `hosted`); absence is never replaced
-with runtime defaults, and the class is never inferred from what the host
-proves.
-`local` enforces the sandbox lane: init refuses when the host's sandbox probe
-cannot prove it, and the refusal names `--host-class local_unconfined`, the
-explicit opt-out that runs jobs as the daemon user. Init never selects the
-opt-out for you, and `ryeos node doctor` warns while a node runs it.
-Isolation backends are ordinary, separately installed bundles. `ryeos start`
-launches `ryeosd`. See the
-[execution isolation contract](bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/execution-isolation.md) before
-enabling or tightening the node-owned policy.
-
-The user lifecycle surface is intentionally small:
-
-```bash
-ryeos init --node-profile standard --host-class local  # interactive first-contact initialization
-ryeos setup         # reopen optional provider/model setup
-ryeos start         # bring the local node online
-ryeos stop          # stop it
-ryeos node status   # local node lifecycle status
-ryeos node doctor   # offline "why won't it start" checklist
-```
-
-### Docker image
-
-The release workflow publishes a composed daemon image:
-
-```bash
-docker pull ghcr.io/leolilley/ryeos-standard:latest
-```
-
-Remote nodes that own hosted Codex plus graph/directive workflow execution use
-the separately qualified composition:
-
-```bash
-docker pull ghcr.io/leolilley/ryeos-hosted-workflow:X.Y.Z
-```
-
-Production deployment should pin the resolved digest of the immutable version
-tag rather than the mutable `latest` channel.
-
-Composition images, one per bundle set:
-
-| Image | Bundle set | Init profile |
-| --- | --- | --- |
-| `ryeos-core` | core | `core` |
-| `ryeos-core-scheduling` | core, scheduling | `core-scheduling` |
-| `ryeos-core-workflow` | core, graph | `core-workflow` |
-| `ryeos-core-knowledge` | core, knowledge | `core-knowledge` |
-| `ryeos-standard` | standard | `standard` |
-| `ryeos-hosted-controller` | hosted-controller | `hosted-controller` |
-| `ryeos-local-inference` | local-inference | `local-inference` |
-| `ryeos-hosted-workflow` | hosted-workflow | `hosted-workflow` |
-| `ryeos-central-host` | central-host | `central-host` |
-| `ryeos-substrate` (published; `ryeos-bundle-source` is only the composition-candidate bake tag) | bundle-source | `bundle-source` |
-
-`ryeos-standard`, `ryeos-central-host`, `ryeos-local-inference` and
-`ryeos-hosted-workflow` are the four published release images.
-The rest are branch candidates deployed by digest, not tagged releases;
-`ryeos-hosted-controller` can also be built from a published release's signed
-bundle archive (`build-controller-from-release` workflow) and is deployed by
-digest. `standard-central-auth` (installable, no image decided) and
-`development` (for local builds) have no image. Two more init profiles reuse a set: `hosted-node` (the `core`
-set under hosted admission policy) and `contained-workflow` (the
-`hosted-workflow` set). `standard` is the default local node set: core,
-scheduling, knowledge, directive, graph, ryeos-docs, ryeos-ui, codex, opencode,
-web and browser. See [deploy/composition-images.md](deploy/composition-images.md).
-
-The image includes `ryeosd`, `ryeos`, core tools, and signed bundle trees. On a
-first boot the entrypoint runs `ryeos init --non-interactive` with the profile
-named by `RYEOS_INIT_NODE_PROFILE` (the standard image sets it to `standard`),
-`--host-class "$RYEOS_INIT_HOST_CLASS"`, and the substrate coordinates below,
-for first policy publication. The image
-never sets `RYEOS_INIT_HOST_CLASS`: the deployment sets it to `hosted` in a
-hosting provider's container (a hosted service, plain Docker) or to
-`local` on a host the operator runs, and the node keeps that class for life.
-On later boots it omits the init profile and asks
-RyeOS to validate and preserve the existing complete signed generation before starting
-`ryeosd`; the app root lives at `/data/app` on the persistent `/data` volume,
-so keys, trust, and runtime state survive redeploys. Release containers rely
-only on the official publisher key compiled into `ryeos`; the entrypoint does
-not infer trust from files baked into the image. The signed standard init profile
-explicitly owns isolation and every other required node policy, including the
-maximum number of live compiled-binding attachments retained by one UI browser
-session. The daemon has no fallback when that current policy member is absent;
-existing installed generations require an explicit stopped-node schema cut or
-complete policy replacement before a binary with the new registry can start.
-A first boot also requires `RYEOS_SUBSTRATE_IMAGE`, the exact running image
-reference pinned by digest, and `RYEOS_SUBSTRATE_PROTOCOL`, a nonzero integer
-(`1`; not the remote protocol version).
-An image cannot embed its own registry digest, so the deployment sets them.
-Keep `/data` on a named volume:
-
-```bash
-docker volume create ryeos-data
-DIGEST="$(docker buildx imagetools inspect ghcr.io/leolilley/ryeos-standard:X.Y.Z \
-  --format '{{json .Manifest.Digest}}' | tr -d '"')"
-IMAGE="ghcr.io/leolilley/ryeos-standard@${DIGEST}"
-docker run -d --name ryeos \
-  -p 8000:8000 \
-  -v ryeos-data:/data \
-  -e RYEOS_INIT_HOST_CLASS=hosted \
-  -e RYEOS_SUBSTRATE_IMAGE="$IMAGE" \
-  -e RYEOS_SUBSTRATE_PROTOCOL=1 \
-  "$IMAGE"
-docker exec ryeos ryeos node status
-```
-
-A locally built image signed by a development or custom publisher requires an
-explicit trust acknowledgement at startup:
-
-```bash
-docker run -e RYEOS_TRUST_BAKED_PUBLISHERS=1 ryeosd-standard:dev
-```
-
-That switch pins the image's `PUBLISHER_TRUST.toml` files before preflight. Do
-not use it for release images. See the
-[official publisher trust contract](bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/operator-init.md#official-publisher-trust)
-for the complete operator contract.
-
-Upgrades that change the signed node-policy schema or the image's bundle set,
-and every other change that needs a stopped node, are signed offline operations
-(`ryeos node offline-operation facts|sign|submit|list`), also deliverable to a
-node that cannot start through `RYEOS_OFFLINE_OPERATION_REQUEST` and
-`RYEOS_OFFLINE_OPERATION_INPUTS`. See the
-[operator init guide](bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/operator-init.md),
-[deploy/composition-images.md](deploy/composition-images.md) and
-[signed offline operations](.ai/knowledge/ryeos/development/signed-offline-operations.md).
-
-The release gate exercises default-disabled startup and signed execution
-without extra capabilities or an isolation backend. Back up the `ryeos-data`
-volume before upgrades; it contains node identity, trust, vault, and durable
-execution state.
-
-Some upgrades change the execution-history schema. There is no automatic
-migration and startup fails closed: it reports the exact predecessor and
-current runtime epochs. The cut is then a signed offline operation,
-`node.reset.execution-history`, that runs only when the retained database is
-exactly the `from` epoch and the installed binary owns exactly the `to` epoch.
-On a node on this machine the same cut is:
-
-```bash
-ryeos node reset execution-history --schema-cut-from <epoch> --schema-cut-to <epoch> \
-  --confirm
-```
-
-Add `--include-project-heads --confirm-project-heads` only to retire project
-HEADs as well. The reset is destructive, so retain the pre-upgrade backup.
-The variables `RYEOS_RESET_NODE_POLICY_GENERATION` and
-`RYEOS_EXECUTION_HISTORY_SCHEMA_CUT` no longer exist and refuse the start when
-set. Which epochs a given release cuts is stated in that release's notes.
-
-### From source
-
-Source installs do not stage an isolation implementation. Backend bundles are
-authored and installed separately when an operator chooses to use one.
-
-```bash
-git clone https://github.com/leolilley/ryeos.git
-cd ryeos
-./scripts/pkg/install-local-direct.sh \
-  --populate --all --trust-source-publishers
-```
-
-The first source install builds and publishes the complete artifact base.
-Subsequent installs reuse its exact closed bundle generations by default, or
-can rebuild only selected Cargo packages with `--populate --crates "..."`.
-Checkout bundles are normally signed by the development publisher, so the
-example makes that trust decision explicit.
-Without `--trust-source-publishers`, the installer accepts only the official
-publisher compiled into `ryeos` and rejects any source-supplied publisher
-document whose decoded key is non-official before changing the installed node.
-Use `--populate --crates "<package ...>"` for focused development rebuilds and
-reserve `--populate --all` for release/E2E qualification.
-
-## Five-minute first run
-
-After installation, initialize the local system space. The terminal ceremony
-can start the node for optional provider setup; `ryeos start` remains
-idempotent if setup was skipped or initialization was non-interactive:
-
-```bash
-ryeos init --node-profile standard --host-class local
-ryeos start
-ryeos node status
-```
-
-Open either operator surface from a project directory:
+Open the workbench from a project directory:
 
 ```bash
 cd /path/to/project
@@ -399,36 +215,78 @@ ryeos tui
 ryeos web
 ```
 
-Run a signed example and inspect its durable thread:
+If you want model-driven execution, configure a provider and run a signed
+directive:
 
 ```bash
+ryeos setup
 ryeos execute directive:ryeos/examples/continuing_research
-ryeos thread list
-ryeos thread tail <thread-id>
+ryeos thread get <thread-id>
 ```
 
-To exercise the core recovery guarantee, stop and restart the node while the
-example is active, then inspect the same thread and its continuation chain:
+Closing the terminal or browser does not cancel the underlying work. The node
+owns the execution.
+
+## Follow the work
 
 ```bash
-ryeos stop
-ryeos start
-ryeos thread get <thread-id>
-ryeos thread chain <thread-id>
+ryeos thread children <thread-id>     # lineage-linked children
+ryeos thread chain <thread-id>        # continuation chain
+ryeos thread receipts <thread-id>     # per-node graph receipts
+ryeos threads timeline <chain-root-id>
+ryeos thread cancel <thread-id>
+ryeos events replay <thread-id>
 ```
 
-If startup fails, `ryeos node doctor` performs the offline lifecycle and state
-checks. The terminal and browser clients are projections over the same durable
-threads; closing either client does not cancel the underlying work.
+Supported recovery continues from retained boundaries. It is not arbitrary
+live-process migration, and it does not inherit authority that has since been
+revoked, expired or narrowed.
 
-## Using RyeOS from an AI client
+## Sharing and trust
 
-The MCP adapter is deliberately thin. It exposes one tool, `cli`, which invokes
-the `ryeos` binary. The available commands come from the installed signed
-bundles, so adding a bundle can add CLI verbs without redeploying the MCP
-server.
+Publishing a program means signing exact content and making that publication
+available to another node.
 
-Example MCP configuration:
+The receiving node:
+
+1. resolves the publication to exact content;
+2. verifies its signatures and content identity;
+3. checks publisher trust and its own admission policy;
+4. stages the bundle rather than changing a running node's registrations;
+5. applies it through the signed start-time operation when authorised;
+6. records executions as ordinary durable threads.
+
+A publication-lane bundle runs under the caller's own grants and the node's
+signed lane policy. It is not silently promoted into a release, and its presence
+does not authorise an exact installed set.
+
+Endorsements can add signed trust statements between principals. They help
+people decide what to admit; they do not replace the node's own policy or turn
+untrusted content into trusted content.
+
+## Install, deploy and operate
+
+- [Composition images and deployment](deploy/composition-images.md)
+- [Operator initialisation](bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/operator-init.md)
+- [Execution isolation contract](bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/execution-isolation.md)
+- [CLI reference](bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/cli-reference.md)
+- [Platform support](bundles/ryeos-docs/.ai/knowledge/ryeos/core/platform-support.md)
+
+Container deployments must name their host class explicitly. `local` enforces
+the sandbox lane and refuses when the host cannot prove it. `local_unconfined`
+is the explicit opt-out that runs jobs as the daemon user.
+
+RyeOS never silently chooses the weaker lane for you.
+
+Upgrades that change signed policy or execution-history schemas can require a
+stopped-node operation. Back up durable state and follow the release's own
+runbook rather than assuming an automatic migration.
+
+## From an AI client
+
+The MCP adapter is deliberately thin: one local `cli` tool that invokes the
+installed `ryeos` binary. Commands come from verified bundle descriptors, so a
+signed bundle can add CLI behavior without redeploying the adapter.
 
 ```json
 {
@@ -440,132 +298,31 @@ Example MCP configuration:
 }
 ```
 
-The MCP tool accepts argv for `ryeos`:
+The MCP server is for local single-user stdio use. It is not itself a network
+authentication boundary.
 
-```json
-{
-  "tool": "cli",
-  "args": ["execute", "tool:ryeos/core/identity/public_key"],
-  "project_path": "/path/to/project"
-}
-```
+## Develop on RyeOS
 
-The MCP server is for local single-user stdio use. Do not expose it directly on
-the network without a separate authentication boundary.
-
-## Bundles and trust
-
-RyeOS behavior is shipped as bundles — installable signed `.ai/` trees. A
-bundle may contain:
-
-- item YAML and Markdown;
-- schemas and composer rules;
-- runtime and handler binaries;
-- CLI command descriptors;
-- knowledge docs;
-- publisher trust metadata;
-- content-addressed manifests and refs.
-
-Installed bundles are verified before use. Bundle-owned binaries live inside the
-signed bundle tree and are resolved by hash; they are not arbitrary programs
-copied onto `PATH`.
-
-The repository currently includes bundles such as:
-
-| Bundle         | Purpose                                                                                  |
-| -------------- | ---------------------------------------------------------------------------------------- |
-| `core`         | Node, trust, identity, signing, state, service, and bundle primitives.                   |
-| `knowledge`    | Knowledge kind, composition tool, and the knowledge runtime.                            |
-| `graph`        | Graph kind, graph runtime, launch and evidence handlers.                                 |
-| `directive`    | Directive kind, directive runtime, model-provider configuration and launch handler.      |
-| `ryeos-docs`   | Operator and authoring knowledge documents.                                              |
-| `scheduling`   | Scheduler service and schedule declarations.                                             |
-| `web`          | Web-oriented tools and runtimes.                                                         |
-| `browser`      | Browser automation tools.                                                                |
-| `ryeos-ui`     | UI/operator-facing bundle assets (`ryeos tui`, `ryeos web`).                             |
-| `codex`        | Hosts the pinned Codex App Server through the core structured-session bridge.            |
-| `opencode`     | Hosts a pinned OpenCode server through the same bridge.                                  |
-| `claude-code`  | Claude Code adapter data for the same bridge; a stub slice (see its README).             |
-| `local-inference` | Local-model worker programs, provider routes and model-domain knowledge.              |
-| `central-auth` | Reusable app-level auth primitives for RyeOS-backed projects.                            |
-| `bundle-source` | Bundle catalog services (upload, publish, resolve, recovery) for a bundle-source node.  |
-
-Also present under `bundles/`: `render-sandbox`, `modal-sandbox`,
-`sandbox-linux-bubblewrap` and `environment-qualification`. The `standard` set
-is listed under [Composition images](#docker-image).
-
-## State model
-
-RyeOS state follows a three-tier truth model:
-
-| Tier              | Mutable? | Rebuildable? | Purpose                                                          |
-| ----------------- | -------: | -----------: | ---------------------------------------------------------------- |
-| CAS objects       |       No |          N/A | Authoritative events, snapshots, manifests, and project objects. |
-| Signed refs       |      Yes |           No | Entry points into the CAS graph.                                 |
-| SQLite projection |      Yes |          Yes | Query performance only.                                          |
-
-Writes are CAS-first. If a projection update fails after the CAS write succeeds,
-the daemon can rebuild the projection later by walking signed heads through CAS.
-That makes the event graph the source of truth, not an incidental database file.
-The same tiering applies one level up: a running process is a rebuildable
-projection of its thread's durable state.
-
-## Repository map
-
-| Path                           | Purpose                                                                             |
-| ------------------------------ | ----------------------------------------------------------------------------------- |
-| `crates/kernel/lillux`, `lillux-sqlite` | Low-level signing, hashing, atomic IO, process, and primitive execution support; see the [durability matrix](.ai/knowledge/ryeos/development/filesystem-durability.md). |
-| `crates/engine/ryeos-engine`   | Item resolution, composition, policy facts, and execution planning.                 |
-| `crates/engine/ryeos-executor` | Execution dispatch and runtime integration.                                         |
-| `crates/daemon/*`              | Daemon crates: app core, HTTP API, bundle install, node lifecycle, scheduler service, and UI. |
-| `crates/bin/cli`               | Package `ryeos-cli`, binary `ryeos`: the operator CLI and MCP target.               |
-| `crates/bin/daemon`            | `ryeosd`, the local node daemon.                                                    |
-| `crates/clients/*`             | Client surfaces: shared base, presentation contract, terminal, web, and transport. `rune` is a separate, workspace-excluded client. |
-| `crates/runtimes/*`            | Directive, graph, and knowledge runtimes.                                           |
-| `crates/state/*`               | Durable state, scheduler, and vault crates.                                         |
-| `crates/tools/*`               | Bundle-owned tool binaries, handlers, and worker adapters (Codex, Claude Code, web, browser). |
-| `crates/kinds/*`               | Directive and graph definition crates.                                              |
-| `crates/host-adapters/*`       | Executables installed by a host administrator; not RyeOS tools (see its README).    |
-| `crates/support/*`             | Tracing, request signing, and a chat stub.                                          |
-| `bundles/*`                    | Signed bundle source trees.                                                         |
-| `integrations/mcp/ryeosd`      | Python MCP stdio adapter exposing the `cli` tool.                                   |
-| `scripts/`                     | Bundle population, validation, local install, and development workflows.            |
-| `deploy/`                      | Container entrypoints and package metadata.                                         |
-
-## Development
-
-Contributor documentation is indexed in
+Contributor documentation starts at
 [RyeOS repository development knowledge](.ai/knowledge/ryeos/development/README.md).
-Installed product and operator knowledge lives in the signed bundle trees,
-primarily `bundles/ryeos-docs/.ai/knowledge/`.
-
-Use the repository scripts rather than hand-editing derived bundle state.
 
 ```bash
-./scripts/gate.sh                         # run workspace tests without refreshing bundles
-./scripts/gate.sh --refresh-bundles       # explicit expensive bundle refresh, then tests
-./scripts/pkg/install-local-direct.sh --trust-source-publishers  # install dev-signed artifacts
-./scripts/pkg/install-local-direct.sh --populate --crates ryeosd --trust-source-publishers  # focused daemon rebuild + install
+./scripts/gate.sh                       # workspace tests
+./scripts/gate.sh --refresh-bundles     # explicitly rebuild/sign bundles, then test
 ```
 
-Common loops:
+Bundle-owned binaries and signed state must be regenerated through the
+repository's tooling. Do not copy bundle binaries onto `PATH` or leave stale
+signatures behind.
 
-| Change type                                | Recommended loop                                                                                      |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| Rust-only compile feedback                 | `cargo build` or targeted `cargo test -p <crate>`                                                     |
-| Rust affecting bundled binaries            | `install-local-direct.sh --populate --crates "<package ...>" ...`; unselected payload generations remain exact. |
-| Bundle YAML, schemas, tools, or runtimes   | Targeted signing/publish flow; use `./scripts/gate.sh --refresh-bundles` only for release validation. |
-| Browser UI assets                          | `./.ai/tools/ryeos/development/interactive-host/lib/dev-ui-assets.sh --background --open`; no bundle refresh. |
-| Daemon/CLI behavior with installed bundles | Target only `ryeosd`, `ryeos-cli`, or both through `--populate --crates`, then install.               |
-| Packaged layout repair                     | Run without `--populate` to reinstall the existing exact closed artifact generation.                 |
+## Release status
 
-Hard rules for contributors and agents:
+This README describes the 0.6 line. The latest stable release is v0.5.102.
+Version 0.6 prereleases are tagged, and 0.6.0 itself has not been released.
 
-- Do not manually copy bundle-owned binaries into `/usr/bin` as a fix.
-- Do not edit signed bundle YAML and leave stale signatures.
-- Do not add hardcoded fallbacks for stale bundle state; regenerate bundles.
-- Restart a running daemon after reinitializing bundles so in-memory registries
-  match disk.
+Features on the development branch are not necessarily present in the release
+you install. Use that release's README and operator runbook for its exact
+commands and support matrix.
 
 ## License
 

@@ -4434,6 +4434,22 @@ fn resolve_deadline_hold_back_ms(
         .unwrap_or(0))
 }
 
+/// How a launch binds the thread's deadline reserve.
+#[derive(Debug, PartialEq, Eq)]
+enum ReserveBinding {
+    /// The thread already sealed this reserve; the computed one is ignored.
+    Sealed(u64),
+    /// Nothing sealed yet: seal this launch's computed reserve, once.
+    SealNow(u64),
+}
+
+fn reserve_binding(sealed_ms: Option<u64>, computed_ms: u64) -> ReserveBinding {
+    match sealed_ms {
+        Some(sealed) => ReserveBinding::Sealed(sealed),
+        None => ReserveBinding::SealNow(computed_ms),
+    }
+}
+
 fn capture_managed_descriptor_document(
     path: &Path,
     expected_content_hash: &str,
@@ -6176,6 +6192,11 @@ async fn prepare_managed_launch_authority_in_mode(
             lillux::time::timestamp_millis(),
         )?;
         metadata = metadata.with_deadline_hold_back_ms(deadline_hold_back_ms);
+        // A continuation keeps the reserve its predecessor sealed; a fresh
+        // thread seals its own at its first launch.
+        if let Some(sealed) = metadata_template.and_then(|template| template.deadline_reserve_ms) {
+            metadata = metadata.with_deadline_reserve_ms(sealed);
+        }
         if let Some(scope) = scope {
             metadata = metadata.with_accounting_scope(scope);
         }
@@ -6664,6 +6685,7 @@ pub async fn build_and_launch(
                     reason_code: &reason_code,
                     detail: &error.to_string(),
                     acting_principal: &acting_principal,
+                    thread_id: None,
                 },
             )
         }
@@ -6672,6 +6694,14 @@ pub async fn build_and_launch(
         tracing::warn!(%error, "admission evidence emission failed; launch outcome unaffected");
     }
     outcome
+}
+
+/// Whether a follow child's launch error is a refusal for the admission chain.
+/// An unreadable node report is not: the row stays `created` for its recovery
+/// owner to re-drive, and recording it would both claim a refusal that did not
+/// happen and, through the per-child key, hide the re-drive's real outcome.
+fn follow_child_error_is_a_refusal(error: &BuildAndLaunchError) -> bool {
+    !error.node_report_unreadable()
 }
 
 /// Exhaustive mapping from launch failure variants to admission refusal
@@ -7679,6 +7709,22 @@ async fn run_claimed_thread_row_inner(
         .as_ref()
         .and_then(|metadata| metadata.deadline_hold_back_ms)
         .unwrap_or(0);
+    // The reserve is sealed once, at the thread's first launch, from the limits
+    // this launch just computed. Every later launch of the thread reads the
+    // sealed value, whatever the limits or node caps now say: the run's terms
+    // are the sealed ones, and a resume decision can rely on them.
+    let sealed_reserve_ms = launch_metadata
+        .as_ref()
+        .and_then(|metadata| metadata.deadline_reserve_ms);
+    let bound_reserve_ms =
+        match reserve_binding(sealed_reserve_ms, hard_limits.deadline.reserve_ms()) {
+            ReserveBinding::Sealed(reserve_ms) => reserve_ms,
+            ReserveBinding::SealNow(computed_ms) => state
+                .state_store
+                .seal_launch_deadline_reserve(&thread_id, computed_ms)
+                .map_err(BuildAndLaunchError::Internal)?,
+        };
+    hard_limits.deadline.reserve_seconds = bound_reserve_ms / 1_000;
     // A scheduled fire carries its schedule owner's per-fire ceiling in the
     // daemon-authored fire context, sealed with the admitted request, so the
     // same ceiling applies on recovery and to continuation successors.
@@ -9188,6 +9234,8 @@ async fn run_claimed_thread_row_inner(
         // completes it). An operator stop still settles as that stop.
         terminal_status = terminal::settled_terminal_status(terminal_status, &runtime_result);
         let observed_runtime_status = runtime_result.status;
+        let observed_status_timed_out =
+            observed_runtime_status == ryeos_runtime::envelope::RuntimeResultStatus::TimedOut;
         let fallback = match head_advance_not_applied.as_ref() {
             // An operator stop still settles as that stop.
             Some(not_applied)
@@ -9199,12 +9247,38 @@ async fn run_claimed_thread_row_inner(
             {
                 head_advance_not_applied_finalization(&thread_id, &runtime_result, not_applied)
             }
-            _ => fallback_finalization_with_exit(
-                &thread_id,
-                &runtime_result,
-                terminal_status,
-                runtime_exit,
-            ),
+            _ => {
+                // A runtime the process runner ended by its timeout at the
+                // thread's own sealed end is a run that reached its deadline,
+                // not a runtime that died: record the typed deadline terminal.
+                let now_ms = lillux::time::timestamp_millis();
+                let end_at_ms = ryeos_app::run_deadline::thread_end_at_ms(
+                    state.accounting.as_deref(),
+                    state.state_store.get_launch_metadata(&thread_id)?.as_ref(),
+                )
+                .unwrap_or(None);
+                match end_at_ms {
+                    Some(end_at_ms)
+                        if observed_status_timed_out
+                            && terminal_status == ryeos_state::objects::ThreadStatus::TimedOut
+                            && ryeos_app::run_deadline::ended_at_end(Some(end_at_ms), now_ms) =>
+                    {
+                        terminal::deadline_ended_finalization(
+                            &thread_id,
+                            &runtime_result,
+                            end_at_ms,
+                            now_ms,
+                            runtime_exit,
+                        )
+                    }
+                    _ => fallback_finalization_with_exit(
+                        &thread_id,
+                        &runtime_result,
+                        terminal_status,
+                        runtime_exit,
+                    ),
+                }
+            }
         };
         runtime_result = fallback.runtime_result;
         if !retires_before_capture && state.state_store.dedicated_session(&thread_id)?.is_some() {
@@ -12485,10 +12559,14 @@ async fn launch_claimed_follow_child(
         effect_authority: metadata.effect_authority.as_ref(),
         launch_handoff,
     };
+    let canonical_ref = params.resolved.item_ref.clone();
+    // The admission chain is the caller's live project's, never a pinned
+    // generation's snapshot directory.
+    let admission_project = params.provenance.original_project_path().to_path_buf();
     // Each run future holds the rebuilt launch envelope and the managed
     // runtime attachment across its awaits; heap-allocate it so the two arms
     // are not both reserved inline in this frame.
-    match prepared_authority {
+    let outcome = match prepared_authority {
         Some(authority) => {
             Box::pin(run_claimed_thread_row_with_authority(
                 launch_params,
@@ -12499,7 +12577,35 @@ async fn launch_claimed_follow_child(
             .await
         }
         None => Box::pin(run_claimed_thread_row(launch_params, thread)).await,
+    };
+    // A follow or detached child never passes `build_and_launch`, so its
+    // refusal is recorded here, on the same project admission chain and under
+    // the same stage mapping. It names the child's thread and is recorded once
+    // per child: a re-drive of the same child appends nothing.
+    if let Err(error) = &outcome
+        && follow_child_error_is_a_refusal(error)
+    {
+        let (stage, reason_code) = admission_stage_for(error);
+        if let Err(emission) = ryeos_app::admission_events::append_admission_refused(
+            &state.state_store,
+            ryeos_app::admission_events::AdmissionRefused {
+                project_path: &admission_project,
+                canonical_ref: &canonical_ref,
+                stage,
+                reason_code: &reason_code,
+                detail: &error.to_string(),
+                acting_principal: &params.acting_principal,
+                thread_id: Some(&thread_id),
+            },
+        ) {
+            tracing::warn!(
+                error = %emission,
+                child = %thread_id,
+                "follow-child admission evidence emission failed; launch outcome unaffected"
+            );
+        }
     }
+    outcome
 }
 
 /// Claim-guarded entry to launch a pre-created, pre-seeded follow CHILD row
@@ -15080,6 +15186,10 @@ mod tests {
             "follow-child launch",
         );
         assert!(returned.node_report_unreadable(), "{returned}");
+        assert!(
+            !follow_child_error_is_a_refusal(&returned),
+            "a held-open follow child is not recorded as refused"
+        );
         assert_eq!(status("T-follow-interrupted"), "created");
         drop(claim);
 
@@ -15096,6 +15206,7 @@ mod tests {
         ));
         assert!(unavailable.retryable_launch_interruption());
         assert!(!unavailable.node_report_unreadable());
+        assert!(follow_child_error_is_a_refusal(&unavailable));
         let returned = settle_claimed_launch_failure(
             &state,
             "T-follow-unavailable",
@@ -16232,5 +16343,24 @@ mod spawn_error_classification_tests {
             stage_code(anyhow::anyhow!("boom")),
             (Stage::Internal, "internal".to_owned())
         );
+    }
+}
+
+#[cfg(test)]
+mod reserve_binding_tests {
+    use super::{ReserveBinding, reserve_binding};
+
+    #[test]
+    fn a_resume_after_the_limits_changed_uses_the_sealed_reserve() {
+        // The limits now say 5 s; the thread sealed 20 s at its first launch.
+        assert_eq!(
+            reserve_binding(Some(20_000), 5_000),
+            ReserveBinding::Sealed(20_000)
+        );
+    }
+
+    #[test]
+    fn a_first_launch_seals_the_reserve_it_computed() {
+        assert_eq!(reserve_binding(None, 5_000), ReserveBinding::SealNow(5_000));
     }
 }

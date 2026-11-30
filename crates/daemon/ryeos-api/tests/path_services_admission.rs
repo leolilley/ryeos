@@ -283,6 +283,40 @@ async fn bundle_release_path_services_are_the_operators_alone() {
     }
 }
 
+/// Bundle-release operations served by the generic release handler, which
+/// requires the admitted operator before it reads any request.
+const GENERIC_RELEASE_SERVICES: &[&str] = &[
+    "bundle-release.status",
+    "bundle-release.request-authorization",
+    "bundle-release.substrate-release-authorization",
+];
+
+#[tokio::test]
+async fn the_generic_release_handler_refuses_every_key_but_the_operator() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let state = Arc::new(state);
+    for endpoint in GENERIC_RELEASE_SERVICES {
+        for (label, ctx) in [
+            ("another local key", another_local_key()),
+            ("a foreign remote principal", foreign_remote_principal()),
+        ] {
+            let error = call(state.clone(), endpoint, ctx, json!({}))
+                .await
+                .expect_err(endpoint);
+            assert!(
+                is_not_operator_refusal(&error),
+                "{endpoint}, {label}: {error:#}"
+            );
+        }
+        if let Err(error) = call(state.clone(), endpoint, operator(&state), json!({})).await {
+            assert!(
+                !is_not_operator_refusal(&error),
+                "{endpoint}, operator: {error:#}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn remote_pull_is_the_operators_alone_and_touches_no_path_for_anyone_else() {
     let (_tmp, _owner, state) = test_state::build_test_state();
@@ -343,4 +377,39 @@ async fn items_revised_refuses_a_forwarded_request_even_from_the_operators_key()
     .expect_err("a forwarded request is refused");
     let text = format!("{error:#}");
     assert!(text.contains("not a forwarded one"), "{text}");
+}
+
+/// Pulling a bundle, reading a signer's trust record and importing an
+/// admitted root are the operator's alone: every other key is refused as a
+/// non-operator before anything is fetched, read or imported.
+#[tokio::test]
+async fn bundle_pull_trust_show_and_root_import_refuse_every_key_but_the_operator() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let state = Arc::new(state);
+    // bundle.pull reads its request before its handler judges the caller, so
+    // it gets a well-formed one; the refusal still comes before anything is
+    // fetched. The other two refuse before their request is read.
+    let pull = json!({
+        "url": "https://publisher.invalid/published/none",
+        "node": format!("fp:{}", "0".repeat(64)),
+        "expect": "0".repeat(64),
+    });
+    for (endpoint, params) in [
+        ("bundle.pull", pull),
+        ("trust.show", json!({})),
+        ("remote.import-admitted-root-advanced", json!({})),
+    ] {
+        for (label, ctx) in [
+            ("another local key", another_local_key()),
+            ("a foreign remote principal", foreign_remote_principal()),
+        ] {
+            let error = call(state.clone(), endpoint, ctx, params.clone())
+                .await
+                .expect_err(label);
+            assert!(
+                is_not_operator_refusal(&error),
+                "{endpoint}, {label}: {error:#}"
+            );
+        }
+    }
 }

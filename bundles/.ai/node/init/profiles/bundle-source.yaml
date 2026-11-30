@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T03:59:10Z:d71f776219b47a18308fd6aefb2795d2874ebfa0be8d40915d49045837ff7660:ZAOHq6JKWahiIiIYQ79bFPbkqBguzo5oNdcWunPnyyAzqJjsOs0uQDAqJo3U/p3wS0ZDnNFWFvTG4Md9uX9IBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T22:42:34Z:8313ed5b1477c9c93f3a99b7c5f79926e793dd0a1c30d25ac76dc72de8fb5d04:JRbDYJr9DPs3eHIBsPBYyEfbKRCYKOtJFKk+A7I77ErFDGxyoBGLe/LIL9+Q6mutE6Bobk//NKc2QIS8x6K/CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-source
@@ -46,8 +46,8 @@ policies:
       maximum_duration_ms: 120000
     # Each epoch is a fresh allowance under the same issuance; nothing is refunded.
     renewal:
-      at_orderly_rollover: false
-      operator_reissue: false
+      at_orderly_rollover: true
+      operator_reissue: true
       maximum_epochs: null
 
   accounting:
@@ -284,6 +284,13 @@ policies:
     admission_enabled: false
     admission_token_ttl_secs: null
     allow_loopback_http: true
+  membership:
+    schema: 1
+    classes: {}
+  client_address:
+    schema: 1
+    trusted_proxies: []
+    header: forwarded
   isolation:
     schema: 1
     policy:

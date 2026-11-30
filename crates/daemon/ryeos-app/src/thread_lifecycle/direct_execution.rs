@@ -1084,7 +1084,7 @@ impl PreparedItemPlan {
         logical_project_root: Option<&Path>,
         resolved: &ResolvedExecutionRequest,
         protocol: &ryeos_engine::protocols::VerifiedProtocol,
-    ) -> Result<ryeos_state::objects::AdmittedLaunchArtifactIdentity> {
+    ) -> Result<(ryeos_state::objects::AdmittedLaunchArtifactIdentity, String)> {
         authority.ensure_guard(guard)?;
         self.bind_execution_endpoint_from_bindings(endpoint_bindings, engine, resolution)?;
         if let Some(selector) = self.realization_command_selector()? {
@@ -1099,8 +1099,13 @@ impl PreparedItemPlan {
         }
         self.bind_logical_project_root(logical_project_root)?;
         let identity = self.admitted_artifact_identity(resolved, protocol)?;
+        let comparable_plan_hash =
+            plan_hash_ignoring_run_bound(&admitted_execution_plan_value_for_command(
+                &self.plan,
+                self.realization_command.is_some(),
+            )?)?;
         authority.ensure_guard(guard)?;
-        Ok(identity)
+        Ok((identity, comparable_plan_hash))
     }
 
     /// Return the portable realization coordinate that the executor must bind
@@ -1392,6 +1397,15 @@ impl PreparedItemPlan {
             ryeos_state::objects::MAX_ADMITTED_LAUNCH_CAPSULE_BYTES,
         )?;
         let execution_plan_hash = lillux::sha256_hex(&canonical_plan);
+        // Retained only in the daemon's log, so a later qualification that
+        // re-derives this plan and finds a different hash can be compared
+        // leaf by leaf without printing any value.
+        tracing::info!(
+            target: "ryeos_app::plan_outline",
+            execution_plan_hash = %execution_plan_hash,
+            outline = %redacted_plan_outline(&plan_value),
+            "admitted execution plan outline"
+        );
         let plan_runtime = self
             .plan
             .runtime_identity
@@ -2567,6 +2581,115 @@ fn admitted_execution_plan_value(plan: &ExecutionPlan) -> Result<Value> {
 /// ordinary direct-command path below intentionally strips a standalone
 /// executable into a content-addressed namespace; applying that rewrite to a
 /// realization member would sever sibling-relative toolchain layout.
+/// The hash of an admitted plan value with every subprocess node's process
+/// timeout left out. A launch shortens that timeout to its caller's remaining
+/// deadline, a later re-derivation of the same plan (a qualification) has no
+/// deadline and keeps the tool's own, so two honest derivations differ only
+/// there. The plan itself, timeout included, stays retained and hashed as
+/// admitted; this hash is only for comparing a launch with its re-derivation.
+pub(crate) fn plan_hash_ignoring_run_bound(plan_value: &Value) -> Result<String> {
+    let mut plan = plan_value.clone();
+    if let Some(nodes) = plan.get_mut("nodes").and_then(Value::as_array_mut) {
+        for node in nodes {
+            if let Some(spec) = node.get_mut("spec").and_then(Value::as_object_mut)
+                && spec.contains_key("timeout_secs")
+            {
+                spec.insert("timeout_secs".to_owned(), Value::from(0_u64));
+            }
+        }
+    }
+    let canonical = lillux::canonical_json_bounded(
+        &plan,
+        ryeos_state::objects::MAX_ADMITTED_LAUNCH_CAPSULE_BYTES,
+    )?;
+    Ok(lillux::sha256_hex(&canonical))
+}
+
+/// Whether a launched verifier's retained plan and a deadline-free
+/// re-derivation are the same plan up to every process timeout. The retained
+/// plan is first checked against the hash its capsule recorded, so a plan and a
+/// recorded hash that disagree are refused (typed, stale) before the
+/// timeout-blind comparison can pass them.
+pub(crate) fn retained_plan_matches_rederivation(
+    retained_plan: &Value,
+    recorded_plan_hash: &str,
+    current_comparable_plan_hash: &str,
+) -> Result<bool> {
+    let canonical = lillux::canonical_json(retained_plan)?;
+    if lillux::sha256_hex(canonical.as_bytes()) != recorded_plan_hash {
+        return Err(
+            ryeos_state::external_content::products::qualification::QualificationRefused::stale(
+                "qualification verifier consistency failed: the retained execution plan does not \
+                 match the capsule's recorded plan hash",
+            ),
+        );
+    }
+    Ok(plan_hash_ignoring_run_bound(retained_plan)? == current_comparable_plan_hash)
+}
+
+/// The most leaves an outline lists; the rest are summarised by a count.
+const PLAN_OUTLINE_MAX_LEAVES: usize = 512;
+
+/// Random bytes drawn once per daemon process. Leaf digests are keyed with
+/// them, so a digest in the log cannot be matched against guessed values
+/// offline; two outlines compare within one daemon run, which is where a
+/// launch and its qualification happen.
+fn plan_outline_key() -> &'static [u8; 16] {
+    static KEY: std::sync::OnceLock<[u8; 16]> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let mut key = [0_u8; 16];
+        key[..8].copy_from_slice(&rand::random::<u64>().to_le_bytes());
+        key[8..].copy_from_slice(&rand::random::<u64>().to_le_bytes());
+        key
+    })
+}
+
+/// A plan's leaves as `<json pointer>=<first 12 hex of a keyed sha256 of the
+/// leaf>`, sorted, one per line. It names every field path and environment
+/// variable and shows no value, so two outlines from one daemon run differ
+/// exactly where two plans do.
+pub(crate) fn redacted_plan_outline(plan: &Value) -> String {
+    fn walk(pointer: &str, value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => {
+                if map.is_empty() {
+                    out.push(format!("{pointer}={{}}"));
+                }
+                for (key, child) in map {
+                    let escaped = key.replace('~', "~0").replace('/', "~1");
+                    walk(&format!("{pointer}/{escaped}"), child, out);
+                }
+            }
+            Value::Array(items) => {
+                if items.is_empty() {
+                    out.push(format!("{pointer}=[]"));
+                }
+                for (index, child) in items.iter().enumerate() {
+                    walk(&format!("{pointer}/{index}"), child, out);
+                }
+            }
+            leaf => {
+                let mut keyed = plan_outline_key().to_vec();
+                keyed.extend_from_slice(leaf.to_string().as_bytes());
+                let digest = lillux::sha256_hex(&keyed);
+                out.push(format!("{pointer}={}", &digest[..12]));
+            }
+        }
+    }
+    let mut leaves = Vec::new();
+    walk("", plan, &mut leaves);
+    leaves.sort();
+    let total = leaves.len();
+    leaves.truncate(PLAN_OUTLINE_MAX_LEAVES);
+    if total > PLAN_OUTLINE_MAX_LEAVES {
+        leaves.push(format!(
+            "...{} more leaves",
+            total - PLAN_OUTLINE_MAX_LEAVES
+        ));
+    }
+    leaves.join("\n")
+}
+
 fn admitted_execution_plan_value_for_command(
     plan: &ExecutionPlan,
     preserve_realization_path: bool,
@@ -5631,6 +5754,275 @@ execution:
     }
 
     #[test]
+    fn a_comparable_plan_hash_ignores_every_nodes_process_timeout_and_nothing_else() {
+        let launch = json!({"nodes": [
+            {"spec": {"cmd": "/a", "timeout_secs": 30, "cwd": "/w"}},
+            {"spec": {"cmd": "/b", "timeout_secs": 300}},
+        ]});
+        let rederived = json!({"nodes": [
+            {"spec": {"cmd": "/a", "timeout_secs": 7, "cwd": "/w"}},
+            {"spec": {"cmd": "/b", "timeout_secs": 0}},
+        ]});
+        assert_eq!(
+            plan_hash_ignoring_run_bound(&launch).unwrap(),
+            plan_hash_ignoring_run_bound(&rederived).unwrap()
+        );
+        // The plan as admitted still differs, so the retained hash is unchanged.
+        assert_ne!(launch, rederived);
+        let other = json!({"nodes": [
+            {"spec": {"cmd": "/a", "timeout_secs": 30, "cwd": "/elsewhere"}},
+            {"spec": {"cmd": "/b", "timeout_secs": 300}},
+        ]});
+        assert_ne!(
+            plan_hash_ignoring_run_bound(&launch).unwrap(),
+            plan_hash_ignoring_run_bound(&other).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_verifier_launched_under_a_deadline_cut_qualifies_against_its_deadline_free_rederivation() {
+        // The launch: the plan's process timeout is cut to the caller's remaining
+        // deadline by the real bound, then admitted, hashed and retained.
+        let plan = portable_direct_plan(Path::new("/tmp/admitted-project"));
+        let declared = first_subprocess_spec_mut(&mut plan.clone())
+            .unwrap()
+            .timeout_secs;
+        let mut launched = prepared_plan(plan.clone());
+        let now_ms = 1_000_000_i64;
+        let cut = launched
+            .bound_timeout_at_deadline(Some(now_ms + 5_000), now_ms)
+            .unwrap();
+        assert!(cut, "the deadline is nearer than the tool's own timeout");
+        let retained = admitted_execution_plan_value(launched.execution_plan()).unwrap();
+        let recorded_hash =
+            lillux::sha256_hex(lillux::canonical_json(&retained).unwrap().as_bytes());
+        // The qualification: the same plan re-derived with no deadline.
+        let rederived = admitted_execution_plan_value(&plan).unwrap();
+        assert_ne!(
+            lillux::sha256_hex(lillux::canonical_json(&rederived).unwrap().as_bytes()),
+            recorded_hash,
+            "the clamp changes the plan hash ({declared} s declared, cut to 5 s)"
+        );
+        let current = plan_hash_ignoring_run_bound(&rederived).unwrap();
+        assert!(retained_plan_matches_rederivation(&retained, &recorded_hash, &current).unwrap());
+        // Another change to the plan is still refused.
+        let mut changed = plan.clone();
+        first_subprocess_spec_mut(&mut changed).unwrap().cwd = Some("/elsewhere".into());
+        let other = plan_hash_ignoring_run_bound(&admitted_execution_plan_value(&changed).unwrap())
+            .unwrap();
+        assert!(!retained_plan_matches_rederivation(&retained, &recorded_hash, &other).unwrap());
+        // A retained plan that is not the one the capsule recorded is refused as stale.
+        let refusal =
+            retained_plan_matches_rederivation(&rederived, &recorded_hash, &current).unwrap_err();
+        let typed =
+            ryeos_state::external_content::products::qualification::QualificationRefused::find(
+                &refusal,
+            )
+            .expect("typed refusal");
+        assert_eq!(
+            typed.code(),
+            ryeos_state::external_content::products::qualification::QualificationRefused::STALE_CODE
+        );
+    }
+
+    #[test]
+    fn a_verifier_with_a_pinned_realization_launched_under_a_deadline_cut_qualifies_against_its_rederivation()
+     {
+        use ryeos_state::objects::{
+            AdmittedDirectCommandClosure, AdmittedExecutionClosure, ExternalContentKind,
+            ExternalContentMode, ExternalContentMountRoot, ExternalContentRealization,
+        };
+
+        // Closure-construction fixture, not an opaque capsule or born-thread
+        // launch. The real admission path records the pinned member coordinate.
+        let root = tempfile::tempdir().unwrap();
+        let (store, _engine) = realization_identity_fixture(root.path());
+        let authority = store.pinned_state_authority().unwrap();
+        let cas = authority.cas_store().unwrap();
+        let isolation = ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring();
+
+        let descriptor: ryeos_engine::protocols::ProtocolDescriptor = serde_yaml::from_str(
+            "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\n  - {name: RYE_PROJECT_PATH, source: project_path}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\n",
+        )
+        .unwrap();
+        let body = serde_yaml::to_string(&descriptor).unwrap();
+        let key = lillux::crypto::SigningKey::from_bytes(&[73; 32]);
+        let signer_fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let raw_content_digest = lillux::signature::content_hash(&body);
+        let descriptor_path = root.path().join("protocol.yaml");
+        std::fs::write(
+            &descriptor_path,
+            lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-23T00:00:00Z"),
+        )
+        .unwrap();
+        let protocol = ryeos_engine::protocols::VerifiedProtocol {
+            canonical_ref: "protocol:test/direct".into(),
+            raw_content_digest,
+            signer_fingerprint: signer_fingerprint.clone(),
+            descriptor,
+            trust_class: ryeos_engine::resolution::TrustClass::TrustedBundle,
+            bundle_root: root.path().join("bundle"),
+            descriptor_path,
+        };
+        let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
+            ryeos_engine::trust::TrustedSigner {
+                fingerprint: signer_fingerprint,
+                verifying_key: key.verifying_key(),
+                label: None,
+            },
+        ]);
+
+        let realization = ExternalContentRealization {
+            id: "verifier".to_owned(),
+            kind: ExternalContentKind::Tree,
+            mode: ExternalContentMode::Pinned,
+            manifest_hash: "b".repeat(64),
+            entry_count: 1,
+            total_bytes: 1,
+            mount_root: ExternalContentMountRoot::ExecutionRuntime,
+            mount: "qualification/verifier".to_owned(),
+        };
+        let member = "bin/verifier";
+        let execution_path = realization
+            .mount_root
+            .destination(
+                Some(Path::new(ADMITTED_DIRECT_PROJECT_ROOT)),
+                &realization.mount,
+            )
+            .unwrap()
+            .join(member);
+        let prepared_for = |realization: &ExternalContentRealization, member: &str| {
+            let execution_path = realization
+                .mount_root
+                .destination(
+                    Some(Path::new(ADMITTED_DIRECT_PROJECT_ROOT)),
+                    &realization.mount,
+                )
+                .unwrap()
+                .join(member);
+            let mut plan = portable_direct_plan(Path::new("/tmp/admitted-project"));
+            let spec = first_subprocess_spec_mut(&mut plan).unwrap();
+            spec.cmd = execution_path.display().to_string();
+            match spec.verified_command.as_mut().unwrap() {
+                ryeos_engine::contracts::PlanVerifiedCommand::CapturedContent { code } => {
+                    code.source_path = execution_path;
+                }
+                ryeos_engine::contracts::PlanVerifiedCommand::BundleExecutor { .. } => {
+                    unreachable!("the portable direct-plan fixture uses captured content")
+                }
+            }
+            PreparedItemPlan {
+                timeout_secs: 300,
+                plan,
+                root_subject_source_identity:
+                    ryeos_state::objects::DirectRootSourceIdentity::Project,
+                admitted_command: None,
+                realization_command: Some(PreparedRealizationCommand {
+                    realization_id: realization.id.clone(),
+                    manifest_hash: realization.manifest_hash.clone(),
+                    mount_root: realization.mount_root,
+                    mount: realization.mount.clone(),
+                    relative_path: member.to_owned(),
+                    executable_blob_hash: "a".repeat(64),
+                }),
+                resource_policy: PersistentSessionResourcePolicy::Ordinary,
+                persistent_session_capsule_hash: None,
+                captured_callback_class: false,
+            }
+        };
+        let admit = |prepared: &mut PreparedItemPlan| {
+            prepared
+                .admit_execution_closure(&cas, &isolation, &protocol, &trust, None, None)
+                .unwrap()
+        };
+
+        // Launch: the pinned member is admitted, then its timeout is cut at the
+        // caller's nearer deadline. The retained plan is the admitted one.
+        let mut launched = prepared_for(&realization, member);
+        let now_ms = 1_000_000_i64;
+        let cut = launched
+            .bound_timeout_at_deadline(Some(now_ms + 5_000), now_ms)
+            .unwrap();
+        assert!(cut, "the deadline is nearer than the tool's own timeout");
+        let launched_closure = admit(&mut launched);
+        let AdmittedExecutionClosure::DirectItemExecutor {
+            execution_plan: retained,
+            command,
+            ..
+        } = &launched_closure
+        else {
+            unreachable!("a pinned realization member admits as a direct executor")
+        };
+        let expected_blob_hash = "a".repeat(64);
+        let expected_manifest_hash = "b".repeat(64);
+        let AdmittedDirectCommandClosure::RealizationMember {
+            executable_blob_hash,
+            realization_id,
+            realization_manifest_hash,
+            realization_mount_root,
+            realization_mount,
+            relative_path,
+            execution_path: retained_path,
+        } = command
+        else {
+            unreachable!("the admitted closure records a realization member")
+        };
+        assert_eq!(executable_blob_hash, &expected_blob_hash);
+        assert_eq!(realization_id, "verifier");
+        assert_eq!(realization_manifest_hash, &expected_manifest_hash);
+        assert_eq!(
+            *realization_mount_root,
+            ExternalContentMountRoot::ExecutionRuntime
+        );
+        assert_eq!(realization_mount, "qualification/verifier");
+        assert_eq!(relative_path, member);
+        assert_eq!(retained_path, &execution_path);
+        let recorded_hash =
+            lillux::sha256_hex(lillux::canonical_json(retained).unwrap().as_bytes());
+
+        // Qualification: re-derive the admitted closure with no deadline cut.
+        let mut requalified = prepared_for(&realization, member);
+        let requalified_closure = admit(&mut requalified);
+        let AdmittedExecutionClosure::DirectItemExecutor {
+            execution_plan: rederived,
+            ..
+        } = &requalified_closure
+        else {
+            unreachable!()
+        };
+        assert_ne!(
+            lillux::sha256_hex(lillux::canonical_json(rederived).unwrap().as_bytes()),
+            recorded_hash,
+            "the deadline cut changes the retained plan hash"
+        );
+        let current = plan_hash_ignoring_run_bound(rederived).unwrap();
+        assert!(retained_plan_matches_rederivation(retained, &recorded_hash, &current).unwrap());
+
+        // A different pinned realization member must not qualify.
+        let mut moved = realization.clone();
+        moved.mount = "qualification/moved".to_owned();
+        for (change, changed_realization, changed_member) in [
+            ("mount", &moved, member),
+            ("command", &realization, "bin/other"),
+        ] {
+            let mut changed = prepared_for(changed_realization, changed_member);
+            let changed_closure = admit(&mut changed);
+            let AdmittedExecutionClosure::DirectItemExecutor {
+                execution_plan: changed_plan,
+                ..
+            } = &changed_closure
+            else {
+                unreachable!()
+            };
+            let other = plan_hash_ignoring_run_bound(changed_plan).unwrap();
+            assert!(
+                !retained_plan_matches_rederivation(retained, &recorded_hash, &other).unwrap(),
+                "a changed realization {change} must not qualify"
+            );
+        }
+    }
+
+    #[test]
     fn private_input_spawn_defaults_only_absent_cwd() {
         let input_root = Path::new("/private/input-current");
         let mut plan = portable_direct_plan(Path::new("/admitted/base"));
@@ -6070,5 +6462,49 @@ mod captured_verifier_admission_tests {
         // A callback protocol that declares no captured-compatible class stays refused.
         assert!(admit(&protocol("qualification_scoped_callback.yaml")).is_err());
         assert!(admit(&protocol("tool_callback.yaml")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod plan_outline_tests {
+    use super::redacted_plan_outline;
+    use serde_json::json;
+
+    #[test]
+    fn an_outline_names_every_path_and_shows_no_value() {
+        let plan = json!({"nodes":[{"spec":{"cmd":"/secret/path/bin","env":{"TOKEN":"hunter2"},"args":["a","b"]}}]});
+        let outline = redacted_plan_outline(&plan);
+        assert!(outline.contains("/nodes/0/spec/env/TOKEN="));
+        assert!(outline.contains("/nodes/0/spec/args/1="));
+        assert!(!outline.contains("hunter2"));
+        assert!(!outline.contains("/secret/path"));
+    }
+
+    #[test]
+    fn a_leaf_digest_is_keyed_so_it_cannot_be_matched_offline() {
+        let outline = redacted_plan_outline(&json!({"env": {"TOKEN": "hunter2"}}));
+        let unkeyed = lillux::sha256_hex(json!("hunter2").to_string().as_bytes());
+        assert!(!outline.contains(&unkeyed[..12]));
+        // The same plan outlines identically within the process.
+        assert_eq!(
+            outline,
+            redacted_plan_outline(&json!({"env": {"TOKEN": "hunter2"}}))
+        );
+    }
+
+    #[test]
+    fn two_outlines_differ_exactly_where_two_plans_differ() {
+        let first = json!({"cmd":"/a","cwd":"/work","env":{"X":"1"}});
+        let second = json!({"cmd":"/a","cwd":"/other","env":{"X":"1"}});
+        let (first, second) = (
+            redacted_plan_outline(&first),
+            redacted_plan_outline(&second),
+        );
+        let differing: Vec<_> = first
+            .lines()
+            .filter(|line| !second.lines().any(|other| other == *line))
+            .collect();
+        assert_eq!(differing.len(), 1);
+        assert!(differing[0].starts_with("/cwd="));
     }
 }

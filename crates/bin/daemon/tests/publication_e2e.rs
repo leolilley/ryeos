@@ -14,10 +14,14 @@ use std::collections::BTreeSet;
 use ryeosd::test_support as common;
 
 use common::DaemonHarness;
-use common::fast_fixture::{FastFixture, register_workflow_bundles};
+use common::fast_fixture::{
+    FAST_FIXTURE_TIME, FastFixture, authorize_fixture_bundle, register_config_fixture_bundle,
+    register_workflow_bundles, set_fixture_bundle_modes,
+};
 use lillux::crypto::SigningKey;
+use ryeos_engine::bundle_requirement::BundleRequirement;
 use ryeos_engine::trust::{
-    PublicationManifest, PublicationRecord, ServedPublication, compute_fingerprint,
+    PublicationManifest, PublicationRecord, ServedIndex, ServedPublication, compute_fingerprint,
 };
 use ryeos_node::capability_report::{CAPABILITY_REPORT_SCHEMA, SignedNodeCapabilityReport};
 use serde_json::{Value, json};
@@ -52,6 +56,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 struct Frozen {
+    bundle: String,
     manifest_hash: String,
     node_fingerprint: String,
     version: String,
@@ -59,15 +64,20 @@ struct Frozen {
 }
 
 async fn freeze(h: &DaemonHarness) -> Frozen {
+    freeze_named(h, BUNDLE).await
+}
+
+async fn freeze_named(h: &DaemonHarness, bundle: &str) -> Frozen {
     let (status, frozen) = service(
         h,
         "service:publication/freeze",
-        json!({ "bundle_name": BUNDLE }),
+        json!({ "bundle_name": bundle }),
     )
     .await;
     assert_eq!(status, 200, "{frozen:#}");
     let result = &frozen["result"];
     Frozen {
+        bundle: bundle.to_owned(),
         manifest_hash: result["manifest_hash"].as_str().expect("hash").to_owned(),
         node_fingerprint: result["node_fingerprint"].as_str().expect("fp").to_owned(),
         version: result["bundle_version"]
@@ -97,7 +107,7 @@ fn record_at(frozen: &Frozen, id_seed: u8, not_after: u64) -> PublicationRecord 
         &hex(&rand::random::<[u8; 16]>()),
         &frozen.node_fingerprint,
         &frozen.manifest_hash,
-        BUNDLE,
+        &frozen.bundle,
         &frozen.version,
         &lillux::time::iso8601_from_unix_secs(not_after),
         &lillux::time::iso8601_from_unix_secs(now),
@@ -494,4 +504,170 @@ async fn the_daily_cap_refuses_reads_once_the_day_is_spent() {
         (status, &value["error"]["code"]),
         (404, &json!("object_not_in_scope"))
     );
+}
+
+/// A bundle whose own manifest does not declare a kind its items have is
+/// refused where it is published, by the same rule every puller's lane check
+/// applies (`ryeos_bundle::lane`), and nothing is frozen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_freeze_of_a_bundle_with_an_undeclared_kind_is_refused_naming_the_kind() {
+    let (h, _fixture) = DaemonHarness::start_fast_with(
+        |state_path, _, fixture| {
+            register_workflow_bundles(state_path, fixture)?;
+            // The fixture's manifest declares only `config`; a `tool` item
+            // directory is then undeclared.
+            register_config_fixture_bundle(state_path, "undeclared", fixture, |root| {
+                let tools = root.join(".ai/tools/fixture-undeclared");
+                std::fs::create_dir_all(&tools)?;
+                std::fs::write(tools.join("t.yaml"), "# not a declared kind\n")?;
+                Ok(())
+            })
+        },
+        |_| {},
+    )
+    .await
+    .expect("start daemon with an undeclared-kind bundle");
+
+    let (status, reply) = service(
+        &h,
+        "service:publication/freeze",
+        json!({ "bundle_name": "undeclared" }),
+    )
+    .await;
+    assert_eq!(status, 422, "{reply:#}");
+    assert_eq!(
+        reply["code"],
+        json!("publication_lane_kind_undeclared"),
+        "{reply:#}"
+    );
+    let message = reply.to_string();
+    assert!(
+        message.contains("`tool`"),
+        "the refusal names the kind: {reply:#}"
+    );
+    assert!(
+        message.contains(".ai/tools/fixture-undeclared/t.yaml"),
+        "the refusal names the path: {reply:#}"
+    );
+    // Nothing was frozen: the refusal carries no manifest.
+    assert!(reply.get("result").is_none(), "{reply:#}");
+}
+
+/// Install a bundle holding only its manifest, signed by the fixture
+/// publisher, and register it with the node key.
+fn plant_bundle(
+    state_path: &std::path::Path,
+    fixture: &FastFixture,
+    name: &str,
+    manifest_body: &str,
+) -> anyhow::Result<()> {
+    let root = state_path.join(".ai/bundles").join(name);
+    std::fs::create_dir_all(root.join(".ai"))?;
+    std::fs::write(
+        root.join(".ai/manifest.yaml"),
+        lillux::signature::sign_content_at(
+            manifest_body,
+            &fixture.publisher,
+            "#",
+            None,
+            FAST_FIXTURE_TIME,
+        ),
+    )?;
+    set_fixture_bundle_modes(&root)?;
+    let registrations = state_path.join(".ai/node/bundles");
+    std::fs::create_dir_all(&registrations)?;
+    std::fs::write(
+        registrations.join(format!("{name}.yaml")),
+        lillux::signature::sign_content_at(
+            &format!("kind: node\npath: {}\n", root.canonicalize()?.display()),
+            &fixture.node,
+            "#",
+            None,
+            FAST_FIXTURE_TIME,
+        ),
+    )?;
+    authorize_fixture_bundle(state_path, name, &fixture.node)
+}
+
+async fn read_index(h: &DaemonHarness, fixture: &FastFixture) -> ServedIndex {
+    let (status, value) = get_json(h, "/published/index").await;
+    assert_eq!(status, 200, "{value:#}");
+    let index: ServedIndex = serde_json::from_value(value).expect("the index parses");
+    index
+        .verify(&fixture.node.verifying_key(), lillux::time::unix_secs_now())
+        .expect("the index verifies against the node key");
+    index
+}
+
+/// A stranger with no credential reads the node-signed index of the live
+/// publications. Each entry carries the record hash a pull pins and the
+/// `requires_bundles` of the bundle manifest the record binds; the sequence
+/// holds while nothing changes and moves up when a retire drops an entry.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_index_lists_live_publications_with_their_requirements_and_drops_a_retired_one() {
+    const NEEDY: &str = "needs-knowledge";
+    let (h, fixture) = DaemonHarness::start_fast_with(
+        |state_path, _, fixture| {
+            register_workflow_bundles(state_path, fixture)?;
+            plant_bundle(
+                state_path,
+                fixture,
+                NEEDY,
+                "name: needs-knowledge\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\nrequires_bundles:\n- name: knowledge\n  version: ^0.5\n",
+            )
+        },
+        |_| {},
+    )
+    .await
+    .expect("start daemon with a bundle that requires another");
+
+    let base = freeze(&h).await;
+    let base_record = record(&base, 0x52, 3600);
+    let (status, published) = publish(&h, &base_record, &fixture.user).await;
+    assert_eq!(status, 200, "{published:#}");
+    let needy = freeze_named(&h, NEEDY).await;
+    let needy_record = record(&needy, 0x51, 3600);
+    let (status, published) = publish(&h, &needy_record, &fixture.user).await;
+    assert_eq!(status, 200, "{published:#}");
+
+    // The ids sort opposite to the names: the index is ordered by name.
+    let index = read_index(&h, &fixture).await;
+    assert_eq!(index.body.entries.len(), 2, "{:#?}", index.body);
+    assert_eq!(index.body.entries[0].name, BUNDLE);
+    let base_entry = index
+        .resolve(BUNDLE, &base.version)
+        .expect("knowledge resolves");
+    assert_eq!(base_entry.id, base_record.id);
+    assert_eq!(base_entry.record_hash, base_record.body_hash().unwrap());
+    assert!(base_entry.requires.is_empty(), "{base_entry:#?}");
+    let needy_entry = index
+        .resolve(NEEDY, "1.0.0")
+        .expect("the needy bundle resolves");
+    assert_eq!(needy_entry.id, needy_record.id);
+    assert_eq!(needy_entry.record_hash, needy_record.body_hash().unwrap());
+    assert_eq!(
+        needy_entry.requires,
+        vec![BundleRequirement {
+            name: BUNDLE.to_owned(),
+            version: "^0.5".to_owned(),
+        }]
+    );
+    let first = index.body.sequence;
+
+    let again = read_index(&h, &fixture).await;
+    assert_eq!(again.body.sequence, first, "nothing changed");
+
+    let (status, retired) = service(
+        &h,
+        "service:publication/retire",
+        json!({ "id": base_record.id }),
+    )
+    .await;
+    assert_eq!(status, 200, "{retired:#}");
+    let after = read_index(&h, &fixture).await;
+    assert_eq!(after.body.sequence, first + 1);
+    assert_eq!(after.body.entries.len(), 1, "{:#?}", after.body);
+    assert_eq!(after.body.entries[0].name, NEEDY);
+    let unknown = after.resolve(BUNDLE, &base.version).unwrap_err();
+    assert_eq!(unknown.code(), "index_unknown_name");
 }

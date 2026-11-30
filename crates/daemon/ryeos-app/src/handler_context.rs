@@ -190,6 +190,23 @@ pub struct HandlerContext {
     /// caller input.
     #[serde(skip)]
     pub delegated_via: Option<String>,
+    /// Where the request came from, resolved once at admission from the TCP
+    /// peer and the node's client-address policy. `None` means the request's
+    /// source was not resolved (in-process or synthetic contexts, or a
+    /// request with no socket peer); any consumer that limits by address must
+    /// refuse on `None` (fail closed). Local dispatch context only: never
+    /// serialized and never caller input.
+    #[serde(skip)]
+    pub source_address:
+        Option<ryeos_node_runtime::node_policy::sections::client_address::SourceAddress>,
+    /// Membership class of the caller, when its grant was issued by an
+    /// admission token and the key is not the operator by key. The request
+    /// verifier resolves it once from the node's membership policy and the
+    /// retained token record; the caller's scopes are already narrowed by the
+    /// class ceiling. `None` for every other caller. Local dispatch context
+    /// only: never serialized and never caller input.
+    #[serde(skip)]
+    pub member_class: Option<String>,
     /// Scopes the forwarding node's own grant holds, for a request that node
     /// forwarded under a delegation. `None` for a request that was not
     /// forwarded. Local dispatch context only: never serialized and never
@@ -243,6 +260,8 @@ impl HandlerContext {
             authenticated_grant_authority: None,
             signed_request_digest: None,
             delegated_via: None,
+            source_address: None,
+            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -267,6 +286,8 @@ impl HandlerContext {
             authenticated_grant_authority: None,
             signed_request_digest: None,
             delegated_via: None,
+            source_address: None,
+            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -292,6 +313,8 @@ impl HandlerContext {
             authenticated_grant_authority: None,
             signed_request_digest: None,
             delegated_via: None,
+            source_address: None,
+            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -318,6 +341,8 @@ impl HandlerContext {
             authenticated_grant_authority: Some(authenticated_grant_authority),
             signed_request_digest: None,
             delegated_via: None,
+            source_address: None,
+            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -384,6 +409,22 @@ impl HandlerContext {
     /// delegation.
     pub fn with_delegated_via(mut self, site_id: Option<String>) -> Self {
         self.delegated_via = site_id;
+        self
+    }
+
+    /// Record where the request came from; `None` leaves it unresolved.
+    pub fn with_source_address(
+        mut self,
+        address: Option<ryeos_node_runtime::node_policy::sections::client_address::SourceAddress>,
+    ) -> Self {
+        self.source_address = address;
+        self
+    }
+
+    /// Record the membership class the request verifier resolved for the
+    /// caller.
+    pub fn with_member_class(mut self, class: Option<String>) -> Self {
+        self.member_class = class;
         self
     }
 

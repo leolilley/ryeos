@@ -33,6 +33,9 @@ use common::fast_fixture::FastFixture;
 use lillux::crypto::SigningKey;
 use rusqlite::OptionalExtension as _;
 
+#[path = "../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
 // ── Helpers (signing setup uses the fast fixture's publisher key) ──────
 
 /// Install one signed runtime YAML and its complete signed binary provenance
@@ -1463,18 +1466,10 @@ fn grep_gate_no_kind_name_branching_in_dispatch_code() {
     for path in [&execute_mode, &dispatch_rs] {
         let content =
             std::fs::read_to_string(path).unwrap_or_else(|_| panic!("read {}", path.display()));
-        let lines: Vec<&str> = content.lines().collect();
-
-        // First `#[cfg(test)]` line marks the test module boundary.
-        let test_mod_start = lines
-            .iter()
-            .position(|l| l.trim_start().starts_with("#[cfg(test)]"))
-            .unwrap_or(lines.len());
+        let production = rust_source_text::production_text(&path.to_string_lossy(), &content);
+        let lines: Vec<&str> = production.lines().collect();
 
         for (idx, line) in lines.iter().enumerate() {
-            if idx >= test_mod_start {
-                continue;
-            }
             let trimmed = line.trim_start();
             if trimmed.starts_with("///") || trimmed.starts_with("//!") || trimmed.starts_with("//")
             {
