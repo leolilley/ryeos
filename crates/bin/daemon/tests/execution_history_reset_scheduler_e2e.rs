@@ -1318,7 +1318,7 @@ async fn a_node_crosses_a_runtime_epoch_cut_and_an_operational_schema_cut_togeth
 async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> Result<()> {
     let (mut h, _fixture) = DaemonHarness::start_fast_core_only_prepared().await?;
     let (status, body) = h
-        .post_execute("service:node/status", ".", json!({}))
+        .post_execute("service:node/status", ".", serde_json::json!({}))
         .await?;
     anyhow::ensure!(status.is_success(), "node/status: {status} {body}");
     let old_threads = h.list_threads(16).await?;
@@ -1345,7 +1345,16 @@ async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> R
     assert_eq!(report["performed"], true, "{report}");
 
     // Offline GC on the stopped node, then online GC once it is up again.
-    let offline = h.run_service("service:maintenance/gc", None).await?;
+    let offline = tokio::process::Command::new(ryeos_binary())
+        .args(["maintenance", "gc"])
+        .env("RYEOS_APP_ROOT", &h.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", h.user_space.path())
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .context("spawn ryeos maintenance gc on the stopped node")?;
     anyhow::ensure!(
         offline.status.success(),
         "offline GC after the cut failed: {}{}",
@@ -1354,7 +1363,7 @@ async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> R
     );
     h.respawn_with(|_| {}).await?;
     let (status, body) = h
-        .post_execute("service:maintenance/gc", ".", json!({}))
+        .post_execute("service:maintenance/gc", ".", serde_json::json!({}))
         .await?;
     anyhow::ensure!(
         status.is_success(),
