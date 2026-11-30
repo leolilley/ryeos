@@ -1526,10 +1526,6 @@ fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
     DispatchError::SubprocessRunFailed { item_ref, detail }
 }
 
-#[cfg(test)]
-#[path = "../../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
-
 /// Static control: no production `DispatchRequest`/`DispatchLaunchOptions`
 /// literal produces a predecessor thread. A direct continuation needs its own
 /// admission first; until then a new producer must fail this control.
@@ -1578,7 +1574,7 @@ mod direct_continuation_producer_controls {
         for path in files {
             let source = std::fs::read_to_string(&path).unwrap();
             let production =
-                super::rust_source_text::production_text(&path.to_string_lossy(), &source);
+                crate::rust_source_text::production_text(&path.to_string_lossy(), &source);
             let source = production.as_str();
             for name in ["DispatchRequest {", "DispatchLaunchOptions {"] {
                 for (index, _) in source.match_indices(name) {
