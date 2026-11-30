@@ -42,7 +42,7 @@ fn execution(extra: &str) -> String {
     )
 }
 
-fn options(header: &'static str) -> RigOptions {
+fn options(header: &'static str) -> RigOptions<'static> {
     RigOptions {
         header_extra: header,
         exec_yaml: Some(execution("")),

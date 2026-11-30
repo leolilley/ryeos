@@ -41,7 +41,7 @@ macro_rules! check_header {
     };
 }
 
-fn options(header: &'static str) -> RigOptions {
+fn options(header: &'static str) -> RigOptions<'static> {
     RigOptions {
         header_extra: header,
         exec_yaml: Some(execution()),
