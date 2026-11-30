@@ -913,6 +913,7 @@ pub(super) fn thread_record(thread_id: &str, chain_root_id: &str) -> NewThreadRe
         origin_site_id: "site:test".to_string(),
         upstream_thread_id: None,
         requested_by: Some("fp:test".to_string()),
+        backend_kind: None,
         project_root: None,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
         base_project_snapshot_hash: None,
@@ -1177,6 +1178,7 @@ pub(super) fn continuation_resume_context(
         evaluator_origin_chain: None,
         executor_ref: Some("native:test".to_string()),
         runtime_ref: None,
+        live_root_identity: None,
     }
 }
 

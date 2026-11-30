@@ -4084,16 +4084,23 @@ pub fn spawn_item(
         // canonical for engine-known data (in `SubprocessSpec`); this snapshots
         // the daemon-relevant slice so shutdown/cancel can route without
         // re-loading the spec.
+        let admitted_policy_generation =
+            format!("sha256:{}", state.node_policy.generation_digest());
         let mut launch_metadata = plan
             .nodes
             .iter()
             .find_map(|n| match n {
-                ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. } => Some(
-                    crate::launch_metadata::RuntimeLaunchMetadata::from_spec(spec),
-                ),
+                ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. } => {
+                    Some(crate::launch_metadata::RuntimeLaunchMetadata::from_spec(
+                        spec,
+                        admitted_policy_generation.clone(),
+                    ))
+                }
                 _ => None,
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                crate::launch_metadata::RuntimeLaunchMetadata::admitted(admitted_policy_generation)
+            });
         if let Some(ckpt) = allocated_checkpoint_dir {
             launch_metadata = launch_metadata.with_checkpoint_dir(ckpt);
         }
@@ -5823,6 +5830,203 @@ execution:
             typed.code(),
             ryeos_state::external_content::products::qualification::QualificationRefused::STALE_CODE
         );
+    }
+
+    #[test]
+    fn a_verifier_with_a_pinned_realization_launched_under_a_deadline_cut_qualifies_against_its_rederivation()
+     {
+        use ryeos_state::objects::{
+            AdmittedDirectCommandClosure, AdmittedExecutionClosure, ExternalContentKind,
+            ExternalContentMode, ExternalContentMountRoot, ExternalContentRealization,
+        };
+
+        // Closure-construction fixture, not an opaque capsule or born-thread
+        // launch. The real admission path records the pinned member coordinate.
+        let root = tempfile::tempdir().unwrap();
+        let (store, _engine) = realization_identity_fixture(root.path());
+        let authority = store.pinned_state_authority().unwrap();
+        let cas = authority.cas_store().unwrap();
+        let isolation = ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring();
+
+        let descriptor: ryeos_engine::protocols::ProtocolDescriptor = serde_yaml::from_str(
+            "kind: protocol\nname: direct\ncategory: test\nabi_version: v1\nstdin: {shape: opaque}\nstdout: {shape: opaque_bytes, mode: terminal}\nenv_injections:\n  - {name: RYE_THREAD_ID, source: thread_id}\n  - {name: RYE_PROJECT_PATH, source: project_path}\ncapabilities: {allows_pushed_head: false, allows_target_site: false, allows_detached: false}\nlifecycle: {mode: managed}\ncallback_channel: none\n",
+        )
+        .unwrap();
+        let body = serde_yaml::to_string(&descriptor).unwrap();
+        let key = lillux::crypto::SigningKey::from_bytes(&[73; 32]);
+        let signer_fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let raw_content_digest = lillux::signature::content_hash(&body);
+        let descriptor_path = root.path().join("protocol.yaml");
+        std::fs::write(
+            &descriptor_path,
+            lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-23T00:00:00Z"),
+        )
+        .unwrap();
+        let protocol = ryeos_engine::protocols::VerifiedProtocol {
+            canonical_ref: "protocol:test/direct".into(),
+            raw_content_digest,
+            signer_fingerprint: signer_fingerprint.clone(),
+            descriptor,
+            trust_class: ryeos_engine::resolution::TrustClass::TrustedBundle,
+            bundle_root: root.path().join("bundle"),
+            descriptor_path,
+        };
+        let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
+            ryeos_engine::trust::TrustedSigner {
+                fingerprint: signer_fingerprint,
+                verifying_key: key.verifying_key(),
+                label: None,
+            },
+        ]);
+
+        let realization = ExternalContentRealization {
+            id: "verifier".to_owned(),
+            kind: ExternalContentKind::Tree,
+            mode: ExternalContentMode::Pinned,
+            manifest_hash: "b".repeat(64),
+            entry_count: 1,
+            total_bytes: 1,
+            mount_root: ExternalContentMountRoot::ExecutionRuntime,
+            mount: "qualification/verifier".to_owned(),
+        };
+        let member = "bin/verifier";
+        let execution_path = realization
+            .mount_root
+            .destination(
+                Some(Path::new(ADMITTED_DIRECT_PROJECT_ROOT)),
+                &realization.mount,
+            )
+            .unwrap()
+            .join(member);
+        let prepared_for = |realization: &ExternalContentRealization, member: &str| {
+            let execution_path = realization
+                .mount_root
+                .destination(
+                    Some(Path::new(ADMITTED_DIRECT_PROJECT_ROOT)),
+                    &realization.mount,
+                )
+                .unwrap()
+                .join(member);
+            let mut plan = portable_direct_plan(Path::new("/tmp/admitted-project"));
+            let spec = first_subprocess_spec_mut(&mut plan).unwrap();
+            spec.cmd = execution_path.display().to_string();
+            match spec.verified_command.as_mut().unwrap() {
+                ryeos_engine::contracts::PlanVerifiedCommand::CapturedContent { code } => {
+                    code.source_path = execution_path;
+                }
+                ryeos_engine::contracts::PlanVerifiedCommand::BundleExecutor { .. } => {
+                    unreachable!("the portable direct-plan fixture uses captured content")
+                }
+            }
+            PreparedItemPlan {
+                timeout_secs: 300,
+                plan,
+                root_subject_source_identity:
+                    ryeos_state::objects::DirectRootSourceIdentity::Project,
+                admitted_command: None,
+                realization_command: Some(PreparedRealizationCommand {
+                    realization_id: realization.id.clone(),
+                    manifest_hash: realization.manifest_hash.clone(),
+                    mount_root: realization.mount_root,
+                    mount: realization.mount.clone(),
+                    relative_path: member.to_owned(),
+                    executable_blob_hash: "a".repeat(64),
+                }),
+                resource_policy: PersistentSessionResourcePolicy::Ordinary,
+                persistent_session_capsule_hash: None,
+                captured_callback_class: false,
+            }
+        };
+        let admit = |prepared: &mut PreparedItemPlan| {
+            prepared
+                .admit_execution_closure(&cas, &isolation, &protocol, &trust, None, None)
+                .unwrap()
+        };
+
+        // Launch: the pinned member is admitted, then its timeout is cut at the
+        // caller's nearer deadline. The retained plan is the admitted one.
+        let mut launched = prepared_for(&realization, member);
+        let now_ms = 1_000_000_i64;
+        let cut = launched
+            .bound_timeout_at_deadline(Some(now_ms + 5_000), now_ms)
+            .unwrap();
+        assert!(cut, "the deadline is nearer than the tool's own timeout");
+        let launched_closure = admit(&mut launched);
+        let AdmittedExecutionClosure::DirectItemExecutor {
+            execution_plan: retained,
+            command,
+            ..
+        } = &launched_closure
+        else {
+            unreachable!("a pinned realization member admits as a direct executor")
+        };
+        let expected_blob_hash = "a".repeat(64);
+        let expected_manifest_hash = "b".repeat(64);
+        let AdmittedDirectCommandClosure::RealizationMember {
+            executable_blob_hash,
+            realization_id,
+            realization_manifest_hash,
+            realization_mount_root,
+            realization_mount,
+            relative_path,
+            execution_path: retained_path,
+        } = command
+        else {
+            unreachable!("the admitted closure records a realization member")
+        };
+        assert_eq!(executable_blob_hash, &expected_blob_hash);
+        assert_eq!(realization_id, "verifier");
+        assert_eq!(realization_manifest_hash, &expected_manifest_hash);
+        assert_eq!(
+            *realization_mount_root,
+            ExternalContentMountRoot::ExecutionRuntime
+        );
+        assert_eq!(realization_mount, "qualification/verifier");
+        assert_eq!(relative_path, member);
+        assert_eq!(retained_path, &execution_path);
+        let recorded_hash =
+            lillux::sha256_hex(lillux::canonical_json(retained).unwrap().as_bytes());
+
+        // Qualification: re-derive the admitted closure with no deadline cut.
+        let mut requalified = prepared_for(&realization, member);
+        let requalified_closure = admit(&mut requalified);
+        let AdmittedExecutionClosure::DirectItemExecutor {
+            execution_plan: rederived,
+            ..
+        } = &requalified_closure
+        else {
+            unreachable!()
+        };
+        assert_ne!(
+            lillux::sha256_hex(lillux::canonical_json(rederived).unwrap().as_bytes()),
+            recorded_hash,
+            "the deadline cut changes the retained plan hash"
+        );
+        let current = plan_hash_ignoring_run_bound(rederived).unwrap();
+        assert!(retained_plan_matches_rederivation(retained, &recorded_hash, &current).unwrap());
+
+        // A different pinned realization member must not qualify.
+        let mut moved = realization.clone();
+        moved.mount = "qualification/moved".to_owned();
+        for (change, changed_realization, changed_member) in [
+            ("mount", &moved, member),
+            ("command", &realization, "bin/other"),
+        ] {
+            let mut changed = prepared_for(changed_realization, changed_member);
+            let changed_closure = admit(&mut changed);
+            let AdmittedExecutionClosure::DirectItemExecutor {
+                execution_plan: changed_plan,
+                ..
+            } = &changed_closure
+            else {
+                unreachable!()
+            };
+            let other = plan_hash_ignoring_run_bound(changed_plan).unwrap();
+            assert!(
+                !retained_plan_matches_rederivation(retained, &recorded_hash, &other).unwrap(),
+                "a changed realization {change} must not qualify"
+            );
+        }
     }
 
     #[test]

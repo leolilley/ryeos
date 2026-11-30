@@ -62,4 +62,13 @@ expect_rejected workflow_dispatch "main" $'1.2.3\nforged=output'
 expect_rejected workflow_dispatch "main" '$(id)'
 expect_rejected workflow_dispatch "main" '1.2.3; id'
 
+# A substrate tag resolves only under its own prefix, and a release tag never
+# reads as a substrate tag or the other way round.
+expect_version "1.2.3" push "substrate-v1.2.3" "" "" substrate-v
+expect_version "1.2.3-rc.1" push "substrate-v1.2.3-rc.1" "" "" substrate-v
+expect_rejected push "v1.2.3" "" "" substrate-v
+expect_rejected push "substrate-v1.2.3" ""
+expect_rejected push "substrate-v1.2" "" "" substrate-v
+expect_rejected push "substrate-v1.2.3" "" "" other-v
+
 echo "release version resolver cases passed"

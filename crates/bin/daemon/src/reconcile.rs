@@ -1349,6 +1349,7 @@ pub async fn reconcile_active_threads_after_latched_stop(
 ) -> Result<ActiveThreadReconcileReport> {
     let report = reconcile_active_threads_inner(state, ActiveReconcileMode::Startup, latched).await;
     mirror_process_quarantine_report(state);
+    mirror_detached_birth_refusal_report(state);
     report
 }
 
@@ -1357,6 +1358,7 @@ pub async fn reconcile_active_threads_after_latched_stop(
 pub async fn reconcile_live_threads(state: &AppState) -> Result<ActiveThreadReconcileReport> {
     let report = reconcile_active_threads_inner(state, ActiveReconcileMode::Live, None).await;
     mirror_process_quarantine_report(state);
+    mirror_detached_birth_refusal_report(state);
     report
 }
 
@@ -1377,6 +1379,27 @@ fn mirror_process_quarantine_report(state: &AppState) {
         tracing::warn!(
             error = %format!("{error:#}"),
             "failed to mirror the process quarantine report for node doctor"
+        );
+    }
+}
+
+/// Mirror the detached reservations kept with a birth refusal into the report
+/// `ryeos node doctor` reads offline. Best effort: the rows stay the
+/// authority, and a failed mirror only leaves the doctor's view stale.
+pub(crate) fn mirror_detached_birth_refusal_report(state: &AppState) {
+    let mirrored = state
+        .state_store
+        .runtime_action_intents()
+        .and_then(|intents| {
+            ryeos_app::detached_birth_refusal_report::write_report(
+                &state.config.runtime_root().state(),
+                ryeos_app::detached_birth_refusal_report::refusals_of(&intents),
+            )
+        });
+    if let Err(error) = mirrored {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "failed to mirror the detached birth refusal report for node doctor"
         );
     }
 }
@@ -3927,6 +3950,17 @@ fn repair_root_runtime_action_links(state: &AppState) -> Result<()> {
                                 error = %error,
                                 "detached child not born: its project root is no longer admitted"
                             );
+                            if let Err(error) = state.state_store.set_runtime_action_birth_refusal(
+                                &intent.operation_id,
+                                &intent.child_thread_id,
+                                ryeos_executor::execution::runner::RESUME_PROJECT_NOT_ADMITTED,
+                            ) {
+                                tracing::error!(
+                                    operation_id = %intent.operation_id,
+                                    error = %error,
+                                    "could not store the detached birth refusal"
+                                );
+                            }
                             continue;
                         }
                         Err(error) => return Err(error),
@@ -4986,6 +5020,7 @@ mod tests {
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: None,
             requested_by: Some("fp:test".to_string()),
+            backend_kind: None,
             project_root: None,
             project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
             base_project_snapshot_hash: None,
@@ -6133,6 +6168,7 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: None,
             runtime_ref: None,
+            live_root_identity: None,
         }
     }
 
@@ -6157,6 +6193,8 @@ mod tests {
         );
         context.local_overlay_root = None;
         context.original_snapshot_hash = None;
+        context.live_root_identity =
+            ResumeContext::live_root_identity_for(&context.project_authority).unwrap();
         context
     }
 
