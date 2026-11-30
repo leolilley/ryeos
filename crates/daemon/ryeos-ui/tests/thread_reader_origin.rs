@@ -51,6 +51,7 @@ fn create_thread(state: &AppState, thread_id: &str, requested_by: &str) {
                 },
             }),
             owner: None,
+            backend_kind: None,
         })
         .expect("create fixture thread");
     state

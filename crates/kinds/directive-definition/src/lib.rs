@@ -28,11 +28,12 @@ mod request_rejections;
 
 pub use cache_marks::{CACHE_MARKS_MAX, CacheMarkPosition, CacheMarksConfig};
 pub use effective::{
-    ContinuationConfig, ContinuationEnabled, DIRECTIVE_EFFECTIVE_HEADER_KEYS, DeadlineSpec,
-    DirectiveEffectClass, DirectiveHeader, LimitsSpec, OutputSpec, PLAN_MAX_STEP_BYTES_CEILING,
-    PLAN_MAX_STEPS_CEILING, PlanSpec, ProviderContact, ReturnNudge, UnknownOutcomeClass,
-    UnknownOutcomeRetryPolicy, parse_effective_header, resolve_external_effect_authority,
-    unknown_outcome_retry_ceiling,
+    ContinuationConfig, ContinuationEnabled, DELEGATE_DEFAULT_WAIT_SECONDS, DELEGATE_MAX_REF_BYTES,
+    DELEGATE_MAX_REFS, DELEGATE_MAX_WAIT_SECONDS, DIRECTIVE_EFFECTIVE_HEADER_KEYS, DeadlineSpec,
+    DelegateSpec, DirectiveEffectClass, DirectiveHeader, LimitsSpec, OutputSpec,
+    PLAN_MAX_STEP_BYTES_CEILING, PLAN_MAX_STEPS_CEILING, PlanSpec, ProviderContact, ReturnNudge,
+    UnknownOutcomeClass, UnknownOutcomeRetryPolicy, parse_effective_header,
+    resolve_external_effect_authority, unknown_outcome_retry_ceiling,
 };
 pub use empty_replies::EmptyRepliesPolicy;
 pub use image_input::{

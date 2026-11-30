@@ -65,6 +65,11 @@ pub struct ResumeState {
     pub finish_check_rejections: u32,
     /// Signed reminders given so far in this thread.
     pub notices_given: u32,
+    /// Delegates the chain started whose notice is not recorded yet, in the
+    /// order they were started.
+    pub delegates_outstanding: Vec<String>,
+    /// Delegate notices recorded on the chain.
+    pub delegate_notices_given: u32,
     /// Whether the newest final turn of this exact native thread ended at a
     /// normal stop finish.
     pub last_final_stopped: bool,
@@ -374,6 +379,9 @@ pub async fn load_resume_state(
     let notices_given = count_inputs(&events[own_start..], |kind| {
         ryeos_runtime::cognition::notice_of_kind(kind).is_some()
     });
+    // Delegates are read over the whole chain: a successor still owes the
+    // notices of delegates its predecessor started.
+    let (delegates_outstanding, delegate_notices_given) = recover_delegates(&events)?;
     let last_final_stopped = last_final_stopped(&events[own_start..])?;
     let frame = latest_frame(&events)?;
     let (messages, wrap_up_delivered, loop_warned, start_over_ceiling, guard_prefix, guard_history) =
@@ -495,6 +503,8 @@ pub async fn load_resume_state(
         trailing_empty_replies,
         finish_check_rejections,
         notices_given,
+        delegates_outstanding,
+        delegate_notices_given,
         last_final_stopped,
         frame,
         wrap_up_delivered,
@@ -1126,6 +1136,60 @@ fn trailing_corrections(
 }
 
 /// How many `cognition_in` events carry a kind `is_kind` accepts.
+/// The delegates a chain started whose notice it has not recorded, and the
+/// count of notices it has. A handle comes from a successful `delegate`
+/// result; a notice names its handle in the runtime's own frame.
+fn recover_delegates(events: &[ReplayedEventRecord]) -> Result<(Vec<String>, u32)> {
+    let mut started: Vec<String> = Vec::new();
+    let mut noticed = std::collections::BTreeSet::new();
+    let mut notices: u32 = 0;
+    for event in events {
+        match event.event_type.as_str() {
+            "tool_call_result" => {
+                let result = replayed_tool_result(event)?;
+                if result.tool != crate::directive::DELEGATE_TOOL
+                    || result.status == ToolResultStatus::Error
+                {
+                    continue;
+                }
+                if let Some(handle) = crate::delegate::handle_of_report(&result.text())
+                    && !started.contains(&handle)
+                {
+                    started.push(handle);
+                }
+            }
+            "cognition_in" => {
+                let is_notice = event
+                    .payload
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| {
+                        ryeos_runtime::cognition::delegate_done_of_kind(kind).is_some()
+                    });
+                if !is_notice {
+                    continue;
+                }
+                notices = notices.saturating_add(1);
+                let text: String = event
+                    .payload
+                    .get("parts")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|part| part.get("text").and_then(Value::as_str))
+                    .collect();
+                let handle = crate::delegate::handle_of_notice(&text).ok_or_else(|| {
+                    anyhow::anyhow!("resume: a delegate notice names no delegate")
+                })?;
+                noticed.insert(handle.to_string());
+            }
+            _ => {}
+        }
+    }
+    started.retain(|handle| !noticed.contains(handle));
+    Ok((started, notices))
+}
+
 fn count_inputs(events: &[ReplayedEventRecord], is_kind: impl Fn(&str) -> bool) -> u32 {
     let count = events
         .iter()
@@ -5013,6 +5077,81 @@ mod tests {
             }),
             chain_seq: 0,
         }
+    }
+
+    #[test]
+    fn outstanding_delegates_are_the_started_ones_without_a_recorded_notice() {
+        let delegate = crate::directive::DELEGATE_TOOL;
+        let started = |operation: &str, handle: &str| ReplayedEventRecord {
+            chain_seq: 0,
+            event_type: "tool_call_result".to_string(),
+            payload: result(
+                operation,
+                &format!("call-{}", &operation[..4]),
+                delegate,
+                &json!({"handle": handle, "queued": false}).to_string(),
+            ),
+        };
+        let notice = |handle: &str, seq: u32| {
+            let read = ryeos_runtime::DelegateRead {
+                child_thread_id: handle.to_string(),
+                status: "completed".to_string(),
+                settled: true,
+                outcome_code: Some("success".to_string()),
+                result_text: "Delegated run T-9 settled: success.".to_string(),
+                truncated: false,
+            };
+            ReplayedEventRecord {
+                chain_seq: 0,
+                event_type: "cognition_in".to_string(),
+                payload: json!({
+                    "origin": crate::delegate::DELEGATE_ORIGIN,
+                    "kind": ryeos_runtime::cognition::delegate_done_kind(3, seq),
+                    "parts": text_parts(&crate::delegate::notice_text(handle, &read)),
+                }),
+            }
+        };
+        let refused = ReplayedEventRecord {
+            chain_seq: 0,
+            event_type: "tool_call_result".to_string(),
+            payload: error_result(
+                &"3".repeat(64),
+                "call-3",
+                delegate,
+                "{\"error\":\"refused\"}",
+            ),
+        };
+
+        // Started, then settled between the read and the notice: still owed.
+        let events = vec![
+            started(&"1".repeat(64), "T-1"),
+            started(&"2".repeat(64), "T-2"),
+            refused.clone(),
+        ];
+        assert_eq!(
+            recover_delegates(&events).unwrap(),
+            (vec!["T-1".to_string(), "T-2".to_string()], 0)
+        );
+
+        // A recorded notice settles its handle exactly once, even when the
+        // child's quoted text names another handle.
+        let events = vec![
+            started(&"1".repeat(64), "T-1"),
+            started(&"2".repeat(64), "T-2"),
+            refused,
+            notice("T-1", 1),
+        ];
+        assert_eq!(
+            recover_delegates(&events).unwrap(),
+            (vec!["T-2".to_string()], 1)
+        );
+        let events = vec![
+            started(&"1".repeat(64), "T-1"),
+            started(&"2".repeat(64), "T-2"),
+            notice("T-1", 1),
+            notice("T-2", 2),
+        ];
+        assert_eq!(recover_delegates(&events).unwrap(), (Vec::new(), 2));
     }
 
     #[test]

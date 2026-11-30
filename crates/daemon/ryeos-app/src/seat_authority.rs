@@ -33,6 +33,9 @@ pub enum SeatProjectSubject {
         identity: ProjectIdentity,
         checkout: PathBuf,
     },
+    /// A checkout the binding sealed no identity for (its launch was not
+    /// admitted as a scoped signer); judged from the registration now.
+    Checkout { checkout: PathBuf },
     /// A host folder registered in a seat registry. It has no identity.
     Folder { local_id: String },
     /// No project at all.
@@ -43,8 +46,7 @@ pub enum SeatProjectSubject {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SeatProjectAbsence {
-    /// No registration of the checkout under the seat key's owner, or the
-    /// seat key does not hold live project write.
+    /// No registration of the checkout under the seat key's owner.
     Unregistered,
     /// The seat key is retired or revoked.
     OwnerKeyNotActive,
@@ -152,14 +154,17 @@ impl SeatProjectState {
     }
 }
 
-/// The seat's project as this node judges it now: the identity the binding
-/// recorded is `Stated` only while the seat key still resolves the checkout
-/// to it. Called at mint, launch and dispatch revalidation, for the client.
-/// A registry or checkout that cannot be read refuses.
+/// The seat's project as this node judges it now, from the seat key's
+/// registration alone: a seat states what it is bound to whether or not its
+/// session holds live project write, which stays the gate on writes and on
+/// admission. The identity the binding recorded is `Stated` only while the
+/// seat key still resolves the checkout to it; a checkout the binding sealed
+/// no identity for states whatever its registration says now. Called at mint,
+/// launch and dispatch revalidation, and for `@session:project`. A registry or
+/// checkout that cannot be read refuses.
 pub fn resolve_seat_project(
     state: &AppState,
     key: &str,
-    scopes: &[String],
     subject: &SeatProjectSubject,
 ) -> Result<SeatProjectState> {
     match subject {
@@ -168,42 +173,42 @@ pub fn resolve_seat_project(
             Ok(SeatProjectState::Absent(SeatProjectAbsence::Unregistered))
         }
         SeatProjectSubject::Project { identity, checkout } => {
-            let outcome = live_outcome(state, key, scopes, checkout)?;
-            Ok(seat_state_from_outcome(identity, outcome))
+            seat_state_from_outcome(Some(identity), registered_outcome(state, key, checkout)?)
+        }
+        SeatProjectSubject::Checkout { checkout } => {
+            seat_state_from_outcome(None, registered_outcome(state, key, checkout)?)
         }
     }
 }
 
-fn live_outcome(
-    state: &AppState,
-    key: &str,
-    scopes: &[String],
-    checkout: &Path,
-) -> Result<LiveSignerOutcome> {
-    let holds_live_write = crate::project_registry::holds_live_project_write(state, scopes);
-    crate::project_registry::live_signer_project_outcome(
+fn registered_outcome(state: &AppState, key: &str, checkout: &Path) -> Result<LiveSignerOutcome> {
+    crate::project_registry::registered_project_outcome(
         &state.config.app_root,
         state.identity.verifying_key(),
         &state.engine.trust_store,
         key,
-        holds_live_write,
         checkout,
     )
 }
 
 fn seat_state_from_outcome(
-    recorded: &ProjectIdentity,
+    recorded: Option<&ProjectIdentity>,
     outcome: LiveSignerOutcome,
-) -> SeatProjectState {
-    match outcome {
-        LiveSignerOutcome::Stated(current) if &current == recorded => {
+) -> Result<SeatProjectState> {
+    Ok(match outcome {
+        LiveSignerOutcome::Stated(current)
+            if recorded.is_none_or(|recorded| &current == recorded) =>
+        {
             SeatProjectState::Stated(current)
         }
-        LiveSignerOutcome::Stated(_)
-        | LiveSignerOutcome::NoLiveWrite
-        | LiveSignerOutcome::NotRegistered => {
+        LiveSignerOutcome::Stated(_) | LiveSignerOutcome::NotRegistered => {
             SeatProjectState::Absent(SeatProjectAbsence::Unregistered)
         }
+        // The registration-only judgement never asks about live write, so
+        // this answer cannot reach a seat; never fold it into another state.
+        LiveSignerOutcome::NoLiveWrite => anyhow::bail!(
+            "a seat's project is judged from its registration alone and never answers no_live_write"
+        ),
         LiveSignerOutcome::OwnerKeyNotActive => {
             SeatProjectState::Absent(SeatProjectAbsence::OwnerKeyNotActive)
         }
@@ -213,7 +218,7 @@ fn seat_state_from_outcome(
         LiveSignerOutcome::CheckoutNameChanged { .. } => {
             SeatProjectState::Absent(SeatProjectAbsence::CheckoutNameChanged)
         }
-    }
+    })
 }
 
 /// One reader of threads: a key, the project its seat is bound to, and

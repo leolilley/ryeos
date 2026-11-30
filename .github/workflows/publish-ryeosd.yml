@@ -142,9 +142,29 @@ jobs:
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write # immutable bundle assets on the GitHub release
-      packages: write
-      id-token: write # for cosign keyless signing
+      contents: write # reads the release's existing assets to plan a retry
+      packages: write # candidate tags only; promotion is the release job's
+      id-token: write # for cosign keyless signing of the candidates
+    outputs:
+      staged_digest: ${{ steps.staged.outputs.digest }}
+      baked_digests_standard: ${{ steps.baked-digests.outputs.standard }}
+      baked_digests_central: ${{ steps.baked-digests.outputs.central }}
+      baked_digests_local_inference: ${{ steps.baked-digests.outputs.local_inference }}
+      baked_digests_hosted_workflow: ${{ steps.baked-digests.outputs.hosted_workflow }}
+      bundle_assets_archive_exists: ${{ steps.bundle-assets.outputs.archive_exists }}
+      bundle_assets_checksum_exists: ${{ steps.bundle-assets.outputs.checksum_exists }}
+      workload_client_assets_archive_exists: ${{ steps.workload-client-assets.outputs.archive_exists }}
+      workload_client_assets_checksum_exists: ${{ steps.workload-client-assets.outputs.checksum_exists }}
+      node_binary_assets_archive_exists: ${{ steps.node-binary-assets.outputs.archive_exists }}
+      node_binary_assets_checksum_exists: ${{ steps.node-binary-assets.outputs.checksum_exists }}
+      resolve_images_standard_digest: ${{ steps.resolve-images.outputs.standard_digest }}
+      resolve_images_standard_exists: ${{ steps.resolve-images.outputs.standard_exists }}
+      resolve_images_central_digest: ${{ steps.resolve-images.outputs.central_digest }}
+      resolve_images_central_exists: ${{ steps.resolve-images.outputs.central_exists }}
+      resolve_images_local_inference_digest: ${{ steps.resolve-images.outputs.local_inference_digest }}
+      resolve_images_local_inference_exists: ${{ steps.resolve-images.outputs.local_inference_exists }}
+      resolve_images_hosted_workflow_digest: ${{ steps.resolve-images.outputs.hosted_workflow_digest }}
+      resolve_images_hosted_workflow_exists: ${{ steps.resolve-images.outputs.hosted_workflow_exists }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -528,14 +548,163 @@ jobs:
             cosign sign --yes "ghcr.io/leolilley/${image}@${digest}"
           done
 
+      # The three archives, staged for the rollover gate and the release job.
+      # Nothing below this job publishes them before the gate passes; a failed
+      # gate leaves only these unpromoted candidates.
+      - name: Stage the release archives
+        if: ${{ !inputs.dry_run }}
+        id: staged
+        run: |
+          digest="$(./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh stage "$RUNNER_TEMP/staged" \
+            "$RUNNER_TEMP/ryeos-release-artifacts" \
+            "$RUNNER_TEMP/ryeos-workload-client-artifacts" \
+            "$RUNNER_TEMP/ryeos-node-binaries-artifacts")"
+          echo "Staged release archives: $digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the staged release archives
+        if: ${{ !inputs.dry_run }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-staged-${{ needs.qualify.outputs.source_sha }}
+          path: ${{ runner.temp }}/staged
+          if-no-files-found: error
+          retention-days: 7
+
+  # The rollover gate (rulings 1.114, 1.116): the staged archive, initialised
+  # with the node archive's own release binaries on their compiled-in pin,
+  # runs one real two-hour service window, exits 75 within 2 h 10 min and
+  # restarts as the same node. It holds no secret and reads only.
+  rollover:
+    name: Rollover gate on the staged release
+    needs: [qualify, publish]
+    if: ${{ !inputs.dry_run }}
+    # Pinned like every host-service and process-scope job: ubuntu-latest's
+    # Rust coreutils `install` is a multi-call link that host setup's
+    # root-owned executable check refuses.
+    runs-on: ubuntu-24.04
+    # Download, init, a window of at most 2 h 10 min, restart, doctor, teardown.
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.qualify.outputs.source_sha }}
+
+      - name: Verify release source revision
+        env:
+          EXPECTED_SHA: ${{ needs.qualify.outputs.source_sha }}
+        run: |
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          if [ "$SOURCE_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Rollover gate source $SOURCE_SHA differs from release source $EXPECTED_SHA"
+            exit 1
+          fi
+
+      - name: Download the staged archives
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-staged-${{ needs.qualify.outputs.source_sha }}
+          path: ${{ runner.temp }}/staged
+
+      - name: Check the staged archives against the building job's digest
+        env:
+          STAGED_DIGEST: ${{ needs.publish.outputs.staged_digest }}
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
+
+      - name: Prepare the runner
+        # A separate loop-mounted volume for the node's durable root.
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
+
+      - name: Run one service window of the staged node and its rollover
+        run: |
+          input="$TMPDIR/rollover-input"
+          mkdir -p "$input" "$TMPDIR/rollover"
+          bundle="$(find "$RUNNER_TEMP/staged/ryeos-release-artifacts" -maxdepth 1 -name 'ryeos-bundles-*.tar.gz')"
+          node="$(find "$RUNNER_TEMP/staged/ryeos-node-binaries-artifacts" -maxdepth 1 -name 'ryeos-node-*.tar.gz')"
+          [[ "$(wc -l <<<"$bundle")" == 1 && -n "$bundle" && "$(wc -l <<<"$node")" == 1 && -n "$node" ]] || {
+            echo "::error::expected one bundle archive and one node archive in the staged artifacts"; exit 1; }
+          tar -xzf "$bundle" -C "$input"
+          tar -xzf "$node" -C "$input"
+          source_root="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name 'ryeos-bundles-*')"
+          bin_dir="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name 'ryeos-node-*')/bin"
+          ./.ryeos/tools/ryeos/development/release-rollover/lib/rollover-check.sh \
+            --ryeos "$bin_dir/ryeos" \
+            --ryeosd "$bin_dir/ryeosd" \
+            --source "$source_root" \
+            --work "$TMPDIR/rollover" \
+            --bind 127.0.0.1:7499 \
+            --bound-seconds 7800
+
+  # Everything that publishes: the release assets, image verification and
+  # promotion. It runs only after the gate, on the bytes the gate tested, and
+  # holds no signing key.
+  release:
+    name: Publish the gated release
+    needs: [qualify, publish, rollover]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # immutable bundle assets on the GitHub release
+      packages: write # promotion to the version and latest tags
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.qualify.outputs.source_sha }}
+
+      - name: Verify release source revision
+        env:
+          EXPECTED_SHA: ${{ needs.qualify.outputs.source_sha }}
+        run: |
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          if [ "$SOURCE_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Release source $SOURCE_SHA differs from release source $EXPECTED_SHA"
+            exit 1
+          fi
+
+      - name: Download the staged archives
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-staged-${{ needs.qualify.outputs.source_sha }}
+          path: ${{ runner.temp }}/staged
+
+      - name: Check the staged archives against the building job's digest
+        env:
+          STAGED_DIGEST: ${{ needs.publish.outputs.staged_digest }}
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
+
+      - name: Restore the staged archive directories
+        run: |
+          for dir in ryeos-release-artifacts ryeos-workload-client-artifacts ryeos-node-binaries-artifacts; do
+            cp -a "$RUNNER_TEMP/staged/$dir" "$RUNNER_TEMP/$dir"
+          done
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
       - name: Publish immutable official bundle assets
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.qualify.outputs.version }}
           PRERELEASE: ${{ needs.qualify.outputs.prerelease }}
-          ARCHIVE_EXISTS: ${{ steps.bundle-assets.outputs.archive_exists }}
-          CHECKSUM_EXISTS: ${{ steps.bundle-assets.outputs.checksum_exists }}
+          ARCHIVE_EXISTS: ${{ needs.publish.outputs.bundle_assets_archive_exists }}
+          CHECKSUM_EXISTS: ${{ needs.publish.outputs.bundle_assets_checksum_exists }}
         run: |
           TAG="v${VERSION}"
           ARTIFACT_DIR="$RUNNER_TEMP/ryeos-release-artifacts"
@@ -586,8 +755,8 @@ jobs:
           SOURCE_SHA: ${{ needs.qualify.outputs.source_sha }}
           BUILD_DATE: ${{ needs.qualify.outputs.build_date }}
           SOURCE_DATE_EPOCH: ${{ needs.qualify.outputs.source_date_epoch }}
-          ARCHIVE_EXISTS: ${{ steps.workload-client-assets.outputs.archive_exists }}
-          CHECKSUM_EXISTS: ${{ steps.workload-client-assets.outputs.checksum_exists }}
+          ARCHIVE_EXISTS: ${{ needs.publish.outputs.workload_client_assets_archive_exists }}
+          CHECKSUM_EXISTS: ${{ needs.publish.outputs.workload_client_assets_checksum_exists }}
         run: |
           TAG="v${VERSION}"
           ARTIFACT_DIR="$RUNNER_TEMP/ryeos-workload-client-artifacts"
@@ -628,8 +797,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.qualify.outputs.version }}
-          ARCHIVE_EXISTS: ${{ steps.node-binary-assets.outputs.archive_exists }}
-          CHECKSUM_EXISTS: ${{ steps.node-binary-assets.outputs.checksum_exists }}
+          ARCHIVE_EXISTS: ${{ needs.publish.outputs.node_binary_assets_archive_exists }}
+          CHECKSUM_EXISTS: ${{ needs.publish.outputs.node_binary_assets_checksum_exists }}
         run: |
           TAG="v${VERSION}"
           ARTIFACT_DIR="$RUNNER_TEMP/ryeos-node-binaries-artifacts"
@@ -666,14 +835,14 @@ jobs:
         if: ${{ !inputs.dry_run }}
         id: release-digests
         env:
-          EXISTING_STANDARD: ${{ steps.resolve-images.outputs.standard_digest }}
-          PUSHED_STANDARD: ${{ steps.baked-digests.outputs.standard }}
-          EXISTING_CENTRAL: ${{ steps.resolve-images.outputs.central_digest }}
-          PUSHED_CENTRAL: ${{ steps.baked-digests.outputs.central }}
-          EXISTING_LOCAL_INFERENCE: ${{ steps.resolve-images.outputs.local_inference_digest }}
-          PUSHED_LOCAL_INFERENCE: ${{ steps.baked-digests.outputs.local_inference }}
-          EXISTING_HOSTED_WORKFLOW: ${{ steps.resolve-images.outputs.hosted_workflow_digest }}
-          PUSHED_HOSTED_WORKFLOW: ${{ steps.baked-digests.outputs.hosted_workflow }}
+          EXISTING_STANDARD: ${{ needs.publish.outputs.resolve_images_standard_digest }}
+          PUSHED_STANDARD: ${{ needs.publish.outputs.baked_digests_standard }}
+          EXISTING_CENTRAL: ${{ needs.publish.outputs.resolve_images_central_digest }}
+          PUSHED_CENTRAL: ${{ needs.publish.outputs.baked_digests_central }}
+          EXISTING_LOCAL_INFERENCE: ${{ needs.publish.outputs.resolve_images_local_inference_digest }}
+          PUSHED_LOCAL_INFERENCE: ${{ needs.publish.outputs.baked_digests_local_inference }}
+          EXISTING_HOSTED_WORKFLOW: ${{ needs.publish.outputs.resolve_images_hosted_workflow_digest }}
+          PUSHED_HOSTED_WORKFLOW: ${{ needs.publish.outputs.baked_digests_hosted_workflow }}
         run: |
           STANDARD_DIGEST="${EXISTING_STANDARD:-$PUSHED_STANDARD}"
           CENTRAL_DIGEST="${EXISTING_CENTRAL:-$PUSHED_CENTRAL}"
@@ -813,10 +982,10 @@ jobs:
           CENTRAL_DIGEST: ${{ steps.release-digests.outputs.central }}
           LOCAL_INFERENCE_DIGEST: ${{ steps.release-digests.outputs.local_inference }}
           HOSTED_WORKFLOW_DIGEST: ${{ steps.release-digests.outputs.hosted_workflow }}
-          STANDARD_EXISTED: ${{ steps.resolve-images.outputs.standard_exists }}
-          CENTRAL_EXISTED: ${{ steps.resolve-images.outputs.central_exists }}
-          LOCAL_INFERENCE_EXISTED: ${{ steps.resolve-images.outputs.local_inference_exists }}
-          HOSTED_WORKFLOW_EXISTED: ${{ steps.resolve-images.outputs.hosted_workflow_exists }}
+          STANDARD_EXISTED: ${{ needs.publish.outputs.resolve_images_standard_exists }}
+          CENTRAL_EXISTED: ${{ needs.publish.outputs.resolve_images_central_exists }}
+          LOCAL_INFERENCE_EXISTED: ${{ needs.publish.outputs.resolve_images_local_inference_exists }}
+          HOSTED_WORKFLOW_EXISTED: ${{ needs.publish.outputs.resolve_images_hosted_workflow_exists }}
         run: |
           promote_immutable() {
             local image="$1"
@@ -991,9 +1160,11 @@ jobs:
   # The rehearsal (dry_run: a dispatch, which is always a dry run). It names no
   # secret and cannot be handed one: it signs with the development key, which is
   # a tracked file, builds the four images from the development publication
-  # stage (checked against the development trust document), exports nothing, and
-  # builds no archive (the archives come from the official stage, whose packaging
-  # gate refuses a development signer).
+  # stage (checked against the development trust document) and pushes none. It
+  # packages the development-signed bundle archive with `--rehearsal` (the
+  # development publisher only, the rehearsal archive name) and the node
+  # archive, stages them, and hands them to the same rollover gate and to the
+  # rehearsal verifier, in the shape of the real release.
   rehearse:
     name: Rehearse the release with the development key
     needs: qualify
@@ -1001,6 +1172,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      staged_digest: ${{ steps.staged.outputs.digest }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -1048,7 +1221,7 @@ jobs:
         with:
           source: .
           files: ./docker-bake.release.hcl
-          targets: standard,central-host,local-inference,hosted-workflow
+          targets: standard,central-host,local-inference,hosted-workflow,rehearsal-bundle-artifact,node-binaries-artifact
           set: |
             standard.output=type=cacheonly
             central-host.output=type=cacheonly
@@ -1069,3 +1242,133 @@ jobs:
             CENTRAL_HOST_TAG=${{ steps.rehearsal.outputs.central_tag }}
             LOCAL_INFERENCE_TAG=${{ steps.rehearsal.outputs.local_inference_tag }}
             HOSTED_WORKFLOW_TAG=${{ steps.rehearsal.outputs.hosted_workflow_tag }}
+
+      - name: Stage the rehearsal archives
+        id: staged
+        run: |
+          digest="$(./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh stage "$RUNNER_TEMP/staged" \
+            "$RUNNER_TEMP/ryeos-release-artifacts" \
+            "$RUNNER_TEMP/ryeos-node-binaries-artifacts")"
+          echo "Staged rehearsal archives: $digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the staged rehearsal archives
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: rehearsal-staged-${{ needs.qualify.outputs.source_sha }}
+          path: ${{ runner.temp }}/staged
+          if-no-files-found: error
+          retention-days: 7
+
+  # The rehearsal's rollover gate: the same helper on the development-signed
+  # archive, trusting the development document.
+  rehearse-rollover:
+    name: Rehearse the rollover gate
+    needs: [qualify, rehearse]
+    if: ${{ inputs.dry_run }}
+    # Pinned like every host-service and process-scope job: ubuntu-latest's
+    # Rust coreutils `install` is a multi-call link that host setup's
+    # root-owned executable check refuses.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.qualify.outputs.source_sha }}
+
+      - name: Verify release source revision
+        env:
+          EXPECTED_SHA: ${{ needs.qualify.outputs.source_sha }}
+        run: |
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          if [ "$SOURCE_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Rehearsal rollover source $SOURCE_SHA differs from release source $EXPECTED_SHA"
+            exit 1
+          fi
+
+      - name: Download the staged archives
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: rehearsal-staged-${{ needs.qualify.outputs.source_sha }}
+          path: ${{ runner.temp }}/staged
+
+      - name: Check the staged archives against the building job's digest
+        env:
+          STAGED_DIGEST: ${{ needs.rehearse.outputs.staged_digest }}
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
+
+      - name: Prepare the runner
+        # A separate loop-mounted volume for the node's durable root.
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
+
+      - name: Run one service window of the staged node and its rollover
+        run: |
+          input="$TMPDIR/rollover-input"
+          mkdir -p "$input" "$TMPDIR/rollover"
+          bundle="$(find "$RUNNER_TEMP/staged/ryeos-release-artifacts" -maxdepth 1 -name 'ryeos-bundles-*.tar.gz')"
+          node="$(find "$RUNNER_TEMP/staged/ryeos-node-binaries-artifacts" -maxdepth 1 -name 'ryeos-node-*.tar.gz')"
+          [[ "$(wc -l <<<"$bundle")" == 1 && -n "$bundle" && "$(wc -l <<<"$node")" == 1 && -n "$node" ]] || {
+            echo "::error::expected one bundle archive and one node archive in the staged artifacts"; exit 1; }
+          tar -xzf "$bundle" -C "$input"
+          tar -xzf "$node" -C "$input"
+          source_root="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name 'ryeos-bundles-*')"
+          bin_dir="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name 'ryeos-node-*')/bin"
+          ./.ryeos/tools/ryeos/development/release-rollover/lib/rollover-check.sh \
+            --ryeos "$bin_dir/ryeos" \
+            --ryeosd "$bin_dir/ryeosd" \
+            --source "$source_root" \
+            --work "$TMPDIR/rollover" \
+            --bind 127.0.0.1:7499 \
+            --bound-seconds 7800 \
+            --trust-file "$PWD/.dev-keys/PUBLISHER_DEV_TRUST.toml"
+
+  # The rehearsal's last job checks what the real release would publish, and
+  # publishes nothing.
+  rehearse-verify:
+    name: Verify the rehearsal archives
+    needs: [qualify, rehearse, rehearse-rollover]
+    if: ${{ inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.qualify.outputs.source_sha }}
+
+      - name: Verify release source revision
+        env:
+          EXPECTED_SHA: ${{ needs.qualify.outputs.source_sha }}
+        run: |
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          if [ "$SOURCE_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Rehearsal verify source $SOURCE_SHA differs from release source $EXPECTED_SHA"
+            exit 1
+          fi
+
+      - name: Download the staged archives
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: rehearsal-staged-${{ needs.qualify.outputs.source_sha }}
+          path: ${{ runner.temp }}/staged
+
+      - name: Check the staged archives against the building job's digest
+        env:
+          STAGED_DIGEST: ${{ needs.rehearse.outputs.staged_digest }}
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
+
+      - name: Verify the rehearsal bundle archive
+        env:
+          VERSION: ${{ needs.qualify.outputs.version }}
+        run: |
+          dir="$RUNNER_TEMP/staged/ryeos-release-artifacts"
+          ./scripts/release/verify-bundle-artifact.sh --rehearsal \
+            --version "$VERSION" \
+            --archive "$dir/ryeos-bundles-${VERSION}-x86_64.rehearsal.tar.gz" \
+            --checksum "$dir/ryeos-bundles-${VERSION}-x86_64.rehearsal.tar.gz.sha256"

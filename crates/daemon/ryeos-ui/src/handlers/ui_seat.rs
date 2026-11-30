@@ -1062,7 +1062,6 @@ fn validate_prepared_operation(
     }
     super::ui_invocations_dispatch::validate_prepared_operation_binding(
         state,
-        &session.granted_caps,
         &attachment,
         operation,
     )
@@ -1635,7 +1634,6 @@ pub async fn handle_open(
                             let seat_project = crate::seat_project::resolve_for_binding(
                                 &state,
                                 &compiled_binding,
-                                &session.granted_caps,
                             )?;
                             candidates.push(crate::browser_session::InitialSurfaceCandidate {
                                 seed,

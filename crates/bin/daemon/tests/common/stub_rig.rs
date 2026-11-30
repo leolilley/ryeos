@@ -152,6 +152,50 @@ spend_authority:
   output_per_million: "0"
 "#
     };
+    plant_provider_file(
+        root,
+        "stub",
+        base_url,
+        signer,
+        &usage_metadata,
+        &schemas_extra,
+        &top_extra,
+        pricing,
+    )
+}
+
+/// A second, free stub provider named `name`, for a test that gives a child
+/// run its own scripted model so parent and child do not race for one
+/// script.
+pub fn plant_named_provider(
+    root: &Path,
+    name: &str,
+    base_url: &str,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
+    plant_provider_file(
+        root,
+        name,
+        base_url,
+        signer,
+        "",
+        "",
+        "",
+        "pricing:\n  explicitly_free: true\n  input_per_million: \"0\"\n  output_per_million: \"0\"\n",
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plant_provider_file(
+    root: &Path,
+    name: &str,
+    base_url: &str,
+    signer: &SigningKey,
+    usage_metadata: &str,
+    schemas_extra: &str,
+    top_extra: &str,
+    pricing: &str,
+) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
@@ -173,15 +217,30 @@ schemas:
 {schemas_extra}{top_extra}{pricing}"#
     );
     let signed = lillux::signature::sign_content(&body, signer, "#", None);
-    std::fs::write(dir.join("stub.yaml"), signed)?;
+    std::fs::write(dir.join(format!("{name}.yaml")), signed)?;
     Ok(())
 }
 
-pub fn plant_routing(root: &Path, context_window: u64, signer: &SigningKey) -> anyhow::Result<()> {
+/// The tier a rig's child stub serves, when the rig has one.
+pub const CHILD_TIER: &str = "fast";
+
+pub fn plant_routing(
+    root: &Path,
+    context_window: u64,
+    child_stub: bool,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
+    let child = if child_stub {
+        format!(
+            "  {CHILD_TIER}:\n    provider: stub_child\n    model: stub-model\n    context_window: {context_window}\n"
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
-        "tiers:\n  general:\n    provider: stub\n    model: stub-model\n    context_window: {context_window}\n"
+        "tiers:\n  general:\n    provider: stub\n    model: stub-model\n    context_window: {context_window}\n{child}"
     );
     let signed = lillux::signature::sign_content(&body, signer, "#", None);
     std::fs::write(dir.join("model_routing.yaml"), signed)?;
@@ -453,7 +512,7 @@ fn configure_phase_child(
 ) {
 }
 
-pub struct RigOptions {
+pub struct RigOptions<'a> {
     pub exec_yaml: Option<String>,
     /// The continuation runtime config, including the compaction policy.
     pub continuation_yaml: Option<String>,
@@ -462,7 +521,7 @@ pub struct RigOptions {
     /// rig's `phase_gate` observes it.
     pub phase_cut: Option<&'static str>,
     pub context_window: u64,
-    pub header_extra: &'static str,
+    pub header_extra: &'a str,
     pub limits: Option<(u64, u64)>,
     pub nap_seconds: f64,
     pub marker_sleep_seconds: u64,
@@ -495,9 +554,12 @@ pub struct RigOptions {
     /// window with a 60 s drain margin, so a planned rollover begins 180 s
     /// after the daemon starts.
     pub long_service_window: bool,
+    /// A script for a second stub, routed from the `CHILD_TIER` tier, so a
+    /// child directive on that tier has its own model.
+    pub child_script: Option<String>,
 }
 
-impl Default for RigOptions {
+impl Default for RigOptions<'_> {
     fn default() -> Self {
         Self {
             exec_yaml: None,
@@ -518,6 +580,7 @@ impl Default for RigOptions {
             spill_tools: false,
             directive_reasoning: None,
             long_service_window: false,
+            child_script: None,
         }
     }
 }
@@ -525,6 +588,8 @@ impl Default for RigOptions {
 pub struct Rig {
     pub h: DaemonHarness,
     pub stub: StubServer,
+    /// The child stub, when `RigOptions::child_script` set one.
+    pub child_stub: Option<StubServer>,
     pub project: tempfile::TempDir,
     pub aux: tempfile::TempDir,
     /// The key that signs everything planted in the fixture, for tests that
@@ -585,9 +650,14 @@ pub fn lengthen_short_service_window(state_path: &Path, node: &SigningKey) -> an
     Ok(())
 }
 
-pub async fn start_rig(script_yaml: &str, opts: RigOptions) -> anyhow::Result<Rig> {
+pub async fn start_rig(script_yaml: &str, opts: RigOptions<'_>) -> anyhow::Result<Rig> {
     let stub = StubServer::start(Script::from_yaml_str(script_yaml)?).await;
     let url = stub.base_url.clone();
+    let child_stub = match opts.child_script.as_deref() {
+        Some(script) => Some(StubServer::start(Script::from_yaml_str(script)?).await),
+        None => None,
+    };
+    let child_url = child_stub.as_ref().map(|stub| stub.base_url.clone());
     let paid_provider = opts.paid_provider;
     let graph_vault = opts.graph_vault;
     let schemas_extra = opts.provider_schemas_extra.clone();
@@ -600,33 +670,39 @@ pub async fn start_rig(script_yaml: &str, opts: RigOptions) -> anyhow::Result<Ri
     let spawn_cell: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
     let spawn_cell_tweak = spawn_cell.clone();
     let started_at = Instant::now();
-    let plant =
-        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-            register_workflow_bundles(state_path, fixture)?;
-            if long_service_window {
-                lengthen_short_service_window(state_path, &fixture.node)?;
-            }
-            if graph_vault {
-                plant_vault_with_zen_key(state_path)?;
-            }
-            register_config_fixture_bundle(
-                state_path,
-                "fixture-stub-model-config",
-                fixture,
-                |bundle_root| {
-                    plant_provider_full(
-                        bundle_root,
-                        &url,
-                        &fixture.publisher,
-                        paid_provider,
-                        &schemas_extra,
-                        &top_extra,
-                        &usage_extra,
-                        cache_tariff,
-                    )
-                },
-            )
-        };
+    let plant = move |state_path: &Path,
+                      _user: &Path,
+                      fixture: &FastFixture|
+          -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        if long_service_window {
+            lengthen_short_service_window(state_path, &fixture.node)?;
+        }
+        if graph_vault {
+            plant_vault_with_zen_key(state_path)?;
+        }
+        register_config_fixture_bundle(
+            state_path,
+            "fixture-stub-model-config",
+            fixture,
+            |bundle_root| {
+                plant_provider_full(
+                    bundle_root,
+                    &url,
+                    &fixture.publisher,
+                    paid_provider,
+                    &schemas_extra,
+                    &top_extra,
+                    &usage_extra,
+                    cache_tariff,
+                )?;
+                if let Some(child_url) = &child_url {
+                    plant_named_provider(bundle_root, "stub_child", child_url, &fixture.publisher)?;
+                }
+                Ok(())
+            },
+        )
+    };
     let (h, fixture) = DaemonHarness::start_fast_with(plant, move |cmd| {
         if let Ok(filter) = std::env::var("PROBE_RUST_LOG") {
             cmd.env("RUST_LOG", filter);
@@ -640,7 +716,12 @@ pub async fn start_rig(script_yaml: &str, opts: RigOptions) -> anyhow::Result<Ri
     let project = tempfile::tempdir()?;
     let aux = tempfile::tempdir()?;
     let root = project.path();
-    plant_routing(root, opts.context_window, &fixture.publisher)?;
+    plant_routing(
+        root,
+        opts.context_window,
+        child_stub.is_some(),
+        &fixture.publisher,
+    )?;
     if let Some(yaml) = &opts.exec_yaml {
         plant_execution(root, yaml, &fixture.publisher)?;
     }
@@ -764,6 +845,7 @@ pub async fn start_rig(script_yaml: &str, opts: RigOptions) -> anyhow::Result<Ri
     Ok(Rig {
         h,
         stub,
+        child_stub,
         project,
         aux,
         publisher: fixture.publisher.clone(),

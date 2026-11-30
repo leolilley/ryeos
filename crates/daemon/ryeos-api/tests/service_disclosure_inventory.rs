@@ -132,6 +132,7 @@ const OPERATOR_ONLY: &[&str] = &[
     "credential-profiles/delete",
     "credential-profiles/get",
     "external-content/activate",
+    "external-content/activation",
     "external-content/bind",
     "external-content/bindings",
     "external-content/bootstrap-runtime-source",

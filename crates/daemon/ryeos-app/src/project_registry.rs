@@ -350,6 +350,24 @@ pub fn live_signer_project_outcome(
     if !launcher_holds_live_write {
         return Ok(LiveSignerOutcome::NoLiveWrite);
     }
+    registered_project_outcome(app_root, node_key, trust, launcher, checkout)
+}
+
+/// The project `key`'s owner registered `checkout` as, judged from the
+/// registration alone: the part of [`live_signer_project_outcome`] after its
+/// live-write check, so it never answers `NoLiveWrite`. It states what a
+/// seat is bound to and grants nothing. Its one caller is the seat's own
+/// project judgement (`seat_authority::resolve_seat_project`);
+/// admission and every offline caller go through
+/// [`live_signer_project_outcome`], which keeps requiring live write
+/// (pinned by `admission_never_judges_by_registration_alone`).
+pub fn registered_project_outcome(
+    app_root: &Path,
+    node_key: &lillux::crypto::VerifyingKey,
+    trust: &ryeos_engine::trust::TrustStore,
+    launcher: &str,
+    checkout: &Path,
+) -> Result<LiveSignerOutcome> {
     let owner = match trust.owner_for(launcher) {
         Ok(owner) => owner,
         Err(ryeos_engine::trust::OwnerRefusal::KeyNotActive { .. }) => {

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-18T01:04:43Z:3a8478e83ceb443a7c6572140d5f2579209a2fea384323a808a5122cc29d3ac3:7BJtjqASPgcg9/KQ+nuym/eXBR00313gTopy3WVSI2+xJVAjO3xhDtIuMfgmg0Gw8B6egjwoVzSe4/jPPryjAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T22:48:38Z:74f4b3ae4d1b67b5ef6dd35dd6e24c04793a5a668a653cff265f5f605ae7364a:U3PIKvN5U1QcBsg9AzpR5OFzQAwET309B+lXe3xpaMKwXU+XxEvE+g5kkbAt6bt7DDutZyxpn+wVeW5yp5BPBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/protocols
 tags: [callbacks, auth, uds, runtime, tokens, capabilities, audit, boundary]
@@ -50,6 +50,7 @@ requests already past token validation still meet the locked lifecycle check.
 | `runtime.poll_input` | two-proof | Durable `cognition_in` write for a running thread; both proofs required. |
 | `runtime.author_item` | two-proof | Validated `ThreadAuthState` is retained and passed to the author service, which additionally requires LiveFs provenance + path-traversal checks. |
 | `runtime.get_thread` | chain-read | Rehydrate a predecessor within the same chain. Returns the slim thread + result shape; artifacts and facets are not embedded. |
+| `runtime.get_delegate` | token-only, record-authorized | `{child_thread_id}` returns `{child_thread_id, status, settled, outcome_code, result_text, truncated}` for a child the caller's chain started detached. The caller is the thread bound to the callback token, never an argument; the daemon's own record of the child's launching action (its chain and its detached mode) decides, else `{error: {code: not_your_child}}`. It is not a chain read: a detached child is its own chain. `status` and `outcome_code` come from the daemon's terminal record; `result_text` is at most 4 KiB, cut on a UTF-8 boundary, with `truncated` set. `continued` is not settled. |
 | `runtime.replay_events` | chain-read | Accepts `thread_id` or `chain_root_id`; both resolve to a chain root. An optional `event_types` list of event type names limits the replay to those types; the names are checked and an unknown one is refused. Paging and the cursor are unchanged. |
 | `runtime.get_thread_events` | chain-read | Alias of the replay handler. |
 | `runtime.read_attachment` | chain-read | `{thread_id, attachment}` returns `{media_type, byte_length, bytes_b64}` for one stored attachment. The hash must be named in `attachment_refs` by an indexed event of the caller's chain, so another chain's attachment cannot be read by guessing its hash. Meaning-blind; the runtime uses it to rebuild images on resume and continuation. |
