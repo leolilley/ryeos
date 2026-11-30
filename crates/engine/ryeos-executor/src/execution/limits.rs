@@ -55,6 +55,18 @@ pub struct LimitsConfig {
 }
 
 impl LimitsConfig {
+    /// Hold this merged config's caps under the caps of the layers below the
+    /// project. A cap set by a bundle or the node config is a ceiling: the
+    /// project layer may lower it, but a higher value, `0` (unlimited) or an
+    /// absent value never lifts it. Defaults keep their overlay; they are
+    /// clamped by the caps at launch.
+    fn within_ceiling(mut self, below_project: Option<&LimitsConfig>) -> Self {
+        if let Some(ceiling) = below_project {
+            self.caps = self.caps.within(&ceiling.caps);
+        }
+        self
+    }
+
     fn validate(&self, declaration: &RuntimeLimitsDecl) -> anyhow::Result<()> {
         self.defaults.validate("limits.defaults", declaration)?;
         self.caps.validate("limits.caps", declaration)?;
@@ -130,6 +142,55 @@ pub struct LimitCaps {
 }
 
 impl LimitCaps {
+    /// Each cap of `self` clamped by the same cap of `ceiling`, with `0` or
+    /// absence meaning unlimited on both sides (so an unlimited value takes the
+    /// ceiling, and an unlimited ceiling leaves the value alone).
+    fn within(&self, ceiling: &LimitCaps) -> LimitCaps {
+        LimitCaps {
+            turns: clamp_cap(self.turns, ceiling.turns),
+            tokens: clamp_cap(self.tokens, ceiling.tokens),
+            spend_usd: clamp_cap(self.spend_usd, ceiling.spend_usd),
+            spawns: clamp_cap(self.spawns, ceiling.spawns),
+            depth: clamp_cap(self.depth, ceiling.depth),
+            duration_seconds: clamp_cap(self.duration_seconds, ceiling.duration_seconds),
+            aggregate: AggregateLimitCaps {
+                duration_seconds: clamp_cap(
+                    self.aggregate.duration_seconds,
+                    ceiling.aggregate.duration_seconds,
+                ),
+                worker_executions: clamp_cap(
+                    self.aggregate.worker_executions,
+                    ceiling.aggregate.worker_executions,
+                ),
+                provider_contacts: clamp_cap(
+                    self.aggregate.provider_contacts,
+                    ceiling.aggregate.provider_contacts,
+                ),
+            },
+            deadline: DeadlineLimitCaps {
+                reserve_seconds: clamp_cap(
+                    self.deadline.reserve_seconds,
+                    ceiling.deadline.reserve_seconds,
+                ),
+            },
+            runtime: self
+                .runtime
+                .keys()
+                .chain(ceiling.runtime.keys())
+                .cloned()
+                .collect::<BTreeSet<String>>()
+                .into_iter()
+                .filter_map(|name| {
+                    let capped = clamp_cap(
+                        self.runtime.get(&name).copied(),
+                        ceiling.runtime.get(&name).copied(),
+                    )?;
+                    Some((name, capped))
+                })
+                .collect(),
+        }
+    }
+
     fn validate(&self, source: &str, declaration: &RuntimeLimitsDecl) -> anyhow::Result<()> {
         validate_runtime_dimensions(source, &self.runtime, declaration)?;
         Ok(())
@@ -309,6 +370,14 @@ fn clamp_runtime_dimensions<'a>(
         .collect()
 }
 
+/// A cap clamped by a ceiling cap; `None` and the zero value both mean
+/// unlimited, and an unlimited result is `None`.
+fn clamp_cap<T: Copy + PartialOrd + Default>(value: Option<T>, ceiling: Option<T>) -> Option<T> {
+    let unlimited = T::default();
+    let clamped = sentinel_clamp(value.unwrap_or(unlimited), ceiling.unwrap_or(unlimited));
+    (clamped != unlimited).then_some(clamped)
+}
+
 /// Clamp a `value` to an upper `bound`, honouring the "0 means unlimited"
 /// sentinel used at enforcement time — on BOTH sides. Used for ops caps (no cap
 /// => bound 0) and parent clamps alike. A plain `min` would let a zero bound
@@ -377,13 +446,15 @@ pub fn load_limits_config_from_loader(
     let Some(config_identity) = declaration.config_identity.as_deref() else {
         return Ok(None);
     };
-    let config = loader
-        .load_config_strict_signed::<LimitsConfig>(config_identity)
+    let snapshot = loader
+        .load_optional_config_strict_signed_with_proof::<LimitsConfig>(config_identity)
         .map_err(|e| anyhow::anyhow!("limits config: {e}"))?;
-    if let Some(config) = &config {
-        config.validate(declaration)?;
-    }
-    Ok(config)
+    let Some(config) = snapshot.value else {
+        return Ok(None);
+    };
+    let config = config.within_ceiling(snapshot.below_project.as_ref());
+    config.validate(declaration)?;
+    Ok(Some(config))
 }
 
 #[derive(Debug, Clone)]
@@ -405,7 +476,10 @@ pub fn load_limits_config_snapshot(
     let snapshot = loader
         .load_optional_config_strict_signed_with_proof::<LimitsConfig>(config_identity)
         .map_err(|error| anyhow::anyhow!("limits config: {error}"))?;
-    let config = snapshot.value.unwrap_or_default();
+    let config = snapshot
+        .value
+        .map(|config| config.within_ceiling(snapshot.below_project.as_ref()))
+        .unwrap_or_default();
     config.validate(declaration)?;
     Ok(LimitsConfigSnapshot {
         config,
@@ -430,7 +504,10 @@ pub fn load_limits_config_snapshot_under_project_authority(
             project_content,
         )
         .map_err(|error| anyhow::anyhow!("limits config: {error}"))?;
-    let config = snapshot.value.unwrap_or_default();
+    let config = snapshot
+        .value
+        .map(|config| config.within_ceiling(snapshot.below_project.as_ref()))
+        .unwrap_or_default();
     config.validate(declaration)?;
     Ok(LimitsConfigSnapshot {
         config,
@@ -1066,6 +1143,86 @@ mod tests {
         // The launch that froze the endorsed list keeps honouring it, and a
         // proof it made no longer matches the next launch's trust identity.
         assert!(loads(&endorsed));
+    }
+
+    /// A cap set in the node config is a ceiling over every project. The
+    /// project's own signed limits file may lower it; a higher value, `0`
+    /// (unlimited) or an explicit null never lifts it, and a value of the wrong
+    /// type is refused rather than read as unlimited.
+    #[test]
+    fn a_project_limits_file_cannot_raise_a_node_cap() {
+        let key = limits_test_key();
+        let node_caps = "defaults: {}\ncaps:\n  turns: 10\n  spend_usd: \"2\"\n  actions: 6\n";
+        let resolve = |project_caps: &str| {
+            let tmp = tempfile::tempdir().unwrap();
+            let project = tmp.path().join("project");
+            let node = tmp.path().join("node");
+            write_limits_config(
+                &node,
+                &lillux::signature::sign_content(node_caps, &key, "#", None),
+            );
+            write_limits_config(
+                &project,
+                &lillux::signature::sign_content(
+                    &format!("defaults: {{}}\ncaps:\n{project_caps}"),
+                    &key,
+                    "#",
+                    None,
+                ),
+            );
+            let loader = ryeos_runtime::verified_loader::VerifiedLoader::new_with_node_config(
+                project,
+                Some(node),
+                vec![],
+                &trusted_signers_for(&key),
+            )
+            .unwrap();
+            load_limits_config_from_loader(&loader, &runtime_declaration())
+                .map(|config| config.expect("both layers are present").caps)
+        };
+        let two_dollars = UsdNanos::parse_canonical("2").unwrap();
+
+        let higher = resolve("  turns: 11\n  spend_usd: \"3\"\n  actions: 7\n").unwrap();
+        assert_eq!(
+            higher.turns,
+            Some(10),
+            "a higher project cap is held to the node's"
+        );
+        assert_eq!(higher.spend_usd, Some(two_dollars));
+        assert_eq!(higher.runtime.get("actions"), Some(&6));
+
+        let unlimited = resolve("  turns: 0\n  spend_usd: \"0\"\n  actions: 0\n").unwrap();
+        assert_eq!(
+            unlimited.turns,
+            Some(10),
+            "a project 0 never makes a node cap unlimited"
+        );
+        assert_eq!(unlimited.spend_usd, Some(two_dollars));
+        assert_eq!(unlimited.runtime.get("actions"), Some(&6));
+
+        let null = resolve("  turns: ~\n  spend_usd: ~\n").unwrap();
+        assert_eq!(
+            null.turns,
+            Some(10),
+            "a project null never removes a node cap"
+        );
+        assert_eq!(null.spend_usd, Some(two_dollars));
+
+        let lower = resolve("  turns: 4\n  spend_usd: \"1\"\n  actions: 2\n").unwrap();
+        assert_eq!(lower.turns, Some(4), "a lower project cap takes effect");
+        assert_eq!(
+            lower.spend_usd,
+            Some(UsdNanos::parse_canonical("1").unwrap())
+        );
+        assert_eq!(lower.runtime.get("actions"), Some(&2));
+
+        let refused = resolve("  turns: many\n")
+            .expect_err("a wrong-typed project cap is refused, never read as unlimited")
+            .to_string();
+        assert!(
+            refused.contains("typed-parse") && refused.contains("project"),
+            "the refusal names the project file: {refused}"
+        );
     }
 
     #[test]
