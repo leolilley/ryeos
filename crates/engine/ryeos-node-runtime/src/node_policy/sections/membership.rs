@@ -116,7 +116,10 @@ pub struct MembershipSelfEnrolment {
 pub struct MembershipClass {
     pub admitted_through: Vec<AdmittedThrough>,
     pub scope_ceiling: Vec<String>,
-    pub surface: String,
+    /// The Surfaces a session of this class may open, each an exact
+    /// `surface:` ref. Opening any other Surface is refused at open and at
+    /// dispatch.
+    pub surfaces: Vec<String>,
     pub execute_allowlist: Vec<String>,
     pub runtime_cap_bundles_reviewed: Vec<String>,
     pub interpreter_products: Vec<String>,
@@ -175,8 +178,16 @@ impl MembershipClass {
                 );
             }
         }
-        if self.surface.is_empty() {
-            bail!("membership class `{id}` must name a surface");
+        if self.surfaces.is_empty() {
+            bail!("membership class `{id}` must name at least one surface");
+        }
+        for surface in &self.surfaces {
+            let name = surface.strip_prefix("surface:").unwrap_or_default();
+            if name.is_empty() || name.contains('*') {
+                bail!(
+                    "membership class `{id}` surface `{surface}` must be an exact `surface:` ref"
+                );
+            }
         }
         if self.self_enrolment.enabled {
             bail!(
@@ -291,7 +302,7 @@ mod tests {
         serde_json::json!({
             "admitted_through": ["admission_token"],
             "scope_ceiling": ["ryeos.fetch.item.*"],
-            "surface": "member-home",
+            "surfaces": ["surface:ryeos/ui/member-home"],
             "execute_allowlist": [],
             "runtime_cap_bundles_reviewed": [],
             "interpreter_products": [],
@@ -360,7 +371,7 @@ mod tests {
         for key in [
             "admitted_through",
             "scope_ceiling",
-            "surface",
+            "surfaces",
             "execute_allowlist",
             "runtime_cap_bundles_reviewed",
             "interpreter_products",
@@ -468,6 +479,33 @@ mod tests {
         let mut class = class();
         class["self_enrolment"]["enabled"] = Value::Bool(true);
         assert!(refusal(&body(class)).contains("self_enrolment"));
+    }
+
+    #[test]
+    fn surfaces_must_be_a_non_empty_list_of_exact_refs() {
+        let mut empty = class();
+        empty["surfaces"] = serde_json::json!([]);
+        assert!(refusal(&body(empty)).contains("must name at least one surface"));
+
+        for bad in [
+            "member-home",
+            "surface:",
+            "surface:ryeos/ui/*",
+            "view:ryeos/ui/member-home",
+        ] {
+            let mut class = class();
+            class["surfaces"] = serde_json::json!([bad]);
+            assert!(
+                refusal(&body(class)).contains("must be an exact `surface:` ref"),
+                "{bad} must be refused"
+            );
+        }
+
+        // The single-Surface field it replaced is refused, not read.
+        let mut old = class();
+        old.as_object_mut().unwrap().remove("surfaces");
+        old["surface"] = Value::from("member-home");
+        assert!(refusal(&body(old)).contains("unknown field"));
     }
 
     #[test]

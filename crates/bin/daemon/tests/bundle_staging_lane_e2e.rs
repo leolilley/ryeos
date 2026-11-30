@@ -280,7 +280,7 @@ async fn pull_raw(b: &DaemonHarness, publication: &Publication) -> (u16, Value) 
         b,
         "service:bundle/pull",
         json!({
-            "url": publication.url,
+            "source": publication.url,
             "node": format!("fp:{}", publication.node_fingerprint),
             "expect": publication.record_hash,
         }),

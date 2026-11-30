@@ -979,3 +979,357 @@ async fn opening_an_unregistered_project_id_is_refused_by_the_lane() -> anyhow::
     );
     Ok(())
 }
+
+// ── A seat's project lapses ─────────────────────────────────────────────────
+
+const LAPSE_SURFACE_REF: &str = "surface:acme/ui/lapse";
+/// A view whose source reads the checkout by path only.
+const LAPSE_FREE_VIEW_REF: &str = "view:acme/lapse-free";
+/// A view whose source pins the seat's project identity.
+const LAPSE_PINNED_VIEW_REF: &str = "view:acme/lapse-pinned";
+
+const LAPSE_SURFACE_BODY: &str = "name: acme-lapse\ntitle: Lapse\nversion: \"1.0.0\"\ncapabilities:\n  sources: [\"ryeos.execute.service.ui/ryeos-ui/field/project\"]\n  affordances: []\nview_sets:\n  - view_set:acme/lapse\n";
+
+const LAPSE_VIEW_SET_BODY: &str = "schema: 2\nid: lapse\ntitle: Lapse\nroot:\n  type: group\n  views: [\"view:acme/lapse-free\", \"view:acme/lapse-pinned\"]\n  active: 0\n";
+
+const LAPSE_FREE_VIEW_BODY: &str = "name: acme-lapse-free\nversion: \"1.0.0\"\ndescription: Reads the checkout by path\n\nwidget: rows\nsources:\n  default:\n    ref: service:ui/ryeos-ui/field/project\n    params: { expansions: [] }\n    collection: rows\n";
+
+const LAPSE_PINNED_VIEW_BODY: &str = "name: acme-lapse-pinned\nversion: \"1.0.0\"\ndescription: Pins the seat's project\n\nwidget: rows\nsources:\n  default:\n    ref: service:ui/ryeos-ui/field/project\n    params: { expansions: [], project: \"@session:project\" }\n    collection: rows\n";
+
+/// A checkout under `parent` that declares `name` and holds the lapse
+/// Surface, its view set and both views, signed by the operator.
+fn lapse_checkout(
+    parent: &std::path::Path,
+    directory: &str,
+    name: &str,
+    operator: &lillux::crypto::SigningKey,
+) -> std::path::PathBuf {
+    let root = parent.join(directory);
+    std::fs::create_dir_all(root.join(".ryeos")).expect("checkout .ryeos");
+    declare(&root, name);
+    write_signed(
+        &root,
+        ".ryeos/surfaces/acme/ui/lapse.yaml",
+        LAPSE_SURFACE_BODY,
+        operator,
+    );
+    write_signed(
+        &root,
+        ".ryeos/view_sets/acme/lapse.yaml",
+        LAPSE_VIEW_SET_BODY,
+        operator,
+    );
+    write_signed(
+        &root,
+        ".ryeos/views/acme/lapse-free.yaml",
+        LAPSE_FREE_VIEW_BODY,
+        operator,
+    );
+    write_signed(
+        &root,
+        ".ryeos/views/acme/lapse-pinned.yaml",
+        LAPSE_PINNED_VIEW_BODY,
+        operator,
+    );
+    root.canonicalize().expect("canonical checkout")
+}
+
+/// Make `root`'s tree declare the project name `name`.
+fn declare(root: &std::path::Path, name: &str) {
+    std::fs::write(root.join(".ryeos/manifest.yaml"), format!("name: {name}\n"))
+        .expect("declare the project name");
+}
+
+/// Apply one `node.project.*` verb with the operator key, the way
+/// `ryeos project register|unregister` does: an offline operation, so the
+/// node is stopped for it and started again after.
+async fn apply_project_verb(
+    harness: &mut DaemonHarness,
+    operator: &lillux::crypto::SigningKey,
+    operation: &str,
+    checkouts: &[&std::path::Path],
+) -> anyhow::Result<()> {
+    use ryeos_node::offline_operation::BareHost;
+    use ryeos_node::offline_operation::apply::{LocalDraft, apply_local};
+    harness.kill_daemon().await?;
+    for checkout in checkouts {
+        apply_local(
+            &harness.state_path,
+            &BareHost,
+            operator,
+            LocalDraft {
+                operation: operation.to_owned(),
+                arguments: json!({ "path": checkout.to_str().expect("utf-8 checkout") }),
+                inputs: std::collections::BTreeMap::new(),
+                expected_result: std::collections::BTreeMap::new(),
+            },
+        )?;
+    }
+    harness.respawn_with(|_| {}).await
+}
+
+/// A claimed seat minted on `checkout`, with the lapse Surface opened through
+/// the presentation's open-surface operation. Returns the seat and the opened
+/// Surface's attachment.
+async fn seat_with_lapse_surface(
+    harness: &DaemonHarness,
+    checkout: &std::path::Path,
+) -> anyhow::Result<(Seat, UiBindingAttachmentCoordinate)> {
+    let (session_id, root) = mint_session(harness, Some(checkout)).await?;
+    let producer = claim_producer(harness, &session_id, &root).await?;
+    let current = session_current(harness, &session_id).await?;
+    let bounds = descriptor_of(&current, root["binding_attachment_id"].as_str().unwrap())
+        ["binding_request_bounds"]
+        .clone();
+    let mut seat = Seat {
+        session_id,
+        producer,
+        root: root.clone(),
+        bounds,
+        next_engine_seq: 0,
+    };
+    let presentation_id = PresentationId::try_new(seat.presentation_id().to_owned())
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let origin = RyeOsViewInstanceKey::shared_dialog(&presentation_id, "surfaces")
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let admission = seat.prepared_operation(
+        json!({
+            "kind": "admission",
+            "purpose": "open_surface",
+            "surface_open_target": {
+                "selection": {"kind": "authored", "surface_ref": LAPSE_SURFACE_REF},
+                "placement": {"kind": "new_surface"},
+            },
+            "particular_selection": null,
+            "invocation_origin": origin,
+            "request": {
+                "binding_attachment_id": root["binding_attachment_id"],
+                "binding_generation": root["binding_generation"],
+                "binding_digest": root["binding_digest"],
+                "coordinate": {
+                    "kind": "affordance",
+                    "view_ref": "view:ryeos/surfaces/list",
+                    "affordance_id": "open",
+                },
+                "payload": {"kind": "selection", "record": {"canonical_ref": LAPSE_SURFACE_REF}},
+            },
+            "success_notice": null,
+        }),
+        "00000000-0000-4000-8000-0000000000aa",
+    );
+    seat.append(harness, &[(PREPARED, serde_json::to_value(&admission)?)])
+        .await?;
+    let (status, dispatched) = cookie_post(
+        harness,
+        "/ui/api/invocations/dispatch",
+        &seat.session_id,
+        json!({
+            "presentation_operation_id": admission.operation_id,
+            "producer": seat.producer,
+            "binding": admission.admission().expect("admission body").request,
+        }),
+    )
+    .await?;
+    anyhow::ensure!(
+        status == StatusCode::OK,
+        "open the lapse Surface: {dispatched}"
+    );
+    let opened = locate(&dispatched, "ui_transition");
+    seat.append(
+        harness,
+        &[(
+            COMPLETED,
+            json!({"operation_id": admission.operation_id, "result": opened}),
+        )],
+    )
+    .await?;
+    let attachment = coordinate_of(&opened["ui_transition"]["attachment"]);
+    Ok((seat, attachment))
+}
+
+/// Dispatch the default source of `view_ref` on `attachment`.
+async fn dispatch_source(
+    harness: &DaemonHarness,
+    seat: &Seat,
+    attachment: &UiBindingAttachmentCoordinate,
+    view_ref: &str,
+) -> anyhow::Result<(StatusCode, Value)> {
+    cookie_post(
+        harness,
+        "/ui/api/invocations/dispatch",
+        &seat.session_id,
+        json!({
+            "producer": seat.producer,
+            "binding": {
+                "binding_attachment_id": attachment.binding_attachment_id,
+                "binding_generation": attachment.binding_generation,
+                "binding_digest": attachment.binding_digest,
+                "coordinate": {"kind": "source", "view_ref": view_ref, "channel": "default"},
+                "payload": {"kind": "source_parameters", "params": {"expansions": []}},
+            },
+        }),
+    )
+    .await
+}
+
+/// The project state `attachment` records in the session, as the session's
+/// current descriptor carries it.
+async fn recorded_seat_project(
+    harness: &DaemonHarness,
+    seat: &Seat,
+    attachment: &UiBindingAttachmentCoordinate,
+) -> anyhow::Result<Value> {
+    let current = session_current(harness, &seat.session_id).await?;
+    Ok(descriptor_of(&current, &attachment.binding_attachment_id)["seat_project"].clone())
+}
+
+/// Assert `seat_project` states the project named `name`.
+fn assert_states(seat_project: &Value, name: &str) {
+    assert_eq!(seat_project["state"], "stated", "{seat_project}");
+    let project = seat_project["project"].as_str().expect("stated project");
+    assert!(
+        project.starts_with("pid:v1:") && project.ends_with(&format!("/{name}")),
+        "the seat states {name}: {project}"
+    );
+}
+
+/// A refusal carrying the typed marker code `code`.
+fn assert_marker_refusal(status: StatusCode, refused: &Value, code: &str) {
+    assert_eq!(status, StatusCode::CONFLICT, "typed refusal: {refused}");
+    assert!(
+        refused.to_string().contains(&format!("\"{code}\"")),
+        "the refusal carries the code {code}: {refused}"
+    );
+}
+
+/// While the node runs, the checkout behind a seat is renamed. The seat's
+/// project is judged again on every read: a source that pins the project is
+/// refused with the typed code at once, the seat's recorded project moves
+/// only at the next revise, and a source that reads the checkout by path
+/// keeps working on the same binding.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_seat_loses_its_project_when_the_checkout_renames_it() -> anyhow::Result<()> {
+    let (mut harness, fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {}).await?;
+    let operator = fixture.user.clone();
+    let work = tempfile::tempdir()?;
+    let checkout = lapse_checkout(work.path(), "lapse", "lapse-first", &operator);
+    apply_project_verb(
+        &mut harness,
+        &operator,
+        "node.project.register",
+        &[&checkout],
+    )
+    .await?;
+
+    let (seat, attachment) = seat_with_lapse_surface(&harness, &checkout).await?;
+    assert_states(
+        &recorded_seat_project(&harness, &seat, &attachment).await?,
+        "lapse-first",
+    );
+
+    // The checkout now declares another name; the registration still names
+    // the first.
+    declare(&checkout, "lapse-renamed");
+
+    // (a) A source that pins the project is refused with the typed code.
+    let (status, refused) =
+        dispatch_source(&harness, &seat, &attachment, LAPSE_PINNED_VIEW_REF).await?;
+    assert_marker_refusal(status, &refused, "checkout_name_changed");
+
+    // (b) The recorded project is unchanged until the seat revises.
+    assert_states(
+        &recorded_seat_project(&harness, &seat, &attachment).await?,
+        "lapse-first",
+    );
+
+    // (d) A source that reads the checkout by path still answers on the same,
+    // unrevised binding.
+    let (status, answered) =
+        dispatch_source(&harness, &seat, &attachment, LAPSE_FREE_VIEW_REF).await?;
+    assert_eq!(status, StatusCode::OK, "path-only source: {answered}");
+
+    // (c) The revise carries the absence.
+    let (status, revised) = cookie_post(
+        &harness,
+        "/ui/api/session/attachments/revise",
+        &seat.session_id,
+        json!({
+            "presentation_id": seat.presentation_id(),
+            "binding_attachment_id": attachment.binding_attachment_id,
+            "binding_generation": attachment.binding_generation,
+            "binding_digest": attachment.binding_digest,
+        }),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "revise: {revised}");
+    let revised = locate(&revised, "revised");
+    assert_eq!(revised["revised"], true, "{revised}");
+    assert_eq!(
+        revised["attachment"]["seat_project"],
+        json!({"state": "absent", "absence": "checkout_name_changed"}),
+        "{revised}"
+    );
+    Ok(())
+}
+
+/// `node.project.unregister` applies only to a stopped node, so a seat never
+/// outlives it: the session ends with the daemon. A new seat on the
+/// unregistered checkout states the typed absence and a source that pins the
+/// project is refused with it, while a seat on a checkout that is still
+/// registered states its project across the same restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn unregistering_through_the_node_route_ends_the_seat_and_a_new_seat_states_the_absence()
+-> anyhow::Result<()> {
+    let (mut harness, fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {}).await?;
+    let operator = fixture.user.clone();
+    let work = tempfile::tempdir()?;
+    let leaving = lapse_checkout(work.path(), "leaving", "lapse-leaving", &operator);
+    let staying = lapse_checkout(work.path(), "staying", "lapse-staying", &operator);
+    apply_project_verb(
+        &mut harness,
+        &operator,
+        "node.project.register",
+        &[&leaving, &staying],
+    )
+    .await?;
+
+    let (before, before_attachment) = seat_with_lapse_surface(&harness, &leaving).await?;
+    assert_states(
+        &recorded_seat_project(&harness, &before, &before_attachment).await?,
+        "lapse-leaving",
+    );
+
+    apply_project_verb(
+        &mut harness,
+        &operator,
+        "node.project.unregister",
+        &[&leaving],
+    )
+    .await?;
+
+    // The seat ended with the daemon.
+    assert!(
+        session_current(&harness, &before.session_id).await.is_err(),
+        "the old session is gone"
+    );
+
+    // A new seat on the unregistered checkout states the absence, and a
+    // source that pins the project is refused with it.
+    let (after, after_attachment) = seat_with_lapse_surface(&harness, &leaving).await?;
+    assert_eq!(
+        recorded_seat_project(&harness, &after, &after_attachment).await?,
+        json!({"state": "absent", "absence": "unregistered"})
+    );
+    let (status, refused) =
+        dispatch_source(&harness, &after, &after_attachment, LAPSE_PINNED_VIEW_REF).await?;
+    assert_marker_refusal(status, &refused, "unregistered");
+
+    // The control: the checkout still registered states its project after the
+    // same restart, so the absence comes from the unregister.
+    let (kept, kept_attachment) = seat_with_lapse_surface(&harness, &staying).await?;
+    assert_states(
+        &recorded_seat_project(&harness, &kept, &kept_attachment).await?,
+        "lapse-staying",
+    );
+    Ok(())
+}

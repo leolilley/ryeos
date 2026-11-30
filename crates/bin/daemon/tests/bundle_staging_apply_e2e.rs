@@ -167,7 +167,7 @@ async fn pull(b: &DaemonHarness, publication: &Publication) -> String {
         b,
         "service:bundle/pull",
         json!({
-            "url": publication.url,
+            "source": publication.url,
             "node": format!("fp:{}", publication.node_fingerprint),
             "expect": publication.record_hash,
         }),
@@ -854,7 +854,7 @@ async fn the_caps_a_node_stages_under_are_the_ones_its_signed_policy_states() {
     let (a, a_fixture) = start_publisher().await;
     let publication = publish(&a, &a_fixture).await;
     let pull_request = json!({
-        "url": publication.url,
+        "source": publication.url,
         "node": format!("fp:{}", publication.node_fingerprint),
         "expect": publication.record_hash,
     });
