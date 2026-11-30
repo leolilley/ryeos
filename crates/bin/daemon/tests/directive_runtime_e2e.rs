@@ -826,6 +826,16 @@ async fn e2e_directive_operator_follow_up_successor_completes() {
     // same-node continuation's.
     assert_one_job_attestation(&h, &first.chain_root_id, &first_id).await;
     assert_one_job_attestation(&h, &first.chain_root_id, &successor_id).await;
+    // Each attestation verifies against the node's pin, the continuation's
+    // included: its record carries the launch driver the attestation signs.
+    let operator = h.user_key.clone().expect("fast fixture operator key");
+    let node = fixture.node.verifying_key();
+    for thread_id in [&first_id, &successor_id] {
+        let (status, served) = attestation_as(&h, &operator, thread_id).await;
+        assert_eq!(status, reqwest::StatusCode::OK, "{served:#}");
+        let report = verify_served_attestation(&served, &node);
+        assert!(report.verified(), "{thread_id}: {report:#?}");
+    }
 
     drop(project);
     drop(mock);

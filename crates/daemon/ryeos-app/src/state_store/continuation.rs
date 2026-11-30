@@ -966,14 +966,21 @@ impl StateStore {
         // The successor becomes observable with its creation record and complete
         // authoritative launch audit in the same signed chain head. ResumeContext
         // was seeded above, so every visible successor is immediately relaunchable.
+        // A launched successor records the launch driver it runs with, as a
+        // root's birth does; on a remote adoption this is the target-authored
+        // seed's driver, the one the target signs in its attestation.
+        let mut successor_payload = json!({
+            "kind": &successor.kind,
+            "item_ref": &successor.item_ref,
+            "continuation_from": source_thread_id,
+        });
+        if let Some(kind) = successor_meta.launch_driver {
+            ryeos_state::backend_stamp::stamp(&mut successor_payload, kind)?;
+        }
         let successor_event = NewEventRecord {
             event_type: "thread_created".to_string(),
             storage_class: "indexed".to_string(),
-            payload: json!({
-                "kind": &successor.kind,
-                "item_ref": &successor.item_ref,
-                "continuation_from": source_thread_id,
-            }),
+            payload: successor_payload,
         };
         let mut successor_events = Vec::with_capacity(initial_events.len() + 1);
         successor_events.push(successor_event);
@@ -1326,14 +1333,22 @@ impl StateStore {
             }
         }
 
+        // A launched successor records the launch driver it runs with.
+        let mut successor_payload = json!({
+            "kind": &successor.kind,
+            "item_ref": &successor.item_ref,
+            "continuation_from": source_thread_id,
+        });
+        if let Some(kind) = effective_launch_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.launch_driver)
+        {
+            ryeos_state::backend_stamp::stamp(&mut successor_payload, kind)?;
+        }
         let successor_event = NewEventRecord {
             event_type: "thread_created".to_string(),
             storage_class: "indexed".to_string(),
-            payload: json!({
-                "kind": &successor.kind,
-                "item_ref": &successor.item_ref,
-                "continuation_from": source_thread_id,
-            }),
+            payload: successor_payload,
         };
         let mut successor_events = Vec::with_capacity(initial_events.len() + 1);
         successor_events.push(successor_event);
