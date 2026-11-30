@@ -8883,11 +8883,54 @@ pub(crate) fn engine_error_in_context(
     }
 }
 
+/// Judge a validated plan's command by the node's interpreter rule, as a
+/// restart-recoverable launch's command capture would, so validate refuses
+/// what launch refuses. Only the live and projectless cases are judged, with
+/// the project root capture is given; a content-addressed project is judged
+/// by capture against its materialised workspace. A command that cannot be
+/// canonicalised here is left for capture to report.
+fn refuse_interpreter_outside_runtime_surfaces(
+    resolved: &ResolvedExecutionRequest,
+    plan: &ryeos_engine::contracts::ExecutionPlan,
+) -> Result<()> {
+    let Some(ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. }) =
+        plan.nodes.first()
+    else {
+        return Ok(());
+    };
+    if spec.verified_command.is_some()
+        || ryeos_engine::external_content::parse_realization_command_ref(&spec.cmd)?.is_some()
+    {
+        return Ok(());
+    }
+    let project_root = match &resolved.plan_context.project_context {
+        ProjectContext::LocalPath { path } => Some(path.as_path()),
+        ProjectContext::None => None,
+        ProjectContext::SnapshotHash { .. } | ProjectContext::ProjectRef { .. } => return Ok(()),
+    };
+    let command = Path::new(&spec.cmd);
+    let Ok((canonical, origin)) =
+        ryeos_engine::isolation::classify_command_origin(command, project_root)
+    else {
+        return Ok(());
+    };
+    if origin == ryeos_engine::isolation::CommandOrigin::NotAdmitted {
+        return Err(ryeos_engine::error::EngineError::InterpreterNotAdmitted {
+            command: command.to_path_buf(),
+            canonical,
+            rule: ryeos_engine::error::InterpreterRule::OutsideRuntimeSurfaces,
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// Run verify → trust → build_plan without spawning.
 pub fn validate_item(
     engine: &Engine,
     resolved: &ResolvedExecutionRequest,
     isolation: &ryeos_engine::isolation::IsolationRuntime,
+    lifecycle_authority: &ryeos_state::objects::ExecutionLifecycleAuthority,
 ) -> Result<ValidatedItem> {
     let verified = verified_execution_subject(engine, resolved)?;
     let plan = build_execution_plan_for_request(
@@ -8898,6 +8941,11 @@ pub fn validate_item(
         None,
         ryeos_engine::isolation::IsolationFilesystemAuthorityCeiling::NodePolicy,
     )?;
+    if lifecycle_authority.recovery
+        == ryeos_state::objects::ExecutionRecoveryAuthority::RestartRecoverable
+    {
+        refuse_interpreter_outside_runtime_surfaces(resolved, &plan)?;
+    }
 
     Ok(ValidatedItem {
         trust_class: verified.trust_class,

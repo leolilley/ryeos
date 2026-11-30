@@ -1138,12 +1138,14 @@ async fn dispatch_tool_subprocess(
         let resolved_clone = resolved.clone();
         let workspace_lifeline = provenance.workspace_lifeline();
         let validation_isolation = state.isolation.clone();
+        let validation_lifecycle = request.lifecycle_authority;
         let validated = tokio::task::spawn_blocking(move || {
             let _workspace_lifeline = workspace_lifeline;
             ryeos_app::thread_lifecycle::validate_item(
                 &validation_engine,
                 &resolved_clone,
                 validation_isolation.as_ref(),
+                &validation_lifecycle,
             )
         })
         .await

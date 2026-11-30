@@ -2,7 +2,9 @@
 //! project and the system runtime surface (a virtual environment elsewhere,
 //! or a project `.venv` link that resolves outside) is refused with the typed
 //! code `interpreter_not_admitted`, naming the path and the rule, instead of
-//! the generic `subprocess_run_failed`.
+//! the generic `subprocess_run_failed`, both by a launch and by a
+//! validate-only request, which judges the plan's command the way launch's
+//! command capture does.
 
 use ryeosd::test_support as common;
 
@@ -74,6 +76,26 @@ async fn launch(h: &DaemonHarness, item_ref: &str, project: &Path) -> (reqwest::
     .expect("post /execute")
 }
 
+async fn validate(
+    h: &DaemonHarness,
+    item_ref: &str,
+    project: &Path,
+) -> (reqwest::StatusCode, Value) {
+    h.post_json(
+        "/execute",
+        json!({
+            "item_ref": item_ref,
+            "ref_bindings": {},
+            "project_path": project,
+            "parameters": {},
+            "validate_only": true,
+            "execution_policy": ExecutionPolicy::local_live(ExecutionResponse::Wait),
+        }),
+    )
+    .await
+    .expect("post validate-only /execute")
+}
+
 fn assert_not_admitted(status: reqwest::StatusCode, body: &Value, path: &Path, what: &str) {
     assert_eq!(
         status,
@@ -116,6 +138,8 @@ async fn a_python_tool_on_a_venv_interpreter_outside_the_surfaces_is_refused_typ
     let project = project(&h, "interp-venv-project");
     plant(&project, "py", "py", PYTHON_TOOL, &fixture.user);
 
+    let (status, body) = validate(&h, "tool:interpcheck/py", &project).await;
+    assert_not_admitted(status, &body, &interpreter, "validating a venv interpreter");
     let (status, body) = launch(&h, "tool:interpcheck/py", &project).await;
     assert_not_admitted(status, &body, &interpreter, "a venv interpreter");
 }
@@ -138,6 +162,13 @@ async fn a_project_venv_link_to_an_outside_interpreter_is_refused_typed() {
     );
     plant(&project, "linked", "yaml", &tool, &fixture.user);
 
+    let (status, body) = validate(&h, "tool:interpcheck/linked", &project).await;
+    assert_not_admitted(
+        status,
+        &body,
+        &link,
+        "validating a project venv link to an outside interpreter",
+    );
     let (status, body) = launch(&h, "tool:interpcheck/linked", &project).await;
     assert_not_admitted(
         status,
