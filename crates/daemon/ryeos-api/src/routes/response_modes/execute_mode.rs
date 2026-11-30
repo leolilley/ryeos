@@ -2993,7 +2993,7 @@ mod tests {
         let failure = || {
             Err(RouteDispatchError::Structured {
                 code: "launch_refused".to_owned(),
-                status: StatusCode::BAD_REQUEST,
+                status: 400,
                 body: json!({"detail": format!("provider said {SECRET}")}),
                 thread_id: None,
             })

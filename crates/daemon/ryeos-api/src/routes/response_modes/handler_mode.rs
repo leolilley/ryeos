@@ -1680,7 +1680,7 @@ mod tests {
         let floor = SecretFloor::from_values(vec![SECRET.to_owned()]);
         let structured = || RouteDispatchError::Structured {
             code: "handler_refused".to_owned(),
-            status: axum::http::StatusCode::BAD_REQUEST,
+            status: 400,
             body: serde_json::json!({"detail": format!("token {SECRET}")}),
             thread_id: None,
         };
