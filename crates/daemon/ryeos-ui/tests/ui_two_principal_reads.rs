@@ -807,7 +807,15 @@ struct UsageFixture {
 fn two_principals_with_usage(tag: &str) -> UsageFixture {
     let (state_dir, store_owner, state) = test_state::build_test_state();
     let checkout = tempfile::TempDir::new().unwrap();
-    let attributed = ryeos_ui::handlers::ui_usage::ui_usage_subject(None);
+    let beta_seat = seat_on(&state, BETA, checkout.path());
+    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
+    // Work launched from a seat is attributed to the subject of the project
+    // the seat acts on, the same subject the activity read summarises.
+    let project = ryeos_ui::seat_auth::SeatCaller::Attachment(beta_seat.clone())
+        .project_query_identity()
+        .expect("seat project identity")
+        .map(|path| path.to_string_lossy().into_owned());
+    let attributed = ryeos_ui::handlers::ui_usage::ui_usage_subject(project.as_deref());
     for (principal, prefix, input, output, nanos) in [
         (ALPHA, "T-alpha", 100, 10, 1_500_000_000),
         (BETA, "T-beta", 7, 3, 500_000_000),
@@ -823,8 +831,6 @@ fn two_principals_with_usage(tag: &str) -> UsageFixture {
         );
         append_usage(&state, &thread_id, input, output, nanos);
     }
-    let beta_seat = seat_on(&state, BETA, checkout.path());
-    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
     UsageFixture {
         state: Arc::new(state),
         beta_seat,
