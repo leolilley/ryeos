@@ -4049,6 +4049,10 @@ async fn run(
 
     let config_sources = cli.to_sources();
     let selected_app_root = Config::selected_app_root(&config_sources)?;
+    // A node whose app root holds only the superseded control directory is
+    // refused before anything is locked, created or written: the daemon never
+    // renames it and never starts a fresh node beside it.
+    ryeos_engine::control_directory::refuse_superseded_control_directory(&selected_app_root)?;
     // This runs as the node account. Host association is not permission to
     // interpret user-owned node configuration while privileged, nor a reason
     // to require administrator-owned ancestors above an ordinary app root.

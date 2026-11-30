@@ -57,6 +57,21 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     // 2. App root
     let app_root = discover_app_root();
 
+    // A node app root or project whose only control directory is the
+    // superseded one is refused before any command reads or writes it. The CLI
+    // never renames it.
+    ryeos_engine::control_directory::refuse_superseded_control_directory(&app_root).map_err(
+        |refused| CliError::Local {
+            detail: refused.to_string(),
+        },
+    )?;
+    let project_root = match &cli.project {
+        Some(path) => path.clone(),
+        None => std::env::current_dir()?,
+    };
+    ryeos_engine::control_directory::refuse_superseded_control_directory(&project_root)
+        .map_err(|refused| CliError::ProjectResolution(refused.to_string()))?;
+
     // Help is presentation, including for lifecycle commands. Intercept it
     // before Clap's local parsers so every command shares the semantic model.
     if let Some(help_idx) = cli.rest.iter().position(|t| t == "--help" || t == "-h") {

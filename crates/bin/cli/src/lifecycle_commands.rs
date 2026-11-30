@@ -2873,6 +2873,22 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         }
     }
 
+    // 1c. The control directory. A root with only the superseded name never
+    //     reaches here (the CLI refuses it at start); with both, the current
+    //     one is the node's and the old one is ignored, never renamed.
+    let control = ryeos_engine::control_directory::ControlDirectories::observe(&config.app_root);
+    if control.both() {
+        checks.push(check(
+            "control_directory",
+            WARN,
+            serde_json::json!({
+                "current": ryeos_engine::AI_DIR,
+                "superseded": ryeos_engine::control_directory::SUPERSEDED_CONTROL_DIR,
+                "note": "both are present; the node reads only the current one and ignores the superseded one, which RyeOS never renames or removes",
+            }),
+        ));
+    }
+
     // 2. Lifecycle status + binary/metadata skew (the stale-daemon detection
     //    `ryeos node status` warns about, as a first-class check).
     let mut daemon_running = false;

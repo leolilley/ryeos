@@ -7,6 +7,7 @@ pub mod bundle_requirement;
 pub mod composers;
 pub mod config_loading;
 pub mod contracts;
+pub mod control_directory;
 pub mod dispatch;
 pub mod effective_validators;
 pub mod engine;
