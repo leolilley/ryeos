@@ -660,11 +660,21 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
         );
     // A run whose chain continued closes when the chain's head ends, which
     // the launch that began it does not see. Close those first so their step
-    // outputs stop being held. A failure here only keeps more roots.
+    // outputs stop being held. A failure here only keeps more roots. A root
+    // thread that does not exist yet is a launch in flight (its record is
+    // written before the pre-minted thread is created), so only boot, when no
+    // launch can be in flight, closes a run whose root is absent.
     if let Err(error) = release_records.reconcile_runs(|root_thread_id| {
-        ryeos_app::bundle_publication::release_records::release_run_root_thread(
-            &state.threads,
-            root_thread_id,
+        Ok(
+            match ryeos_app::bundle_publication::release_records::release_run_root_thread(
+                &state.threads,
+                root_thread_id,
+            )? {
+                ryeos_app::bundle_publication::release_records::RunRootThread::Absent => {
+                    ryeos_app::bundle_publication::release_records::RunRootThread::Unfinished
+                }
+                thread => thread,
+            },
         )
     }) {
         tracing::warn!(
