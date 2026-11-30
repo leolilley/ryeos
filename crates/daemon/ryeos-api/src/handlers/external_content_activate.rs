@@ -2372,8 +2372,7 @@ fn settle_retryable_attempt_failure(
     attempt_id: &str,
     detail: String,
 ) -> Result<bool> {
-    let latest = state
-        .state_store
+    let latest = state_store
         .with_state_db(|db| db.get_sync_job(job_id))?
         .context("managed activation job disappeared before failure settlement")?;
     let terminal = latest.attempts_exhausted();
