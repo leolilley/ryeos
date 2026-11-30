@@ -2077,7 +2077,7 @@ mod tests {
             json!({"kind": "bundle_event", "schema": 1}),
             json!({
                 "kind": "project_snapshot",
-                "schema": crate::objects::ProjectSnapshot::SCHEMA - 1,
+                "schema": crate::objects::ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA - 1,
                 "project_tree_hash": h("11"),
                 "effective_policy_hash": h("12"),
                 "message": null,
@@ -2095,6 +2095,20 @@ mod tests {
                 "current kind must pass its complete typed validator: {value}"
             );
         }
+        // A head of the superseded layout is kept history: closure walks it for
+        // its links, while every launch reader refuses it.
+        let superseded = json!({
+            "kind": "project_snapshot",
+            "schema": crate::objects::ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA,
+            "project_tree_hash": h("11"),
+            "effective_policy_hash": h("12"),
+            "message": null,
+            "parent_hashes": [],
+            "created_at": "2026-07-14T00:00:00Z",
+            "source": "manual_push"
+        });
+        assert!(validate_current_object(&superseded).is_ok());
+        assert!(crate::objects::ProjectSnapshot::from_value(&superseded).is_err());
     }
 
     #[test]
