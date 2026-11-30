@@ -8198,7 +8198,9 @@ fn refuse_integrated_evaluator_differs(
     original: &Value,
     integrated: &Value,
 ) -> Result<(), HandlerError> {
-    let item_ref = |identity: &Value| identity.get("item_ref").and_then(Value::as_str);
+    fn item_ref(identity: &Value) -> Option<&str> {
+        identity.get("item_ref").and_then(Value::as_str)
+    }
     let config = |identity: &Value| {
         identity
             .get("base_config_digest")
