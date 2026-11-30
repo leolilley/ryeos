@@ -3058,8 +3058,12 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // under), so an epoch-148 store holds launch rows without them, which the
 // strict launch decode refuses. The same
 // cut gives `runtime_action_intent` the `birth_refusal` column, written once
-// by startup reconcile when a detached child cannot be born. An epoch-148
-// store is a predecessor and is reset without decoding:
+// by startup reconcile when a detached child cannot be born. The same cut
+// carries directive delegation: a directive whose signed header declares
+// `delegates` records each settled delegate as the harness-input kind
+// `delegate_done_turn_<t>_seq_<n>` (origin `delegate`), which a resumed run
+// replays exactly once from the chain's record; no column changes for it. An
+// epoch-148 store is a predecessor and is reset without decoding:
 // `--schema-cut-from 148 --schema-cut-to 149`.
 const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 149;
 
