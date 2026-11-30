@@ -188,8 +188,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     // The project the seat states, judged now from the seat key's live
     // registration. It rides the descriptor as display data; later acts
     // judge the project again in their own checks.
-    let seat_project =
-        crate::seat_project::resolve_for_binding(&state, &compiled_binding)?;
+    let seat_project = crate::seat_project::resolve_for_binding(&state, &compiled_binding)?;
     let launch_ctx = LaunchContext {
         compiled_binding: std::sync::Arc::new(compiled_binding),
         presentation,

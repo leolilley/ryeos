@@ -726,8 +726,7 @@ pub async fn handle_revise(
     // The successor generation carries the project this seat states now. A
     // change in that state alone, with the same compiled binding, still
     // publishes a successor, so the chip updates on the next rebind.
-    let seat_project =
-        crate::seat_project::resolve_for_binding(&state, &binding)?;
+    let seat_project = crate::seat_project::resolve_for_binding(&state, &binding)?;
     if binding.binding_digest == from.binding_digest && seat_project == old.seat_project {
         return Ok(json!({"revised":false,"attachment":from}));
     }

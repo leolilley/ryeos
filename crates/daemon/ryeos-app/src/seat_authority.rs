@@ -196,7 +196,9 @@ fn seat_state_from_outcome(
     outcome: LiveSignerOutcome,
 ) -> Result<SeatProjectState> {
     Ok(match outcome {
-        LiveSignerOutcome::Stated(current) if recorded.is_none_or(|recorded| &current == recorded) => {
+        LiveSignerOutcome::Stated(current)
+            if recorded.is_none_or(|recorded| &current == recorded) =>
+        {
             SeatProjectState::Stated(current)
         }
         LiveSignerOutcome::Stated(_) | LiveSignerOutcome::NotRegistered => {

@@ -223,8 +223,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     // a request or durable row.
     let project_marker = crate::seat_auth::attachment_project_query_identity(&attachment)?
         .map(|path| path.to_string_lossy().into_owned());
-    let markers =
-        SessionMarkers::for_attachment(&state, &attachment, project_marker.as_deref());
+    let markers = SessionMarkers::for_attachment(&state, &attachment, project_marker.as_deref());
     let mut bound = resolve_binding_request(&attachment, &req, &markers)?;
     let item_ref = bound.target.identity.canonical_ref.clone();
     // Every read passes the node's seat read policy: parameters are pinned and
@@ -343,11 +342,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
             (Some(_), Some(operation_id)) => {
                 let operation =
                     ingress.require_prepared(&state, &session, &producer, operation_id, &req)?;
-                validate_prepared_operation_binding(
-                    &state,
-                    &attachment,
-                    &operation,
-                )?;
+                validate_prepared_operation_binding(&state, &attachment, &operation)?;
                 if bound
                     .params
                     .get("creation_request_id")
@@ -3115,7 +3110,9 @@ mod tests {
             format!("fp:{}", operator.fingerprint)
         };
         let scopes = vec!["ryeos.execute.service.*".to_owned()];
-        assert!(!ryeos_app::project_registry::holds_live_project_write(&state, &scopes));
+        assert!(!ryeos_app::project_registry::holds_live_project_write(
+            &state, &scopes
+        ));
         let mut launch = crate::test_support::launch_context(
             "surface:ryeos/ui/base",
             Some(&canonical.to_string_lossy()),
@@ -3134,14 +3131,20 @@ mod tests {
         let (session_id, token) = crate::test_support::mint_launch(&state, launch);
         let ui = get_ui_state(&state).expect("UI state");
         ui.browser_sessions.consume_launch_token(&token);
-        let session = ui.browser_sessions.get_session(&session_id).expect("session");
+        let session = ui
+            .browser_sessions
+            .get_session(&session_id)
+            .expect("session");
         let attachment = session.attachments[&session.root_attachment_id].clone();
 
         // (A) unchanged: the seal states no identity, and a thread reader
         // built from it is absent, as on a node before this change.
         let sealed = &attachment.compiled_binding.binding.signer_project;
         assert!(
-            matches!(sealed, ryeos_state::project_identity::LogicalProject::Absent(_)),
+            matches!(
+                sealed,
+                ryeos_state::project_identity::LogicalProject::Absent(_)
+            ),
             "{sealed:?}"
         );
         assert_eq!(
@@ -3155,8 +3158,7 @@ mod tests {
         // `@session:project`. The marker names an identity the same key could
         // name on a direct signed request; the service judges the key.
         assert_eq!(
-            crate::seat_project::resolve_for_binding(&state, &attachment.compiled_binding)
-                .unwrap(),
+            crate::seat_project::resolve_for_binding(&state, &attachment.compiled_binding).unwrap(),
             ryeos_client_base::ui::UiSeatProject::Stated {
                 project: identity.to_string()
             }
@@ -3170,7 +3172,12 @@ mod tests {
         // A write needs live project write, which this seat does not hold:
         // admission judges its project absent, exactly as before.
         assert!(matches!(
-            ryeos_app::project_registry::live_logical_project(&state, &key, &session.granted_caps, &canonical),
+            ryeos_app::project_registry::live_logical_project(
+                &state,
+                &key,
+                &session.granted_caps,
+                &canonical
+            ),
             ryeos_state::project_identity::LogicalProject::Absent(_)
         ));
     }

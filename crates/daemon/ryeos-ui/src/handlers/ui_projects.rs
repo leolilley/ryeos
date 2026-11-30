@@ -346,8 +346,7 @@ fn compile_saved_surface_context(
             );
         }
     };
-    let seat_project =
-        crate::seat_project::resolve_for_binding(state, &compiled)?;
+    let seat_project = crate::seat_project::resolve_for_binding(state, &compiled)?;
     Ok((
         crate::browser_session::BindingAttachmentCandidate {
             registered_project_id: project.map(|project| project.local_id),

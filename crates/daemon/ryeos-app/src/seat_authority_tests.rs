@@ -448,8 +448,7 @@ fn live_outcomes_map_to_seat_states() {
     );
     // The registration-only judgement never answers no_live_write; a seat
     // refuses it rather than folding it into another state.
-    assert!(seat_state_from_outcome(Some(&alpha), LiveSignerOutcome::NoLiveWrite).is_err()
-    );
+    assert!(seat_state_from_outcome(Some(&alpha), LiveSignerOutcome::NoLiveWrite).is_err());
     for (outcome, absence) in [
         (
             LiveSignerOutcome::NotRegistered,
