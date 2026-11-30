@@ -1317,16 +1317,48 @@ async fn a_node_crosses_a_runtime_epoch_cut_and_an_operational_schema_cut_togeth
 #[tokio::test(flavor = "multi_thread")]
 async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> Result<()> {
     let (mut h, _fixture) = DaemonHarness::start_fast_core_only_prepared().await?;
+    // A real thread under epoch 149: a core tool launched and run to its end.
     let (status, body) = h
-        .post_execute("service:node/status", ".", serde_json::json!({}))
+        .post_json(
+            "/execute/launch",
+            serde_json::json!({
+                "item_ref": "tool:ryeos/core/identity/public_key",
+                "launch_id": "L-0123456789abcdef0123456789abc161",
+                "ref_bindings": {},
+                "project_path": null,
+                "parameters": {},
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                    ryeos_app::execution_policy::ExecutionResponse::Accepted,
+                ),
+            }),
+        )
         .await?;
-    anyhow::ensure!(status.is_success(), "node/status: {status} {body}");
-    let old_threads = h.list_threads(16).await?;
     anyhow::ensure!(
-        !old_threads.is_empty(),
-        "the node ran a thread before the cut"
+        status == reqwest::StatusCode::ACCEPTED,
+        "launch before the cut: {status} {body}"
     );
-    let old_thread = old_threads[0].thread_id.clone();
+    let old_thread = body["thread_id"]
+        .as_str()
+        .context("the launch returned no thread id")?
+        .to_owned();
+    let timer = MonotonicTimer::start();
+    loop {
+        let thread = h.get_thread(&old_thread).await?;
+        let terminal = thread
+            .as_ref()
+            .and_then(|thread| thread["thread"]["status"].as_str())
+            .is_some_and(|status| {
+                matches!(status, "completed" | "failed" | "cancelled" | "killed")
+            });
+        if terminal {
+            break;
+        }
+        anyhow::ensure!(
+            timer.elapsed() < Duration::from_secs(60),
+            "the thread before the cut never ended: {thread:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
     h.stop_gracefully().await?;
 
     let runtime = runtime_dir(&h);
