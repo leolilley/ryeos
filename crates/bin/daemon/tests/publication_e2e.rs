@@ -440,8 +440,9 @@ async fn release_records_hold_step_outputs_through_gc_until_the_run_ends() {
     assert!(cas.has_object(&frozen.manifest_hash).unwrap());
     let records = ReleaseRecordStore::for_app_root(&h.state_path);
 
-    // A run whose root thread has not ended, and one completed step of it
-    // naming the frozen manifest: GC between two steps.
+    // A run whose pre-minted root thread does not exist yet (a launch in
+    // flight), and one completed step of it naming the frozen manifest: GC
+    // between two steps must neither close the run nor collect the output.
     let root_thread = "T-release-run-under-test";
     let run = records
         .begin_run("submit", root_thread, None)
