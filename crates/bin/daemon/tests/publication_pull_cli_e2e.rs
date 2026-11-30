@@ -602,11 +602,11 @@ async fn ryeos_pull_by_name_through_a_registry_stages_the_bundle() {
     assert_eq!(stages.len(), 1, "{answer:#}");
     let staged = &stages[0];
     assert_eq!(field(staged, "status"), "staged", "{staged:#}");
-    assert_eq!(field(&staged, "installed"), false, "{staged:#}");
-    assert_eq!(field(&staged, "registry"), REGISTRY, "{staged:#}");
-    assert_eq!(field(&staged, "record_hash"), shared.expect.as_str());
-    assert_eq!(field(&staged, "index_entry_id"), shared.id.as_str());
-    assert!(field(&staged, "index_sequence").is_u64(), "{staged:#}");
+    assert_eq!(field(staged, "installed"), false, "{staged:#}");
+    assert_eq!(field(staged, "registry"), REGISTRY, "{staged:#}");
+    assert_eq!(field(staged, "record_hash"), shared.expect.as_str());
+    assert_eq!(field(staged, "index_entry_id"), shared.id.as_str());
+    assert!(field(staged, "index_sequence").is_u64(), "{staged:#}");
 }
 
 const CHAIN: [&str; 3] = ["chain-base", "chain-mid", "chain-top"];
