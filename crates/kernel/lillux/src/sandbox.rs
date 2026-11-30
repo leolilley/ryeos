@@ -476,10 +476,11 @@ pub struct LinuxSandboxProcess {
     applied_launch: Option<std::fs::File>,
     #[cfg(target_os = "linux")]
     observed_applied_launch: Option<LinuxSandboxAppliedLaunchReceipt>,
-    /// A launch-failure record already consumed by [`Self::observe_exec_outcome`],
-    /// kept so the terminal status reports the same failure.
+    /// The launch-failure channel as read by [`Self::observe_exec_outcome`]:
+    /// `Some(None)` for EOF without a record, `Some(Some(_))` for a record,
+    /// kept so the terminal status reports the same outcome.
     #[cfg(target_os = "linux")]
-    observed_launch_failure: Option<LinuxSandboxLaunchFailure>,
+    observed_launch_failure: Option<Option<LinuxSandboxLaunchFailure>>,
     /// Child-origin observation of declared mount destinations after pivot,
     /// before readiness. The parent binds it to its exact host child PID.
     #[cfg(target_os = "linux")]
@@ -1711,7 +1712,7 @@ impl LinuxSandboxProcess {
                     self.observed_launch_failure.take(),
                     self.launch_failure.take(),
                 ) {
-                    (Some(failure), _) => Ok(Some(failure)),
+                    (Some(observed), _) => Ok(observed),
                     (None, Some(channel)) => imp::read_launch_failure(Some(channel)),
                     (None, None) => Err("native terminal launch-failure channel is missing".into()),
                 };
@@ -1965,9 +1966,9 @@ impl LinuxSandboxProcess {
     /// [`Self::observe_exec_outcome`], or the channel's record, or none.
     #[cfg(target_os = "linux")]
     fn settle_launch_failure(&mut self) -> Result<Option<LinuxSandboxLaunchFailure>, String> {
-        if let Some(failure) = self.observed_launch_failure.take() {
+        if let Some(observed) = self.observed_launch_failure.take() {
             self.launch_failure = None;
-            return Ok(Some(failure));
+            return Ok(observed);
         }
         imp::read_launch_failure(self.launch_failure.take())
     }
@@ -2019,13 +2020,12 @@ impl LinuxSandboxProcess {
                 }
                 break;
             }
-            match imp::read_launch_failure(self.launch_failure.take())? {
-                None => Ok(LinuxSandboxExecOutcome::NoFailureRecorded),
-                Some(failure) => {
-                    self.observed_launch_failure = Some(failure.clone());
-                    Ok(LinuxSandboxExecOutcome::NotExecuted(failure))
-                }
-            }
+            let observed = imp::read_launch_failure(self.launch_failure.take())?;
+            self.observed_launch_failure = Some(observed.clone());
+            Ok(match observed {
+                None => LinuxSandboxExecOutcome::NoFailureRecorded,
+                Some(failure) => LinuxSandboxExecOutcome::NotExecuted(failure),
+            })
         }
         #[cfg(not(target_os = "linux"))]
         {

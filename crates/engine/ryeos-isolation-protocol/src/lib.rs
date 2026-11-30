@@ -14,6 +14,14 @@ pub const ISOLATION_ADAPTER_PROTOCOL: &str = "ryeos.isolation-adapter/v16";
 /// exactly one document before accepting it.
 pub const ISOLATION_APPLIED_LAUNCH_STATUS_SCHEMA: &str =
     "ryeos.isolation-adapter.applied-launch/v2";
+/// Optional third status document, after the applied-launch receipt and only
+/// when Lillux's close-on-exec launch-failure channel recorded that the
+/// target was never executed. Its absence classifies nothing.
+pub const ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA: &str =
+    "ryeos.isolation-adapter.target-not-executed/v1";
+/// Bound on the not-executed document's diagnostic, in bytes after control
+/// characters are replaced.
+pub const MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES: usize = 4096;
 pub const MAX_REQUEST_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 pub const MAX_WORKSPACE_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
