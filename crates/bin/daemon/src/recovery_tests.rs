@@ -1734,6 +1734,7 @@ fn seed_waiting_follow_child(state: &AppState, follow_key: &str, parent: &str, c
         usage_subject_asserted_by: None,
         captured_history_policy: Some(sealed.captured_history_policy().clone()),
         owner: None,
+        backend_kind: None,
     })
     .unwrap();
 
@@ -1807,6 +1808,7 @@ fn pending_follow_child_metadata(parent: &str) -> RuntimeLaunchMetadata {
             lifecycle_authority:
                 ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_RESTARTABLE,
             stable_project_identity: None,
+            live_root_identity: None,
             local_overlay_root: None,
             original_snapshot_hash: None,
             original_pushed_head_ref: None,
