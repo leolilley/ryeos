@@ -2234,7 +2234,9 @@ mod tests {
         plant(&bundle.join(SUPERSEDED_CONTROL_DIR));
         let registered = [RegisteredBundleRoot {
             owned_namespaces: Vec::new(),
-            name: "planted".to_owned(),
+            // Named apart from the tool, so the project's own `.ryeos` copy
+            // is not refused as shadowing an installed bundle's namespace.
+            name: "fixture-bundle".to_owned(),
             canonical_root: bundle.clone(),
         }];
         let roots = ResolutionRoots::from_registered(
