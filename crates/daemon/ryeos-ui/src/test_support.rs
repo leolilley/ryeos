@@ -1056,12 +1056,7 @@ pub fn admitted_member(state: &AppState, seed: u8) -> String {
 }
 
 fn admit_test_member(state: &AppState) {
-    ryeos_api::test_support::admit_key_into_class(
-        state,
-        &test_member_key(),
-        TEST_SEAT_CLASS,
-        &[],
-    );
+    ryeos_api::test_support::admit_key_into_class(state, &test_member_key(), TEST_SEAT_CLASS, &[]);
 }
 
 fn test_ui_routes() -> Vec<ryeos_engine::route_raw::RawRouteSpec> {

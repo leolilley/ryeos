@@ -21,7 +21,12 @@ pub fn require_surface_admitted(
     principal_id: &str,
     surface_ref: &str,
 ) -> Result<()> {
-    require_surface_admitted_at(state, principal_id, surface_ref, lillux::time::unix_secs_now())
+    require_surface_admitted_at(
+        state,
+        principal_id,
+        surface_ref,
+        lillux::time::unix_secs_now(),
+    )
 }
 
 /// [`require_surface_admitted`] judged at `now_secs`: a device key speaks for
@@ -52,13 +57,18 @@ pub fn require_surface_admitted_at(
     };
     let policy = state
         .node_policy
-        .require::<ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy>()?;
+        .require::<ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy>(
+    )?;
     let Some(admitted) = policy.classes.get(&class_id) else {
         return Err(refused(format!(
             "`{surface_ref}` cannot be opened: the seat key's membership class `{class_id}` is not a class of the membership section"
         )));
     };
-    if admitted.surfaces.iter().any(|surface| surface == surface_ref) {
+    if admitted
+        .surfaces
+        .iter()
+        .any(|surface| surface == surface_ref)
+    {
         return Ok(());
     }
     Err(refused(format!(

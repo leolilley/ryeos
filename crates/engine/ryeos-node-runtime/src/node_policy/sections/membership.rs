@@ -452,7 +452,12 @@ mod tests {
         empty["surfaces"] = serde_json::json!([]);
         assert!(refusal(&body(empty)).contains("must name at least one surface"));
 
-        for bad in ["member-home", "surface:", "surface:ryeos/ui/*", "view:ryeos/ui/member-home"] {
+        for bad in [
+            "member-home",
+            "surface:",
+            "surface:ryeos/ui/*",
+            "view:ryeos/ui/member-home",
+        ] {
             let mut class = class();
             class["surfaces"] = serde_json::json!([bad]);
             assert!(

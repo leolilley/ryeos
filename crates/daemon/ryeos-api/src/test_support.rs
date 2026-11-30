@@ -454,7 +454,10 @@ pub fn admit_key_into_class(
         &state.config.authorized_keys_dir,
         &fp,
         &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
-        &scopes.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>(),
+        &scopes
+            .iter()
+            .map(|scope| (*scope).to_owned())
+            .collect::<Vec<_>>(),
         "member-test",
         &format!("admission:{}", &hash[..12]),
         "2026-01-01T00:00:00Z",
@@ -462,5 +465,9 @@ pub fn admit_key_into_class(
         state.identity.signing_key(),
     )
     .expect("member grant");
-    if fp.starts_with("fp:") { fp } else { format!("fp:{fp}") }
+    if fp.starts_with("fp:") {
+        fp
+    } else {
+        format!("fp:{fp}")
+    }
 }

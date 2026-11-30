@@ -8,7 +8,11 @@ use ryeos_ui::test_support as test_state;
 const BASE_OBSERVE: &str = "surface:ryeos/ui/base-observe";
 const MEMBER_HOME: &str = "surface:ryeos/ui/member-home";
 
-fn member_state() -> (tempfile::TempDir, ryeos_app::test_support::TestStateStore, ryeos_app::state::AppState) {
+fn member_state() -> (
+    tempfile::TempDir,
+    ryeos_app::test_support::TestStateStore,
+    ryeos_app::state::AppState,
+) {
     let (tmp, store, mut state) = test_state::build_test_state();
     ryeos_api::test_support::set_membership_classes_with_surfaces(
         &mut state,
@@ -42,16 +46,18 @@ fn a_member_opens_only_the_surfaces_its_class_names() {
     );
     require_surface_admitted(&state, &member, MEMBER_HOME).expect("its class names member-home");
     let message = refusal(require_surface_admitted(&state, &member, BASE_OBSERVE));
-    assert!(message.contains("guest") && message.contains("membership"), "{message}");
+    assert!(
+        message.contains("guest") && message.contains("membership"),
+        "{message}"
+    );
 }
 
 #[test]
 fn the_operator_opens_any_surface() {
     let (_tmp, _store, state) = member_state();
-    let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
-        &state.config.app_root,
-    )
-    .unwrap();
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .unwrap();
     require_surface_admitted(&state, &operator.principal_id(), BASE_OBSERVE)
         .expect("the operator is not judged by membership");
 }
@@ -63,14 +69,16 @@ fn a_key_in_no_class_that_is_not_the_operator_opens_nothing() {
     // the operator.
     let key = lillux::crypto::SigningKey::from_bytes(&[0x52; 32]);
     let fp = lillux::signature::compute_fingerprint(&key.verifying_key());
-    let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
-        &state.config.app_root,
-    )
-    .unwrap();
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .unwrap();
     ryeos_node_runtime::identity::create_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fp,
-        &base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.verifying_key().as_bytes()),
+        &base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            key.verifying_key().as_bytes(),
+        ),
         &["ryeos.fetch.item.read".to_owned()],
         "classless",
         &operator.principal_id(),
@@ -80,11 +88,19 @@ fn a_key_in_no_class_that_is_not_the_operator_opens_nothing() {
     )
     .unwrap();
     for surface in [MEMBER_HOME, BASE_OBSERVE] {
-        let message = refusal(require_surface_admitted(&state, &format!("fp:{fp}"), surface));
+        let message = refusal(require_surface_admitted(
+            &state,
+            &format!("fp:{fp}"),
+            surface,
+        ));
         assert!(message.contains("no membership class"), "{message}");
     }
     // A key with no grant at all opens nothing either.
-    refusal(require_surface_admitted(&state, &format!("fp:{}", "cd".repeat(32)), MEMBER_HOME));
+    refusal(require_surface_admitted(
+        &state,
+        &format!("fp:{}", "cd".repeat(32)),
+        MEMBER_HOME,
+    ));
 }
 
 #[test]
@@ -106,10 +122,9 @@ fn a_class_the_membership_section_no_longer_declares_opens_nothing() {
 #[test]
 fn a_linked_device_of_the_operator_opens_any_surface_until_its_link_lapses() {
     let (_tmp, _store, mut state) = member_state();
-    let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
-        &state.config.app_root,
-    )
-    .unwrap();
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .unwrap();
     let operator_owner = state
         .engine
         .trust_store
@@ -140,12 +155,14 @@ fn a_linked_device_of_the_operator_opens_any_surface_until_its_link_lapses() {
     // The same key after its link has lapsed: it has no grant of its own and
     // no class judges it, so it opens nothing.
     let after = lillux::time::unix_secs_now() + 7200;
-    refusal(ryeos_ui::session_surface_policy::require_surface_admitted_at(
-        &state,
-        &device,
-        BASE_OBSERVE,
-        after,
-    ));
+    refusal(
+        ryeos_ui::session_surface_policy::require_surface_admitted_at(
+            &state,
+            &device,
+            BASE_OBSERVE,
+            after,
+        ),
+    );
 }
 
 /// The policy is judged on every dispatch, not only when the Surface was
@@ -155,8 +172,7 @@ fn a_linked_device_of_the_operator_opens_any_surface_until_its_link_lapses() {
 #[tokio::test]
 async fn a_dispatch_to_a_surface_the_class_no_longer_names_is_refused() {
     let (_tmp, _store, state) = test_state::build_test_state_with_live_bundles();
-    let (session_id, ctx, producer, _root) =
-        test_state::live_shipped_presentation(&state).await;
+    let (session_id, ctx, producer, _root) = test_state::live_shipped_presentation(&state).await;
     let session = ryeos_ui::state::get_ui_state(&state)
         .unwrap()
         .browser_sessions
