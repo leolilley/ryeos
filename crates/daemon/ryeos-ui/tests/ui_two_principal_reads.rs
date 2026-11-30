@@ -217,6 +217,14 @@ async fn another_principals_seat_on_the_same_checkout_reads_none_of_its_threads(
             is_not_found(&read),
             "{thread} must be NotFound to B: {read:?}"
         );
+        assert_foreign_answers_as_missing(
+            &ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR,
+            &state,
+            beta_seat.clone(),
+            &json!({"thread_id": thread, "event_limit": 1}),
+            thread,
+        )
+        .await;
     }
     let own = inspect(&state, beta_seat, "T-beta").await;
     assert!(own.is_ok(), "B reads its own launch: {own:?}");
@@ -225,10 +233,50 @@ async fn another_principals_seat_on_the_same_checkout_reads_none_of_its_threads(
     // not.
     let alpha_own = inspect(&state, alpha_seat.clone(), "T-alpha-unstated").await;
     assert!(alpha_own.is_ok(), "A reads its own launch: {alpha_own:?}");
-    let read = inspect(&state, alpha_seat, "T-beta").await;
+    let read = inspect(&state, alpha_seat.clone(), "T-beta").await;
     assert!(
         is_not_found(&read),
         "T-beta must be NotFound to A: {read:?}"
+    );
+    assert_foreign_answers_as_missing(
+        &ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR,
+        &state,
+        alpha_seat,
+        &json!({"thread_id": "T-beta", "event_limit": 1}),
+        "T-beta",
+    )
+    .await;
+}
+
+/// A read of `foreign_id`, a thread that exists for another principal,
+/// answers exactly as the same read of a thread that exists for no one: the
+/// same error with the same text and body once each id is masked, so a refusal
+/// tells the caller nothing about whether the thread exists.
+async fn assert_foreign_answers_as_missing(
+    descriptor: &ryeos_api::registry::ServiceDescriptor,
+    state: &Arc<AppState>,
+    attachment: Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
+    params: &serde_json::Value,
+    foreign_id: &str,
+) {
+    let missing_id = foreign_id.replacen("T-", "T-nobody-", 1);
+    let missing_params: serde_json::Value =
+        serde_json::from_str(&params.to_string().replace(foreign_id, &missing_id))
+            .expect("params with the missing id");
+    let foreign = call_service(descriptor, state, attachment.clone(), params.clone()).await;
+    let missing = call_service(descriptor, state, attachment, missing_params).await;
+    let shown = |result: &anyhow::Result<serde_json::Value>, id: &str| match result {
+        Ok(value) => panic!("{id} was answered: {value}"),
+        Err(error) => format!(
+            "{error:#} | {:?}",
+            error.downcast_ref::<ryeos_app::handler_error::HandlerError>()
+        )
+        .replace(id, "<id>"),
+    };
+    assert_eq!(
+        shown(&foreign, foreign_id),
+        shown(&missing, &missing_id),
+        "a foreign thread answers as a missing one"
     );
 }
 
@@ -283,7 +331,7 @@ async fn another_principals_seat_reads_none_of_its_thread_tree() {
     let read = call_service(
         &ryeos_ui::handlers::ui_thread_tree::DESCRIPTOR,
         &state,
-        beta_seat,
+        beta_seat.clone(),
         params.clone(),
     )
     .await;
@@ -291,6 +339,14 @@ async fn another_principals_seat_reads_none_of_its_thread_tree() {
         is_not_found(&read),
         "A's tree must be NotFound to B: {read:?}"
     );
+    assert_foreign_answers_as_missing(
+        &ryeos_ui::handlers::ui_thread_tree::DESCRIPTOR,
+        &state,
+        beta_seat,
+        &params,
+        "T-alpha-tree",
+    )
+    .await;
 
     let own = call_service(
         &ryeos_ui::handlers::ui_thread_tree::DESCRIPTOR,
@@ -371,7 +427,7 @@ async fn another_principals_seat_reads_none_of_its_raw_timeline() {
     let read = call_service(
         &ryeos_ui::handlers::ui_timeline_raw::DESCRIPTOR,
         &state,
-        beta_seat,
+        beta_seat.clone(),
         params.clone(),
     )
     .await;
@@ -379,6 +435,14 @@ async fn another_principals_seat_reads_none_of_its_raw_timeline() {
         is_not_found(&read),
         "A's raw events must be NotFound to B: {read:?}"
     );
+    assert_foreign_answers_as_missing(
+        &ryeos_ui::handlers::ui_timeline_raw::DESCRIPTOR,
+        &state,
+        beta_seat,
+        &params,
+        "T-alpha-raw",
+    )
+    .await;
 
     let own = call_service(
         &ryeos_ui::handlers::ui_timeline_raw::DESCRIPTOR,
@@ -411,7 +475,7 @@ async fn another_principals_seat_reads_none_of_its_folded_timeline() {
     let read = call_service(
         &ryeos_ui::handlers::ui_timeline::DESCRIPTOR,
         &state,
-        beta_seat,
+        beta_seat.clone(),
         params.clone(),
     )
     .await;
@@ -419,6 +483,14 @@ async fn another_principals_seat_reads_none_of_its_folded_timeline() {
         is_not_found(&read),
         "A's timeline must be NotFound to B: {read:?}"
     );
+    assert_foreign_answers_as_missing(
+        &ryeos_ui::handlers::ui_timeline::DESCRIPTOR,
+        &state,
+        beta_seat,
+        &params,
+        "T-alpha-fold",
+    )
+    .await;
 
     let own = call_service(
         &ryeos_ui::handlers::ui_timeline::DESCRIPTOR,
@@ -505,7 +577,7 @@ async fn another_principals_seat_reads_no_candidate_of_its_thread() {
     let read = call_service(
         &ryeos_ui::handlers::ui_work::CANDIDATE_DESCRIPTOR,
         &state,
-        beta_seat,
+        beta_seat.clone(),
         params.clone(),
     )
     .await;
@@ -513,6 +585,14 @@ async fn another_principals_seat_reads_no_candidate_of_its_thread() {
         is_not_found(&read),
         "A's candidate read must be NotFound to B: {read:?}"
     );
+    assert_foreign_answers_as_missing(
+        &ryeos_ui::handlers::ui_work::CANDIDATE_DESCRIPTOR,
+        &state,
+        beta_seat,
+        &params,
+        "T-alpha-cand",
+    )
+    .await;
 
     // A is admitted for its own thread; the thread is no dedicated session,
     // so the answer is the unavailable one rather than a refusal.
@@ -654,8 +734,10 @@ async fn a_dedicated_session_owned_by_another_principal_is_not_found_to_the_thre
         own["availability"][0]["reason"], "candidate_not_captured",
         "{own}"
     );
-    let read = call_service(descriptor, &state, beta_seat, params.clone()).await;
+    let read = call_service(descriptor, &state, beta_seat.clone(), params.clone()).await;
     assert!(is_not_found(&read), "B must be refused: {read:?}");
+    assert_foreign_answers_as_missing(descriptor, &state, beta_seat, &params, "T-alpha-owned")
+        .await;
 
     // Hand the session itself to B while the thread stays A's: A still
     // passes the thread read, and the session owner check then refuses it.
@@ -669,11 +751,13 @@ async fn a_dedicated_session_owned_by_another_principal_is_not_found_to_the_thre
             Ok(())
         })
         .expect("reassign the session owner");
-    let read = call_service(descriptor, &state, alpha_seat, params).await;
+    let read = call_service(descriptor, &state, alpha_seat.clone(), params.clone()).await;
     assert!(
         is_not_found(&read),
         "a session owned by B is NotFound to the thread's requester: {read:?}"
     );
+    assert_foreign_answers_as_missing(descriptor, &state, alpha_seat, &params, "T-alpha-owned")
+        .await;
 }
 
 /// A graph step event on `thread_id`'s chain, which the execution field
@@ -715,11 +799,12 @@ async fn another_principals_seat_reads_none_of_its_execution_occurrence() {
         "occurrence_id": "occurrence:T-alpha-occ:G-1:4:0:0",
     });
 
-    let read = call_service(descriptor, &state, beta_seat, params.clone()).await;
+    let read = call_service(descriptor, &state, beta_seat.clone(), params.clone()).await;
     assert!(
         is_not_found(&read),
         "A's occurrence must be NotFound to B: {read:?}"
     );
+    assert_foreign_answers_as_missing(descriptor, &state, beta_seat, &params, "T-alpha-occ").await;
 
     let own = call_service(descriptor, &state, alpha_seat, params)
         .await
@@ -742,11 +827,13 @@ async fn another_principals_seat_reads_none_of_its_field_execution() {
     let descriptor = &ryeos_ui::handlers::ui_field_execution::DESCRIPTOR;
     let params = json!({"thread_id": "T-alpha-field"});
 
-    let read = call_service(descriptor, &state, beta_seat, params.clone()).await;
+    let read = call_service(descriptor, &state, beta_seat.clone(), params.clone()).await;
     assert!(
         is_not_found(&read),
         "A's field execution must be NotFound to B: {read:?}"
     );
+    assert_foreign_answers_as_missing(descriptor, &state, beta_seat, &params, "T-alpha-field")
+        .await;
 
     let own = call_service(descriptor, &state, alpha_seat, params)
         .await
