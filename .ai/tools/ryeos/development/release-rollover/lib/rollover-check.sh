@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-30T08:48:52Z:6f5024ba9cc26469e273d97b42ad09528d72f799c2d137e8be45450c4be1034a:BQkCH2+JzXpSLngsZjJ8cuHctxWuQ6H/TR38cfzEG9xAHjizcyMDAZDxeSr4zwY/a1zk04Ar9KGhKx5ivvTNAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T08:52:24Z:3a44ef7fff9a6ff463a56d7c452e20e71804df316550d9023db98a38bc4ed685:dd5SLpGQshhasP/tVFz3f3AUeTxCafLju/NVmG5fVT1wWTiefvFLxTNdFXYt7bG/vJzWDJAg012oLg8Z3ExmDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI and release helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -25,11 +25,14 @@
 #   3. the node's public identity is byte-for-byte the same;
 #   4. `ryeos node doctor` passes on the restarted node;
 #   5. the capacity account carried across: the restarted node reports the
-#      epoch the rollover renewed to, one more than the epoch it ran in.
+#      epoch the rollover renewed to, one more than the epoch it ran in;
+#   6. state this check wrote before the window survived it: a signed graph,
+#      run through the service before the window, is read back after the
+#      restart as the same thread with the same terminal status and result.
 # The service is stopped and retired, the installed binaries and the node's
 # directory removed, pass or fail.
 #
-# Checks 3 to 5 begin after the fixed line `ROLLOVER-CHECK: ASSERTIONS BEGIN`.
+# Checks 3 to 6 begin after the fixed line `ROLLOVER-CHECK: ASSERTIONS BEGIN`.
 # `--red-expect-new-identity` inverts check 3; only the red twin passes it, and
 # the red twin counts only when that line is followed by
 # `ROLLOVER-CHECK FAILED: red twin: the node identity is unchanged across the
@@ -185,6 +188,33 @@ wait_ready() {
     fail "the node did not become ready within ${ready_seconds}s"
 }
 
+# The thread's terminal status and its result, as one canonical line.
+thread_state() {
+    timeout 60 "$ryeos_bin" thread get --thread-id "$1" 2>/dev/null | python3 -I -c '
+import json, sys
+thread_id = sys.argv[1]
+try:
+    doc = json.loads(sys.stdin.read())
+except Exception:
+    sys.exit(0)
+status = None
+def walk(node):
+    global status
+    if isinstance(node, dict):
+        if status is None and node.get("thread_id") == thread_id and isinstance(node.get("status"), str):
+            status = node["status"]
+        for child in node.values():
+            walk(child)
+    elif isinstance(node, list):
+        for child in node:
+            walk(child)
+walk(doc)
+result = doc.get("result") if isinstance(doc, dict) else None
+if status is not None:
+    print(json.dumps({"status": status, "result": result}, sort_keys=True, separators=(",", ":")))
+' "$1"
+}
+
 identity_digest() {
     sha256sum -- "$app_root/.ai/node/identity/public-identity.json" | awk '{print $1}'
 }
@@ -222,6 +252,82 @@ timeout 300 "$ryeos_bin" start >"$node_dir/start.log" 2>&1 || {
     fail "the service did not start"
 }
 first="$(wait_ready "")"
+
+# State written before the window: one signed graph run through the service.
+project="$node_dir/project"
+marker="rollover-state-$$-$RANDOM"
+mkdir -p "$project/.ai/tools/rollover" "$project/.ai/graphs/rollover"
+cat >"$project/.ai/tools/rollover/marker_runtime.yaml" <<'YAML'
+category: rollover
+version: "1.0.0"
+executor_id: "@subprocess"
+execution_protocol: "protocol:ryeos/core/opaque"
+description: One short subprocess run for the release rollover check
+config:
+  command: /bin/sh
+  args: ["-c", "printf rollover-check-tool-ran"]
+  timeout_secs: 60
+YAML
+cat >"$project/.ai/tools/rollover/marker.yaml" <<'YAML'
+category: rollover
+version: "1.0.0"
+executor_id: "tool:rollover/marker_runtime"
+execution_protocol: "protocol:ryeos/core/opaque"
+description: The release rollover check's pre-window tool
+YAML
+cat >"$project/.ai/graphs/rollover/marker.yaml" <<YAML
+version: "1.0.0"
+category: rollover
+description: Runs the pre-window tool once and returns this check's marker
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.tool.rollover/marker
+config:
+  start: run
+  nodes:
+    run:
+      action: {item_id: "tool:rollover/marker", ref_bindings: {}}
+      next: {type: unconditional, to: done}
+    done:
+      node_type: return
+      output: {marker: "$marker"}
+YAML
+timeout 120 "$ryeos_bin" --project "$project" sign tool:rollover/marker_runtime tool:rollover/marker \
+    graph:rollover/marker >"$node_dir/sign.log" 2>&1 || {
+    sed 's/^/    /' "$node_dir/sign.log" >&2
+    fail "signing the pre-window graph failed"
+}
+launch="$(timeout 120 "$ryeos_bin" --project "$project" execute --async graph:rollover/marker --json 2>"$node_dir/execute.log")" || {
+    sed 's/^/    /' "$node_dir/execute.log" >&2
+    fail "launching the pre-window graph failed"
+}
+thread_id="$(python3 -I -c '
+import json, sys
+def walk(node):
+    if isinstance(node, dict):
+        if isinstance(node.get("thread_id"), str):
+            yield node["thread_id"]
+        for child in node.values():
+            yield from walk(child)
+    elif isinstance(node, list):
+        for child in node:
+            yield from walk(child)
+print(next(walk(json.loads(sys.stdin.read())), ""))
+' <<<"$launch")"
+[[ -n "$thread_id" ]] || fail "the pre-window launch returned no thread id: $launch"
+state_deadline=$((SECONDS + 300))
+while :; do
+    state_before="$(thread_state "$thread_id")"
+    case "$(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["status"] if sys.argv[1] else "")' "$state_before")" in
+        completed) break ;;
+        failed|cancelled|killed) fail "the pre-window graph ended unsuccessfully: $state_before" ;;
+    esac
+    ((SECONDS < state_deadline)) || fail "the pre-window graph did not finish within 300s: ${state_before:-no state}"
+    sleep 2
+done
+grep -Fq "$marker" <<<"$state_before" || fail "the pre-window result does not carry the marker: $state_before"
+printf 'rollover-check: pre-window thread %s completed: %s\n' "$thread_id" "$state_before"
 pid_before="$(status_field metadata.pid <<<"$first")"
 epoch_before="$(status_field capacity.epoch <<<"$first")"
 [[ "$epoch_before" =~ ^[0-9]+$ ]] || fail "the running node reports no capacity epoch"
@@ -271,5 +377,10 @@ epoch_after="$(status_field capacity.epoch <<<"$second")"
 [[ "$epoch_after" == "$((epoch_before + 1))" ]] \
     || fail "the restarted node is at epoch ${epoch_after:-none}, expected $((epoch_before + 1))"
 
-printf 'rollover-check: PASSED: supervised rollover after one window, runit restart (pid %s -> %s), same node, doctor clean, epoch %s -> %s\n' \
-    "$pid_before" "$pid_after" "$epoch_before" "$epoch_after"
+# Check 6: the state written before the window is the same after it.
+state_after="$(thread_state "$thread_id")"
+[[ -n "$state_after" && "$state_after" == "$state_before" ]] \
+    || fail "the pre-window thread $thread_id reads differently after the rollover: before $state_before, after ${state_after:-none}"
+
+printf 'rollover-check: PASSED: supervised rollover after one window, runit restart (pid %s -> %s), same node, doctor clean, epoch %s -> %s, thread %s unchanged\n' \
+    "$pid_before" "$pid_after" "$epoch_before" "$epoch_after" "$thread_id"
