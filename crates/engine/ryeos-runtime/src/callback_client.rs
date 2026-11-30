@@ -826,6 +826,19 @@ impl CallbackClient {
         }
     }
 
+    /// The terminal state of a child this thread started detached. Hard-fails
+    /// without a daemon connection: a guess about a delegate is not an answer.
+    pub async fn get_delegate(&self, child_thread_id: &str) -> Result<crate::DelegateRead> {
+        let client = self.inner.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("callback get_delegate called without an inner UDS client")
+        })?;
+        let value = client
+            .get_delegate(child_thread_id)
+            .await
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        crate::DelegateRead::from_response(value).map_err(|reason| anyhow::anyhow!("{reason}"))
+    }
+
     pub async fn bundle_events_append(&self, request: Value) -> Result<Value> {
         let client = self.inner.as_ref().ok_or_else(|| {
             anyhow::anyhow!(
