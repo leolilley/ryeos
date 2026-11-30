@@ -3209,11 +3209,13 @@ mod tests {
         let error = resolve_session_markers(&json!("@session:project"), &markers).unwrap_err();
         assert_eq!(refusal_code(&error).as_deref(), Some("project_required"));
 
-        // A seat on a checkout that states no project: the typed absence, never a path.
+        // A seat on a checkout that states no project: the typed absence, never a
+        // path. The seat judges the checkout itself, so the absence says why:
+        // this checkout's manifest declares no name.
         let attachment = marker_session(&state, Some(project.path()));
         let markers = SessionMarkers::for_attachment(&state, &attachment, None);
         let error = resolve_session_markers(&json!("@session:project"), &markers).unwrap_err();
-        assert_eq!(refusal_code(&error).as_deref(), Some("unregistered"));
+        assert_eq!(refusal_code(&error).as_deref(), Some("no_project_name"));
 
         // The typed markers need a session to read: without one they are refused.
         let bare = SessionMarkers::project_root_only(None);
