@@ -4690,7 +4690,8 @@ pub enum FollowReconcileAction {
 ///   native resume instead, so it is left alone.
 /// - `waiting` + child chain already terminal-but-unrecorded: the crash window
 ///   between finalize-persist and `record_follow_child_terminal`. Recovered via
-///   `recover_terminal_follow_child` (degraded envelope) → `ready` → resume.
+///   `recover_terminal_follow_child` (the persisted canonical envelope, degraded
+///   only when the terminal has none) → `ready` → resume.
 /// - `reserved`: a partial spawn (crash between `reserve_follow` and
 ///   `mark_follow_waiting`). Converged by `converge_reserved_follow` — left to the
 ///   parent's own native resume when the parent hasn't continued, converged to

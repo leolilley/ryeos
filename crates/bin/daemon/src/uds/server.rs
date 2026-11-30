@@ -4880,6 +4880,84 @@ mod tests {
     }
 
     #[test]
+    fn reconcile_follow_recovery_keeps_the_persisted_canonical_envelope() {
+        on_daemon_worker_stack(
+            reconcile_follow_recovery_keeps_the_persisted_canonical_envelope_body,
+        );
+    }
+
+    async fn reconcile_follow_recovery_keeps_the_persisted_canonical_envelope_body() {
+        // The child's terminal is persisted WITH its canonical envelope, and the
+        // follow reconcile reaches the waiter before the finalize callback
+        // records it (a crash, or the periodic pass under load). The parent must
+        // get the canonical envelope, not a degraded failure.
+        let (_tmp, _state_owner, state) = setup_app_state();
+        state
+            .threads
+            .create_thread_for_test(&make_create_params("T-Ccanon", "T-Ccanon"))
+            .unwrap();
+        state.threads.mark_running("T-Ccanon").unwrap();
+        let canonical = ryeos_app::thread_lifecycle::managed_runtime_envelope(
+            "T-Ccanon",
+            "completed",
+            Some(&json!({ "verdict": "rejected" })),
+            None,
+            None,
+            &json!({ "verdict": "rejected" }),
+            &["kept warning".to_string()],
+        );
+        state
+            .state_store
+            .finalize_thread(
+                "T-Ccanon",
+                &ryeos_app::state_store::FinalizeThreadRecord {
+                    status: "completed".to_string(),
+                    outcome_code: Some("success".to_string()),
+                    result_json: Some(json!({ "verdict": "rejected" })),
+                    error_json: None,
+                    artifacts: vec![],
+                    final_cost: None,
+                    managed_envelope: Some(canonical),
+                    result_project_snapshot_hash: None,
+                    result_workspace_output_capture_hash: None,
+                },
+            )
+            .unwrap();
+        arm_waiting_follow(&state, "wk-canon", "T-Ccanon");
+        let persisted = state
+            .state_store
+            .get_thread_terminal_authority("T-Ccanon")
+            .unwrap()
+            .unwrap()
+            .managed_envelope
+            .expect("precondition: the terminal carries its canonical envelope");
+
+        let actions = crate::reconcile::reconcile_follow(&state).unwrap();
+        assert!(
+            actions.iter().any(|a| matches!(
+                a,
+                crate::reconcile::FollowReconcileAction::Resume { follow_key } if follow_key == "wk-canon"
+            )),
+            "the recovered waiter must be collected for a resume, got {actions:?}"
+        );
+        let waiter = state
+            .state_store
+            .get_follow_waiter_by_key("wk-canon")
+            .unwrap()
+            .unwrap();
+        assert_eq!(waiter.phase, ryeos_app::runtime_db::follow_phase::READY);
+        let env = waiter.children[0]
+            .terminal_envelope
+            .as_ref()
+            .expect("recovered waiter must carry a terminal envelope");
+        assert_eq!(
+            env, &persisted,
+            "recovery must store the canonical envelope persisted with the terminal"
+        );
+        assert_eq!(env["success"], json!(true));
+    }
+
+    #[test]
     fn cancelling_follow_child_resumes_parent_on_error() {
         on_daemon_worker_stack(cancelling_follow_child_resumes_parent_on_error_body);
     }
