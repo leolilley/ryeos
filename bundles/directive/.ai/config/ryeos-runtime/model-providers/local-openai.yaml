@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T17:48:41Z:52ad9b4e6ec279259900133a3975eee6d8ca263746a6726b963cb4d34dbaf17a:HJTyMVOC3Kr7ceGLm7ZWBfDCntW5q3sPtnsVPk/pjaqMwEIUOe/3Lf3y9ahKCqTyZMg1YGwtv2FVU6KTNa1HCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T22:15:15Z:f06528d87fd8c1c9577b451f6e145443989006ed3dc2460009e64fa469c42a96:MnK4wOZ84GoiWM2FQWGTQx3KWSYhTsIc9JG04ux65GU8fspfsyyqjCkSrkQVmgs4FrhuV+6fcsYaR9c1GQYJDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 # Offline/eval target: a local OpenAI-compatible server (vLLM, llama.cpp,
@@ -34,6 +34,9 @@ schemas:
         name: "{name}"
         description: "{description}"
         parameters: "{schema}"
+  tool_choice:
+    any: {tool_choice: required}
+    named: {tool_choice: {type: function, function: {name: "{name}"}}}
   streaming:
     mode: delta_merge
     metadata:

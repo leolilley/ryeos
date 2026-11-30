@@ -31,9 +31,10 @@ pub use effective::{
     ContinuationConfig, ContinuationEnabled, DELEGATE_DEFAULT_WAIT_SECONDS, DELEGATE_MAX_REF_BYTES,
     DELEGATE_MAX_REFS, DELEGATE_MAX_WAIT_SECONDS, DIRECTIVE_EFFECTIVE_HEADER_KEYS, DeadlineSpec,
     DelegateSpec, DirectiveEffectClass, DirectiveHeader, LimitsSpec, OutputSpec,
-    PLAN_MAX_STEP_BYTES_CEILING, PLAN_MAX_STEPS_CEILING, PlanSpec, ProviderContact, ReturnNudge,
+    PLAN_MAX_STEP_BYTES_CEILING, PLAN_MAX_STEPS_CEILING, PlanSpec, ProviderContact,
+    RequiredToolCall, ReturnNudge, TOOL_CHOICE_NAME_MAX_BYTES, ToolChoice, ToolRequirement,
     UnknownOutcomeClass, UnknownOutcomeRetryPolicy, parse_effective_header,
-    resolve_external_effect_authority, unknown_outcome_retry_ceiling,
+    resolve_external_effect_authority, unknown_outcome_retry_ceiling, validate_tool_choice_support,
 };
 pub use empty_replies::EmptyRepliesPolicy;
 pub use image_input::{
@@ -363,6 +364,11 @@ pub struct SchemasConfig {
     pub messages: Option<MessageSchemas>,
     #[serde(default)]
     pub tools: Option<ToolSchemaConfig>,
+    /// How a required tool call is written into this protocol's request body.
+    /// Absent means the protocol cannot express one, and a directive that
+    /// requires a call is refused at admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_choice: Option<ToolChoiceSchemaConfig>,
     #[serde(default)]
     pub streaming: Option<StreamingConfig>,
     #[serde(default)]
@@ -710,6 +716,87 @@ pub struct ToolSchemaConfig {
     pub template: Value,
     #[serde(default)]
     pub list_wrap: Option<String>,
+}
+
+/// Request-body fragments that require the model to call a tool. Each is
+/// deep-merged into the rendered body of a forced turn. `any` requires some
+/// call; `named` requires the call of one tool and carries the whole-string
+/// placeholder `"{name}"` where the tool's name goes. A form left out is one
+/// the protocol cannot express.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolChoiceSchemaConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub any: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named: Option<Value>,
+}
+
+/// The placeholder a `named` tool-choice fragment carries for the tool name.
+pub const TOOL_CHOICE_NAME_PLACEHOLDER: &str = "{name}";
+
+impl ToolChoiceSchemaConfig {
+    pub fn validate(&self, context: &str) -> Result<()> {
+        if self.any.is_none() && self.named.is_none() {
+            bail!(
+                "provider config{context}: schemas.tool_choice declares neither `any` nor `named`"
+            );
+        }
+        for (form, fragment) in [("any", &self.any), ("named", &self.named)] {
+            if let Some(fragment) = fragment
+                && !fragment.as_object().is_some_and(|map| !map.is_empty())
+            {
+                bail!(
+                    "provider config{context}: schemas.tool_choice.{form} must be a non-empty mapping merged into the request body"
+                );
+            }
+        }
+        if let Some(named) = &self.named
+            && !value_has_whole_string(named, TOOL_CHOICE_NAME_PLACEHOLDER)
+        {
+            bail!(
+                "provider config{context}: schemas.tool_choice.named must carry the placeholder \"{TOOL_CHOICE_NAME_PLACEHOLDER}\" where the tool name goes"
+            );
+        }
+        Ok(())
+    }
+
+    /// The fragment for one form, or `None` when the protocol cannot express it.
+    pub fn fragment(&self, form: ToolChoiceForm) -> Option<&Value> {
+        match form {
+            ToolChoiceForm::Any => self.any.as_ref(),
+            ToolChoiceForm::Named => self.named.as_ref(),
+        }
+    }
+}
+
+/// The two forms of a required tool call a protocol may express.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolChoiceForm {
+    Any,
+    Named,
+}
+
+impl ToolChoiceForm {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::Named => "named",
+        }
+    }
+}
+
+fn value_has_whole_string(value: &Value, needle: &str) -> bool {
+    match value {
+        Value::String(text) => text.trim() == needle,
+        Value::Array(items) => items
+            .iter()
+            .any(|item| value_has_whole_string(item, needle)),
+        Value::Object(map) => map
+            .values()
+            .any(|item| value_has_whole_string(item, needle)),
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1793,6 +1880,14 @@ impl ProviderConfig {
                     "provider config{context}: accounting.require_usage needs a declared metadata usage schema or a streaming mode with a usage source"
                 );
             }
+        }
+
+        if let Some(tool_choice) = self
+            .schemas
+            .as_ref()
+            .and_then(|schemas| schemas.tool_choice.as_ref())
+        {
+            tool_choice.validate(context)?;
         }
 
         if let Some(output_limit) = self

@@ -235,6 +235,7 @@ pub fn bootstrap(
             outputs: header.outputs,
             return_nudge: header.return_nudge,
             plan: header.plan,
+            tool_requirement: header.tool_requirement(),
             delegates: header.delegates,
             continuation: header.continuation,
             continuation_runtime,

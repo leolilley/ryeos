@@ -63,6 +63,9 @@ pub struct ResumeState {
     /// number of finish-check inputs the thread recorded. A total for the
     /// run, never reset.
     pub finish_check_rejections: u32,
+    /// Whether the newest finish-check rejection is not yet followed by a
+    /// recorded conversation turn, so the next turn is the one after it.
+    pub tool_required_after_rejection: bool,
     /// Signed reminders given so far in this thread.
     pub notices_given: u32,
     /// Delegates the chain started whose notice is not recorded yet, in the
@@ -376,6 +379,7 @@ pub async fn load_resume_state(
     let finish_check_rejections = count_inputs(&events[own_start..], |kind| {
         ryeos_runtime::cognition::finish_check_of_kind(kind).is_some()
     });
+    let tool_required_after_rejection = rejection_awaits_turn(&events[own_start..])?;
     let notices_given = count_inputs(&events[own_start..], |kind| {
         ryeos_runtime::cognition::notice_of_kind(kind).is_some()
     });
@@ -502,6 +506,7 @@ pub async fn load_resume_state(
         trailing_malformed_replies,
         trailing_empty_replies,
         finish_check_rejections,
+        tool_required_after_rejection,
         notices_given,
         delegates_outstanding,
         delegate_notices_given,
@@ -1203,6 +1208,30 @@ fn count_inputs(events: &[ReplayedEventRecord], is_kind: impl Fn(&str) -> bool) 
         })
         .count();
     u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// Whether the newest finish-check rejection has no conversation turn
+/// recorded after it. A compaction summary is not a conversation turn, and an
+/// interrupted turn is cut short and answered again, so neither ends the wait.
+fn rejection_awaits_turn(events: &[ReplayedEventRecord]) -> Result<bool> {
+    for event in events.iter().rev() {
+        if event.event_type == "cognition_in"
+            && event
+                .payload
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| ryeos_runtime::cognition::finish_check_of_kind(kind).is_some())
+        {
+            return Ok(true);
+        }
+        if final_cognition_turn(event)?.is_some()
+            && !is_compaction_summary_turn(event)
+            && !is_interrupted_turn(event)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether the newest final turn ended at a normal stop finish.
@@ -5152,6 +5181,47 @@ mod tests {
             notice("T-2", 2),
         ];
         assert_eq!(recover_delegates(&events).unwrap(), (Vec::new(), 2));
+    }
+
+    #[test]
+    fn the_turn_after_a_rejection_is_owed_until_a_conversation_turn_is_recorded() {
+        use ryeos_runtime::cognition::{compaction_summary_finish, finish_check_kind, notice_kind};
+        let rejected = [
+            reasoning_only(1, "stop"),
+            input_of_kind(finish_check_kind(1, 1)),
+        ];
+        assert!(rejection_awaits_turn(&rejected).unwrap());
+
+        let answered = [
+            reasoning_only(1, "stop"),
+            input_of_kind(finish_check_kind(1, 1)),
+            reasoning_only(2, "stop"),
+        ];
+        assert!(!rejection_awaits_turn(&answered).unwrap());
+
+        let summarised = [
+            reasoning_only(1, "stop"),
+            input_of_kind(finish_check_kind(1, 1)),
+            reasoning_only(2, &compaction_summary_finish("context")),
+            input_of_kind(notice_kind(2, 1)),
+        ];
+        assert!(
+            rejection_awaits_turn(&summarised).unwrap(),
+            "a compaction summary is not the turn after the rejection"
+        );
+
+        let interrupted = [
+            reasoning_only(1, "stop"),
+            input_of_kind(finish_check_kind(1, 1)),
+            reasoning_only(2, FINISH_INTERRUPTED),
+        ];
+        assert!(
+            rejection_awaits_turn(&interrupted).unwrap(),
+            "an interrupted turn is answered again and still owes the call"
+        );
+
+        assert!(!rejection_awaits_turn(&[reasoning_only(1, "stop")]).unwrap());
+        assert!(!rejection_awaits_turn(&[]).unwrap());
     }
 
     #[test]

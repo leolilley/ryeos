@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T22:48:38Z:f894aba2ea380ee207e61cdf291fc69ce73c3fc9ba2cb412bc04d59c927b3d4e:gEr4fDSX3XwaXonvx8c9Lb0kVSWu76H0YjrDPuF1uFsonKn0Q0u+lApy1qU2YjG2AxmwDHLLhl2CRLup2liACA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T22:17:28Z:2920274db9fabd64f2385ce792b04edfc3f537308427e34f8882726f2a8c836e:I/ROzztDa397+sD78CN9ycK4ZrSc06lq9yj/guJQintIERvAEip4qkRO30Vr4JgE704sFMWGukKbF64KoILrBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, directives, workflows, prompts]
 version: "2.1.0"
@@ -396,6 +396,31 @@ signed configured policy into the finalized effective program. Authored hooks
 use the directive's admitted caps; configured hooks use only their signed
 source's grants. The directive runtime compiles that captured plan and never
 loads hook policy from the live filesystem.
+
+### Required tool calls
+
+`tool_choice` says whether a turn must call a tool: `auto` (the default) leaves
+it to the model, `any` requires some call, and any other value names the one
+tool the model must call. `require_tool_after_rejection: true` requires a call
+on the turn that follows a finish-check rejection; with `tool_choice: auto` that
+turn requires any call, and a named choice stays named. A turn that offers no
+tools (a compaction summary, or a run whose tool calls are used up) requires
+none.
+
+The requirement is written into the request in the provider's own wire form.
+Each provider record signs that form under `schemas.tool_choice`: an `any`
+mapping and a `named` mapping (carrying `"{name}"` where the tool name goes),
+each merged into the request body of a forced turn. A provider that declares
+no form for what the directive asks for refuses the launch with
+`tool_choice_unsupported`; nothing falls back to asking for the call in prose.
+A named tool the turn does not offer fails the run with
+`tool_choice_tool_unavailable`. The turn after a rejection is worked out from
+the run's record, so a restart keeps it forced.
+
+A gateway may accept the field and ignore it. A reply with no call on a forced
+turn is then handled like any reply with no call: the finish check runs again.
+Whether a given gateway honours the field is something to measure on it, not
+something the request can promise.
 
 ## Pinned context and continuation
 

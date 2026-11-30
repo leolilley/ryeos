@@ -730,6 +730,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
                 return_nudge: bootstrap_output.config.return_nudge,
                 plan: bootstrap_output.config.plan,
                 delegates: bootstrap_output.config.delegates.clone(),
+                tool_requirement: bootstrap_output.config.tool_requirement.clone(),
                 continuation: bootstrap_output.config.continuation,
                 context_threshold_ratio: bootstrap_output
                     .config
@@ -785,6 +786,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
             return_nudge: bootstrap_output.config.return_nudge,
             plan: bootstrap_output.config.plan,
             delegates: bootstrap_output.config.delegates.clone(),
+            tool_requirement: bootstrap_output.config.tool_requirement.clone(),
             continuation: bootstrap_output.config.continuation,
             context_threshold_ratio: bootstrap_output
                 .config
