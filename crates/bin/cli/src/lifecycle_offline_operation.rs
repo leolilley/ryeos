@@ -721,13 +721,33 @@ pub async fn run_list(argv: &[String], console: &crate::tty::Console) -> Result<
 
 /// One receipt as the status prints it. A receipt whose result records a
 /// refusal says so, with its closed code, ahead of the request digest: the
-/// request was consumed and the operation did nothing.
+/// request was consumed and the operation did nothing. A plan stopped
+/// part-way also names the stage that stopped it, the bundles it installed and
+/// those still staged.
 fn receipt_line(item: &Value) -> String {
     let text = |field: &str| item.get(field).and_then(Value::as_str).unwrap_or_default();
-    let outcome = match (text("outcome"), text("code")) {
-        ("", _) => String::new(),
-        (outcome, "") => format!("{outcome} "),
-        (outcome, code) => format!("{outcome} ({code}) "),
+    let names = |field: &str| {
+        item.get(field)
+            .and_then(Value::as_array)
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .filter(|joined| !joined.is_empty())
+            .unwrap_or_else(|| "none".to_owned())
+    };
+    let outcome = match (text("outcome"), text("code"), text("stopped_at")) {
+        ("", _, _) => String::new(),
+        (outcome, "", _) => format!("{outcome} "),
+        (outcome, code, "") => format!("{outcome} ({code}) "),
+        (outcome, code, stopped_at) => format!(
+            "{outcome} ({code} at {stopped_at}; applied: {}; still staged: {}) ",
+            names("applied"),
+            names("still_staged")
+        ),
     };
     format!("{} {outcome}{}", text("operation"), text("request_digest"))
 }
@@ -760,6 +780,38 @@ mod tests {
         );
         let plain = json!({ "operation": "node.allow-restart", "request_digest": "abc" });
         assert_eq!(receipt_line(&plain), "node.allow-restart abc");
+    }
+
+    #[test]
+    fn a_partially_applied_plan_names_the_stopping_stage_and_both_sides() {
+        let partial = json!({
+            "operation": "node.bundle.apply-staged-plan",
+            "request_digest": "abc",
+            "outcome": "partially_applied",
+            "code": "lane_refused",
+            "stopped_at": "chain-mid",
+            "applied": ["chain-base"],
+            "still_staged": ["chain-mid", "chain-top"],
+        });
+        assert_eq!(
+            receipt_line(&partial),
+            "node.bundle.apply-staged-plan partially_applied (lane_refused at chain-mid; \
+             applied: chain-base; still staged: chain-mid, chain-top) abc"
+        );
+        let first_refused = json!({
+            "operation": "node.bundle.apply-staged-plan",
+            "request_digest": "abc",
+            "outcome": "partially_applied",
+            "code": "lane_refused",
+            "stopped_at": "chain-base",
+            "applied": [],
+            "still_staged": ["chain-base"],
+        });
+        assert_eq!(
+            receipt_line(&first_refused),
+            "node.bundle.apply-staged-plan partially_applied (lane_refused at chain-base; \
+             applied: none; still staged: chain-base) abc"
+        );
     }
 
     fn argv(items: &[&str]) -> Vec<String> {
