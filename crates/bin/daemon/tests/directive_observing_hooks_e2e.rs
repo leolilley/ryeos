@@ -51,7 +51,7 @@ fn options(header: &'static str) -> RigOptions {
     }
 }
 
-async fn run(script: &str, options: RigOptions) -> (stub_rig::Rig, String) {
+async fn run(script: &str, options: RigOptions<'_>) -> (stub_rig::Rig, String) {
     let rig = start_rig(script, options).await.expect("start rig");
     let id = launch_on(&rig).await.expect("launch");
     let (status, _) = wait_terminal(&rig.h, &id, MAX_WAIT).await;
