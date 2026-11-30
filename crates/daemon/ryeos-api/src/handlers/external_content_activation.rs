@@ -200,7 +200,7 @@ fn read_receipt(
             manifest_hash: binding.manifest_hash,
             consumer: serde_json::to_value(&binding.consumer)?,
             target_node_fingerprint: binding.target_node_fingerprint,
-            state: serde_json::to_value(&binding.state)?,
+            state: serde_json::to_value(binding.state)?,
         });
     }
     state_authority.ensure_guard(&guard)?;
