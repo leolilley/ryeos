@@ -4559,7 +4559,7 @@ mod process_input_selection_tests {
         )
         .unwrap();
         std::fs::write(path.join("anything"), b"x").unwrap();
-        assert_eq!(integration_view_refusal(Some(&Arc::new(other))), None);
+        assert_eq!(integration_view_refusal(Some(&other)), None);
         assert_eq!(integration_view_refusal(None), None);
     }
 
