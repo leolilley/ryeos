@@ -194,6 +194,7 @@ chmod 0755 "$tmp/fake-bin/cargo"
     cd "$tmp/pkgbuild-src"
     # shellcheck source=deploy/aur/ryeos/PKGBUILD
     source "$root/deploy/aur/ryeos/PKGBUILD"
+    # shellcheck disable=SC2034 # read by the PKGBUILD's build() and check()
     pkgver=1.2.3
     (build) >/dev/null
     (check) >/dev/null
