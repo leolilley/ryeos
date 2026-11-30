@@ -230,6 +230,15 @@ jobs:
       - name: Check the apt-update helper's failure and removal paths
         run: ./.ai/tools/ryeos/development/runner-host/lib/test-apt-update.sh
 
+      # The container half of the same retry rule: every apt-get update in a
+      # repository-root Dockerfile* is in the one retry form (the self-test
+      # shows the check refuses a bare site). The sites run in their pinned
+      # base images in the dockerfile-apt-retry job.
+      - name: Check every Dockerfile apt-get update is in the retry form
+        run: |
+          python3 -I -B ./.ai/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py self-test
+          python3 -I -B ./.ai/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py check
+
       - name: Check signed files match their signed content hash
         # Mirrors lillux::signature::content_hash_after_signature
         # (crates/kernel/lillux/src/signature.rs): sha256 of the whole file
@@ -489,6 +498,28 @@ jobs:
         run: |
           python3 -I .ai/tools/ryeos/development/repository-validation/release-dry-run-default.py --check --project-path "$PWD"
           python3 -I .ai/tools/ryeos/development/repository-validation/release-dry-run-default.py --self-test --project-path "$PWD"
+
+  dockerfile-apt-retry:
+    name: Dockerfile apt-get update retries
+    needs: [reuse]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      # Each site's own RUN body runs with docker run in the base image its
+      # stage resolves to, pinned by digest; no image is built or pushed.
+      # Failing: a stub apt-get that always exits 100 and a stub sleep come
+      # first in PATH, and every site must exit 1 after exactly four updates
+      # with no install. Real: one site per distinct base digest runs as
+      # written and must exit 0.
+      - name: Every site stops after four failed updates
+        run: python3 -I -B ./.ai/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py run-failing
+
+      - name: One site per base digest installs for real
+        run: python3 -I -B ./.ai/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py run-real
 
   rust-policy:
     name: Rust formatting, lint, and dependency policy
