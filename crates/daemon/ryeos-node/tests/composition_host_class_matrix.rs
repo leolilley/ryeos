@@ -407,7 +407,7 @@ fn every_shipped_profile_declares_the_host_classes_its_composition_runs_on() {
     let hosted_only = ["hosted"];
     let controller = ["hosted", "hosted_enforced", "local"];
     let development = ["hosted", "local", "local_direct"];
-    let expected: [(&str, &[&str]); 15] = [
+    let expected: [(&str, &[&str]); 16] = [
         ("core", &both),
         ("core-scheduling", &both),
         ("core-workflow", &both),
@@ -423,6 +423,7 @@ fn every_shipped_profile_declares_the_host_classes_its_composition_runs_on() {
         ("development", &development),
         ("hosted-workflow", &hosted_only),
         ("hosted-node", &hosted_only),
+        ("member", &hosted_only),
     ];
     let shipped: BTreeSet<String> = profile_names().into_iter().collect();
     let covered: BTreeSet<String> = expected
@@ -555,6 +556,146 @@ fn development_hosted_class_matches_the_standard_hosted_lane() {
         "development's hosted class is the standard hosted class"
     );
     assert!(trusts_process_group_sessions("development", "hosted"));
+}
+
+#[test]
+fn member_hosted_class_matches_the_standard_hosted_class_and_follows_its_matrix() {
+    assert_eq!(
+        host_classes(&load_profile("member"))["hosted"],
+        host_classes(&load_profile("standard"))["hosted"],
+        "the member profile's hosted class is the standard hosted class"
+    );
+    let cases: Vec<(&str, Host, Expect)> = vec![
+        ("hosted", local_docker(), Expect::Admit),
+        ("hosted", hosted_volume(), Expect::Admit),
+        ("hosted", hosted_no_volume(), Expect::Refuse(NO_DISK)),
+        ("hosted", hosted_ephemeral(), Expect::Refuse(NO_DISK)),
+    ];
+    for (class, host, expect) in &cases {
+        check("member", class, host, expect);
+    }
+}
+
+/// The member profile is the standard profile with only its intended
+/// differences: the host classes it declares (hosted only), the browser-session
+/// scopes (no live project access), sign-up and its membership classes. Any
+/// other section drifting from standard fails here.
+#[test]
+fn member_equals_standard_except_its_intended_differences() {
+    let member = load_profile("member");
+    let standard = load_profile("standard");
+    assert_eq!(
+        member["exact_bundles"], standard["exact_bundles"],
+        "member ships the standard bundle set"
+    );
+    let sections = |profile: &serde_yaml::Value| {
+        profile["policies"]
+            .as_mapping()
+            .expect("policies mapping")
+            .keys()
+            .map(|key| key.as_str().expect("section name").to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(sections(&member), sections(&standard), "the same sections");
+    for section in sections(&member) {
+        let mut ours = member["policies"][section.as_str()].clone();
+        let mut theirs = standard["policies"][section.as_str()].clone();
+        match section.as_str() {
+            "membership" => {
+                for value in [&mut ours, &mut theirs] {
+                    value
+                        .as_mapping_mut()
+                        .expect("membership section")
+                        .remove("classes");
+                }
+            }
+            "isolation" => {
+                for value in [&mut ours, &mut theirs] {
+                    value["policy"]
+                        .as_mapping_mut()
+                        .expect("isolation policy")
+                        .remove("host_classes");
+                }
+            }
+            "hosted" => {
+                for value in [&mut ours, &mut theirs] {
+                    value
+                        .as_mapping_mut()
+                        .expect("hosted section")
+                        .remove("admission_enabled");
+                }
+            }
+            "ui_browser_sessions" => {
+                for value in [&mut ours, &mut theirs] {
+                    value
+                        .as_mapping_mut()
+                        .expect("ui_browser_sessions section")
+                        .remove("session_scopes");
+                }
+            }
+            _ => {}
+        }
+        assert_eq!(
+            ours, theirs,
+            "section `{section}` differs between member and standard"
+        );
+    }
+}
+
+/// Sign-up and membership classes per shipped profile. A profile gaining a
+/// class, or flipping `hosted.admission_enabled`, is a reviewed edit of this
+/// table.
+#[test]
+fn the_profile_matrix_pins_sign_up_and_forbids_a_member_class_everywhere_today() {
+    let expected: [(&str, bool); 16] = [
+        ("bundle-source", false),
+        ("central-host", false),
+        ("contained-workflow", true),
+        ("core", false),
+        ("core-knowledge", false),
+        ("core-scheduling", false),
+        ("core-workflow", false),
+        ("development", true),
+        ("hosted-controller", false),
+        ("hosted-node", true),
+        ("hosted-workflow", true),
+        ("local-inference", false),
+        ("member", true),
+        ("release-authority", true),
+        ("standard", true),
+        ("standard-central-auth", false),
+    ];
+    let shipped: BTreeSet<String> = profile_names().into_iter().collect();
+    let covered: BTreeSet<String> = expected
+        .iter()
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    assert_eq!(shipped, covered, "every shipped profile has a sign-up row");
+    for (name, admission_enabled) in expected {
+        let profile = load_profile(name);
+        assert_eq!(
+            profile["policies"]["hosted"]["admission_enabled"].as_bool(),
+            Some(admission_enabled),
+            "{name}: hosted.admission_enabled"
+        );
+        let classes = profile["policies"]["membership"]["classes"]
+            .as_mapping()
+            .unwrap_or_else(|| panic!("{name}: membership.classes is a mapping"));
+        assert!(
+            classes.is_empty(),
+            "{name}: no shipped profile carries a membership class yet; adding one is a \
+             reviewed edit of this table"
+        );
+        let hosts_ui = profile["exact_bundles"]
+            .as_sequence()
+            .expect("exact_bundles")
+            .iter()
+            .any(|bundle| bundle.as_str() == Some("ryeos-ui"));
+        assert!(
+            hosts_ui || classes.is_empty(),
+            "{name}: a profile without ryeos-ui in exact_bundles cannot carry a class"
+        );
+    }
 }
 
 #[test]

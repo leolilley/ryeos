@@ -412,6 +412,15 @@ impl StateStore {
         Ok(roots.into_iter().collect())
     }
 
+    /// Seal a thread's deadline reserve in its launch metadata once, and return
+    /// the reserve the thread is bound to (the stored one when it already has
+    /// one). See `RuntimeDb::seal_launch_deadline_reserve`.
+    pub fn seal_launch_deadline_reserve(&self, thread_id: &str, reserve_ms: u64) -> Result<u64> {
+        let g = self.lock()?;
+        g.runtime_db
+            .seal_launch_deadline_reserve(thread_id, reserve_ms)
+    }
+
     /// Read a thread's persisted launch metadata (resume context), if any.
     pub fn get_launch_metadata(
         &self,

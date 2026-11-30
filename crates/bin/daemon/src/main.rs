@@ -4399,9 +4399,15 @@ async fn run(
     ));
     let shutdown = shutdown_signal();
     let mut http_task = tokio::spawn(async move {
-        serve(tcp_listener, startup::build_outer_router(http_state))
-            .with_graceful_shutdown(shutdown)
-            .await
+        // Connect info carries the TCP peer to the request dispatcher; the
+        // unix sockets are served elsewhere and never reach it.
+        serve(
+            tcp_listener,
+            startup::build_outer_router(http_state)
+                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(shutdown)
+        .await
     });
     let progress_task = tokio::spawn(startup::progress_ticker(startup.clone()));
     // Give both spawned servers a scheduling turn before any synchronous
@@ -5233,6 +5239,7 @@ async fn run(
                     Arc::new(ext)
                 },
                 write_barrier: Arc::new(write_barrier),
+                state_tasks: startup.uds_state().state_tasks(),
                 started_at: process_started,
                 started_at_iso: process_started_at.clone(),
                 catalog_health,
@@ -5351,15 +5358,24 @@ async fn run(
                 ),
             }
             let admission_store = app_state.state_store.clone();
-            tokio::spawn(async move {
-                shutdown_signal().await;
-                if let Err(error) = admission_store.close_process_attachment_admission() {
-                    tracing::error!(
-                        error = %format!("{error:#}"),
-                        "failed to close process attachment admission from shutdown signal"
-                    );
-                }
-            });
+            // It holds a Store clone, so it runs in the state-task tracker that
+            // shutdown joins before the Store closes. It ends as soon as the
+            // shutdown signal fires, which is before the join begins.
+            if app_state
+                .state_tasks
+                .spawn(async move {
+                    shutdown_signal().await;
+                    if let Err(error) = admission_store.close_process_attachment_admission() {
+                        tracing::error!(
+                            error = %format!("{error:#}"),
+                            "failed to close process attachment admission from shutdown signal"
+                        );
+                    }
+                })
+                .is_err()
+            {
+                anyhow::bail!("the state-task tracker closed during startup");
+            }
 
             // Accounting audit outbox publisher: drains committed ledger
             // transitions to the thread chain exactly once, in per-attempt
@@ -5908,20 +5924,22 @@ async fn run(
             }, |(state, _)| recheck_registry_legs(state, &recheck_latch, &mut recheck_mode))
             .await;
             drop(custody);
-            // Every request task still holds the application state, and with it
-            // a clone of the live Store and a possible scheduler gate. Join them
-            // (the listeners are already settled, so no new request arrives)
-            // before the scheduler database and the live Store close.
-            let request_owners_left = startup
+            // Every task spawned through the state-holding tracker (a UDS
+            // request owner, a launch) still holds the application state, and
+            // with it a clone of the live Store and a possible scheduler gate.
+            // Admission stayed open through the running-thread drain above, so
+            // a launch a finishing runtime started is in the count; join them
+            // all before the scheduler database and the live Store close.
+            let state_tasks_left = startup
                 .uds_state()
-                .join_request_owners(Duration::from_secs(
+                .join_state_tasks(Duration::from_secs(
                     process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS,
                 ))
                 .await;
-            if request_owners_left != 0 {
+            if state_tasks_left != 0 {
                 tracing::error!(
-                    request_owners_left,
-                    "in-flight UDS request tasks outlived the shutdown grace and still hold the application state"
+                    state_tasks_left,
+                    "tasks holding the application state outlived the shutdown grace"
                 );
             }
             #[cfg(feature = "scheduling")]
@@ -6163,6 +6181,28 @@ async fn dispatch_resume_intents(
 ) -> Result<()> {
     for intent in intents {
         let thread_id = intent.thread_id.clone();
+        // A live-root run resumes only while its project root is still
+        // admitted to the key that launched it. The refusal is recorded on the
+        // thread for every resume kind, so the owner sees why it ended.
+        if let Err(refusal) = ryeos_executor::execution::runner::readmit_resumed_live_project(
+            state,
+            &intent.resume_context,
+        ) {
+            tracing::error!(thread_id, error = %refusal, "resumed live project is no longer admitted");
+            let outcome = ryeos_executor::execution::launch::settle_recovery_preparation_refusal(
+                state,
+                &thread_id,
+                ryeos_executor::execution::runner::RESUME_PROJECT_NOT_ADMITTED,
+                "resume_project_admission",
+                "the project root of this run is no longer admitted to the key that launched it",
+            )?;
+            tracing::warn!(
+                thread_id,
+                ?outcome,
+                "resume project admission refusal classified"
+            );
+            continue;
+        }
         if matches!(
             intent.kind,
             reconcile::ResumeKind::OperatorContinuation | reconcile::ResumeKind::Continuation
@@ -7206,12 +7246,47 @@ async fn run_ui_hint_loop(
     }
 }
 
+/// What the node says now about project identities and who may read a project,
+/// for the item hint relay: the registry as it stands and the disclosure class
+/// of the session's key, asked at every delivery.
+struct NodeItemHintAuthority {
+    state: AppState,
+}
+
+impl ryeos_ui::item_hints::ItemHintAuthority for NodeItemHintAuthority {
+    fn checkout_identity(
+        &self,
+        checkout: &std::path::Path,
+    ) -> Option<ryeos_state::project_identity::ProjectIdentity> {
+        ryeos_app::live_project_path::registered_identity_for_checkout(&self.state, checkout)
+    }
+
+    fn may_read(
+        &self,
+        key: &str,
+        project: Option<&ryeos_state::project_identity::ProjectIdentity>,
+    ) -> bool {
+        if ryeos_app::operator_authority::disclosure_class_for_key(&self.state, key).is_operator() {
+            return true;
+        }
+        let Some(project) = project else {
+            return false;
+        };
+        self.state
+            .engine
+            .trust_store
+            .owner_for(key)
+            .is_ok_and(|owner| &owner.principal == project.owner())
+    }
+}
+
 /// Relay item revisions to the sessions whose attachments name them. When the
 /// hub drops announcements because this relay lagged, the revision chain heads
 /// are re-read and whatever is newer is passed on.
 async fn run_ui_item_hint_loop(
     mut events: tokio::sync::broadcast::Receiver<ryeos_app::item_revised::ItemRevised>,
     ui: Arc<ryeos_ui::UiState>,
+    authority: Arc<dyn ryeos_ui::item_hints::ItemHintAuthority>,
 ) -> Result<()> {
     let fanout = Arc::new(ryeos_ui::ItemHintFanout::new());
     let shutdown = shutdown_signal();
@@ -7221,11 +7296,16 @@ async fn run_ui_item_hint_loop(
             _ = &mut shutdown => return Ok(()),
             recv = events.recv() => match recv {
                 Ok(event) => {
-                    fanout.publish(&ui, &event);
+                    fanout.publish(&ui, authority.as_ref(), &event);
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                     let passed =
-                        ryeos_ui::item_hints::catch_up_blocking(fanout.clone(), ui.clone()).await;
+                        ryeos_ui::item_hints::catch_up_blocking(
+                            fanout.clone(),
+                            ui.clone(),
+                            authority.clone(),
+                        )
+                        .await;
                     tracing::info!(skipped, passed, "item revision relay lagged and caught up");
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
@@ -7247,8 +7327,18 @@ async fn reconcile_item_revisions(
     let app_root = state.config.app_root.clone();
     let node_key = *state.identity.verifying_key();
     let hub = hub.clone();
+    // The identity the registry holds for each checkout, resolved by the
+    // registry as it stands now; a checkout it holds none for announces with
+    // none.
+    let registered: Vec<(
+        std::path::PathBuf,
+        ryeos_state::project_identity::ProjectIdentity,
+    )> = ryeos_app::live_project_path::registered_checkout_identities(state);
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::item_revised::reconcile_published_heads(&app_root, node_key, &hub)
+        let identity_of = |checkout: &std::path::Path| {
+            ryeos_app::live_project_path::sole_identity_for_checkout(&registered, checkout)
+        };
+        ryeos_app::item_revised::reconcile_published_heads(&app_root, node_key, &hub, &identity_of)
     })
     .await;
     match result {
@@ -7419,6 +7509,10 @@ async fn supervise_background_tasks(
     let item_revisions = state.event_streams.item_revisions().clone();
     let item_revision_events = item_revisions.subscribe();
     let item_ui = ui.clone();
+    let item_authority: Arc<dyn ryeos_ui::item_hints::ItemHintAuthority> =
+        Arc::new(NodeItemHintAuthority {
+            state: state.clone(),
+        });
     tasks.spawn(async move {
         (
             "UI hint fanout",
@@ -7428,7 +7522,7 @@ async fn supervise_background_tasks(
     tasks.spawn(async move {
         (
             "UI item hint fanout",
-            run_ui_item_hint_loop(item_revision_events, item_ui).await,
+            run_ui_item_hint_loop(item_revision_events, item_ui, item_authority).await,
         )
     });
     reconcile_item_revisions(&state, &item_revisions).await;
@@ -9389,6 +9483,7 @@ async fn run_service_standalone(
             Arc::new(extensions)
         },
         write_barrier: Arc::new(write_barrier),
+        state_tasks: Default::default(),
         started_at: Instant::now(),
         started_at_iso: lillux::time::iso8601_now(),
         catalog_health: state::CatalogHealth {
@@ -10907,6 +11002,7 @@ mod node_capability_report_reader_tests {
             capacity: Default::default(),
             established_residency: None,
             publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+            secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
         };
         report
             .sign(identity.signing_key())

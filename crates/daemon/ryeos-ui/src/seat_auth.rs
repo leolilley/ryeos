@@ -480,7 +480,7 @@ pub fn require_local_operator_seat(
             .map_err(|error| {
                 HandlerError::Internal(format!("load configured local operator: {error:#}"))
             })?;
-            if attachment.compiled_binding.binding.principal_id == operator.principal_id() {
+            if operator.is_key(&attachment.compiled_binding.binding.principal_id) {
                 Ok(())
             } else {
                 Err(refusal())

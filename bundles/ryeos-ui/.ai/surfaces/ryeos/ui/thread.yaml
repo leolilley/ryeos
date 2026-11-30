@@ -1,12 +1,31 @@
-# ryeos:signed:2026-11-17T22:09:14Z:e7a5759ec3aea4df8f60f5d780e833822f86f3196f2b461189de327133e6e9d7:S+Kv0JfYVy1vaO7YqHrXkG+o4KNENgWrK0DqUAD4zhD9dAi9I+484++Y9d0/1MKbkCNHXR08S3lDaehrRYURBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T19:39:01Z:71a1f7a44e16dde1b2197ed11d0325d5a9efa4c9408404db6925965dc684020e:0o46qasxMysR0mRQpJpMX0tH/0nftr39R1wqr1WjXiVUs+8qLlYwEejrXVtqnD/RoUkskZnnxP9HCTJU61xOCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-thread
 title: Thread
 version: "1.0.0"
 description: Directive thread — watch and drive a single execution stream
 
 capabilities:
-  sources: ["ryeos.execute.service.*"]
-  affordances: ["ryeos.execute.service.*"]
+  sources:
+    - ryeos.execute.service.items/effective
+    - ryeos.execute.service.projects/list
+    - ryeos.execute.service.scheduler/list
+    - ryeos.execute.service.ui/ryeos-ui/files/read
+    - ryeos.execute.service.ui/ryeos-ui/files/tree
+    - ryeos.execute.service.ui/ryeos-ui/item/inspect
+    - ryeos.execute.service.ui/ryeos-ui/items/list
+    - ryeos.execute.service.ui/ryeos-ui/node/activity
+    - ryeos.execute.service.ui/ryeos-ui/thread/inspect
+    - ryeos.execute.service.ui/ryeos-ui/thread/tree
+    - ryeos.execute.service.ui/ryeos-ui/threads/list
+    - ryeos.execute.service.ui/ryeos-ui/timeline/raw
+    - ryeos.execute.service.ui/ryeos-ui/timeline/thread
+  affordances:
+    - ryeos.execute.service.commands/dispatch
+    - ryeos.execute.service.commands/submit
+    - ryeos.execute.service.projects/add
+    - ryeos.execute.service.projects/open
+    - ryeos.execute.service.threads/input
+    - ryeos.execute.service.worker-executions/resolve-approval
 
 # Transcript inspection; conversation input is owned by an explicitly mounted View.
 tiling:

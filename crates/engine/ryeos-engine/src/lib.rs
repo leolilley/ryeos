@@ -3,6 +3,7 @@ pub(crate) const ENGINE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose:
 
 pub mod authority;
 pub mod boot_validation;
+pub mod bundle_requirement;
 pub mod composers;
 pub mod config_loading;
 pub mod contracts;
@@ -31,6 +32,7 @@ pub mod protocol_vocabulary;
 pub mod registry;
 pub mod roots;
 pub mod route_fixed_params;
+pub mod route_raw;
 pub mod runtime;
 pub mod scheduled_fire_context;
 pub mod scope;

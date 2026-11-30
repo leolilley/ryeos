@@ -67,7 +67,7 @@ pub use direct_execution::{
 };
 pub(crate) use direct_execution::{
     CompiledExternalDirectProgram, compile_external_direct_program,
-    validate_retained_external_direct_program,
+    retained_plan_matches_rederivation, validate_retained_external_direct_program,
 };
 #[cfg(test)]
 use sealed_request::SEALED_ROOT_EXECUTION_REQUEST_SCHEMA_VERSION;
@@ -6796,6 +6796,25 @@ impl ThreadLifecycleService {
         Ok(())
     }
 
+    /// Persist and publish the read-declaring tools of this launch attempt's
+    /// inventory (`launch_tool_reads`). Same fence as
+    /// [`Self::append_launch_attempt_audit`].
+    pub fn record_launch_tool_reads(
+        &self,
+        thread_id: &str,
+        payload: &ryeos_engine::execution_contract::LaunchToolReadsPayload,
+    ) -> Result<()> {
+        let thread = self
+            .state_store
+            .get_thread(thread_id)?
+            .ok_or_else(|| anyhow!("launch tool reads thread not found: {thread_id}"))?;
+        let persisted =
+            self.state_store
+                .append_launch_tool_reads(&thread.chain_root_id, thread_id, payload)?;
+        self.publish_records(&persisted);
+        Ok(())
+    }
+
     /// Record one portable cross-chain parent→child edge exactly once and
     /// publish it only after the signed authoritative append succeeds.
     pub fn append_child_thread_spawned_once(
@@ -7238,17 +7257,32 @@ fn degraded_follow_envelope(
             "total_usd": c.spend,
         })
     });
-    json!({
-        "success": false,
-        "child_thread_id": child_thread_id,
-        "status": status,
-        "result": {
+    // A child whose terminal error is already a valid runtime failure that
+    // names this child (a refused launch records one) is reported as that
+    // failure, so a follower reads its code and origin. Anything else keeps the
+    // marked wrapper.
+    let typed_failure = child_error
+        .and_then(|error| {
+            serde_json::from_value::<ryeos_runtime::RuntimeFailure>(error.clone()).ok()
+        })
+        .filter(|failure| {
+            failure.validate().is_ok() && failure.diagnostic_locator.thread_id == child_thread_id
+        });
+    let result_value = match typed_failure {
+        Some(failure) => serde_json::to_value(failure).expect("runtime failure serializes"),
+        None => json!({
             "code": DEGRADED_FOLLOW_ENVELOPE_CODE,
             "message": "follow child finalized without a canonical runtime envelope; \
                         outputs/warnings unavailable",
             "child_status": child_status,
             "child_result": child_result.or(child_error).cloned().unwrap_or(Value::Null),
-        },
+        }),
+    };
+    json!({
+        "success": false,
+        "child_thread_id": child_thread_id,
+        "status": status,
+        "result": result_value,
         "outputs": Value::Null,
         "warnings": [DEGRADED_FOLLOW_ENVELOPE_CODE],
         "cost": raw_cost,
@@ -9624,6 +9658,40 @@ mod tests {
         assert_eq!(env["result"]["child_status"], json!("completed"));
         assert_eq!(env["result"]["child_result"], child_result);
         assert_eq!(env["cost"], json!(null));
+    }
+
+    #[test]
+    fn degraded_envelope_reports_the_childs_own_typed_failure_when_it_names_the_child() {
+        let failure = ryeos_runtime::RuntimeFailure::platform(
+            "T-child",
+            "hard_spend_bound_ineligible",
+            "launch_refused",
+            "hard spend limit 1 requires a mechanically proven spend bound",
+            false,
+        );
+        let error = serde_json::to_value(&failure).unwrap();
+        let env = degraded_follow_envelope("T-child", "failed", None, Some(&error), None);
+        assert_eq!(env["success"], json!(false));
+        assert_eq!(env["result"], error);
+        assert_eq!(env["result"]["code"], json!("hard_spend_bound_ineligible"));
+        assert_eq!(env["result"]["origin"], json!("platform"));
+        // The marker that the canonical envelope was lost stays in the warnings.
+        assert_eq!(env["warnings"], json!([DEGRADED_FOLLOW_ENVELOPE_CODE]));
+    }
+
+    #[test]
+    fn degraded_envelope_ignores_a_typed_failure_that_names_another_thread() {
+        let failure = ryeos_runtime::RuntimeFailure::platform(
+            "T-other",
+            "hard_spend_bound_ineligible",
+            "launch_refused",
+            "refused",
+            false,
+        );
+        let error = serde_json::to_value(&failure).unwrap();
+        let env = degraded_follow_envelope("T-child", "failed", None, Some(&error), None);
+        assert_eq!(env["result"]["code"], json!(DEGRADED_FOLLOW_ENVELOPE_CODE));
+        assert_eq!(env["result"]["child_result"], error);
     }
 
     fn waiter(phase: &str, terminal: Option<&str>) -> crate::runtime_db::FollowWaiter {

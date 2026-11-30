@@ -37,6 +37,7 @@ fn refusal_error(refusal: &PublicationRefusal) -> HandlerError {
         PublicationRefusal::Malformed(_)
         | PublicationRefusal::Expired
         | PublicationRefusal::NotAfterTooFar { .. } => 400,
+        PublicationRefusal::FormatUnsupported { .. } => 422,
         PublicationRefusal::BadSignature | PublicationRefusal::SignerNotOperator => 403,
         PublicationRefusal::NotFound => 404,
         PublicationRefusal::AlreadyExists => 409,

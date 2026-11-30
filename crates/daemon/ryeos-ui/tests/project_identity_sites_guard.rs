@@ -1,0 +1,228 @@
+// The node's revised-item event names a project by identity and never carries
+// a checkout path, and a stored checkout path never keys what a session is
+// told. The guard reads the event's own source whole and pins the lines that
+// would let a path back in, so the shape cannot change without this file
+// changing with it.
+
+use std::path::{Path, PathBuf};
+
+fn workspace_file(relative: &str) -> String {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    std::fs::read_to_string(Path::new(&root).join(relative))
+        .unwrap_or_else(|error| panic!("read {relative}: {error}"))
+}
+
+/// The body of `pub struct ItemRevised { ... }`: the fields between its braces.
+fn item_revised_fields(source: &str) -> Vec<String> {
+    let start = source
+        .find("pub struct ItemRevised {")
+        .expect("ItemRevised is declared in item_revised.rs");
+    let body = &source[start..];
+    let end = body.find("\n}").expect("ItemRevised struct closes");
+    body[..end]
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|line| line.starts_with("pub "))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn the_revised_item_event_names_an_identity_and_carries_no_path() {
+    let source = workspace_file("crates/daemon/ryeos-app/src/item_revised.rs");
+    assert_eq!(
+        item_revised_fields(&source),
+        [
+            "pub project: Option<ProjectIdentity>,",
+            "pub item_ref: String,",
+            "pub digest: Option<String>,",
+            "pub revision: u64,",
+            "pub change_set: Option<String>,",
+        ],
+        "ItemRevised may carry the project identity and the item's own fields only; a checkout path stays in RevisedAt, which never reaches a subscriber"
+    );
+}
+
+#[test]
+fn the_fan_out_matches_by_identity_and_asks_the_node_at_every_delivery() {
+    let source = workspace_file("crates/daemon/ryeos-ui/src/item_hints.rs");
+    let production = source
+        .split("#[cfg(test)]")
+        .next()
+        .expect("item_hints.rs has production code");
+    for required in [
+        "authority.may_read(&key, event.project.as_ref())",
+        "authority.checkout_identity(Path::new(&checkout)).as_ref() == project",
+    ] {
+        assert!(
+            production.contains(required),
+            "the fan-out no longer contains `{required}`"
+        );
+    }
+    for forbidden in [
+        "event.project.as_deref()",
+        "Some(project.as_str())",
+        "registered_project_id",
+    ] {
+        assert!(
+            !production.contains(forbidden),
+            "the fan-out compares projects by path or by a stored id again: `{forbidden}`"
+        );
+    }
+}
+
+#[test]
+fn the_items_revised_handler_admits_the_checkout_path_before_using_it() {
+    // The one request that names a checkout path is `items/revised`; the path
+    // is admitted as a live project path before the handler reads anything
+    // from it, and the event it produces carries the registry's identity,
+    // resolved after admission, never the path it was given.
+    let handler = workspace_file("crates/daemon/ryeos-api/src/handlers/items_revised.rs");
+    let admit = handler
+        .find("admit_handler_live_path(")
+        .expect("items/revised admits the path it is given");
+    let first_use = handler
+        .find("project_root(admitted")
+        .expect("items/revised reads the checkout only from the admitted path");
+    assert!(
+        admit < first_use,
+        "items/revised uses the checkout before admitting it"
+    );
+    assert!(
+        handler.contains("registered_identity_for_checkout"),
+        "items/revised stamps the identity the registry holds for the checkout"
+    );
+}
+
+/// Production source: everything before the first inline test module.
+fn production(relative: &str) -> String {
+    workspace_file(relative)
+        .split("#[cfg(test)]")
+        .next()
+        .expect("a source file has production code")
+        .to_owned()
+}
+
+#[test]
+fn every_announcing_producer_takes_the_identity_from_the_registry() {
+    // The three producers of a revised-item event: the operator's
+    // `items/revised` handler, the runtime author service's announcement
+    // (stamped where it is announced, in the daemon's UDS server) and the
+    // startup reconcile (resolved in the daemon's main).
+    for (file, required) in [
+        (
+            "crates/daemon/ryeos-api/src/handlers/items_revised.rs",
+            "registered_identity_for_checkout",
+        ),
+        (
+            "crates/bin/daemon/src/uds/server.rs",
+            "registered_identity_for_checkout",
+        ),
+        (
+            "crates/bin/daemon/src/main.rs",
+            "registered_checkout_identities",
+        ),
+    ] {
+        assert!(
+            workspace_file(file).contains(required),
+            "{file} no longer resolves the announced identity through `{required}`"
+        );
+    }
+}
+
+#[test]
+fn no_revision_producer_builds_an_identity_of_its_own() {
+    // `endorsed_project` derives the identity an endorsement records; that is
+    // not an announced event. Nothing else on the announce path may construct
+    // an identity, and the author service and the event module never do.
+    for file in [
+        "crates/daemon/ryeos-app/src/runtime_item_author_service.rs",
+        "crates/daemon/ryeos-app/src/item_revised.rs",
+        "crates/daemon/ryeos-ui/src/item_hints.rs",
+    ] {
+        let source = production(file);
+        for forbidden in [
+            "ProjectIdentity::new(",
+            "ProjectIdentity {",
+            "ProjectIdentity::from",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "{file} builds a project identity with `{forbidden}`; announcements carry only the registry's"
+            );
+        }
+    }
+    let handler = production("crates/daemon/ryeos-api/src/handlers/items_revised.rs");
+    let constructions = handler.matches("ProjectIdentity::new(").count();
+    assert_eq!(
+        constructions, 1,
+        "items/revised may construct an identity only in endorsed_project"
+    );
+    let endorsed = handler
+        .split("fn endorsed_project")
+        .nth(1)
+        .expect("endorsed_project exists");
+    assert!(
+        endorsed.contains("ProjectIdentity::new("),
+        "the one identity construction must be inside endorsed_project"
+    );
+}
+
+fn rust_sources(directory: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(directory).unwrap_or_else(|error| {
+        panic!("read {}: {error}", directory.display());
+    }) {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_sources(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn the_operator_key_comparison_has_one_home_in_the_workspace() {
+    // Whether a key is the configured local operator is decided by
+    // `OperatorPublicIdentity::is_key`; no other code compares a key with the
+    // operator's principal id by hand.
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let exempt = [
+        "crates/engine/ryeos-node-runtime/src/operator_identity.rs",
+        "crates/daemon/ryeos-ui/tests/project_identity_sites_guard.rs",
+    ];
+    let mut files = Vec::new();
+    rust_sources(&root.join("crates"), &mut files);
+    assert!(files.len() > 100, "the walk found the workspace sources");
+    let mut by_hand = Vec::new();
+    for path in files {
+        let relative = path
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        if exempt.contains(&relative.as_str()) {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap_or_default();
+        for (number, line) in source.lines().enumerate() {
+            let compares = line.contains("operator")
+                && line.contains("principal_id()")
+                && (line.contains("==") || line.contains("!="));
+            if compares {
+                by_hand.push(format!("{relative}:{}: {}", number + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        by_hand.is_empty(),
+        "a key is compared with the operator's principal id by hand; use OperatorPublicIdentity::is_key:\n{}",
+        by_hand.join("\n")
+    );
+    let authority = workspace_file("crates/daemon/ryeos-app/src/operator_authority.rs");
+    assert!(
+        authority.matches("operator.is_key(").count() >= 2,
+        "require_local_configured_operator and disclosure_class_for_key both use is_key"
+    );
+}

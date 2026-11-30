@@ -1702,3 +1702,187 @@ async fn orderly_stop_with_a_runtime_request_in_flight_closes_clean_and_exits_0(
         "an orderly end must not inhibit restart"
     );
 }
+
+/// A graph that cuts a machine continuation after every step: four gates on
+/// four threads, with no tool or model dependency.
+fn plant_segment_chain_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+    let graphs_dir = project_dir.join(".ai/graphs");
+    std::fs::create_dir_all(&graphs_dir)?;
+    let body = r#"category: test
+version: "1.0.0"
+config:
+  start: a
+  segment_steps: 1
+  nodes:
+    a:
+      node_type: gate
+      next:
+        type: conditional
+        branches:
+          - to: b
+    b:
+      node_type: gate
+      next:
+        type: conditional
+        branches:
+          - to: c
+    c:
+      node_type: gate
+      next:
+        type: conditional
+        branches:
+          - to: done
+    done:
+      node_type: return
+"#;
+    let signed = lillux::signature::sign_content(body, signer, "#", None);
+    std::fs::write(graphs_dir.join("segment_chain.yaml"), signed)?;
+    Ok(())
+}
+
+/// X-39 part 2a: an orderly stop while a real machine-successor launch task is
+/// admitted and holds the application state. The first segment's continuation
+/// request spawns the successor launch through the state-task tracker; the
+/// daemon-side boundary parks that task (no timing) until the stop begins and
+/// then holds it past the drain, so a stop that does not join launch tasks
+/// reaches the Store close while it still holds the state. Shutdown must join
+/// it, so the stop exits 0 with a clean close. The launch task ends without
+/// launching, which drops the claim it owned: a restart recovers the successor
+/// and the chain completes with every gate run once.
+#[tokio::test(flavor = "multi_thread")]
+async fn orderly_stop_during_a_successor_launch_closes_clean_and_the_successor_recovers() {
+    let stage = "successor_launch_started";
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        plant_vault_with_zen_key(state_path)
+    };
+    let (mut phase_gate, mut phase_child) =
+        RuntimePhaseCutGate::pair(stage).expect("create exact successor-launch gate");
+    let (mut harness, fixture) = DaemonHarness::start_fast_with(plant, |command| {
+        phase_child
+            .configure_command(command, stage)
+            .expect("configure exact successor-launch channel");
+        command.env("RUST_LOG", "info,ryeosd=debug,ryeos_graph_runtime=debug");
+    })
+    .await
+    .expect("start daemon with the workflow bundles");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_segment_chain_graph(project.path(), &fixture.publisher).expect("plant segment chain");
+
+    let body = json!({
+        "item_ref": "graph:segment_chain",
+        "ref_bindings": {},
+        "project_path": project.path().to_str().expect("UTF-8 project path"),
+        "parameters": {},
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    });
+    let body_bytes = serde_json::to_vec(&body).expect("serialize body");
+    let headers = build_signed_headers_for_bytes(
+        harness.user_key.as_ref().expect("user key"),
+        harness.node_key.as_ref().expect("node key"),
+        "POST",
+        "/execute",
+        &body_bytes,
+    );
+    let url = format!("http://{}/execute", harness.bind);
+    let execute = tokio::spawn(async move {
+        let mut request = reqwest::Client::new()
+            .post(url)
+            .header("content-type", "application/json")
+            .body(body_bytes);
+        for (key, value) in headers {
+            request = request.header(key, value);
+        }
+        let _ = request.send().await;
+    });
+
+    let evidence = match phase_gate.wait_reached_with_evidence().await {
+        Ok(evidence) => evidence,
+        Err(error) => {
+            let stderr = harness.drain_stderr_nonblocking().await;
+            panic!(
+                "the successor launch did not report the {stage} boundary: {error:#}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+    };
+    assert_eq!(
+        evidence, "tracked=true",
+        "the successor launch must run inside a task the state-task tracker admitted"
+    );
+
+    // The successor launch task is now admitted and parked inside the daemon.
+    harness
+        .stop_gracefully()
+        .await
+        .expect("an orderly stop with a successor launch in flight exits 0");
+    execute.abort();
+    let stderr = harness.stderr_so_far();
+    // Timing evidence for the log: the shutdown lines with their timestamps.
+    for line in stderr.lines().filter(|line| {
+        line.contains("shutdown")
+            || line.contains("state_tasks")
+            || line.contains("successor launch")
+            || line.contains("scheduler database")
+    }) {
+        eprintln!("[successor-stop] {line}");
+    }
+    for refused in [
+        "scheduler database close did not complete",
+        "still has service owners",
+        "native custody remains held",
+    ] {
+        assert!(
+            !stderr.contains(refused),
+            "the stop must close clean ({refused})\n--- daemon stderr ---\n{stderr}"
+        );
+    }
+    assert!(
+        ryeos_node::lifecycle_marker::read_restart_inhibition(&harness.state_path)
+            .expect("read restart inhibition")
+            .is_none(),
+        "an orderly end must not inhibit restart"
+    );
+
+    harness
+        .respawn_with(|command| {
+            command.env("RUST_LOG", "info,ryeosd=debug,ryeos_graph_runtime=debug");
+        })
+        .await
+        .expect("restart after the stop");
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let events = loop {
+        let events = harness.principal_events().await;
+        if events
+            .iter()
+            .any(|(_, event_type, _)| event_type == "thread_completed")
+        {
+            break events;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the chain did not complete after the restart recovered the successor; events={events:#?}\n{}",
+            harness.drain_stderr_nonblocking().await
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    for node in ["a", "b", "c"] {
+        let started = events
+            .iter()
+            .filter(|(_, event_type, payload)| {
+                event_type == "graph_step_started"
+                    && payload.get("node").and_then(Value::as_str) == Some(node)
+            })
+            .count();
+        assert_eq!(
+            started, 1,
+            "node `{node}` must run exactly once across the stop and the recovery; events={events:#?}"
+        );
+    }
+    harness
+        .kill_daemon()
+        .await
+        .expect("stop the recovered daemon before the test ends");
+}
