@@ -33,12 +33,14 @@ mod endorsement;
 mod key_link;
 mod ownership;
 mod publication;
+mod publication_index;
 mod registry;
 pub use bundle_lane::*;
 pub use endorsement::*;
 pub use key_link::*;
 pub use ownership::*;
 pub use publication::*;
+pub use publication_index::*;
 pub use registry::*;
 
 use crate::contracts::{

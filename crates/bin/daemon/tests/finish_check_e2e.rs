@@ -13,7 +13,7 @@
 #[path = "common/stub_rig.rs"]
 mod stub_rig;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use stub_rig::{RigOptions, chain_event_list, launch_on, start_rig, wait_terminal};
@@ -25,11 +25,21 @@ fn execution() -> String {
         .to_string()
 }
 
+fn restart_execution() -> String {
+    let mut yaml = execution();
+    yaml.push_str("unknown_outcome_retry:\n  max_retries: 2\n  on: [timeout, send, mid_stream]\n");
+    yaml
+}
+
 /// A `finish_check` hook running `$tool`, with one signed text and `$limit`
 /// rejections allowed in the run, as directive frontmatter.
 macro_rules! check_header {
     ($tool:literal, $limit:literal) => {
+        check_header!($tool, $limit, "")
+    };
+    ($tool:literal, $limit:literal, $prefix:literal) => {
         concat!(
+            $prefix,
             "hooks:\n  - id: finish\n    event: finish_check\n    result: verdict\n    steer:\n      limit: ",
             $limit,
             "\n      texts:\n        unread: \"SIGNED_WORDS attempt {attempt} turn {turn} left {remaining}\"\n    action:\n      primary: execute\n      item_id: \"tool:",
@@ -55,6 +65,28 @@ async fn run(script: &str, options: RigOptions) -> (stub_rig::Rig, String, Strin
     let id = launch_on(&rig).await.expect("launch");
     let (status, _) = wait_terminal(&rig.h, &id, MAX_WAIT).await;
     (rig, id, status)
+}
+
+async fn wait_for_held_request(rig: &stub_rig::Rig) {
+    let until = Instant::now() + MAX_WAIT;
+    while rig.stub.requests().await.len() < 2 {
+        assert!(Instant::now() < until, "the held request never arrived");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn restart_mid_call(rig: &mut stub_rig::Rig) {
+    rig.h.kill_daemon().await.expect("kill the node mid-call");
+    let db = rig
+        .h
+        .state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("state/runtime.sqlite3");
+    ryeos_app::test_support::read_existing_runtime(&db, |connection| {
+        connection.execute("UPDATE thread_runtime SET resume_attempts = 0", [])?;
+        Ok(())
+    });
+    rig.h.respawn_with(|_| {}).await.expect("restart the node");
 }
 
 async fn record(rig: &stub_rig::Rig, thread_id: &str) -> String {
@@ -170,4 +202,141 @@ async fn a_rejection_with_no_turn_left_ends_with_the_turn_limits_own_code() {
         !record.contains("finish_check_retries_exhausted"),
         "the limit ended the run first: {record}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejected_finish_survives_a_mid_run_restart_and_completes() {
+    let script = "steps:\n  - text: done\n  - delay_ms: 600000\n    text: \"never delivered\"\n  - tool_calls:\n      - name: noop\n        arguments: {}\n  - text: done\n";
+    let mut rig = start_rig(
+        script,
+        RigOptions {
+            header_extra: check_header!(
+                "verdict_once",
+                2,
+                "provider_contact: repeatable\nlimits:\n  spend_usd: \"3\"\n"
+            ),
+            exec_yaml: Some(restart_execution()),
+            marker_sleep_seconds: 0,
+            paid_provider: true,
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    let id = launch_on(&rig).await.expect("launch");
+
+    wait_for_held_request(&rig).await;
+    let requests = rig.stub.requests().await;
+    let second = requests[1].body["messages"].to_string();
+    assert!(
+        second.contains("SIGNED_WORDS attempt 1 turn 1 left 1"),
+        "{second}"
+    );
+
+    restart_mid_call(&mut rig).await;
+    let (status, _) = wait_terminal(&rig.h, &id, MAX_WAIT).await;
+    assert_eq!(status, "completed");
+    let bodies = rig.stub.request_bodies().await;
+    assert_eq!(
+        bodies.len(),
+        4,
+        "the cut call was retried once, then the tool answer and finish"
+    );
+    let third = bodies[2]["messages"].to_string();
+    assert!(
+        third.contains("SIGNED_WORDS attempt 1 turn 1 left 1"),
+        "the resumed request kept the signed rejection: {third}"
+    );
+    let events = chain_event_list(&rig.h, &id).await;
+    assert_eq!(
+        finish_check_inputs(&events).len(),
+        1,
+        "the restart did not reject turn 1 again"
+    );
+    rig.h.kill_daemon().await.expect("stop the node");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejection_on_the_last_turn_under_a_spend_limit_ends_with_budget_exceeded() {
+    let script = "steps:\n  - repeat: 3\n    text: done\n";
+    let mut opts = options(check_header!(
+        "verdict_never",
+        2,
+        "limits:\n  spend_usd: \"0.72769\"\n"
+    ));
+    opts.paid_provider = true;
+    let (rig, id, status) = run(script, opts).await;
+    assert_eq!(status, "failed");
+    assert_eq!(
+        rig.stub.requests().await.len(),
+        1,
+        "turn 1 settled for 70_000 nanos, leaving less than turn 2's reservation"
+    );
+    let record = record(&rig, &id).await;
+    assert!(record.contains("budget_exceeded"), "{record}");
+    assert!(
+        !record.contains("finish_check_retries_exhausted"),
+        "the spend limit ended the run first: {record}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_notice_appears_in_the_next_request_body_is_bounded_and_survives_restart() {
+    let script = "steps:\n  - tool_calls:\n      - name: noop\n        arguments: {}\n  - delay_ms: 600000\n    text: \"never delivered\"\n  - tool_calls:\n      - name: noop\n        arguments: {}\n  - text: done\n";
+    let header = "provider_contact: repeatable\nlimits:\n  spend_usd: \"3\"\nhooks:\n  - id: remind\n    event: after_step\n    result: notice\n    steer:\n      limit: 1\n      texts:\n        remind: \"NOTICE_WORDS turn {turn} seq {attempt} left {remaining}\"\n    action:\n      primary: execute\n      item_id: \"tool:notice_always/notice_always\"\n      ref_bindings: {}\n      params: {}\n";
+    let mut rig = start_rig(
+        script,
+        RigOptions {
+            header_extra: header,
+            exec_yaml: Some(restart_execution()),
+            marker_sleep_seconds: 0,
+            paid_provider: true,
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    let id = launch_on(&rig).await.expect("launch");
+
+    wait_for_held_request(&rig).await;
+    let requests = rig.stub.requests().await;
+    let second = requests[1].body["messages"].to_string();
+    assert!(
+        second.contains("NOTICE_WORDS turn 1 seq 1 left 0"),
+        "the next request carries the signed notice: {second}"
+    );
+
+    restart_mid_call(&mut rig).await;
+    let (status, _) = wait_terminal(&rig.h, &id, MAX_WAIT).await;
+    assert_eq!(status, "completed");
+    let bodies = rig.stub.request_bodies().await;
+    assert_eq!(
+        bodies.len(),
+        4,
+        "the cut call was retried once, then the bounded hook and finish"
+    );
+    let third = bodies[2]["messages"].to_string();
+    assert!(
+        third.contains("NOTICE_WORDS turn 1 seq 1 left 0"),
+        "the resumed request kept the signed notice: {third}"
+    );
+    let events = chain_event_list(&rig.h, &id).await;
+    let notices: Vec<&Value> = events
+        .iter()
+        .filter(|(_, kind, payload)| {
+            kind == "cognition_in"
+                && payload["origin"] == "harness"
+                && payload["kind"]
+                    .as_str()
+                    .is_some_and(|kind| kind.starts_with("notice_turn_"))
+        })
+        .map(|(_, _, payload)| payload)
+        .collect();
+    assert_eq!(
+        notices.len(),
+        1,
+        "the second after_step notice was dropped at the rebuilt limit: {notices:?}"
+    );
+    assert_eq!(notices[0]["kind"], "notice_turn_1_seq_1");
+    rig.h.kill_daemon().await.expect("stop the node");
 }
