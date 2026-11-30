@@ -156,6 +156,7 @@ pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;
 pub mod system_routes;
+pub mod threads_attestation;
 pub mod threads_cancel;
 pub mod threads_chain;
 pub mod threads_children;
@@ -223,6 +224,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     launch_status::DESCRIPTOR,
     threads_list::DESCRIPTOR,
     threads_get::DESCRIPTOR,
+    threads_attestation::DESCRIPTOR,
     threads_result::DESCRIPTOR,
     threads_receipts::DESCRIPTOR,
     threads_tail::DESCRIPTOR,

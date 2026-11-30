@@ -230,6 +230,12 @@ mod tests {
             ),
             (
                 "core",
+                "thread-verify-attestation.yaml",
+                vec!["T-123"],
+                serde_json::json!({"thread_id": "T-123"}),
+            ),
+            (
+                "core",
                 "thread-children.yaml",
                 vec!["T-123"],
                 serde_json::json!({"thread_id": "T-123"}),
