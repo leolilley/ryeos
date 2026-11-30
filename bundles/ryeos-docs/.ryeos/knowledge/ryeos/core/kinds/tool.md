@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T02:56:27Z:ed79a454d065788e6924200d19fdc13b41923c322c0f85b4c93156a60129ab8e:IbQFknv9hKi9bY2xO1yJwoilaQNmrUFF3mmLSoeoitSfM+fkBCgl9Jf2xm3vgoowumOiRVbwrgP7kOITRHekDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:29Z:d9e1f7e745fc3dcde40fb397561cdb8a1eb9c8c833a277d278c4c99b433e7ed8:+86SdmCkRf1GbHPYal/6PAYvTcuVQ5C6vQQWdT+o6t4+A72sfYIoj/0i4NmowuDdAwYphERcywRZ2ln89/B0DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/kinds
 tags: [kind, tool, subprocess]

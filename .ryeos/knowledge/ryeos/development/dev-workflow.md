@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-18T01:26:29Z:21da2077333a93b7dd5a70a932d0858c8a952059acbaaf083f8f39ea42826f76:zLtE1SGLf8HFm1mcAb+/+Chtwi66weCVYB0YEccgIW0p27o7rXBZkPpSgcpjk7TlJTZuONncjtKSteS9ynWaBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:489c19ab087edbaaa420b4dfbafd4f516ba6d5b61036009885d12c4b5c6939b3:T5vBUNl8KJ51WPgAygcV0YSEQTul5J9/SP9xpDgdFTnFzkPZ/vt4ZqltgIafxnQ7lsR8rcXqPgDSEDvgZwoDBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "dev-workflow"

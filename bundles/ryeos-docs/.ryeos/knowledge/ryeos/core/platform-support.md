@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-21T04:49:36Z:fec65aa55c751725565bef2d6d0b82b0cf3b798d62a6586bb3334adf49ad673a:uKy6H1ktE79BTCTZ6WV3F9i6fP+MY7Eakhfl9LdDBT7kqY3t5l/jY5VfeRI9zgcH8hDNRX0hGgOPtSRrJijlAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:035734a549f53230896a5233c7c776929a781da1f0db4e7f8af1b1657b2ae4d7:lZeKNjcd6yXlWmz5mKjQQkU9a4v/oTmQffbRd5Yo3pFrrWXVESzYgvWaWqD7KXtqqSkpxLT02tNMGB/hzvZDDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [platform, linux, containers, compatibility, portability, support]

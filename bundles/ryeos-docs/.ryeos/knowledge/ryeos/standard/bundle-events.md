@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-14T06:02:00Z:6a142ad1bf2344cac341a7c59d34f4e241d8faecda011f5568f3a7317b268fa2:9MJb9ar96sLw3gGd6W18ak1sHwUhOcH/o2mW/VcgvBMOsVK9hpd2kwqtq2i/7GUnQwI1SLMhOSa0Irko16NeCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:9adc6131c9c88d0ed8fa1e605f357d4e68ec2c67f58623f8bb84a68348ce03c5:vwldNuU809SOetPyMlfXdQUjNypQaG/WNGQDysxcc+Any3nP647dJbsZak1hV6AGs6ZFYMHv+TS2ihrMHuLHCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [bundle-events, runtime-authority, manifest, capabilities, vault]

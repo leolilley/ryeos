@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-03T11:56:16Z:7cfa0d64a9c260848ac10705cb24e998ba2d9b00fa19728619e32ebe1da55004:prkUEEp9KZQuPVJWpdJ4DhGXR+X/v61ImGi7Rp8v7KJH524PtBbfff4RNicwPiQd7p9jfQP8nbpv9bSkBaHFAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:1e8662dc2736c6622932c61a62b9a0089df5db7c584330de667dcb7af58c9a88:MQsRiWlQEzZxIqKkHTxnYDJzm327QnBEoFldBpspnzQUh8Y59Asp3cvzs94HCT2ef/vuodC5ejFykYb/LNEtDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, policy, object-closure, cas, remote, admission]

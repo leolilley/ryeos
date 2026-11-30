@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-24T09:52:16Z:9b709f622711eeb10968e6dc93d13b56200b6297bc5e0e558d1fab3e1fe9c054:JqfPatNp8TUW1nQM/DZ28sfn1FA9CXg37OTF/JQ/1v2PNgJ4YbaagYwZVQyEEIdz9CStJGYSFh43gfnP4UzRCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:30Z:4f82312d66fdef0a4a7302a8c1a8946180a24c2821cfb43537693fafacf09b97:5LcnInFUHMAtOyZpmBqYCwvov5yCFXCh3Ee+ekvtQzh5XnbSxpYNHQ6424kdEUq91ko3QvuCq/2cD/OzbMtUCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Fast local packaged-layout install from this checkout.
 #
 # This intentionally skips yay/makepkg but installs the same runtime layout

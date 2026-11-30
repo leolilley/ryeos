@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:ba215e72c69e76d359461ce4aea2f0f1381f681973e87b7f53e5b02633ce126a:mitlkxugi97VArL8h1tgyVaeG1Cww4ot7Fn7BXJVsQLhonLK6g/2OrttVBgOCQCmnMgQ1Qu3oH/DqkRlxs9ADQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:cea24a7d90c1619b1a5482cb5f4281823672181829c0e985662123702f51c589:t4Fvqn9QhQCeWaDq71Wh91IGTSvLDVRcdFwXFsUxoB9vUeouymkGucwDDJknMKuTSht+xTbBRtk2yL9fvEdLBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: environment-build-system

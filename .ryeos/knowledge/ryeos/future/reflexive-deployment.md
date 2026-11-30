@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-18T23:27:55Z:5477990fecaa79e0798cfd88d0952647f4fa7006d977ef47f7f92daef94733ab:YUsOPcYr4l3R97eTzDns2otJlMsMmpNSDgzgQKhWR/3F4xNfYmPQSwjFCSUpBgb/an8pukvtoiAoxxz4ej3xCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:c988f5a177507c96359b500bf13b96864119c6d843995cf6050b40f42a7fc267:fuIMpZx93ESCDwMfv4QvCB+Ofphzl/oP2Kpds2cNRXv+DpbTDVl47Kp+Kt+3uJZlLJSHnwj90RPCiREqMFF4Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, deployment, activation, self-hosting, evidence]
 version: "0.3.0"

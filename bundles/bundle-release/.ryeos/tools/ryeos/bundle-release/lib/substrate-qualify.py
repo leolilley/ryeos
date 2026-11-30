@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-11T02:56:41Z:d642264343153509c0a4f79688b81283dce57ddc4aa79a2997909391dbdec814:AWeqYQOPe/QG8nwvLm/fo8Rwusf0NYNHkTT1y7sz7pd4H3MRqCRlRFD0ypcNEWk7k+xuCiiWZ62q2JzTRxLRDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:ccb6ef0d4e32665627a977a38629efb2956c342fd34e72b9f421424c2d468a71:9lmqIeS+J8vtP0E7Uiy/pWF1bmZl5Dm6eQqktQ9YkPs2TJ9ByVbfJgr7CM5CoUuJ5E4gFbePAP4i6pPFZtf0Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Qualify one canonical receipt-only captured substrate release product."""
 import json
 import os

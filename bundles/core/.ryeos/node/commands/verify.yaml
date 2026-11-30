@@ -1,4 +1,4 @@
-# ryeos:signed:2026-08-18T22:04:36Z:0770a6ff98fd67deee4e9333bc2c4084e89e50a51ddd5e7c362254341aba4ccb:aHy/uX3caa46EYiVe26X8CxO8F+e1uDo/a5QWaon8aHjJ/BsTg950Pp66bqil0KOm8eLUJpzAxLjaObE7nLxDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:7b1a2194045cda079656dd7ba98fbfa6dd8ac3896971b7fbe7e9364cefb6e022:XTij3RtUWOyBB9UGSKvslxhiMsF0EjB5YcxAyeTHgxH5CQoB3e9MW/WPvLHZFCX1uguwnFoaAnf5YeKOnVH2AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - verify
 description: Verify one or more items' signature chains by canonical ref or .ryeos path

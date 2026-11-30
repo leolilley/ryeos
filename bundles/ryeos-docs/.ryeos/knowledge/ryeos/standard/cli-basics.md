@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-24T02:33:22Z:4972b18b59ffa0f637c17a553655212d8eaa56a424e29d43b4b745d67ae95265:vwbyYbwtySjVYw1Itrzxcx/d5+vJ89E74Zr8LzElk7YtP1XxLJ4fG1nm9JOvNftIkJUsLCDZ8Ny6XKQaN5HFBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:95e218d1bec8b36adf2b510e13fc980e38c16858dd38942cca9fa56fa2d034f5:joXID6S2/NLrLygzW9qftyzcyDUkPEjhrV3B90EQ9A7IoTmVJu3iRipbk8BVHP06DKPraep0bydmbnhHL3UhDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [cli, quickstart, reference, llm, execute, remote, threads, offline]

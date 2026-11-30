@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-15T02:27:40Z:e1078cdf02ee7a17190b90bdb72cd79433f7a88d667c8d167ce6475f3e1ff0d1:PMYFiXvmsjQvfmB7ls/jBAFuQ6xpesXE7d4wsvK6SS5JuQf14RN4jHFr+qI6u7teGhiZeshj4s5R5iwfv73sAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:5eae667333060a4c8b5088c1d6261b7030ae550faa3f23db74792aa22e5dedaa:v8Bxoks3zZ8l5MLhK2ReFqguOamtw7CfDIAgmGP0Q82yyhx9BTs9q6lzEwz5Q28w62Ka2JotLwtZo8G5hnqUBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Future: Command Registration Advanced Path
 
 ## Status

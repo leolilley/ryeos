@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-18T01:26:29Z:1fe548888603ea752c095a268592ccb861b707518b5e7376d972bb71942c41e2:/8hH8uv/t0nte8j6R0OhCFMLM9Ap2rCMK851v8jd5G0KgbDCC6tjv9B79TuoPYlFHTi2dtsZUMvx+rguEcH1DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:5763f4193028047b268989df3f23d859db1ad48283adf8fcb6b045787fe89759:cAHnBoejyeT/LsSooc7bw7+u8rwQwVmKsl0iFuAqPHvdV18N4B6WFdbdN9gkI6uOI4ek+aFCuUg5NejLu5GLDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, portable-execution, execution-graph, architecture, export]
 version: "0.4.0"

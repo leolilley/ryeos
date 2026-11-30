@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-26T03:58:19Z:85a24e6c9973aa22a930c34cd295d6ce3c93768cca84b7c41f2dd3260ab623af:ACJb50Yp3RTWo13O7Om54sNq1AJwhQiAdlQ1ddcIiKwDIfZ/yYF/0U4x5LOLkUi3kQu7DbFGHPVTq32XY9kLAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:6cbaea1dfe6a202bf23fff1267413aa054eb416e652c3ada42d0469b95f8ff4e:hv8mbD5fm5rQfS70pUNKk79TUeWnpv7ul7eNCft22lIlC2LVeTtIcGNyxcJ3WuA+AXo4VLUe+BURj0KaSxT0AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: native-bundle-publication-and-node-composition

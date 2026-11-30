@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-20T23:17:05Z:82d42cb49cdc9edceef815a2390de875ebeabe6ef794d966a63b14bd8712240c:6K6bvhkFYHsWr/MOE9kEzfqmByB3Ewkk2I9ma48EmQLOR23oxOwQiY5x54+XWjnqR1ZCB4xNAsYZPqD1HKb0CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:f0d2eff8b53ae7bf8585633d53e3e2fc031968bcc088c53ba846da8660061f47:spI5cKPKhxXKBmGyRuwKt+cAIjcZGoAHa/gORBi9lbt7N510buaIzgLqGWujJUOAc2WgU/yaAqL5/XYw9xK/CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: core
 version: 0.5.0
 description: 'Engine foundation: kind schemas, handlers, parsers, services, tools'

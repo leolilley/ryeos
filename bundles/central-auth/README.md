@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T00:19:46Z:e5f19d83d74a598a8e7aaf12177ceb8d69e84d2058d29b0b6c20fbf3a423febd:Oc2GnBmCQk7PDruVhOAxMmOKjdC5vTKDkTv0bNCI9iLKOQjvMMVmG0thsOEALGUoBMt+ahyjwfwdohIYJNksDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:29Z:f1450f3034ccadf3cf286dd013e28f043f74af26c5d82b7a1e28772d6614eac2:klrRBsX79E5pDZaimZ16O6/puBPcHpyHW1G1mYBkdHbAKUNqGsJ9lLt1MKNC5w8cg3HYs6gv3P5PyNKPdDlGBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Central Auth Bundle
 
 `central-auth` provides small, reusable web-app auth primitives for RyeOS

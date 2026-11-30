@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-25T18:53:31Z:e5fb097bff3edd16373034d516a44a6e5680d04b4bacaab77c5f2a56c29c7755:dJ+sVT4Og5IRrJRaBC4OH/m/2ePFsO7pu6BhhAB563EZAzCffnDDpqVmB0R9Qb/J2lR5nfB/GcqHc5VoixPhBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:2bdd0f3202babcf1a4107e727efad9dc22d5f82a4237482dfd7a15fbfdb6e664:8PMj6mxBJiZYGqP9a0PlBRyFmgYjrAi7P/ZHR0nQxCYTleTSS3fy8e4ykE5eLCdM94YEAa3uY3/cHaGHBF+SCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/core/records
 version: "1.0.0"
 description: The node's signed capability report, a single record signed by the node key.

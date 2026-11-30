@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-24T20:26:05Z:aa3de5ba4b00ebb7753b7107787812e46c9ef568e9a2baafc3846322785bb1f0:+0FMpaAawdB/kIrUlKui/WgeXSBgBOsJLHHyEGumLDLDi4+zxdo089Wh9XpPQt2s97qf3x/MpY10zonGoSwuDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:c804cac117c0100ffcff5d1ee03ec7613ed65da58ebca9bd95483a42ffbb4475:gM/A6trQ5SMuX70db+SUpszTT7xnpSipfNDxvZGl/dMWGYjSlghRpU6Xe0lKRHZNohGFzuE5YvKOBH3r4AVWBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.install
 availability: stopped_node

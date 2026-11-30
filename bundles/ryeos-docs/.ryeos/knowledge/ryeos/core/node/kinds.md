@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-25T06:55:13Z:d24fee4f6521c0b1912f50c5b59b31cb72e74fc344ff011b685fc619d3701e52:AW61HVSzsmufqs3IKXnJRD9apnxwyiysEsg6kZmXHxq9H/Tmv8b1PxL8/KQqmIRKPeGHzpSQpGpzqwKRHh3WDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:5b9fb83081be700bf6258118e7d3f59e03997925d9b59987b6684b8fd1b28720:Et/YycYdhWgbtL5WpI39mLN8ioyhddhvmyLw/GXNzbmN43bQWFbB55M4LTH5Zw3Zt92BqVlBnaQjyg9JrAdkCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, kinds, schema, types]

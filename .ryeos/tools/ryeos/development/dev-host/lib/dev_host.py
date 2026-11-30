@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-12T23:59:41Z:79d5156cda1e2517a21ac8c7cec74e1b3e64e1d43a2e609d29783514837b58ee:9ZZssU5fi6aERJ6rUgIbexzrNKWEloeVriwqVYF1C7oCqstW5fnB85w9pxMRSLf3Y9K6vZrzbJv+FsR4k68qDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:28Z:a47c41f84db690ec141a62f1ea6e28f0e25d7d11e18541a0b7c79745c2d9bbfa:tuxNeVCg1I6j1FB+Z61x1Vxig9yG1roLI07SZOw6LRjz1e7nVp91ayInat4PhIt1JH037SQhq9EE7nv1wA4bAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Shared helpers for the externally invoked development host tools.
 
 These tools run on a developer's machine, outside RyeOS: they read host

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:f100cfbaf34c1749eaa6a364d6aebb88f1cb016a6d97e86d57efbeb093f50f06:z93jPtjd4SZFnf001LHYLTA5zYbiAjiH122Pygz98mYVOAqEtlXU/IZwcgNegbd+ZV4vUlfsvFljeJGTtEXeAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:fc8a5c4a19833e7ee78b6bc3006ad5907a2b43937ad278d54c482fea44b8286d:3i7ox1TVRUWqP4dbUs+vB1NI6tpP4jzMUzYvo0OyDBFBMB9e309lWpoj/2HQJTa4Vp5vU9YvTsVdNN2pvQ86Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 name: ryeos/future/wandr-research-agent
 version: "0.1.1"

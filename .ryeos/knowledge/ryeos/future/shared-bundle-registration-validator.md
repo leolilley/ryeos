@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T13:01:26Z:7f6c5a8fe71409901d6557a6e172c3d6e71cc04581cbdd2201369bce9cb74f6c:g7zpxc8T8N6k7BKnPG1KbnWWlXHuCrHocRnfbdgfHIfXu5arV0ZsUEpmKBtCT5fwa/osXgtPihmqxiptKT2aAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:2ecc76e2a611b6540ab45dfc20d0aee8e62b882ee6a54273b49bbce8981121cc:wgrG8KWq9aKi5mm9kbORzwmFE3ZZh5AsCNd0s2FVPwHoLR+UFF+6VdHs+rwa2w1i9cyctxmP/E4NVZE8C1ieCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 <!-- rye:signed:2026-05-22T03:56:56Z:471a3b533b1defc121e1c760443995f71ba241f0cee86d42720a0ce286caed8e:5uU1XljVMGlrhImdy1OKQ7rBT5OAuN18TKPUUPx3ZAgUlJauGgRircsdKY_gn8f24tWYAy2tLzJQSnDTykIqDg:4b987fd4e40303ac -->
 ```yaml
 category: ryeos/future

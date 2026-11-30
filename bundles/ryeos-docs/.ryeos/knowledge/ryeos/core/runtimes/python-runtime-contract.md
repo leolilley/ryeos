@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T23:12:59Z:cbb1fe0962a0dec7cd11ec5fcb47e13a84527e0d00c120a4b4fc22404b16c742:jN816+eXQHS+ZvygyhMsJtyKkiG8ktsGOMj9G27EgoiCNGbxGLfs1LQq5XQ2XnlGkAx8Y4ZLaAgtR/s+8cDAAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:17572003535eddd304dcf784af57a343ba9e36bcd6bb31f9c6d3289682659cbe:dvnX9hGK+UrtVa9st8Cr7/uWBrbqW8iZyRr2DnikqO5Q/Hn5II8eiUOzW0kMDC+Y2/lj87gn0VtY1NHiXBV5Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/runtimes
 tags: [runtime, python, contract, tools]

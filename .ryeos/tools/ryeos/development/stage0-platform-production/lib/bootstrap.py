@@ -1,5 +1,5 @@
-# ryeos:signed:2026-09-22T00:01:34Z:3b95477a886f99dba3356f7530045ff95ae2f983c03fcd71992457c7145e0496:Zz+lSUWLdZnaxBYNduH0t3ovw6gEAMBa/3oHXIN9ew06hasjTBNA7CvhCWee6bg8hJj+/7ilFhyALUprnWPdAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 #!/usr/bin/env python3
+# ryeos:signed:2026-11-30T09:22:28Z:96d46bc679b89d2fa5a17dd78f3bc86d4cb28f638dccb82cd53fd2e8e46560db:wN4T59Kvmg8Ig8KMSolnM3LYHyMv/+oQxCQnh59siMKujXZZwC67f2LLR/Tph5Stvg9O+KR0M0urP2HSVHvNBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """External Stage-0 transport only; never imports or grants RyeOS authority."""
 
 import argparse

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-13T20:05:09Z:a28c8875a3c441c69c1a1bd93e333433da6a86549e12861cf47c5cf3c0d2c806:L90fxY9o+mmqNaqYWV5LgE+woC7W46uvWsLL4umRtkrV1FfnYSUzt/ss3gpj2CjaAimwlN4uieEcjQyChir1CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:d2a67e02b26bfb9d8eaa77038547563f2d45be8b55621689dc9a3c5a747b8c5a:yYqr5QO7PDrd8Bs2Jx7mVnoAQ4yUinRAkuz9Bdw26BtdFjppkjzs7o5Zsa8YYaVe/x044Lb5ejMbr6z1frXYBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/services
 tags: [service, objects, cas]

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-05T00:45:20Z:2cdc79e1230a2063b5b7ca43d4970a9ebcae5f78ca60cc50a4501f0a8c8ca4ed:YfNM0vz6lLVpaVQHu1K5QUutI/zkseVGZgMzwI7b4tb8v/QARdJc2vk/8MSXpupuiApxxxR5HSUjWes3MUN3Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:b7777d62762075143468b276959836f88c16f4d29d7a5d49fadb6bcc1e207d84:1yJ/DGKAe6MoXm8KOI3axmn/1iRxgiQnqC9QdM3ONvoOSOQcAPCOmBqBviZEa3lxpuZzIBaHO7/N7kPJp0G8Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos/core/node"
 name: "doctor"
 executor_id: "@subprocess"

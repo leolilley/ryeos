@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:b781ee480a80a1782145e84ce5e44d2b3caf55a9779dcf06f1a35d3af9be656e:aKadGUx9fiKsJyFmvbElPoJySmu2RopLXe6uXt06OwKBkHmutiL0Hy8L7Vz2SRsVZPUMfuBm6fekMfrzU6nMBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:372b25540ba96689900fb72a90e40f928f5b618479dd4f5be5b6964c5d88a69a:1to5BgYLh70Edyw5jbIny/nDWWcGzQDW23kxANUzQXX/TjHG+JsAhi0lBRR1OzZaFCezTvbPoVt3WdqIY9ZACQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: public-first-contact-live-node

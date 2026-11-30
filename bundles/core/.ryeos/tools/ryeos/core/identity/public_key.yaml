@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-05T00:45:20Z:f0821468c9e9c4de038a4965d1bcd6683fef7f2a26dedab167f89ac27ab4b18d:3nl+uES2MdrMznBBnG8zmHa8aDnQUUuDfKuT447qOV7y7rPM000G8hHKbeLXDJ7+zH/yVSNs72OVJL9HO5XrBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:e1fe7ca45921f988ed9f6bd6a28053b91a5b5afa2cd228ef3b9a00d163bf9b38:g1qoWv8Ud/8BnfSZAheTgkDm94wWJNIT2yjEOaHmrKpH8drlocH1HQdVmNyr/fcLPkenhH4X0wBrLWQ9ysRcCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos/core/identity"
 name: "public_key"
 executor_id: "@subprocess"

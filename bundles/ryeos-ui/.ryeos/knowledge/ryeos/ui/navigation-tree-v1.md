@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-18T06:38:05Z:4d821ea8c8c98941357388eeae27386681c7434d66e7682bcff2f4d3cbb0ce66:0ZSF1RDEW884FK17Oyah8QT67akW8j6x5Us4dOvtfgCUEkuvZ4kECgKLBhGQsfZxjV/XoCrriDihORW4RKlkBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:156ab3b64f45d8ad581feb95868e2c34290e83a28c068746510fe0a4fdf7341f:slOrtAH9g6sPsWOvfi/Ll8lB5C/3QB6uOZ28drsYMCDCGGNKqP4rBN9xcOTmgdyc5XMYCwdm5j0XFBXsvEQJBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/ryeos-ui"
 name: "navigation-tree-v1"

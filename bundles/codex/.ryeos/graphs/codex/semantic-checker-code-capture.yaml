@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-12T22:46:14Z:ac1479ad246bc4b65c1e87edd7f0d6d98c2cb9421f762905d1691fb4ca972667:F7Hynu5cC0CZ6+HN1qlAZH7Mi6sAcYnQj8OAZSQf9OMxxw7RItbMC2n875hSEPX/YEojSQPbseY9VDRLAF1sBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:f6421311da5b8f50fc739f79bf3500b5a661f73f97bcbac4a91b858cb7d4d017:nFWgdYA1fI3ihPs9XJj716eSbi8Yh3EFkAngJ0C2qAN+mXgq0lNCXbPdYJREP9cz52lHAkpH+lzlVSaTwg1/CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Retain authored semantic checker source through the existing pinned Graph producer lifecycle.

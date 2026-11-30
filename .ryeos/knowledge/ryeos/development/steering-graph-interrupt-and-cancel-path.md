@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-17T05:02:42Z:4742529e5deb13aa6df03f88b3f226cf2b7d8af2b73f2486548f6ac579247607:wC8+UYsNspn0mBQIMxeZzLmlFBkQ8poyk/8/K6pZ4iGpaTiVLl3sddhDwDd6DP6/0JyLsXXKb1Vadrl/pf5IBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:cb9ba1ccaa1cbf4bea65e6827b469abc7705ec0e89408313cf2db937642d9138:ApYmFjkv+nrIFQAZKAMOpUjcuYGIazMN1EkS+uvMjgXAU6tLn3QLO7guEma0y7cuQUncdLsunEluIG/boNQUDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: steering-graph-interrupt-and-cancel-path

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T07:06:51Z:f246c1f6ce80b03b0a46afbaafabff8b0be5bab1f157e8946b9c6b6d71abc2b8:WWGE43OLIDWm9YpZJ7pAVsXnrN3brv17PLTPr53Sn95rqr5Dcs/2vONits7/PYqUl7z8KAmz7RsSxXvi3nzeAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:22c2ce60098b6b45bd55dcd7aa5a4cd4a44ba7f8d54df0c72a1eddf0503c13fb:RjjcH0u41uC4VISdK3bl754KOGjHacF+Vv8YJGhXF4cv4hfxRGlKjTeNranhRpo5t8Wgn2tCOLKPUmyPXjgHCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/services
 tags: [service, remote, pushed-head, transfer, capabilities]

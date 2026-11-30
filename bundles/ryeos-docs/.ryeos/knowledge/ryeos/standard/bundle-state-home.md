@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-14T06:02:00Z:c568e76fe5e06d261acc4ac09844337b17a633e6f010fd8106d057e9a1aae24d:ViP/pQpaNQLyuyMlUDi34yvz56d2+qTR9HMh7PyECK28kMTckP0hUH5mVx1jZNdy9HJ1hV2NddSg0Pom2IT0DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:a3e06aaffc1f625257fba5902da762eb9e2653feb49ff23d435ab5945534504f:70faVXimAY72etn9nZmXnn/I15AwO63egyu3NAfKsbfxU6bJV19BKi6Jl4ZTSlvUzO+yQONYzo6vATv7kesqBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [bundle-state, runtime-authority, manifest, capabilities, isolation, backup]

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-13T01:27:24Z:bd47578d52eb1175879876dc249ca36482ed464b3773e4e978bfb2630e9cb431:8oBOdmxBd5oH9B1UlGoV1cMwf5UiAtlvqKP1SwMWlnjd9cl71F5lgnur782Rc6zZCX0BwAvi7GOllcnKttmfAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:e6b2d2d444fd9cbce6ea6ef169f58de1bfc9561f97da0113198c9026bdd1c1db:wappz97mIfuChJoeonB4jB5pJmf4TW4jxs+lIgYwkmpEMcemQEyfbPiIkb2mjs1JJFzssBSsbzhIsh9ZB0vTDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "README"

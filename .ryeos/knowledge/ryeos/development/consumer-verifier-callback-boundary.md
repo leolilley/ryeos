@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-14T12:59:02Z:28a097bcc44a2886ee8b03ef2e16eb081c8769be08cc96bb8e10d590e5a15528:UFZxZTcd5kptvHlzv9RZ6Fe1Efy5J9/HpH6P1C3WbiNKRmrMhLZKVtXX4e8ZIkeIaWlahw7ukBcB3/AB4QSvCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:37d6602c0fe79c34b8903e5c700a6efcffc45cecc961bbce867d0e96a6f90d0a:pAW+6ldHwDycyCpfWzgV+vjqdpCGOVVxNnM879eqAKaHVEaMieIJdPSR0baLoBZjnlggRNcOT+Af5AkDnJogAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Consumer verifier callback boundary
 
 The `ryeos-codex-runtime-verifier` crate and `codex-runtime-verifier` binary interpret a finite credential-free diagnostic on

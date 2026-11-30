@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-21T02:34:15Z:a72109a9b8d3f7a5c0b039c834a651854ee6e42d11fc1f0d996bc11fd38b3a37:mFD3LkjbZZgG7Ed42K3ds3esRlzbMOK4hWV2smXf/9/a++eGz+M7NhTkEzzGaS6CBW5+d1GC6QR0pM89oVOgAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:29Z:563b9901f44196b6ba6a676f362903cdc77d91f65ccb80e61701e4ea95ce2368:bwIU8qKw8pNZ9jiSwVoYr2byFIfSKm8ePQAOmjncCmpTJTh4NS9kWYq15JSkWQOP7GuIAUJjgki9qsX8DyInBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/daemon
 tags: [daemon, startup, shutdown, lifecycle, state-lock, uds]

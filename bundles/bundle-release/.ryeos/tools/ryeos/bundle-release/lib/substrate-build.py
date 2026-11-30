@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-11T02:56:41Z:cafc4de5a6df93a9e77f7f2fd64dd300f2a1a66d55ce1321d508c06509b39cef:OG6scWT34PSwfif3gSlVrPTBMocNq+MxRTlm6uP7QYse6W61XeGH+49hBZAE++1DTvPwUZ5X8nFmumLdCvWfCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:a40d5d866d53eeb58b507ada05a7313955433a3469f7e30abaca8167de94bf43:gCHw5BItrr8S5jH0+rZvXycxyEnmhSuFsebYG7/zWZID/aYjIsveu98uBB8FD7r5Wv/RAFFfaDAsQqsawMsRAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Materialize one canonical receipt-only substrate release product."""
 import json
 import pathlib

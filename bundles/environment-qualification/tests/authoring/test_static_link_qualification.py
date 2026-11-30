@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-16T09:33:55Z:8a0d2cd99b78b450f69e4a7f4630e54addb9953a246f3ae1f374f1052e81e02e:FkQHTjiY58YHPLfJKeQ1VMhCIsK+iqi3nwPDL6zql7yLLvWKWnUMZiIbYJPWSiLqYN6cE5+/fmKInao2HX+DAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:a9dfe6a8c06448bcc4bc1fa1b85bf2c2e9e1ce5417e10f3aa59fb525940ac3e0:f5VVLxdKxgy5NqjWhO62j5jQa7BoXmPwkS4KmLI7L46NuVz0qdszlkGo28hkQG2FKKScZXQrVzEbLjU2MUDRAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Independent static input closure verification, including fail-closed metadata."""
 import hashlib
 import copy

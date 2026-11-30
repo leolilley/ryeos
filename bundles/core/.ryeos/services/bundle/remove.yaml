@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-24T20:26:05Z:a24b7ed67e6acf6fda4e1121860f42a887efec1cc96f3479eaa1731459f463ca:RpqwFV6DcmreoUQtZ+7YPxnHKJukjZSPkdPtdyK3GUU1J1QxL3AEVixZdI0MaKytSj1hZYVXosN091pzMaKxBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:a72cea465119dee2e5d76d6f3672bc83f2012b3f7fdccbe407af64cbec5ace56:Vv7GFsvj8lsvhZQkPDs6w+Is1mijPJ1+s/OHzpa2RbJbr/8EmsOyftWpES8K1Bcz1rdWmTD+bns4irr3uPE2CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.remove
 availability: stopped_node

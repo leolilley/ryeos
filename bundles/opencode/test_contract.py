@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-16T10:06:19Z:236cf94c407e0d8384226481d2904d872b141971a4b16f17287b7d29581e1486:V0jWKK7aVDHMUrAYLPAzkOyxt8DkrYKaIPpXl7MtuGXLGU2SUkFZb5TgagSWq3/tdH4v4wqInCrslue5a9GzAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:425a76bee78484d508691a6bf14ee53dfb3afc5401275d93c72aaee2c9e015df:AxNvntDImhQhC92ORmFKc+e6kr6CyLVOGjAcEwbcElmHUEAOKzkCBwv7GDT/m79IE8DOGsJvXgrNmZxGd4MlCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Bundle-owned conformance checks for the OpenCode provider data."""
 
 from __future__ import annotations

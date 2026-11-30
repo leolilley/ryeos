@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-14T11:51:10Z:db3629432aa2bd59216a71d99a881ffd9a19d33e3044ffbd4b0997b01f3fbe6c:iUT6ZCCBTHiBDTVJBOGFrdqi3TPADBiqDdQb5LWcx6eSPDOR9Dmkkm6ciKXZbQOW+XqcZvZKGZIqPAn1l8n8Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:f6e6406812954449b45c1cae67149a22eb232d54a249fcf01f8b6cdb2568bb49:Oeu9mChrb4KsA5zNvst0NKLLRqtOuZOunTEMiBzyihiFY4kdrtTq2nGcdF2Ol3MZH3rEf/ibHKfaE1RachUwAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - s
 description: Cryptographically sign one or more items or item globs by canonical ref or .ryeos path with your operator key, in this CLI

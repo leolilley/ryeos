@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-24T01:26:35Z:b9375fe2b9f8bd6d0cced03240eec21db19af8362556912e108fde39971c9c60:cfazrYvuIXvYMMOO1JYP1R8KhdsVqUW01QOpEQaHW48/nUi9ScogVM/5it5kb7Gc9xLymNXXR/uYU3hd2s8rCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:976961a3df90397a7b83ba0dbd95fd82aca268ef0f8b2424f688edcbdc3913b1:l1dW9+mjazAfYd0ZJcw+2vSQzCWszDHKZmsdbKXMCRcZIZ4H2oPpxZn3VYiChZzQBdMLRiRoQqiimM9JerA6DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [item-authoring, runtime-authority, manifest, capabilities, author_item]

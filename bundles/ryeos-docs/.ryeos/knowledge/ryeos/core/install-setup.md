@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-15T02:27:40Z:2534eb88fb8e057db095218e271af611ed07613eb68540a7774b19c0d0f58509:hRVhRBcxd0/Vj9FTw6gVhRjKh7kMEDjgeHJgwgC8BamQX7PhonKn8JqctRbcC5r7pcMk8yFi8/aGkgMmxCNVDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:29Z:054b6322daa3a2ea96e906281e1b71c59f8d062266aac9457be90663f12b6364:U8gU0xMwavT/KDDsaR1wlcd2TSByAH0xAfi48ZzV+qJCDFAFbs1gNVF0HQkKlBlyNmCXSc/007tG8WA8Le79Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, install, setup, init, bundles, getting-started]

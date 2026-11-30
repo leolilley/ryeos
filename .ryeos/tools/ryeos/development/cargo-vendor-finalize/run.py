@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-16T09:32:15Z:a9bddbf3cb46b304b0433117ac370630df9bc9a895295152dca7e17bb15c3f71:4KeKNMJ1PSGoxcxwqHTaMck4n/ZUOKl6KaPDTMka4YKIYenXBNppEN8m7UBV2EcQlZoZQLOWafFPfsWLCflXCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:28Z:6c872daac3820522da721e22dace5189f58f4863ed4aa259d33bc942ef61c834:VpLvG/m2pvR234kulRUwWkNTYtMtthIoQs4nRZbHFxkw/Ei3aMz4CISFsxics+JkUpTlnHeedtCDaTJMQ0qFCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/cargo-vendor-finalize
 #   version: "2.0.0"

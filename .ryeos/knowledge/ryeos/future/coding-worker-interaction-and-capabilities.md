@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:12050c50e57f213e43fd127a7493f05d8c86d0a53b208bc1590f90f882b2c881:hLICCYQ/9UOz3xDUNcR506H7mVUcg/7DCnPyaOaflwNnPdro5oP1XWdAcl9xZkicm9d4sGZ52xLGutRq9tpQAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:f5a395c48b7b5e5e5b72be162c15ff0d7338ccbcc56051069bb8aa8dde6564a5:58ipseCsPE8Npz4KZOV5tUQtqy9hx72yvQ7eyyn08nXV5rQoqdMOWOzLSjkwUSg8omwpxc4TAN1VGt6ouO2GCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: coding-worker-interaction-and-capabilities

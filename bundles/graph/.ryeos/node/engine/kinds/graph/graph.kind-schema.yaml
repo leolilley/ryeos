@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-26T04:14:00Z:589dfc368bab20ce5cb46976985aa9b1a7a7f5c1b41bceb7821aefd63207f4cf:mjNk0GwsUkerZhzIGcSSB/F/yjF2+RXd7sA4VM4HbZ3zxlMRVhjfTCMGEwrxqvF+9pv+HSstSSaLHkC1cjEWDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:9f9dd5f96352a93dd1920f679fd7ef47daca3b33bc1ee8fc41c92d89b919b2f4:nC3KM6j33byr4MxjD1CzXD0/lyjks4F3wSmcRQ+xNGsUF49b4pgcPSmM7bJ56+415ZwtfHpd6rLOvvLFcpGEBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/graph"
 # Items of this kind act only when a caller invokes them, under that caller's own grants.
 activation: invoked

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-11T02:56:41Z:2491e1fc4a6c4e36313126566e64e100cd7a85ef3ba5c39487d371252c00136a:jtBEJp9pfKC4LhEhsR0Tj7BFKKHKOKSewM/suxzhuNo0WVgLINVaVMypUBKQKUOZ2NbvN0TrscM8G85wmuYbBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:c1e63c564fef07ef0f3e95768bf4c3b72f7ea3847f472f75e77e2b20bc1518c0:ZvXmGYvx7wOuxh3oaH3/Yd+IGkQhCdqAqOxq26VmBRifmQXXx0sje1RePwFma5J1Ecu/jBPTGsgoLOLySvIPBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Qualify one exact admitted signed bundle-tree realization."""
 import json, os, pathlib, stat, sys
 p=json.load(sys.stdin)

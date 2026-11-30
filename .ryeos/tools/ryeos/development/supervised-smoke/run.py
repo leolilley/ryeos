@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-16T07:32:54Z:f05d4d00b936866702acaf05c86252d7fa6b512633e1a338c47a401f7594197f:8FpcRO2Nr1aX7VjbENnG4Ek4kHyzs0yJn2F5btCw8/QTTGL1OrlYHzLa2uz/D9XyWEhDmNswzh95GHx0Z9UNAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:fab1f43ab39389c137a60f7f04ab5dfa2368db0073fe08a4ef44b89b06f2c600:MwoGX5NV2VwBxy1PUjUCQaoEGtpw+DL+X1CjMFZkGBCvi7aKaUAT/sZ3SIAPm4ygwmq8PQ3xL9lObq3N/VCLBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/supervised-smoke
 #   version: "1.0.0"

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-27T07:02:00Z:760af75ce83a5fa57bcf480f69ae3464cf72e2347a98ce41c23eb697ad75ae03:kpY9kDpT/PyLNpw6aQR5hvcbNzLwPDybLKYtZzHkTVs61Fx8/yYnqClwy3RT3U7/w5soSLDr2x53rLSwAnF5Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:c329f870dce2b9852427a605da3fe896fe4728ff13b3b6e7d68f4995a0c14371:YNLSqOVrowtsDmBdG9mck5ZUhbNppDzn9pBOBW2QfUDP97kzB1qYzU8qJUjpEk76yg1Sx/HPJHci24DglIH6AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: scheduler-deferred-advanced-work

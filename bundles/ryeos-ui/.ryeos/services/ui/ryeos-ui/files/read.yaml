@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-24T11:27:27Z:88d404f2abccc95eaff861a01d92d89fa56a401e3bd39e3ea40d1bc86dc67995:6ialP8Zs1+5WpzgpFIyxdiJnxoptq1rFhOfnDge415TQbWvkiotgCesZrxhhTpJKEuS/zdLLWsavODQuSZr9Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:30Z:f5a0d36d722cbf55068cd7462ae12ada56bee419027bda34a3f6151ceb1c16db:IJS80s7rDNIP9tXyMoaNm3yCwjAEQlw8eGK35ud72Z5OwncgrB4qpSeYl5amedwyEKtqTWvaXTPL+m3L0rNaBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/files/read
 version: "1.0.0"

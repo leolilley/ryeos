@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-17T08:24:14Z:a884391a97fc9f1216a413a611effd443fb416cd3911c2787270aa749cc7715d:gIm8uKngE6OThjGcBO27Y6+BsTs0wQcabmVx7YIm5/vxP6RL6F4ksAC7J06JcyCrh60BeFaMIkn07pzR+Vd6AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:29Z:8ab18bd8406a38cd555bfe6c29ebbc4df5b7e112e497e59aa6afa2b17fa657ef:tL6wpuAlmcFDTAo3FvxtqhmwmncFXDjirCR+33uYd9trKix1WaM8hl2h3vKQ+P6FZl+9NTzlxccyKCrs5mqoAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/engine
 tags: [latency, profiling, observability, streaming, providers, caching]

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-27T16:11:42Z:a37fcea813da5740918f0cbc3adb35b4fc6479b1fa53ee4c8c37712d949e87b1:uZqmOL+YgPupuqK17fqQ4m4HSgMXwi/3klV2QAN9ouZw2U7EO/JDfkOS6NlVW1nTWVMMFNrgbTUlcY3aPsz7CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:29Z:4fcdbf544ec2af76ef94cdc7df9af28dd61512d65bd75426d255918c1f1706bc:qYnx3mxcCKK8n09HkiOb1s6vVoJWjIgT3QG+4SBovicUt8XirTxjDoczBCzLF9nU4/dLvUJLjQESph6g/6H6Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # RyeOS Claude Code
 
 Provider data for hosting Claude Code through RyeOS's generic

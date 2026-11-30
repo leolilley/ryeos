@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-13T06:47:49Z:9451e5cf189f3fd205f9a356f01be2bfe8611ef8769fc7ef81fd9228038d36e0:zm7KlPeUhPPf+9FqsLwcDFWIAyo14QhMc8Fhz8UsCKSg7EQb0Ytb/X4pyDw8U44w+sgXOhhuG18NteOPsX19Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:6749dc5660e309a18b77d9c97421ee851c867a7b909634fa0b2ffc5c55270049:lzAWFOkrI9bhx+p+E2i1qRgr0o5Ser1tW8perb9XelTUCMmJlNgxdN0Q8A+h80P489LNR9a0JwdbzvPPNl6SAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos/core/runtimes/python"
 version: "1.2.0"
 executor_id: "@subprocess"

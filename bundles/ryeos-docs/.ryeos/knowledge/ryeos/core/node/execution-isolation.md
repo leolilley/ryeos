@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-19T16:51:25Z:a85c1e9b9f9b35a1e35d9429f6ede070fc66f21f6c55d02c41148b3bde1ab96a:G+HViNHJhi5PU30PBFSmi8tgiJnNlKz7oE/aGZtDB6KTO24aUBLPLOq2XF5tAp1ZxpZQuGpui6wpI+D3fiNyDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:7311ae8d934843ce29c2f9de80b353a05065601ed826fa6452af5511f6842a7a:MIiTPKckxOd1hHMCs3tqV3fDM2boAIT4ldeP90AuVKr/NEjUiXxPLPyDOYZuPHu87Gw9QV0/1ld4+YTxgfJBDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, isolation, security, subprocess, node-policy]

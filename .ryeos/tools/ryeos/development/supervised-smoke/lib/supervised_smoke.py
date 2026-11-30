@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T08:10:46Z:9c88daace1f3ff2519f559fbcd30b799c2f7c55e53d151bcf196690e457ced45:rUzH7XLPR/MhyL5NZXmbWb0c3nyhYHtgmc608b3bsSVwblBARZOzEmIcx83t4LczCwd6n6LB+1Yw3rtKUjELCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:bcd0af3f6e841aab319d0245fb5a0ba9dd8191ccaaad1123e83a537c94a41952:KhlhV/AlwsAgjEtNeEzWSftlV7E24EDkyygyBhfCAm+x/ErgAQradgv0Iwv690UI/AOONBL+FHfBFpgWPm13Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Supervised-node smoke: read-mostly checks against a RUNNING supervised node.
 
 CI never runs a supervised node (host-setup, runit, enforced isolation, an

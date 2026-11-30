@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-24T02:33:22Z:7b6f1435d7554973cccac56396cd81e09f7f9813f147ca81e692a9b0ac701620:nrD5qU6y8beHijDVYpc+rH/C0v7nn5jIBcWOY+DPYgS1hc1izI5LrLVsxAr4c1U3Uw9EPKJuHKs6CHfeMYGNCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:3171698752d8cf6042f7d0f0ba58371b6c34a26851cd36d4c7d5d9b0a01a3829:K1PDlIXlooFbZA7uvU79n1YClYSr5ORcnIg64DaUTFiX8XaUlCUl1ITyHDDT0GCOatDpif3cFJYFj3mFnGelCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, spaces, resolution, bundles]

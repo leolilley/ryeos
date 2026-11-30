@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-26T02:47:10Z:5410a5a2c256e062dbb36e65e13697f544460317318ff0fcf21ef14aa6070a59:9ptPMPlaUOawNpGZ46UwJkMUSrtA5q9bcMXIoBOAFFHCRdxp2bbNlJu3AzWKlY1o7LUk0BDcbFC1BKEJQ/a/Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:c3947442b721c190878d321755b47df266e70a772fa6bedc3a898731ab4d1732:WjZ+4Wj4GxbdcewQ5pBHSx6sBLqlwwHwGMZ5BZfNIrfIQS40gOerAbGz2oM/IC1okf96WzVWbez7brmiSZIZBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Bundle-owned conformance tests for the pinned Codex integration data."""
 
 from __future__ import annotations

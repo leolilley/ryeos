@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-15T02:27:40Z:11012e4b54b32e89d3f390d4c80f6082291767ba00d4dbd096d6a2985687f2f2:oUM1V9QRyr/8ScQknKoTAQKMCe0f8aSr5PFciox/XKG0cJApfmDYZvaeTDzyXuSGNfymuHhSSs2aOzG07ks/BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:29Z:5307699cf7f9adef2bcb250a9422804edfa49b1d13f0d26d360738918ebcf2e3:8JMkLplHmsn8naLK7jQgZLzGabGwBcUtoRG0s0jnzP5uIXUhMraGx3pLp/j1bprLjt8QVEUXrI54oXze4zopAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: local-inference
 tags: [execution, managed-activation, persistent-session, local-model, replay]

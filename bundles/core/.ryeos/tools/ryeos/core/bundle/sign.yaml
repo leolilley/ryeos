@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-05T00:45:20Z:3a60565795068ab202ed19134443d7f1253ed1c118bad0302e5cafcd52e8f565:N60kSKdMvGTHmeGZ/yBm+5r6UnLwczLseLI7SDkzUFIRYxFDdePK+btXjddCx9UbZeNQ7OwhuxIcD0+JgOC2Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:b74ae93aaacfecfc94672a7d2474b17f8539b0c0c15de7935b6202fd549bc853:Z4AFubg8+yN5pCvm05inGpHO4Ne0ZHJKoiQ+vY6QpJtuHs1F3Gy48EwIrCtm4a4xNuOh8LQNfHEz5R16ZsV9DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos/core/bundle"
 name: "sign"
 executor_id: "@subprocess"

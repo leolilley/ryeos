@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-13T04:34:21Z:a30a53f053e098ad22614271f9b88b5ff73594d763ed11dc25f928a92bc3eaa9:syInq33guTnAdUd0FdKfq8HnPt4JiX04e6NNYLWZ37rkNai2DfvaHJ8lPgHmaxGlqupIyjwr1w0IX6BkV2rbBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:7b201ea7f3d858ad8b9d7c2e8fbf8b6eb045fc505b96c12f9b5a621da3eb654b:5tXyU3dEyNjg3w6CRv3uW+yInwp6CQ5BmJwJpiX8Tu8MSVzln3t99qASbVCdkcWdnEbXiRyCO24hSGilgu5dCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos/core"
 name: "verify"
 executor_id: "@subprocess"

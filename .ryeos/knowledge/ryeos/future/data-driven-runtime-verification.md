@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-18T10:07:11Z:f256c625ae2c6dc3cfd20d91e7a17f4639cd58c3d624d16f52430b381802ce1a:W/p3Q1kgowNFKiaNOk+hehUawaNResx3fkqDVgNz8wt9/iUO/eyRO9leN1nbJRmtIgsDQzm4ZQBO11O6ZndMDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:b7d1a433c1ce4b0e6e387a4f92398e5358067123901085254d42e585c009bb33:DLU48B/o+7+awcaMAMUKtbF6ITpkdrkSkcgUbXMWvaEnHzIWL943puf5BYPEuZ9w+7smPnl+l3wpxeMekJWiCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: data-driven-runtime-verification

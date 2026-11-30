@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T23:03:18Z:f3c67ca42f931e3b7433d5037f6eb05383b708eb4dfd3c45ec65725d5bf89a40:w+scYvGWS2ZpGkafQ0dBDU+nRiYeaN1/FYiKwesTgiBD1gZXOZa0BnOijnI7WMZ+gZiYdcvXd0fmVEU5KIFKDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:bf9c2eeff62a1a299f2f4646993ae6577216ab379a924f4d65ba5bc4ba7840fb:hCf6ihbICswX9ddKkywhOZaV54wJmb9xe4pkHRibGuJA+BrPkeKDEQ+MlV1uMfkWt/0S9RcaSocVR1CmgCwHAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos/core/bundle"
 name: "profile-sign"
 executor_id: "@subprocess"

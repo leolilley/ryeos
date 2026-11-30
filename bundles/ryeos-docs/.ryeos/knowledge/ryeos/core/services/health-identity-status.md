@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-19T05:15:46Z:e435b1f354f73f6ab839a61dcc661fea0afa8c74041f076e7843e3715264281d:7bt/4ueeGP1aLhHK2iMVaEc+4koYhHcCPMYmsec/kpz7uxhHwlOmC19D0emrTy4N7Kdn0L0oiFcf1uKWXrZnBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:30Z:4e7cb1ae1c545f40fb1bc2a123d20e7605bfafc971c542996ec1e45ffafd2014:QPwugAlxOs5jQXwdkr/4b270pSNrwASjrVPvIK4lWjSpVy6CDow8WOCPpMQLF9B930G06aIyCuVkSKZvTGlQAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/services
 tags: [service, health, identity, status]

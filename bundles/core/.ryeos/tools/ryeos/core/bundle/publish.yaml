@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-05T00:45:20Z:b5e6ab7c70dbbf2d79562e83201528467670a7b8f16a87ec932933cb08ee8ff8:P1kz0DzJ0RzarXlQiBEFG/exmoK/dl3Lm2LU56hIxueimAHxrLpMLh0Fkup6jTdt9WSKcygTl7iU+OxEeoBXDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:0f7d182ec59997c9fc728a6cce9fed26b61baff41899840996c51b48b2a474c0:3wXp1592N4nEYXnlYk7IstYLh/53Nh5SGA8LRB1FAKrP/KgDoIrHmjw4b0ekePxotBU+dTOr+2Q1j48OHQzTBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos/core/bundle"
 name: "publish"
 executor_id: "@subprocess"

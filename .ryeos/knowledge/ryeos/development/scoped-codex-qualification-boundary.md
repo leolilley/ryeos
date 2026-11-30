@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-30T02:47:47Z:27c5e373b926e9a80300ab78c4933d5c1afacc619887dda1c0e87df5d020adda:uTZBq6vT5+WhFy+IAwvqHgLb+8M1cvSBmjlI24WYBA/spGuQ8v0FpenK7e7oi8xPrOCb/vCBHTzIBhuzWqvhCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T09:22:28Z:50d0b6228031a7cc5d4ea4c60e00117f85481e069885b5d6696e2463613a6974:FuvmyCDKTDLWCtDAS2yl7yY9HWRCOyxu9BZ3KYnrHc2Q/PaAHT9G6QK+7Ni5723bvxRz8hyaYPT8MMlebvejDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Scoped Codex qualification boundary
 
 ## Decision and claim

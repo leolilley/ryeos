@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-05T00:45:20Z:f707db0478788b0a89a03dab24f5721517e8ff8ad575469448cbe0959266186f:CaJcbA1b1l6Uaz6GS8vxsqJEmkv8b5lzN0zySWSoBgbuS0jD845CbMej/vKgmPcs0xAzQiJiMJkJXQQOkPVWCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:9d8d96181ef244a9222c3328920ab6f16e19b908028f83a8b07a583bb91dfe81:AOb965ccPc4m9ytN39ZRGrjfGVm+R1+1U20YMcy+nXPjsnFUQJl6ucAbC5iGN/4IZ98Z3yp7EqWt692K2gN9Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos/core/bundle"
 name: "manifest-sign"
 executor_id: "@subprocess"
