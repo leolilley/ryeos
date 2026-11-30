@@ -187,8 +187,15 @@ async fn the_root_owner_tails_only_the_threads_it_requested() {
     seed(&state);
 
     let frames = replayed(tail(state, A, None).await.unwrap()).await;
-    let threads: Vec<&str> = frames.iter().map(thread_of).collect();
-    assert_eq!(threads, ["T-root", "T-mine"], "{frames:?}");
+    // Every event of the tailer's own threads may be served (births and
+    // usage alike); the set of threads served is exactly its own, so the
+    // other principal's thread sends nothing.
+    let served: std::collections::BTreeSet<&str> = frames.iter().map(thread_of).collect();
+    assert_eq!(
+        served,
+        std::collections::BTreeSet::from(["T-mine", "T-root"]),
+        "{frames:?}"
+    );
     for frame in &frames {
         assert_eq!(
             frame.id.as_deref(),
@@ -201,21 +208,59 @@ async fn the_root_owner_tails_only_the_threads_it_requested() {
 async fn a_resume_moves_past_the_hidden_events_without_replaying_them() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     seed(&state);
+    let chain = state
+        .state_store
+        .replay_events("T-root", None, None, 1_000, 1 << 20)
+        .unwrap()
+        .events;
 
-    let all = replayed(tail(state.clone(), A, None).await.unwrap()).await;
-    let root_seq = seq_of(&all[0]);
-    let mine_seq = seq_of(&all[1]);
-    assert!(mine_seq > root_seq + 1, "a hidden event lies between them");
+    let served = replayed(tail(state.clone(), A, None).await.unwrap()).await;
+    let served_seqs: Vec<i64> = served.iter().map(seq_of).collect();
+    // In chain order, an event of the other principal's thread lies between
+    // two events the tailer is sent.
+    let (before, next) = served_seqs
+        .windows(2)
+        .map(|pair| (pair[0], pair[1]))
+        .find(|(before, next)| {
+            chain.iter().any(|event| {
+                event.thread_id == "T-theirs"
+                    && event.chain_seq > *before
+                    && event.chain_seq < *next
+            })
+        })
+        .unwrap_or_else(|| {
+            panic!("no hidden event between two served ones: {chain:?} {served_seqs:?}")
+        });
 
-    // From the root's event, the next one sent is the owner's own thread,
-    // past the other principal's event in between.
-    let resumed = replayed(tail(state.clone(), A, Some(root_seq)).await.unwrap()).await;
+    // Resumed from the event before it, the next one sent is the tailer's
+    // own, past the hidden event, and the rest is what it was sent before.
+    let resumed = replayed(tail(state.clone(), A, Some(before)).await.unwrap()).await;
     let seqs: Vec<i64> = resumed.iter().map(seq_of).collect();
-    assert_eq!(seqs, [mine_seq], "{resumed:?}");
+    assert_eq!(seqs.first(), Some(&next), "{resumed:?}");
+    assert_eq!(
+        seqs,
+        served_seqs
+            .iter()
+            .copied()
+            .filter(|seq| *seq > before)
+            .collect::<Vec<_>>(),
+        "{resumed:?}"
+    );
+    assert!(resumed.iter().all(|frame| thread_of(frame) != "T-theirs"));
 
-    // From the owner's last event only another principal's event follows:
-    // nothing is sent.
-    let after = replayed(tail(state, A, Some(mine_seq)).await.unwrap()).await;
+    // After the tailer's last event only the other principal's follow:
+    // a resume from there sends nothing.
+    let last = *served_seqs.last().unwrap();
+    let later: Vec<&str> = chain
+        .iter()
+        .filter(|event| event.chain_seq > last)
+        .map(|event| event.thread_id.as_str())
+        .collect();
+    assert!(
+        !later.is_empty() && later.iter().all(|thread| *thread == "T-theirs"),
+        "{later:?}"
+    );
+    let after = replayed(tail(state, A, Some(last)).await.unwrap()).await;
     assert!(after.is_empty(), "{after:?}");
 }
 
