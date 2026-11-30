@@ -31,14 +31,18 @@ pub struct DeadlineLimitValues {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct DeadlineLimitCaps {
+    #[serde(default, deserialize_with = "present_cap")]
     pub reserve_seconds: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct AggregateLimitCaps {
+    #[serde(default, deserialize_with = "present_cap")]
     pub duration_seconds: Option<u64>,
+    #[serde(default, deserialize_with = "present_cap")]
     pub worker_executions: Option<u32>,
+    #[serde(default, deserialize_with = "present_cap")]
     pub provider_contacts: Option<u32>,
 }
 
@@ -127,11 +131,17 @@ impl LimitValues {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct LimitCaps {
+    #[serde(default, deserialize_with = "present_cap")]
     pub turns: Option<u32>,
+    #[serde(default, deserialize_with = "present_cap")]
     pub tokens: Option<u64>,
+    #[serde(default, deserialize_with = "present_cap")]
     pub spend_usd: Option<UsdNanos>,
+    #[serde(default, deserialize_with = "present_cap")]
     pub spawns: Option<u32>,
+    #[serde(default, deserialize_with = "present_cap")]
     pub depth: Option<u32>,
+    #[serde(default, deserialize_with = "present_cap")]
     pub duration_seconds: Option<u64>,
     #[serde(default)]
     pub aggregate: AggregateLimitCaps,
@@ -368,6 +378,22 @@ fn clamp_runtime_dimensions<'a>(
             (name, effective)
         })
         .collect()
+}
+
+/// A cap is a number or absent. An explicit null is refused: it would read as
+/// "no cap", and a key that is present must say what the cap is. Omit the key
+/// for no cap.
+fn present_cap<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    match Option::<T>::deserialize(deserializer)? {
+        Some(value) => Ok(Some(value)),
+        None => Err(serde::de::Error::custom(
+            "a cap may not be null; omit the key for no cap",
+        )),
+    }
 }
 
 /// A cap clamped by a ceiling cap; `None` and the zero value both mean
@@ -1147,8 +1173,8 @@ mod tests {
 
     /// A cap set in the node config is a ceiling over every project. The
     /// project's own signed limits file may lower it; a higher value, `0`
-    /// (unlimited) or an explicit null never lifts it, and a value of the wrong
-    /// type is refused rather than read as unlimited.
+    /// (unlimited) or a missing key never lifts it, and a null or a value of
+    /// the wrong type is refused rather than read as unlimited.
     #[test]
     fn a_project_limits_file_cannot_raise_a_node_cap() {
         let key = limits_test_key();
@@ -1200,13 +1226,13 @@ mod tests {
         assert_eq!(unlimited.spend_usd, Some(two_dollars));
         assert_eq!(unlimited.runtime.get("actions"), Some(&6));
 
-        let null = resolve("  turns: ~\n  spend_usd: ~\n").unwrap();
+        let missing = resolve("  spawns: 3\n").unwrap();
         assert_eq!(
-            null.turns,
+            missing.turns,
             Some(10),
-            "a project null never removes a node cap"
+            "a missing project key falls back to the node cap"
         );
-        assert_eq!(null.spend_usd, Some(two_dollars));
+        assert_eq!(missing.spend_usd, Some(two_dollars));
 
         let lower = resolve("  turns: 4\n  spend_usd: \"1\"\n  actions: 2\n").unwrap();
         assert_eq!(lower.turns, Some(4), "a lower project cap takes effect");
@@ -1216,13 +1242,15 @@ mod tests {
         );
         assert_eq!(lower.runtime.get("actions"), Some(&2));
 
-        let refused = resolve("  turns: many\n")
-            .expect_err("a wrong-typed project cap is refused, never read as unlimited")
-            .to_string();
-        assert!(
-            refused.contains("typed-parse") && refused.contains("project"),
-            "the refusal names the project file: {refused}"
-        );
+        for (shape, project_caps) in [("null", "  turns: ~\n"), ("wrong type", "  turns: many\n")] {
+            let refused = resolve(project_caps)
+                .expect_err("a null or wrong-typed project cap is refused, never read as unlimited")
+                .to_string();
+            assert!(
+                refused.contains("typed-parse") && refused.contains("project"),
+                "the {shape} refusal names the project file: {refused}"
+            );
+        }
     }
 
     #[test]
