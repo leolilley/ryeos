@@ -1377,16 +1377,23 @@ async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> R
     assert_eq!(report["performed"], true, "{report}");
 
     // Offline GC on the stopped node, then online GC once it is up again.
-    let offline = tokio::process::Command::new(ryeos_binary())
-        .args(["maintenance", "gc"])
+    // Offline GC on the stopped node: the daemon binary runs the service
+    // standalone, as the CLI's offline dispatch does.
+    let offline = tokio::process::Command::new(common::ryeosd_binary())
+        .arg("--app-root")
+        .arg(&h.state_path)
+        .args(["run-service", "service:maintenance/gc", "--params", "{}"])
         .env("RYEOS_APP_ROOT", &h.state_path)
-        .env("RYEOSD_BIN", common::ryeosd_binary())
         .env("HOME", h.user_space.path())
+        .env(
+            "RUST_MIN_STACK",
+            std::env::var_os("RUST_MIN_STACK").unwrap_or_else(|| "4194304".into()),
+        )
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output()
         .await
-        .context("spawn ryeos maintenance gc on the stopped node")?;
+        .context("spawn ryeosd run-service maintenance/gc on the stopped node")?;
     anyhow::ensure!(
         offline.status.success(),
         "offline GC after the cut failed: {}{}",
