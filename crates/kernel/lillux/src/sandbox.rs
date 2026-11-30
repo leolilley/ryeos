@@ -2298,6 +2298,20 @@ pub fn launch_linux_sandbox_with_loopback_ingress(
 /// those empty directories, and the ancestors created only for them, from the
 /// diff; anything else found at a declared path refuses the whole
 /// observation. Create and Destroy take no placeholders.
+/// The typed overlay placeholder refusal of the last launch on this thread
+/// that failed with one, taken once. A launch that failed for any other
+/// reason leaves none.
+pub fn take_launch_placeholder_refusal() -> Option<LinuxOverlayPlaceholderRefusal> {
+    #[cfg(target_os = "linux")]
+    {
+        imp::LAUNCH_PLACEHOLDER_REFUSAL.with(|slot| slot.borrow_mut().take())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 pub fn operate_linux_overlay_workspace(
     project_fd: u32,
     state_fd: u32,
@@ -2541,6 +2555,84 @@ mod imp {
     const OLD_ROOT: &str = "/tmp/.lillux-old-root";
     const CHILD_READY: u8 = 0;
     const CHILD_TARGET_READY: u8 = 2;
+    /// A typed overlay placeholder refusal from the sandbox child: reason
+    /// byte, native-endian u32 length, project-relative path. One per launch,
+    /// written in one `write` below `PIPE_BUF`. Kind bytes on these pipes are
+    /// distinct across record kinds (X-62's launch-failure record adopts this
+    /// grammar).
+    pub(super) const CHILD_PLACEHOLDER_REFUSAL: u8 = 4;
+    pub(super) const MAX_PLACEHOLDER_REFUSAL_PATH_BYTES: usize = libc::PIPE_BUF - 6;
+
+    thread_local! {
+        /// The sandbox child's typed placeholder refusal, set where it is
+        /// refused and written in place of its text error. The child is a
+        /// single-threaded forked process.
+        static CHILD_PLACEHOLDER_REFUSAL_SLOT: std::cell::RefCell<Option<LinuxOverlayPlaceholderRefusal>> =
+            const { std::cell::RefCell::new(None) };
+        /// The refusal the last failed launch on this thread decoded from its
+        /// child, taken once by [`super::take_launch_placeholder_refusal`].
+        pub(super) static LAUNCH_PLACEHOLDER_REFUSAL: std::cell::RefCell<Option<LinuxOverlayPlaceholderRefusal>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// Record a typed creation refusal for the child's failure write, and
+    /// return its text for the ordinary error path.
+    fn placeholder_refused(reason: LinuxOverlayPlaceholderReason, path: &str) -> String {
+        let refusal = LinuxOverlayPlaceholderRefusal {
+            reason,
+            path: path.to_owned(),
+        };
+        let text = refusal.to_string();
+        CHILD_PLACEHOLDER_REFUSAL_SLOT.with(|slot| *slot.borrow_mut() = Some(refusal));
+        text
+    }
+
+    pub(super) fn write_placeholder_refusal(
+        fd: RawFd,
+        refusal: &LinuxOverlayPlaceholderRefusal,
+    ) -> Result<(), String> {
+        let path = refusal.path.as_bytes();
+        if path.len() > MAX_PLACEHOLDER_REFUSAL_PATH_BYTES {
+            return Err("placeholder refusal path exceeds Lillux bound".into());
+        }
+        let mut record = Vec::with_capacity(6 + path.len());
+        record.push(CHILD_PLACEHOLDER_REFUSAL);
+        record.push(refusal.reason.wire());
+        record.extend_from_slice(&(path.len() as u32).to_ne_bytes());
+        record.extend_from_slice(path);
+        write_all_fd(fd, &record)
+    }
+
+    /// Strictly decode a placeholder refusal record after its kind byte: a
+    /// known reason byte, a length within the bound, and a UTF-8, relative,
+    /// normalized path.
+    pub(super) fn read_placeholder_refusal_until(
+        fd: RawFd,
+        deadline: crate::time::MonotonicDeadline,
+    ) -> Result<LinuxOverlayPlaceholderRefusal, String> {
+        let mut reason = [0_u8; 1];
+        read_exact_fd_until(fd, &mut reason, deadline)?;
+        let reason = LinuxOverlayPlaceholderReason::from_wire(reason[0])
+            .ok_or_else(|| "placeholder refusal names an unknown reason".to_string())?;
+        let mut length = [0_u8; 4];
+        read_exact_fd_until(fd, &mut length, deadline)?;
+        let length = u32::from_ne_bytes(length) as usize;
+        if length > MAX_PLACEHOLDER_REFUSAL_PATH_BYTES {
+            return Err("placeholder refusal path exceeds Lillux bound".into());
+        }
+        let mut bytes = vec![0_u8; length];
+        read_exact_fd_until(fd, &mut bytes, deadline)?;
+        let path = String::from_utf8(bytes)
+            .map_err(|_| "placeholder refusal path is not UTF-8".to_string())?;
+        if path.is_empty()
+            || path.starts_with('/')
+            || path.ends_with('/')
+            || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+        {
+            return Err("placeholder refusal path is not relative and normalized".into());
+        }
+        Ok(LinuxOverlayPlaceholderRefusal { reason, path })
+    }
     const MOUNT_PREPARATION_SCHEMA: u8 = 1;
     const MOUNT_PREPARATION_RECORD_BYTES: usize = 1 + 1 + 4 + 32;
     // Wire cut: the applied record now includes a post-release mount view.
@@ -4232,18 +4324,31 @@ mod imp {
         overlay_destination: &Path,
         destination: &Path,
     ) -> Result<(), String> {
-        let relative = destination
-            .strip_prefix(overlay_destination)
-            .map_err(|_| "declared placeholder is not beneath the overlay".to_string())?;
-        validate_relative_path(relative, "declared overlay placeholder")?;
+        // A refusal names only the project-relative path, never a host path.
+        let Ok(relative) = destination.strip_prefix(overlay_destination) else {
+            return Err(placeholder_refused(
+                LinuxOverlayPlaceholderReason::NotBeneathOverlay,
+                "",
+            ));
+        };
+        let relative_text = relative.to_string_lossy().into_owned();
+        if validate_relative_path(relative, "declared overlay placeholder").is_err() {
+            return Err(placeholder_refused(
+                LinuxOverlayPlaceholderReason::NotNormalized,
+                &relative_text,
+            ));
+        }
         let mut current = open_mount_target_no_symlinks(overlay_destination)
             .and_then(|path_fd| reopen_directory_no_follow(path_fd.as_raw_fd(), c".", "overlay"))?;
-        let mut shown = overlay_destination.to_path_buf();
+        let mut walked = std::path::PathBuf::new();
         for component in relative.components() {
             let std::path::Component::Normal(name) = component else {
-                return Err("declared overlay placeholder is not normalized".to_string());
+                return Err(placeholder_refused(
+                    LinuxOverlayPlaceholderReason::NotNormalized,
+                    &relative_text,
+                ));
             };
-            shown.push(name);
+            walked.push(name);
             let name_c = c_string(name, "declared overlay placeholder component")?;
             let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
             let found = unsafe {
@@ -4259,26 +4364,45 @@ mod imp {
                 if error.raw_os_error() != Some(libc::ENOENT) {
                     return Err(format!(
                         "inspect declared overlay placeholder {}: {error}",
-                        shown.display()
+                        walked.display()
                     ));
                 }
                 if unsafe { libc::mkdirat(current.as_raw_fd(), name_c.as_ptr(), 0o755) } != 0 {
                     return Err(format!(
                         "create declared overlay placeholder {}: {}",
-                        shown.display(),
+                        walked.display(),
                         std::io::Error::last_os_error()
                     ));
                 }
+                current = reopen_directory_no_follow(
+                    current.as_raw_fd(),
+                    &name_c,
+                    &walked.display().to_string(),
+                )?;
+                // mkdirat's mode is narrowed by the umask; set the exact mode
+                // on the new directory's own descriptor.
+                if unsafe { libc::fchmod(current.as_raw_fd(), 0o755) } != 0 {
+                    return Err(format!(
+                        "set mode of declared overlay placeholder {}: {}",
+                        walked.display(),
+                        std::io::Error::last_os_error()
+                    ));
+                }
+                continue;
             } else if unsafe { stat.assume_init() }.st_mode & libc::S_IFMT != libc::S_IFDIR {
-                return Err(format!(
-                    "declared overlay placeholder {} is not a directory",
-                    shown.display()
+                return Err(placeholder_refused(
+                    if walked.as_path() == relative {
+                        LinuxOverlayPlaceholderReason::PlaceholderNotDirectory
+                    } else {
+                        LinuxOverlayPlaceholderReason::ComponentNotDirectory
+                    },
+                    &walked.display().to_string(),
                 ));
             }
             current = reopen_directory_no_follow(
                 current.as_raw_fd(),
                 &name_c,
-                &shown.display().to_string(),
+                &walked.display().to_string(),
             )?;
         }
         Ok(())
@@ -5615,7 +5739,14 @@ mod imp {
             );
             if let Err(error) = outcome {
                 let _ = write_child_error(launch_failure[1], &error);
-                let _ = write_child_error(ready[1], &error);
+                match CHILD_PLACEHOLDER_REFUSAL_SLOT.with(|slot| slot.borrow_mut().take()) {
+                    Some(refusal) => {
+                        let _ = write_placeholder_refusal(ready[1], &refusal);
+                    }
+                    None => {
+                        let _ = write_child_error(ready[1], &error);
+                    }
+                }
             }
             unsafe { libc::_exit(125) };
         }
@@ -7563,6 +7694,12 @@ mod imp {
                 })
             }
             CHILD_ERROR => Err(read_child_error_until(fd, deadline)?),
+            CHILD_PLACEHOLDER_REFUSAL => {
+                let refusal = read_placeholder_refusal_until(fd, deadline)?;
+                let text = refusal.to_string();
+                LAUNCH_PLACEHOLDER_REFUSAL.with(|slot| *slot.borrow_mut() = Some(refusal));
+                Err(text)
+            }
             _ => Err("sandbox child emitted an invalid target readiness record".into()),
         }
     }

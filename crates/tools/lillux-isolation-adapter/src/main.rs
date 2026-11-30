@@ -327,7 +327,10 @@ fn launch(request_fd: u32) -> ! {
     };
     let mut process = match result {
         Ok(process) => process,
-        Err(error) => emit_refusal(status_fd, error),
+        Err(error) => match lillux::take_launch_placeholder_refusal() {
+            Some(refusal) => emit_placeholder_launch_refusal(status_fd, &refusal),
+            None => emit_refusal(status_fd, error),
+        },
     };
     let mount_preparation = process.mount_preparation_receipt().unwrap_or_else(|error| {
         emit_refusal(
@@ -1179,6 +1182,22 @@ fn write_json_response<T: serde::Serialize>(response: &T, max_bytes: usize) -> !
         std::process::exit(1);
     }
     std::process::exit(0)
+}
+
+/// A launch refused because the sandbox child refused a declared overlay
+/// placeholder: the same closed reason and project-relative path as a freeze
+/// refusal, as a launch refusal's details.
+fn emit_placeholder_launch_refusal(
+    status_fd: u32,
+    refusal: &lillux::LinuxOverlayPlaceholderRefusal,
+) -> ! {
+    let mut document = workspace_refusal_document(refusal);
+    document.refused.code = IsolationDiagnosticCode::LaunchRefused;
+    if let Ok(mut bytes) = serde_json::to_vec(&document) {
+        bytes.push(b'\n');
+        let _ = lillux::write_inherited_descriptor(status_fd, &bytes);
+    }
+    std::process::exit(126)
 }
 
 fn emit_refusal(status_fd: u32, message: String) -> ! {
