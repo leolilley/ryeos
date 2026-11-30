@@ -2391,11 +2391,11 @@ impl IsolationRuntime {
             .map(|root| canonicalize_context_mount("project", root))
             .transpose()?;
         let canonical_command = canonicalize_context_mount("command", command)?;
+        let origin = command_origin(command, canonical_project.as_deref(), &canonical_command);
 
         let lexical_project_command = canonical_project
             .as_ref()
             .is_some_and(|project| command.starts_with(project));
-        let lexical_system_command = is_lexically_on_system_runtime_surface(command);
         let (content, metadata) = if lexical_project_command {
             let canonical_project = canonical_project
                 .as_ref()
@@ -2453,12 +2453,8 @@ impl IsolationRuntime {
                     })?;
                 read_descriptor_relative_regular_file_limited(root, relative, max_file_bytes)?
             } else {
-                if !is_on_system_runtime_surface(&canonical_command) {
-                    return Err(refused(format!(
-                        "project-local command symlink escapes the authorized runtime surface: {} -> {}",
-                        command.display(),
-                        canonical_command.display()
-                    )));
+                if origin == CommandOrigin::NotAdmitted {
+                    return Err(interpreter_not_admitted(command, &canonical_command));
                 }
                 read_regular_file_bytes_limited(
                     "captured command",
@@ -2473,12 +2469,8 @@ impl IsolationRuntime {
             })?;
             captured
         } else {
-            if !lexical_system_command || !is_on_system_runtime_surface(&canonical_command) {
-                return Err(refused(format!(
-                    "restartable command lexical origin is outside the live project and authorized system runtime surfaces: {} -> {}",
-                    command.display(),
-                    canonical_command.display()
-                )));
+            if origin == CommandOrigin::NotAdmitted {
+                return Err(interpreter_not_admitted(command, &canonical_command));
             }
             read_regular_file_bytes_limited("captured command", &canonical_command, max_file_bytes)?
         };
@@ -7193,6 +7185,70 @@ fn replace_delimited_path(value: &str, source: &str, destination: &str) -> Optio
     changed.then_some(rewritten)
 }
 
+/// Where a command lies under the node's interpreter rule. Capture, plan
+/// validation and the node doctor all judge through [`command_origin`] on the
+/// same canonical paths, so they cannot disagree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandOrigin {
+    /// A file inside the live project.
+    LiveProject,
+    /// A project-local symlink (a virtual environment's interpreter link)
+    /// that resolves onto the system runtime surface.
+    ProjectLinkToSystemSurface,
+    /// Named on, and resolving onto, the system runtime surface.
+    SystemSurface,
+    /// Outside every surface the node runs a command from.
+    NotAdmitted,
+}
+
+/// Judge `command` with `project_root` as the live project, using the same
+/// canonicalisation as [`IsolationRuntime::capture_verified_command`].
+/// Returns the canonical command beside its origin. A path that cannot be
+/// canonicalised is an error, not a judgement.
+pub fn classify_command_origin(
+    command: &Path,
+    project_root: Option<&Path>,
+) -> Result<(PathBuf, CommandOrigin), EngineError> {
+    let canonical_project = project_root
+        .map(|root| canonicalize_context_mount("project", root))
+        .transpose()?;
+    let canonical_command = canonicalize_context_mount("command", command)?;
+    let origin = command_origin(command, canonical_project.as_deref(), &canonical_command);
+    Ok((canonical_command, origin))
+}
+
+fn command_origin(
+    command: &Path,
+    canonical_project: Option<&Path>,
+    canonical_command: &Path,
+) -> CommandOrigin {
+    match canonical_project {
+        Some(project) if command.starts_with(project) => {
+            if canonical_command.starts_with(project) {
+                CommandOrigin::LiveProject
+            } else if is_on_system_runtime_surface(canonical_command) {
+                CommandOrigin::ProjectLinkToSystemSurface
+            } else {
+                CommandOrigin::NotAdmitted
+            }
+        }
+        _ if is_lexically_on_system_runtime_surface(command)
+            && is_on_system_runtime_surface(canonical_command) =>
+        {
+            CommandOrigin::SystemSurface
+        }
+        _ => CommandOrigin::NotAdmitted,
+    }
+}
+
+fn interpreter_not_admitted(command: &Path, canonical_command: &Path) -> EngineError {
+    EngineError::InterpreterNotAdmitted {
+        command: command.to_path_buf(),
+        canonical: canonical_command.to_path_buf(),
+        rule: crate::error::InterpreterRule::OutsideRuntimeSurfaces,
+    }
+}
+
 fn is_on_system_runtime_surface(path: &Path) -> bool {
     ["/usr", "/bin", "/lib", "/lib64"]
         .iter()
@@ -8763,7 +8819,125 @@ mod tests {
         let error = runtime
             .capture_verified_command(&command, Some(project.path()), None)
             .unwrap_err();
-        assert!(error.to_string().contains("lexical origin is outside"));
+        assert!(
+            matches!(
+                &error,
+                EngineError::InterpreterNotAdmitted {
+                    rule: crate::error::InterpreterRule::OutsideRuntimeSurfaces,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn venv_interpreter_outside_the_surfaces_is_typed_not_admitted() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let app_root = tempfile::tempdir().unwrap();
+        write_policy(app_root.path(), &IsolationPolicy::disabled_for_authoring());
+        let mut runtime = IsolationRuntime::load(app_root.path()).unwrap();
+        runtime.state = IsolationRuntimeState::Enforced;
+        let project = tempfile::tempdir().unwrap();
+        let venv = tempfile::tempdir().unwrap();
+        let bin = venv.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let command = bin.join("python");
+        std::fs::write(&command, b"venv-python").unwrap();
+        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let error = runtime
+            .capture_verified_command(&command, Some(project.path()), None)
+            .unwrap_err();
+        let EngineError::InterpreterNotAdmitted {
+            command: refused_command,
+            rule,
+            ..
+        } = &error
+        else {
+            panic!("a venv interpreter must be typed not admitted: {error:?}");
+        };
+        assert_eq!(refused_command, &command);
+        assert_eq!(*rule, crate::error::InterpreterRule::OutsideRuntimeSurfaces);
+        let message = error.to_string();
+        assert!(message.contains("/usr, /bin, /lib, /lib64"), "{message}");
+        assert!(
+            message.contains(&command.display().to_string()),
+            "{message}"
+        );
+
+        let (_, origin) = classify_command_origin(&command, Some(project.path())).unwrap();
+        assert_eq!(origin, CommandOrigin::NotAdmitted);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_symlink_to_an_outside_interpreter_is_typed_not_admitted() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::os::unix::fs::symlink;
+
+        let app_root = tempfile::tempdir().unwrap();
+        write_policy(app_root.path(), &IsolationPolicy::disabled_for_authoring());
+        let mut runtime = IsolationRuntime::load(app_root.path()).unwrap();
+        runtime.state = IsolationRuntimeState::Enforced;
+        let project = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("python3");
+        std::fs::write(&target, b"outside-python").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir_all(project.path().join(".venv/bin")).unwrap();
+        let command = project.path().join(".venv/bin/python");
+        symlink(&target, &command).unwrap();
+
+        let error = runtime
+            .capture_verified_command(&command, Some(project.path()), None)
+            .unwrap_err();
+        assert!(
+            matches!(&error, EngineError::InterpreterNotAdmitted { .. }),
+            "{error:?}"
+        );
+        let (canonical, origin) = classify_command_origin(&command, Some(project.path())).unwrap();
+        assert_eq!(origin, CommandOrigin::NotAdmitted);
+        assert_eq!(canonical, std::fs::canonicalize(&target).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn classify_command_origin_agrees_with_capture_on_admitted_origins() {
+        use std::os::unix::fs::symlink;
+
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(project.path().join(".venv/bin")).unwrap();
+        let link = project.path().join(".venv/bin/python");
+        symlink("/bin/true", &link).unwrap();
+        let local = project.path().join("run.sh");
+        std::fs::write(&local, b"#!/bin/sh\n").unwrap();
+
+        assert_eq!(
+            classify_command_origin(&link, Some(project.path()))
+                .unwrap()
+                .1,
+            CommandOrigin::ProjectLinkToSystemSurface
+        );
+        assert_eq!(
+            classify_command_origin(&local, Some(project.path()))
+                .unwrap()
+                .1,
+            CommandOrigin::LiveProject
+        );
+        assert_eq!(
+            classify_command_origin(Path::new("/bin/true"), None)
+                .unwrap()
+                .1,
+            CommandOrigin::SystemSurface
+        );
+        // A project path judged with no live project is outside every surface.
+        assert_eq!(
+            classify_command_origin(&local, None).unwrap().1,
+            CommandOrigin::NotAdmitted
+        );
     }
 
     #[cfg(unix)]

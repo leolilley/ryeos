@@ -8690,7 +8690,7 @@ pub(super) fn build_execution_plan_for_request_with_logical_context(
                 selected,
                 logical_project_root,
             )
-            .map_err(|e| anyhow!("current Bundle plan build failed: {e}"))?
+            .map_err(|e| engine_error_in_context("current Bundle plan build failed", e))?
     } else {
         match resolved
             .root_admission
@@ -8726,7 +8726,7 @@ pub(super) fn build_execution_plan_for_request_with_logical_context(
                         filesystem_ceiling,
                         selected,
                     )
-                    .map_err(|e| anyhow!("plan build failed: {e}"))
+                    .map_err(|e| engine_error_in_context("plan build failed", e))
             }
             None if resolved
                 .plan_context
@@ -8748,7 +8748,7 @@ pub(super) fn build_execution_plan_for_request_with_logical_context(
                     filesystem_ceiling,
                     selected,
                 )
-                .map_err(|e| anyhow!("plan build failed: {e}")),
+                .map_err(|e| engine_error_in_context("plan build failed", e)),
         }?
     };
     plan.network_authority_ceiling = project_execution_network_authority_ceiling(engine, resolved)?;
@@ -8864,6 +8864,23 @@ pub fn project_execution_posture(
     execution
         .project_execution_posture(&admission.resolution_output().composed.composed)
         .map_err(|error| anyhow!("compile execution posture: {error}"))
+}
+
+/// Wrap an engine error under `label`. The interpreter refusals stay typed in
+/// the error chain so dispatch reports their own codes; every other error
+/// keeps its rendered message.
+pub(crate) fn engine_error_in_context(
+    label: &str,
+    error: ryeos_engine::error::EngineError,
+) -> anyhow::Error {
+    use ryeos_engine::error::EngineError;
+    match error {
+        error @ (EngineError::InterpreterNotAdmitted { .. }
+        | EngineError::RuntimeBinaryNotFound { .. }) => {
+            anyhow::Error::new(error).context(label.to_owned())
+        }
+        other => anyhow!("{label}: {other}"),
+    }
 }
 
 /// Run verify → trust → build_plan without spawning.
