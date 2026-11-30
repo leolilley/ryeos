@@ -1059,4 +1059,50 @@ mod tests {
                 .is_err()
         );
     }
+
+    fn is_superseded_layout_refusal(error: &anyhow::Error) -> bool {
+        error.chain().any(|cause| {
+            cause
+                .downcast_ref::<crate::objects::ProjectSnapshotLayoutSuperseded>()
+                .is_some()
+        })
+    }
+
+    /// A head captured before the layout cut is refused typed by the launch
+    /// and materialise readers; the same project captured again (a schema 6
+    /// head whose parent is the old one) loads.
+    #[test]
+    fn a_superseded_layout_head_is_refused_typed_and_a_recaptured_head_loads() {
+        let fixture = stored_snapshot();
+        let current = fixture
+            .cas
+            .get_object(&fixture.snapshot_hash)
+            .unwrap()
+            .unwrap();
+        let mut superseded = current.clone();
+        superseded["schema"] = serde_json::Value::from(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);
+        let superseded_hash = fixture.cas.store_object(&superseded).unwrap();
+
+        let error = VerifiedProjectSnapshotClosure::load(&fixture.cas, &superseded_hash)
+            .err()
+            .expect("a superseded head never materialises");
+        assert!(is_superseded_layout_refusal(&error), "{error:#}");
+        assert!(format!("{error:#}").contains("capture the project again"));
+        let error = load_project_snapshot_bounded(&fixture.cas, &superseded_hash)
+            .expect_err("a superseded head is never a launch input");
+        assert!(is_superseded_layout_refusal(&error), "{error:#}");
+
+        let recaptured = ProjectSnapshot {
+            parent_hashes: vec![superseded_hash.clone()],
+            created_at: "2026-12-01T00:00:00Z".to_owned(),
+            ..ProjectSnapshot::from_value(&current).unwrap()
+        };
+        let recaptured_hash = fixture.cas.store_object(&recaptured.to_value()).unwrap();
+        let closure = VerifiedProjectSnapshotClosure::load(&fixture.cas, &recaptured_hash).unwrap();
+        assert_eq!(closure.snapshot().parent_hashes, vec![superseded_hash]);
+        assert_eq!(
+            closure.tree().files()[".ryeos/tools/example.yaml"].blob_hash,
+            fixture.blob_hash
+        );
+    }
 }
