@@ -271,7 +271,8 @@ release's own features (so `ryeos setup` exists) and the signed bundles that
 `ryeos init` reads.
 
 - On Arch Linux, the AUR package `ryeos` builds the node from the release's
-  source and installs the bundles under `/usr/share/ryeos`.
+  source and installs the bundles under `/usr/share/ryeos`. It is published
+  with the first 0.6 release.
 - On any other Linux 6.9+ x86-64 machine with glibc,
   [`deploy/install/ryeos-install.sh`](deploy/install/ryeos-install.sh)
   downloads one version's node and bundle archives, checks both against their
@@ -280,17 +281,24 @@ release's own features (so `ryeos setup` exists) and the signed bundles that
   under `<prefix>/share/ryeos`, then prints the `ryeos init` line to run, with
   its `--source`.
 
+On a bare machine the standard node profile runs under a host service, which
+delegates the per-job cgroup subtree it needs. Host setup only associates an
+exact root-owned program in a root-owned directory tree, so a node that will
+run that way is installed under a root-owned prefix: the default `/usr/local`,
+with the installer run by an administrator.
+
 ```bash
-deploy/install/ryeos-install.sh --version <version> --prefix "$HOME/.local"
+deploy/install/ryeos-install.sh --version <version>
 ```
 
-The standard node profile needs the per-job cgroup subtree a host service
-delegates, so a node on a bare machine starts under that service. Once, after
-`ryeos init`, run `ryeos node host setup --confirm` with a memory and a process
-ceiling for the node (`--node-memory-bytes`, `--node-processes`); it asks for
-administrator rights itself. `ryeos start`, `stop` and `status` then go through
-the service. Host setup does not yet work on Ubuntu 26.04, whose coreutils it
-refuses.
+A home prefix (`--prefix "$HOME/.local"`) suits only a node that runs without
+a host service; the installer says which case it installed. Then, once, after
+`ryeos init` and as the account that runs the node, run
+`ryeos node host setup --confirm` with a memory and a process ceiling for the
+node (`--node-memory-bytes`, `--node-processes`). Do not prefix it with `sudo`:
+it runs its own administrator step. `ryeos start`, `stop` and `status` then go
+through the service. Host setup does not yet work on Ubuntu 26.04, whose
+coreutils it refuses.
 
 - [Composition images and deployment](deploy/composition-images.md)
 - [Operator initialisation](bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/operator-init.md)

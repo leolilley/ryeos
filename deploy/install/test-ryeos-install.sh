@@ -36,6 +36,14 @@ tar -czf "$tmp/release/$bundles.tar.gz" -C "$tmp/src" "$bundles"
 [[ -f "$tmp/prefix/share/ryeos/.ai/node/marker.yaml" ]]
 [[ "$(stat -c %a "$tmp/prefix/share/ryeos/.ai/node/marker.yaml")" == 644 ]]
 grep -Fq "init --non-interactive --source $tmp/prefix/share/ryeos --node-profile standard" "$tmp/out.log"
+# A prefix under a temporary directory is not a root-owned tree: the closing
+# message says host setup will refuse it and names the root-owned route.
+grep -Fq "$tmp/prefix/bin is not a root-owned tree" "$tmp/out.log"
+grep -Fq "install under a root-owned prefix" "$tmp/out.log"
+if grep -Fq "node host setup --confirm" "$tmp/out.log"; then
+    echo "a non-root prefix must not be offered host setup" >&2
+    exit 1
+fi
 
 # An existing bundle tree is refused without --replace and replaced with it.
 must_fail "$installer" --version "$version" --prefix "$tmp/prefix" --base-url "file://$tmp/release"

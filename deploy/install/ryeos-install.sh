@@ -98,3 +98,25 @@ printf 'ryeos-install: installed RyeOS %s: %s/bin/ryeos, %s/bin/ryeosd, bundles 
 printf 'ryeos-install: next, initialise a node:\n'
 printf '  %s/bin/ryeos init --non-interactive --source %s --node-profile standard --host-class local\n' \
     "$prefix" "$share"
+
+# On a bare machine the standard profile runs under a host service, and host
+# setup only elevates an exact root-owned program in a root-owned tree: every
+# directory from PREFIX/bin up to / owned by root and writable by no one else.
+root_owned_tree() {
+    local dir="$1" mode
+    while :; do
+        [[ "$(stat -c %u "$dir")" == 0 ]] || return 1
+        mode="$(stat -c %a "$dir")"
+        (( (8#$mode & 8#022) == 0 )) || return 1
+        [[ "$dir" == / ]] && return 0
+        dir="$(dirname "$dir")"
+    done
+}
+if root_owned_tree "$prefix/bin" && [[ "$(stat -c %u "$prefix/bin/ryeosd")" == 0 ]]; then
+    printf 'ryeos-install: then, once, associate the node with a host service (as the account that runs it):\n'
+    printf '  %s/bin/ryeos node host setup --confirm --node-memory-bytes <bytes> --node-processes <count>\n' "$prefix"
+else
+    printf 'ryeos-install: %s/bin is not a root-owned tree, so a node installed here cannot run under a host service\n' "$prefix"
+    printf 'ryeos-install: (ryeos node host setup refuses it); the standard profile needs one on a bare machine.\n'
+    printf 'ryeos-install: for that, install under a root-owned prefix (the default /usr/local, run by an administrator).\n'
+fi
