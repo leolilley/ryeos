@@ -512,7 +512,7 @@ fn configure_phase_child(
 ) {
 }
 
-pub struct RigOptions {
+pub struct RigOptions<'a> {
     pub exec_yaml: Option<String>,
     /// The continuation runtime config, including the compaction policy.
     pub continuation_yaml: Option<String>,
@@ -521,7 +521,7 @@ pub struct RigOptions {
     /// rig's `phase_gate` observes it.
     pub phase_cut: Option<&'static str>,
     pub context_window: u64,
-    pub header_extra: &'static str,
+    pub header_extra: &'a str,
     pub limits: Option<(u64, u64)>,
     pub nap_seconds: f64,
     pub marker_sleep_seconds: u64,
@@ -559,7 +559,7 @@ pub struct RigOptions {
     pub child_script: Option<String>,
 }
 
-impl Default for RigOptions {
+impl Default for RigOptions<'_> {
     fn default() -> Self {
         Self {
             exec_yaml: None,
@@ -650,7 +650,7 @@ pub fn lengthen_short_service_window(state_path: &Path, node: &SigningKey) -> an
     Ok(())
 }
 
-pub async fn start_rig(script_yaml: &str, opts: RigOptions) -> anyhow::Result<Rig> {
+pub async fn start_rig(script_yaml: &str, opts: RigOptions<'_>) -> anyhow::Result<Rig> {
     let stub = StubServer::start(Script::from_yaml_str(script_yaml)?).await;
     let url = stub.base_url.clone();
     let child_stub = match opts.child_script.as_deref() {

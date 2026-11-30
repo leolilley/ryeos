@@ -167,12 +167,11 @@ async fn spawned_children(rig: &Rig, chain: &str) -> usize {
 }
 
 async fn rig_with(parent: String, child: Option<String>, header: String) -> Rig {
-    let header: &'static str = Box::leak(header.into_boxed_str());
     let rig = start_rig(
         &parent,
         RigOptions {
             exec_yaml: Some(execution()),
-            header_extra: header,
+            header_extra: &header,
             child_script: child,
             ..RigOptions::default()
         },
@@ -307,12 +306,11 @@ async fn a_ref_outside_the_signed_list_is_refused_and_nothing_starts() {
 async fn a_child_the_runs_caps_do_not_reach_is_refused_typed_and_never_starts() {
     let parent = format!("steps:\n{}  - text: done\n", delegate_call("d1", CHILD_REF));
     let header = delegates_header("");
-    let header_static: &'static str = Box::leak(header.into_boxed_str());
     let mut rig = start_rig(
         &parent,
         RigOptions {
             exec_yaml: Some(execution()),
-            header_extra: header_static,
+            header_extra: &header,
             child_script: Some("steps: []\n".to_string()),
             ..RigOptions::default()
         },
@@ -474,12 +472,11 @@ async fn a_restart_between_the_child_settling_and_the_notice_gives_it_exactly_on
     let exec = "category: \"ryeos-runtime\"\nretries: 3\nbackoff_base_ms: 100\nbackoff_max_ms: 1000\n\
                 unknown_outcome_retry:\n  max_retries: 2\n  on: [timeout, send, mid_stream]\n";
     let header = delegates_header("");
-    let header_static: &'static str = Box::leak(header.into_boxed_str());
     let mut rig = start_rig(
         &parent,
         RigOptions {
             exec_yaml: Some(exec.to_string()),
-            header_extra: header_static,
+            header_extra: &header,
             child_script: Some(child),
             paid_provider: true,
             ..RigOptions::default()
