@@ -165,6 +165,10 @@ pub(crate) async fn capture_detached_workspace_input(
 }
 
 #[cfg(test)]
+#[path = "../../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -174,9 +178,8 @@ mod tests {
     #[test]
     fn the_base_generation_handoff_never_freezes_or_terminalizes_the_parent() {
         let source = include_str!("detached_workspace_input.rs");
-        let (production, _tests) = source
-            .split_once("#[cfg(test)]")
-            .expect("module has a test section");
+        let production =
+            super::rust_source_text::production_text("detached_workspace_input.rs", source);
         for forbidden in [
             concat!("begin_hosted_root_", "terminalization"),
             concat!("seal_callback_workspace_", "generation"),

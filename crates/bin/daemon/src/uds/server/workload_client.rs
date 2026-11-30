@@ -1120,6 +1120,10 @@ fn bounded_error(error: &anyhow::Error) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
@@ -1424,9 +1428,8 @@ mod tests {
         // callback surface is still exactly the one dispatch method, and the
         // production inline surface still refuses a detached action.
         let source = include_str!("workload_client.rs");
-        let (production, _tests) = source
-            .split_once("#[cfg(test)]")
-            .expect("module has a test section");
+        let production =
+            super::rust_source_text::production_text("workload_client.rs", source);
         assert_eq!(
             production
                 .matches("CallbackRuntimeMethodSurface::exact(vec![")

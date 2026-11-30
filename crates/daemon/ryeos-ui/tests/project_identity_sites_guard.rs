@@ -6,6 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
 fn workspace_file(relative: &str) -> String {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
     std::fs::read_to_string(Path::new(&root).join(relative))
@@ -47,10 +50,7 @@ fn the_revised_item_event_names_an_identity_and_carries_no_path() {
 #[test]
 fn the_fan_out_matches_by_identity_and_asks_the_node_at_every_delivery() {
     let source = workspace_file("crates/daemon/ryeos-ui/src/item_hints.rs");
-    let production = source
-        .split("#[cfg(test)]")
-        .next()
-        .expect("item_hints.rs has production code");
+    let production = rust_source_text::production_text("item_hints.rs", &source);
     for required in [
         "authority.may_read(&key, event.project.as_ref())",
         "authority.checkout_identity(Path::new(&checkout)).as_ref() == project",
@@ -95,13 +95,10 @@ fn the_items_revised_handler_admits_the_checkout_path_before_using_it() {
     );
 }
 
-/// Production source: everything before the first inline test module.
+/// Production source with all test-only items removed.
 fn production(relative: &str) -> String {
-    workspace_file(relative)
-        .split("#[cfg(test)]")
-        .next()
-        .expect("a source file has production code")
-        .to_owned()
+    let source = workspace_file(relative);
+    rust_source_text::production_text(relative, &source)
 }
 
 #[test]
