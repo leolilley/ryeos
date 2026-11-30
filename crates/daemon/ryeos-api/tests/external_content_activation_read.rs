@@ -286,3 +286,43 @@ async fn a_head_whose_receipt_names_another_activation_fails_closed() {
         "{error:#}"
     );
 }
+
+#[test]
+fn cli_descriptor_binds_either_id_to_the_activation_service() {
+    let command: ryeos_runtime::CommandDef = serde_yaml::from_str(include_str!(
+        "../../../../bundles/core/.ai/node/commands/external-content-activation.yaml"
+    ))
+    .unwrap();
+    let service: serde_json::Value = serde_yaml::from_str(include_str!(
+        "../../../../bundles/core/.ai/services/external-content/activation.yaml"
+    ))
+    .unwrap();
+    assert_eq!(service["endpoint"], "external-content.activation");
+    assert_eq!(service["required_caps"][0], CAP);
+    // A read writes nothing, so it records no thread of its own.
+    assert_eq!(service["record_thread"], false);
+    assert!(
+        ryeos_api::registry::build_service_registry()
+            .get("external-content.activation")
+            .is_some(),
+        "the activation read service is registered"
+    );
+    let by_job = ryeos_runtime::arg_binder::bind_argv_with_command(
+        &["--job-id".to_owned(), "external-activation:x".to_owned()],
+        Some(&command),
+    )
+    .unwrap();
+    assert_eq!(
+        by_job,
+        serde_json::json!({"job_id": "external-activation:x"})
+    );
+    let by_activation = ryeos_runtime::arg_binder::bind_argv_with_command(
+        &["--activation-id".to_owned(), "a".repeat(64)],
+        Some(&command),
+    )
+    .unwrap();
+    assert_eq!(
+        by_activation,
+        serde_json::json!({"activation_id": "a".repeat(64)})
+    );
+}
