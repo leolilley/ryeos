@@ -12839,9 +12839,9 @@ mod tests {
     use super::{
         CandidatePublicationRecovery, CheckpointRequest, CommandObservationRequest, CommandRequest,
         HandoffPreflightRequest, HandoffRequest, QualifyCandidateRequest, ResumeRequest,
-        StartCandidateEvaluationRequest, StartCandidateIntegrationRequest,
-        classify_candidate_publication_recovery, decode_worker_handoff_service_response,
-        exact_reaped_source_worker_authority, handoff_status_value, latest_handoff_job_for_chain,
+        StartCandidateIntegrationRequest, classify_candidate_publication_recovery,
+        decode_worker_handoff_service_response, exact_reaped_source_worker_authority,
+        handoff_status_value, latest_handoff_job_for_chain,
         validate_source_handoff_job_coordinates,
     };
     use ryeos_app::worker_handoff::{
