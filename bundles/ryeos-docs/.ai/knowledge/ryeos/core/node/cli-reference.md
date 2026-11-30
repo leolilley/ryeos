@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T13:13:12Z:f1dc31098a61c5cbbb0d93cca69a3296d4ebe69987b47215cebf7178d29f116e:r11vFXVpLlzeqNkmxc6wSDXuSd66Tbt31SPPomhmBZ8Pcle7d/lXEhas20RddDac6IOff9kXY6y631adp9qlDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T03:42:06Z:6772f69db6f855999312fb5acc11282a2a5bf42f221bc7924986d909a7db4cde:44yid/AvLBLRkXDVCPOPN44gAUh9/TzMHr8Zo79bLvt5m1sGZPa+WSfXD1IRwA6/LqyTbhNtAO8kuW7PsXM4Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -583,6 +583,23 @@ account by one debit, so the new epoch's debit sequence skips two numbers and
 never reuses one. The report says `from_account_record`.
 When both files are torn, or the policy forbids re-issuance, nothing renews
 the node and the refusal says to hold it stopped.
+
+### `ryeos node bundle-release abandon-record`
+
+`ryeos node bundle-release abandon-record <operation id or path> --reason "..."`
+applies the signed local-operator-only offline operation
+`node.bundle-release.abandon-record` on a stopped node. A bundle release run
+and each of its steps write an operation record under
+`.ai/state/bundle-release/operations`. GC keeps every object or blob a record
+names until its run reaches a terminal state, so a run that never ends holds
+its objects. A record GC cannot read or parse stops every GC pass with
+`bundle_release_record_unreadable` (HTTP 409) until it is abandoned. The verb
+moves the record to `.ai/state/bundle-release/abandoned`. The record is kept
+and never deleted, and works on a record that cannot be parsed. It prints which
+objects the record named that are no longer rooted and may be collected by the
+next GC. A rerun after the move reports the record as already abandoned. The
+doctor row `bundle_release_records` gives the record count, the rooted
+objects, blobs and bytes, and names each unreadable record with this command.
 
 ### `ryeos node reset execution-history`
 
