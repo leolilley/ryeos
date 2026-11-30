@@ -591,15 +591,26 @@ pub fn prepare_external_product_consumer(
     } else {
         None
     };
-    // A composition names a snapshot, not a project path, so there is no
-    // logical project to state here.
+    // A composition names a snapshot: it states the caller's own project
+    // identity only when that snapshot is the caller's current head for the
+    // name it declares, as a snapshot launch does; otherwise none.
+    let logical_project = request
+        .project_context
+        .as_ref()
+        .and_then(|project| {
+            current_head_logical_project(state, &context.fingerprint, &project.snapshot_hash).ok()
+        })
+        .map_or(
+            ryeos_engine::contracts::LogicalProject::Absent(
+                ryeos_engine::contracts::LogicalProjectAbsence::NotStated,
+            ),
+            ryeos_engine::contracts::LogicalProject::Stated,
+        );
     prepare_external_consumer_context(
         state,
         &request.consumer_ref,
         project,
-        ryeos_engine::contracts::LogicalProject::Absent(
-            ryeos_engine::contracts::LogicalProjectAbsence::NotStated,
-        ),
+        logical_project,
         context.fingerprint.clone(),
         context.scopes.clone(),
         context.execution_origin(state.threads.site_id()),
@@ -613,6 +624,26 @@ pub fn prepare_external_product_consumer(
 /// The head is read by its exact key; nothing scans for a head equal to the
 /// snapshot, and no caller path participates. A missing declaration, a
 /// missing or different head, each refuse with a typed error.
+/// The project identity a schedule pinned to a snapshot is sealed with at
+/// registration: the registrant's own identity for that snapshot, and only
+/// while the snapshot is the registrant's current head for the name it
+/// declares. Any other schedule, or a snapshot that is not that head, seals
+/// none.
+pub fn sealed_schedule_project(
+    state: &AppState,
+    principal_id: &str,
+    policy: &ryeos_engine::execution_contract::ExecutionPolicy,
+) -> Option<ryeos_state::project_identity::ProjectIdentity> {
+    use ryeos_engine::execution_contract::{PinnedSource, ProjectExecutionPolicy};
+    match &policy.project {
+        ProjectExecutionPolicy::Pinned {
+            source: PinnedSource::Snapshot { hash },
+            ..
+        } => current_head_logical_project(state, principal_id, hash).ok(),
+        _ => None,
+    }
+}
+
 pub fn current_head_logical_project(
     state: &AppState,
     principal_id: &str,
