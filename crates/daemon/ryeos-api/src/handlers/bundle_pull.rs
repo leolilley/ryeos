@@ -838,15 +838,19 @@ fn precheck_pull_name(bundle_name: &str, state: &AppState) -> HandlerResult<()> 
     Ok(())
 }
 
+/// Whether this node would trust a bundle manifest `fingerprint` signed: the
+/// predicate the manifest's verification at apply uses, so neither the plan
+/// nor the pull picks a bundle that verification then refuses.
+pub(crate) fn publisher_admitted(trust: &TrustStore, fingerprint: &str) -> bool {
+    trust.admits_bundle_signer(fingerprint, "bundle_manifest")
+}
+
 pub(crate) fn check_publisher_pinned(
     trust: &TrustStore,
     manifest: &PublicationManifest,
 ) -> Result<(), PullRefusal> {
     let fingerprint = publisher_fingerprint(manifest);
-    if trust
-        .signers()
-        .any(|signer| signer.fingerprint == fingerprint)
-    {
+    if publisher_admitted(trust, fingerprint) {
         Ok(())
     } else {
         Err(PullRefusal::PublisherUnpinned {
@@ -1484,11 +1488,7 @@ async fn resolve_through_registry(
     })?;
     let candidates: Vec<_> = index.body.entries.iter().map(plan_entry).collect();
     let trust = &state.engine.node_trust_store;
-    let is_pinned = |publisher: &str| {
-        trust
-            .signers()
-            .any(|signer| signer.fingerprint == publisher)
-    };
+    let is_pinned = |publisher: &str| publisher_admitted(trust, publisher);
     let plan = ryeos_bundle::dependency_plan::plan_pull(
         &plan_entry(&entry),
         &candidates,

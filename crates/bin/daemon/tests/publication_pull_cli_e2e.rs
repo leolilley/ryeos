@@ -609,14 +609,15 @@ async fn ryeos_pull_by_name_through_a_registry_stages_the_bundle() {
     assert!(field(&staged, "index_sequence").is_u64(), "{staged:#}");
 }
 
-/// Three bundles in a chain, each requiring the one before. `ryeos pull` of
-/// the top one by name plans all three before fetching, dependencies first,
-/// and stages each; `ryeos node bundle-staging apply-plan` queues the signed
-/// plan, and the next start installs the three in that order.
-#[tokio::test(flavor = "multi_thread")]
-async fn ryeos_pull_by_name_stages_a_chain_and_apply_plan_installs_it_in_order() {
+const CHAIN: [&str; 3] = ["chain-base", "chain-mid", "chain-top"];
+
+/// Three bundles in a chain on the publisher, each requiring the one before,
+/// and a puller pinning it as a registry. `ryeos pull` of the top one by name
+/// plans all three before fetching, dependencies first, and stages each.
+/// Returns the puller (the publisher must outlive it) and one
+/// `<name>:<tree digest>:<record hash>` per stage, in plan order.
+async fn a_chain_pulled_by_name() -> (DaemonHarness, DaemonHarness, Vec<String>) {
     const REGISTRY: &str = "pull-pub";
-    const CHAIN: [&str; 3] = ["chain-base", "chain-mid", "chain-top"];
     let (a, _a_fixture) = start_publisher_with(|state_path, fixture| {
         plant_bundle(
             state_path,
@@ -695,7 +696,14 @@ async fn ryeos_pull_by_name_stages_a_chain_and_apply_plan_installs_it_in_order()
             "a staged pull put `{name}` in the bundle root"
         );
     }
+    (a, b, stage_flags)
+}
 
+/// `ryeos node bundle-staging apply-plan` queues the signed plan, and the
+/// next start installs the three in that order.
+#[tokio::test(flavor = "multi_thread")]
+async fn ryeos_pull_by_name_stages_a_chain_and_apply_plan_installs_it_in_order() {
+    let (_a, mut b, stage_flags) = a_chain_pulled_by_name().await;
     let mut args = vec!["node", "bundle-staging", "apply-plan"];
     for flag in &stage_flags {
         args.push("--stage");
@@ -730,4 +738,69 @@ async fn ryeos_pull_by_name_stages_a_chain_and_apply_plan_installs_it_in_order()
             "`{name}` is still staged: {listed:#}"
         );
     }
+}
+
+/// The top stage applied alone, without the stages its plan put before it, is
+/// refused at the start: its required bundle is not installed, and nothing
+/// is installed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_top_of_a_chain_applied_alone_is_refused_and_installs_nothing() {
+    let (_a, mut b, stage_flags) = a_chain_pulled_by_name().await;
+    let digest = stage_flags[2].split(':').nth(1).expect("the top's digest");
+    let queued = succeeded(
+        &ryeos(
+            &b,
+            &[
+                "node",
+                "bundle-staging",
+                "apply",
+                "--name",
+                CHAIN[2],
+                "--digest",
+                digest,
+            ],
+        ),
+        "ryeos node bundle-staging apply",
+    );
+    let request = field(&queued, "request_digest")
+        .as_str()
+        .expect("the request digest")
+        .to_owned();
+    b.stop_gracefully().await.expect("stop the pulling node");
+    b.respawn_with(|_| {})
+        .await
+        .expect("the pulling node boots without the bundle");
+
+    let status = succeeded(
+        &ryeos(&b, &["node", "offline-operation", "list"]),
+        "ryeos node offline-operation list",
+    );
+    let receipt = field(&status, "receipts")
+        .as_array()
+        .expect("receipts")
+        .iter()
+        .find(|receipt| receipt["request_digest"] == request.as_str())
+        .unwrap_or_else(|| panic!("no receipt for {request}: {status:#}"))
+        .clone();
+    assert_eq!(receipt["outcome"], "refused", "{receipt:#}");
+    assert_eq!(receipt["code"], "lane_refused", "{receipt:#}");
+
+    let (status, listed) = b
+        .post_execute("service:bundle/list", ".", json!({}))
+        .await
+        .expect("post /execute");
+    assert_eq!(status.as_u16(), 200, "{listed:#}");
+    let installed = listed["result"]["bundles"].as_array().expect("bundles");
+    for name in CHAIN {
+        assert!(
+            !installed.iter().any(|entry| entry["name"] == name),
+            "`{name}` was installed: {listed:#}"
+        );
+    }
+    assert!(
+        !b.state_path
+            .join(".ai/node/bundles/chain-top.yaml")
+            .exists(),
+        "the refused apply registered the bundle"
+    );
 }
