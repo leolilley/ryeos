@@ -100,6 +100,17 @@ pub struct AdmissionRefused<'a> {
     pub reason_code: &'a str,
     pub detail: &'a str,
     pub acting_principal: &'a str,
+    /// The thread the refusal concerns, when one exists already: a follow or
+    /// detached child is refused after its row was created. An ordinary
+    /// launch is refused before any thread exists and leaves this `None`.
+    /// A refusal naming a thread is recorded once per thread: a re-drive of
+    /// the same child appends nothing.
+    pub thread_id: Option<&'a str>,
+}
+
+/// The idempotency key of a refusal that names an existing thread.
+pub fn thread_refusal_idempotency_key(thread_id: &str) -> String {
+    format!("follow-child-refused:{thread_id}")
 }
 
 fn append(
@@ -107,6 +118,7 @@ fn append(
     project_path: &Path,
     event_type: &str,
     payload: Value,
+    idempotency_key: Option<String>,
 ) -> Result<()> {
     let serialized = serde_json::to_vec(&payload)?;
     if serialized.len() > MAX_ADMISSION_PAYLOAD_BYTES {
@@ -125,7 +137,7 @@ fn append(
             schema_version: ADMISSION_EVENT_SCHEMA_VERSION,
             payload,
             expected_chain_head_hash: None,
-            idempotency_key: None,
+            idempotency_key,
             correlation_id: None,
             causation_id: None,
             attribution: ryeos_state::objects::BundleEventAttribution {
@@ -159,6 +171,7 @@ pub fn append_admission_recorded(
             "admitted_launch_capsule_hash": event.admitted_launch_capsule_hash,
             "acting_principal": event.acting_principal,
         }),
+        None,
     )
 }
 
@@ -171,14 +184,23 @@ pub fn append_admission_refused(
         state_store,
         event.project_path,
         ADMISSION_REFUSED_EVENT_TYPE,
-        json!({
-            "canonical_ref": event.canonical_ref,
-            "stage": event.stage.as_str(),
-            "reason_code": truncate_detail(event.reason_code),
-            "detail": truncate_detail(event.detail),
-            "acting_principal": event.acting_principal,
-        }),
+        admission_refused_payload(&event),
+        event.thread_id.map(thread_refusal_idempotency_key),
     )
+}
+
+fn admission_refused_payload(event: &AdmissionRefused<'_>) -> Value {
+    let mut payload = json!({
+        "canonical_ref": event.canonical_ref,
+        "stage": event.stage.as_str(),
+        "reason_code": truncate_detail(event.reason_code),
+        "detail": truncate_detail(event.detail),
+        "acting_principal": event.acting_principal,
+    });
+    if let Some(thread_id) = event.thread_id {
+        payload["thread_id"] = Value::String(thread_id.to_owned());
+    }
+    payload
 }
 
 /// Principal-scoped, bounded observation of one project's daemon-authored
@@ -345,6 +367,63 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    fn refused<'a>(project: &'a Path, thread_id: Option<&'a str>) -> AdmissionRefused<'a> {
+        AdmissionRefused {
+            project_path: project,
+            canonical_ref: "directive:child",
+            stage: AdmissionStage::Preparation,
+            reason_code: "hard_spend_bound_ineligible",
+            detail: "refused",
+            acting_principal: "owner",
+            thread_id,
+        }
+    }
+
+    #[test]
+    fn refusal_payload_names_a_thread_only_when_one_exists() {
+        let project = Path::new("/p");
+        let ordinary = admission_refused_payload(&refused(project, None));
+        assert!(ordinary.get("thread_id").is_none(), "{ordinary}");
+        let child = admission_refused_payload(&refused(project, Some("T-child")));
+        assert_eq!(child["thread_id"], "T-child");
+        assert_eq!(child["reason_code"], "hard_spend_bound_ineligible");
+        assert_eq!(
+            thread_refusal_idempotency_key("T-child"),
+            "follow-child-refused:T-child"
+        );
+        assert_ne!(
+            thread_refusal_idempotency_key("T-child"),
+            thread_refusal_idempotency_key("T-other")
+        );
+    }
+
+    #[test]
+    fn a_thread_refusal_is_recorded_once_and_an_ordinary_one_every_time() {
+        let root = tempfile::tempdir().unwrap();
+        let (_store, state) = crate::state::test_support::build(root.path()).unwrap();
+        let project = root.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        for _ in 0..2 {
+            append_admission_refused(&state.state_store, refused(&project, Some("T-child")))
+                .unwrap();
+            append_admission_refused(&state.state_store, refused(&project, None)).unwrap();
+        }
+        let read =
+            read_admission_events_for_principal(&state.state_store, &project, "owner", 10).unwrap();
+        let with_thread = read
+            .records
+            .iter()
+            .filter(|record| record.event.payload["thread_id"] == "T-child")
+            .count();
+        let without_thread = read
+            .records
+            .iter()
+            .filter(|record| record.event.payload.get("thread_id").is_none())
+            .count();
+        assert_eq!(with_thread, 1, "a re-drive of the same child adds none");
+        assert_eq!(without_thread, 2, "ordinary refusals are not deduplicated");
     }
 
     #[test]

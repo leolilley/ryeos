@@ -719,6 +719,12 @@ pub async fn start_rig(script_yaml: &str, opts: RigOptions) -> anyhow::Result<Ri
             &fixture.publisher,
         )?;
     }
+    plant_python_tool(
+        root,
+        "notice_always",
+        "print(json.dumps({'notice': 'remind'}))",
+        &fixture.publisher,
+    )?;
     if opts.image_tools {
         for (name, variant) in [
             ("shot", "good"),

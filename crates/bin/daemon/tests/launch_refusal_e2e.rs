@@ -5,7 +5,9 @@
 //! refused at launch with `hard_spend_bound_ineligible`. The child thread must
 //! end failed with that code (origin platform) on its terminal event, and a
 //! graph that follows it must read the code in `state._outcome`. A detached
-//! child goes through the same launch, so it must end the same way.
+//! child goes through the same launch, so it must end the same way. Each
+//! refused child is also recorded once on the project's admission chain, as
+//! `admission_refused` with its code and its own thread id.
 //!
 //! Mechanism only. These need the bundle bins, so run them with a bundle state
 //! that matches the branch.
@@ -263,11 +265,54 @@ fn assert_typed_refusal(event_type: &str, payload: &Value) {
     );
 }
 
+/// Stop the node and read the project's admission chain as the child's own
+/// principal: the `admission_refused` payloads that name `child`.
+async fn child_refusals_on_the_admission_chain(run: &mut Run, child: &str) -> Vec<Value> {
+    run.h.kill_daemon().await.expect("stop the node");
+    let store = common::open_stopped_node_store(&run.h.state_path).expect("open stopped store");
+    let principal = store
+        .get_thread(child)
+        .expect("read the child row")
+        .expect("the child row exists")
+        .requested_by
+        .expect("the child names its principal");
+    let project = run.project.path().canonicalize().expect("project path");
+    let read = ryeos_app::admission_events::read_admission_events_for_principal(
+        &store, &project, &principal, 50,
+    )
+    .expect("read the project's admission chain");
+    read.records
+        .iter()
+        .filter(|record| {
+            record.event.event_type == ryeos_app::admission_events::ADMISSION_REFUSED_EVENT_TYPE
+                && record.event.payload["thread_id"] == child
+        })
+        .map(|record| record.event.payload.clone())
+        .collect()
+}
+
+fn assert_one_chain_refusal(child: &str, refusals: &[Value]) {
+    assert_eq!(
+        refusals.len(),
+        1,
+        "one admission_refused for child {child}: {refusals:#?}"
+    );
+    let refusal = &refusals[0];
+    assert_eq!(refusal["reason_code"], REFUSAL, "{refusal:#}");
+    assert_eq!(refusal["canonical_ref"], "directive:refused", "{refusal:#}");
+    assert!(
+        refusal["stage"]
+            .as_str()
+            .is_some_and(|stage| !stage.is_empty()),
+        "{refusal:#}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_followed_child_refused_at_launch_ends_failed_with_its_code_and_the_parent_reads_it() {
     let mut run = start().await;
     let parent = execute(&run, "graph:follow_parent").await;
-    let (_, event_type, payload) = refused_child_terminal(&mut run, &parent).await;
+    let (child, event_type, payload) = refused_child_terminal(&mut run, &parent).await;
     assert_typed_refusal(&event_type, &payload);
 
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -301,12 +346,18 @@ async fn a_followed_child_refused_at_launch_ends_failed_with_its_code_and_the_pa
     assert!(text.contains(REFUSAL), "the follower read the code: {text}");
     assert!(text.contains("platform"), "and its origin: {text}");
     assert!(!text.contains("the success branch"), "{text}");
+
+    let refusals = child_refusals_on_the_admission_chain(&mut run, &child).await;
+    assert_one_chain_refusal(&child, &refusals);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_detached_child_refused_at_launch_ends_failed_with_its_code() {
     let mut run = start().await;
     let parent = execute(&run, "graph:detach_parent").await;
-    let (_, event_type, payload) = refused_child_terminal(&mut run, &parent).await;
+    let (child, event_type, payload) = refused_child_terminal(&mut run, &parent).await;
     assert_typed_refusal(&event_type, &payload);
+
+    let refusals = child_refusals_on_the_admission_chain(&mut run, &child).await;
+    assert_one_chain_refusal(&child, &refusals);
 }
