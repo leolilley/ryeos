@@ -1307,3 +1307,62 @@ async fn a_node_crosses_a_runtime_epoch_cut_and_an_operational_schema_cut_togeth
     );
     Ok(())
 }
+
+/// X-61's epoch cut (149 to 150) through the real CLI: a node that ran a
+/// thread under epoch 149 is reset, the old thread is gone, and GC passes
+/// online (`ryeos maintenance gc`) and offline (`ryeosd run-service`) over
+/// what remains, so no history walker meets the superseded thread snapshot,
+/// worker restore or launch capsule schemas. Reaching the old thread again
+/// answers not found.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> Result<()> {
+    let (mut h, _fixture) = DaemonHarness::start_fast_core_only_prepared().await?;
+    let (status, body) = h
+        .post_execute("service:node/status", ".", json!({}))
+        .await?;
+    anyhow::ensure!(status.is_success(), "node/status: {status} {body}");
+    let old_threads = h.list_threads(16).await?;
+    anyhow::ensure!(
+        !old_threads.is_empty(),
+        "the node ran a thread before the cut"
+    );
+    let old_thread = old_threads[0].thread_id.clone();
+    h.stop_gracefully().await?;
+
+    let runtime = runtime_dir(&h);
+    let current_epoch = ryeos_app::runtime_db::RuntimeDb::current_operator_schema_epoch();
+    anyhow::ensure!(
+        current_epoch == 150,
+        "this cut moves the runtime epoch to 150"
+    );
+    stamp_predecessor(
+        &runtime.join("runtime.sqlite3"),
+        SQLITE_HEADER_APPLICATION_ID,
+        |id| (id & !0xff) | (current_epoch - 1),
+    )?;
+
+    let report = reset_to_completion(&h).await?;
+    assert_eq!(report["performed"], true, "{report}");
+
+    // Offline GC on the stopped node, then online GC once it is up again.
+    let offline = h.run_service("service:maintenance/gc", None).await?;
+    anyhow::ensure!(
+        offline.status.success(),
+        "offline GC after the cut failed: {}{}",
+        String::from_utf8_lossy(&offline.stdout),
+        String::from_utf8_lossy(&offline.stderr)
+    );
+    h.respawn_with(|_| {}).await?;
+    let (status, body) = h
+        .post_execute("service:maintenance/gc", ".", json!({}))
+        .await?;
+    anyhow::ensure!(
+        status.is_success(),
+        "online GC after the cut: {status} {body}"
+    );
+    anyhow::ensure!(
+        h.get_thread(&old_thread).await?.is_none(),
+        "the thread of the superseded epoch is gone after the cut"
+    );
+    Ok(())
+}
