@@ -5221,6 +5221,7 @@ async fn run(
                         ryeos_app::bundle_publication::producer::PersistentBundleReleaseAdapter::new(
                             config.app_root.clone(), publication_policy,
                             publication_authorities,
+                            write_barrier.clone(),
                         ),
                     );
                     ext.insert(Arc::new(
@@ -5490,6 +5491,29 @@ async fn run(
                 latched_drain.as_ref(),
             )
             .await?;
+            // A release run record goes terminal with its root thread; close
+            // the ones whose root ended while the daemon was down. A record
+            // this cannot read stays for GC to refuse and doctor to name.
+            match ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+                &app_state.config.app_root,
+            )
+            .reconcile_runs(|root_thread_id| {
+                Ok(match app_state.threads.get_thread(root_thread_id)? {
+                    None => ryeos_app::bundle_publication::release_records::RunRootThread::Absent,
+                    Some(thread) => {
+                        ryeos_app::bundle_publication::release_records::run_root_thread_from_status(
+                            &thread.status,
+                        )
+                    }
+                })
+            }) {
+                Ok(0) => {}
+                Ok(closed) => tracing::info!(closed, "closed finished bundle release run records"),
+                Err(error) => tracing::error!(
+                    error = %format!("{error:#}"),
+                    "bundle release run records could not be reconciled"
+                ),
+            }
             if latched_drain.is_some() {
                 let (state_dir, started_at) = latched_state_dir
                     .as_ref()
@@ -9475,6 +9499,7 @@ async fn run_service_standalone(
                 ryeos_app::bundle_publication::producer::PersistentBundleReleaseAdapter::new(
                     config.app_root.clone(), publication_policy,
                     publication_authorities,
+                    write_barrier.clone(),
                 ),
             );
             extensions.insert(Arc::new(

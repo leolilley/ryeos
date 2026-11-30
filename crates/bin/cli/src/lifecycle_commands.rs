@@ -576,6 +576,13 @@ pub async fn try_dispatch(
                 .map_err(map_local_err)?;
             Ok(true)
         }
+        ("node", Some("bundle-release"))
+            if argv.get(2).map(String::as_str) == Some("abandon-record") =>
+        {
+            crate::lifecycle_release_records::run_abandon(&argv[3..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
         ("node", Some("bundle-staging")) if argv.get(2).map(String::as_str) == Some("apply") => {
             crate::lifecycle_bundle_staging::run_apply(&argv[3..], console)
                 .map_err(map_local_err)?;
@@ -3170,6 +3177,18 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // Bundle-release operation records: what unfinished release runs hold
+    // from GC, and any record that stops GC until it is abandoned.
+    if initialized {
+        checks.push(release_records_check(&config.app_root));
+    } else {
+        checks.push(check(
+            "bundle_release_records",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+    }
+
     // Live project registrations: node-signed records under
     // `.ai/node/projects`. Inert until the owner+name trust cut; the rows
     // report what the cut will trust.
@@ -5719,6 +5738,90 @@ fn project_registration_checks(
         ));
     }
     rows
+}
+
+/// The bundle-release records row: how many records exist, how many hold
+/// roots and how many CAS outputs they name. A record that cannot be read or
+/// parsed fails the row with its path, why, and the abandon command, since GC
+/// refuses to run while it is there.
+fn release_records_check(app_root: &Path) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_app::bundle_publication::release_records::{
+        ABANDON_RELEASE_RECORD_OPERATION, ReleaseRecordRoots, ReleaseRecordStore,
+    };
+    use ryeos_core_tools::actions::doctor::{FAIL, OK};
+    let store = ReleaseRecordStore::for_app_root(app_root);
+    let loaded = match store.load_each() {
+        Ok(loaded) => loaded,
+        Err(refusal) => {
+            return check(
+                "bundle_release_records",
+                FAIL,
+                serde_json::json!({
+                    "path": refusal.path(),
+                    "error": refusal.reason(),
+                    "fix": "make the bundle-release operations directory readable by the node account",
+                }),
+            );
+        }
+    };
+    let records = loaded.len();
+    let mut readable = Vec::new();
+    let mut unreadable = Vec::new();
+    for entry in loaded {
+        match entry {
+            Ok(record) => readable.push(record),
+            Err(refusal) => unreadable.push(serde_json::json!({
+                "path": refusal.path(),
+                "error": refusal.reason(),
+                "fix": format!(
+                    "ryeos node bundle-release abandon-record {} --reason \"<why>\" (the signed \
+                     offline operation `{ABANDON_RELEASE_RECORD_OPERATION}`; the record is kept)",
+                    refusal.path().display()
+                ),
+            })),
+        }
+    }
+    let roots = ReleaseRecordRoots::of(&readable);
+    // Bytes of the named outputs themselves; objects their closures reach
+    // are not counted. An output absent from CAS is listed, since GC would
+    // refuse its closure.
+    let cas = lillux::CasStore::new(app_root.join(".ai/state/objects"));
+    let mut held_bytes = 0u64;
+    let mut absent_outputs = Vec::new();
+    for (hash, found) in roots
+        .object_hashes
+        .iter()
+        .map(|hash| (hash, cas.open_object(hash)))
+        .chain(
+            roots
+                .blob_hashes
+                .iter()
+                .map(|hash| (hash, cas.open_blob(hash))),
+        )
+    {
+        match found {
+            Ok(Some((_, size))) => held_bytes += size,
+            Ok(None) => absent_outputs.push(hash.clone()),
+            Err(error) => unreadable.push(serde_json::json!({
+                "output": hash,
+                "error": format!("{error:#}"),
+            })),
+        }
+    }
+    let detail = serde_json::json!({
+        "records": records,
+        "rooted_records": roots.rooted_records.len(),
+        "rooted_objects": roots.object_hashes.len(),
+        "rooted_blobs": roots.blob_hashes.len(),
+        "held_bytes": held_bytes,
+        "absent_outputs": absent_outputs,
+        "unreadable": unreadable,
+    });
+    if unreadable.is_empty() && absent_outputs.is_empty() {
+        check("bundle_release_records", OK, detail)
+    } else {
+        check("bundle_release_records", FAIL, detail)
+    }
 }
 
 fn remote_pins_check(app_root: &Path) -> ryeos_core_tools::actions::doctor::CheckResult {
