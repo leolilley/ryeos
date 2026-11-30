@@ -334,6 +334,69 @@ async fn e2e_directive_runtime_hello_world_succeeds() {
 // plumbing — only visible after the runtime actually finalizes the
 // thread — will surface here.
 
+/// The node's execution config is a ceiling over the project's: a node
+/// `max_provider_output_tokens_per_turn` of 1000 holds against a project
+/// value of 0 (unlimited), and the provider request carries 1000.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_output_ceiling_holds_against_a_project_unlimited_value() {
+    let mock = MockProvider::start(vec![MockResponse::Text("bounded".into())]).await;
+    let mock_url = mock.base_url.clone();
+
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_mock_provider_bundle(state_path, &mock_url, fixture)?;
+        let dir = state_path.join(".ai/config/ryeos-runtime");
+        std::fs::create_dir_all(&dir)?;
+        let body = "category: \"ryeos-runtime\"\nmax_provider_output_tokens_per_turn: 1000\n";
+        let signed = lillux::signature::sign_content(body, &fixture.user, "#", None);
+        std::fs::write(dir.join("execution.yaml"), signed)?;
+        Ok(())
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with a node execution ceiling");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    let config = project.path().join(".ai/config/ryeos-runtime");
+    std::fs::create_dir_all(&config).expect("project config dir");
+    let body = "category: \"ryeos-runtime\"\nmax_provider_output_tokens_per_turn: 0\n";
+    std::fs::write(
+        config.join("execution.yaml"),
+        lillux::signature::sign_content(body, &fixture.publisher, "#", None),
+    )
+    .expect("plant project execution config");
+    plant_directive(
+        project.path(),
+        "test/bounded",
+        "Say hello.",
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+
+    let (status, body) = h
+        .post_execute(
+            "directive:test/bounded",
+            project.path().to_str().unwrap(),
+            serde_json::json!({}),
+        )
+        .await
+        .expect("post /execute");
+    assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+    let requests = mock.captured_bodies().await;
+    assert_eq!(requests.len(), 1, "one provider request");
+    assert_eq!(
+        requests[0].get("max_tokens"),
+        Some(&serde_json::json!(1000)),
+        "the node ceiling bounds the provider request: {:#}",
+        requests[0]
+    );
+
+    drop(project);
+    drop(mock);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn e2e_directive_runtime_thread_records_subject_not_runtime() {
     let mock = MockProvider::start(vec![MockResponse::Text("hi P3b.3".into())]).await;
