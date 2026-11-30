@@ -209,8 +209,8 @@ pub use sandbox::{
     inspect_linux_sandbox, launch_linux_sandbox, launch_linux_sandbox_with_loopback_ingress,
     linux_sandbox_mount_overlaps_managed_namespace, operate_linux_overlay_workspace,
     read_sealed_inherited_descriptor, read_sealed_inherited_descriptor_from_env,
-    validate_connected_unix_stream_descriptor, validate_current_executable_descriptor,
-    write_inherited_descriptor,
+    take_launch_placeholder_refusal, validate_connected_unix_stream_descriptor,
+    validate_current_executable_descriptor, write_inherited_descriptor,
 };
 
 pub fn run(request: SubprocessRequest) -> SubprocessResult {

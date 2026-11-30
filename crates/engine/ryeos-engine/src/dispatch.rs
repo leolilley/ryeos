@@ -2148,7 +2148,6 @@ mod tests {
                 timed_out: false,
                 launcher_refusal: Some("fixture refusal".into()),
                 aborted_before_attachment: proof,
-                placeholder_refusal: None,
                 output_limit_exceeded: None,
                 stdout_truncated: false,
                 stderr_truncated: false,

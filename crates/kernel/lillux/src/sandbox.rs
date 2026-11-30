@@ -4425,7 +4425,6 @@ mod imp {
     #[cfg(test)]
     mod placeholder_creation_tests {
         use super::*;
-        use std::os::fd::{AsRawFd as _, FromRawFd as _};
 
         fn created(overlay: &Path, destination: &Path) -> Option<LinuxOverlayPlaceholderRefusal> {
             CHILD_PLACEHOLDER_REFUSAL_SLOT.with(|slot| slot.borrow_mut().take());
@@ -12440,8 +12439,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
     /// The typed placeholder refusal of a failed observation.
     fn refusal(
         observed: Result<LinuxOverlayWorkspaceObservation, LinuxOverlayWorkspaceError>,
