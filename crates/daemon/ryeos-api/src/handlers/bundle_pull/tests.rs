@@ -866,6 +866,40 @@ fn core_is_never_pulled() {
 }
 
 #[test]
+fn a_pull_of_a_natively_held_name_is_refused_before_any_blob_moves() {
+    fn record(
+        name: &str,
+        lane: Option<ryeos_engine::trust::BundleLane>,
+    ) -> ryeos_node_runtime::node_config_source::BundleRecord {
+        ryeos_node_runtime::node_config_source::BundleRecord {
+            name: name.to_owned(),
+            lane,
+            path: std::path::PathBuf::from(format!("/node/.ai/bundles/{name}")),
+            source_file: std::path::PathBuf::from(format!("/node/.ai/node/bundles/{name}.yaml")),
+        }
+    }
+    let laned = ryeos_engine::trust::BundleLane {
+        name: ryeos_engine::trust::BUNDLE_LANE_PUBLICATION.to_owned(),
+        publisher_fingerprint: "a".repeat(64),
+        record_hash: "b".repeat(64),
+        node_fingerprint: "c".repeat(64),
+        bundle_version: "1.0.0".to_owned(),
+        index_sequence: None,
+    };
+    let registered = vec![record("base", None), record("pulled", Some(laned))];
+
+    let refusal = precheck_pull_name("base", &registered).unwrap_err();
+    let shown = format!("{refusal:?}");
+    assert!(shown.contains("bundle_name_held_by_native_lane"), "{shown}");
+    assert!(shown.contains("'base'"), "{shown}");
+
+    // A name held by a laned bundle is the install precheck's to judge, and a
+    // free name passes.
+    precheck_pull_name("pulled", &registered).unwrap();
+    precheck_pull_name("free", &registered).unwrap();
+}
+
+#[test]
 fn the_lane_receipt_says_only_what_the_node_enforces() {
     let default = lane_receipt(
         &"a".repeat(64),
