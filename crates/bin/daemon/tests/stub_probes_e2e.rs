@@ -1399,7 +1399,7 @@ fn crash_script() -> &'static str {
     "steps:\n  - tool_calls:\n      - { id: \"call_a\", name: marker_marker, arguments: {} }\n  - repeat: 5\n    text: done\n"
 }
 
-fn crash_options() -> RigOptions {
+fn crash_options() -> RigOptions<'static> {
     RigOptions {
         header_extra: "effects: recorded\nreturn_nudge: false\n",
         limits: Some((6, 6)),

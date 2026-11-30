@@ -165,6 +165,7 @@ pub async fn handle(
         origin_site_id: parent_thread.origin_site_id,
         upstream_thread_id: None,
         requested_by: Some(ctx.fingerprint.clone()),
+        backend_kind: None,
         project_root: parent_thread
             .project_root
             .as_ref()

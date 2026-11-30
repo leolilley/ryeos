@@ -878,7 +878,9 @@ impl RetainedExternalExecutionBinding {
             protocol: ryeos_state::external_execution::admission::PROTOCOL.into(),
             workload: ExternalWorkloadBinding::StructuredSession(
                 ExternalStructuredSessionBinding {
-                    provider_declaration_id: "codex-hosted".into(),
+                    provider_declaration_id:
+                        ryeos_state::external_execution::admission::test_support::FIXTURE_PROVIDER_ID
+                            .into(),
                     provider_configuration_destination: "environments.toml".into(),
                     runtime_manifest_hash: "b".repeat(64),
                     runtime_selection_identity: "c".repeat(64),

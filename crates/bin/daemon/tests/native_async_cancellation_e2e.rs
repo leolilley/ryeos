@@ -222,7 +222,10 @@ fn subprocess_without_native_async_records_execution_config_stop_policy() {
         spec.execution.cancellation_mode,
         Some(CancellationMode::Graceful { grace_secs: 5 })
     );
-    let metadata = RuntimeLaunchMetadata::from_spec(&spec);
+    let metadata = RuntimeLaunchMetadata::from_spec(
+        &spec,
+        ryeos_app::launch_metadata::TEST_ADMITTED_POLICY_GENERATION,
+    );
     assert_eq!(
         metadata.cancellation_mode,
         Some(CancellationMode::Graceful { grace_secs: 5 })
@@ -310,7 +313,10 @@ fn launch_metadata_from_spec_carries_cancellation_mode() {
             ..Default::default()
         },
     };
-    let metadata = RuntimeLaunchMetadata::from_spec(&spec);
+    let metadata = RuntimeLaunchMetadata::from_spec(
+        &spec,
+        ryeos_app::launch_metadata::TEST_ADMITTED_POLICY_GENERATION,
+    );
     assert_eq!(
         metadata.cancellation_mode,
         Some(CancellationMode::Graceful { grace_secs: 9 })
