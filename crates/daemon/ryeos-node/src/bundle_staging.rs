@@ -325,6 +325,13 @@ pub struct TreeLimits {
     pub max_bytes: u64,
 }
 
+/// The bounds on an installed or exported bundle tree: the export, the
+/// stage and the install all walk a bundle under these, so they agree.
+pub const BUNDLE_TREE_LIMITS: TreeLimits = TreeLimits {
+    max_files: 10_000,
+    max_bytes: 256 * 1024 * 1024,
+};
+
 /// Deepest directory nesting a tree walk accepts.
 pub const MAX_TREE_DEPTH: usize = 64;
 

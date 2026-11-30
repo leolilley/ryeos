@@ -217,42 +217,6 @@ const NODE_ROOT_CEILING_CALLERS: &[(&str, &str)] = &[
     ),
 ];
 
-/// A source with its `#[cfg(test)]` items removed. Source is rustfmt-formatted,
-/// so a gated item ends at its own `;` or at the first line that closes at
-/// the attribute's indentation.
-fn without_cfg_test_items(text: &str) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let indent_of = |line: &str| line.len() - line.trim_start().len();
-    let mut kept = String::new();
-    let mut index = 0;
-    while index < lines.len() {
-        let line = lines[index];
-        if line.trim() != "#[cfg(test)]" {
-            kept.push_str(line);
-            kept.push('\n');
-            index += 1;
-            continue;
-        }
-        let indent = indent_of(line);
-        index += 1;
-        while index < lines.len() && lines[index].trim_start().starts_with("#[") {
-            index += 1;
-        }
-        if index < lines.len() && lines[index].trim_end().ends_with(';') {
-            index += 1;
-            continue;
-        }
-        index += 1;
-        while index < lines.len()
-            && !(indent_of(lines[index]) == indent && lines[index].trim_start().starts_with('}'))
-        {
-            index += 1;
-        }
-        index += 1;
-    }
-    kept
-}
-
 #[test]
 fn only_root_launch_sites_call_the_node_root_ceiling() {
     let root = workspace_root();
@@ -275,7 +239,7 @@ fn only_root_launch_sites_call_the_node_root_ceiling() {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        if without_cfg_test_items(&text).contains(needle) {
+        if rust_source_text::production_text(&relative, &text).contains(needle) {
             callers.push(relative);
         }
     }

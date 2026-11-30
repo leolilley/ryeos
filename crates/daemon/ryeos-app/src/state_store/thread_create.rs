@@ -191,6 +191,9 @@ impl StateStore {
         if let Some(owner) = &thread.owner {
             ryeos_state::owner_stamp::stamp(&mut payload, owner)?;
         }
+        if let Some(kind) = thread.backend_kind {
+            ryeos_state::backend_stamp::stamp(&mut payload, kind)?;
+        }
         let create_event = NewEventRecord {
             event_type: "thread_created".to_string(),
             storage_class: "indexed".to_string(),
@@ -419,6 +422,9 @@ impl StateStore {
         let mut events = Vec::with_capacity(initial_events.len() + 1);
         if let Some(owner) = &thread.owner {
             ryeos_state::owner_stamp::stamp(&mut payload, owner)?;
+        }
+        if let Some(kind) = thread.backend_kind {
+            ryeos_state::backend_stamp::stamp(&mut payload, kind)?;
         }
         events.push(NewEventRecord {
             event_type: ryeos_state::event_types::THREAD_CREATED.to_string(),
@@ -669,6 +675,9 @@ impl StateStore {
         let mut events = Vec::with_capacity(initial_events.len() + 1);
         if let Some(owner) = &thread.owner {
             ryeos_state::owner_stamp::stamp(&mut payload, owner)?;
+        }
+        if let Some(kind) = thread.backend_kind {
+            ryeos_state::backend_stamp::stamp(&mut payload, kind)?;
         }
         events.push(NewEventRecord {
             event_type: ryeos_state::event_types::THREAD_CREATED.to_string(),
@@ -985,6 +994,9 @@ impl StateStore {
         });
         if let Some(owner) = &thread.owner {
             ryeos_state::owner_stamp::stamp(&mut create_payload, owner)?;
+        }
+        if let Some(kind) = thread.backend_kind {
+            ryeos_state::backend_stamp::stamp(&mut create_payload, kind)?;
         }
         let create_event = NewEventRecord {
             event_type: ryeos_state::event_types::THREAD_CREATED.to_string(),

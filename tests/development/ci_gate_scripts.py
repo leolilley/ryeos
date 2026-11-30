@@ -221,7 +221,9 @@ class E2ESelection(unittest.TestCase):
 
     MAP = (
         '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
-        '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n'
+        '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n\n'
+        '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/a/src/lib.rs"]\n\n'
+        '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**", "crates/bin/daemon/tests/two_e2e.rs"]\n'
     )
     BASE_FILES = {
         "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
@@ -306,6 +308,36 @@ class E2ESelection(unittest.TestCase):
         self.assertIn("e2e_shards=[1]", out)
         self.assertIn('e2e_uncovered=["pkg-b"]', out)
 
+    def suites(self, changed: dict[str, str], removed: tuple[str, ...] = ()) -> dict[str, bool]:
+        root, paths = self.repo(changed, removed)
+        return {n: on for n, (on, _) in classify_mod.select_full_ci_suites(root, paths).items()}
+
+    def test_full_ci_suites_are_selected_only_by_their_declared_paths(self):
+        self.assertEqual(self.suites({"crates/k/src/proc/mod.rs": "pub fn p() { }\n"}), {"process_scope": True, "crash": False})
+        self.assertEqual(self.suites({"crates/a/src/lib.rs": "pub fn f() { }\n"}), {"process_scope": False, "crash": True})
+        self.assertEqual(self.suites({"crates/b/src/lib.rs": "pub fn f() { }\n"}), {"process_scope": False, "crash": False})
+        self.assertEqual(self.suites({"crates/bin/daemon/tests/two_e2e.rs": "// changed\n"})["process_scope"], True)
+
+    def test_full_ci_suites_with_no_changed_path_are_selected(self):
+        root, _ = self.repo({})
+        result = classify_mod.select_full_ci_suites(root, [])
+        self.assertTrue(all(on for on, _ in result.values()))
+
+    def test_broken_full_ci_table_is_an_error_not_none(self):
+        bad = self.MAP.split("[full_ci.process_scope]")[0] + '[full_ci.process_scope]\nreason = "x"\n'
+        root, paths = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": bad, "crates/b/src/lib.rs": "pub fn f() { }\n"})
+        with self.assertRaises(ValueError):
+            classify_mod.select_full_ci_suites(root, paths)
+        out = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root], capture_output=True, text=True).stdout.splitlines()
+        self.assertIn("process_scope=ERROR", out)
+        self.assertIn("crash=ERROR", out)
+
+    def test_cli_prints_the_full_ci_suites(self):
+        root, _ = self.repo({"crates/k/src/proc/mod.rs": "pub fn p() { }\n"})
+        out = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root], capture_output=True, text=True).stdout.splitlines()
+        self.assertIn("process_scope=true", out)
+        self.assertIn("crash=false", out)
+
     def test_shard_count_steps(self):
         self.assertEqual([classify_mod.e2e_shard_count(n) for n in (1, 8, 9, 30, 31, 200)], [1, 1, 2, 2, 4, 4])
 
@@ -328,10 +360,47 @@ class E2ESelection(unittest.TestCase):
         faults, _ = classify_mod.check_e2e_coverage(root)
         joined = "\n".join(faults)
         for needle in ("tests/two_e2e.rs has no", "[tests.gone_e2e] names no test file", "unknown package 'nope'",
-                       "covers ryeosd", "matches no tracked file"):
+                       "covers ryeosd", "matches no tracked file", "needs exactly [full_ci."):
             self.assertIn(needle, joined)
         done = subprocess.run(["python3", "-I", str(CLASSIFY), "--root", root, "--check-e2e-coverage"], capture_output=True, text=True)
         self.assertEqual(done.returncode, 1)
+
+
+class WorkflowWiring(unittest.TestCase):
+    """The jobs that only a full CI runs read the classifier's suite outputs."""
+
+    def job_if(self, name: str) -> str:
+        text = (TOP / ".github/workflows/ci.yml").read_text()
+        start = text.index(f"\n  {name}:\n")
+        end = text.find("\n  ", start + 5)
+        while end != -1 and text[end + 3] == " ":
+            end = text.find("\n  ", end + 1)
+        block = text[start:end if end != -1 else len(text)]
+        return next(line for line in block.splitlines() if line.startswith("    if:"))
+
+    def test_gate_selects_the_full_ci_jobs_by_suite(self):
+        for job, output in (("process-scope-native", "process_scope"), ("process-scope-e2e", "process_scope"),
+                            ("crash-archive", "crash"), ("bundles", "process_scope")):
+            condition = self.job_if(job)
+            self.assertIn(f"needs.classify.outputs.{output} != 'false'", condition, job)
+            self.assertIn("inputs.merge_gates", condition, job)
+        self.assertIn("needs.classify.outputs.crash != 'false'", self.job_if("bundles"))
+
+    def test_a_gate_runs_the_full_process_scope_matrix_only_when_classify_selects_it(self):
+        text = (TOP / ".github/workflows/ci.yml").read_text()
+        start = text.index("\n  process-scope-e2e:\n")
+        job = text[start:text.index("\n  process-scope-", start + 10) if "\n  process-scope-" in text[start + 10:] else len(text)]
+        self.assertIn("PS_FULL: ${{ !inputs.merge_gates || needs.classify.outputs.process_scope != 'false' }}", job)
+        # Every step that chose between the smoke tests and the full matrix now reads PS_FULL.
+        self.assertNotIn("if: ${{ inputs.merge_gates }}", job)
+        self.assertNotIn("!inputs.merge_gates && (!inputs.process_scope_suite", job)
+        self.assertIn("SUITES: ${{ env.PS_FULL != 'true' && join(", job)
+
+    def test_classify_publishes_both_outputs(self):
+        text = (TOP / ".github/workflows/ci.yml").read_text()
+        self.assertIn("process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}", text)
+        self.assertIn("crash: ${{ steps.classify.outputs.crash || 'ERROR' }}", text)
+        self.assertIn("e2e_shards|process_scope_suites|process_scope|crash)=", text)
 
 
 class AuthoritySelection(unittest.TestCase):
@@ -344,7 +413,9 @@ class AuthoritySelection(unittest.TestCase):
         'packages = ["pkg-k"]\n\n'
         '[authority.smoke]\nsuite = "one_e2e"\ntest = "smoke_one"\n\n'
         '[tests.one_e2e]\ncovers = ["pkg-a"]\nauthority = true\n\n'
-        '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n'
+        '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n\n'
+        '[full_ci.process_scope]\nreason = "r"\npaths = ["crates/k/src/proc/**"]\n\n'
+        '[full_ci.crash]\nreason = "r"\npaths = ["crates/k/src/lib.rs"]\n'
     )
     BASE_FILES = {
         "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
@@ -922,6 +993,59 @@ class RustCacheSteps(unittest.TestCase):
         self.assertIn("ci.yml", names)
         self.assertIn("remote-cargo.yml", names)
         self.assertTrue(any(file.parent.name != "workflows" for file in self.workflow_files()))
+
+
+class AcknowledgedAdvisoryNeedsStableToolchain(unittest.TestCase):
+    """RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, AVX-512 backend) is ignored in
+    deny.toml because that backend compiles only under a nightly rustc and every
+    build here uses a pinned stable toolchain (X-50). The ignore holds only
+    while that stays true: it fails when a toolchain pin names a non-numeric
+    channel or a workflow sets RUSTC_BOOTSTRAP."""
+
+    ADVISORY = "RUSTSEC-2026-0620"
+
+    def violations(self, deny_text: str, toolchain_text: str, workflows: dict[str, str]) -> list[str]:
+        if not any(self.ADVISORY in line and not line.lstrip().startswith("#") for line in deny_text.split("\n")):
+            return []
+        out = []
+        numeric = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        for line in toolchain_text.split("\n"):
+            match = re.match(r"\s*channel\s*=\s*\"([^\"]*)\"", line)
+            if match and not numeric.match(match.group(1)):
+                out.append(f"rust-toolchain.toml names the channel `{match.group(1)}`")
+        for name, text in workflows.items():
+            for number, line in enumerate(text.split("\n"), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                if "RUSTC_BOOTSTRAP" in line:
+                    out.append(f"{name}:{number} sets RUSTC_BOOTSTRAP")
+                match = re.match(r"\s*-?\s*toolchain:\s*['\"]?([^'\"\s#]+)", line)
+                if match and not numeric.match(match.group(1)):
+                    out.append(f"{name}:{number} names the toolchain `{match.group(1)}`")
+        return out
+
+    def test_the_tree_keeps_the_ignore_true(self):
+        deny = (TOP / "deny.toml").read_text()
+        toolchain = (TOP / "rust-toolchain.toml").read_text()
+        github = TOP / ".github"
+        workflows = {
+            str(file.relative_to(TOP)): file.read_text()
+            for file in sorted([*github.rglob("*.yml"), *github.rglob("*.yaml")])
+        }
+        self.assertGreaterEqual(len(workflows), 2, "the scan must find the workflow files")
+        self.assertIn(self.ADVISORY, deny, "the guard is tied to the ignore entry")
+        self.assertEqual(self.violations(deny, toolchain, workflows), [])
+
+    def test_the_scan_flags_a_nightly_pin_and_a_bootstrap_override(self):
+        deny = '    "RUSTSEC-2026-0620",\n'
+        self.assertEqual(self.violations(deny, 'channel = "1.95.0"\n', {"w": "toolchain: 1.95.0\n"}), [])
+        self.assertEqual(len(self.violations(deny, 'channel = "nightly"\n', {})), 1)
+        self.assertEqual(len(self.violations(deny, 'channel = "1.95.0"\n', {"w": "      toolchain: nightly-2026-11-01\n"})), 1)
+        self.assertEqual(len(self.violations(deny, 'channel = "1.95.0"\n', {"w": "        RUSTC_BOOTSTRAP: 1\n"})), 1)
+        self.assertEqual(len(self.violations(deny, 'channel = "stable"\n', {})), 1)
+
+    def test_the_scan_is_silent_once_the_ignore_is_gone(self):
+        self.assertEqual(self.violations("# RUSTSEC-2026-0620 removed\n", 'channel = "nightly"\n', {"w": "RUSTC_BOOTSTRAP: 1\n"}), [])
 
 
 class UnsignedItems(unittest.TestCase):

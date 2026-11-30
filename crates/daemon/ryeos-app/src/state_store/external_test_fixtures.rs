@@ -112,6 +112,15 @@ pub(crate) fn external_fixture_launch_metadata(
         evaluator_origin_chain: None,
         executor_ref: Some("native:storage-fixture".into()),
         runtime_ref: Some("runtime:storage-fixture".into()),
+        live_root_identity: matches!(
+            &project_authority,
+            ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+        )
+        .then(|| lillux::DirectoryIdentity {
+            boot_id: None,
+            dev: 1,
+            ino: 1,
+        }),
     };
     let runtime_key = lillux::crypto::SigningKey::from_bytes(&[21; 32]);
     let runtime_document =
@@ -338,6 +347,7 @@ impl StateStore {
                 origin_site_id: "site:composed-test".to_owned(),
                 upstream_thread_id: None,
                 requested_by: Some(owner_principal.to_owned()),
+                backend_kind: None,
                 project_root: Some(project_root.to_path_buf()),
                 project_authority: project_authority.clone(),
                 base_project_snapshot_hash: Some(reservation.base_snapshot_hash.clone()),
@@ -358,6 +368,7 @@ impl StateStore {
             origin_site_id: "site:composed-test".to_owned(),
             upstream_thread_id: (!placement_is_chain_root).then_some(source_root_id.clone()),
             requested_by: Some(owner_principal.to_owned()),
+            backend_kind: None,
             project_root: Some(project_root.to_path_buf()),
             project_authority: project_authority.clone(),
             base_project_snapshot_hash: Some(reservation.base_snapshot_hash.clone()),

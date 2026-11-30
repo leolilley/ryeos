@@ -512,7 +512,11 @@ pub(super) fn spawn_runtime(params: SpawnRuntimeParams<'_>) -> Result<SpawnedRun
     let request = applied.request;
     if let Err(error) = state
         .state_store
-        .seed_isolation_provenance(thread_id, applied.provenance)
+        .seed_isolation_provenance(
+            thread_id,
+            applied.provenance,
+            &format!("sha256:{}", state.node_policy.generation_digest()),
+        )
         .context("persist managed-runtime isolation provenance")
     {
         // No .spawn() has consumed this successfully prepared request. Release
@@ -709,10 +713,16 @@ pub(super) fn spawn_runtime(params: SpawnRuntimeParams<'_>) -> Result<SpawnedRun
         .attach(AttachOptions {
             workspace_lifeline: workspace_lifeline.as_ref(),
             owns_workspace,
-            launch_metadata: ryeos_app::launch_metadata::RuntimeLaunchMetadata {
+            // An attach attempt: the row's admitted metadata stays
+            // authoritative, and the placeholder names the node's current
+            // generation only because every metadata value names one.
+            launch_metadata: Some(ryeos_app::launch_metadata::RuntimeLaunchMetadata {
                 cancellation_mode: Some(stop_policy),
-                ..ryeos_app::launch_metadata::RuntimeLaunchMetadata::default()
-            },
+                ..ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+                    "sha256:{}",
+                    state.node_policy.generation_digest()
+                ))
+            }),
             rearm_resume_budget: rearm_native_resume_budget_after_attach,
         })
         .and_then(AttachedLaunch::authorize_release)
