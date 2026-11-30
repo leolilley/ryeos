@@ -4454,8 +4454,13 @@ mod imp {
         /// chain is created with its exact mode.
         #[test]
         fn creation_refusals_are_typed_and_relative() {
-            let temporary = tempfile::tempdir().unwrap();
-            let overlay = temporary.path().canonicalize().unwrap();
+            // Creation runs in the sandbox child, which resolves every path
+            // beneath its private root (ROOT). The host directory sits under
+            // that root; the child names it from "/".
+            let temporary = tempfile::tempdir_in(ROOT).unwrap();
+            let host = temporary.path().canonicalize().unwrap();
+            let root = Path::new(ROOT).canonicalize().unwrap();
+            let overlay = Path::new("/").join(host.strip_prefix(&root).unwrap());
 
             assert_eq!(
                 created(&overlay, Path::new("/elsewhere/x")),
@@ -4466,15 +4471,15 @@ mod imp {
                 refused(LinuxOverlayPlaceholderReason::NotNormalized, "a/../b")
             );
 
-            std::fs::write(overlay.join(".ai"), b"a file").unwrap();
+            std::fs::write(host.join(".ai"), b"a file").unwrap();
             assert_eq!(
                 created(&overlay, &overlay.join(".ai/tools/x")),
                 refused(LinuxOverlayPlaceholderReason::ComponentNotDirectory, ".ai")
             );
-            std::fs::remove_file(overlay.join(".ai")).unwrap();
+            std::fs::remove_file(host.join(".ai")).unwrap();
 
-            std::fs::create_dir_all(overlay.join(".ai/tools")).unwrap();
-            std::fs::write(overlay.join(".ai/tools/x"), b"a file").unwrap();
+            std::fs::create_dir_all(host.join(".ai/tools")).unwrap();
+            std::fs::write(host.join(".ai/tools/x"), b"a file").unwrap();
             assert_eq!(
                 created(&overlay, &overlay.join(".ai/tools/x")),
                 refused(
@@ -4482,13 +4487,13 @@ mod imp {
                     ".ai/tools/x"
                 )
             );
-            std::fs::remove_file(overlay.join(".ai/tools/x")).unwrap();
+            std::fs::remove_file(host.join(".ai/tools/x")).unwrap();
 
             assert_eq!(created(&overlay, &overlay.join(".ai/tools/x/y")), None);
             use std::os::unix::fs::PermissionsExt as _;
             for made in [".ai/tools/x", ".ai/tools/x/y"] {
                 assert_eq!(
-                    std::fs::metadata(overlay.join(made))
+                    std::fs::metadata(host.join(made))
                         .unwrap()
                         .permissions()
                         .mode()
@@ -12482,7 +12487,7 @@ mod tests {
             None
         );
         assert_eq!(LinuxOverlayPlaceholderReason::from_wire(0), None);
-        assert_eq!(LinuxOverlayPlaceholderReason::from_wire(10), None);
+        assert_eq!(LinuxOverlayPlaceholderReason::from_wire(11), None);
     }
 
     #[cfg(target_os = "linux")]
