@@ -197,7 +197,9 @@ pub use portable_state_tree::{
     selector_matches as portable_state_selector_matches,
 };
 pub use project_file::ProjectFile;
-pub use project_snapshot::ProjectSnapshot;
+pub use project_snapshot::{
+    ProjectSnapshot, ProjectSnapshotHistory, ProjectSnapshotLayoutSuperseded,
+};
 pub use project_snapshot_policy::ProjectSnapshotPolicy;
 pub use project_tree::ProjectTree;
 pub use qualification_worker_transcript::{
