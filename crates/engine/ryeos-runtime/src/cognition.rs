@@ -173,6 +173,26 @@ pub fn notice_of_kind(kind: &str) -> Option<(u32, u32)> {
     )
 }
 
+/// Prefix of the kind of the input that tells a run one of its delegates
+/// settled: `delegate_done_turn_<turn>_seq_<n>`. Its origin is `delegate`,
+/// never `harness`: the text quotes the delegate's own words.
+pub const KIND_DELEGATE_DONE_PREFIX: &str = "delegate_done_turn_";
+
+/// The kind of the delegate notice given before `turn`, the `seq`th in the
+/// run (counting from 1).
+pub fn delegate_done_kind(turn: u32, seq: u32) -> String {
+    format!("{KIND_DELEGATE_DONE_PREFIX}{turn}{NOTICE_SEQUENCE_SEPARATOR}{seq}")
+}
+
+/// The turn a delegate-notice kind names and its position in the run, or
+/// `None` for any other kind.
+pub fn delegate_done_of_kind(kind: &str) -> Option<(u32, u32)> {
+    position_after(
+        kind.strip_prefix(KIND_DELEGATE_DONE_PREFIX)?,
+        NOTICE_SEQUENCE_SEPARATOR,
+    )
+}
+
 fn position_after(rest: &str, separator: &str) -> Option<(u32, u32)> {
     let (turn, position) = rest.split_once(separator)?;
     let turn = turn.parse::<u32>().ok().filter(|turn| *turn > 0)?;
@@ -1131,6 +1151,26 @@ mod tests {
             "nudge",
         ] {
             assert_eq!(notice_of_kind(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_delegate_notice_kind_names_turn_and_position_and_reads_as_nothing_else() {
+        let kind = delegate_done_kind(5, 2);
+        assert_eq!(kind, "delegate_done_turn_5_seq_2");
+        validate_token("kind", &kind).unwrap();
+        assert_eq!(delegate_done_of_kind(&kind), Some((5, 2)));
+        assert_eq!(notice_of_kind(&kind), None);
+        assert_eq!(finish_check_of_kind(&kind), None);
+        assert_eq!(reply_correction_of_kind(&kind), None);
+        for other in [
+            "delegate_done_turn_0_seq_1",
+            "delegate_done_turn_3_seq_0",
+            "delegate_done_turn_3",
+            "notice_turn_3_seq_1",
+            "xdelegate_done_turn_3_seq_1",
+        ] {
+            assert_eq!(delegate_done_of_kind(other), None, "{other}");
         }
     }
 
