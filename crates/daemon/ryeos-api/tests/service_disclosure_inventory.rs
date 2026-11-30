@@ -1151,7 +1151,7 @@ const ENTRY_KEYS: &[&str] = &[
 
 /// Most gaps the list below may hold. Lower it when a gap is removed; raising
 /// it is a reviewed edit.
-const GAP_CEILING: usize = 71;
+const GAP_CEILING: usize = 69;
 
 /// Classifications that do not hold on this tree yet: (service, check that
 /// fails, what does not hold and what is owed, the fixing branch, date listed).
@@ -1441,13 +1441,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "2026-11-29",
     ),
     (
-        "remote/import-admitted-root-advanced",
-        "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
-        "none",
-        "2026-11-29",
-    ),
-    (
         "remote/list",
         "disclosure_not_operator_only",
         "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
@@ -1535,13 +1528,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "trust/list",
         "no_operator_check",
         "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "trust/show",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
         "none",
         "2026-11-29",
     ),
