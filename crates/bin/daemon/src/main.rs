@@ -5491,21 +5491,18 @@ async fn run(
                 latched_drain.as_ref(),
             )
             .await?;
-            // A release run record goes terminal with its root thread; close
-            // the ones whose root ended while the daemon was down. A record
+            // A release run record goes terminal with the head of its root
+            // thread's chain; close the ones whose chain ended while the
+            // daemon was down. A record
             // this cannot read stays for GC to refuse and doctor to name.
             match ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
                 &app_state.config.app_root,
             )
             .reconcile_runs(|root_thread_id| {
-                Ok(match app_state.threads.get_thread(root_thread_id)? {
-                    None => ryeos_app::bundle_publication::release_records::RunRootThread::Absent,
-                    Some(thread) => {
-                        ryeos_app::bundle_publication::release_records::run_root_thread_from_status(
-                            &thread.status,
-                        )
-                    }
-                })
+                ryeos_app::bundle_publication::release_records::release_run_root_thread(
+                    &app_state.threads,
+                    root_thread_id,
+                )
             }) {
                 Ok(0) => {}
                 Ok(closed) => tracing::info!(closed, "closed finished bundle release run records"),

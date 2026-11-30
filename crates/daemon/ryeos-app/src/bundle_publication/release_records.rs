@@ -43,6 +43,13 @@ const ABANDONED_RELATIVE: &str = ".ai/state/bundle-release/abandoned";
 /// Stable code of GC's refusal while a record cannot be read or parsed.
 pub const RELEASE_RECORD_UNREADABLE_CODE: &str = "bundle_release_record_unreadable";
 
+/// Stable code of the refusal of a release step whose invoking chain has no
+/// unfinished release run to hold its outputs.
+pub const RELEASE_STEP_UNROOTED_CODE: &str = "bundle_release_step_unrooted";
+
+/// Upper bound of continuation hops followed from a run's root thread.
+const MAX_RUN_CONTINUATION_HOPS: usize = 4096;
+
 /// Upper bound of one record's bytes. The writer refuses a larger record, so
 /// a larger file is not a record this node wrote.
 pub const MAX_RELEASE_RECORD_BYTES: u64 = 4 * 1024 * 1024;
@@ -200,6 +207,57 @@ pub fn run_root_thread_from_status(status: &str) -> RunRootThread {
     }
 }
 
+/// One thread as the continuation walk reads it.
+pub struct ChainThread {
+    pub status: String,
+    /// The continuation successor this thread handed off to, if any.
+    pub successor_thread_id: Option<String>,
+}
+
+/// What a run's root thread means for its record, following continuation
+/// successors to the head of the chain. A run ends when the chain's head
+/// reaches a final terminal status, not when its root hands off.
+pub fn run_root_thread_through_successors(
+    root_thread_id: &str,
+    mut thread: impl FnMut(&str) -> anyhow::Result<Option<ChainThread>>,
+) -> anyhow::Result<RunRootThread> {
+    let Some(mut current) = thread(root_thread_id)? else {
+        return Ok(RunRootThread::Absent);
+    };
+    let mut seen = BTreeSet::from([root_thread_id.to_owned()]);
+    while let Some(successor) = current.successor_thread_id.take() {
+        anyhow::ensure!(
+            seen.len() < MAX_RUN_CONTINUATION_HOPS,
+            "release run {root_thread_id} continues past {MAX_RUN_CONTINUATION_HOPS} successors"
+        );
+        anyhow::ensure!(
+            seen.insert(successor.clone()),
+            "release run {root_thread_id} has a continuation cycle at {successor}"
+        );
+        match thread(&successor)? {
+            Some(next) => current = next,
+            // A successor is named only once it exists; one that cannot be
+            // read now leaves the run open, never closes it.
+            None => return Ok(RunRootThread::Unfinished),
+        }
+    }
+    Ok(run_root_thread_from_status(&current.status))
+}
+
+/// A run's root thread as this node's thread store records it, followed
+/// through its continuation successors.
+pub fn release_run_root_thread(
+    threads: &crate::thread_lifecycle::ThreadLifecycleService,
+    root_thread_id: &str,
+) -> anyhow::Result<RunRootThread> {
+    run_root_thread_through_successors(root_thread_id, |thread_id| {
+        Ok(threads.get_thread(thread_id)?.map(|thread| ChainThread {
+            status: thread.status,
+            successor_thread_id: thread.successor_thread_id,
+        }))
+    })
+}
+
 /// A record that GC cannot read is a refusal, never "no roots".
 #[derive(Debug, thiserror::Error)]
 pub enum ReleaseRecordRefusal {
@@ -264,12 +322,7 @@ impl ReleaseRecordRoots {
 
     /// Roots every unfinished record names, over parsed records.
     pub fn of(records: &[LoadedReleaseRecord]) -> Self {
-        let mut runs: BTreeMap<&str, Vec<&ReleaseOperationRecord>> = BTreeMap::new();
-        for loaded in records {
-            if let Some(root) = loaded.record.root_thread_id.as_deref() {
-                runs.entry(root).or_default().push(&loaded.record);
-            }
-        }
+        let runs = runs_by_root(records);
         let mut roots = Self::default();
         for loaded in records {
             let record = &loaded.record;
@@ -290,6 +343,16 @@ impl ReleaseRecordRoots {
         }
         roots
     }
+}
+
+fn runs_by_root(records: &[LoadedReleaseRecord]) -> BTreeMap<&str, Vec<&ReleaseOperationRecord>> {
+    let mut runs: BTreeMap<&str, Vec<&ReleaseOperationRecord>> = BTreeMap::new();
+    for loaded in records {
+        if let Some(root) = loaded.record.root_thread_id.as_deref() {
+            runs.entry(root).or_default().push(&loaded.record);
+        }
+    }
+    runs
 }
 
 /// A run is held while it, or the run that launched it, is unfinished.
@@ -415,10 +478,44 @@ impl ReleaseRecordStore {
         operation: &str,
         invoking_chain_root: Option<&str>,
     ) -> anyhow::Result<String> {
+        self.require_rooted_step(operation, invoking_chain_root)?;
         let mut record = ReleaseOperationRecord::new(uuid::Uuid::new_v4().to_string(), operation);
         record.invoking_chain_root = invoking_chain_root.map(str::to_owned);
         self.write(&record)?;
         Ok(record.operation_id)
+    }
+
+    /// Refuse a release step invoked from an execution chain that no
+    /// unfinished release run holds. Its outputs would be rooted by nothing
+    /// once it completed, so GC could collect them between two steps. Only a
+    /// release Graph launched by submission or by the pinned paths writes a
+    /// run record. A step with no invoking chain is a direct operator call
+    /// and is held by its own record while it is open.
+    pub fn require_rooted_step(
+        &self,
+        operation: &str,
+        invoking_chain_root: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let Some(chain) = invoking_chain_root else {
+            return Ok(());
+        };
+        let readable = self
+            .load_each()?
+            .into_iter()
+            .filter_map(Result::ok)
+            .collect::<Vec<_>>();
+        if run_is_held(&runs_by_root(&readable), chain, &mut BTreeSet::new()) {
+            return Ok(());
+        }
+        Err(anyhow::Error::new(crate::handler_error::typed_refusal(
+            RELEASE_STEP_UNROOTED_CODE,
+            409,
+            format!(
+                "bundle release step `{operation}` was invoked from execution chain {chain}, \
+                 which no unfinished release run holds; launch the release Graph through \
+                 release submission or a pinned release execution"
+            ),
+        )))
     }
 
     /// Record a begun step's outputs and result. The write is durable when
@@ -449,6 +546,7 @@ impl ReleaseRecordStore {
         outputs: Vec<CasOutput>,
         result: &Value,
     ) -> anyhow::Result<String> {
+        self.require_rooted_step(operation, invoking_chain_root)?;
         let mut record = ReleaseOperationRecord::new(uuid::Uuid::new_v4().to_string(), operation);
         record.invoking_chain_root = invoking_chain_root.map(str::to_owned);
         record.state = ReleaseRecordState::Completed;
@@ -660,7 +758,7 @@ impl ReleaseRecordStore {
                 &record.operation_id,
                 thread,
                 None,
-                Some("the release run's root thread ended while the daemon was down"),
+                Some("the release run's chain ended before its record was closed"),
             )? {
                 closed += 1;
             }
@@ -1083,6 +1181,143 @@ mod tests {
         assert_eq!(
             run_root_thread_from_status("timed_out"),
             RunRootThread::Terminal(ReleaseRecordState::Failed)
+        );
+    }
+
+    #[test]
+    fn a_step_from_a_chain_no_unfinished_run_holds_is_refused_typed() {
+        let (_root, store) = store();
+        let refused = |result: anyhow::Result<String>| {
+            let error = result.unwrap_err();
+            let typed = error
+                .downcast_ref::<crate::handler_error::HandlerError>()
+                .expect("a typed refusal");
+            assert!(
+                format!("{typed:?}").contains(RELEASE_STEP_UNROOTED_CODE),
+                "{typed:?}"
+            );
+        };
+        // A graph no submission or pinned launch recorded.
+        refused(store.begin_step("request_authorization", Some("T-unlaunched")));
+        refused(store.record_completed_step(
+            "set_compose",
+            Some("T-unlaunched"),
+            vec![CasOutput::object(hash('f'))],
+            &serde_json::json!({}),
+        ));
+        // A run that already ended holds nothing new either.
+        let run = store.begin_run("submit", "T-ended-run", None).unwrap();
+        store
+            .close_run(&run, ReleaseRunOutcome::Completed(&serde_json::json!({})))
+            .unwrap();
+        refused(store.begin_step("request_authorization", Some("T-ended-run")));
+        // Nothing was written for the refused steps.
+        assert_eq!(store.load_all().unwrap().len(), 1);
+        // A direct operator call carries no chain and is not refused.
+        store.begin_step("request_authorization", None).unwrap();
+        // A run launched inside an unfinished run holds its own steps.
+        store.begin_run("submit", "T-outer-open", None).unwrap();
+        let inner = store
+            .begin_run(
+                PINNED_RELEASE_RUN_OPERATION,
+                "T-inner-done",
+                Some("T-outer-open"),
+            )
+            .unwrap();
+        store
+            .close_run(&inner, ReleaseRunOutcome::Completed(&serde_json::json!({})))
+            .unwrap();
+        store
+            .begin_step("request_authorization", Some("T-inner-done"))
+            .unwrap();
+    }
+
+    fn chain<'a>(
+        threads: &'a [(&'a str, &'a str, Option<&'a str>)],
+    ) -> impl FnMut(&str) -> anyhow::Result<Option<ChainThread>> + 'a {
+        move |id| {
+            Ok(threads
+                .iter()
+                .find(|(thread, _, _)| *thread == id)
+                .map(|(_, status, successor)| ChainThread {
+                    status: (*status).to_owned(),
+                    successor_thread_id: successor.map(str::to_owned),
+                }))
+        }
+    }
+
+    #[test]
+    fn a_continued_run_ends_with_the_head_of_its_chain() {
+        let continued = [
+            ("T-root", "continued", Some("T-next")),
+            ("T-next", "continued", Some("T-head")),
+            ("T-head", "running", None),
+        ];
+        assert_eq!(
+            run_root_thread_through_successors("T-root", chain(&continued)).unwrap(),
+            RunRootThread::Unfinished
+        );
+        let ended = [
+            ("T-root", "continued", Some("T-head")),
+            ("T-head", "failed", None),
+        ];
+        assert_eq!(
+            run_root_thread_through_successors("T-root", chain(&ended)).unwrap(),
+            RunRootThread::Terminal(ReleaseRecordState::Failed)
+        );
+        // An operator follow-up keeps a completed root's status and names a
+        // successor: the run is not over while the successor runs.
+        let followed = [
+            ("T-root", "completed", Some("T-head")),
+            ("T-head", "running", None),
+        ];
+        assert_eq!(
+            run_root_thread_through_successors("T-root", chain(&followed)).unwrap(),
+            RunRootThread::Unfinished
+        );
+        let unreadable_successor = [("T-root", "continued", Some("T-missing"))];
+        assert_eq!(
+            run_root_thread_through_successors("T-root", chain(&unreadable_successor)).unwrap(),
+            RunRootThread::Unfinished
+        );
+        assert_eq!(
+            run_root_thread_through_successors("T-absent", chain(&[])).unwrap(),
+            RunRootThread::Absent
+        );
+        let cycle = [
+            ("T-root", "continued", Some("T-next")),
+            ("T-next", "continued", Some("T-root")),
+        ];
+        assert!(run_root_thread_through_successors("T-root", chain(&cycle)).is_err());
+    }
+
+    #[test]
+    fn reconcile_closes_a_continued_run_only_when_its_chain_head_ends() {
+        let (_root, store) = store();
+        let run = store.begin_run("submit", "T-root", None).unwrap();
+        let running = [
+            ("T-root", "continued", Some("T-head")),
+            ("T-head", "running", None),
+        ];
+        let closed = store
+            .reconcile_runs(|root| run_root_thread_through_successors(root, chain(&running)))
+            .unwrap();
+        assert_eq!(closed, 0);
+        assert_eq!(
+            store.read(&run).unwrap().state,
+            ReleaseRecordState::Submitted
+        );
+        let ended = [
+            ("T-root", "continued", Some("T-head")),
+            ("T-head", "completed", None),
+        ];
+        let closed = store
+            .reconcile_runs(|root| run_root_thread_through_successors(root, chain(&ended)))
+            .unwrap();
+        assert_eq!(closed, 1);
+        assert_eq!(
+            store.read(&run).unwrap().state,
+            ReleaseRecordState::Completed
         );
     }
 }

@@ -378,19 +378,16 @@ async fn compose_pinned_release_consumer(
     Ok(())
 }
 
-/// What the thread store says about a release run's root thread.
+/// What the thread store says about a release run's root thread, followed
+/// through its continuation successors.
 pub(crate) fn release_run_root_thread(
     state: &AppState,
     root_thread_id: &str,
 ) -> anyhow::Result<ryeos_app::bundle_publication::release_records::RunRootThread> {
-    Ok(match state.threads.get_thread(root_thread_id)? {
-        None => ryeos_app::bundle_publication::release_records::RunRootThread::Absent,
-        Some(thread) => {
-            ryeos_app::bundle_publication::release_records::run_root_thread_from_status(
-                &thread.status,
-            )
-        }
-    })
+    ryeos_app::bundle_publication::release_records::release_run_root_thread(
+        &state.threads,
+        root_thread_id,
+    )
 }
 
 pub(crate) async fn execute_pinned_graph(

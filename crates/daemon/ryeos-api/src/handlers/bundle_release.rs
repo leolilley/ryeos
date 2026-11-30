@@ -3953,6 +3953,19 @@ fn generation_qualify_handler(
 /// Name a daemon-owned release step's CAS outputs in a durable step record.
 /// The caller still holds the shared CAS guard it wrote them under, so GC
 /// cannot sweep them before this record exists.
+/// Refuse a daemon release step from an execution chain no unfinished run
+/// holds before it writes anything.
+fn require_rooted_daemon_release_step(
+    state: &AppState,
+    context: &HandlerContext,
+    operation: &BundleReleaseOperation,
+) -> anyhow::Result<()> {
+    ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+        &state.config.app_root,
+    )
+    .require_rooted_step(operation.name(), context.invoking_chain_root())
+}
+
 fn record_daemon_release_step(
     state: &AppState,
     context: &HandlerContext,
@@ -3990,6 +4003,7 @@ fn generation_finalize_handler(
         let request: GenerationFinalizeRequest = crate::handler_error::parse_request(params)?;
         let operation = BundleReleaseOperation::GenerationFinalize(request.clone());
         operation.validate()?;
+        require_rooted_daemon_release_step(&state, &context, &operation)?;
         let proof = contextual_proof(&state, &context)?;
         // No await occurs while this transaction owns the thread-bound guard.
         let _guard = proof.authority.acquire_shared_guard()?;
@@ -4026,6 +4040,7 @@ fn substrate_release_finalize_handler(
         let request: SubstrateReleaseFinalizeRequest = crate::handler_error::parse_request(params)?;
         let operation = BundleReleaseOperation::SubstrateReleaseFinalize(request.clone());
         operation.validate()?;
+        require_rooted_daemon_release_step(&state, &context, &operation)?;
         let proof = contextual_proof(&state, &context)?;
         let _guard = proof.authority.acquire_shared_guard()?;
         let release = request.release()?;
@@ -4074,6 +4089,7 @@ fn genesis_set_compose_handler(
         let request: GenesisSetComposeRequest = crate::handler_error::parse_request(params)?;
         let operation = BundleReleaseOperation::GenesisSetCompose(request.clone());
         operation.validate()?;
+        require_rooted_daemon_release_step(&state, &context, &operation)?;
         let proof = contextual_proof(&state, &context)?;
         let _guard = proof.authority.acquire_shared_guard()?;
         let set =
@@ -4129,6 +4145,7 @@ fn set_compose_handler(
         let request: SetComposeRequest = crate::handler_error::parse_request(params)?;
         let operation = BundleReleaseOperation::SetCompose(request.clone());
         operation.validate()?;
+        require_rooted_daemon_release_step(&state, &context, &operation)?;
         let proof = contextual_proof(&state, &context)?;
         // Retain GC exclusion from the first read through the final CAS write.
         let _guard = proof.authority.acquire_shared_guard()?;
