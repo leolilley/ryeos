@@ -46,7 +46,7 @@ impl ExternalContentBindingUnavailable {
     pub fn fix(&self) -> String {
         match &self.project {
             Some(project) => format!(
-                "run `ryeos external-content bind {} --project {project}` to bind this product for every revision of the project",
+                "stage the content, then run `ryeos --no-project external-content bind <staging-id> <request-digest> {} project_product --project-identity {project}` once to bind this product for every revision of the project",
                 self.manifest_hash
             ),
             None => format!(
@@ -158,7 +158,7 @@ impl ContentBindingMissing {
                 .collect::<Vec<_>>()
                 .join(", ");
             return format!(
-                "run `ryeos external-content bind <manifest> --project {project}` once for each missing manifest ({manifests})"
+                "stage each missing manifest ({manifests}), then run `ryeos --no-project external-content bind <staging-id> <request-digest> <manifest> project_product --project-identity {project}` once for each"
             );
         }
         match &self.project_snapshot_hash {
@@ -2396,9 +2396,7 @@ mod content_binding_missing_tests {
         assert!(missing.project_snapshot_hash.is_none());
         assert!(missing.effective_consumer_digest.is_none());
         let fix = missing.fix();
-        assert!(fix.contains(&format!(
-            "ryeos external-content bind <manifest> --project {project}"
-        )));
+        assert!(fix.contains(&format!("project_product --project-identity {project}")));
         assert!(fix.contains(&"e".repeat(64)));
         assert!(!fix.contains("rebind"));
 
@@ -2410,7 +2408,7 @@ mod content_binding_missing_tests {
         assert_eq!(
             unavailable.fix(),
             format!(
-                "run `ryeos external-content bind {} --project {project}` to bind this product for every revision of the project",
+                "stage the content, then run `ryeos --no-project external-content bind <staging-id> <request-digest> {} project_product --project-identity {project}` once to bind this product for every revision of the project",
                 "e".repeat(64)
             )
         );
