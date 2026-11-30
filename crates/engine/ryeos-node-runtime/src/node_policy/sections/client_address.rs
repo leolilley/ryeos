@@ -385,8 +385,9 @@ mod tests {
         format!("{text}:443").parse().unwrap()
     }
 
-    fn net(text: &str) -> SourceAddress {
-        SourceAddress::Network(text.parse().unwrap())
+    /// The resolved answer naming `text`.
+    fn net(text: &str) -> Result<SourceAddress, ClientAddressUnresolved> {
+        Ok(SourceAddress::Network(text.parse().unwrap()))
     }
 
     #[test]
