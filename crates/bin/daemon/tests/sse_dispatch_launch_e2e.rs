@@ -649,6 +649,7 @@ fn sse_dispatch_launch_collision() {
         origin_site_id: "site:test".to_string(),
         upstream_thread_id: None,
         requested_by: Some("fp:test-collision".to_string()),
+        backend_kind: None,
         project_root: None,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
         base_project_snapshot_hash: None,

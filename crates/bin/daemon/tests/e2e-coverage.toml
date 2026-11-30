@@ -165,6 +165,10 @@ authority = true
 covers = ["ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-provider-contract", "ryeos-runtime"]
 authority = true
 
+[tests.detached_birth_refusal_e2e]
+covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
+paths = ["crates/daemon/ryeos-app/src/detached_birth_refusal_report.rs", "crates/daemon/ryeos-app/src/live_project_path.rs"]
+
 [tests.directive_compaction_crash_e2e]
 covers = ["lillux", "ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/state/ryeos-state/src/chain/**", "crates/state/ryeos-state/src/projection/**"]
@@ -352,6 +356,10 @@ paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/dae
 [tests.live_project_sourced_runtime_e2e]
 covers = ["ryeos-effect-contract", "ryeos-executor", "ryeos-project-capture", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]
 paths = ["crates/daemon/ryeos-app/src/project_root_guard.rs", "crates/daemon/ryeos-app/src/runtime_project_snapshot_service.rs"]
+
+[tests.live_root_resume_e2e]
+covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
+paths = ["crates/daemon/ryeos-app/src/live_project_path.rs", "crates/kernel/lillux/src/secure_fs.rs"]
 
 [tests.loop_guards_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]

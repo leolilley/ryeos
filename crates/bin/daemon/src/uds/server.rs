@@ -1153,7 +1153,13 @@ async fn handle_attach_process(
         pgid: process_identity.pgid(),
         process_identity: Some(process_identity),
         metadata: None,
-        launch_metadata: ryeos_app::launch_metadata::RuntimeLaunchMetadata::default(),
+        // A self-attach carries no launch facts; the row's admitted metadata
+        // stays authoritative, and this placeholder names the node's current
+        // generation only because every metadata value names one.
+        launch_metadata: ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+            "sha256:{}",
+            state.node_policy.generation_digest()
+        )),
     };
     let attached = match state.threads.attach_process_owned(&params, launch_owner) {
         Ok(thread) => thread,
@@ -4025,6 +4031,7 @@ mod tests {
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: upstream.map(Into::into),
             requested_by: Some("user:test".to_string()),
+            backend_kind: None,
             project_root: Some(std::path::PathBuf::from("/tmp/p")),
             project_authority: ryeos_state::objects::ExecutionProjectAuthority::pinned(
                 "local:/tmp/p".to_string(),
@@ -4165,6 +4172,15 @@ mod tests {
                 evaluator_origin_chain: None,
                 executor_ref: Some(sealed.executor_ref().to_string()),
                 runtime_ref: Some(sealed.runtime_ref().to_string()),
+                live_root_identity: matches!(
+                    &project_authority,
+                    ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+                )
+                .then(|| lillux::DirectoryIdentity {
+                    boot_id: None,
+                    dev: 1,
+                    ino: 1,
+                }),
             })
             .with_admitted_artifact_identity(artifact_identity)
             .with_admitted_execution_closure(execution_closure)
@@ -4394,6 +4410,7 @@ mod tests {
                 evaluator_origin_chain: None,
                 executor_ref: Some(sealed.executor_ref().to_string()),
                 runtime_ref: Some(sealed.runtime_ref().to_string()),
+                live_root_identity: None,
             })
             .with_admitted_artifact_identity(
                 ryeos_state::objects::AdmittedLaunchArtifactIdentity::ManagedRuntime {
@@ -5254,6 +5271,7 @@ mod tests {
                 origin_site_id: params.origin_site_id,
                 upstream_thread_id: params.upstream_thread_id,
                 requested_by: params.requested_by,
+                backend_kind: None,
                 project_root: params.project_root,
                 project_authority: params.project_authority,
                 base_project_snapshot_hash: params.base_project_snapshot_hash,
@@ -8215,6 +8233,7 @@ mod tests {
                     origin_site_id: "site:test".to_string(),
                     upstream_thread_id: Some("T-pred".to_string()),
                     requested_by: Some("user:test".to_string()),
+                    backend_kind: None,
                     project_root: None,
                     project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
                     base_project_snapshot_hash: None,
