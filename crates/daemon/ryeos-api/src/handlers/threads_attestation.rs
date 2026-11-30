@@ -1,9 +1,9 @@
 //! `threads.attestation` — a launched thread's node-signed attestation, with
 //! the thread facts it attests, for a verifier that holds the node's key.
 //!
-//! Ownership is `threads.get`'s: the operator reads any thread, another key
-//! only a thread it owns, and a thread that is not the caller's answers as one
-//! that does not exist. Every field goes to every permitted reader: the
+//! The admitted operator reads any thread; any other key reads only a thread
+//! it owns, and a thread that is not the caller's answers as one that does not
+//! exist. Every field goes to every permitted reader: the
 //! verifier needs the whole statement, policy generation included, to check
 //! the signature.
 
@@ -36,7 +36,11 @@ pub async fn handle(
     else {
         return Err(HandlerError::NotFound);
     };
-    ctx.require_owner(view.thread.requested_by.as_deref())?;
+    // The admitted operator, judged by key, audits any thread on its node;
+    // every other key reads only a thread it owns.
+    if ryeos_app::operator_authority::require_admitted_operator(&state, &ctx).is_err() {
+        ctx.require_owner(view.thread.requested_by.as_deref())?;
+    }
     let record = state
         .state_store
         .job_attestation_record(&req.thread_id)

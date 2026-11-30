@@ -3390,6 +3390,15 @@ async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
         verify_served_attestation(&by_operator, &node).verified(),
         "{by_operator:#}"
     );
+    // The operator's read skips only the owner filter: a thread that does not
+    // exist is not found for the operator too.
+    let (status, operator_missing) = attestation_as(&h, &operator, &missing_id).await;
+    assert_eq!(status, missing_status, "{operator_missing:#}");
+    assert_eq!(
+        operator_missing.to_string().replace(&missing_id, "<id>"),
+        missing.to_string().replace(&missing_id, "<id>"),
+        "a missing thread answers the operator as it answers a member"
+    );
 
     drop(project);
     drop(mock);
