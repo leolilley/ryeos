@@ -266,6 +266,32 @@ untrusted content into trusted content.
 
 ## Install, deploy and operate
 
+A release installs one of two ways. Both give you the binaries built with the
+release's own features (so `ryeos setup` exists) and the signed bundles that
+`ryeos init` reads.
+
+- On Arch Linux, the AUR package `ryeos` builds the node from the release's
+  source and installs the bundles under `/usr/share/ryeos`.
+- On any other Linux 6.9+ x86-64 machine with glibc,
+  [`deploy/install/ryeos-install.sh`](deploy/install/ryeos-install.sh)
+  downloads one version's node and bundle archives, checks both against their
+  published checksums before installing anything, puts `ryeos` and `ryeosd`
+  under a prefix (`/usr/local` unless you pass `--prefix`) and the bundles
+  under `<prefix>/share/ryeos`, then prints the `ryeos init` line to run, with
+  its `--source`.
+
+```bash
+deploy/install/ryeos-install.sh --version <version> --prefix "$HOME/.local"
+```
+
+The standard node profile needs the per-job cgroup subtree a host service
+delegates, so a node on a bare machine starts under that service. Once, after
+`ryeos init`, run `ryeos node host setup --confirm` with a memory and a process
+ceiling for the node (`--node-memory-bytes`, `--node-processes`); it asks for
+administrator rights itself. `ryeos start`, `stop` and `status` then go through
+the service. Host setup does not yet work on Ubuntu 26.04, whose coreutils it
+refuses.
+
 - [Composition images and deployment](deploy/composition-images.md)
 - [Operator initialisation](bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/operator-init.md)
 - [Execution isolation contract](bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/execution-isolation.md)
