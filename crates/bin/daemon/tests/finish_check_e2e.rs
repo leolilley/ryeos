@@ -399,7 +399,7 @@ async fn a_forced_turn_a_provider_ignores_is_still_caught_by_the_finish_check() 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_required_call_the_provider_cannot_express_is_refused_at_admission() {
     for header in ["tool_choice: any\n", "require_tool_after_rejection: true\n"] {
-        let rig = start_rig(DONE_CALL_DONE, options(header))
+        let mut rig = start_rig(DONE_CALL_DONE, options(header))
             .await
             .expect("start rig");
         let error = launch_on(&rig)
