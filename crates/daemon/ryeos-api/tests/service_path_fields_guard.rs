@@ -103,7 +103,9 @@ fn is_marked(field: &str) -> bool {
 const MARKED_BY_SERVICE: &[(&str, &str, &str)] = &[(
     "bundle/pull",
     "source",
-    "a /published/<id> link the node fetches, or <bundle>@<version>",
+    "a /published/<id> link or <bundle>@<version>: Request::form splits them, then \
+     parse_target admits a link (https, or http to loopback) or the registry index resolves a \
+     name; it is never a path, and the service is operator_only",
 )];
 
 fn is_marked_in(service: &str, field: &str) -> bool {

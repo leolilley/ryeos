@@ -589,3 +589,46 @@ async fn a_pull_by_name_with_both_forms_is_refused() {
     );
     assert_nothing_staged(&b);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_by_name_without_from_on_a_node_pinning_two_registries_is_refused_naming_them() {
+    let (a, a_fixture) = start_publisher().await;
+    let publication = publish_on(&a, &a_fixture).await;
+    let registry_url = format!("http://{}", a.bind);
+    let fingerprint = publication.node_fingerprint.clone();
+    let (b, _b_fixture) =
+        DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
+            puller_node_key(),
+            SigningKey::from_bytes(&[0x5c; 32]),
+            move |app_root, _, _| {
+                for name in [REGISTRY, "mirror"] {
+                    ryeos_api::registry_pin::write_registry_pin(
+                        app_root,
+                        &puller_node_key(),
+                        name,
+                        &registry_url,
+                        &fingerprint,
+                    )?;
+                }
+                Ok(())
+            },
+        )
+        .await
+        .expect("start the pulling node with two registry pins");
+
+    let (status, refused) = service(
+        &b,
+        "service:bundle/pull",
+        json!({ "source": format!("{BUNDLE}@{}", publication.version) }),
+    )
+    .await;
+    assert_eq!(status, 422, "{refused:#}");
+    let text = refused.to_string();
+    assert!(text.contains("registry_choice_required"), "{refused:#}");
+    assert!(text.contains(&format!("mirror, {REGISTRY}")), "{refused:#}");
+    assert_nothing_staged(&b);
+    assert!(
+        !high_water_file(&b).exists(),
+        "a refused choice fetched an index"
+    );
+}

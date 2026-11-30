@@ -958,6 +958,26 @@ fn a_request_names_exactly_one_complete_form() {
 }
 
 #[test]
+fn a_link_source_that_names_a_local_file_is_refused_by_the_target_check() {
+    // The form check reads only the shape: a scheme makes it a link. The
+    // target check is what refuses a non-network scheme, typed, whatever
+    // allow_internal says, before anything is read or fetched.
+    let body = json!({
+        "source": "file:///etc/passwd",
+        "node": format!("fp:{}", "0".repeat(64)),
+        "expect": "0".repeat(64),
+    });
+    let request = request(body);
+    let Ok(Form::Link { url, .. }) = request.form() else {
+        panic!("a source with a scheme is the link form");
+    };
+    for allow_internal in [false, true] {
+        let refused = parse_target(url, allow_internal).err().expect("refused");
+        assert_eq!(refused.code(), "publication_insecure_url", "{refused}");
+    }
+}
+
+#[test]
 fn an_entry_that_differs_from_the_verified_record_or_manifest_is_refused() {
     let verified = verify(&published(), NOW).unwrap();
     let good = indexed_entry(&verified);
