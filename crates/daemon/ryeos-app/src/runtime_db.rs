@@ -3061,7 +3061,16 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // by startup reconcile when a detached child cannot be born. An epoch-148
 // store is a predecessor and is reset without decoding:
 // `--schema-cut-from 148 --schema-cut-to 149`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 149;
+//
+// Epoch 150: the project control directory is `.ryeos` (decision 65). Stored
+// rows hold absolute paths under `<app_root>/.ryeos`, and the stored launch
+// authority (`ExecutionProjectAuthority`, embedded in the admitted launch
+// capsule, now schema 42, the thread snapshot, now schema 14, and the worker
+// session restore, now schema 2) denies `.ryeos` control paths only. An
+// epoch-149 store holds paths and authorities under the superseded control
+// directory, so it is a predecessor and is reset without decoding:
+// `--schema-cut-from 149 --schema-cut-to 150`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 150;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
