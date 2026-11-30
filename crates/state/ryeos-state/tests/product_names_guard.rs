@@ -449,7 +449,7 @@ mod planted {
                 &pins,
             );
             assert_eq!(violations.len(), 1, "count {count}: {violations:?}");
-            assert!(violations[0].contains("the pin (TEST) says 2"));
+            assert!(violations[0].contains("the pin (a test change) says 2"));
         }
         assert!(
             name_violations(&observed(&[("crates/a/src/lib.rs", "claude", 2)]), &pins).is_empty()
