@@ -4403,7 +4403,11 @@ mod process_input_selection_tests {
     fn a_candidate_integration_root_gains_exactly_the_admitted_mount_target() {
         let scratch = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(scratch.path().join(".ryeos/knowledge")).unwrap();
-        std::fs::write(scratch.path().join(".ryeos/knowledge/note.md"), b"candidate").unwrap();
+        std::fs::write(
+            scratch.path().join(".ryeos/knowledge/note.md"),
+            b"candidate",
+        )
+        .unwrap();
         std::fs::write(scratch.path().join("README.md"), b"candidate").unwrap();
         let before = listing(scratch.path());
         let root = lillux::PinnedDirectory::open(scratch.path())
