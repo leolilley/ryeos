@@ -833,6 +833,16 @@ impl LinuxSandboxLaunchStage {
         }
     }
 
+    /// The stage named by [`Self::as_str`], or `None` for any other name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "release" => Some(Self::Release),
+            "setup" => Some(Self::Setup),
+            "exec" => Some(Self::Exec),
+            _ => None,
+        }
+    }
+
     pub(crate) fn wire(self) -> u8 {
         match self {
             Self::Release => 1,
