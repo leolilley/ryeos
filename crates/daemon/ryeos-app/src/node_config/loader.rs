@@ -656,7 +656,7 @@ mod tests {
                 connector_protocol:
                     ryeos_state::external_execution::admission::CONNECTOR_PROTOCOL.into(),
                 execution_route: ryeos_state::external_execution::admission::ExternalCandidateExecutionRoute::ConnectorOnly,
-                provider_declaration_id: "codex-hosted".into(),
+                provider_declaration_id: ryeos_state::external_execution::admission::test_support::FIXTURE_PROVIDER_ID.into(),
                 provider_configuration_destination: "environments.toml".into(),
                 runtime_product_declaration_id: "runtime".into(),
                 runtime_authority: ryeos_state::external_execution::admission::ExternalCandidateRuntimeAuthority::CapturedProduct,
@@ -780,7 +780,9 @@ mod tests {
             binding.capacity_owner(),
             direct_loaded.external_execution[0].capacity_owner()
         );
-        direct["workload"]["provider_declaration_id"] = serde_json::json!("codex-hosted");
+        direct["workload"]["provider_declaration_id"] = serde_json::json!(
+            ryeos_state::external_execution::admission::test_support::FIXTURE_PROVIDER_ID
+        );
         write(&direct);
         assert!(load().is_err());
         write(&body);
