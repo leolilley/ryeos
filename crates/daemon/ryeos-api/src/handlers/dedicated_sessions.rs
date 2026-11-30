@@ -7749,7 +7749,9 @@ async fn start_candidate_integration(
             candidate_snapshot_hash: req.candidate_snapshot_hash,
             candidate_validation_hash: req.candidate_validation_hash,
             item_ref: req.authoring_wrapper_item_ref,
-            parameters: req.authoring_parameters,
+            // The caller's parameters were refused above unless empty; the
+            // wrapper is always launched with the empty object its schema holds.
+            parameters: Value::Object(serde_json::Map::new()),
             ref_bindings: req.authoring_ref_bindings,
             launch_id: req.launch_id,
             pre_reserved_thread_id: Some(reserved_thread_id),
