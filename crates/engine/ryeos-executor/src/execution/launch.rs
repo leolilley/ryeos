@@ -6696,6 +6696,14 @@ pub async fn build_and_launch(
     outcome
 }
 
+/// Whether a follow child's launch error is a refusal for the admission chain.
+/// An unreadable node report is not: the row stays `created` for its recovery
+/// owner to re-drive, and recording it would both claim a refusal that did not
+/// happen and, through the per-child key, hide the re-drive's real outcome.
+fn follow_child_error_is_a_refusal(error: &BuildAndLaunchError) -> bool {
+    !error.node_report_unreadable()
+}
+
 /// Exhaustive mapping from launch failure variants to admission refusal
 /// stages; adding a variant requires choosing its stage here.
 fn admission_stage_for(
@@ -12574,7 +12582,9 @@ async fn launch_claimed_follow_child(
     // refusal is recorded here, on the same project admission chain and under
     // the same stage mapping. It names the child's thread and is recorded once
     // per child: a re-drive of the same child appends nothing.
-    if let Err(error) = &outcome {
+    if let Err(error) = &outcome
+        && follow_child_error_is_a_refusal(error)
+    {
         let (stage, reason_code) = admission_stage_for(error);
         if let Err(emission) = ryeos_app::admission_events::append_admission_refused(
             &state.state_store,
@@ -15176,6 +15186,10 @@ mod tests {
             "follow-child launch",
         );
         assert!(returned.node_report_unreadable(), "{returned}");
+        assert!(
+            !follow_child_error_is_a_refusal(&returned),
+            "a held-open follow child is not recorded as refused"
+        );
         assert_eq!(status("T-follow-interrupted"), "created");
         drop(claim);
 
@@ -15192,6 +15206,7 @@ mod tests {
         ));
         assert!(unavailable.retryable_launch_interruption());
         assert!(!unavailable.node_report_unreadable());
+        assert!(follow_child_error_is_a_refusal(&unavailable));
         let returned = settle_claimed_launch_failure(
             &state,
             "T-follow-unavailable",
