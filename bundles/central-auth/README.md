@@ -33,7 +33,7 @@ mounts for the tool (the manifest declares `runtime_authority.state_home` with
 `realm_id` parameter, read-write). The realm directory is the home itself:
 
 ```text
-<app_root>/.ai/state/bundle-state/central-auth/<realm_id>/
+<app_root>/.ryeos/state/bundle-state/central-auth/<realm_id>/
   policy.json
   principals/
     alice.json

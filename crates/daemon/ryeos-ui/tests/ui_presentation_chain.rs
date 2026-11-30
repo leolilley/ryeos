@@ -880,7 +880,7 @@ async fn a_project_bound_session_runs_a_recorded_dispatch_from_its_retained_dire
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
     let project = tempfile::TempDir::new().expect("project");
-    std::fs::create_dir(project.path().join(".ai")).expect("project .ai");
+    std::fs::create_dir(project.path().join(".ryeos")).expect("project .ryeos");
     let (chain, mut seat) = project_bound_chain(&state, project.path()).await;
     let canonical = project.path().canonicalize().unwrap();
     let attachment = get_ui_state(&state)
@@ -921,7 +921,7 @@ async fn a_recorded_dispatch_is_refused_when_the_project_path_no_longer_names_th
     let project = parent.path().join("project");
     let decoy = parent.path().join("decoy");
     for root in [&project, &decoy] {
-        std::fs::create_dir_all(root.join(".ai")).expect("project .ai");
+        std::fs::create_dir_all(root.join(".ryeos")).expect("project .ryeos");
     }
     let (chain, mut seat) = project_bound_chain(&state, &project).await;
     let prepared = prepare(&chain, &mut seat, &open_authored_surface()).await;
@@ -1011,7 +1011,7 @@ async fn a_rebound_surface_is_accepted_by_history_dispatch_and_detach() {
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
     let project = tempfile::TempDir::new().expect("project");
-    std::fs::create_dir(project.path().join(".ai")).expect("project .ai");
+    std::fs::create_dir(project.path().join(".ryeos")).expect("project .ryeos");
     let (chain, mut seat) = project_bound_chain(&state, project.path()).await;
     let opened = admit(&chain, &mut seat, open_authored_surface()).await;
     let transition = &opened["result"]["ui_transition"];
@@ -1347,7 +1347,7 @@ async fn a_rebind_is_admitted_although_its_source_content_was_revised_after_mint
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
     let project = tempfile::TempDir::new().expect("project");
-    std::fs::create_dir(project.path().join(".ai")).expect("project .ai");
+    std::fs::create_dir(project.path().join(".ryeos")).expect("project .ryeos");
     let mut rebind = revised_after_mint(&state, project.path()).await;
     let to = publish_successor(
         &state,
@@ -1389,7 +1389,7 @@ async fn a_rebind_to_a_content_stale_successor_is_refused() {
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
     let project = tempfile::TempDir::new().expect("project");
-    std::fs::create_dir(project.path().join(".ai")).expect("project .ai");
+    std::fs::create_dir(project.path().join(".ryeos")).expect("project .ryeos");
     let mut rebind = revised_after_mint(&state, project.path()).await;
     let to = publish_successor(
         &state,
@@ -1418,7 +1418,7 @@ async fn a_rebind_to_an_unpublished_pair_is_refused() {
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let state = Arc::new(state);
     let project = tempfile::TempDir::new().expect("project");
-    std::fs::create_dir(project.path().join(".ai")).expect("project .ai");
+    std::fs::create_dir(project.path().join(".ryeos")).expect("project .ryeos");
     let mut rebind = revised_after_mint(&state, project.path()).await;
     let (prepared, _) = rebind_prepared_row(&state, &rebind, &rebind.current).await;
     let refused = try_append(

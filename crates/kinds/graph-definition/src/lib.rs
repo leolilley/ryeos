@@ -988,13 +988,13 @@ mod tests {
             (
                 "graph:test/dynamic-qualification-workflow",
                 include_str!(
-                    "../../../../tests/e2e/environment-products/unknown-output/project/.ai/graphs/test/dynamic-qualification-workflow.yaml"
+                    "../../../../tests/e2e/environment-products/unknown-output/project/.ryeos/graphs/test/dynamic-qualification-workflow.yaml"
                 ),
             ),
             (
                 "graph:test/verify-dynamic-products",
                 include_str!(
-                    "../../../../tests/e2e/environment-products/unknown-output/bundle-overlay/.ai/graphs/test/verify-dynamic-products.yaml"
+                    "../../../../tests/e2e/environment-products/unknown-output/bundle-overlay/.ryeos/graphs/test/verify-dynamic-products.yaml"
                 ),
             ),
         ] {

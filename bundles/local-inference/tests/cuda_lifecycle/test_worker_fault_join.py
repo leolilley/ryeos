@@ -19,7 +19,7 @@ import unittest
 from unittest import mock
 
 sys.dont_write_bytecode = True
-SOURCE = Path(__file__).resolve().parents[2] / '.ai/workers/local-inference/lib/local-tinygrad-gnu'
+SOURCE = Path(__file__).resolve().parents[2] / '.ryeos/workers/local-inference/lib/local-tinygrad-gnu'
 RUNTIME_SOURCE = Path(os.environ.get('RYEOS_JOIN_RUNTIME_SOURCE', SOURCE)).resolve()
 sys.path.insert(0, str(SOURCE))
 import test_pinned_integration as pinned

@@ -93,7 +93,7 @@ ryeos_bundle_set_cargo_features() {
 }
 
 # Exact publisher-authored node init-profile inventory carried by the shared
-# source-root `.ai`. Keep this closed rather than discovering arbitrary YAML:
+# source-root `.ryeos`. Keep this closed rather than discovering arbitrary YAML:
 # anything named here becomes selectable authority after publisher signing.
 ryeos_node_init_profile_names() {
   printf '%s\n' central-host standard standard-central-auth local-inference hosted-node hosted-workflow bundle-source core core-scheduling core-workflow core-knowledge hosted-controller contained-workflow development release-authority member

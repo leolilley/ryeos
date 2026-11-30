@@ -284,7 +284,7 @@ fn fetch_config_path() -> anyhow::Result<Option<PathBuf>> {
     if !app_root.is_absolute() {
         anyhow::bail!("RYEOS_APP_ROOT must be an absolute path");
     }
-    Ok(Some(app_root.join(Path::new(".ai/config/web/fetch.yaml"))))
+    Ok(Some(app_root.join(Path::new(".ryeos/config/web/fetch.yaml"))))
 }
 
 /// Extract a `charset` label from a raw `Content-Type` header value, if present.

@@ -69,7 +69,7 @@ fn policy(entries: Vec<Value>) -> Value {
 
 fn route(file: &str) -> ryeos_engine::route_raw::RawRouteSpec {
     let path = ryeos_engine::test_support::workspace_root()
-        .join("bundles/ryeos-ui/.ai/node/routes/ui/events")
+        .join("bundles/ryeos-ui/.ryeos/node/routes/ui/events")
         .join(file);
     serde_yaml::from_str(&std::fs::read_to_string(&path).expect("read shipped route"))
         .expect("parse shipped route")

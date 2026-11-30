@@ -2096,7 +2096,7 @@ mod local_projection_contract_tests {
     #[test]
     fn authored_view_kind_composes_and_types_local_projection_and_filter() {
         let schema: Value = serde_yaml::from_str(include_str!(
-            "../../../../../bundles/ryeos-ui/.ai/node/engine/kinds/view/view.kind-schema.yaml"
+            "../../../../../bundles/ryeos-ui/.ryeos/node/engine/kinds/view/view.kind-schema.yaml"
         ))
         .unwrap();
         let fields = schema["composer_config"]["fields"].as_array().unwrap();
@@ -3611,7 +3611,7 @@ mod tests {
     #[test]
     fn authored_item_inspector_projects_nested_response_and_inline_summary() {
         let path = ryeos_engine::test_support::workspace_root()
-            .join("bundles/ryeos-ui/.ai/views/ryeos/item/inspector.yaml");
+            .join("bundles/ryeos-ui/.ryeos/views/ryeos/item/inspector.yaml");
         let authored: Value =
             serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let binding: ViewBinding = serde_json::from_value(json!({
@@ -3662,7 +3662,7 @@ mod tests {
     #[test]
     fn authored_catalogue_inspection_preserves_attachment_project_scope() {
         let root =
-            ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai/views/ryeos");
+            ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/views/ryeos");
         let read = |relative: &str| -> Value {
             serde_yaml::from_str(&std::fs::read_to_string(root.join(relative)).unwrap()).unwrap()
         };
@@ -3710,7 +3710,7 @@ mod tests {
                 _ => {}
             }
         }
-        let root = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai");
+        let root = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos");
         let node: Value = serde_yaml::from_str(
             &std::fs::read_to_string(root.join("surfaces/ryeos/ui/node.yaml")).unwrap(),
         )
@@ -3803,7 +3803,7 @@ mod tests {
     #[test]
     fn authored_remotes_show_invalid_entries_without_network_probe() {
         let path = ryeos_engine::test_support::workspace_root()
-            .join("bundles/ryeos-ui/.ai/views/ryeos/node/remotes.yaml");
+            .join("bundles/ryeos-ui/.ryeos/views/ryeos/node/remotes.yaml");
         let view: Value = serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(view["widget"], "sections");
         assert_eq!(view["sources"].as_object().unwrap().len(), 1);
@@ -3887,7 +3887,7 @@ mod tests {
     #[test]
     fn thread_detail_label_value_sections_lead_with_the_label() {
         let path = ryeos_engine::test_support::workspace_root()
-            .join("bundles/ryeos-ui/.ai/views/ryeos/threads/detail.yaml");
+            .join("bundles/ryeos-ui/.ryeos/views/ryeos/threads/detail.yaml");
         let binding: ViewBinding =
             serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let response = json!({
@@ -3913,7 +3913,7 @@ mod tests {
     #[test]
     fn authored_outcome_coverage_remains_visible_without_a_result() {
         let root =
-            ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai/views/ryeos");
+            ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/views/ryeos");
         for relative in ["work/evidence.yaml", "threads/detail.yaml"] {
             let authored: Value =
                 serde_yaml::from_str(&std::fs::read_to_string(root.join(relative)).unwrap())
@@ -3967,7 +3967,7 @@ mod tests {
     #[test]
     fn authored_artifact_sections_show_signed_identity_and_metadata_without_blob_actions() {
         let root =
-            ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai/views/ryeos");
+            ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/views/ryeos");
         for relative in ["work/evidence.yaml", "threads/detail.yaml"] {
             let authored: Value =
                 serde_yaml::from_str(&std::fs::read_to_string(root.join(relative)).unwrap())
@@ -4012,7 +4012,7 @@ mod tests {
     fn authored_schedule_lists_do_not_activate_mutations_on_selection() {
         for relative in ["schedules/list.yaml", "project/schedules.yaml"] {
             let path = ryeos_engine::test_support::workspace_root()
-                .join("bundles/ryeos-ui/.ai/views/ryeos")
+                .join("bundles/ryeos-ui/.ryeos/views/ryeos")
                 .join(relative);
             let authored: Value =
                 serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
@@ -4026,7 +4026,7 @@ mod tests {
     #[test]
     fn authored_execution_inspection_uses_selection_without_conversation_routing() {
         let root =
-            ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai/views/ryeos");
+            ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/views/ryeos");
         let read = |relative: &str| -> Value {
             serde_yaml::from_str(&std::fs::read_to_string(root.join(relative)).unwrap()).unwrap()
         };

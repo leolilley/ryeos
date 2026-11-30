@@ -14,11 +14,11 @@ import yaml
 
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[4]
-TOOL = REPO / "bundles/environment-qualification/.ai/tools/ryeos/environments/qualification/static-link-inputs.py"
+TOOL = REPO / "bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification/static-link-inputs.py"
 SPEC = importlib.util.spec_from_file_location("static_qualification", TOOL)
 Q = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(Q)
-POLICY = yaml.safe_load((REPO / "bundles/environment-qualification/.ai/config/ryeos/environments/qualification/static-link-inputs.yaml").read_text())["product_qualification_policy"]
+POLICY = yaml.safe_load((REPO / "bundles/environment-qualification/.ryeos/config/ryeos/environments/qualification/static-link-inputs.yaml").read_text())["product_qualification_policy"]
 PROFILE = POLICY["verifier_parameters"]
 FILES = Q.expected_files(PROFILE)
 DIRECTORIES = {str(parent) for name in FILES for parent in Path(name).parents if str(parent) != "."}
@@ -35,7 +35,7 @@ class StaticQualificationTests(unittest.TestCase):
                          sum(size for size, _ in FILES.values()))]
 
     def test_independent_pins_match_signed_input_contract(self):
-        config = REPO / ".ai/config/development/ryeos/static-link-inputs.yaml"
+        config = REPO / ".ryeos/config/development/ryeos/static-link-inputs.yaml"
         data = json.loads("\n".join(line for line in config.read_text().splitlines() if not line.startswith("#")))
         self.assertEqual(FILES, {name: (entry["bytes"], entry["sha256"]) for name, entry in data["inputs"].items()})
         self.assertEqual(sum(size for size, _ in FILES.values()), 9989612)
@@ -244,9 +244,9 @@ class StaticQualificationTests(unittest.TestCase):
         expected = {"policy_ref": "config:ryeos/environments/qualification/static-link-inputs",
                     "required_claims": ["static_link_inputs_profile_x86_64_linux_gnu_v2"]}
         paths = (
-            REPO / ".ai/config/development/ryeos/static-link-input-products.yaml",
-            REPO / "bundles/bundle-release/.ai/config/bundle-release/execution-tool-products.yaml",
-            REPO / "bundles/bundle-release/.ai/config/bundle-release/execution-environment-products.yaml",
+            REPO / ".ryeos/config/development/ryeos/static-link-input-products.yaml",
+            REPO / "bundles/bundle-release/.ryeos/config/bundle-release/execution-tool-products.yaml",
+            REPO / "bundles/bundle-release/.ryeos/config/bundle-release/execution-environment-products.yaml",
         )
         found = set()
         for path in paths:

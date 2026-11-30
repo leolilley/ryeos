@@ -30,7 +30,7 @@
 //!
 //! Wherever a view or Surface definition appears in `surface.definition` or
 //! `shared`, it is either written out or `{ "from_bundle": "<path under
-//! .ai>", "patch": [...] }`, which loads that bundle file and applies the
+//! .ryeos>", "patch": [...] }`, which loads that bundle file and applies the
 //! patches, so a scene tracks the shipped definitions. A patch sets
 //! `value` at the JSON pointer `path`, or copies the value at `path` of
 //! another bundle file with `copy_from`.
@@ -115,12 +115,12 @@ fn scene_text(name: &str) -> Option<&'static str> {
     })
 }
 
-/// A bundle file a scene may load, by its path under `.ai`, or the field
+/// A bundle file a scene may load, by its path under `.ryeos`, or the field
 /// fixture a scene's response was authored from.
 fn bundle_text(path: &str) -> Option<&'static str> {
     macro_rules! ai {
         ($rel:literal) => {
-            include_str!(concat!("../../../../bundles/ryeos-ui/.ai/", $rel))
+            include_str!(concat!("../../../../bundles/ryeos-ui/.ryeos/", $rel))
         };
     }
     Some(match path {
@@ -139,7 +139,7 @@ fn bundle_text(path: &str) -> Option<&'static str> {
 }
 
 const COVERAGE_WORDING: &str =
-    include_str!("../../../../bundles/ryeos-ui/.ai/config/ryeos/ui/coverage-wording.yaml");
+    include_str!("../../../../bundles/ryeos-ui/.ryeos/config/ryeos/ui/coverage-wording.yaml");
 
 /// A scene file.
 #[derive(Deserialize)]

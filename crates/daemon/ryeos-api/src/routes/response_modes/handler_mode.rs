@@ -252,7 +252,7 @@ impl ResponseMode for HandlerMode {
                 src: source_ref.into(),
                 reason: format!(
                     "handler mode could not derive bundle root from route source file '{}'; \
-                     route files must live under <bundle>/.ai/node/routes",
+                     route files must live under <bundle>/.ryeos/node/routes",
                     raw.source_file.display()
                 ),
             }
@@ -530,7 +530,7 @@ impl CompiledHandlerMode {
 }
 
 /// The handler source a request admitted, with what the environment decision
-/// needs: the route bundle, its `.ai` root, and whether the handler declares
+/// needs: the route bundle, its `.ryeos` root, and whether the handler declares
 /// required secrets.
 struct AnchoredHandlerSource {
     subject: PinnedDispatchSubject,
@@ -1118,7 +1118,7 @@ mod tests {
             },
             execute: None,
             request: RawRequest::default(),
-            source_file: PathBuf::from("/tmp/ryeos-email/.ai/node/routes/click.yaml"),
+            source_file: PathBuf::from("/tmp/ryeos-email/.ryeos/node/routes/click.yaml"),
             authority: None,
             public: false,
         }
@@ -1326,26 +1326,26 @@ mod tests {
     #[test]
     fn compile_rejects_route_source_outside_node_routes() {
         let mut raw = raw_handler_route(Value::Null);
-        raw.source_file = PathBuf::from("/tmp/ryeos-email/.ai/routes/click.yaml");
+        raw.source_file = PathBuf::from("/tmp/ryeos-email/.ryeos/routes/click.yaml");
 
         let err = match HandlerMode.compile(&raw) {
             Ok(_) => panic!("expected non-node route source to be rejected"),
             Err(err) => err.to_string(),
         };
-        assert!(err.contains(".ai/node/routes"), "got: {err}");
+        assert!(err.contains(".ryeos/node/routes"), "got: {err}");
     }
 
     #[test]
     fn compile_rejects_nested_node_routes_source() {
         let mut raw = raw_handler_route(Value::Null);
         raw.source_file =
-            PathBuf::from("/tmp/ryeos-email/.ai/node/routes/nested/.ai/node/routes/click.yaml");
+            PathBuf::from("/tmp/ryeos-email/.ryeos/node/routes/nested/.ryeos/node/routes/click.yaml");
 
         let err = match HandlerMode.compile(&raw) {
             Ok(_) => panic!("expected nested route source to be rejected"),
             Err(err) => err.to_string(),
         };
-        assert!(err.contains(".ai/node/routes"), "got: {err}");
+        assert!(err.contains(".ryeos/node/routes"), "got: {err}");
     }
 
     #[test]

@@ -687,19 +687,19 @@ fn fixture() -> Result<Fixture> {
     let bundle = directory.path().join("fixture-bundle");
     let signer = SigningKey::from_bytes(&[53; 32]);
     write_signed(
-        &bundle.join(".ai/manifest.yaml"),
+        &bundle.join(".ryeos/manifest.yaml"),
         "name: qualification-fixture\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
         &signer,
     )?;
     let target = lillux::platform::current_binary_target()?;
-    let executable = bundle.join(".ai/bin").join(target).join("fixture-checker");
+    let executable = bundle.join(".ryeos/bin").join(target).join("fixture-checker");
     fs::create_dir_all(executable.parent().unwrap())?;
     // The executable is never run. Its real bytes are captured through the
     // Bundle executor owner so current identity checks use an exact artifact.
     let executable_bytes = fs::read("/bin/true")?;
     fs::write(&executable, &executable_bytes)?;
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
-    let bundle_cas = lillux::cas::CasStore::new(bundle.join(".ai/objects"));
+    let bundle_cas = lillux::cas::CasStore::new(bundle.join(".ryeos/objects"));
     let executable_hash = bundle_cas.store_blob(&executable_bytes)?;
     let item_ref = format!("bin/{target}/fixture-checker");
     let item_source = json!({"kind":"item_source","item_ref":item_ref,"mode":493,
@@ -713,7 +713,7 @@ fn fixture() -> Result<Fixture> {
     let executor_manifest = bundle_cas.store_object(&json!({"kind":"source_manifest",
         "item_source_hashes":{(item_ref):item_source_hash}}))?;
     write_signed(
-        &bundle.join(".ai/refs/bundles/manifest"),
+        &bundle.join(".ryeos/refs/bundles/manifest"),
         &format!(
             "{}\n{executor_manifest}\n",
             ryeos_engine::executor_resolution::EXECUTOR_MANIFEST_REF_DOMAIN
@@ -721,7 +721,7 @@ fn fixture() -> Result<Fixture> {
         &signer,
     )?;
     write_signed(
-        &bundle.join(".ai/tools/qualification-fixture/auxiliary.yaml"),
+        &bundle.join(".ryeos/tools/qualification-fixture/auxiliary.yaml"),
         &format!(
             r#"category: qualification-fixture
 name: auxiliary
@@ -741,7 +741,7 @@ config_schema: {{type: object, properties: {{}}, additionalProperties: false}}
         &signer,
     )?;
     write_signed(
-        &bundle.join(".ai/config/qualification-fixture/auxiliary.yaml"),
+        &bundle.join(".ryeos/config/qualification-fixture/auxiliary.yaml"),
         &format!(
             r#"category: qualification-fixture
 name: auxiliary
@@ -758,7 +758,7 @@ product_qualification_policy:
         &signer,
     )?;
     write_signed(
-        &bundle.join(".ai/tools/qualification-fixture/complete.yaml"),
+        &bundle.join(".ryeos/tools/qualification-fixture/complete.yaml"),
         r#"category: qualification-fixture
 name: complete
 version: '1.0.0'
@@ -778,7 +778,7 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
         &signer,
     )?;
     write_signed(
-        &bundle.join(".ai/config/qualification-fixture/complete.yaml"),
+        &bundle.join(".ryeos/config/qualification-fixture/complete.yaml"),
         &format!(
             r#"category: qualification-fixture
 name: complete
@@ -795,7 +795,7 @@ product_qualification_policy:
         &signer,
     )?;
     write_signed(
-        &bundle.join(".ai/tools/qualification-fixture/auxiliary-pinned.yaml"),
+        &bundle.join(".ryeos/tools/qualification-fixture/auxiliary-pinned.yaml"),
         r#"category: qualification-fixture
 name: auxiliary-pinned
 version: '1.0.0'
@@ -814,7 +814,7 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
         &signer,
     )?;
     write_signed(
-        &bundle.join(".ai/config/qualification-fixture/auxiliary-pinned.yaml"),
+        &bundle.join(".ryeos/config/qualification-fixture/auxiliary-pinned.yaml"),
         &format!(
             r#"category: qualification-fixture
 name: auxiliary-pinned
@@ -846,7 +846,7 @@ product_qualification_policy:
         ],
     };
     write_signed(
-        &bundle.join(".ai/config/qualification-fixture/relationships.yaml"),
+        &bundle.join(".ryeos/config/qualification-fixture/relationships.yaml"),
         &format!(
             "category: qualification-fixture\nname: relationships\nversion: '1.0.0'\nproduct_relationships: {}\n",
             serde_json::to_string(&relationships)?
@@ -863,11 +863,11 @@ product_qualification_policy:
         verifying_key: signer.verifying_key(),
         label: Some("qualification fixture".into()),
     }]);
-    let mut kind_roots = vec![core.join(".ai/node/engine/kinds")];
+    let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         workflow
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
     let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_roots, &trust)?;
     let (parsers, _) = ryeos_engine::parsers::ParserRegistry::load_base(&roots, &trust, &kinds)?;
@@ -1016,7 +1016,7 @@ fn signed_probe_dependency_capture_refuses_changed_tool_envelope() -> Result<()>
     let path = fixture
         .directory
         .path()
-        .join("fixture-bundle/.ai/tools/qualification-fixture/auxiliary.yaml");
+        .join("fixture-bundle/.ryeos/tools/qualification-fixture/auxiliary.yaml");
     let original = fs::read_to_string(&path)?;
     anyhow::ensure!(original.contains("Local source fixture checker"));
     fs::write(
@@ -1819,7 +1819,7 @@ fn pinned_finalizer_refuses_missing_unknown_swapped_and_stale_auxiliary_proofs()
     let policy_path = fixture
         .directory
         .path()
-        .join("fixture-bundle/.ai/config/qualification-fixture/auxiliary-pinned.yaml");
+        .join("fixture-bundle/.ryeos/config/qualification-fixture/auxiliary-pinned.yaml");
     let source = fs::read_to_string(&policy_path)?;
     let source = source
         .lines()

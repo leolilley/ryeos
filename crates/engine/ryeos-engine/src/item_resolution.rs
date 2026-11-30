@@ -195,12 +195,12 @@ pub struct ResolutionRoot {
     pub identity: ItemSourceRoot,
     /// Human-readable label, e.g. "project", "bundle:standard"
     pub label: String,
-    /// Path to the `.ai/` directory
+    /// Path to the `.ryeos/` directory
     pub ai_root: PathBuf,
     /// Exact registered content root, when this root was admitted from a
     /// canonical project or bundle registration.
     ///
-    /// A caller that only supplies a loose `.ai` search path does not thereby
+    /// A caller that only supplies a loose `.ryeos` search path does not thereby
     /// grant access to its parent directory. Consumers of named content roots
     /// must require this explicit authority rather than reconstructing it from
     /// filesystem layout.
@@ -238,7 +238,7 @@ impl ResolutionRoots {
         &self.logical_project
     }
 
-    /// Root directory of the project (the parent of its `.ai` root), when a
+    /// Root directory of the project (the parent of its `.ryeos` root), when a
     /// project root participates in this resolution.
     pub fn project_root(&self) -> Option<&Path> {
         self.ordered
@@ -247,8 +247,8 @@ impl ResolutionRoots {
             .and_then(|root| root.ai_root.parent())
     }
 
-    /// Build from already-normalized `.ai` roots.
-    /// The project `.ai` root is ordered first, then bundle `.ai` roots.
+    /// Build from already-normalized `.ryeos` roots.
+    /// The project `.ryeos` root is ordered first, then bundle `.ryeos` roots.
     pub fn from_flat(
         project_ai_root: Option<PathBuf>,
         bundle_ai_roots: Vec<PathBuf>,
@@ -296,7 +296,7 @@ impl ResolutionRoots {
 
     /// Build from canonical source roots. Unlike [`Self::from_flat`], these
     /// inputs are bundle/project directories, so this constructor appends
-    /// `.ai` exactly once.
+    /// `.ryeos` exactly once.
     pub fn from_registered(
         project_root: Option<PathBuf>,
         bundles: &[RegisteredBundleRoot],
@@ -389,7 +389,7 @@ impl ResolutionRoots {
         let expected_ai_root = content_root.join(crate::AI_DIR);
         if root.ai_root != expected_ai_root {
             return Err(EngineError::Internal(format!(
-                "typed source root {identity:?} has incoherent content and .ai roots"
+                "typed source root {identity:?} has incoherent content and .ryeos roots"
             )));
         }
         if let Some(path) = source_path
@@ -435,7 +435,7 @@ impl ResolutionRoots {
     }
 
     /// Return installed bundle content roots in resolution order. Every entry
-    /// must carry an exact bundle identity; labels and `.ai` parents are never
+    /// must carry an exact bundle identity; labels and `.ryeos` parents are never
     /// used to reconstruct authority.
     pub fn authoritative_bundle_roots(&self) -> Result<Vec<&Path>, EngineError> {
         let mut result = Vec::new();
@@ -468,7 +468,7 @@ pub struct ResolutionResult {
     pub winner_root_identity: ItemSourceRoot,
     pub winner_label: String,
     pub matched_ext: String,
-    /// `.ai/` root directory under which the winner was found.
+    /// `.ryeos/` root directory under which the winner was found.
     /// Needed by the path-anchoring validator so it can compute the
     /// expected `<ai_root>/<kind.directory>` base for `match: path`
     /// rules without re-deriving it by walking parent components.
@@ -1054,7 +1054,7 @@ mod tests {
     fn the_signer_project_is_never_the_checkout() {
         let checkout = || {
             ResolutionRoots::from_flat(
-                Some(PathBuf::from("/cache/pinned/ab12/project/.ai")),
+                Some(PathBuf::from("/cache/pinned/ab12/project/.ryeos")),
                 Vec::new(),
                 LogicalProject::Absent(LogicalProjectAbsence::NotStated),
             )
@@ -1094,7 +1094,7 @@ mod tests {
                     name: "inner".to_owned(),
                 },
                 ItemSpace::Bundle,
-                Some(Path::new("/bundles/root/nested/.ai/tools/example.yaml")),
+                Some(Path::new("/bundles/root/nested/.ryeos/tools/example.yaml")),
             )
             .unwrap();
         assert_eq!(
@@ -1108,7 +1108,7 @@ mod tests {
                         name: "outer".to_owned(),
                     },
                     ItemSpace::Bundle,
-                    Some(Path::new("/bundles/root/nested/.ai/tools/example.yaml")),
+                    Some(Path::new("/bundles/root/nested/.ryeos/tools/example.yaml")),
                 )
                 .is_err()
         );
@@ -1118,7 +1118,7 @@ mod tests {
     fn loose_search_and_duplicate_typed_roots_cannot_supply_authority() {
         let loose = ResolutionRoots::from_flat(
             None,
-            vec![PathBuf::from("/bundle/.ai")],
+            vec![PathBuf::from("/bundle/.ryeos")],
             LogicalProject::Absent(LogicalProjectAbsence::Projectless),
         );
         assert!(loose.authoritative_bundle_roots().is_err());
@@ -1133,7 +1133,7 @@ mod tests {
                         name: "same".to_owned(),
                     },
                     label: "diagnostic-a".to_owned(),
-                    ai_root: PathBuf::from("/a/.ai"),
+                    ai_root: PathBuf::from("/a/.ryeos"),
                     content_root: Some(PathBuf::from("/a")),
                 },
                 ResolutionRoot {
@@ -1142,7 +1142,7 @@ mod tests {
                         name: "same".to_owned(),
                     },
                     label: "diagnostic-b".to_owned(),
-                    ai_root: PathBuf::from("/b/.ai"),
+                    ai_root: PathBuf::from("/b/.ryeos"),
                     content_root: Some(PathBuf::from("/b")),
                 },
             ],
@@ -1318,8 +1318,8 @@ mod tests {
                 assert_eq!(
                     candidates,
                     [
-                        PathBuf::from(".ai/tools/demo/x.py"),
-                        PathBuf::from(".ai/tools/demo/x.yaml")
+                        PathBuf::from(".ryeos/tools/demo/x.py"),
+                        PathBuf::from(".ryeos/tools/demo/x.yaml")
                     ]
                 );
             }

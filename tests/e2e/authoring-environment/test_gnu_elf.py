@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 
-LIB = Path(__file__).resolve().parents[3] / ".ai/tools/ryeos/development/authoring-environment-production/lib"
+LIB = Path(__file__).resolve().parents[3] / ".ryeos/tools/ryeos/development/authoring-environment-production/lib"
 sys.path.insert(0, str(LIB))
 import gnu_elf as owner
 

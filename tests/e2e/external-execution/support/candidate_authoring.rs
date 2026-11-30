@@ -41,7 +41,7 @@ pub fn sign_candidate_qualification_inputs(
     } else {
         &["fixture_draft_never_admit"]
     };
-    let ai = bundle_root.join(".ai");
+    let ai = bundle_root.join(".ryeos");
     let path = ai.join("config/fixtures/qualification.yaml");
     std::fs::write(
         path,
@@ -280,7 +280,7 @@ pub fn write_candidate_authoring_bundle(
     ryeos_state::objects::AdmittedStructuredSessionProfile,
 ) {
     let bundle = root.join("external-candidate-authoring");
-    let ai = bundle.join(".ai");
+    let ai = bundle.join(".ryeos");
     let tool_path = ai.join("tools/external-candidate-authoring/integrate.yaml");
     std::fs::create_dir_all(tool_path.parent().unwrap()).unwrap();
     let manifest = r#"name: external-candidate-authoring
@@ -783,7 +783,7 @@ fn configure_real_codex_handshake_profile(
     let hosted_profile: serde_json::Value = serde_json::from_slice(
         &std::fs::read(
             repository_source_root
-                .join("bundles/codex/.ai/workers/codex/lib/hosted/structured-session.profile.json"),
+                .join("bundles/codex/.ryeos/workers/codex/lib/hosted/structured-session.profile.json"),
         )
         .unwrap(),
     )
@@ -809,7 +809,7 @@ fn configure_real_codex_handshake_profile(
         "schema/initialize-response.json".into(),
         std::fs::read(
             repository_source_root
-                .join("bundles/codex/.ai/workers/codex/lib/hosted/schema/InitializeResponse.json"),
+                .join("bundles/codex/.ryeos/workers/codex/lib/hosted/schema/InitializeResponse.json"),
         )
         .unwrap(),
     );
@@ -818,7 +818,7 @@ fn configure_real_codex_handshake_profile(
     sources.insert(
         "schema/ConfigWarningNotification.json".into(),
         std::fs::read(repository_source_root.join(
-            "bundles/codex/.ai/workers/codex/lib/hosted/schema/ConfigWarningNotification.json",
+            "bundles/codex/.ryeos/workers/codex/lib/hosted/schema/ConfigWarningNotification.json",
         ))
         .unwrap(),
     );
@@ -826,13 +826,13 @@ fn configure_real_codex_handshake_profile(
         "schema/WarningNotification.json".into(),
         std::fs::read(
             repository_source_root
-                .join("bundles/codex/.ai/workers/codex/lib/hosted/schema/WarningNotification.json"),
+                .join("bundles/codex/.ryeos/workers/codex/lib/hosted/schema/WarningNotification.json"),
         )
         .unwrap(),
     );
     sources.insert(
         "schema/RemoteControlStatusChangedNotification.json".into(),
-        std::fs::read(repository_source_root.join("bundles/codex/.ai/workers/codex/lib/hosted/schema/RemoteControlStatusChangedNotification.json")).unwrap(),
+        std::fs::read(repository_source_root.join("bundles/codex/.ryeos/workers/codex/lib/hosted/schema/RemoteControlStatusChangedNotification.json")).unwrap(),
     );
 }
 
@@ -868,7 +868,7 @@ pub fn authored_codex_hosted_sources(repository_source_root: &Path) -> BTreeMap<
         }
     }
 
-    let root = repository_source_root.join("bundles/codex/.ai/workers/codex/lib/hosted");
+    let root = repository_source_root.join("bundles/codex/.ryeos/workers/codex/lib/hosted");
     let mut sources = BTreeMap::new();
     collect(&root, &root, &mut sources);
     sources

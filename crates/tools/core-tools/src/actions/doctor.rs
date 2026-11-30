@@ -102,7 +102,7 @@ fn check_manifest(source: &Path) -> CheckResult {
                 "manifest",
                 FAIL,
                 json!({
-                    "error": ".ai/manifest.source.yaml must be a regular non-symlink file",
+                    "error": ".ryeos/manifest.source.yaml must be a regular non-symlink file",
                 }),
             );
         }
@@ -111,7 +111,7 @@ fn check_manifest(source: &Path) -> CheckResult {
                 "manifest",
                 FAIL,
                 json!({
-                    "error": "required .ai/manifest.source.yaml is missing",
+                    "error": "required .ryeos/manifest.source.yaml is missing",
                     "remedy": "add the bundle manifest source, then run `ryeos bundle publish`",
                 }),
             );
@@ -181,7 +181,7 @@ fn check_manifest(source: &Path) -> CheckResult {
             return CheckResult::new(
                 "manifest",
                 FAIL,
-                json!({ "error": ".ai/manifest.yaml must be a regular non-symlink file" }),
+                json!({ "error": ".ryeos/manifest.yaml must be a regular non-symlink file" }),
             );
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -189,7 +189,7 @@ fn check_manifest(source: &Path) -> CheckResult {
                 "manifest",
                 FAIL,
                 json!({
-                    "error": "manifest.source.yaml present but .ai/manifest.yaml is not generated",
+                    "error": "manifest.source.yaml present but .ryeos/manifest.yaml is not generated",
                     "remedy": "run `ryeos bundle manifest-sign` (or `bundle publish`)",
                     "declared_name": declared_name,
                 }),
@@ -302,7 +302,7 @@ fn check_imports(
         return vec![CheckResult::new(
             "imports",
             NA,
-            json!({ "note": "no python tools found under .ai/tools" }),
+            json!({ "note": "no python tools found under .ryeos/tools" }),
         )];
     }
     let engine = match engine {
@@ -476,7 +476,7 @@ fn import_one(
     ))
 }
 
-/// Refs of the python tools in `source/.ai/tools` (`tool:<bare-id>`), skipping
+/// Refs of the python tools in `source/.ryeos/tools` (`tool:<bare-id>`), skipping
 /// `lib/` support modules.
 fn python_tool_refs(source: &Path) -> Vec<String> {
     let tools_dir = source.join(ryeos_engine::AI_DIR).join("tools");
@@ -547,9 +547,9 @@ mod tests {
     #[test]
     fn python_tool_refs_skips_lib_and_derives_refs() {
         let tmp = tempfile::tempdir().unwrap();
-        write(&tmp.path().join(".ai/tools/arc/play.py"), "x=1\n");
-        write(&tmp.path().join(".ai/tools/arc/solve.py"), "x=1\n");
-        write(&tmp.path().join(".ai/tools/arc/lib/helper.py"), "x=1\n");
+        write(&tmp.path().join(".ryeos/tools/arc/play.py"), "x=1\n");
+        write(&tmp.path().join(".ryeos/tools/arc/solve.py"), "x=1\n");
+        write(&tmp.path().join(".ryeos/tools/arc/lib/helper.py"), "x=1\n");
         let refs = python_tool_refs(tmp.path());
         assert_eq!(refs, vec!["tool:arc/play", "tool:arc/solve"]);
     }
@@ -557,7 +557,7 @@ mod tests {
     #[test]
     fn manifest_check_fails_when_no_source() {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmp.path().join(".ai")).unwrap();
+        std::fs::create_dir_all(tmp.path().join(".ryeos")).unwrap();
         let r = check_manifest(tmp.path());
         assert_eq!(r.status, FAIL);
         assert!(
@@ -571,7 +571,7 @@ mod tests {
     fn manifest_check_fails_when_source_but_no_generated() {
         let tmp = tempfile::tempdir().unwrap();
         write(
-            &tmp.path().join(".ai/manifest.source.yaml"),
+            &tmp.path().join(".ryeos/manifest.source.yaml"),
             "name: arc\nversion: \"0.1.0\"\n",
         );
         let r = check_manifest(tmp.path());
@@ -600,7 +600,7 @@ mod tests {
             // `deny_unknown_fields` rejects it; doctor must name the field and
             // nesting fix, not a generic "malformed" string.
             write(
-                &tmp.path().join(".ai/manifest.source.yaml"),
+                &tmp.path().join(".ryeos/manifest.source.yaml"),
                 &format!("name: arc\nversion: \"0.1.0\"\n{body}"),
             );
             let r = check_manifest(tmp.path());
@@ -628,7 +628,7 @@ mod tests {
         // fields: the raw serde error must surface rather than a generic string,
         // and no nesting remedy applies.
         write(
-            &tmp.path().join(".ai/manifest.source.yaml"),
+            &tmp.path().join(".ryeos/manifest.source.yaml"),
             "name: arc\nversion: \"0.1.0\"\nbogus_field: true\n",
         );
         let r = check_manifest(tmp.path());
@@ -647,10 +647,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         // dir basename is a random temp name, declared name is "arc" -> mismatch noted.
         write(
-            &tmp.path().join(".ai/manifest.source.yaml"),
+            &tmp.path().join(".ryeos/manifest.source.yaml"),
             "name: arc\nversion: \"0.1.0\"\n",
         );
-        write(&tmp.path().join(".ai/manifest.yaml"), "name: arc\n");
+        write(&tmp.path().join(".ryeos/manifest.yaml"), "name: arc\n");
         let r = check_manifest(tmp.path());
         // A name/directory mismatch is a non-OK warning (not OK, not FAIL).
         assert_eq!(r.status, WARN);
@@ -664,7 +664,7 @@ mod tests {
     fn mechanical_bundle(root: &Path) -> PathBuf {
         let source = root.join("arc");
         write(
-            &source.join(".ai/manifest.source.yaml"),
+            &source.join(".ryeos/manifest.source.yaml"),
             "name: arc\nversion: \"0.1.0\"\n",
         );
         source
@@ -704,13 +704,13 @@ mod tests {
         let app_root = app_root_with_signer_registry(tmp.path());
 
         let error = verify_error(&source, &app_root);
-        // The signer registry under `<app_root>/.ai/node` was found and
+        // The signer registry under `<app_root>/.ryeos/node` was found and
         // non-empty, so preflight went on to judge the bundle itself.
         assert!(
             !error.contains("load node trust store") && !error.contains("trust registry is empty"),
             "trust must load from the app root: {error}"
         );
-        assert!(!error.contains(".ai/.ai"), "doubled .ai path: {error}");
+        assert!(!error.contains(".ryeos/.ryeos"), "doubled .ryeos path: {error}");
     }
 
     #[test]
@@ -726,7 +726,7 @@ mod tests {
             "a config directory is not an app root: {error}"
         );
         assert!(
-            error.contains(&format!("{}/.ai/node", config_root.display())),
+            error.contains(&format!("{}/.ryeos/node", config_root.display())),
             "the trust path is joined under whatever root is passed: {error}"
         );
     }

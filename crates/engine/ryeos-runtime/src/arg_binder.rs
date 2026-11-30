@@ -1130,14 +1130,14 @@ mod tests {
         });
 
         let result = bind_argv_with_command(
-            &[".ai/directives/a.md".into(), ".ai/directives/b.md".into()],
+            &[".ryeos/directives/a.md".into(), ".ryeos/directives/b.md".into()],
             Some(&command),
         )
         .unwrap();
 
         assert_eq!(
             result["item_refs"],
-            serde_json::json!([".ai/directives/a.md", ".ai/directives/b.md"])
+            serde_json::json!([".ryeos/directives/a.md", ".ryeos/directives/b.md"])
         );
     }
 

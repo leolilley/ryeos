@@ -20,8 +20,8 @@ def owned_config(config_path):
     """Path of a development config in its single owner: the
     environment-qualification bundle for the native-verifier products, the
     project for everything else. A copy in the other place is an error."""
-    bundle = f"bundles/environment-qualification/.ai/{config_path}"
-    project = f".ai/{config_path}"
+    bundle = f"bundles/environment-qualification/.ryeos/{config_path}"
+    project = f".ryeos/{config_path}"
     owner, other = (bundle, project) if config_path in BUNDLE_OWNED_CONFIGS else (project, bundle)
     assert not (ROOT / other).exists(), f"{config_path} has a competing copy at {other}"
     return owner
@@ -33,22 +33,22 @@ def load(relative):
 
 class DevelopmentEnvironmentTests(unittest.TestCase):
     def setUp(self):
-        self.environment = load(".ai/config/development/ryeos/worker-environment.yaml")
+        self.environment = load(".ryeos/config/development/ryeos/worker-environment.yaml")
 
     def test_development_profile_admits_the_verified_native_build_file_limit(self):
-        profile = load("bundles/.ai/node/init/profiles/development.yaml")
+        profile = load("bundles/.ryeos/node/init/profiles/development.yaml")
         # Native utility production exercised this finite descriptor ceiling;
         # Zig's libc build exceeds the former 1024 limit before linking.
         self.assertEqual(profile["policies"]["isolation"]["policy"]["limits"]["open_files"],
                          4096)
 
     def test_graph_owned_product_inputs_fit_the_signed_kind_contract(self):
-        kind = load("bundles/graph/.ai/node/engine/kinds/graph/graph.kind-schema.yaml")
+        kind = load("bundles/graph/.ryeos/node/engine/kinds/graph/graph.kind-schema.yaml")
         contract = kind["execution"]["external_content"]
         self.assertEqual(contract["max_declarations"], 4)
         for name in ("authoring-environment-production", "authoring-built-utilities-production",
                      "gnu-python-production"):
-            graph = load(f".ai/graphs/ryeos/development/{name}.yaml")
+            graph = load(f".ryeos/graphs/ryeos/development/{name}.yaml")
             slots = graph["external_product_slots"]
             self.assertLessEqual(len(slots) + len(graph.get("external_content", [])),
                                  contract["max_declarations"])
@@ -64,7 +64,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
                                          contract["large_content"]["max_total_bytes"])
 
     def test_root_composes_authoring_product_and_protocol_ingress_not_child_compiler(self):
-        baseline = load("bundles/codex/.ai/config/codex/environments/authoring.yaml")
+        baseline = load("bundles/codex/.ryeos/config/codex/environments/authoring.yaml")
         self.assertEqual(self.environment["schema"], "ryeos.worker_environment.v7")
         self.assertEqual(self.environment["schema"], baseline["schema"])
         self.assertEqual(self.environment["worker_ref"], baseline["worker_ref"])
@@ -87,7 +87,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
         self.assertIsNone(baseline["workload_client"])
 
     def test_native_runtime_adoption_requires_the_independent_bundle_policy(self):
-        products = load("bundles/environment-qualification/.ai/config/development/ryeos/authoring-environment-products.yaml")
+        products = load("bundles/environment-qualification/.ryeos/config/development/ryeos/authoring-environment-products.yaml")
         relationships = {item["name"]: item for item in
                          products["product_relationships"]["relationships"]}
         verifier = relationships["runtime_to_native_authoring_qualification"]
@@ -111,17 +111,17 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
     def test_installed_native_verifier_ships_its_product_relationships(self):
         """Projectless verification must resolve both selected slots from environment-qualification."""
         for name in ("authoring-environment-products", "authoring-prepared-input-products"):
-            installed = load(f"bundles/environment-qualification/.ai/config/development/ryeos/{name}.yaml")
+            installed = load(f"bundles/environment-qualification/.ryeos/config/development/ryeos/{name}.yaml")
             self.assertEqual(installed["product_relationships"]["schema"],
                              "ryeos.product_relationships.v1")
             self.assertTrue(installed["product_relationships"]["relationships"])
-            self.assertFalse((ROOT / f".ai/config/development/ryeos/{name}.yaml").exists(),
+            self.assertFalse((ROOT / f".ryeos/config/development/ryeos/{name}.yaml").exists(),
                              "project must not carry a competing copy")
 
     def test_installed_native_verifier_runtime_is_projectless(self):
         """Qualification consumes sealed products and must not require a project."""
         runtime = load(
-            "bundles/environment-qualification/.ai/tools/ryeos/environments/qualification/"
+            "bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification/"
             "native-authoring/runtime.yaml")
         self.assertNotIn("${project_path}", runtime["config"]["args"])
         source = next(arg["literal"] for arg in runtime["config"]["args"]
@@ -137,7 +137,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
             "cargo-build", "cargo-check", "cargo-test", "format-check", "format-file", "platform-inspect")])
         for route in routes:
             self.assertTrue(route["item_ref"].startswith("tool:ryeos/development/"))
-            tool = load(".ai/tools/" + route["item_ref"].removeprefix("tool:") + ".yaml")
+            tool = load(".ryeos/tools/" + route["item_ref"].removeprefix("tool:") + ".yaml")
             self.assertEqual(route["workspace_access"], tool["workspace_access"])
             self.assertEqual(route["effect_classes"], [tool["effects"]])
             self.assertEqual(route["ref_bindings"], {})
@@ -150,7 +150,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
 
     def test_project_bounds_fit_explicit_development_node_ceiling(self):
         request = self.environment["workload_client"]
-        policy = load("bundles/.ai/node/init/profiles/development.yaml")["policies"]["execution"]["workload_client"]
+        policy = load("bundles/.ryeos/node/init/profiles/development.yaml")["policies"]["execution"]["workload_client"]
         self.assertEqual(request["protocol"], policy["protocol"])
         for bound in ("max_in_flight", "max_invocations_per_boot", "max_lifetime_seconds"):
             self.assertGreater(request[bound], 0)
@@ -158,7 +158,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
         self.assertLessEqual(len(request["executions"]), policy["max_executions"])
 
     def test_vendor_uses_exact_inputs_without_network_or_host_cargo(self):
-        tool = load(".ai/tools/ryeos/development/cargo-vendor.yaml")
+        tool = load(".ryeos/tools/ryeos/development/cargo-vendor.yaml")
         self.assertEqual(tool["config"]["command"], "realization:platform/rust/bin/cargo")
         self.assertEqual(tool["filesystem_authority"], "captured_execution")
         self.assertEqual(tool["network_authority"], "isolated")
@@ -170,7 +170,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
             "digest": "b74b15f0877a2c4941e8bb5660b9f827091aeeb2b2a50b00311101c903895c00",
             "mount_root": "execution_runtime", "mount": "platform",
         }])
-        producer = load(".ai/graphs/ryeos/development/cargo-vendor-production.yaml")
+        producer = load(".ryeos/graphs/ryeos/development/cargo-vendor-production.yaml")
         self.assertEqual(producer["external_product_slots"], [{
             "id": "registry-inputs",
             "relationship_ref": "config:development/ryeos/registry-products",
@@ -192,18 +192,18 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
             producer["config"]["nodes"]["retain_lock"]["action"]["item_id"],
             "tool:ryeos/development/cargo-vendor-finalize/run",
         )
-        finalizer = ROOT / ".ai/tools/ryeos/development/cargo-vendor-finalize/run.py"
+        finalizer = ROOT / ".ryeos/tools/ryeos/development/cargo-vendor-finalize/run.py"
         finalizer_source = finalizer.read_text()
         self.assertIn("#   category: ryeos/development/cargo-vendor-finalize", finalizer_source)
         self.assertIn("#   executor_id: tool:ryeos/development/authoring-environment-production/runtime",
                       finalizer_source)
         self.assertIn("#     type: strict_signed_project_bundle", finalizer_source)
         self.assertIn("#     bundle_name: environment-qualification", finalizer_source)
-        intent_path = "bundles/environment-qualification/.ai/config/development/ryeos/cargo-vendor-lock-intent.yaml"
+        intent_path = "bundles/environment-qualification/.ryeos/config/development/ryeos/cargo-vendor-lock-intent.yaml"
         self.assertIn("#     config_path: " + intent_path, finalizer_source)
         self.assertRegex(load(intent_path)["expected_sha256"], r"^[0-9a-f]{64}$")
         self.assertIn('OUTPUT = Path("products/cargo-vendor/Cargo.lock")', finalizer_source)
-        execution = load(".ai/config/execution/execution.yaml")["items"]
+        execution = load(".ryeos/config/execution/execution.yaml")["items"]
         self.assertEqual(execution["graph"]["ryeos/development/cargo-vendor-production"]["timeout"], 360)
         self.assertEqual(execution["tool"]["ryeos/development/cargo-vendor-finalize/run"]["timeout"], 60)
         args = tool["config"]["args"]
@@ -212,13 +212,13 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
         self.assertEqual(args[-1], "products/cargo-vendor")
         self.assertEqual(tool["env_config"]["env"]["PATH"], "")
         self.assertEqual(tool["config"]["env"]["CARGO_HOME"], "/tmp/cargo")
-        execution = load(".ai/config/execution/execution.yaml")
+        execution = load(".ryeos/config/execution/execution.yaml")
         self.assertEqual(execution["items"]["tool"]["ryeos/development/cargo-vendor"]["timeout"],
                          tool["config"]["timeout_secs"])
         # Provisioning is operator-driven, not silently added to root worker grants.
         self.assertNotIn("tool:ryeos/development/cargo-vendor",
                          [route["item_ref"] for route in self.environment["workload_client"]["executions"]])
-        products = load(".ai/config/development/ryeos/cargo-vendor-products.yaml")
+        products = load(".ryeos/config/development/ryeos/cargo-vendor-products.yaml")
         self.assertEqual(
             {relationship["consumer"]["declaration_id"]
              for relationship in products["product_relationships"]["relationships"]},
@@ -226,7 +226,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
         )
 
     def test_development_closure_policy_covers_observed_vendor_artifact(self):
-        policies = load("bundles/.ai/node/init/profiles/development.yaml")["policies"]
+        policies = load("bundles/.ryeos/node/init/profiles/development.yaml")["policies"]
         policy = policies["object_closure"]
         # Observed complete vendor output, not an engine/compiler special case.
         # The registered Rust compiler separately validates protocol and encoded
@@ -241,12 +241,12 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
         )
 
     def test_platform_reproduction_is_an_offline_named_product(self):
-        producer = load(".ai/graphs/ryeos/development/platform-production.yaml")
-        products = load(".ai/config/development/ryeos/platform-products.yaml")
+        producer = load(".ryeos/graphs/ryeos/development/platform-production.yaml")
+        products = load(".ryeos/config/development/ryeos/platform-products.yaml")
         self.assertEqual(producer["product_recipe"],
                          "config:development/ryeos/platform-products")
         self.assertEqual(products["build_products"]["products"][0]["name"], "platform")
-        tool_text = (ROOT / ".ai/tools/ryeos/development/platform-production/assemble.py").read_text()
+        tool_text = (ROOT / ".ryeos/tools/ryeos/development/platform-production/assemble.py").read_text()
         self.assertIn("#   network_authority: isolated", tool_text)
         self.assertIn("#   filesystem_authority: captured_execution", tool_text)
         self.assertIn("digest: b74b15f0877a2c4941e8bb5660b9f827091aeeb2b2a50b00311101c903895c00",
@@ -268,7 +268,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
 
     def test_stage0_acquisition_is_retained_input_not_compiler_production(self):
         products = load(
-            ".ai/config/development/ryeos/stage0-acquisition-products.yaml")
+            ".ryeos/config/development/ryeos/stage0-acquisition-products.yaml")
         declaration, = products["build_products"]["products"]
         self.assertEqual(products["build_products"]["output_roots"], [])
         self.assertEqual(declaration, {
@@ -289,7 +289,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
         self.assertEqual(products["product_relationships"]["relationships"], [])
 
         capture = load(
-            ".ai/graphs/ryeos/development/stage0-acquisition-capture.yaml")
+            ".ryeos/graphs/ryeos/development/stage0-acquisition-capture.yaml")
         self.assertEqual(capture["product_recipe"],
                          "config:development/ryeos/stage0-acquisition-products")
         self.assertEqual(capture["requires"]["capabilities"]["declared"], [
@@ -306,18 +306,18 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
         self.assertNotIn("action", node)
 
     def test_producer_timeouts_survive_project_execution_config_precedence(self):
-        execution = load(".ai/config/execution/execution.yaml")["items"]["tool"]
-        runtime = load(".ai/tools/ryeos/development/authoring-environment-production/runtime.yaml")
+        execution = load(".ryeos/config/execution/execution.yaml")["items"]["tool"]
+        runtime = load(".ryeos/tools/ryeos/development/authoring-environment-production/runtime.yaml")
         for operation in ("prepare", "assemble", "verify"):
             self.assertEqual(execution["ryeos/development/authoring-environment-production/" + operation]["timeout"],
                              runtime["config"]["timeout_secs"])
 
     def test_cargo_operations_are_bounded_offline_children_not_ambient_builds(self):
-        execution = load(".ai/config/execution/execution.yaml")["items"]["tool"]
+        execution = load(".ryeos/config/execution/execution.yaml")["items"]["tool"]
         linker_flags = []
         for operation in ("check", "build", "test"):
             ref = "ryeos/development/cargo-" + operation
-            tool = load(".ai/tools/" + ref + ".yaml")
+            tool = load(".ryeos/tools/" + ref + ".yaml")
             self.assertEqual(tool["executor_id"], "@subprocess")
             self.assertEqual(tool["execution_protocol"], "protocol:ryeos/core/opaque")
             self.assertEqual(tool["workspace_access"], "immutable_current_generation")
@@ -362,7 +362,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
         self.assertIn("-C link-arg=$platform/lib/libc_nonshared.a", probe)
 
     def test_complete_distribution_has_its_own_nonexecutable_retention_consumer(self):
-        distribution = load(".ai/config/development/ryeos/authoring-distribution.yaml")
+        distribution = load(".ryeos/config/development/ryeos/authoring-distribution.yaml")
         self.assertNotIn("executor_id", distribution)
         artifact = distribution["external_content"][0]
         self.assertEqual(artifact["id"], "distribution")
@@ -373,7 +373,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
 
     def test_production_graph_is_closed_sequential_and_fail_fast(self):
         prefix = "ryeos/development/authoring-environment-production"
-        graph = load(".ai/graphs/" + prefix + ".yaml")
+        graph = load(".ryeos/graphs/" + prefix + ".yaml")
         config = graph["config"]
         self.assertEqual(config["start"], "assemble")
         self.assertEqual(config["max_steps"], 3)
@@ -400,12 +400,12 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
         self.assertEqual(config["nodes"]["done"], {
             "node_type": "return", "output": {
                 "assembly": "${state.assembly}", "verification": "${state.verification}"}})
-        execution = load(".ai/config/execution/execution.yaml")["items"]
+        execution = load(".ryeos/config/execution/execution.yaml")["items"]
         self.assertGreater(execution["graph"][prefix]["timeout"], sum(
             execution["tool"][prefix + "/" + operation]["timeout"]
             for operation in ("assemble", "verify")))
         for manifest in ("manifest.source.yaml", "manifest.yaml"):
-            self.assertIn("graph", load(".ai/" + manifest)["requires_kinds"])
+            self.assertIn("graph", load(".ryeos/" + manifest)["requires_kinds"])
 
     def test_production_inputs_use_exact_product_relationships_and_graph_slots(self):
         cases = [
@@ -457,7 +457,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
                 self.assertEqual(relationship["required_product"]["storage"], "large_content")
                 self.assertEqual(relationship["qualification"], {
                     "policy_ref": None, "required_claims": []})
-                graph = load(f".ai/graphs/ryeos/development/{case['consumer_graph']}.yaml")
+                graph = load(f".ryeos/graphs/ryeos/development/{case['consumer_graph']}.yaml")
                 slot = next(entry for entry in graph["external_product_slots"]
                             if entry["id"] == case["declaration"])
                 self.assertEqual(slot, {
@@ -467,7 +467,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
                     "mount_root": "execution_runtime", "mount": case["mount"]})
 
     def test_selected_inputs_replace_only_the_corresponding_literal_leaf_pins(self):
-        owner = ROOT / ".ai/tools/ryeos/development/authoring-environment-production"
+        owner = ROOT / ".ryeos/tools/ryeos/development/authoring-environment-production"
         for operation in ("assemble.py", "verify.py"):
             source = (owner / operation).read_text()
             self.assertNotIn("digest: cc090b3d53dd41c0", source)
@@ -495,7 +495,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
         for producer, expected in cases.items():
             with self.subTest(producer=producer):
                 wrapper = load(
-                    f".ai/graphs/ryeos/development/{producer}-recorded.yaml")
+                    f".ryeos/graphs/ryeos/development/{producer}-recorded.yaml")
                 schema = wrapper["config"]["config_schema"]
                 self.assertEqual(schema["required"], [name for name, _ in expected])
                 for parameter, declaration in expected:
@@ -541,7 +541,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
     def test_production_graph_leaves_use_same_exact_inputs_and_opaque_protocol(self):
         leaves = []
         for operation in ("assemble", "verify"):
-            source = (ROOT / ".ai/tools/ryeos/development/authoring-environment-production" /
+            source = (ROOT / ".ryeos/tools/ryeos/development/authoring-environment-production" /
                       (operation + ".py")).read_text()
             header = "\n".join(line[2:] for line in source.splitlines()
                                if line.startswith("# ") and not line.startswith("# ryeos:signed:"))
@@ -556,7 +556,7 @@ class DevelopmentEnvironmentTests(unittest.TestCase):
             self.assertEqual(leaves[0][field], leaves[1][field])
 
     def test_python_runtime_uses_admitted_prefix_not_protected_environment(self):
-        runtime = load(".ai/tools/ryeos/development/authoring-environment-production/runtime.yaml")
+        runtime = load(".ryeos/tools/ryeos/development/authoring-environment-production/runtime.yaml")
         self.assertEqual(runtime["source_scope"]["location"], "item_directory")
         self.assertEqual(runtime["source_scope"]["load_roots"], ["item_directory"])
         for environment in (runtime["config"]["env"], runtime["env_config"]["env"],

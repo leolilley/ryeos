@@ -1,7 +1,7 @@
 //! Authorize an HTTP client to call the daemon's authenticated endpoints.
 //!
 //! Writes a node-signed authorized-key TOML to
-//! `<app_root>/.ai/node/auth/authorized_keys/<fp>.toml`.
+//! `<app_root>/.ryeos/node/auth/authorized_keys/<fp>.toml`.
 //!
 //! The daemon's auth loader reads these files at startup (and on hot-reload).
 //! Each file must be signed by the node identity key.
@@ -162,7 +162,7 @@ pub enum AuthorizeClientSubject {
 
 /// Parameters for the authorize-client action.
 pub struct AuthorizeClientParams {
-    /// App root directory (contains `.ai/node/identity/`).
+    /// App root directory (contains `.ryeos/node/identity/`).
     pub app_root: PathBuf,
     /// Client public key as raw 32-byte Ed25519 verifying key.
     pub public_key: VerifyingKey,
@@ -659,7 +659,7 @@ pub fn mint_admission_token_with_policy(
     let label = params.label.clone();
     let token_dir = params
         .app_root
-        .join(".ai")
+        .join(".ryeos")
         .join("node")
         .join("admission")
         .join("tokens");
@@ -739,7 +739,7 @@ mod tests {
         token_ttl_secs: u64,
         key: &lillux::crypto::SigningKey,
     ) {
-        let path = app_root.join(".ai/node/policies/hosted.yaml");
+        let path = app_root.join(".ryeos/node/policies/hosted.yaml");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let ttl = if admission_enabled {
             format!("admission_token_ttl_secs: {token_ttl_secs}\n")
@@ -757,7 +757,7 @@ admission_enabled: {admission_enabled}
     }
 
     fn write_node_bootstrap(app_root: &std::path::Path, fallback_key: &lillux::crypto::SigningKey) {
-        let identity_dir = app_root.join(".ai/node/identity");
+        let identity_dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&identity_dir).unwrap();
         let identity_path = identity_dir.join("private_key.pem");
         let node_identity = if identity_path.exists() {
@@ -1228,7 +1228,7 @@ admission_enabled: {admission_enabled}
                 .collect::<String>()
         };
         let body = format!("schema: 1\nclasses:{classes}");
-        let path = app_root.join(".ai/node/policies/membership.yaml");
+        let path = app_root.join(".ryeos/node/policies/membership.yaml");
         std::fs::write(path, lillux::signature::sign_content(&body, key, "#", None)).unwrap();
     }
 
@@ -1354,7 +1354,7 @@ admission_enabled: {admission_enabled}
             format!("{error:#}").contains("membership_class_unknown"),
             "{error:#}"
         );
-        let tokens = tmp.path().join(".ai/node/admission/tokens");
+        let tokens = tmp.path().join(".ryeos/node/admission/tokens");
         assert!(
             !tokens.exists() || std::fs::read_dir(tokens).unwrap().next().is_none(),
             "a refused mint must leave no token file"

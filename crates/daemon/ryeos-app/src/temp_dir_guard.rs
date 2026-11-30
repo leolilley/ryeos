@@ -1029,7 +1029,7 @@ pub fn admitted_input_workspace_thread_ids(
 }
 
 /// Create one durable runtime-workspace root through the same pinned
-/// `.ai/state/cache/executions` authority consumed by the isolation runtime.
+/// `.ryeos/state/cache/executions` authority consumed by the isolation runtime.
 /// The caller retains this original view slot through its execution owner and
 /// pool borrowers. Before durable reservation it rolls back; after reservation
 /// preserve it for explicit cleanup. Never disarm it merely because Create

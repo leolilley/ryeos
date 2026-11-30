@@ -438,7 +438,7 @@ impl RemotePinArguments {
 #[serde(deny_unknown_fields)]
 pub struct BundleReplaceArguments {
     pub name: String,
-    /// Keep the installed `.ai/bin`, `.ai/objects` and `.ai/refs` when the
+    /// Keep the installed `.ryeos/bin`, `.ryeos/objects` and `.ryeos/refs` when the
     /// archive omits them.
     #[serde(default)]
     pub preserve_runtime_artifacts: bool,
@@ -1595,7 +1595,7 @@ pub struct ProjectRegistrationArguments {
     /// Absolute checkout path; the node canonicalizes it.
     pub path: String,
     /// The project name. Register defaults it to the name the checkout's
-    /// `.ai/manifest.yaml` declares and requires the two to agree.
+    /// `.ryeos/manifest.yaml` declares and requires the two to agree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The owner principal, `pid:v1:<64 lowercase hex>`; defaults to the

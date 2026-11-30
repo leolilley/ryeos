@@ -1,0 +1,10 @@
+# ryeos:signed:2026-11-24T20:26:05Z:c5bd85d386df5804cb9e0ce4b0a5b5332dbe7dbd48ffa1bf3f653381b1aa7620:b90509/qWHBmDWzGqR18cuXiBcgJdGmHEoC4DtbBmMskDIRfrD3QzEUJLSA6S529tO+9sD4LoDWhyXwO92DLCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: node.machine.declare
+required_caps: ["ryeos.execute.service.node/machine/declare"]
+schema:
+  label: string
+  members: string[]
+description: "Declare that these nodes (site ids) are one machine, as a node-signed record under .ryeos/node/machines. The declaration is the operator's word, graded declared: no node admits anything on it. Only the configured local operator may declare. A node can be on one machine only."
+# Only the configured local operator may declare a machine.
+disclosure: {}

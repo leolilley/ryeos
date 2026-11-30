@@ -641,7 +641,7 @@ fn copy_member(app: &Path, cas: &lillux::CasStore, file: &ManifestFile, to: &Pat
             .get_blob_bounded(blob, 512 * 1024 * 1024)?
             .with_context(|| format!("blob {blob} is not in the node's CAS"))?,
         (None, Some(large)) => {
-            let state = lillux::PinnedDirectory::open(&app.join(".ai/state"))?
+            let state = lillux::PinnedDirectory::open(&app.join(".ryeos/state"))?
                 .context("node has no runtime state directory")?;
             let store = ryeos_state::LargeObjectStore::open_under(&state)?
                 .context("node has no large-object store")?;
@@ -655,8 +655,8 @@ fn copy_member(app: &Path, cas: &lillux::CasStore, file: &ManifestFile, to: &Pat
 }
 
 fn find_bundle_member(app: &Path, name: &str, sha256: &str) -> Result<PathBuf> {
-    for bundle in std::fs::read_dir(app.join(".ai/bundles"))? {
-        let bin = bundle?.path().join(".ai/bin");
+    for bundle in std::fs::read_dir(app.join(".ryeos/bundles"))? {
+        let bin = bundle?.path().join(".ryeos/bin");
         let Ok(targets) = std::fs::read_dir(&bin) else {
             continue;
         };
@@ -673,7 +673,7 @@ fn find_bundle_member(app: &Path, name: &str, sha256: &str) -> Result<PathBuf> {
 /// The node's selected products, as the binding and its bundles name them.
 fn run_node(app: &Path, binding_id: &str, host: &Path) -> Result<LoopbackOutcome> {
     let text = std::fs::read_to_string(
-        app.join(".ai/node/external_execution")
+        app.join(".ryeos/node/external_execution")
             .join(format!("{binding_id}.yaml")),
     )?;
     let body: String = text
@@ -688,7 +688,7 @@ fn run_node(app: &Path, binding_id: &str, host: &Path) -> Result<LoopbackOutcome
             .map(str::to_owned)
             .with_context(|| format!("binding has no {name}"))
     };
-    let cas = lillux::CasStore::new(app.join(".ai/state/objects"));
+    let cas = lillux::CasStore::new(app.join(".ryeos/state/objects"));
     let inputs = tempfile::Builder::new()
         .prefix("guest-relay-loopback-node-")
         .tempdir_in(work_parent())?;
@@ -713,7 +713,7 @@ fn run_node(app: &Path, binding_id: &str, host: &Path) -> Result<LoopbackOutcome
 
     // The binding's requirement as its signed worker profile declares it.
     let profile_document: serde_json::Value = serde_json::from_slice(&std::fs::read(
-        app.join(".ai/bundles/codex/.ai/workers/codex/lib/hosted/external-authoring.profile.json"),
+        app.join(".ryeos/bundles/codex/.ryeos/workers/codex/lib/hosted/external-authoring.profile.json"),
     )?)?;
     let mut requirement: ExternalCandidateRequirement =
         serde_json::from_value(profile_document["external_candidate"].clone())?;

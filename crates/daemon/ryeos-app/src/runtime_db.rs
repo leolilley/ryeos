@@ -25466,7 +25466,7 @@ mod tests {
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
         );
-        let ledger = tmp.path().join(".ai/node/offline-reset-quota");
+        let ledger = tmp.path().join(".ryeos/node/offline-reset-quota");
         let record = fs::read_dir(&ledger)
             .unwrap()
             .next()
@@ -25480,7 +25480,7 @@ mod tests {
         let name = value["destinations"][1]["directory_name"].as_str().unwrap();
         let expected = tmp
             .path()
-            .join(".ai/node/offline-reset-inspections")
+            .join(".ryeos/node/offline-reset-inspections")
             .join(name);
         assert!(
             !expected.exists(),
@@ -31108,7 +31108,7 @@ mod tests {
                 "access": "read_write",
                 "authorized_write_namespaces": ["project"],
                 "confinement": {
-                    "denied_control_paths": [".ai"],
+                    "denied_control_paths": [".ryeos"],
                     "symlink_policy": "descriptor_rooted_no_escape"
                 }
             }
@@ -31206,7 +31206,7 @@ mod tests {
                     "live_access": {
                         "access": "read_write",
                         "authorized_write_namespaces": ["project"],
-                        "denied_control_paths": [".ai"],
+                        "denied_control_paths": [".ryeos"],
                         "symlink_policy": "descriptor_rooted_no_escape"
                     }
                 }
@@ -35456,7 +35456,7 @@ mod tests {
             "live_access": {
                 "access": "read_write",
                 "authorized_write_namespaces": ["project"],
-                "denied_control_paths": [".ai"],
+                "denied_control_paths": [".ryeos"],
                 "symlink_policy": "descriptor_rooted_no_escape"
             },
             "environment": { "kind": "none" },
@@ -35519,7 +35519,7 @@ mod tests {
                         "item_authored": {
                             "node_policy": {
                                 "signed_config": {
-                                    "path": ".ai/node/policies/thread_history.yaml",
+                                    "path": ".ryeos/node/policies/thread_history.yaml",
                                     "space": "node"
                                 }
                             }

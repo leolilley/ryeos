@@ -152,7 +152,7 @@ spend_authority:
   output_per_million: "0"
 "#
     };
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -178,7 +178,7 @@ schemas:
 }
 
 pub fn plant_routing(root: &Path, context_window: u64, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         "tiers:\n  general:\n    provider: stub\n    model: stub-model\n    context_window: {context_window}\n"
@@ -189,7 +189,7 @@ pub fn plant_routing(root: &Path, context_window: u64, signer: &SigningKey) -> a
 }
 
 pub fn plant_execution(root: &Path, yaml: &str, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let signed = lillux::signature::sign_content(yaml, signer, "#", None);
     std::fs::write(dir.join("execution.yaml"), signed)?;
@@ -199,7 +199,7 @@ pub fn plant_execution(root: &Path, yaml: &str, signer: &SigningKey) -> anyhow::
 /// Plant the directive runtime's continuation config (the context threshold,
 /// the carry bounds and the compaction policy) in the project.
 pub fn plant_continuation(root: &Path, yaml: &str, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let signed = lillux::signature::sign_content(yaml, signer, "#", None);
     std::fs::write(dir.join("continuation.yaml"), signed)?;
@@ -226,7 +226,7 @@ tool_preload: false
     )
 }
 
-/// A python tool under `.ai/tools/<name>/<name>.py` whose body is `code`.
+/// A python tool under `.ryeos/tools/<name>/<name>.py` whose body is `code`.
 pub fn plant_python_tool(
     root: &Path,
     name: &str,
@@ -254,7 +254,7 @@ fn plant_python_tool_on(
     code: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(format!(".ai/tools/{name}"));
+    let dir = root.join(format!(".ryeos/tools/{name}"));
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"#!/usr/bin/env python3
@@ -364,7 +364,7 @@ pub fn plant_directive_with(
             format!("  reasoning:\n{body}")
         })
         .unwrap_or_default();
-    let path = root.join(".ai/directives/probe/run.md");
+    let path = root.join(".ryeos/directives/probe/run.md");
     std::fs::create_dir_all(path.parent().expect("directive parent"))?;
     let limits = limits
         .map(|(turns, calls)| format!("limits:\n  turns: {turns}\n  tool_calls: {calls}\n"))
@@ -563,7 +563,7 @@ impl Rig {
 /// rollover begins 180 s after the daemon starts. The window must exceed the
 /// margin plus the cleanup occupancy the reservation requires.
 pub fn lengthen_short_service_window(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
-    let path = state_path.join(".ai/node/policies/native_capacity.yaml");
+    let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
     let mut policy: serde_yaml::Value = serde_yaml::from_str(&body)?;
@@ -925,9 +925,9 @@ pub fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Plant a signed graph under `.ai/graphs/<name>.yaml` in the rig's project.
+/// Plant a signed graph under `.ryeos/graphs/<name>.yaml` in the rig's project.
 pub fn plant_graph(rig: &Rig, name: &str, body: &str) -> anyhow::Result<()> {
-    let dir = rig.project.path().join(".ai/graphs");
+    let dir = rig.project.path().join(".ryeos/graphs");
     std::fs::create_dir_all(&dir)?;
     let signed = lillux::signature::sign_content(body, &rig.publisher, "#", None);
     std::fs::write(dir.join(format!("{name}.yaml")), signed)?;

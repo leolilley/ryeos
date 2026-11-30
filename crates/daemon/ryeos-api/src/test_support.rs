@@ -158,13 +158,13 @@ fn build_live_bundle_engine() -> ryeos_engine::engine::Engine {
     let workflow_bundles = ryeos_engine::test_support::workflow_bundle_roots();
     let ryeos_ui_bundle = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui");
 
-    let mut kind_roots = vec![core_bundle.join(".ai/node/engine/kinds")];
+    let mut kind_roots = vec![core_bundle.join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         workflow_bundles
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
-    kind_roots.push(ryeos_ui_bundle.join(".ai/node/engine/kinds"));
+    kind_roots.push(ryeos_ui_bundle.join(".ryeos/node/engine/kinds"));
     let kinds =
         KindRegistry::load_base(&kind_roots, &trust_store).expect("load live kind registry");
 

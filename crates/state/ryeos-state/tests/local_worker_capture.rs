@@ -69,13 +69,13 @@ fn shipped_local_worker_pins_the_production_capture_digest() {
         .nth(3)
         .expect("ryeos-state lives below the repository root");
     let worker_root =
-        repository.join("bundles/local-inference/.ai/workers/local-inference/lib/local-tinygrad");
+        repository.join("bundles/local-inference/.ryeos/workers/local-inference/lib/local-tinygrad");
     let observed = captured_directory_digest(&worker_root);
 
     for profile in ["qwen3-0.6b-cpu-4096", "qwen3-0.6b-cpu-2048"] {
         let worker_item = std::fs::read_to_string(
             repository
-                .join("bundles/local-inference/.ai/workers/local-inference")
+                .join("bundles/local-inference/.ryeos/workers/local-inference")
                 .join(format!("{profile}.yaml")),
         )
         .unwrap();
@@ -110,7 +110,7 @@ fn activation_fixture_matches_every_sourceless_worker_realization() {
     for profile in ["qwen3-0.6b-cpu-4096", "qwen3-0.6b-cpu-2048"] {
         let worker_item = std::fs::read_to_string(
             repository
-                .join("bundles/local-inference/.ai/workers/local-inference")
+                .join("bundles/local-inference/.ryeos/workers/local-inference")
                 .join(format!("{profile}.yaml")),
         )
         .unwrap();
@@ -132,7 +132,7 @@ fn activation_fixture_matches_every_sourceless_worker_realization() {
             serde_yaml::from_str(&lillux::signature::strip_signature_lines(
                 &std::fs::read_to_string(
                     repository
-                        .join("bundles/local-inference/.ai/config/ryeos-runtime")
+                        .join("bundles/local-inference/.ryeos/config/ryeos-runtime")
                         .join(format!("{profile}-activation.yaml")),
                 )
                 .unwrap(),

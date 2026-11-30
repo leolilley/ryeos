@@ -33,11 +33,11 @@ impl Fixture {
             Ok(())
         };
         write(
-            ".ai/manifest.yaml",
+            ".ryeos/manifest.yaml",
             "name: evaluator-fixture\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
         )?;
         write(
-            ".ai/graphs/evaluator-fixture/check.yaml",
+            ".ryeos/graphs/evaluator-fixture/check.yaml",
             r#"version: '1.0.0'
 category: evaluator-fixture
 description: Finite evaluator admission fixture
@@ -53,7 +53,7 @@ config:
 "#,
         )?;
         write(
-            ".ai/tools/evaluator-fixture/check.yaml",
+            ".ryeos/tools/evaluator-fixture/check.yaml",
             r#"version: '1.0.0'
 category: evaluator-fixture
 description: Flat evaluator admission fixture
@@ -89,11 +89,11 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
             ),
             trusted_signer(key.verifying_key(), "evaluator fixture"),
         ]);
-        let mut kind_roots = vec![core.join(".ai/node/engine/kinds")];
+        let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
         kind_roots.extend(
             workflow
                 .iter()
-                .map(|root| root.join(".ai/node/engine/kinds")),
+                .map(|root| root.join(".ryeos/node/engine/kinds")),
         );
         let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_roots, &trust)?;
         let (parsers, _) =

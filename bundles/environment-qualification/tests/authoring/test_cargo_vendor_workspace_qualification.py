@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 
-TOOL = Path(__file__).resolve().parents[4] / "bundles/environment-qualification/.ai/tools/ryeos/environments/qualification/cargo-vendor.py"
+TOOL = Path(__file__).resolve().parents[4] / "bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification/cargo-vendor.py"
 SPEC = importlib.util.spec_from_file_location("vendor_workspace_qualification", TOOL)
 VENDOR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VENDOR)
@@ -20,7 +20,7 @@ SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 
 class VendorWorkspaceQualificationTests(unittest.TestCase):
     def test_release_authority_preserves_nested_vendor_target_sources(self):
-        profile = TOOL.parents[7] / "bundles/.ai/node/init/profiles/release-authority.yaml"
+        profile = TOOL.parents[7] / "bundles/.ryeos/node/init/profiles/release-authority.yaml"
         text = profile.read_text()
         self.assertIn('      - "/target/"', text)
         self.assertNotIn('      - "target/"', text)

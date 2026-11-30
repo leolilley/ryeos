@@ -11,7 +11,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 official_fp="$("$root/scripts/release/official-publisher-fingerprint.sh")"
 source_dir="$tmp/source"
-mkdir -p "$source_dir/.ai"
+mkdir -p "$source_dir/.ryeos"
 
 write_trust_doc() {
     local path="$1"
@@ -23,15 +23,15 @@ owner = "ryeos-official"
 EOF
 }
 
-write_trust_doc "$source_dir/.ai/PUBLISHER_TRUST.toml"
+write_trust_doc "$source_dir/.ryeos/PUBLISHER_TRUST.toml"
 # shellcheck source=scripts/pkg/bundle-sets.sh
 source "$root/scripts/pkg/bundle-sets.sh"
 while IFS= read -r bundle; do
-    mkdir -p "$source_dir/$bundle/.ai"
-    printf 'name: %s\n' "$bundle" > "$source_dir/$bundle/.ai/manifest.yaml"
+    mkdir -p "$source_dir/$bundle/.ryeos"
+    printf 'name: %s\n' "$bundle" > "$source_dir/$bundle/.ryeos/manifest.yaml"
     write_trust_doc "$source_dir/$bundle/PUBLISHER_TRUST.toml"
 done < <(ryeos_release_archive_bundle_names)
-mkdir -p "$source_dir/.ai/node/init/profiles"
+mkdir -p "$source_dir/.ryeos/node/init/profiles"
 while IFS= read -r node_init_profile; do
     {
         printf 'schema: 1\nexact_bundles:\n'
@@ -41,7 +41,7 @@ while IFS= read -r node_init_profile; do
         # below is its type oracle; production packaging uses the real release
         # binary and therefore the live Rust node-policy registry/cardinalities.
         printf '%s\n' 'policies:' '  fixture_policy:' '    schema: 1'
-    } > "$source_dir/.ai/node/init/profiles/$node_init_profile.yaml"
+    } > "$source_dir/.ryeos/node/init/profiles/$node_init_profile.yaml"
 done < <(ryeos_node_init_profile_names)
 
 fake_ryeos="$tmp/ryeos"
@@ -72,7 +72,7 @@ while (( $# > 0 )); do
         *) echo "unexpected init argument: $1" >&2; exit 2 ;;
     esac
 done
-[[ -n "$app_root" && -n "$source_dir" && -d "$source_dir/.ai" ]]
+[[ -n "$app_root" && -n "$source_dir" && -d "$source_dir/.ryeos" ]]
 [[ "$substrate_digest" == "sha256:$(printf '0%.0s' {1..64})" ]]
 [[ "$substrate_protocol" == 1 ]]
 # The real gate refuses an app root outside the verification root's storage.
@@ -87,7 +87,7 @@ case "$node_profile" in
     *) [[ "$host_class" == local_unconfined ]] ;;
 esac
 if [[ -n "$node_profile" ]]; then
-    profile="$source_dir/.ai/node/init/profiles/$node_profile.yaml"
+    profile="$source_dir/.ryeos/node/init/profiles/$node_profile.yaml"
     [[ -f "$profile" ]]
     expected_bundles="$(
         sed -n '/^exact_bundles:/,/^policies:/p' "$profile" \
@@ -95,19 +95,19 @@ if [[ -n "$node_profile" ]]; then
             | sort
     )"
     actual_bundles="$(
-        find "$source_dir" -mindepth 1 -maxdepth 1 -type d -exec test -d '{}/.ai' \; -printf '%f\n' \
+        find "$source_dir" -mindepth 1 -maxdepth 1 -type d -exec test -d '{}/.ryeos' \; -printf '%f\n' \
             | sort
     )"
     # Init ignores bundles outside the profile, so the profile's members must
     # all be present but extras are allowed.
     [[ -n "$expected_bundles" ]]
     [[ -z "$(comm -23 <(printf '%s\n' "$expected_bundles") <(printf '%s\n' "$actual_bundles"))" ]]
-    mkdir -p "$app_root/.ai/node/policies"
+    mkdir -p "$app_root/.ryeos/node/policies"
     # Real init writes the signed operator-sections record in every
     # generation it publishes.
-    printf 'sections: []\n' > "$app_root/.ai/node/policies/_operator-sections.yaml"
+    printf 'sections: []\n' > "$app_root/.ryeos/node/policies/_operator-sections.yaml"
     while IFS= read -r policy_name; do
-        printf 'schema: 1\n' > "$app_root/.ai/node/policies/$policy_name.yaml"
+        printf 'schema: 1\n' > "$app_root/.ryeos/node/policies/$policy_name.yaml"
     done < <(
         sed -n '/^policies:/,$p' "$profile" \
             | sed -nE 's/^  ([A-Za-z0-9_-]+):$/\1/p'
@@ -144,12 +144,12 @@ done
 cmp "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" \
     "$tmp/two/ryeos-bundles-1.2.3-x86_64.tar.gz"
 tar -tzf "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" \
-    | grep -x 'ryeos-bundles-1.2.3-x86_64/core/.ai/manifest.yaml' >/dev/null
+    | grep -x 'ryeos-bundles-1.2.3-x86_64/core/.ryeos/manifest.yaml' >/dev/null
 tar -tzf "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" \
-    | grep -x 'ryeos-bundles-1.2.3-x86_64/.ai/node/init/profiles/hosted-workflow.yaml' >/dev/null
+    | grep -x 'ryeos-bundles-1.2.3-x86_64/.ryeos/node/init/profiles/hosted-workflow.yaml' >/dev/null
 # The controller distribution's bundle outside `standard` is archived too.
 tar -tzf "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" \
-    | grep -x 'ryeos-bundles-1.2.3-x86_64/render-sandbox/.ai/manifest.yaml' >/dev/null
+    | grep -x 'ryeos-bundles-1.2.3-x86_64/render-sandbox/.ryeos/manifest.yaml' >/dev/null
 
 mkdir "$tmp/malformed"
 malformed_checksum="$tmp/malformed/ryeos-bundles-1.2.3-x86_64.tar.gz.sha256"
@@ -166,7 +166,7 @@ fi
 retry_missing_profile="$tmp/retry-missing-profile"
 mkdir -p "$retry_missing_profile/tree"
 tar -xzf "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" -C "$retry_missing_profile/tree"
-rm "$retry_missing_profile/tree/ryeos-bundles-1.2.3-x86_64/.ai/node/init/profiles/hosted-workflow.yaml"
+rm "$retry_missing_profile/tree/ryeos-bundles-1.2.3-x86_64/.ryeos/node/init/profiles/hosted-workflow.yaml"
 missing_profile_archive="$retry_missing_profile/ryeos-bundles-1.2.3-x86_64.tar.gz"
 tar -C "$retry_missing_profile/tree" -czf "$missing_profile_archive" ryeos-bundles-1.2.3-x86_64
 (
@@ -183,7 +183,7 @@ fi
 
 retry_extra_profile="$tmp/retry-extra-profile"
 mkdir -p \
-    "$retry_extra_profile/tree/ryeos-bundles-1.2.3-x86_64/.ai/node/init/profiles/unexpected"
+    "$retry_extra_profile/tree/ryeos-bundles-1.2.3-x86_64/.ryeos/node/init/profiles/unexpected"
 tar -xzf "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" \
     -C "$retry_extra_profile/tree"
 extra_profile_archive="$retry_extra_profile/ryeos-bundles-1.2.3-x86_64.tar.gz"
@@ -201,7 +201,7 @@ if "$root/scripts/release/verify-bundle-artifact.sh" \
     exit 1
 fi
 
-source_node_init_profile="$source_dir/.ai/node/init/profiles/hosted-workflow.yaml"
+source_node_init_profile="$source_dir/.ryeos/node/init/profiles/hosted-workflow.yaml"
 mv "$source_node_init_profile" "$tmp/hosted-workflow.yaml"
 if FAKE_RYEOS_CALLS="$tmp/missing-source-profile-calls" \
     "$root/scripts/release/package-bundle-artifact.sh" \
@@ -216,7 +216,7 @@ if FAKE_RYEOS_CALLS="$tmp/missing-source-profile-calls" \
 fi
 mv "$tmp/hosted-workflow.yaml" "$source_node_init_profile"
 
-source_contract_profile="$source_dir/.ai/node/init/profiles/standard.yaml"
+source_contract_profile="$source_dir/.ryeos/node/init/profiles/standard.yaml"
 cp "$source_contract_profile" "$tmp/standard.yaml"
 sed -i '/^exact_bundles:$/a\  - unexpected' "$source_contract_profile"
 if FAKE_RYEOS_CALLS="$tmp/mismatched-source-profile-calls" \
@@ -232,7 +232,7 @@ if FAKE_RYEOS_CALLS="$tmp/mismatched-source-profile-calls" \
 fi
 mv "$tmp/standard.yaml" "$source_contract_profile"
 
-mkdir "$source_dir/.ai/node/init/legacy-seed"
+mkdir "$source_dir/.ryeos/node/init/legacy-seed"
 if FAKE_RYEOS_CALLS="$tmp/legacy-init-input-calls" \
     "$root/scripts/release/package-bundle-artifact.sh" \
     --version 1.2.3 \
@@ -244,7 +244,7 @@ if FAKE_RYEOS_CALLS="$tmp/legacy-init-input-calls" \
     echo "expected packaging to reject a parallel legacy init input" >&2
     exit 1
 fi
-rmdir "$source_dir/.ai/node/init/legacy-seed"
+rmdir "$source_dir/.ryeos/node/init/legacy-seed"
 
 retry_fixture="$tmp/retry-private-key"
 mkdir -p "$retry_fixture/tree"
@@ -279,7 +279,7 @@ if FAKE_RYEOS_CALLS="$tmp/private-key-init-calls" \
 fi
 rm "$source_dir/core/leaked.pem"
 
-ln "$source_dir/core/.ai/manifest.yaml" "$source_dir/core/.ai/manifest.hardlink.yaml"
+ln "$source_dir/core/.ryeos/manifest.yaml" "$source_dir/core/.ryeos/manifest.hardlink.yaml"
 if FAKE_RYEOS_CALLS="$tmp/hard-link-init-calls" \
     "$root/scripts/release/package-bundle-artifact.sh" \
     --version 1.2.3 \
@@ -291,7 +291,7 @@ if FAKE_RYEOS_CALLS="$tmp/hard-link-init-calls" \
     echo "expected multiply-linked files to be rejected" >&2
     exit 1
 fi
-rm "$source_dir/core/.ai/manifest.hardlink.yaml"
+rm "$source_dir/core/.ryeos/manifest.hardlink.yaml"
 
 sed -i "s/$official_fp/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff/" \
     "$source_dir/core/PUBLISHER_TRUST.toml"

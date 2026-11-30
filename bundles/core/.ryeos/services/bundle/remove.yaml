@@ -1,0 +1,10 @@
+# ryeos:signed:2026-11-24T20:26:05Z:a24b7ed67e6acf6fda4e1121860f42a887efec1cc96f3479eaa1731459f463ca:RpqwFV6DcmreoUQtZ+7YPxnHKJukjZSPkdPtdyK3GUU1J1QxL3AEVixZdI0MaKytSj1hZYVXosN091pzMaKxBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.remove
+availability: stopped_node
+required_caps: ["ryeos.execute.service.bundle/remove"]
+schema:
+  name: string
+description: "Remove an installed bundle: delete <system_space_dir>/.ryeos/node/bundles/<name>.yaml and <system_space_dir>/.ryeos/bundles/<name>/. Stopped-node authority is required."
+# Bundle removal runs only on a stopped node under its operator; no principal is served.
+disclosure: {}

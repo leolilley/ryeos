@@ -1,0 +1,82 @@
+# ryeos:signed:2026-11-16T09:38:06Z:102f2c106ade3e6315a2d173941c01fe1d9fad35a92ad1a931456e4bc5a0ca9c:+Qh8d3c3qbx7ePUwK3NgjgQ9dfHYKLfa9NVdHIFOwwIkKV0ErW09DfILCNhb4fkcTWbmH8rHwjhJ+ZWpLoY5BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Repository capture intent, composed with the target's signed node patterns.
+# Git ignores are not snapshot authority. Keep source and the public developer
+# signing fixture, but never send local artifacts or nested worktrees as source.
+schema: 1
+exclusions:
+  - "/.local/"
+  - "/.tmp/"
+  - "/.worktrees/"
+  - "/nvim.log"
+  # Retired local smoke items are not the source-local development bundle.
+  # Keep their files on disk; exclude them rather than inheriting Git ignores.
+  - "/.ryeos/directives/test/replay-smoke.md"
+  - "/.ryeos/tools/test/echo.yaml"
+  # Nested fixture nodes and generated runs are not authored test inputs.
+  # Preserve the surrounding fixture Tools, directives, and test sources.
+  - "/tests/e2e/execute-stream-latency/.ryeos/state/"
+  - "/tests/e2e/execute-stream-latency/outputs/"
+  - "/tests/e2e/manual-directives/.ryeos/state/"
+  - "/tests/e2e/manual-directives/.ryeos/knowledge/agent/"
+  # This retired bundle has no tracked source in the repository.
+  - "/bundles/sandbox-linux-bubblewrap/"
+  # The source-local development bundle is also published during qualification.
+  # Its derived payload/CAS/ref trees are not repository authoring inputs.
+  - "/.ryeos/bin/"
+  - "/.ryeos/objects/"
+  - "/.ryeos/refs/"
+  # These are literal anchored prefixes in RyeOS's existing policy language,
+  # not Git-style path globs. Add a source bundle's generated roots here when
+  # adding that bundle; retain its authored descriptors and implementation.
+  - "/bundles/.publisher-locks/"
+  - "/bundles/browser/.ryeos/bin/"
+  - "/bundles/browser/.ryeos/objects/"
+  - "/bundles/browser/.ryeos/refs/"
+  - "/bundles/bundle-release/.ryeos/bin/"
+  - "/bundles/bundle-release/.ryeos/objects/"
+  - "/bundles/bundle-release/.ryeos/refs/"
+  - "/bundles/central-auth/.ryeos/bin/"
+  - "/bundles/central-auth/.ryeos/objects/"
+  - "/bundles/central-auth/.ryeos/refs/"
+  - "/bundles/claude-code/.ryeos/bin/"
+  - "/bundles/claude-code/.ryeos/objects/"
+  - "/bundles/claude-code/.ryeos/refs/"
+  - "/bundles/codex/.ryeos/bin/"
+  - "/bundles/codex/.ryeos/objects/"
+  - "/bundles/codex/.ryeos/refs/"
+  - "/bundles/core/.ryeos/bin/"
+  - "/bundles/core/.ryeos/objects/"
+  - "/bundles/core/.ryeos/refs/"
+  - "/bundles/directive/.ryeos/bin/"
+  - "/bundles/directive/.ryeos/objects/"
+  - "/bundles/directive/.ryeos/refs/"
+  - "/bundles/environment-qualification/.ryeos/bin/"
+  - "/bundles/environment-qualification/.ryeos/objects/"
+  - "/bundles/environment-qualification/.ryeos/refs/"
+  - "/bundles/graph/.ryeos/bin/"
+  - "/bundles/graph/.ryeos/objects/"
+  - "/bundles/graph/.ryeos/refs/"
+  - "/bundles/knowledge/.ryeos/bin/"
+  - "/bundles/knowledge/.ryeos/objects/"
+  - "/bundles/knowledge/.ryeos/refs/"
+  - "/bundles/local-inference/.ryeos/bin/"
+  - "/bundles/local-inference/.ryeos/objects/"
+  - "/bundles/local-inference/.ryeos/refs/"
+  - "/bundles/opencode/.ryeos/bin/"
+  - "/bundles/opencode/.ryeos/objects/"
+  - "/bundles/opencode/.ryeos/refs/"
+  - "/bundles/render-sandbox/.ryeos/bin/"
+  - "/bundles/render-sandbox/.ryeos/objects/"
+  - "/bundles/render-sandbox/.ryeos/refs/"
+  - "/bundles/ryeos-docs/.ryeos/bin/"
+  - "/bundles/ryeos-docs/.ryeos/objects/"
+  - "/bundles/ryeos-docs/.ryeos/refs/"
+  - "/bundles/ryeos-ui/.ryeos/bin/"
+  - "/bundles/ryeos-ui/.ryeos/objects/"
+  - "/bundles/ryeos-ui/.ryeos/refs/"
+  - "/bundles/scheduling/.ryeos/bin/"
+  - "/bundles/scheduling/.ryeos/objects/"
+  - "/bundles/scheduling/.ryeos/refs/"
+  - "/bundles/web/.ryeos/bin/"
+  - "/bundles/web/.ryeos/objects/"
+  - "/bundles/web/.ryeos/refs/"

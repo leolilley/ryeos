@@ -1,9 +1,9 @@
 //! Signed pictures a bundle ships.
 //!
-//! A picture is a signed `picture` record (YAML under `.ai/pictures`) naming
-//! one or more renditions: image bytes stored under `.ai/pictures/blobs`, each
+//! A picture is a signed `picture` record (YAML under `.ryeos/pictures`) naming
+//! one or more renditions: image bytes stored under `.ryeos/pictures/blobs`, each
 //! named by the SHA-256 of its bytes. The publisher covers every blob with a
-//! signed picture manifest (`.ai/refs/bundles/pictures`, a signed ref to a
+//! signed picture manifest (`.ryeos/refs/bundles/pictures`, a signed ref to a
 //! source manifest whose item sources are `pictures/<sha256>`), so bytes that
 //! are not named by a signed record, or records whose bytes changed, never
 //! verify.
@@ -26,9 +26,9 @@ use ryeos_engine::item_resolution::parse_signature_header;
 use ryeos_engine::trust::{SignerContext, TrustStore};
 use serde::Deserialize;
 
-/// Directory under `.ai` holding picture records and their blobs.
+/// Directory under `.ryeos` holding picture records and their blobs.
 pub const PICTURES_DIR: &str = "pictures";
-/// Directory under `.ai/pictures` holding the image bytes.
+/// Directory under `.ryeos/pictures` holding the image bytes.
 pub const PICTURE_BLOBS_DIR: &str = "blobs";
 /// Prefix of every picture item ref in the picture manifest.
 pub const PICTURE_ITEM_REF_PREFIX: &str = "pictures/";
@@ -500,7 +500,7 @@ pub struct PictureEntry {
     /// Where the blob lives. Built from the validated hash and the declared
     /// type only; never from any name a caller supplied.
     pub blob_path: PathBuf,
-    /// Path of the signed record naming it, relative to `.ai`.
+    /// Path of the signed record naming it, relative to `.ryeos`.
     pub record: String,
 }
 
@@ -510,7 +510,7 @@ pub struct BundlePictures {
     pub entries: BTreeMap<String, PictureEntry>,
 }
 
-/// Path of the signed picture-manifest ref under `.ai`.
+/// Path of the signed picture-manifest ref under `.ryeos`.
 pub fn picture_manifest_ref_path(ai_dir: &Path) -> PathBuf {
     ai_dir.join("refs").join("bundles").join("pictures")
 }
@@ -770,7 +770,7 @@ fn collect_entries(
 /// required fields, every blob has exactly one record and hashes to it, magic
 /// bytes match the declared type, and the size caps hold. Records may be
 /// unsigned: the publisher signs them afterwards. `None` when the bundle has
-/// no `.ai/pictures` root.
+/// no `.ryeos/pictures` root.
 pub fn check_picture_sources(bundle_root: &Path) -> Result<Option<BundlePictures>> {
     let ai_dir = bundle_root.join(ryeos_engine::AI_DIR);
     let pictures_dir = ai_dir.join(PICTURES_DIR);
@@ -1089,7 +1089,7 @@ mod tests {
     #[test]
     fn licence_list_matches_the_kind_schema_enum() {
         let schema = include_str!(
-            "../../../../bundles/ryeos-ui/.ai/node/engine/kinds/picture/picture.kind-schema.yaml"
+            "../../../../bundles/ryeos-ui/.ryeos/node/engine/kinds/picture/picture.kind-schema.yaml"
         );
         let body = lillux::signature::strip_signature_lines(schema);
         let schema: serde_yaml::Value = serde_yaml::from_str(&body).unwrap();
@@ -1107,14 +1107,14 @@ mod tests {
 
     fn write_blob(root: &Path, bytes: &[u8], extension: &str) -> String {
         let sha = lillux::sha256_hex(bytes);
-        let dir = root.join(".ai/pictures/blobs");
+        let dir = root.join(".ryeos/pictures/blobs");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(format!("{sha}.{extension}")), bytes).unwrap();
         sha
     }
 
     fn write_record(root: &Path, name: &str, yaml: &str) {
-        let dir = root.join(".ai/pictures/ryeos");
+        let dir = root.join(".ryeos/pictures/ryeos");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(format!("{name}.yaml")), yaml).unwrap();
     }
@@ -1163,7 +1163,7 @@ mod tests {
 
         // A blob whose bytes no longer hash to its name.
         write_record(root.path(), "one", &record_yaml(&sha, ""));
-        let path = root.path().join(format!(".ai/pictures/blobs/{sha}.webp"));
+        let path = root.path().join(format!(".ryeos/pictures/blobs/{sha}.webp"));
         let mut tampered = WEBP_16X10.to_vec();
         tampered[30] ^= 1;
         fs::write(path, tampered).unwrap();
@@ -1182,7 +1182,7 @@ mod tests {
             error.contains(&stray) && error.contains("no record"),
             "{error}"
         );
-        fs::remove_file(root.path().join(format!(".ai/pictures/blobs/{stray}.png"))).unwrap();
+        fs::remove_file(root.path().join(format!(".ryeos/pictures/blobs/{stray}.png"))).unwrap();
 
         // A record that declares PNG for WebP bytes.
         let wrong = record_yaml(&sha, "").replace("image/webp", "image/png");
@@ -1190,7 +1190,7 @@ mod tests {
         assert!(check_picture_sources(root.path()).is_err());
 
         write_record(root.path(), "one", &record_yaml(&sha, ""));
-        fs::write(root.path().join(".ai/pictures/notes.txt"), "x").unwrap();
+        fs::write(root.path().join(".ryeos/pictures/notes.txt"), "x").unwrap();
         assert!(check_picture_sources(root.path()).is_err());
     }
 }

@@ -197,7 +197,7 @@ jobs:
             exit 0
           fi
           # A classifier fault must leave the output unset (the job defaults it to full).
-          if ! python3 -I .ai/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --base-ref origin/next --rule wide > "$RUNNER_TEMP/classification"; then
+          if ! python3 -I .ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --base-ref origin/next --rule wide > "$RUNNER_TEMP/classification"; then
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -234,7 +234,7 @@ jobs:
       # runner, so they run here against a stub apt-get and a temporary
       # sources directory.
       - name: Check the apt-update helper's failure and removal paths
-        run: ./.ai/tools/ryeos/development/runner-host/lib/test-apt-update.sh
+        run: ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-update.sh
 
       # The container half of the same retry rule: every apt-get update in a
       # repository-root Dockerfile* is in the one retry form (the self-test
@@ -242,8 +242,8 @@ jobs:
       # base images in the dockerfile-apt-retry job.
       - name: Check every Dockerfile apt-get update is in the retry form
         run: |
-          python3 -I -B ./.ai/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py self-test
-          python3 -I -B ./.ai/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py check
+          python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py self-test
+          python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py check
 
       - name: Check signed files match their signed content hash
         # Mirrors lillux::signature::content_hash_after_signature
@@ -447,10 +447,10 @@ jobs:
       - name: Check canonical naming
         # Pre-install CI calls the same canonical source as the signed Tool.
         # This is source validation, not evidence of RyeOS runtime admission.
-        run: python3 .ai/tools/ryeos/development/repository-validation/naming.py --project-path "$PWD" --config-file .ai/config/development/ryeos/repository-validation.yaml
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/naming.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
       - name: Check CLI presentation boundaries
-        run: python3 .ai/tools/ryeos/development/repository-validation/cli-presentation.py --project-path "$PWD" --config-file .ai/config/development/ryeos/repository-validation.yaml
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/cli-presentation.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
       - name: Check shell terminal presentation
         timeout-minutes: 3
@@ -460,20 +460,20 @@ jobs:
         run: ./tests/e2e/configured-remote/test_qualification.sh
 
       - name: Check removed compatibility vocabulary
-        run: python3 .ai/tools/ryeos/development/repository-validation/no-content-wrap.py --project-path "$PWD" --config-file .ai/config/development/ryeos/repository-validation.yaml
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/no-content-wrap.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
       - name: Check shared static payload ownership
         run: python3 -B scripts/release/test-shared-static-payloads.py
 
       - name: Check workspace dependency direction
-        run: python3 .ai/tools/ryeos/development/repository-validation/dependency-layers.py --project-path "$PWD" --config-file .ai/config/development/ryeos/repository-validation.yaml
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/dependency-layers.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
       - name: Check the browser package is not stale
         # A source change with no package rebuild leaves the package, its manifest and
         # the generated registry consistent but out of date; nothing else notices.
         run: |
           python3 -I -B tests/development/ci_gate_scripts.py
-          python3 -I -B .ai/tools/ryeos/development/browser-assets-production/lib/web-package-source-digest.py --check
+          python3 -I -B .ryeos/tools/ryeos/development/browser-assets-production/lib/web-package-source-digest.py --check
 
       # The manifest's ui_binding_revision mirrors the client code constant; the registry
       # script derives it and fails here when the committed manifest or generated table differs.
@@ -483,27 +483,27 @@ jobs:
       # Every daemon e2e test binary must have an entry in the coverage map the merge gate selects
       # from, naming real packages and globs that match files. Packages no test covers are listed.
       - name: Check the daemon e2e coverage map
-        run: python3 -I .ai/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --check-e2e-coverage
+        run: python3 -I .ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --check-e2e-coverage
 
       # The browser renderer is its own Cargo workspace; every package its lock shares with the
       # root lock must resolve identically.
       - name: Check the browser renderer lock agrees with the root lock
-        run: python3 -I .ai/tools/ryeos/development/repository-validation/rune-lock.py --check --project-path "$PWD"
+        run: python3 -I .ryeos/tools/ryeos/development/repository-validation/rune-lock.py --check --project-path "$PWD"
 
       # While the release products pin the exact root Cargo.lock, a lock change has to edit
       # Cargo.lock.freeze in the same change (a re-pin) or delete it (a thaw).
       - name: Check Cargo.lock against the freeze
         run: |
-          python3 -I .ai/tools/ryeos/development/repository-validation/cargo-lock-freeze.py --check --project-path "$PWD"
-          python3 -I .ai/tools/ryeos/development/repository-validation/cargo-lock-freeze.py --self-test
+          python3 -I .ryeos/tools/ryeos/development/repository-validation/cargo-lock-freeze.py --check --project-path "$PWD"
+          python3 -I .ryeos/tools/ryeos/development/repository-validation/cargo-lock-freeze.py --self-test
 
       # A dispatch of the release workflow that omits dry_run must rehearse,
       # never publish with the official key. The self-test runs the check over
       # altered copies of the workflow and requires each to fail.
       - name: Check every publish workflow rehearses by default, refuses a real dispatch and gates its publishing steps
         run: |
-          python3 -I .ai/tools/ryeos/development/repository-validation/release-dry-run-default.py --check --project-path "$PWD"
-          python3 -I .ai/tools/ryeos/development/repository-validation/release-dry-run-default.py --self-test --project-path "$PWD"
+          python3 -I .ryeos/tools/ryeos/development/repository-validation/release-dry-run-default.py --check --project-path "$PWD"
+          python3 -I .ryeos/tools/ryeos/development/repository-validation/release-dry-run-default.py --self-test --project-path "$PWD"
 
   dockerfile-apt-retry:
     name: Dockerfile apt-get update retries
@@ -522,10 +522,10 @@ jobs:
       # with no install. Real: one site per distinct base digest runs as
       # written and must exit 0.
       - name: Every site stops after four failed updates
-        run: python3 -I -B ./.ai/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py run-failing
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py run-failing
 
       - name: One site per base digest installs for real
-        run: python3 -I -B ./.ai/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py run-real
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py run-real
 
   rust-policy:
     name: Rust formatting, lint, and dependency policy
@@ -539,7 +539,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -589,7 +589,7 @@ jobs:
           cargo deny --manifest-path crates/clients/rune/Cargo.toml --config deny.toml check
 
       - name: Check client and daemon-side crate layering
-        run: python3 .ai/tools/ryeos/development/repository-validation/client-layering.py --project-path "$PWD"
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/client-layering.py --project-path "$PWD"
 
   # The browser renderer half of the Rust lint: its own job so the two halves run in parallel and
   # neither reaches the time limit under runner load.
@@ -605,7 +605,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -648,7 +648,7 @@ jobs:
       # Rune's JS snippets are declared once (rune-snippets.toml); a pin bump that adds or
       # drops one fails here instead of at the next manual package build.
       - name: Check Rune JS snippets match the declared list
-        run: python3 -I .ai/tools/ryeos/development/browser-assets-production/lib/check-rune-snippets.py
+        run: python3 -I .ryeos/tools/ryeos/development/browser-assets-production/lib/check-rune-snippets.py
 
   secrets:
     name: Secret scan
@@ -716,7 +716,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -771,7 +771,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -807,7 +807,7 @@ jobs:
           ./tests/e2e/init-profiles/check.sh \
             --ryeos "$PWD/target/debug/ryeos" \
             --source "$PWD/bundles" \
-            --trust-file "$PWD/bundles/.ai/PUBLISHER_TRUST.toml" \
+            --trust-file "$PWD/bundles/.ryeos/PUBLISHER_TRUST.toml" \
             --verify-root "$TMPDIR/init-profiles-root"
 
   workspace-archive:
@@ -822,7 +822,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -918,7 +918,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -996,7 +996,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1032,7 +1032,7 @@ jobs:
           set -o pipefail
           # An archive run cannot take -p (nextest refuses the pair); the filter
           # expression selects the package instead.
-          staged="$PWD/bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+          staged="$PWD/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
           if [[ -d "$staged" ]]; then
             export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
           fi
@@ -1065,7 +1065,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Show the coreutils under test
@@ -1121,7 +1121,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1213,7 +1213,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1255,7 +1255,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1324,7 +1324,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1380,7 +1380,7 @@ jobs:
         run: |
           set -uo pipefail
           # The publish idempotency tests want the staged core binaries, not a cold build each.
-          staged="$PWD/bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+          staged="$PWD/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
           if [[ -d "$staged" ]]; then
             export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
           fi
@@ -1414,7 +1414,7 @@ jobs:
           EXPECTED: "15"
         run: |
           set -o pipefail
-          staged="$PWD/bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+          staged="$PWD/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
           if [[ -d "$staged" ]]; then
             export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
           fi
@@ -1452,7 +1452,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1539,7 +1539,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1621,7 +1621,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
@@ -1701,7 +1701,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1780,7 +1780,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1869,7 +1869,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -2173,7 +2173,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -2209,7 +2209,7 @@ jobs:
       # The enclosure's pid 1 is tini, the init the shipped image runs.
       - name: Install the enclosure init
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo -n apt-get install -y --no-install-recommends tini
           test -x /usr/bin/tini
 
@@ -2389,7 +2389,7 @@ jobs:
           fi
           RUN
           chmod 755 "$RUNNER_TEMP/run-suite"
-          staged="$GITHUB_WORKSPACE/bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+          staged="$GITHUB_WORKSPACE/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
           if [[ -d "$staged" ]]; then echo "RYEOS_TEST_HANDLER_BIN_DIR=$staged" >> "$GITHUB_ENV"; fi
 
       # A merge gate runs each named smoke test once and requires exactly one test run and
@@ -2478,7 +2478,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -2522,7 +2522,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
@@ -2559,7 +2559,7 @@ jobs:
           # The manual smoke job populates bundles with the repository's dev
           # publisher. Trust that exact document explicitly; release artifacts
           # use the hardcoded official publisher and need no override.
-          RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ai/PUBLISHER_TRUST.toml
+          RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
           RYEOS_SMOKE_BUNDLE_SOURCE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos
         run: |
           PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/installed-resume/smoke.sh
@@ -2589,7 +2589,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
@@ -2628,7 +2628,7 @@ jobs:
       - name: Exercise the browser client
         env:
           RYEOS_SMOKE_HOST_SERVICE: "1"
-          RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ai/PUBLISHER_TRUST.toml
+          RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
           RYEOS_SMOKE_BUNDLE_SOURCE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos
           RYEOS_SMOKE_SHOTS: ${{ runner.temp }}/browser-smoke
           PLAYWRIGHT_ROOT: ${{ runner.temp }}/playwright
@@ -2656,7 +2656,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl
 
       - name: Install Rust toolchain

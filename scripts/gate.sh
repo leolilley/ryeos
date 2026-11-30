@@ -226,7 +226,7 @@ fi
 # own process, so name the staged directory rather than letting every such
 # test run its own cold release build.
 if [[ "$refresh_bundles" == "1" || -n "$nextest_run_archive" || -n "$crash_run_archive" ]]; then
-    staged_core_bins="$ROOT/bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+    staged_core_bins="$ROOT/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
     if [[ -d "$staged_core_bins" ]]; then
         export RYEOS_TEST_HANDLER_BIN_DIR="$staged_core_bins"
     fi

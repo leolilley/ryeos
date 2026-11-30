@@ -1,0 +1,41 @@
+# ryeos:signed:2026-07-27T23:40:19Z:0cf887a49cdeb4e94df029c4de3fc3e15d66ed8d6487f88b959811f84c35f58e:ZlvAShX/wut3Q17rFF8ANhGC5IEO319P1OWYKyX/y76I6NdW8Rcwj0QgIPq/IcBKVa2eyDGbjm+jHmKN8pFFCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tool_type: mcp
+executor_id: rye/core/runtimes/mcp/http
+category: mcp/context7
+version: 1.0.0
+description: 'Retrieves and queries up-to-date documentation and code examples from
+  Context7 for any programming library or framework.
+
+
+  You must call ''resolve-library-id'' first to obtain the exact Context7-compatible
+  library ID required to use this tool, UNLESS the user explicitly provides a library
+  ID in the format ''/org/project'' or ''/org/project/version'' in their query.
+
+
+  IMPORTANT: Do not call this tool more than 3 times per question. If you cannot find
+  what you need after 3 calls, use the best information you have.'
+config:
+  server: mcp/servers/context7
+  server_config_path: '${project_path}/.ryeos/tools/mcp/servers/context7.yaml'
+  tool_name: query-docs
+input_schema:
+  type: object
+  properties:
+    libraryId:
+      type: string
+      description: Exact Context7-compatible library ID (e.g., '/mongodb/docs', '/vercel/next.js',
+        '/supabase/supabase', '/vercel/next.js/v14.3.0-canary.87') retrieved from
+        'resolve-library-id' or directly from user query in the format '/org/project'
+        or '/org/project/version'.
+    query:
+      type: string
+      description: 'The question or task you need help with. Be specific and include
+        relevant details. Good: ''How to set up authentication with JWT in Express.js''
+        or ''React useEffect cleanup function examples''. Bad: ''auth'' or ''hooks''.
+        IMPORTANT: Do not include any sensitive or confidential information such as
+        API keys, passwords, credentials, or personal data in your query.'
+  required:
+  - libraryId
+  - query
+  additionalProperties: false
+  $schema: http://json-schema.org/draft-07/schema#

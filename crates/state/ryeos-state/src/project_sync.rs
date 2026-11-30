@@ -15,10 +15,10 @@ const NODE_PATTERNS_PROJECTION_SCHEMA: u32 = 1;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectSyncScope {
-    /// Project `.ai` allow-list only, safe for live remote AI deployment.
+    /// Project `.ryeos` allow-list only, safe for live remote AI deployment.
     /// Default: most local projects also contain large codebases or
     /// asset trees that should never be shipped to a remote node, so
-    /// we sync only the curated `.ai/` subtree unless the operator
+    /// we sync only the curated `.ryeos/` subtree unless the operator
     /// explicitly opts into `full_project`.
     #[default]
     AiOnly,
@@ -26,7 +26,7 @@ pub enum ProjectSyncScope {
     FullProject,
 }
 
-pub const PROJECT_SNAPSHOT_CONFIG_RELATIVE: &str = ".ai/config/execution/project-snapshot.yaml";
+pub const PROJECT_SNAPSHOT_CONFIG_RELATIVE: &str = ".ryeos/config/execution/project-snapshot.yaml";
 pub const MAX_PROJECT_SNAPSHOT_CONFIG_BYTES: u64 = 1024 * 1024;
 pub const MAX_PROJECT_TREE_FILES: usize = 100_000;
 pub const MAX_PROJECT_TREE_ENTRIES: usize = MAX_PROJECT_TREE_FILES * 2;
@@ -234,7 +234,7 @@ pub enum SyncIncludeShape {
     Directory,
 }
 
-/// One part of a project's `.ai` tree that project sync carries to another
+/// One part of a project's `.ryeos` tree that project sync carries to another
 /// node. A UI Surface (a `surface:` item) is unrelated to this.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncIncludeEntry {
@@ -283,17 +283,17 @@ fn path_contains(outer: &str, inner: &str) -> bool {
 }
 
 /// Roots a `sync_include` declaration may never touch, beyond the snapshot
-/// floors: all signing and other key material under `.ai/config/keys`. (The
-/// frozen snapshot floor names only `.ai/config/keys/signing`.)
-pub const SYNC_INCLUDE_PROTECTED: &[&str] = &[".ai/config/keys"];
+/// floors: all signing and other key material under `.ryeos/config/keys`. (The
+/// frozen snapshot floor names only `.ryeos/config/keys/signing`.)
+pub const SYNC_INCLUDE_PROTECTED: &[&str] = &[".ryeos/config/keys"];
 
-/// The only places under `.ai/node` a `sync_include` root may be. Everything
+/// The only places under `.ryeos/node` a `sync_include` root may be. Everything
 /// else there is node-owned: policies, native capacity, external execution
 /// state, offline-reset and runtime-snapshot records, installed-bundle
 /// registries, trust, identity.
-pub const SYNC_INCLUDE_NODE_ALLOWED: &[&str] = &[".ai/node/engine/kinds", ".ai/node/commands"];
+pub const SYNC_INCLUDE_NODE_ALLOWED: &[&str] = &[".ryeos/node/engine/kinds", ".ryeos/node/commands"];
 
-/// Why an AI-only path under `.ai` can never be project content, whatever any
+/// Why an AI-only path under `.ryeos` can never be project content, whatever any
 /// table says: a live-execution-denied root, protected key material, or node
 /// space outside the allowed declaration roots. Used on stored trees, where
 /// table membership is not re-judged.
@@ -304,18 +304,18 @@ fn ai_only_protected_refusal(rel_path: &str) -> Option<String> {
     if let Some(prefix) = matched_prefix(rel_path, SYNC_INCLUDE_PROTECTED) {
         return Some(format!("is under protected key path '{prefix}'"));
     }
-    let in_node = rel_path == ".ai/node" || rel_path.starts_with(".ai/node/");
+    let in_node = rel_path == ".ryeos/node" || rel_path.starts_with(".ryeos/node/");
     if in_node
         && !SYNC_INCLUDE_NODE_ALLOWED
             .iter()
             .any(|allowed| path_contains(allowed, rel_path))
     {
-        return Some("is node-owned space under .ai/node".to_owned());
+        return Some("is node-owned space under .ryeos/node".to_owned());
     }
     None
 }
 
-/// Refuse a declared root that is not a safe, canonical path below `.ai`, or
+/// Refuse a declared root that is not a safe, canonical path below `.ryeos`, or
 /// that equals, sits below, or sits above any floor path (secrets, node-owned
 /// state) or live-execution-denied path.
 pub fn validate_sync_include_entry(entry: &SyncIncludeEntry) -> Result<()> {
@@ -323,8 +323,8 @@ pub fn validate_sync_include_entry(entry: &SyncIncludeEntry) -> Result<()> {
     validate_safe_relative_path(root).map_err(|error| {
         anyhow::anyhow!("sync_include root '{root}' is not a safe path: {error}")
     })?;
-    if !root.starts_with(".ai/") {
-        anyhow::bail!("sync_include root '{root}' must be a path below `.ai`");
+    if !root.starts_with(".ryeos/") {
+        anyhow::bail!("sync_include root '{root}' must be a path below `.ryeos`");
     }
     for (label, paths) in [
         ("never-deploy secret", NEVER_DEPLOY_SECRETS),
@@ -343,19 +343,19 @@ pub fn validate_sync_include_entry(entry: &SyncIncludeEntry) -> Result<()> {
             }
         }
     }
-    if (root == ".ai/node" || root.starts_with(".ai/node/"))
+    if (root == ".ryeos/node" || root.starts_with(".ryeos/node/"))
         && !SYNC_INCLUDE_NODE_ALLOWED
             .iter()
             .any(|allowed| path_contains(allowed, root))
     {
         anyhow::bail!(
-            "sync_include root '{root}' is node-owned space under .ai/node; only {SYNC_INCLUDE_NODE_ALLOWED:?} may be declared there"
+            "sync_include root '{root}' is node-owned space under .ryeos/node; only {SYNC_INCLUDE_NODE_ALLOWED:?} may be declared there"
         );
     }
     Ok(())
 }
 
-/// The validated set of `.ai` roots AI-only project sync may carry. Built once
+/// The validated set of `.ryeos` roots AI-only project sync may carry. Built once
 /// by the node and handed to every function that classifies, validates,
 /// captures or applies project content. The floors stay `const` and are always
 /// checked before this table.
@@ -427,27 +427,27 @@ impl SyncInclude {
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_tests() -> Self {
         let mut entries = vec![
-            SyncIncludeEntry::file(".ai/manifest.source.yaml"),
-            SyncIncludeEntry::file(".ai/manifest.yaml"),
+            SyncIncludeEntry::file(".ryeos/manifest.source.yaml"),
+            SyncIncludeEntry::file(".ryeos/manifest.yaml"),
         ];
         entries.extend(
             [
-                ".ai/directives",
-                ".ai/tools",
-                ".ai/graphs",
-                ".ai/knowledge",
-                ".ai/parsers",
-                ".ai/handlers",
-                ".ai/protocols",
-                ".ai/revisions",
-                ".ai/node/engine/kinds",
-                ".ai/node/commands",
-                ".ai/config/agent",
-                ".ai/config/execution",
-                ".ai/config/directive-runtime",
-                ".ai/config/ryeos-runtime",
-                ".ai/config/development",
-                ".ai/config/schedules",
+                ".ryeos/directives",
+                ".ryeos/tools",
+                ".ryeos/graphs",
+                ".ryeos/knowledge",
+                ".ryeos/parsers",
+                ".ryeos/handlers",
+                ".ryeos/protocols",
+                ".ryeos/revisions",
+                ".ryeos/node/engine/kinds",
+                ".ryeos/node/commands",
+                ".ryeos/config/agent",
+                ".ryeos/config/execution",
+                ".ryeos/config/directive-runtime",
+                ".ryeos/config/ryeos-runtime",
+                ".ryeos/config/development",
+                ".ryeos/config/schedules",
             ]
             .into_iter()
             .map(SyncIncludeEntry::directory),
@@ -490,7 +490,7 @@ impl SyncInclude {
 
 /// One `sync_include` entry as a bundle declares it in its signed manifest:
 /// either `{kind: <item kind>}` (the root is that kind's `location.directory`
-/// under `.ai`, a directory) or `{root: <path>, shape: file|directory}`.
+/// under `.ryeos`, a directory) or `{root: <path>, shape: file|directory}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SyncIncludeDecl {
@@ -554,7 +554,7 @@ impl SyncIncludeDecl {
                 let directory =
                     kind_directory(kind).ok_or_else(|| anyhow::anyhow!("unknown kind '{kind}'"))?;
                 SyncIncludeEntry {
-                    root: format!(".ai/{directory}"),
+                    root: format!(".ryeos/{directory}"),
                     shape: SyncIncludeShape::Directory,
                     materialize_to_project: self.materialize_to_project,
                 }
@@ -599,25 +599,25 @@ pub fn validate_sync_include_decls(decls: &[SyncIncludeDecl]) -> Result<()> {
 /// **Code-enforced structural floor**: this is independent from configurable
 /// ignore policy and applies to every sync scope.
 pub const NEVER_DEPLOY_SECRETS: &[&str] = &[
-    ".ai/node/identity",
-    ".ai/node/auth",
-    ".ai/node/vault",
+    ".ryeos/node/identity",
+    ".ryeos/node/auth",
+    ".ryeos/node/vault",
     // Frozen snapshot-floor entry: the floor is stored in every snapshot policy, so removing it would invalidate them.
-    ".ai/config/keys/signing",
+    ".ryeos/config/keys/signing",
 ];
 
 /// Node-owned runtime state that belongs to whichever node runs it (not project
 /// content). **Code-enforced structural floor**: enforced for every sync scope
 /// independently from configurable ignore policy. Deploying these would
 /// clobber or leak the remote's own state.
-pub const NODE_ROUTES_ROOT: &str = ".ai/node/routes";
-pub const NODE_SCHEDULES_ROOT: &str = ".ai/node/schedules";
-pub const NODE_BUNDLES_ROOT: &str = ".ai/node/bundles";
-pub const BUNDLE_REGISTRY_LOCK: &str = ".ai/.bundles.lock";
+pub const NODE_ROUTES_ROOT: &str = ".ryeos/node/routes";
+pub const NODE_SCHEDULES_ROOT: &str = ".ryeos/node/schedules";
+pub const NODE_BUNDLES_ROOT: &str = ".ryeos/node/bundles";
+pub const BUNDLE_REGISTRY_LOCK: &str = ".ryeos/.bundles.lock";
 
 pub const NODE_OWNED: &[&str] = &[
-    ".ai/state",
-    ".ai/cache",
+    ".ryeos/state",
+    ".ryeos/cache",
     // Installed-bundle registry synchronization anchor. It is an empty
     // process lock, not project dependency metadata.
     BUNDLE_REGISTRY_LOCK,
@@ -631,13 +631,13 @@ pub const NODE_OWNED: &[&str] = &[
 /// snapshot floor: the floor identity is stored in every snapshot policy, so
 /// widening it would invalidate existing policies.
 pub const LIVE_EXECUTION_DENIED_ONLY: &[&str] = &[
-    ".ai/node/trust",
-    ".ai/node/operator",
-    ".ai/node/authoring",
-    ".ai/node/remotes",
+    ".ryeos/node/trust",
+    ".ryeos/node/operator",
+    ".ryeos/node/authoring",
+    ".ryeos/node/remotes",
 ];
 
-/// True when a `.ai/`-relative path is inside one of the node-owned roots that
+/// True when a `.ryeos/`-relative path is inside one of the node-owned roots that
 /// only the live-execution floor covers.
 pub fn is_live_execution_denied_only_path(rel_path: &str) -> bool {
     matched_prefix(rel_path, LIVE_EXECUTION_DENIED_ONLY).is_some()
@@ -700,7 +700,7 @@ pub fn durable_content_capture_floor_rules() -> Vec<String> {
     snapshot_floor_rules()
 }
 
-/// Match `rel_path` against a set of `.ai` prefixes on segment boundaries,
+/// Match `rel_path` against a set of `.ryeos` prefixes on segment boundaries,
 /// returning the matched prefix. `foo` matches `foo` and `foo/bar`, never
 /// `foobar`.
 fn matched_prefix(rel_path: &str, prefixes: &[&'static str]) -> Option<&'static str> {
@@ -790,9 +790,9 @@ pub enum ProjectAiPathClass {
     NodeOwned { prefix: &'static str },
     /// Inside a `sync_include` entry.
     Deployable(SyncIncludeEntry),
-    /// Under `.ai/` but not inside a `sync_include` entry.
+    /// Under `.ryeos/` but not inside a `sync_include` entry.
     UnknownAiPath,
-    /// Not `.ai/` content at all.
+    /// Not `.ryeos/` content at all.
     NonAiPath,
 }
 
@@ -817,7 +817,7 @@ pub fn validate_project_manifest_paths(
 /// beside its snapshot. Current node ignore configuration is intentionally not
 /// consulted here.
 ///
-/// This is an ADMISSION check: for an AI-only policy every `.ai` path must lie
+/// This is an ADMISSION check: for an AI-only policy every `.ryeos` path must lie
 /// inside `include`. Callers that merely re-read a tree already admitted on
 /// this node use [`validate_stored_project_tree_paths`].
 pub fn validate_project_tree_paths(
@@ -832,7 +832,7 @@ pub fn validate_project_tree_paths(
 /// back as evidence. Checks everything [`validate_project_tree_paths`] does
 /// except membership in the node's current `sync_include` table: the floors,
 /// ignore rules, path safety and bounds still apply, and an AI-only tree must
-/// still be `.ai` content. A bundle uninstall therefore cannot make a stored
+/// still be `.ryeos` content. A bundle uninstall therefore cannot make a stored
 /// head unloadable; new pushes and applies are judged against the current
 /// table at their own admission point.
 pub fn validate_stored_project_tree_paths(
@@ -993,13 +993,13 @@ fn validate_project_manifest_path_inner(
             }
             ProjectAiPathClass::UnknownAiPath => {
                 anyhow::bail!(
-                    "AI-only project manifest path '{}' is under .ai but outside sync_include",
+                    "AI-only project manifest path '{}' is under .ryeos but outside sync_include",
                     rel_path
                 );
             }
             ProjectAiPathClass::NonAiPath => {
                 anyhow::bail!(
-                    "AI-only project manifest path '{}' is non-.ai project content; use full_project sync for app code",
+                    "AI-only project manifest path '{}' is non-.ryeos project content; use full_project sync for app code",
                     rel_path
                 );
             }
@@ -1013,7 +1013,7 @@ fn validate_project_manifest_path_inner(
 ///
 /// Resolution precedence: `never_deploy_secrets` → `ignore` → `node_owned` →
 /// `deployable` → fall-through. `ignore` is checked **before** deployable so a
-/// junk file inside a deployable surface (e.g. `.ai/tools/x/__pycache__/y.pyc`)
+/// junk file inside a deployable surface (e.g. `.ryeos/tools/x/__pycache__/y.pyc`)
 /// classifies as `Ignored`, never `Deployable`.
 pub fn classify_project_ai_path(
     rel_path: &str,
@@ -1046,7 +1046,7 @@ fn classify_project_ai_path_inner(
         return ProjectAiPathClass::Deployable(entry.clone());
     }
 
-    if rel_path == ".ai" || rel_path.starts_with(".ai/") {
+    if rel_path == ".ryeos" || rel_path.starts_with(".ryeos/") {
         ProjectAiPathClass::UnknownAiPath
     } else {
         ProjectAiPathClass::NonAiPath
@@ -1089,15 +1089,15 @@ mod tests {
     #[test]
     fn ai_only_accepts_managed_roots() {
         let m = manifest(&[
-            ".ai/manifest.source.yaml",
-            ".ai/manifest.yaml",
-            ".ai/directives/foo.md",
-            ".ai/tools/app/tool.yaml",
-            ".ai/graphs/app/flow.yaml",
-            ".ai/config/execution/execution.yaml",
-            ".ai/config/directive-runtime/limits.yaml",
-            ".ai/config/development/ryeos/build-profile.yaml",
-            ".ai/config/schedules/snap-track.yaml",
+            ".ryeos/manifest.source.yaml",
+            ".ryeos/manifest.yaml",
+            ".ryeos/directives/foo.md",
+            ".ryeos/tools/app/tool.yaml",
+            ".ryeos/graphs/app/flow.yaml",
+            ".ryeos/config/execution/execution.yaml",
+            ".ryeos/config/directive-runtime/limits.yaml",
+            ".ryeos/config/development/ryeos/build-profile.yaml",
+            ".ryeos/config/schedules/snap-track.yaml",
         ]);
         validate_project_manifest_paths(&m, ProjectSyncScope::AiOnly, None, &inc()).unwrap();
     }
@@ -1105,9 +1105,9 @@ mod tests {
     #[test]
     fn bundle_state_is_node_owned_never_synced() {
         for path in [
-            ".ai/state/bundle-state",
-            ".ai/state/bundle-state/central-auth/realm-a/session.json",
-            ".ai/state/bundle-state/central-auth/.home.json",
+            ".ryeos/state/bundle-state",
+            ".ryeos/state/bundle-state/central-auth/realm-a/session.json",
+            ".ryeos/state/bundle-state/central-auth/.home.json",
         ] {
             assert!(
                 is_project_snapshot_floor_excluded(path),
@@ -1126,12 +1126,12 @@ mod tests {
             assert!(matches!(
                 classify_project_ai_path(path, None, &inc()),
                 ProjectAiPathClass::NodeOwned {
-                    prefix: ".ai/state"
+                    prefix: ".ryeos/state"
                 }
             ));
         }
         // The project manifest validator refuses a manifest that carries a home.
-        let m = manifest(&[".ai/state/bundle-state/central-auth/realm-a/x"]);
+        let m = manifest(&[".ryeos/state/bundle-state/central-auth/realm-a/x"]);
         assert!(
             validate_project_manifest_paths(&m, ProjectSyncScope::AiOnly, None, &inc()).is_err()
         );
@@ -1142,20 +1142,20 @@ mod tests {
         assert!(
             live_execution_denied_control_paths()
                 .iter()
-                .any(|path| path == ".ai/node/trust")
+                .any(|path| path == ".ryeos/node/trust")
         );
-        assert!(!is_project_snapshot_floor_excluded(".ai/node/trust"));
+        assert!(!is_project_snapshot_floor_excluded(".ryeos/node/trust"));
     }
 
     #[test]
     fn ai_only_rejects_exact_managed_roots() {
         for path in [
-            ".ai/directives",
-            ".ai/tools",
-            ".ai/graphs",
-            ".ai/config/execution",
-            ".ai/config/ryeos-runtime",
-            ".ai/config/schedules",
+            ".ryeos/directives",
+            ".ryeos/tools",
+            ".ryeos/graphs",
+            ".ryeos/config/execution",
+            ".ryeos/config/ryeos-runtime",
+            ".ryeos/config/schedules",
         ] {
             let err = validate_project_manifest_paths(
                 &manifest(&[path]),
@@ -1171,14 +1171,14 @@ mod tests {
     #[test]
     fn ai_only_rejects_app_code_and_unmanaged_ai() {
         for (path, expected) in [
-            ("src/index.ts", "non-.ai project content"),
-            (".ai/state/runtime.sqlite3", "node-owned runtime prefix"),
+            ("src/index.ts", "non-.ryeos project content"),
+            (".ryeos/state/runtime.sqlite3", "node-owned runtime prefix"),
             (
-                ".ai/config/keys/signing/private.pem",
+                ".ryeos/config/keys/signing/private.pem",
                 "never-deploy secret prefix",
             ),
-            (".ai/node/routes/apply.yaml", "node-owned runtime prefix"),
-            (".ai/services/project/apply.yaml", "outside sync_include"),
+            (".ryeos/node/routes/apply.yaml", "node-owned runtime prefix"),
+            (".ryeos/services/project/apply.yaml", "outside sync_include"),
         ] {
             let err = validate_project_manifest_paths(
                 &manifest(&[path]),
@@ -1199,11 +1199,11 @@ mod tests {
         // Secrets and node-owned runtime state must be rejected even under
         // full_project sync, which previously only checked path safety.
         for path in [
-            ".ai/node/identity/private_key.pem",
-            ".ai/config/keys/signing/k.pem",
-            ".ai/state/runtime.sqlite3",
-            ".ai/.bundles.lock",
-            ".ai/node/routes/apply.yaml",
+            ".ryeos/node/identity/private_key.pem",
+            ".ryeos/config/keys/signing/k.pem",
+            ".ryeos/state/runtime.sqlite3",
+            ".ryeos/.bundles.lock",
+            ".ryeos/node/routes/apply.yaml",
             "src/.ryeos-quarantine.1.2",
             "nested/.ryeos-pull-backup-1.2/journal.json",
         ] {
@@ -1266,7 +1266,7 @@ mod tests {
         // A junk file inside a deployable surface classifies as Ignored, not
         // Deployable — ignore wins over the surface allowlist.
         assert_eq!(
-            classify_project_ai_path(".ai/tools/app/__pycache__/x.pyc", Some(&ignore), &inc()),
+            classify_project_ai_path(".ryeos/tools/app/__pycache__/x.pyc", Some(&ignore), &inc()),
             ProjectAiPathClass::Ignored
         );
     }
@@ -1278,37 +1278,37 @@ mod tests {
             ProjectAiPathClass::NonAiPath
         );
         assert!(matches!(
-            classify_project_ai_path(".ai/.bundles.lock", None, &inc()),
+            classify_project_ai_path(".ryeos/.bundles.lock", None, &inc()),
             ProjectAiPathClass::NodeOwned {
-                prefix: ".ai/.bundles.lock"
+                prefix: ".ryeos/.bundles.lock"
             }
         ));
         assert!(matches!(
-            classify_project_ai_path(".ai/config/schedules/snap-track.yaml", None, &inc()),
+            classify_project_ai_path(".ryeos/config/schedules/snap-track.yaml", None, &inc()),
             ProjectAiPathClass::Deployable(_)
         ));
         assert!(matches!(
-            classify_project_ai_path(".ai/graphs/snap-track/show_rescrape.yaml", None, &inc()),
+            classify_project_ai_path(".ryeos/graphs/snap-track/show_rescrape.yaml", None, &inc()),
             ProjectAiPathClass::Deployable(_)
         ));
         assert!(matches!(
-            classify_project_ai_path(".ai/config/execution/execution.yaml", None, &inc()),
+            classify_project_ai_path(".ryeos/config/execution/execution.yaml", None, &inc()),
             ProjectAiPathClass::Deployable(_)
         ));
         assert!(matches!(
-            classify_project_ai_path(".ai/node/schedules/foo.yaml", None, &inc()),
+            classify_project_ai_path(".ryeos/node/schedules/foo.yaml", None, &inc()),
             ProjectAiPathClass::NodeOwned {
-                prefix: ".ai/node/schedules"
+                prefix: ".ryeos/node/schedules"
             }
         ));
         assert!(matches!(
-            classify_project_ai_path(".ai/node/identity/key.pem", None, &inc()),
+            classify_project_ai_path(".ryeos/node/identity/key.pem", None, &inc()),
             ProjectAiPathClass::NeverDeploySecret {
-                prefix: ".ai/node/identity"
+                prefix: ".ryeos/node/identity"
             }
         ));
         assert_eq!(
-            classify_project_ai_path(".ai/unknown/foo.yaml", None, &inc()),
+            classify_project_ai_path(".ryeos/unknown/foo.yaml", None, &inc()),
             ProjectAiPathClass::UnknownAiPath
         );
         assert_eq!(
@@ -1340,9 +1340,9 @@ mod tests {
     #[test]
     fn ai_only_does_not_prefix_match_spoofed_roots() {
         for path in [
-            ".ai/directives-link/evil.md",
-            ".ai/manifest.yaml/child",
-            ".ai/manifest.yaml.backup",
+            ".ryeos/directives-link/evil.md",
+            ".ryeos/manifest.yaml/child",
+            ".ryeos/manifest.yaml.backup",
         ] {
             validate_project_manifest_paths(
                 &manifest(&[path]),
@@ -1356,32 +1356,32 @@ mod tests {
 
     #[test]
     fn exact_file_surfaces_are_not_directory_roots() {
-        assert!(inc().is_sync_path(".ai/manifest.source.yaml"));
-        assert!(inc().is_sync_path(".ai/manifest.yaml"));
-        assert!(!inc().is_sync_root(".ai/manifest.source.yaml"));
-        assert!(!inc().is_sync_root(".ai/manifest.yaml"));
-        assert!(inc().is_sync_root(".ai/tools"));
+        assert!(inc().is_sync_path(".ryeos/manifest.source.yaml"));
+        assert!(inc().is_sync_path(".ryeos/manifest.yaml"));
+        assert!(!inc().is_sync_root(".ryeos/manifest.source.yaml"));
+        assert!(!inc().is_sync_root(".ryeos/manifest.yaml"));
+        assert!(inc().is_sync_root(".ryeos/tools"));
     }
 
     #[test]
     fn rendered_policy_is_valid_yaml_with_all_buckets() {
         let yaml =
-            render_effective_sync_policy_yaml(".ai/node/policies/ingest_ignore.yaml", &inc());
+            render_effective_sync_policy_yaml(".ryeos/node/policies/ingest_ignore.yaml", &inc());
         let v: serde_yaml::Value =
             serde_yaml::from_str(&yaml).expect("generated policy is valid YAML");
         assert_eq!(v["version"].as_u64(), Some(1));
         assert_eq!(
             v["ignore_source"].as_str(),
-            Some(".ai/node/policies/ingest_ignore.yaml")
+            Some(".ryeos/node/policies/ingest_ignore.yaml")
         );
         let secrets = v["never_deploy_secrets"].as_sequence().unwrap();
         assert!(
             secrets
                 .iter()
-                .any(|x| x.as_str() == Some(".ai/node/identity"))
+                .any(|x| x.as_str() == Some(".ryeos/node/identity"))
         );
         let node_owned = v["node_owned"].as_sequence().unwrap();
-        assert!(node_owned.iter().any(|x| x.as_str() == Some(".ai/state")));
+        assert!(node_owned.iter().any(|x| x.as_str() == Some(".ryeos/state")));
         assert!(
             node_owned
                 .iter()
@@ -1395,7 +1395,7 @@ mod tests {
             .as_sequence()
             .unwrap()
             .iter()
-            .find(|entry| entry["root"].as_str() == Some(".ai/manifest.yaml"))
+            .find(|entry| entry["root"].as_str() == Some(".ryeos/manifest.yaml"))
             .expect("generated manifest surface");
         assert_eq!(manifest["shape"].as_str(), Some("file"));
     }
@@ -1403,24 +1403,24 @@ mod tests {
     #[test]
     fn test_table_is_exactly_the_core_rows() {
         let mut expected: Vec<(&str, SyncIncludeShape)> = vec![
-            (".ai/manifest.source.yaml", SyncIncludeShape::File),
-            (".ai/manifest.yaml", SyncIncludeShape::File),
-            (".ai/directives", SyncIncludeShape::Directory),
-            (".ai/tools", SyncIncludeShape::Directory),
-            (".ai/graphs", SyncIncludeShape::Directory),
-            (".ai/knowledge", SyncIncludeShape::Directory),
-            (".ai/parsers", SyncIncludeShape::Directory),
-            (".ai/handlers", SyncIncludeShape::Directory),
-            (".ai/protocols", SyncIncludeShape::Directory),
-            (".ai/revisions", SyncIncludeShape::Directory),
-            (".ai/node/engine/kinds", SyncIncludeShape::Directory),
-            (".ai/node/commands", SyncIncludeShape::Directory),
-            (".ai/config/agent", SyncIncludeShape::Directory),
-            (".ai/config/execution", SyncIncludeShape::Directory),
-            (".ai/config/directive-runtime", SyncIncludeShape::Directory),
-            (".ai/config/ryeos-runtime", SyncIncludeShape::Directory),
-            (".ai/config/development", SyncIncludeShape::Directory),
-            (".ai/config/schedules", SyncIncludeShape::Directory),
+            (".ryeos/manifest.source.yaml", SyncIncludeShape::File),
+            (".ryeos/manifest.yaml", SyncIncludeShape::File),
+            (".ryeos/directives", SyncIncludeShape::Directory),
+            (".ryeos/tools", SyncIncludeShape::Directory),
+            (".ryeos/graphs", SyncIncludeShape::Directory),
+            (".ryeos/knowledge", SyncIncludeShape::Directory),
+            (".ryeos/parsers", SyncIncludeShape::Directory),
+            (".ryeos/handlers", SyncIncludeShape::Directory),
+            (".ryeos/protocols", SyncIncludeShape::Directory),
+            (".ryeos/revisions", SyncIncludeShape::Directory),
+            (".ryeos/node/engine/kinds", SyncIncludeShape::Directory),
+            (".ryeos/node/commands", SyncIncludeShape::Directory),
+            (".ryeos/config/agent", SyncIncludeShape::Directory),
+            (".ryeos/config/execution", SyncIncludeShape::Directory),
+            (".ryeos/config/directive-runtime", SyncIncludeShape::Directory),
+            (".ryeos/config/ryeos-runtime", SyncIncludeShape::Directory),
+            (".ryeos/config/development", SyncIncludeShape::Directory),
+            (".ryeos/config/schedules", SyncIncludeShape::Directory),
         ];
         expected.sort();
         let table = inc();
@@ -1445,19 +1445,19 @@ mod tests {
     fn sync_include_refuses_roots_that_touch_a_floor() {
         for root in [
             // equal to a floor path
-            ".ai/node/identity",
-            ".ai/state",
-            ".ai/node/trust",
-            ".ai/node/remotes",
+            ".ryeos/node/identity",
+            ".ryeos/state",
+            ".ryeos/node/trust",
+            ".ryeos/node/remotes",
             // below a floor path
-            ".ai/node/vault/x",
-            ".ai/state/bundle-state",
-            ".ai/node/operator/keys",
+            ".ryeos/node/vault/x",
+            ".ryeos/state/bundle-state",
+            ".ryeos/node/operator/keys",
             // above a floor path
-            ".ai",
-            ".ai/node",
-            ".ai/config",
-            ".ai/config/keys",
+            ".ryeos",
+            ".ryeos/node",
+            ".ryeos/config",
+            ".ryeos/config/keys",
         ] {
             let message = refusal(vec![SyncIncludeEntry::directory(root)]);
             assert!(
@@ -1465,8 +1465,8 @@ mod tests {
                 "{root}: {message}"
             );
         }
-        assert!(refusal(vec![SyncIncludeEntry::file(".ai/.bundles.lock")]).contains("node-owned"));
-        assert!(refusal(vec![SyncIncludeEntry::directory(".ai/node")]).contains("contains"));
+        assert!(refusal(vec![SyncIncludeEntry::file(".ryeos/.bundles.lock")]).contains("node-owned"));
+        assert!(refusal(vec![SyncIncludeEntry::directory(".ryeos/node")]).contains("contains"));
     }
 
     #[test]
@@ -1474,13 +1474,13 @@ mod tests {
         for root in [
             "src",
             "ai/tools",
-            ".ai/../etc",
-            "../.ai/tools",
-            "/abs/.ai/tools",
-            ".ai//tools",
-            ".ai/./tools",
-            ".ai/tools/",
-            ".ai/a\\b",
+            ".ryeos/../etc",
+            "../.ryeos/tools",
+            "/abs/.ryeos/tools",
+            ".ryeos//tools",
+            ".ryeos/./tools",
+            ".ryeos/tools/",
+            ".ryeos/a\\b",
             "",
         ] {
             SyncInclude::new(vec![SyncIncludeEntry::directory(root)])
@@ -1492,29 +1492,29 @@ mod tests {
     fn sync_include_refuses_overlapping_and_duplicate_roots() {
         assert!(
             refusal(vec![
-                SyncIncludeEntry::directory(".ai/views"),
-                SyncIncludeEntry::directory(".ai/views"),
+                SyncIncludeEntry::directory(".ryeos/views"),
+                SyncIncludeEntry::directory(".ryeos/views"),
             ])
             .contains("overlap")
         );
         assert!(
             refusal(vec![
-                SyncIncludeEntry::directory(".ai/views"),
-                SyncIncludeEntry::directory(".ai/views/sub"),
+                SyncIncludeEntry::directory(".ryeos/views"),
+                SyncIncludeEntry::directory(".ryeos/views/sub"),
             ])
             .contains("overlap")
         );
         assert!(
             refusal(vec![
-                SyncIncludeEntry::file(".ai/views/x.yaml"),
-                SyncIncludeEntry::directory(".ai/views"),
+                SyncIncludeEntry::file(".ryeos/views/x.yaml"),
+                SyncIncludeEntry::directory(".ryeos/views"),
             ])
             .contains("overlap")
         );
         // Sibling roots sharing a name prefix do not overlap.
         SyncInclude::new(vec![
-            SyncIncludeEntry::directory(".ai/views"),
-            SyncIncludeEntry::directory(".ai/views-extra"),
+            SyncIncludeEntry::directory(".ryeos/views"),
+            SyncIncludeEntry::directory(".ryeos/views-extra"),
         ])
         .unwrap();
     }
@@ -1523,13 +1523,13 @@ mod tests {
     fn floors_are_checked_before_the_table() {
         // Even a table entry that sits next to a floor cannot reach into it.
         let table =
-            SyncInclude::new(vec![SyncIncludeEntry::directory(".ai/node/engine/kinds")]).unwrap();
+            SyncInclude::new(vec![SyncIncludeEntry::directory(".ryeos/node/engine/kinds")]).unwrap();
         assert!(matches!(
-            classify_project_ai_path(".ai/node/vault/x", None, &table),
+            classify_project_ai_path(".ryeos/node/vault/x", None, &table),
             ProjectAiPathClass::NeverDeploySecret { .. }
         ));
         assert_eq!(
-            classify_project_ai_path(".ai/tools/x.py", None, &table),
+            classify_project_ai_path(".ryeos/tools/x.py", None, &table),
             ProjectAiPathClass::UnknownAiPath
         );
     }
@@ -1545,13 +1545,13 @@ mod tests {
     fn stored_validation_keeps_floors_but_does_not_rejudge_membership() {
         // A path outside any table entry: refused at admission, accepted when
         // re-read as already-admitted evidence.
-        let outside = ".ai/views/x.yaml";
+        let outside = ".ryeos/views/x.yaml";
         validate_project_manifest_path(outside, ProjectSyncScope::AiOnly, None, &inc())
             .expect_err("admission refuses a path outside the table");
         validate_stored_project_manifest_path(outside, ProjectSyncScope::AiOnly, None)
             .expect("a stored tree is not re-judged against the current table");
-        // Floors, safe-path rules and the non-.ai refusal still apply.
-        for path in [".ai/node/vault/k", ".ai/state/x", "src/main.rs", "../x"] {
+        // Floors, safe-path rules and the non-.ryeos refusal still apply.
+        for path in [".ryeos/node/vault/k", ".ryeos/state/x", "src/main.rs", "../x"] {
             validate_stored_project_manifest_path(path, ProjectSyncScope::AiOnly, None)
                 .expect_err(path);
         }
@@ -1577,7 +1577,7 @@ mod tests {
             &[(
                 "core".to_owned(),
                 decls(
-                    "- kind: tool\n- root: .ai/manifest.yaml\n  shape: file\n- root: .ai/config/agent\n  shape: directory\n  materialize_to_project: false\n",
+                    "- kind: tool\n- root: .ryeos/manifest.yaml\n  shape: file\n- root: .ryeos/config/agent\n  shape: directory\n  materialize_to_project: false\n",
                 ),
             )],
             &kinds,
@@ -1591,9 +1591,9 @@ mod tests {
         assert_eq!(
             roots,
             vec![
-                (".ai/config/agent", SyncIncludeShape::Directory, false),
-                (".ai/manifest.yaml", SyncIncludeShape::File, true),
-                (".ai/tools", SyncIncludeShape::Directory, true),
+                (".ryeos/config/agent", SyncIncludeShape::Directory, false),
+                (".ryeos/manifest.yaml", SyncIncludeShape::File, true),
+                (".ryeos/tools", SyncIncludeShape::Directory, true),
             ]
         );
     }
@@ -1608,15 +1608,15 @@ mod tests {
             )
         };
         assert!(one("- kind: nope\n").contains("unknown kind 'nope'"));
-        assert!(one("- kind: tool\n  root: .ai/tools\n  shape: directory\n").contains("not both"));
-        assert!(one("- root: .ai/tools\n").contains("not both and not neither"));
+        assert!(one("- kind: tool\n  root: .ryeos/tools\n  shape: directory\n").contains("not both"));
+        assert!(one("- root: .ryeos/tools\n").contains("not both and not neither"));
         assert!(one("- shape: file\n").contains("neither"));
         // A kind whose directory is wider than what may travel is refused by the
         // floor rules, not by a special case.
         assert!(one("- kind: config\n").contains("contains"));
         assert!(one("- kind: node\n").contains("contains"));
         assert!(
-            one("- root: .ai/node/trust\n  shape: directory\n").contains("live-execution-denied")
+            one("- root: .ryeos/node/trust\n  shape: directory\n").contains("live-execution-denied")
         );
         assert!(
             serde_yaml::from_str::<Vec<SyncIncludeDecl>>("- kind: tool\n  surprise: 1\n").is_err(),
@@ -1631,7 +1631,7 @@ mod tests {
                 ("one".to_owned(), decls("- kind: tool\n")),
                 (
                     "two".to_owned(),
-                    decls("- root: .ai/tools/extra\n  shape: directory\n"),
+                    decls("- root: .ryeos/tools/extra\n  shape: directory\n"),
                 ),
             ],
             &kinds,
@@ -1648,7 +1648,7 @@ mod tests {
     fn bundle_local_validation_catches_overlap_without_a_registry() {
         validate_sync_include_decls(&decls("- kind: tool\n- kind: view\n")).unwrap();
         validate_sync_include_decls(&decls(
-            "- root: .ai/a\n  shape: directory\n- root: .ai/a/b\n  shape: directory\n",
+            "- root: .ryeos/a\n  shape: directory\n- root: .ryeos/a/b\n  shape: directory\n",
         ))
         .expect_err("overlap");
     }
@@ -1656,24 +1656,24 @@ mod tests {
     #[test]
     fn declarations_cannot_reach_node_owned_space_or_key_material() {
         for root in [
-            ".ai/node/policies",
-            ".ai/node/native-capacity",
-            ".ai/node/external_execution",
-            ".ai/node/offline-reset-1",
-            ".ai/node/runtime_snapshot_x",
-            ".ai/node/engine/bundles",
-            ".ai/node/engine",
-            ".ai/node/sync/policy.yaml",
-            ".ai/config/keys/other",
-            ".ai/config/keys",
+            ".ryeos/node/policies",
+            ".ryeos/node/native-capacity",
+            ".ryeos/node/external_execution",
+            ".ryeos/node/offline-reset-1",
+            ".ryeos/node/runtime_snapshot_x",
+            ".ryeos/node/engine/bundles",
+            ".ryeos/node/engine",
+            ".ryeos/node/sync/policy.yaml",
+            ".ryeos/config/keys/other",
+            ".ryeos/config/keys",
         ] {
             SyncInclude::new(vec![SyncIncludeEntry::directory(root)])
                 .expect_err(&format!("{root} must be refused"));
         }
         // The two allowed node roots, and a path below one, stay legal.
         SyncInclude::new(vec![
-            SyncIncludeEntry::directory(".ai/node/engine/kinds"),
-            SyncIncludeEntry::directory(".ai/node/commands/extra"),
+            SyncIncludeEntry::directory(".ryeos/node/engine/kinds"),
+            SyncIncludeEntry::directory(".ryeos/node/commands/extra"),
         ])
         .unwrap();
     }
@@ -1681,28 +1681,28 @@ mod tests {
     #[test]
     fn stored_ai_only_validation_refuses_protected_and_node_space_but_not_table_membership() {
         for path in [
-            ".ai/node/trust/x.yaml",
-            ".ai/node/operator/k",
-            ".ai/node/authoring/k",
-            ".ai/node/remotes/r",
-            ".ai/node/policies/p.yaml",
-            ".ai/config/keys/other/k.pem",
+            ".ryeos/node/trust/x.yaml",
+            ".ryeos/node/operator/k",
+            ".ryeos/node/authoring/k",
+            ".ryeos/node/remotes/r",
+            ".ryeos/node/policies/p.yaml",
+            ".ryeos/config/keys/other/k.pem",
         ] {
             validate_stored_project_manifest_path(path, ProjectSyncScope::AiOnly, None)
                 .expect_err(path);
         }
         // Outside the table but not protected: still not re-judged.
-        validate_stored_project_manifest_path(".ai/views/x.yaml", ProjectSyncScope::AiOnly, None)
+        validate_stored_project_manifest_path(".ryeos/views/x.yaml", ProjectSyncScope::AiOnly, None)
             .unwrap();
         validate_stored_project_manifest_path(
-            ".ai/node/commands/x.yaml",
+            ".ryeos/node/commands/x.yaml",
             ProjectSyncScope::AiOnly,
             None,
         )
         .unwrap();
         // Full-project trees are untouched by the AI-only rule.
         validate_stored_project_manifest_path(
-            ".ai/node/trust/x.yaml",
+            ".ryeos/node/trust/x.yaml",
             ProjectSyncScope::FullProject,
             None,
         )

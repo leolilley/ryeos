@@ -198,7 +198,7 @@ async fn puller_with_a_stage() -> (
 }
 
 fn stage_dir(b: &DaemonHarness, digest: &str) -> PathBuf {
-    b.state_path.join(".ai/state/bundle-staging").join(digest)
+    b.state_path.join(".ryeos/state/bundle-staging").join(digest)
 }
 
 fn app_root(b: &DaemonHarness) -> &Path {
@@ -344,7 +344,7 @@ fn is_installed(listed: &Value, name: &str) -> bool {
 
 fn registrations(b: &DaemonHarness) -> Vec<(String, Vec<u8>)> {
     let mut found: Vec<(String, Vec<u8>)> =
-        std::fs::read_dir(b.state_path.join(".ai/node/bundles"))
+        std::fs::read_dir(b.state_path.join(".ryeos/node/bundles"))
             .expect("registrations")
             .map(|entry| {
                 let entry = entry.unwrap();
@@ -360,17 +360,17 @@ fn registrations(b: &DaemonHarness) -> Vec<(String, Vec<u8>)> {
 
 fn nothing_was_installed(b: &DaemonHarness) {
     assert!(
-        !b.state_path.join(".ai/bundles").join(BUNDLE).exists(),
+        !b.state_path.join(".ryeos/bundles").join(BUNDLE).exists(),
         "a refused apply left a bundle behind"
     );
     assert!(
         !b.state_path
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{BUNDLE}.yaml"))
             .exists(),
         "a refused apply registered a bundle"
     );
-    let leftovers: Vec<String> = std::fs::read_dir(b.state_path.join(".ai/bundles"))
+    let leftovers: Vec<String> = std::fs::read_dir(b.state_path.join(".ryeos/bundles"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.starts_with('.') && name.ends_with(".staging"))
@@ -406,10 +406,10 @@ async fn a_staged_bundle_is_installed_by_the_operators_signed_request_at_the_nex
         !stage_dir(&b, &digest).exists(),
         "the stage was not removed"
     );
-    assert!(b.state_path.join(".ai/bundles").join(BUNDLE).is_dir());
+    assert!(b.state_path.join(".ryeos/bundles").join(BUNDLE).is_dir());
     assert!(
         b.state_path
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{BUNDLE}.yaml"))
             .is_file()
     );
@@ -742,7 +742,7 @@ async fn the_operator_clears_stages_by_digest_by_refusal_or_all_and_nobody_else_
     // belong to a transfer that is gone, but not a younger one, which may be a
     // transfer in flight.
     pull(&b, &publication).await;
-    let area = b.state_path.join(".ai/state/bundle-staging");
+    let area = b.state_path.join(".ryeos/state/bundle-staging");
     let remnant = area.join("c".repeat(64));
     lillux::create_directory_exact_mode(&remnant, 0o700).expect("plant a remnant");
     let stale = area.join(".tmp-stale");
@@ -821,7 +821,7 @@ async fn start_puller_with_staging_caps(caps: [u64; 4]) -> (DaemonHarness, FastF
         SigningKey::from_bytes(&[0x5d; 32]),
         SigningKey::from_bytes(&[0x5e; 32]),
         |state_path, _, fixture| {
-            let path = state_path.join(".ai/node/policies/bundle_staging.yaml");
+            let path = state_path.join(".ryeos/node/policies/bundle_staging.yaml");
             assert!(path.is_file(), "the profile wrote no bundle_staging member");
             let body = serde_yaml::to_string(&json!({
                 "schema": 1,
@@ -870,7 +870,7 @@ async fn the_caps_a_node_stages_under_are_the_ones_its_signed_policy_states() {
         listed["staged"].as_array().unwrap().is_empty(),
         "{listed:#}"
     );
-    let area = tiny.state_path.join(".ai/state/bundle-staging");
+    let area = tiny.state_path.join(".ryeos/state/bundle-staging");
     let held: Vec<String> = std::fs::read_dir(&area)
         .map(|entries| {
             entries

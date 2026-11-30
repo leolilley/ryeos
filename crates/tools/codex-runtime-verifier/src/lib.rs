@@ -1952,7 +1952,7 @@ mod tests {
     #[test]
     fn scenario_requirement_matches_current_codex_bundle_profile() {
         let profile: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../bundles/codex/.ai/workers/codex/lib/hosted/external-authoring.profile.json"
+            "../../../../bundles/codex/.ryeos/workers/codex/lib/hosted/external-authoring.profile.json"
         ))
         .unwrap();
         let admitted: ExternalCandidateRequirement =

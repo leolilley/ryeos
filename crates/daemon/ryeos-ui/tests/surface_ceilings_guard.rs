@@ -19,7 +19,7 @@ fn root() -> PathBuf {
 
 /// (surface name, lane name, pattern) for every pattern every Surface declares.
 fn lane_patterns() -> Vec<(String, &'static str, String)> {
-    let dir = root().join("bundles/ryeos-ui/.ai/surfaces/ryeos/ui");
+    let dir = root().join("bundles/ryeos-ui/.ryeos/surfaces/ryeos/ui");
     let mut out = Vec::new();
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
@@ -56,7 +56,7 @@ fn is_wildcard(pattern: &str) -> bool {
 fn service_items() -> std::collections::BTreeMap<String, serde_yaml::Value> {
     let mut out = std::collections::BTreeMap::new();
     for bundle in std::fs::read_dir(root().join("bundles")).unwrap() {
-        let services = bundle.unwrap().path().join(".ai/services");
+        let services = bundle.unwrap().path().join(".ryeos/services");
         collect(&services, &services, &mut out);
     }
     out

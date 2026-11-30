@@ -731,7 +731,7 @@ mod tests {
         };
         let file_hash = cas.store_object(&file.to_value()).unwrap();
         let tree = ProjectTree {
-            files: BTreeMap::from([(".ai/tools/example.yaml".to_owned(), file_hash.clone())]),
+            files: BTreeMap::from([(".ryeos/tools/example.yaml".to_owned(), file_hash.clone())]),
         };
         let tree_hash = cas.store_object(&tree.to_value()).unwrap();
         let policy = ProjectSnapshotPolicy::from_matcher(
@@ -779,7 +779,7 @@ mod tests {
             fixture.policy_hash
         );
         assert_eq!(
-            closure.tree().files()[".ai/tools/example.yaml"].blob_hash,
+            closure.tree().files()[".ryeos/tools/example.yaml"].blob_hash,
             fixture.blob_hash
         );
     }
@@ -816,7 +816,7 @@ mod tests {
         assert!(VerifiedProjectSnapshotClosure::load(&fixture.cas, &missing_policy_hash).is_err());
 
         let tree = ProjectTree {
-            files: BTreeMap::from([(".ai/tools/missing.yaml".to_owned(), missing_hash.clone())]),
+            files: BTreeMap::from([(".ryeos/tools/missing.yaml".to_owned(), missing_hash.clone())]),
         };
         let tree_hash = fixture.cas.store_object(&tree.to_value()).unwrap();
         assert!(
@@ -835,7 +835,7 @@ mod tests {
             .unwrap();
         let tree = ProjectTree {
             files: BTreeMap::from([(
-                ".ai/tools/missing-blob.yaml".to_owned(),
+                ".ryeos/tools/missing-blob.yaml".to_owned(),
                 missing_blob_file_hash,
             )]),
         };
@@ -935,12 +935,12 @@ mod tests {
             std::process::id(),
             rand::random::<u64>()
         ));
-        std::fs::create_dir_all(root.join(".ai/tools")).unwrap();
+        std::fs::create_dir_all(root.join(".ryeos/tools")).unwrap();
         let contents = b"name: example\n";
-        std::fs::write(root.join(".ai/tools/example.yaml"), contents).unwrap();
+        std::fs::write(root.join(".ryeos/tools/example.yaml"), contents).unwrap();
         let pinned = lillux::PinnedDirectory::open(&root).unwrap().unwrap();
         let expected_tree = Arc::new(BTreeMap::from([(
-            ".ai/tools/example.yaml".to_owned(),
+            ".ryeos/tools/example.yaml".to_owned(),
             ProjectFile {
                 blob_hash: lillux::sha256_hex(contents),
                 size: contents.len() as u64,
@@ -967,14 +967,14 @@ mod tests {
     fn child_mutation_invalidates_pinned_materialization() {
         let (root, materialization) = fixture();
         assert!(materialization.ensure_path_binding().is_ok());
-        std::fs::write(root.join(".ai/tools/example.yaml"), b"name: changed\n").unwrap();
+        std::fs::write(root.join(".ryeos/tools/example.yaml"), b"name: changed\n").unwrap();
         assert!(materialization.ensure_path_binding().is_err());
     }
 
     #[test]
     fn child_addition_invalidates_pinned_materialization() {
         let (root, materialization) = fixture();
-        std::fs::write(root.join(".ai/tools/shadow.yaml"), b"name: shadow\n").unwrap();
+        std::fs::write(root.join(".ryeos/tools/shadow.yaml"), b"name: shadow\n").unwrap();
         assert!(materialization.ensure_path_binding().is_err());
     }
 
@@ -995,50 +995,50 @@ mod tests {
     fn authoritative_listing_is_prefix_relative_and_reads_from_exact_cas_path() {
         let (root, materialization) = fixture();
         let entries = materialization
-            .authoritative_entries_under(".ai/tools", false, 8)
+            .authoritative_entries_under(".ryeos/tools", false, 8)
             .unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].0, "example.yaml");
 
         let bytes = materialization
-            .authoritative_file_bounded(".ai/tools/example.yaml", 1024)
+            .authoritative_file_bounded(".ryeos/tools/example.yaml", 1024)
             .unwrap()
             .unwrap();
         assert_eq!(bytes, b"name: example\n");
 
-        std::fs::write(root.join(".ai/tools/example.yaml"), b"name: mutated\n").unwrap();
-        std::fs::write(root.join(".ai/tools/shadow.yaml"), b"name: shadow\n").unwrap();
+        std::fs::write(root.join(".ryeos/tools/example.yaml"), b"name: mutated\n").unwrap();
+        std::fs::write(root.join(".ryeos/tools/shadow.yaml"), b"name: shadow\n").unwrap();
         let still_authoritative = materialization
-            .authoritative_file_bounded(".ai/tools/example.yaml", 1024)
+            .authoritative_file_bounded(".ryeos/tools/example.yaml", 1024)
             .unwrap()
             .unwrap();
         assert_eq!(still_authoritative, b"name: example\n");
         let (metadata, exact_bytes) = materialization
-            .authoritative_file_with_metadata_bounded(".ai/tools/example.yaml", 1024)
+            .authoritative_file_with_metadata_bounded(".ryeos/tools/example.yaml", 1024)
             .unwrap()
             .unwrap();
         assert_eq!(exact_bytes, still_authoritative);
         assert_eq!(
             metadata,
-            materialization.expected_tree[".ai/tools/example.yaml"]
+            materialization.expected_tree[".ryeos/tools/example.yaml"]
         );
         assert_eq!(metadata.blob_hash, lillux::sha256_hex(&exact_bytes));
         assert!(
             materialization
                 .authoritative_file_with_metadata_bounded(
-                    ".ai/tools/example.yaml",
+                    ".ryeos/tools/example.yaml",
                     metadata.size - 1
                 )
                 .is_err()
         );
         assert!(
             materialization
-                .authoritative_file_with_metadata_bounded(".ai/tools/shadow.yaml", 1024)
+                .authoritative_file_with_metadata_bounded(".ryeos/tools/shadow.yaml", 1024)
                 .unwrap()
                 .is_none()
         );
         let still_exact = materialization
-            .authoritative_entries_under(".ai/tools", false, 8)
+            .authoritative_entries_under(".ryeos/tools", false, 8)
             .unwrap();
         assert_eq!(still_exact.len(), 1);
         assert_eq!(still_exact[0].0, "example.yaml");

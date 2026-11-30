@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// Loader-derived structural context for a node-config item.
 #[derive(Debug, Clone)]
 pub struct NodeItemContext {
-    /// Section name selected by `.ai/node/<section>/...`.
+    /// Section name selected by `.ryeos/node/<section>/...`.
     pub section: String,
     /// Relative item id below the section root, without extension.
     pub id: String,
@@ -129,7 +129,7 @@ pub fn scan_yaml_files(dir: &Path, recursive: bool) -> Result<Vec<lillux::Pinned
 
 /// Verify signature, trust, and section invariant for a single node-config file.
 ///
-/// The `section_root` is the `.ai/node/<section>/` directory (e.g. the
+/// The `section_root` is the `.ryeos/node/<section>/` directory (e.g. the
 /// `routes/` dir). The invariant checks that:
 /// 1. `file` lives under `section_root` (at any depth)
 pub fn verify_and_parse(
@@ -354,7 +354,7 @@ mod quarantine_skip_tests {
     #[test]
     fn a_section_left_in_quarantine_is_back_before_the_scan_that_composes_policy() {
         let app = tempfile::tempdir().unwrap();
-        let routes = app.path().join(".ai").join("node").join("routes");
+        let routes = app.path().join(".ryeos").join("node").join("routes");
         std::fs::create_dir_all(&routes).unwrap();
         let name = lillux::quarantine_name(std::ffi::OsStr::new("a.yaml"), 4242, 1).unwrap();
         std::fs::write(routes.join(name), "x: 1\n").unwrap();

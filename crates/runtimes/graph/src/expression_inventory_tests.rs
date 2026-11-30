@@ -53,7 +53,7 @@ fn installable_refs(
     let mut items = BTreeMap::<String, PathBuf>::new();
 
     for bundle_root in bundle_roots {
-        let base = bundle_root.join(".ai").join(&schema.directory);
+        let base = bundle_root.join(".ryeos").join(&schema.directory);
         if !base.is_dir() {
             continue;
         }
@@ -100,7 +100,7 @@ fn installable_graph_expression_fields_compile_through_live_loaders() {
     let trust = ryeos_engine::test_support::live_trust_store();
     let kind_roots: Vec<_> = bundle_roots
         .iter()
-        .map(|root| root.join(".ai/node/engine/kinds"))
+        .map(|root| root.join(".ryeos/node/engine/kinds"))
         .collect();
     let kinds =
         KindRegistry::load_base(&kind_roots, &trust).expect("load signed live kind schemas");
@@ -122,7 +122,7 @@ fn installable_graph_expression_fields_compile_through_live_loaders() {
         ComposerRegistry::from_kinds(&kinds, &handlers).expect("derive live composer registry");
     let roots = ResolutionRoots::from_flat(
         None,
-        bundle_roots.iter().map(|root| root.join(".ai")).collect(),
+        bundle_roots.iter().map(|root| root.join(".ryeos")).collect(),
         LogicalProject::Absent(LogicalProjectAbsence::Projectless),
     );
 

@@ -205,7 +205,7 @@ jobs:
           fi
           if [[ "$CHECKSUM_EXISTS" == true && "$ARCHIVE_EXISTS" != true ]]; then
             echo "::error::Unsafe checksum-only bundle release state for $TAG; refusing regeneration"
-            echo "::error::Follow .ai/knowledge/ryeos/development/release-process.md#interrupted-release-recovery; never guess which archive an orphan checksum described."
+            echo "::error::Follow .ryeos/knowledge/ryeos/development/release-process.md#interrupted-release-recovery; never guess which archive an orphan checksum described."
             exit 1
           fi
           if [[ "$ARCHIVE_EXISTS" == true ]]; then

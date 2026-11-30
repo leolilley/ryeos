@@ -1,0 +1,89 @@
+# ryeos:signed:2026-11-20T23:17:05Z:82d42cb49cdc9edceef815a2390de875ebeabe6ef794d966a63b14bd8712240c:6K6bvhkFYHsWr/MOE9kEzfqmByB3Ewkk2I9ma48EmQLOR23oxOwQiY5x54+XWjnqR1ZCB4xNAsYZPqD1HKb0CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: core
+version: 0.5.0
+description: 'Engine foundation: kind schemas, handlers, parsers, services, tools'
+provides_kinds:
+- config
+- handler
+- node
+- parser
+- protocol
+- revision
+- runtime
+- service
+- tool
+- worker
+- worker_execution
+requires_kinds: []
+uses_kinds: []
+runtime_authority:
+  project_snapshots:
+  - status
+  - log
+  - show
+  - create
+owns_namespaces:
+- ryeos/core
+sync_include:
+- kind: tool
+- kind: parser
+- kind: handler
+- kind: protocol
+- kind: revision
+- root: .ryeos/manifest.source.yaml
+  shape: file
+- root: .ryeos/manifest.yaml
+  shape: file
+- root: .ryeos/directives
+  shape: directory
+- root: .ryeos/graphs
+  shape: directory
+- root: .ryeos/knowledge
+  shape: directory
+- root: .ryeos/node/engine/kinds
+  shape: directory
+- root: .ryeos/node/commands
+  shape: directory
+- root: .ryeos/config/agent
+  shape: directory
+- root: .ryeos/config/execution
+  shape: directory
+- root: .ryeos/config/directive-runtime
+  shape: directory
+- root: .ryeos/config/ryeos-runtime
+  shape: directory
+- root: .ryeos/config/development
+  shape: directory
+- root: .ryeos/config/schedules
+  shape: directory
+isolation_backends:
+- id: linux-lillux
+  protocol: ryeos.isolation-adapter/v16
+  targets:
+  - x86_64-unknown-linux-gnu
+  - aarch64-unknown-linux-gnu
+  adapter: ryeos-lillux-isolation-adapter
+  artifacts: {}
+  capabilities:
+  - filesystem.private_root
+  - filesystem.fd_read_only
+  - filesystem.fd_writable
+  - filesystem.ordered_overlays
+  - filesystem.fixed_parent_views
+  - filesystem.project_workspace_cow
+  - filesystem.workspace_delta
+  - filesystem.private_tmp
+  - filesystem.pid_namespace_proc
+  - devices.minimal
+  - devices.character_grant
+  - environment.exact
+  - network.host
+  - network.isolated
+  - process.isolated_pid_namespace
+  - process.target_pid_reporting
+  - process.original_namespace_terminal_reporting
+  - lifecycle.shared_process_group
+  - process.nested_sandbox
+  - process.target_limits
+  - ipc.target_unix_stream
+  - ipc.target_sealed_payload

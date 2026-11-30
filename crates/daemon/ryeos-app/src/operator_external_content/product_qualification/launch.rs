@@ -886,7 +886,7 @@ mod tests {
         let qualification = workspace.join("bundles/environment-qualification");
         let policy: serde_yaml::Value = serde_yaml::from_slice(
             &fs::read(
-                qualification.join(".ai/config/ryeos/environments/qualification/gnu-python.yaml"),
+                qualification.join(".ryeos/config/ryeos/environments/qualification/gnu-python.yaml"),
             )
             .unwrap(),
         )
@@ -896,7 +896,7 @@ mod tests {
                 .as_str()
                 .unwrap();
         let relationships: serde_yaml::Value = serde_yaml::from_slice(
-            &fs::read(workspace.join(".ai/config/development/ryeos/gnu-python-products.yaml"))
+            &fs::read(workspace.join(".ryeos/config/development/ryeos/gnu-python-products.yaml"))
                 .unwrap(),
         )
         .unwrap();
@@ -925,7 +925,7 @@ mod tests {
 
         let verifier: serde_yaml::Value = serde_yaml::from_slice(
             &fs::read(
-                qualification.join(".ai/tools/ryeos/environments/qualification/gnu-python.yaml"),
+                qualification.join(".ryeos/tools/ryeos/environments/qualification/gnu-python.yaml"),
             )
             .unwrap(),
         )

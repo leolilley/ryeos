@@ -34,7 +34,7 @@ name: Remote cargo
 # command=browser-package builds the browser renderer's package on the runner
 # (the local wasm build is not run on the dev machine). It installs the
 # wasm-bindgen CLI the renderer's lock names, runs
-# .ai/tools/ryeos/development/browser-assets-production/publish.sh --publish
+# .ryeos/tools/ryeos/development/browser-assets-production/publish.sh --publish
 # on the branch, prints the recorded source_digest, and uploads the
 # `browser-package-<sha>` artifact: crates/clients/rune/pkg/,
 # crates/daemon/ryeos-ui/web-assets.json and
@@ -138,7 +138,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -286,7 +286,7 @@ jobs:
         run: |
           set -euo pipefail
           before="$(python3 -I -c 'import json; print(json.load(open("crates/daemon/ryeos-ui/web-assets.json"))["source_digest"])')"
-          ./.ai/tools/ryeos/development/browser-assets-production/publish.sh --publish
+          ./.ryeos/tools/ryeos/development/browser-assets-production/publish.sh --publish
           after="$(python3 -I -c 'import json; print(json.load(open("crates/daemon/ryeos-ui/web-assets.json"))["source_digest"])')"
           echo "source_digest recorded before: $before"
           echo "source_digest recorded now:    $after"
@@ -342,7 +342,7 @@ jobs:
           if [[ "$CARGO_SUBCOMMAND" == gate ]]; then
             # As the merge gate's changed-crates job runs it.
             [[ "$CARGO_WORKSPACE" == root ]] || { echo "::error::gate runs the root workspace only"; exit 2; }
-            staged="$PWD/bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+            staged="$PWD/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
             if [[ -d "$staged" ]]; then
               export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
             fi

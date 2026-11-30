@@ -91,7 +91,7 @@ pub fn install_before_start(
 ) -> Result<()> {
     let root = state.join("public-enrollment-fixture");
     ensure!(!root.exists(), "fixture bundle path already exists");
-    let isolation_path = state.join(".ai/node/policies/isolation.yaml");
+    let isolation_path = state.join(".ryeos/node/policies/isolation.yaml");
     let policy = trusted_enrollment_policy(&std::fs::read_to_string(&isolation_path)?, &keys.node)?;
     std::fs::write(isolation_path, policy)?;
     let sources = public_enrollment::signed_sources(runtime_manifest, &keys.publisher)?;
@@ -102,7 +102,7 @@ pub fn install_before_start(
     }
     let manifest = "name: public-enrollment-fixture\nversion: 1.0.0\ndescription: Offline public credential ceremony fixture\nprovides_kinds: []\nrequires_kinds: [worker, worker_execution]\nuses_kinds: []\n";
     std::fs::write(
-        root.join(".ai/manifest.yaml"),
+        root.join(".ryeos/manifest.yaml"),
         lillux::signature::sign_content(manifest, &keys.publisher, "#", None),
     )?;
     fast_fixture::register_presigned_fixture_bundle(state, "public-enrollment-fixture", &root, keys)
@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn enrollment_preboot_opt_in_changes_only_trusted_session_flag_and_remains_node_signed() {
         let profile: Value = serde_yaml::from_str(include_str!(
-            "../../../../bundles/.ai/node/init/profiles/standard.yaml"
+            "../../../../bundles/.ryeos/node/init/profiles/standard.yaml"
         ))
         .unwrap();
         let mut original = profile["policies"]["isolation"].clone();
@@ -513,7 +513,7 @@ mod tests {
         )
         .unwrap();
         let worker: Value =
-            serde_yaml::from_slice(&files[".ai/workers/fixture/enrollment.yaml"]).unwrap();
+            serde_yaml::from_slice(&files[".ryeos/workers/fixture/enrollment.yaml"]).unwrap();
         assert_eq!(worker["external_content"][0]["digest"], manifest);
         assert_eq!(
             worker["execution_protocol"],
@@ -522,12 +522,12 @@ mod tests {
         assert_eq!(worker["filesystem_authority"], "node_policy");
         assert_eq!(worker["source"]["entry"], "profile.json");
         let login: Value =
-            serde_yaml::from_slice(&files[".ai/worker-executions/fixture/login.yaml"]).unwrap();
+            serde_yaml::from_slice(&files[".ryeos/worker-executions/fixture/login.yaml"]).unwrap();
         assert_eq!(login["config"]["mode"]["kind"], "session");
         assert_eq!(login["config"]["required_credential_state"], "any");
         assert_eq!(login["config"]["worker_ref"], public_enrollment::WORKER_REF);
         let profile: Value =
-            serde_json::from_slice(&files[".ai/workers/fixture/lib/hosted/profile.json"]).unwrap();
+            serde_json::from_slice(&files[".ryeos/workers/fixture/lib/hosted/profile.json"]).unwrap();
         assert_eq!(profile["workload_executable"], "bin/program");
         assert_eq!(profile["external_candidate"], Value::Null);
         assert_eq!(profile["routes"].as_array().unwrap().len(), 2);

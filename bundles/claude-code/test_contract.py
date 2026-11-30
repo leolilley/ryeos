@@ -24,11 +24,11 @@ import yaml
 
 
 BUNDLE = Path(__file__).resolve().parent
-SOURCE = BUNDLE / ".ai/workers/claude-code/lib/hosted"
+SOURCE = BUNDLE / ".ryeos/workers/claude-code/lib/hosted"
 PROFILE = SOURCE / "structured-session.profile.json"
 WORKERS = {
-    "hosted": BUNDLE / ".ai/workers/claude-code/hosted.yaml",
-    "trusted-hosted": BUNDLE / ".ai/workers/claude-code/trusted-hosted.yaml",
+    "hosted": BUNDLE / ".ryeos/workers/claude-code/hosted.yaml",
+    "trusted-hosted": BUNDLE / ".ryeos/workers/claude-code/trusted-hosted.yaml",
 }
 # Each environment: its worker and the secrets it delivers. A model key
 # (optionally through a gateway) or a Claude subscription token.
@@ -41,12 +41,12 @@ ENVIRONMENTS = {
     "subscription-trusted-lane": ("trusted-hosted", SUBSCRIPTION_NAMES),
 }
 EXECUTIONS = {
-    "bounded-turn": BUNDLE / ".ai/worker-executions/claude-code/bounded-turn.yaml",
-    "bounded-turn-read-only": BUNDLE / ".ai/worker-executions/claude-code/bounded-turn-read-only.yaml",
-    "bounded-turn-recovery": BUNDLE / ".ai/worker-executions/claude-code/bounded-turn-recovery.yaml",
-    "bounded-turn-continue": BUNDLE / ".ai/worker-executions/claude-code/bounded-turn-continue.yaml",
+    "bounded-turn": BUNDLE / ".ryeos/worker-executions/claude-code/bounded-turn.yaml",
+    "bounded-turn-read-only": BUNDLE / ".ryeos/worker-executions/claude-code/bounded-turn-read-only.yaml",
+    "bounded-turn-recovery": BUNDLE / ".ryeos/worker-executions/claude-code/bounded-turn-recovery.yaml",
+    "bounded-turn-continue": BUNDLE / ".ryeos/worker-executions/claude-code/bounded-turn-continue.yaml",
 }
-ACTIVATION_DOC = BUNDLE / ".ai/knowledge/claude-code/hosted-activation.md"
+ACTIVATION_DOC = BUNDLE / ".ryeos/knowledge/claude-code/hosted-activation.md"
 CLAUDE_FILE_SHA256 = "a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026"
 CLAUDE_FILE_SIZE = 402325736
 CLAUDE_CHUNK_BYTES = 64 * 1024 * 1024
@@ -288,7 +288,7 @@ class ClaudeCodeContractTests(unittest.TestCase):
 
     def test_environments_deliver_one_auth_path_and_name_their_worker(self) -> None:
         for name, (worker, names) in ENVIRONMENTS.items():
-            environment = load_yaml(BUNDLE / f".ai/config/claude-code/environments/{name}.yaml")
+            environment = load_yaml(BUNDLE / f".ryeos/config/claude-code/environments/{name}.yaml")
             self.assertEqual(environment["schema"], "ryeos.worker_environment.v7", name)
             self.assertEqual(environment["worker_ref"], f"worker:claude-code/{worker}", name)
             self.assertEqual(
@@ -337,8 +337,8 @@ class ClaudeCodeContractTests(unittest.TestCase):
         # download whose bytes differ from the pinned archive and member
         # digests, so a wrong digest here fails activation, never launch.
         for name in ENVIRONMENTS:
-            environment = load_yaml(BUNDLE / f".ai/config/claude-code/environments/{name}.yaml")
-            activation = load_yaml(BUNDLE / f".ai/config/claude-code/activation/{name}.yaml")
+            environment = load_yaml(BUNDLE / f".ryeos/config/claude-code/environments/{name}.yaml")
+            activation = load_yaml(BUNDLE / f".ryeos/config/claude-code/activation/{name}.yaml")
             self.assertEqual(activation["schema"], "ryeos.external_content_activation.v3", name)
             self.assertEqual(activation["consumer_ref"], f"config:claude-code/environments/{name}")
             (source,) = activation["sources"]

@@ -835,10 +835,10 @@ pub(crate) mod tests {
         let binding = directory_binding();
         assert_eq!(
             logical_mount(&binding).unwrap(),
-            ".ai/tools/ryeos/development/authoring-environment-production"
+            ".ryeos/tools/ryeos/development/authoring-environment-production"
         );
         assert_eq!(logical_entry(&binding).unwrap(), "runtime.yaml");
-        assert_ne!(logical_mount(&binding).unwrap(), ".ai/tools/ryeos");
+        assert_ne!(logical_mount(&binding).unwrap(), ".ryeos/tools/ryeos");
     }
 
     #[test]
@@ -854,7 +854,7 @@ pub(crate) mod tests {
             Path::new(ryeos_state::objects::EXECUTION_RUNTIME_REALIZATIONS_ROOT).join(&relative)
         );
         assert!(!runtime.starts_with(workspace.path()));
-        assert!(!workspace.path().join(".ai").exists());
+        assert!(!workspace.path().join(".ryeos").exists());
         assert_eq!(std::fs::read_dir(workspace.path()).unwrap().count(), 1);
         assert_eq!(
             std::fs::read(workspace.path().join("edited.rs")).unwrap(),
@@ -874,9 +874,9 @@ pub(crate) mod tests {
         ));
         assert_eq!(
             SourceMountPlacement::Project
-                .destination(workspace.path(), ".ai/tools/example")
+                .destination(workspace.path(), ".ryeos/tools/example")
                 .unwrap(),
-            workspace.path().join(".ai/tools/example")
+            workspace.path().join(".ryeos/tools/example")
         );
         for placement in [
             SourceMountPlacement::Project,
@@ -924,7 +924,7 @@ pub(crate) mod tests {
         );
         if let AdmittedExecutionClosure::DirectItemExecutor { execution_plan, .. } = &mut closure {
             execution_plan["nodes"][0]["spec"]["args"] =
-                serde_json::json!([{"kind":"literal","value":".ai/tools/test/run.py"}]);
+                serde_json::json!([{"kind":"literal","value":".ryeos/tools/test/run.py"}]);
         }
         assert_eq!(
             capsule_source_placement(&closure, true).unwrap(),
@@ -1011,16 +1011,16 @@ pub(crate) mod tests {
 
     #[test]
     fn source_and_external_mounts_refuse_exact_or_nested_overlap() {
-        let source = Path::new(".ai/tools/arc");
+        let source = Path::new(".ryeos/tools/arc");
         assert!(mount_destinations_overlap(
             source,
-            Path::new(".ai/tools/arc")
+            Path::new(".ryeos/tools/arc")
         ));
         assert!(mount_destinations_overlap(
             source,
-            Path::new(".ai/tools/arc/vendor")
+            Path::new(".ryeos/tools/arc/vendor")
         ));
-        assert!(mount_destinations_overlap(source, Path::new(".ai/tools")));
+        assert!(mount_destinations_overlap(source, Path::new(".ryeos/tools")));
         assert!(!mount_destinations_overlap(
             source,
             Path::new("vendor/simulator")
@@ -1037,9 +1037,9 @@ pub(crate) mod tests {
         std::fs::create_dir_all(source_cache.join("lib")).unwrap();
         std::fs::write(source_cache.join("solve.py"), b"sealed solve").unwrap();
         std::fs::write(source_cache.join("lib/helper.py"), b"sealed helper").unwrap();
-        std::fs::create_dir_all(workspace.join(".ai/tools/arc")).unwrap();
-        std::fs::write(workspace.join(".ai/tools/arc/solve.py"), b"live").unwrap();
-        std::fs::write(workspace.join(".ai/tools/arc/ambient.py"), b"ambient").unwrap();
+        std::fs::create_dir_all(workspace.join(".ryeos/tools/arc")).unwrap();
+        std::fs::write(workspace.join(".ryeos/tools/arc/solve.py"), b"live").unwrap();
+        std::fs::write(workspace.join(".ryeos/tools/arc/ambient.py"), b"ambient").unwrap();
         let cas = lillux::CasStore::new(cas_root);
         let solve = cas.store_blob(b"sealed solve").unwrap();
         let helper = cas.store_blob(b"sealed helper").unwrap();
@@ -1073,20 +1073,20 @@ pub(crate) mod tests {
         publish_private_source(
             &source_cache,
             &workspace,
-            ".ai/tools/arc",
+            ".ryeos/tools/arc",
             &manifest,
             &budget,
         )
         .unwrap();
 
         assert_eq!(
-            std::fs::read(workspace.join(".ai/tools/arc/solve.py")).unwrap(),
+            std::fs::read(workspace.join(".ryeos/tools/arc/solve.py")).unwrap(),
             b"sealed solve"
         );
         assert_eq!(
-            std::fs::read(workspace.join(".ai/tools/arc/lib/helper.py")).unwrap(),
+            std::fs::read(workspace.join(".ryeos/tools/arc/lib/helper.py")).unwrap(),
             b"sealed helper"
         );
-        assert!(!workspace.join(".ai/tools/arc/ambient.py").exists());
+        assert!(!workspace.join(".ryeos/tools/arc/ambient.py").exists());
     }
 }

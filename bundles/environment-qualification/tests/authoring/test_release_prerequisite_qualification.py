@@ -17,9 +17,9 @@ import yaml
 sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[4]
-TOOLS = ROOT / "bundles/environment-qualification/.ai/tools/ryeos/environments/qualification"
-POLICIES = ROOT / "bundles/environment-qualification/.ai/config/ryeos/environments/qualification"
-DEVELOPMENT = ROOT / ".ai/config/development/ryeos"
+TOOLS = ROOT / "bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification"
+POLICIES = ROOT / "bundles/environment-qualification/.ryeos/config/ryeos/environments/qualification"
+DEVELOPMENT = ROOT / ".ryeos/config/development/ryeos"
 PRODUCER = "800d4969489634cc3bbc5774bd9e99a330cdc23bbc1fd0fd231ec6a88ca9acdf"
 # Synthetic realization identity for verifier contract tests. Live platform
 # identity is selected by the project product relationship, not this fixture.

@@ -41,9 +41,9 @@ while (($#)); do
         *) usage ;;
     esac
 done
-[[ -x "$ryeos_bin" && -d "$source_dir/.ai" && -f "$trust_file" && -d "$verify_root" ]] || usage
+[[ -x "$ryeos_bin" && -d "$source_dir/.ryeos" && -f "$trust_file" && -d "$verify_root" ]] || usage
 
-profile_dir="$source_dir/.ai/node/init/profiles"
+profile_dir="$source_dir/.ryeos/node/init/profiles"
 [[ -d "$profile_dir" ]] || {
     ryeos_term_fail "source has no node init profiles: $profile_dir"
     exit 2
@@ -84,7 +84,7 @@ while read -r profile host_class bundles; do
     label="$profile/$host_class"
     missing=""
     for bundle in $bundles; do
-        [[ -d "$source_dir/$bundle/.ai" ]] || missing+=" $bundle"
+        [[ -d "$source_dir/$bundle/.ryeos" ]] || missing+=" $bundle"
     done
     if [[ -n "$missing" ]]; then
         ryeos_term_info "skip $label: bundle not present in this source:$missing"

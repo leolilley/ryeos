@@ -3912,7 +3912,7 @@ mod engine_error_diagnostics_tests {
         let reason = reason_of(&[
             "spawn item",
             "subprocess launch failed",
-            "isolation adapter refused launch: prepare mount /x/.ai/tools/a: inspect source-backed sandbox mount target: No such file or directory",
+            "isolation adapter refused launch: prepare mount /x/.ryeos/tools/a: inspect source-backed sandbox mount target: No such file or directory",
         ]);
         assert!(reason.starts_with("spawn item: subprocess launch failed: isolation adapter"));
         assert!(reason.contains("inspect source-backed sandbox mount target"));
@@ -4071,27 +4071,27 @@ mod process_input_selection_tests {
         use ryeos_engine::external_content::ExternalContentKind::{File, Tree};
         let private = tempfile::tempdir().unwrap();
         let live = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(live.path().join(".ai/tools/test")).unwrap();
-        std::fs::write(live.path().join(".ai/tools/test/main.py"), b"original").unwrap();
+        std::fs::create_dir_all(live.path().join(".ryeos/tools/test")).unwrap();
+        std::fs::write(live.path().join(".ryeos/tools/test/main.py"), b"original").unwrap();
         let root = lillux::PinnedDirectory::open(private.path())
             .unwrap()
             .unwrap();
         for (relative, kind) in [
-            (".ai/tools/test", Tree),
+            (".ryeos/tools/test", Tree),
             ("vendor/simulator", Tree),
             ("contracts/input.json", File),
         ] {
             prepare_sparse_input_mount_target(&root, relative, kind).unwrap();
         }
-        assert!(private.path().join(".ai/tools/test").is_dir());
+        assert!(private.path().join(".ryeos/tools/test").is_dir());
         assert!(private.path().join("vendor/simulator").is_dir());
         assert_eq!(
             std::fs::read(private.path().join("contracts/input.json")).unwrap(),
             b""
         );
-        assert!(!private.path().join(".ai/tools/test/main.py").exists());
+        assert!(!private.path().join(".ryeos/tools/test/main.py").exists());
         assert_eq!(
-            std::fs::read(live.path().join(".ai/tools/test/main.py")).unwrap(),
+            std::fs::read(live.path().join(".ryeos/tools/test/main.py")).unwrap(),
             b"original"
         );
         assert!(!live.path().join("vendor").exists());
@@ -4136,12 +4136,12 @@ mod process_input_selection_tests {
             .unwrap()
             .unwrap();
         let existing = root
-            .create_child(std::ffi::OsStr::new(".ai"), 0o700)
+            .create_child(std::ffi::OsStr::new(".ryeos"), 0o700)
             .unwrap();
         let identity = existing.identity().unwrap();
-        prepare_sparse_input_mount_target(&root, ".ai", Tree).unwrap();
+        prepare_sparse_input_mount_target(&root, ".ryeos", Tree).unwrap();
         assert_eq!(
-            root.open_child_directory(std::ffi::OsStr::new(".ai"))
+            root.open_child_directory(std::ffi::OsStr::new(".ryeos"))
                 .unwrap()
                 .unwrap()
                 .identity()
@@ -4173,9 +4173,9 @@ mod process_input_selection_tests {
         let root = lillux::PinnedDirectory::open(&original).unwrap().unwrap();
         std::fs::rename(&original, &retained).unwrap();
         std::fs::create_dir(&original).unwrap();
-        prepare_sparse_input_mount_target(&root, ".ai/tools/test", Tree).unwrap();
-        assert!(retained.join(".ai/tools/test").is_dir());
-        assert!(!original.join(".ai").exists());
+        prepare_sparse_input_mount_target(&root, ".ryeos/tools/test", Tree).unwrap();
+        assert!(retained.join(".ryeos/tools/test").is_dir());
+        assert!(!original.join(".ryeos").exists());
     }
 
     #[test]
@@ -4295,7 +4295,7 @@ mod process_input_selection_tests {
         assert!(!prepares_mount_targets(false, false, true));
     }
 
-    /// The scratch root of a pinned project carries no `.ai/tools/...` of the
+    /// The scratch root of a pinned project carries no `.ryeos/tools/...` of the
     /// bundle-provided tool, so the item-directory mount's target is made
     /// there, and only there: an exact empty directory, nothing copied.
     #[test]
@@ -4303,12 +4303,12 @@ mod process_input_selection_tests {
         let scratch = tempfile::tempdir().unwrap();
         // A scratch checkout of a candidate project: it has its own tree and
         // no copy of the core bundle's tool directory.
-        std::fs::create_dir_all(scratch.path().join(".ai/knowledge")).unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ryeos/knowledge")).unwrap();
         std::fs::write(scratch.path().join("README.md"), b"candidate").unwrap();
         let root = lillux::PinnedDirectory::open(scratch.path())
             .unwrap()
             .unwrap();
-        let target = ".ai/tools/ryeos/core/evaluate";
+        let target = ".ryeos/tools/ryeos/core/evaluate";
         assert!(!scratch.path().join(target).exists());
 
         prepare_sparse_input_mount_target(
@@ -9873,7 +9873,7 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
 /// subprocess writes a checkpoint but before the next checkpoint
 /// flushes, work between the last checkpoint and crash will replay.
 /// Resume promises *bounded* duplicates after crash, NOT exactly-once
-/// semantics. See `.ai/knowledge/ryeos/future/native-resume-snapshot-pinning.md`
+/// semantics. See `.ryeos/knowledge/ryeos/future/native-resume-snapshot-pinning.md`
 /// (Evolution 2 — supervisor side-car) for the trade-off discussion.
 #[tracing::instrument(
     name = "thread:resume",

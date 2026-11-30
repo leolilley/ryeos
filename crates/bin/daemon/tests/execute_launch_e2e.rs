@@ -147,7 +147,7 @@ fn assert_completed(thread: &Value, expected_id: &str) {
 /// Plant an UNSIGNED knowledge item (no signature line) so resolution yields
 /// an Unsigned trust class that fails the projection trust gate.
 fn plant_unsigned_knowledge_item(project: &Path, rel_path: &str) -> anyhow::Result<()> {
-    let path = project.join(format!(".ai/knowledge/{rel_path}.md"));
+    let path = project.join(format!(".ryeos/knowledge/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
         .parent()
         .and_then(|p| p.to_str())
@@ -167,7 +167,7 @@ fn plant_unsigned_knowledge_item(project: &Path, rel_path: &str) -> anyhow::Resu
 
 /// Plant an UNSIGNED directive (no signature line).
 fn plant_unsigned_directive(project: &Path, rel_path: &str) -> anyhow::Result<()> {
-    let path = project.join(format!(".ai/directives/{rel_path}.md"));
+    let path = project.join(format!(".ryeos/directives/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
         .parent()
         .and_then(|p| p.to_str())
@@ -185,9 +185,9 @@ fn plant_unsigned_directive(project: &Path, rel_path: &str) -> anyhow::Result<()
     Ok(())
 }
 
-/// Plant a trivial return-only graph in the project's `.ai/graphs/`.
+/// Plant a trivial return-only graph in the project's `.ryeos/graphs/`.
 fn plant_smoke_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -223,7 +223,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 /// Plant a minimal directive that resolves, trust-verifies, and runs against
 /// the mock provider.
 fn plant_directive(project: &Path, rel_path: &str, signer: &SigningKey) -> anyhow::Result<()> {
-    let path = project.join(format!(".ai/directives/{rel_path}.md"));
+    let path = project.join(format!(".ryeos/directives/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
         .parent()
         .and_then(|p| p.to_str())
@@ -253,7 +253,7 @@ Say hello.
 
 /// Plant a minimal knowledge item (method-dispatched via `compose`/`query`).
 fn plant_knowledge_item(project: &Path, rel_path: &str, signer: &SigningKey) -> anyhow::Result<()> {
-    let path = project.join(format!(".ai/knowledge/{rel_path}.md"));
+    let path = project.join(format!(".ryeos/knowledge/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
         .parent()
         .and_then(|p| p.to_str())
@@ -287,7 +287,7 @@ fn plant_wrapper_tool_bad_manifest(
     rel_path: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = project.join(format!(".ai/tools/{rel_path}.yaml"));
+    let path = project.join(format!(".ryeos/tools/{rel_path}.yaml"));
     let dir_relative = Path::new(rel_path)
         .parent()
         .and_then(|p| p.to_str())
@@ -323,7 +323,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = project.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = project.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -353,7 +353,7 @@ pricing:
 
 /// Map the `general` tier to the mock provider.
 fn plant_model_routing(project: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = project.join(".ai/config/ryeos-runtime");
+    let dir = project.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -540,11 +540,11 @@ async fn execute_launch_from_published_snapshot_keeps_thread_state_out_of_the_ma
     // The published snapshot and the checkout it is pushed for both name the
     // project in their manifest.
     let manifest = "name: published-project\n";
-    std::fs::write(source.path().join(".ai/manifest.yaml"), manifest)
+    std::fs::write(source.path().join(".ryeos/manifest.yaml"), manifest)
         .expect("source project manifest");
     let live = tempfile::tempdir().expect("live project tempdir");
-    std::fs::create_dir_all(live.path().join(".ai")).expect("live project .ai");
-    std::fs::write(live.path().join(".ai/manifest.yaml"), manifest).expect("live project manifest");
+    std::fs::create_dir_all(live.path().join(".ryeos")).expect("live project .ryeos");
+    std::fs::write(live.path().join(".ryeos/manifest.yaml"), manifest).expect("live project manifest");
     let live_path = live
         .path()
         .canonicalize()
@@ -757,7 +757,7 @@ async fn knowledge_query_refuses_malformed_frontmatter_item() {
     let project = tempfile::tempdir().expect("project tempdir");
     plant_knowledge_item(project.path(), "test/fact", &fixture.publisher).expect("plant knowledge");
     // Signed by the pinned publisher, but the metadata fence never closes.
-    let broken = project.path().join(".ai/knowledge/test/broken.md");
+    let broken = project.path().join(".ryeos/knowledge/test/broken.md");
     let content = "```yaml\nname: broken\ncategory: \"test\"\n\nAn accepted fixture whose fence never closes.\n";
     std::fs::write(
         &broken,

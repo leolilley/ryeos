@@ -577,7 +577,7 @@ fn node_schedules_dir(h: &DaemonHarness) -> PathBuf {
 }
 
 /// Every runtime or node-configuration entry that holds scheduler state. The
-/// `.ai/node/schedules` name counts whatever it is, even an empty directory:
+/// `.ryeos/node/schedules` name counts whatever it is, even an empty directory:
 /// a Core node never creates one, so only a case that plants it may expect
 /// it, and then only alone.
 fn scheduler_state_entries(h: &DaemonHarness) -> Result<Vec<PathBuf>> {
@@ -708,7 +708,7 @@ fn assert_names_remedy(refusal: &str, cause: &str) {
     );
     for step in [
         "from a scheduling-enabled build whose --source holds the scheduling bundle",
-        ".ai/node/substrate-identity.json",
+        ".ryeos/node/substrate-identity.json",
         "`ryeos node reset policy-generation --node-profile core-scheduling --host-class <host-class> --source <source> --confirm`",
         "A hosted container follows the same steps from a shell",
         "`ryeos scheduler deregister <schedule_id>`",
@@ -759,7 +759,7 @@ async fn core_only_reset_refuses_stale_scheduler_state_with_remedy() -> Result<(
     Ok(())
 }
 
-/// Earlier scheduling builds created `.ai/node/schedules` even with no
+/// Earlier scheduling builds created `.ryeos/node/schedules` even with no
 /// declarations, and deregistering every schedule leaves it behind empty. An
 /// empty directory holds no schedule source: the Core reset completes, leaves
 /// the directory as it was, and the daemon reaches readiness afterwards.
@@ -800,7 +800,7 @@ async fn core_only_reset_accepts_an_empty_node_schedules_directory() -> Result<(
     Ok(())
 }
 
-/// A signed schedule source left in `.ai/node/schedules` on a Core node refuses
+/// A signed schedule source left in `.ryeos/node/schedules` on a Core node refuses
 /// the reset with the shared remedy, and the source stays byte-for-byte and
 /// inode-for-inode untouched.
 #[tokio::test(flavor = "multi_thread")]
@@ -881,7 +881,7 @@ async fn switch_node_profile(h: &DaemonHarness, profile: &str) -> Result<String>
     let source = authored.path().to_path_buf();
     // The remedy uses the host class the node recorded at initialization.
     let substrate: serde_json::Value = serde_json::from_slice(&std::fs::read(
-        h.state_path.join(".ai/node/substrate-identity.json"),
+        h.state_path.join(".ryeos/node/substrate-identity.json"),
     )?)?;
     let host_class = substrate["host_class"]
         .as_str()
@@ -916,7 +916,7 @@ async fn switch_node_profile(h: &DaemonHarness, profile: &str) -> Result<String>
 /// resetting from the scheduling-enabled build and switching back to the
 /// `core` profile (which removes the scheduling bundle) leaves a Core node
 /// that reaches readiness with no scheduler state. The only survivor is the
-/// empty `.ai/node/schedules` directory deregistration leaves, which holds
+/// empty `.ryeos/node/schedules` directory deregistration leaves, which holds
 /// no schedule source.
 #[tokio::test(flavor = "multi_thread")]
 async fn scheduling_node_follows_the_remedy_to_a_ready_core_node() -> Result<()> {
@@ -925,7 +925,7 @@ async fn scheduling_node_follows_the_remedy_to_a_ready_core_node() -> Result<()>
     switch_node_profile(&h, "core-scheduling").await?;
     anyhow::ensure!(
         h.state_path
-            .join(".ai/node/bundles/scheduling.yaml")
+            .join(".ryeos/node/bundles/scheduling.yaml")
             .is_file(),
         "the core-scheduling profile must register the scheduling bundle"
     );
@@ -1056,7 +1056,7 @@ async fn scheduling_node_follows_the_remedy_to_a_ready_core_node() -> Result<()>
     // Remedy: switch back to the Core profile, which removes the scheduling
     // bundle; the node is Core again.
     switch_node_profile(&h, "core").await?;
-    for removed in [".ai/node/bundles/scheduling.yaml", ".ai/bundles/scheduling"] {
+    for removed in [".ryeos/node/bundles/scheduling.yaml", ".ryeos/bundles/scheduling"] {
         anyhow::ensure!(
             std::fs::symlink_metadata(h.state_path.join(removed)).is_err(),
             "the core profile must remove the scheduling bundle's {removed}"

@@ -28,7 +28,7 @@ pub const ACCOUNT: &str = r#"{"email":"offline@example.test","type":"fixture"}"#
 macro_rules! fixture_source {
     ($file:literal) => {
         include_str!(concat!(
-            "../../environment-products/qualification-bundle-overlay/codex/.ai/workers/fixture/lib/hosted/",
+            "../../environment-products/qualification-bundle-overlay/codex/.ryeos/workers/fixture/lib/hosted/",
             $file
         ))
     };
@@ -118,7 +118,7 @@ pub fn signed_sources(
             .collect(),
     )?;
     let mut worker: Value = serde_yaml::from_str(include_str!(
-        "../../environment-products/qualification-bundle-overlay/codex/.ai/workers/fixture/enrollment.yaml"
+        "../../environment-products/qualification-bundle-overlay/codex/.ryeos/workers/fixture/enrollment.yaml"
     ))?;
     worker["source"]["digest"] = json!(manifest.digest()?);
     worker["external_content"][0]["digest"] = json!(runtime_manifest_hash);
@@ -132,7 +132,7 @@ pub fn signed_sources(
     worker["filesystem_authority"] = json!("node_policy");
     worker["supported_target"]["resources"] = json!([]);
     let login = include_str!(
-        "../../environment-products/qualification-bundle-overlay/codex/.ai/worker-executions/fixture/login.yaml"
+        "../../environment-products/qualification-bundle-overlay/codex/.ryeos/worker-executions/fixture/login.yaml"
     );
     let login_value: Value = serde_yaml::from_str(login)?;
     ensure!(
@@ -143,14 +143,14 @@ pub fn signed_sources(
     );
     let mut files: BTreeMap<String, Vec<u8>> = source
         .into_iter()
-        .map(|(path, bytes)| (format!(".ai/workers/fixture/lib/hosted/{path}"), bytes))
+        .map(|(path, bytes)| (format!(".ryeos/workers/fixture/lib/hosted/{path}"), bytes))
         .collect();
     for (path, text) in [
         (
-            ".ai/workers/fixture/enrollment.yaml",
+            ".ryeos/workers/fixture/enrollment.yaml",
             serde_yaml::to_string(&worker)?,
         ),
-        (".ai/worker-executions/fixture/login.yaml", login.to_owned()),
+        (".ryeos/worker-executions/fixture/login.yaml", login.to_owned()),
     ] {
         files.insert(
             path.into(),
@@ -288,16 +288,16 @@ mod tests {
         let files = signed_sources(&"a".repeat(64), &SigningKey::from_bytes(&[42; 32]))
             .expect("current offline enrollment source compilation");
         let profile: Value =
-            serde_json::from_slice(&files[".ai/workers/fixture/lib/hosted/profile.json"]).unwrap();
+            serde_json::from_slice(&files[".ryeos/workers/fixture/lib/hosted/profile.json"]).unwrap();
         assert_eq!(profile["external_candidate"], Value::Null);
         assert_eq!(profile["routes"].as_array().unwrap().len(), 2);
         assert!(profile["route_sets"].get("session").is_none());
         let login: Value =
-            serde_yaml::from_slice(&files[".ai/worker-executions/fixture/login.yaml"]).unwrap();
+            serde_yaml::from_slice(&files[".ryeos/worker-executions/fixture/login.yaml"]).unwrap();
         assert_eq!(login["config"]["mode"]["kind"], "session");
         assert_eq!(login["config"]["required_credential_state"], "any");
         let worker: Value =
-            serde_yaml::from_slice(&files[".ai/workers/fixture/enrollment.yaml"]).unwrap();
+            serde_yaml::from_slice(&files[".ryeos/workers/fixture/enrollment.yaml"]).unwrap();
         assert_eq!(worker["external_content"][0]["digest"], "a".repeat(64));
         assert_eq!(worker["external_product_slots"], json!([]));
         assert!(lillux::valid_hash(
@@ -311,15 +311,15 @@ mod tests {
         let files = signed_sources(&"a".repeat(64), &SigningKey::from_bytes(&[42; 32])).unwrap();
         for (path, schema) in [
             (
-                ".ai/workers/fixture/enrollment.yaml",
+                ".ryeos/workers/fixture/enrollment.yaml",
                 include_str!(
-                    "../../../../bundles/core/.ai/node/engine/kinds/worker/worker.kind-schema.yaml"
+                    "../../../../bundles/core/.ryeos/node/engine/kinds/worker/worker.kind-schema.yaml"
                 ),
             ),
             (
-                ".ai/worker-executions/fixture/login.yaml",
+                ".ryeos/worker-executions/fixture/login.yaml",
                 include_str!(
-                    "../../../../bundles/core/.ai/node/engine/kinds/worker_execution/worker_execution.kind-schema.yaml"
+                    "../../../../bundles/core/.ryeos/node/engine/kinds/worker_execution/worker_execution.kind-schema.yaml"
                 ),
             ),
         ] {

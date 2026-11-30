@@ -75,7 +75,7 @@ pub struct ResolutionCacheKey {
     /// Identity of the remaining resolution inputs the generation and project
     /// root do NOT capture, pre-rendered by the caller to one stable string:
     /// the engine/bundle generation identity, the PROJECT parser-overlay
-    /// fingerprint (`.ai/parsers/`), and the effective trust identity
+    /// fingerprint (`.ryeos/parsers/`), and the effective trust identity
     /// (the node signer registry identity). An edit to any of these changes this string, so a
     /// stale resolution misses rather than being served.
     pub plan_context_identity: String,
@@ -1992,7 +1992,7 @@ mod tests {
             ResolvedClosure::new(
                 output_with_root(ancestor(
                     ItemSpace::Bundle,
-                    PathBuf::from("/bundle/.ai/tools/x.yaml"),
+                    PathBuf::from("/bundle/.ryeos/tools/x.yaml"),
                     "bundle-digest".into(),
                 )),
                 SubjectResolutionAuthority::Projectless,
@@ -2017,7 +2017,7 @@ mod tests {
         let projectless = ResolvedClosure::new_with_probes(
             output_with_root(ancestor(
                 ItemSpace::Bundle,
-                PathBuf::from("/bundle/.ai/tools/x.yaml"),
+                PathBuf::from("/bundle/.ryeos/tools/x.yaml"),
                 "bundle-digest".into(),
             )),
             SubjectResolutionAuthority::Projectless,
@@ -2033,7 +2033,7 @@ mod tests {
         );
 
         let root = tempdir();
-        let item = root.join(".ai/tools/x.yaml");
+        let item = root.join(".ryeos/tools/x.yaml");
         let digest = write(&item, "name: x\n");
         let live = ResolvedClosure::new_with_probes(
             output_with_root(ancestor(ItemSpace::Project, item.clone(), digest)),
@@ -2296,8 +2296,8 @@ mod tests {
     fn pinned_identity_hits_across_distinct_materialization_paths() {
         let source_root = tempdir();
         let active_root = tempdir();
-        let source_item = source_root.join(".ai/tools/x.yaml");
-        let active_item = active_root.join(".ai/tools/x.yaml");
+        let source_item = source_root.join(".ryeos/tools/x.yaml");
+        let active_item = active_root.join(".ryeos/tools/x.yaml");
         let digest = write(&source_item, "name: x\n");
         write(&active_item, "name: x\n");
         let snapshot_hash = "a".repeat(64);
@@ -2327,7 +2327,7 @@ mod tests {
         let binding = pinned_binding(
             key.subject_authority.clone(),
             &active_root,
-            [(".ai/tools/x.yaml", digest, "name: x\n".len() as u64)],
+            [(".ryeos/tools/x.yaml", digest, "name: x\n".len() as u64)],
         );
 
         assert_eq!(
@@ -2354,8 +2354,8 @@ mod tests {
     fn cow_identity_is_stable_but_revalidates_the_active_workspace() {
         let source_root = tempdir();
         let active_root = tempdir();
-        let source_item = source_root.join(".ai/tools/x.yaml");
-        let active_item = active_root.join(".ai/tools/x.yaml");
+        let source_item = source_root.join(".ryeos/tools/x.yaml");
+        let active_item = active_root.join(".ryeos/tools/x.yaml");
         let digest = write(&source_item, "name: x\n");
         write(&active_item, "name: x\n");
         let generation = "c".repeat(64);
@@ -2425,7 +2425,7 @@ mod tests {
         };
         let mut output = output_with_root(ancestor(
             ItemSpace::Bundle,
-            PathBuf::from("/bundle/.ai/tools/x.yaml"),
+            PathBuf::from("/bundle/.ryeos/tools/x.yaml"),
             "bundle-digest".into(),
         ));
         output.root.raw_content = "x".repeat(MAX_ENTRY_BYTES);
@@ -2565,11 +2565,11 @@ mod tests {
     fn pinned_cross_materialization_relocates_negative_probes() {
         let source_root = tempdir();
         let active_root = tempdir();
-        let source_item = source_root.join(".ai/tools/x.yaml");
-        let source_probe = source_root.join(".ai/tools/shadow.yaml");
-        let active_probe = active_root.join(".ai/tools/shadow.yaml");
+        let source_item = source_root.join(".ryeos/tools/x.yaml");
+        let source_probe = source_root.join(".ryeos/tools/shadow.yaml");
+        let active_probe = active_root.join(".ryeos/tools/shadow.yaml");
         let digest = write(&source_item, "name: x\n");
-        let active_digest = write(&active_root.join(".ai/tools/x.yaml"), "name: x\n");
+        let active_digest = write(&active_root.join(".ryeos/tools/x.yaml"), "name: x\n");
         let authority = SubjectResolutionAuthority::PinnedGeneration {
             snapshot_hash: "a".repeat(64),
         };
@@ -2603,7 +2603,7 @@ mod tests {
         let binding = pinned_binding(
             authority,
             &active_root,
-            [(".ai/tools/x.yaml", active_digest, "name: x\n".len() as u64)],
+            [(".ryeos/tools/x.yaml", active_digest, "name: x\n".len() as u64)],
         );
         let (hit, outcome) = cache.get_admitted(&key, &binding).unwrap();
         assert_eq!(outcome, LookupOutcome::Hit);

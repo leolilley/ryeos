@@ -263,7 +263,7 @@ pub async fn push_descendant_snapshot_with_session(
 
 /// Build, upload, and stage an AI-only project snapshot.
 ///
-/// Unlike [`push_project`], this captures the curated `.ai` allow-list rather
+/// Unlike [`push_project`], this captures the curated `.ryeos` allow-list rather
 /// than a full-project tree. It still emits the current typed project snapshot
 /// closure; excluded ordinary project paths are absent from that tree.
 ///

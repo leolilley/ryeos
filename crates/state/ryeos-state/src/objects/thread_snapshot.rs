@@ -435,9 +435,9 @@ pub struct CapturedNodeHistoryPolicyProvenance {
 
 impl CapturedNodeHistoryPolicyProvenance {
     fn validate(&self) -> anyhow::Result<()> {
-        if self.path != Path::new(".ai/node/policies/thread_history.yaml") {
+        if self.path != Path::new(".ryeos/node/policies/thread_history.yaml") {
             anyhow::bail!(
-                "captured node history policy path must be exactly .ai/node/policies/thread_history.yaml"
+                "captured node history policy path must be exactly .ryeos/node/policies/thread_history.yaml"
             );
         }
         validate_canonical_hash(
@@ -454,7 +454,7 @@ impl CapturedNodeHistoryPolicyProvenance {
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_policy() -> Self {
         Self {
-            path: PathBuf::from(".ai/node/policies/thread_history.yaml"),
+            path: PathBuf::from(".ryeos/node/policies/thread_history.yaml"),
             space: CapturedItemSpace::Node,
             content_hash: "44".repeat(32),
             signer_fingerprint: "55".repeat(32),
@@ -1743,7 +1743,7 @@ mod tests {
     fn signed_node_policy_requires_the_exact_current_relative_path() {
         let mut policy = signed_node_policy();
         assert!(policy.validate().is_ok());
-        policy.path = PathBuf::from("/app/.ai/node/policies/thread_history.yaml");
+        policy.path = PathBuf::from("/app/.ryeos/node/policies/thread_history.yaml");
         assert!(policy.validate().is_err());
     }
 

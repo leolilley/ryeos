@@ -1829,7 +1829,7 @@ mod tests {
         let tree = write_object(
             &cas_root,
             &crate::objects::ProjectTree {
-                files: BTreeMap::from([(".ai/directives/test/example.md".to_string(), file)]),
+                files: BTreeMap::from([(".ryeos/directives/test/example.md".to_string(), file)]),
             }
             .to_value(),
         );
@@ -1948,7 +1948,7 @@ mod tests {
             &cas_root,
             &json!({
                 "kind": "item_source",
-                "item_ref": ".ai/directives/test/example.md",
+                "item_ref": ".ryeos/directives/test/example.md",
                 "content_blob_hash": blob_hash,
                 "integrity": "none",
                 "signature_info": null,
@@ -2006,7 +2006,7 @@ mod tests {
             &cas_root,
             &json!({
                 "kind": "item_source",
-                "item_ref": ".ai/directives/test/example.md",
+                "item_ref": ".ryeos/directives/test/example.md",
                 "content_blob_hash": declared_blob,
                 "integrity": "none",
                 "signature_info": null,
@@ -2027,7 +2027,7 @@ mod tests {
             &cas_root,
             &json!({
                 "kind": "item_source",
-                "item_ref": ".ai/directives/test/actual.md",
+                "item_ref": ".ryeos/directives/test/actual.md",
                 "content_blob_hash": h("ab"),
                 "integrity": "none",
                 "signature_info": null,
@@ -2038,7 +2038,7 @@ mod tests {
             &cas_root,
             &json!({
                 "kind": "source_manifest",
-                "item_source_hashes": { ".ai/directives/test/declared.md": item }
+                "item_source_hashes": { ".ryeos/directives/test/declared.md": item }
             }),
         );
 
@@ -2497,7 +2497,7 @@ mod tests {
         let tree = write_object(
             &cas_root,
             &crate::objects::ProjectTree {
-                files: BTreeMap::from([(".ai/directives/test/example.md".to_string(), file)]),
+                files: BTreeMap::from([(".ryeos/directives/test/example.md".to_string(), file)]),
             }
             .to_value(),
         );

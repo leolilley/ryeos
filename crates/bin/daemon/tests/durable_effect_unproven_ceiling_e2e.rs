@@ -47,7 +47,7 @@ fn plant_sealed_tool(project: &Path, signer: &SigningKey) -> anyhow::Result<()> 
 import json
 print(json.dumps({"sealed": True}))
 "#;
-    write_signed(&project.join(".ai/tools/test/sealed-tool.py"), body, signer)
+    write_signed(&project.join(".ryeos/tools/test/sealed-tool.py"), body, signer)
 }
 
 /// A graph whose author testifies `effects: sealed` for itself.
@@ -62,7 +62,7 @@ config:
       node_type: return
 "#;
     write_signed(
-        &project.join(".ai/graphs/test/sealed-inner.yaml"),
+        &project.join(".ryeos/graphs/test/sealed-inner.yaml"),
         body,
         signer,
     )
@@ -107,7 +107,7 @@ config:
 "#
     );
     write_signed(
-        &project.join(format!(".ai/graphs/test/{name}.yaml")),
+        &project.join(format!(".ryeos/graphs/test/{name}.yaml")),
         &body,
         signer,
     )

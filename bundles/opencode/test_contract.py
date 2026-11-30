@@ -15,12 +15,12 @@ import yaml
 
 
 BUNDLE = Path(__file__).resolve().parent
-SOURCE = BUNDLE / ".ai/workers/opencode/lib/hosted"
+SOURCE = BUNDLE / ".ryeos/workers/opencode/lib/hosted"
 PROFILE = SOURCE / "structured-session.profile.json"
-WORKER = BUNDLE / ".ai/workers/opencode/hosted.yaml"
+WORKER = BUNDLE / ".ryeos/workers/opencode/hosted.yaml"
 EXECUTIONS = (
-    BUNDLE / ".ai/worker-executions/opencode/session.yaml",
-    BUNDLE / ".ai/worker-executions/opencode/bounded-turn.yaml",
+    BUNDLE / ".ryeos/worker-executions/opencode/session.yaml",
+    BUNDLE / ".ryeos/worker-executions/opencode/bounded-turn.yaml",
 )
 
 
@@ -117,7 +117,7 @@ class OpenCodeContractTests(unittest.TestCase):
 
     def test_no_raw_credential_enrollment_execution_is_published(self) -> None:
         self.assertFalse(
-            (BUNDLE / ".ai/worker-executions/opencode/login.yaml").exists()
+            (BUNDLE / ".ryeos/worker-executions/opencode/login.yaml").exists()
         )
 
 

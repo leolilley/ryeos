@@ -572,13 +572,13 @@ async fn check_lane_before_fetch(
     grants: &ryeos_bundle::lane::LaneGrants,
     state: &AppState,
 ) -> Result<(), LaneCheckError> {
-    const MANIFEST_PATH: &str = ".ai/manifest.yaml";
+    const MANIFEST_PATH: &str = ".ryeos/manifest.yaml";
     let entry = entries
         .iter()
         .find(|entry| entry.path == MANIFEST_PATH)
         .ok_or_else(|| {
             LaneCheckError::Pull(PullRefusal::ManifestMismatch(
-                "the publication has no .ai/manifest.yaml".into(),
+                "the publication has no .ryeos/manifest.yaml".into(),
             ))
         })?;
     let mut blobs = source

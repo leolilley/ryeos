@@ -1093,7 +1093,7 @@ pub(crate) mod tests {
 
     fn identity_in(root: &Path) -> ryeos_node_runtime::identity::NodeIdentity {
         let identity = ryeos_node_runtime::identity::NodeIdentity::create(
-            &root.join(".ai/node/identity/private_key.pem"),
+            &root.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         ryeos_engine::test_support::write_node_public_identity(root, identity.verifying_key());
@@ -1453,7 +1453,7 @@ pub(crate) mod tests {
             installed_artifacts(&node, Some(PROVIDER_ID), vec![lifecycle(&"d".repeat(64))]);
         let report = compose_with_resolver(request, |_| Ok(resolved)).unwrap();
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-            &node.root.path().join(".ai/node/identity/private_key.pem"),
+            &node.root.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let signed = std::fs::read_to_string(&report.path).unwrap();
@@ -1513,7 +1513,7 @@ pub(crate) mod tests {
             installed_artifacts(&node, Some(PROVIDER_ID), vec![lifecycle(&"d".repeat(64))]);
         let report = compose_with_resolver(request, |_| Ok(resolved)).unwrap();
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-            &node.root.path().join(".ai/node/identity/private_key.pem"),
+            &node.root.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let signed = std::fs::read_to_string(&report.path).unwrap();
@@ -1698,7 +1698,7 @@ pub(crate) mod tests {
         assert!(
             !root
                 .path()
-                .join(".ai/node/external_execution/operator.yaml")
+                .join(".ryeos/node/external_execution/operator.yaml")
                 .exists()
         );
     }
@@ -1866,7 +1866,7 @@ pub(crate) mod tests {
         assert_eq!(
             first,
             root.path()
-                .join(".ai/node/external_execution/operator.yaml")
+                .join(".ryeos/node/external_execution/operator.yaml")
         );
         let second =
             publish_signed_document(root.path(), SECTION_NAME, "operator", b"second").unwrap();
@@ -2096,7 +2096,7 @@ pub(crate) mod tests {
     fn binding_path(node: &StoppedNode) -> PathBuf {
         node.root
             .path()
-            .join(".ai/node/external_execution/operator.yaml")
+            .join(".ryeos/node/external_execution/operator.yaml")
     }
 
     /// Compose a request and report whether it was refused and whether a
@@ -2359,7 +2359,7 @@ pub(crate) mod tests {
         compose_ok.unwrap();
         assert!(published);
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-            &node.root.path().join(".ai/node/identity/private_key.pem"),
+            &node.root.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let signed = std::fs::read_to_string(binding_path(&node)).unwrap();
@@ -2445,7 +2445,7 @@ pub(crate) mod tests {
         let (compose_ok, _) = compose_over(&node, request, backend.clone());
         compose_ok.unwrap();
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-            &node.root.path().join(".ai/node/identity/private_key.pem"),
+            &node.root.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let signed = std::fs::read_to_string(binding_path(&node)).unwrap();
@@ -2492,7 +2492,7 @@ pub(crate) mod tests {
         // The published bytes load back through the loader's own admission
         // under the node identity.
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-            &node.root.path().join(".ai/node/identity/private_key.pem"),
+            &node.root.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let signed = std::fs::read_to_string(&report.path).unwrap();

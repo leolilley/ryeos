@@ -103,7 +103,7 @@ fn real_codex_placement_requires(repository_source_root: &Path) -> serde_json::V
     let profile: serde_json::Value = serde_json::from_slice(
         &std::fs::read(
             repository_source_root
-                .join("bundles/codex/.ai/workers/codex/lib/hosted/external-authoring.profile.json"),
+                .join("bundles/codex/.ryeos/workers/codex/lib/hosted/external-authoring.profile.json"),
         )
         .unwrap(),
     )
@@ -274,11 +274,11 @@ fn live_bundle_engine(
     .with_succession_chain(&[]);
     let core = ryeos_engine::test_support::core_bundle_root();
     let workflow = ryeos_engine::test_support::workflow_bundle_roots();
-    let mut kind_roots = vec![core.join(".ai/node/engine/kinds")];
+    let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         workflow
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
     let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_roots, &trust).unwrap();
     let mut roots = vec![core];
@@ -457,11 +457,11 @@ fn install_live_engine(
     state.isolation = isolation;
     let trust = ryeos_engine::test_support::live_trust_store();
     let mut kind_roots =
-        vec![ryeos_engine::test_support::core_bundle_root().join(".ai/node/engine/kinds")];
+        vec![ryeos_engine::test_support::core_bundle_root().join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         ryeos_engine::test_support::workflow_bundle_roots()
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
     let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_roots, &trust).unwrap();
     let kind_profiles = Arc::new(ryeos_app::kind_profiles::KindProfileRegistry::build(Some(
@@ -4014,7 +4014,7 @@ fn pinned_codex_artifact() -> (PathBuf, String) {
             .expect("select the exact pinned Codex artifact explicitly"),
     );
     let activation: serde_yaml::Value = serde_yaml::from_slice(include_bytes!(
-        "../../../../../bundles/codex/.ai/config/codex/activation.yaml"
+        "../../../../../bundles/codex/.ryeos/config/codex/activation.yaml"
     ))
     .unwrap();
     let expected = activation["sources"]
@@ -4049,7 +4049,7 @@ fn install_pinned_codex_command_tools(
     let hash = ryeos_state::external_content_manifest_digest(&manifest).unwrap();
     if !closed_guest_shell {
         let default_environment: serde_yaml::Value = serde_yaml::from_slice(include_bytes!(
-            "../../../../../bundles/codex/.ai/config/codex/environments/default.yaml"
+            "../../../../../bundles/codex/.ryeos/config/codex/environments/default.yaml"
         ))
         .unwrap();
         assert_eq!(
@@ -4071,7 +4071,7 @@ fn stage_pinned_codex_command_tools(codex: &Path, closed_guest_shell: bool) -> t
         .and_then(Path::parent)
         .expect("pinned Codex path must be <package>/bin/codex");
     let activation: serde_yaml::Value = serde_yaml::from_slice(include_bytes!(
-        "../../../../../bundles/codex/.ai/config/codex/environment-activation.yaml"
+        "../../../../../bundles/codex/.ryeos/config/codex/environment-activation.yaml"
     ))
     .unwrap();
     let members = activation["sources"][0]["members"].as_sequence().unwrap();
@@ -4101,7 +4101,7 @@ fn stage_pinned_codex_command_tools(codex: &Path, closed_guest_shell: bool) -> t
                 .expect("closed guest shell test needs RYEOS_TEST_AUTHORING_SOURCE_INPUTS"),
         );
         let contract: serde_yaml::Value = serde_yaml::from_slice(include_bytes!(
-            "../../../../../.ai/config/development/ryeos/authoring-environment-inputs.yaml"
+            "../../../../../.ryeos/config/development/ryeos/authoring-environment-inputs.yaml"
         ))
         .unwrap();
         let input_identities = &contract["inputs"];
@@ -4331,7 +4331,7 @@ async fn run_production_tls_candidate(
         },
     );
     let (project, project_lifeline) = ryeos_app::temp_dir_guard::create_runtime_workspace(
-        &root.path().join(".ai/state/cache"),
+        &root.path().join(".ryeos/state/cache"),
         "W-external-admission-base",
     )
     .unwrap();
@@ -4669,7 +4669,7 @@ async fn run_production_tls_candidate(
     store_project_file(
         &cas,
         &mut base_files,
-        ".ai/manifest.yaml",
+        ".ryeos/manifest.yaml",
         b"name: composed-controller\n",
         ryeos_state::objects::ProjectFile::REGULAR_MODE,
     );
@@ -5342,7 +5342,7 @@ async fn run_production_tls_candidate(
 
     let (workspace_project, workspace_lifeline) =
         ryeos_app::temp_dir_guard::create_runtime_workspace(
-            &root.path().join(".ai/state/cache"),
+            &root.path().join(".ryeos/state/cache"),
             "W-external-composed-controller",
         )
         .unwrap();
@@ -6326,7 +6326,7 @@ async fn evaluate_integrate_and_publish_candidate(
         integrated_closure
             .tree()
             .files()
-            .contains_key(".ai/knowledge/test/external-candidate/integration.md"),
+            .contains_key(".ryeos/knowledge/test/external-candidate/integration.md"),
         "integration D must contain the daemon-authored accepted item"
     );
     drop(guard);

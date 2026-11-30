@@ -291,8 +291,8 @@ mod tests {
     #[test]
     fn ledger_is_the_grant_uses_sibling_of_the_grant_directory() {
         assert_eq!(
-            grant_uses_dir(Path::new("/n/.ai/node/auth/authorized_keys")),
-            Path::new("/n/.ai/node/auth/grant-uses")
+            grant_uses_dir(Path::new("/n/.ryeos/node/auth/authorized_keys")),
+            Path::new("/n/.ryeos/node/auth/grant-uses")
         );
     }
 

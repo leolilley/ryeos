@@ -1603,7 +1603,7 @@ fn newer_files(dir: &Path, since: std::time::SystemTime, out: &mut Vec<String>) 
 #[ignore = "measurement"]
 fn probe_stale_diagnosis() {
     let root = common::workspace_root();
-    let manifest = root.join("bundles/browser/.ai/refs/bundles/manifest");
+    let manifest = root.join("bundles/browser/.ryeos/refs/bundles/manifest");
     let published = std::fs::metadata(&manifest)
         .and_then(|m| m.modified())
         .expect("browser manifest ref");

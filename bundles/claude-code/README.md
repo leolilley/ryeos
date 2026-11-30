@@ -13,21 +13,21 @@ speaks the bridge's stdio wire and drives the Claude Code CLI: one
 configuration, resuming the upstream session for later turns. Claude Code's own
 executable (version 2.1.332, linux-x64) is pinned by digest: each environment
 declares the activated `claude-code` tree, and the activation recipes under
-`.ai/config/claude-code/activation/` fetch the vendor's archive and verify it
+`.ryeos/config/claude-code/activation/` fetch the vendor's archive and verify it
 (see the runbook).
 
 ## Layout
 
 | Path | Content |
 |---|---|
-| `.ai/workers/claude-code/hosted.yaml`, `trusted-hosted.yaml` | `@subprocess` workers over the bridge; the executable is this bundle's own `bin:claude-code-adapter`, captured at admission and mounted in the execution runtime |
-| `.ai/workers/claude-code/lib/hosted/structured-session.profile.json` | schema-13 `stdio_jsonrpc` profile |
-| `.ai/workers/claude-code/lib/hosted/schema/` | one JSON schema per route request, response and notification |
-| `.ai/workers/claude-code/lib/hosted/settings.baseline.json` | the baseline written to `$CLAUDE_CONFIG_DIR/settings.json` |
-| `.ai/worker-executions/claude-code/` | `bounded-turn` (read-write), `bounded-turn-read-only`, `bounded-turn-recovery`, `bounded-turn-continue` (resumes a completed predecessor named by `continue_from`) |
-| `.ai/config/claude-code/activation/` | one `ryeos.external_content_activation.v3` recipe per environment: the pinned archive, its member digests and the `bin/claude` tree |
-| `.ai/config/claude-code/environments/` | `ryeos.worker_environment.v7` for each worker and auth path: a model key and gateway address, or a Claude subscription token, delivered as secrets |
-| `.ai/knowledge/claude-code/hosted-activation.md` | operator runbook |
+| `.ryeos/workers/claude-code/hosted.yaml`, `trusted-hosted.yaml` | `@subprocess` workers over the bridge; the executable is this bundle's own `bin:claude-code-adapter`, captured at admission and mounted in the execution runtime |
+| `.ryeos/workers/claude-code/lib/hosted/structured-session.profile.json` | schema-13 `stdio_jsonrpc` profile |
+| `.ryeos/workers/claude-code/lib/hosted/schema/` | one JSON schema per route request, response and notification |
+| `.ryeos/workers/claude-code/lib/hosted/settings.baseline.json` | the baseline written to `$CLAUDE_CONFIG_DIR/settings.json` |
+| `.ryeos/worker-executions/claude-code/` | `bounded-turn` (read-write), `bounded-turn-read-only`, `bounded-turn-recovery`, `bounded-turn-continue` (resumes a completed predecessor named by `continue_from`) |
+| `.ryeos/config/claude-code/activation/` | one `ryeos.external_content_activation.v3` recipe per environment: the pinned archive, its member digests and the `bin/claude` tree |
+| `.ryeos/config/claude-code/environments/` | `ryeos.worker_environment.v7` for each worker and auth path: a model key and gateway address, or a Claude subscription token, delivered as secrets |
+| `.ryeos/knowledge/claude-code/hosted-activation.md` | operator runbook |
 | `test_contract.py` | authored-contract checks |
 
 ## Wire

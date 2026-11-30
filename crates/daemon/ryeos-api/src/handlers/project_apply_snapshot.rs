@@ -3287,16 +3287,16 @@ mod tests {
     #[test]
     fn rollback_rejects_modified_authenticated_prior_content() {
         let project = TempDir::new().unwrap();
-        std::fs::create_dir_all(project.path().join(".ai")).unwrap();
-        std::fs::write(project.path().join(".ai/manifest.yaml"), "old-file").unwrap();
+        std::fs::create_dir_all(project.path().join(".ryeos")).unwrap();
+        std::fs::write(project.path().join(".ryeos/manifest.yaml"), "old-file").unwrap();
         let project_path = project.path().canonicalize().unwrap();
         let project_directory = PinnedDirectory::open(&project_path).unwrap().unwrap();
         let workspace =
             StagingDirectory::create(&project_directory, "d386534f-16ed-45ca-9a42-214b62c7466f")
                 .unwrap();
-        std::fs::create_dir_all(workspace.directory.path().join(".ai")).unwrap();
+        std::fs::create_dir_all(workspace.directory.path().join(".ryeos")).unwrap();
         std::fs::write(
-            workspace.directory.path().join(".ai/manifest.yaml"),
+            workspace.directory.path().join(".ryeos/manifest.yaml"),
             "new-file",
         )
         .unwrap();
@@ -3305,7 +3305,7 @@ mod tests {
                 .unwrap();
         apply_surface_prefix(&project_directory, &workspace, &surfaces, 2);
         std::fs::write(
-            workspace.backup.path().join(".ai/manifest.yaml"),
+            workspace.backup.path().join(".ryeos/manifest.yaml"),
             "changed-old-file",
         )
         .unwrap();
@@ -3317,21 +3317,21 @@ mod tests {
         let surface_count = test_entries().len();
         for prefix in 0..=surface_count {
             let project = TempDir::new().unwrap();
-            std::fs::create_dir_all(project.path().join(".ai/directives")).unwrap();
-            std::fs::write(project.path().join(".ai/manifest.yaml"), "old-file").unwrap();
-            std::fs::write(project.path().join(".ai/directives/old.md"), "old-dir").unwrap();
+            std::fs::create_dir_all(project.path().join(".ryeos/directives")).unwrap();
+            std::fs::write(project.path().join(".ryeos/manifest.yaml"), "old-file").unwrap();
+            std::fs::write(project.path().join(".ryeos/directives/old.md"), "old-dir").unwrap();
             let project_path = project.path().canonicalize().unwrap();
             let project_directory = PinnedDirectory::open(&project_path).unwrap().unwrap();
             let transaction_id = format!("00000000-0000-4000-8000-{prefix:012x}");
             let workspace = StagingDirectory::create(&project_directory, &transaction_id).unwrap();
-            std::fs::create_dir_all(workspace.directory.path().join(".ai/directives")).unwrap();
+            std::fs::create_dir_all(workspace.directory.path().join(".ryeos/directives")).unwrap();
             std::fs::write(
-                workspace.directory.path().join(".ai/manifest.yaml"),
+                workspace.directory.path().join(".ryeos/manifest.yaml"),
                 "new-file",
             )
             .unwrap();
             std::fs::write(
-                workspace.directory.path().join(".ai/directives/new.md"),
+                workspace.directory.path().join(".ryeos/directives/new.md"),
                 "new-dir",
             )
             .unwrap();
@@ -3344,11 +3344,11 @@ mod tests {
             apply_surface_prefix(&project_directory, &workspace, &surfaces, prefix);
             rollback_journal_surfaces(&project_directory, &workspace, &surfaces).unwrap();
             assert_eq!(
-                std::fs::read_to_string(project.path().join(".ai/manifest.yaml")).unwrap(),
+                std::fs::read_to_string(project.path().join(".ryeos/manifest.yaml")).unwrap(),
                 "old-file"
             );
-            assert!(project.path().join(".ai/directives/old.md").exists());
-            assert!(!project.path().join(".ai/directives/new.md").exists());
+            assert!(project.path().join(".ryeos/directives/old.md").exists());
+            assert!(!project.path().join(".ryeos/directives/new.md").exists());
             workspace.cleanup().unwrap();
             let retry_id = format!("10000000-0000-4000-8000-{prefix:012x}");
             let retry = StagingDirectory::create(&project_directory, &retry_id).unwrap();
@@ -3359,22 +3359,22 @@ mod tests {
     #[test]
     fn replace_managed_surfaces_handles_files_and_directories() {
         let project = TempDir::new().unwrap();
-        std::fs::create_dir_all(project.path().join(".ai/directives")).unwrap();
-        std::fs::create_dir_all(project.path().join(".ai/tools")).unwrap();
-        std::fs::create_dir_all(project.path().join(".ai/config/schedules")).unwrap();
-        std::fs::create_dir_all(project.path().join(".ai/node/schedules")).unwrap();
+        std::fs::create_dir_all(project.path().join(".ryeos/directives")).unwrap();
+        std::fs::create_dir_all(project.path().join(".ryeos/tools")).unwrap();
+        std::fs::create_dir_all(project.path().join(".ryeos/config/schedules")).unwrap();
+        std::fs::create_dir_all(project.path().join(".ryeos/node/schedules")).unwrap();
         std::fs::create_dir_all(project.path().join("src")).unwrap();
         std::fs::write(
-            project.path().join(".ai/manifest.source.yaml"),
+            project.path().join(".ryeos/manifest.source.yaml"),
             "old source",
         )
         .unwrap();
-        std::fs::write(project.path().join(".ai/manifest.yaml"), "old generated").unwrap();
-        std::fs::write(project.path().join(".ai/directives/old.md"), "old").unwrap();
-        std::fs::write(project.path().join(".ai/tools/old.sh"), "old").unwrap();
-        std::fs::write(project.path().join(".ai/config/schedules/old.yaml"), "old").unwrap();
+        std::fs::write(project.path().join(".ryeos/manifest.yaml"), "old generated").unwrap();
+        std::fs::write(project.path().join(".ryeos/directives/old.md"), "old").unwrap();
+        std::fs::write(project.path().join(".ryeos/tools/old.sh"), "old").unwrap();
+        std::fs::write(project.path().join(".ryeos/config/schedules/old.yaml"), "old").unwrap();
         std::fs::write(
-            project.path().join(".ai/node/schedules/runtime.yaml"),
+            project.path().join(".ryeos/node/schedules/runtime.yaml"),
             "runtime",
         )
         .unwrap();
@@ -3383,16 +3383,16 @@ mod tests {
         let project_root = project.path().canonicalize().unwrap();
         let project_directory = PinnedDirectory::open(&project_root).unwrap().unwrap();
         let staging = StagingDirectory::create(&project_directory, "test-apply-one").unwrap();
-        std::fs::create_dir_all(staging.directory.path().join(".ai/directives")).unwrap();
-        std::fs::create_dir_all(staging.directory.path().join(".ai/config/schedules")).unwrap();
-        std::fs::create_dir_all(staging.directory.path().join(".ai")).unwrap();
+        std::fs::create_dir_all(staging.directory.path().join(".ryeos/directives")).unwrap();
+        std::fs::create_dir_all(staging.directory.path().join(".ryeos/config/schedules")).unwrap();
+        std::fs::create_dir_all(staging.directory.path().join(".ryeos")).unwrap();
         std::fs::write(
-            staging.directory.path().join(".ai/manifest.source.yaml"),
+            staging.directory.path().join(".ryeos/manifest.source.yaml"),
             "new source",
         )
         .unwrap();
         std::fs::write(
-            staging.directory.path().join(".ai/directives/new.md"),
+            staging.directory.path().join(".ryeos/directives/new.md"),
             "new",
         )
         .unwrap();
@@ -3400,7 +3400,7 @@ mod tests {
             staging
                 .directory
                 .path()
-                .join(".ai/config/schedules/new.yaml"),
+                .join(".ryeos/config/schedules/new.yaml"),
             "new",
         )
         .unwrap();
@@ -3415,27 +3415,27 @@ mod tests {
         assert!(report.surfaces_replaced >= 1);
         assert!(report.surfaces_deleted >= 1);
         assert_eq!(
-            std::fs::read_to_string(project.path().join(".ai/manifest.source.yaml")).unwrap(),
+            std::fs::read_to_string(project.path().join(".ryeos/manifest.source.yaml")).unwrap(),
             "new source"
         );
-        assert!(!project.path().join(".ai/manifest.yaml").exists());
-        assert!(project.path().join(".ai/directives/new.md").exists());
-        assert!(!project.path().join(".ai/directives/old.md").exists());
-        assert!(!project.path().join(".ai/tools").exists());
+        assert!(!project.path().join(".ryeos/manifest.yaml").exists());
+        assert!(project.path().join(".ryeos/directives/new.md").exists());
+        assert!(!project.path().join(".ryeos/directives/old.md").exists());
+        assert!(!project.path().join(".ryeos/tools").exists());
         assert!(
             project
                 .path()
-                .join(".ai/config/schedules/new.yaml")
+                .join(".ryeos/config/schedules/new.yaml")
                 .exists()
         );
         assert!(
             !project
                 .path()
-                .join(".ai/config/schedules/old.yaml")
+                .join(".ryeos/config/schedules/old.yaml")
                 .exists()
         );
         assert_eq!(
-            std::fs::read_to_string(project.path().join(".ai/node/schedules/runtime.yaml"))
+            std::fs::read_to_string(project.path().join(".ryeos/node/schedules/runtime.yaml"))
                 .unwrap(),
             "runtime"
         );
@@ -3454,15 +3454,15 @@ mod tests {
 
         let project = TempDir::new().unwrap();
         let outside = TempDir::new().unwrap();
-        std::fs::create_dir_all(project.path().join(".ai")).unwrap();
-        std::os::unix::fs::symlink(outside.path(), project.path().join(".ai/directives")).unwrap();
+        std::fs::create_dir_all(project.path().join(".ryeos")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), project.path().join(".ryeos/directives")).unwrap();
 
         let project_root = project.path().canonicalize().unwrap();
         let project_directory = PinnedDirectory::open(&project_root).unwrap().unwrap();
         let staging = StagingDirectory::create(&project_directory, "test-apply-two").unwrap();
-        std::fs::create_dir_all(staging.directory.path().join(".ai/directives")).unwrap();
+        std::fs::create_dir_all(staging.directory.path().join(".ryeos/directives")).unwrap();
         std::fs::write(
-            staging.directory.path().join(".ai/directives/new.md"),
+            staging.directory.path().join(".ryeos/directives/new.md"),
             "new",
         )
         .unwrap();
@@ -3472,7 +3472,7 @@ mod tests {
         assert!(format!("{err:#}").contains("not a directory"), "{err:#}");
         assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
         assert!(
-            std::fs::symlink_metadata(project.path().join(".ai/directives"))
+            std::fs::symlink_metadata(project.path().join(".ryeos/directives"))
                 .unwrap()
                 .file_type()
                 .is_symlink()
@@ -3488,19 +3488,19 @@ mod tests {
 
         let project = TempDir::new().unwrap();
         let outside = TempDir::new().unwrap();
-        std::fs::create_dir_all(project.path().join(".ai")).unwrap();
+        std::fs::create_dir_all(project.path().join(".ryeos")).unwrap();
         std::fs::write(outside.path().join("manifest.yaml"), "outside").unwrap();
         std::os::unix::fs::symlink(
             outside.path().join("manifest.yaml"),
-            project.path().join(".ai/manifest.yaml"),
+            project.path().join(".ryeos/manifest.yaml"),
         )
         .unwrap();
 
         let project_root = project.path().canonicalize().unwrap();
         let project_directory = PinnedDirectory::open(&project_root).unwrap().unwrap();
         let staging = StagingDirectory::create(&project_directory, "test-apply-three").unwrap();
-        std::fs::create_dir_all(staging.directory.path().join(".ai")).unwrap();
-        std::fs::write(staging.directory.path().join(".ai/manifest.yaml"), "new").unwrap();
+        std::fs::create_dir_all(staging.directory.path().join(".ryeos")).unwrap();
+        std::fs::write(staging.directory.path().join(".ryeos/manifest.yaml"), "new").unwrap();
         let err =
             observe_journal_surfaces(&project_directory, staging.directory(), &test_entries())
                 .expect_err("symlinked file surface must be rejected");
@@ -3510,7 +3510,7 @@ mod tests {
             "outside"
         );
         assert!(
-            std::fs::symlink_metadata(project.path().join(".ai/manifest.yaml"))
+            std::fs::symlink_metadata(project.path().join(".ryeos/manifest.yaml"))
                 .unwrap()
                 .file_type()
                 .is_symlink()
@@ -3537,14 +3537,14 @@ mod tests {
         };
         let file_hash = cas.store_object(&file.to_value()).unwrap();
         let mut map = std::collections::BTreeMap::new();
-        map.insert(".ai/tools/run.sh".to_string(), file_hash);
+        map.insert(".ryeos/tools/run.sh".to_string(), file_hash);
         let tree = ProjectTree { files: map };
         let staging = TempDir::new().unwrap();
 
         let staging_root = staging.path().canonicalize().unwrap();
         let staging_directory = PinnedDirectory::open(&staging_root).unwrap().unwrap();
         materialize_tree_to_staging(&cas, &tree, &staging_directory).unwrap();
-        let mode = std::fs::metadata(staging.path().join(".ai/tools/run.sh"))
+        let mode = std::fs::metadata(staging.path().join(".ryeos/tools/run.sh"))
             .unwrap()
             .permissions()
             .mode()
@@ -3575,7 +3575,7 @@ mod tests {
     fn preflight_schedule_declarations_accepts_valid_project_intent() {
         let project = TempDir::new().unwrap();
         let staging = TempDir::new().unwrap();
-        let schedules = staging.path().join(".ai/config/schedules");
+        let schedules = staging.path().join(".ryeos/config/schedules");
         std::fs::create_dir_all(&schedules).unwrap();
         std::fs::write(
             schedules.join("snap-track.yaml"),
@@ -3635,7 +3635,7 @@ schedules:
     fn preflight_schedule_declarations_rejects_duplicate_ids() {
         let project = TempDir::new().unwrap();
         let staging = TempDir::new().unwrap();
-        let schedules = staging.path().join(".ai/config/schedules");
+        let schedules = staging.path().join(".ryeos/config/schedules");
         std::fs::create_dir_all(&schedules).unwrap();
         for file in ["a.yaml", "b.yaml"] {
             std::fs::write(
@@ -3692,7 +3692,7 @@ schedules:
     fn preflight_schedule_declarations_rejects_node_owned_fields() {
         let project = TempDir::new().unwrap();
         let staging = TempDir::new().unwrap();
-        let schedules = staging.path().join(".ai/config/schedules");
+        let schedules = staging.path().join(".ryeos/config/schedules");
         std::fs::create_dir_all(&schedules).unwrap();
         std::fs::write(
             schedules.join("bad.yaml"),
@@ -3725,7 +3725,7 @@ schedules:
         let project = TempDir::new().unwrap();
         let other_project = TempDir::new().unwrap();
         let staging = TempDir::new().unwrap();
-        let schedules = staging.path().join(".ai/config/schedules");
+        let schedules = staging.path().join(".ryeos/config/schedules");
         std::fs::create_dir_all(&schedules).unwrap();
         std::fs::write(
             schedules.join("bad-root.yaml"),
@@ -3784,7 +3784,7 @@ schedules:
     fn preflight_schedule_declarations_rejects_projectless_execution() {
         let project = TempDir::new().unwrap();
         let staging = TempDir::new().unwrap();
-        let schedules = staging.path().join(".ai/config/schedules");
+        let schedules = staging.path().join(".ryeos/config/schedules");
         std::fs::create_dir_all(&schedules).unwrap();
         std::fs::write(
             schedules.join("projectless.yaml"),
@@ -3996,7 +3996,7 @@ schedules:
 
     #[cfg(feature = "scheduling")]
     fn stage_project_schedule(staging: &Path, project: &Path, schedule_id: &str) {
-        let declarations = staging.join(".ai/config/schedules");
+        let declarations = staging.join(".ryeos/config/schedules");
         std::fs::create_dir_all(&declarations).unwrap();
         std::fs::write(
             declarations.join("project.yaml"),
@@ -4191,28 +4191,28 @@ schedules:
 
     #[test]
     fn recovery_uses_the_journals_own_roots_after_the_table_changes() {
-        // The table at preparation time carries `.ai/views`, which the
+        // The table at preparation time carries `.ryeos/views`, which the
         // built-in table does not. Nothing below consults any table: every
         // recovery step iterates the journal's roots.
         let written_against = vec![
-            SyncIncludeEntry::file(".ai/manifest.yaml"),
-            SyncIncludeEntry::directory(".ai/views"),
-            SyncIncludeEntry::directory(".ai/tools"),
+            SyncIncludeEntry::file(".ryeos/manifest.yaml"),
+            SyncIncludeEntry::directory(".ryeos/views"),
+            SyncIncludeEntry::directory(".ryeos/tools"),
         ];
         let project = TempDir::new().unwrap();
-        std::fs::create_dir_all(project.path().join(".ai/views")).unwrap();
-        std::fs::create_dir_all(project.path().join(".ai/tools")).unwrap();
-        std::fs::write(project.path().join(".ai/manifest.yaml"), "old-file").unwrap();
-        std::fs::write(project.path().join(".ai/views/old.yaml"), "old-view").unwrap();
-        std::fs::write(project.path().join(".ai/tools/old.sh"), "old-tool").unwrap();
+        std::fs::create_dir_all(project.path().join(".ryeos/views")).unwrap();
+        std::fs::create_dir_all(project.path().join(".ryeos/tools")).unwrap();
+        std::fs::write(project.path().join(".ryeos/manifest.yaml"), "old-file").unwrap();
+        std::fs::write(project.path().join(".ryeos/views/old.yaml"), "old-view").unwrap();
+        std::fs::write(project.path().join(".ryeos/tools/old.sh"), "old-tool").unwrap();
 
         let project_root = project.path().canonicalize().unwrap();
         let project_directory = PinnedDirectory::open(&project_root).unwrap().unwrap();
         let staging =
             StagingDirectory::create(&project_directory, "test-journal-own-roots").unwrap();
-        std::fs::create_dir_all(staging.directory.path().join(".ai/views")).unwrap();
+        std::fs::create_dir_all(staging.directory.path().join(".ryeos/views")).unwrap();
         std::fs::write(
-            staging.directory.path().join(".ai/views/new.yaml"),
+            staging.directory.path().join(".ryeos/views/new.yaml"),
             "new-view",
         )
         .unwrap();
@@ -4230,7 +4230,7 @@ schedules:
             "the journal records each root's shape"
         );
         assert!(
-            !test_entries().iter().any(|e| e.root == ".ai/views"),
+            !test_entries().iter().any(|e| e.root == ".ryeos/views"),
             "the node's current table no longer matches the journal's list"
         );
         assert_eq!(journal_entries(&surfaces), written_against);
@@ -4239,18 +4239,18 @@ schedules:
         let mut prepared =
             replace_managed_surfaces(&project_directory, &staging, &surfaces, 1).unwrap();
         prepared.retain_for_recovery();
-        assert!(!project.path().join(".ai/views/old.yaml").exists());
+        assert!(!project.path().join(".ryeos/views/old.yaml").exists());
         assert!(
             live_journal_surfaces_match(&project_directory, &surfaces, true).unwrap(),
             "live content is the journal's target"
         );
         rollback_journal_surfaces(&project_directory, &staging, &surfaces).unwrap();
         assert_eq!(
-            std::fs::read_to_string(project.path().join(".ai/views/old.yaml")).unwrap(),
+            std::fs::read_to_string(project.path().join(".ryeos/views/old.yaml")).unwrap(),
             "old-view"
         );
         assert_eq!(
-            std::fs::read_to_string(project.path().join(".ai/tools/old.sh")).unwrap(),
+            std::fs::read_to_string(project.path().join(".ryeos/tools/old.sh")).unwrap(),
             "old-tool"
         );
         assert!(live_journal_surfaces_match(&project_directory, &surfaces, false).unwrap());
@@ -4265,11 +4265,11 @@ schedules:
             (
                 "overlap",
                 vec![
-                    SyncIncludeEntry::directory(".ai/views"),
-                    SyncIncludeEntry::directory(".ai/views/sub"),
+                    SyncIncludeEntry::directory(".ryeos/views"),
+                    SyncIncludeEntry::directory(".ryeos/views/sub"),
                 ],
             ),
-            ("floor", vec![SyncIncludeEntry::directory(".ai/node/vault")]),
+            ("floor", vec![SyncIncludeEntry::directory(".ryeos/node/vault")]),
         ] {
             let transaction_id = uuid::Uuid::new_v4().to_string();
             let workspace = StagingDirectory::create(&project_directory, &transaction_id).unwrap();
@@ -4350,8 +4350,8 @@ schedules:
     #[test]
     fn settled_results_record_the_table_and_the_old_shape_is_unrecognized() {
         let table = vec![
-            SyncIncludeEntry::file(".ai/manifest.yaml"),
-            SyncIncludeEntry::directory(".ai/views"),
+            SyncIncludeEntry::file(".ryeos/manifest.yaml"),
+            SyncIncludeEntry::directory(".ryeos/views"),
         ];
         let committed = committed_result(&table);
         assert_eq!(
@@ -4359,8 +4359,8 @@ schedules:
             serde_json::json!({
                 "outcome": "committed",
                 "sync_include": [
-                    {"root": ".ai/manifest.yaml", "shape": "file"},
-                    {"root": ".ai/views", "shape": "directory"},
+                    {"root": ".ryeos/manifest.yaml", "shape": "file"},
+                    {"root": ".ryeos/views", "shape": "directory"},
                 ],
             })
         );
@@ -4390,18 +4390,18 @@ schedules:
 
     #[test]
     fn journal_less_verification_uses_the_recorded_table_not_the_current_one() {
-        // The apply ran under a table with `.ai/views`; the node's table has
+        // The apply ran under a table with `.ryeos/views`; the node's table has
         // since lost it. Journal-less recovery of the settled job must still
-        // see a change under `.ai/views`.
+        // see a change under `.ryeos/views`.
         let recorded = vec![
-            SyncIncludeEntry::file(".ai/manifest.yaml"),
-            SyncIncludeEntry::directory(".ai/views"),
+            SyncIncludeEntry::file(".ryeos/manifest.yaml"),
+            SyncIncludeEntry::directory(".ryeos/views"),
         ];
-        let current = vec![SyncIncludeEntry::file(".ai/manifest.yaml")];
+        let current = vec![SyncIncludeEntry::file(".ryeos/manifest.yaml")];
         let project = TempDir::new().unwrap();
-        std::fs::create_dir_all(project.path().join(".ai/views")).unwrap();
-        std::fs::write(project.path().join(".ai/manifest.yaml"), "m").unwrap();
-        std::fs::write(project.path().join(".ai/views/a.yaml"), "a").unwrap();
+        std::fs::create_dir_all(project.path().join(".ryeos/views")).unwrap();
+        std::fs::write(project.path().join(".ryeos/manifest.yaml"), "m").unwrap();
+        std::fs::write(project.path().join(".ryeos/views/a.yaml"), "a").unwrap();
         let project_root = project.path().canonicalize().unwrap();
         let directory = PinnedDirectory::open(&project_root).unwrap().unwrap();
         let expect = |entries: &[SyncIncludeEntry]| {
@@ -4425,7 +4425,7 @@ schedules:
         assert_eq!(table, recorded);
         let expected = expect(&table);
         verify_live_target_identities(&directory, &expected, &table).unwrap();
-        std::fs::write(project.path().join(".ai/views/a.yaml"), "drifted").unwrap();
+        std::fs::write(project.path().join(".ryeos/views/a.yaml"), "drifted").unwrap();
         verify_live_target_identities(&directory, &expected, &table)
             .expect_err("drift under the recorded table is detected");
         let expected_current = expect(&current);
@@ -4524,7 +4524,7 @@ schedules:
         let error = verify_live_target_identities(
             &directory,
             &expected,
-            &[SyncIncludeEntry::directory(".ai/views")],
+            &[SyncIncludeEntry::directory(".ryeos/views")],
         )
         .unwrap_err();
         assert_eq!(

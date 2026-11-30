@@ -21,29 +21,29 @@ sys.dont_write_bytecode = True
 
 
 BUNDLE = Path(__file__).resolve().parent
-SOURCE = BUNDLE / ".ai/workers/codex/lib/hosted"
+SOURCE = BUNDLE / ".ryeos/workers/codex/lib/hosted"
 PROFILE_PATH = SOURCE / "structured-session.profile.json"
-WORKER_PATH = BUNDLE / ".ai/workers/codex/hosted.yaml"
-TRUSTED_WORKER_PATH = BUNDLE / ".ai/workers/codex/trusted-hosted.yaml"
-PRODUCT_CONTRACT_DIR = BUNDLE / ".ai/tools/codex/qualification/lib/product-contract"
-MERGE_DIR = BUNDLE / ".ai/tools/codex/qualification/lib/consumer-context-merge"
-ACTIVATION_PATH = BUNDLE / ".ai/config/codex/activation.yaml"
-TRUSTED_ACTIVATION_PATH = BUNDLE / ".ai/config/codex/trusted-activation.yaml"
+WORKER_PATH = BUNDLE / ".ryeos/workers/codex/hosted.yaml"
+TRUSTED_WORKER_PATH = BUNDLE / ".ryeos/workers/codex/trusted-hosted.yaml"
+PRODUCT_CONTRACT_DIR = BUNDLE / ".ryeos/tools/codex/qualification/lib/product-contract"
+MERGE_DIR = BUNDLE / ".ryeos/tools/codex/qualification/lib/consumer-context-merge"
+ACTIVATION_PATH = BUNDLE / ".ryeos/config/codex/activation.yaml"
+TRUSTED_ACTIVATION_PATH = BUNDLE / ".ryeos/config/codex/trusted-activation.yaml"
 ENVIRONMENT_ACTIVATION_PATH = (
-    BUNDLE / ".ai/config/codex/environment-activation.yaml"
+    BUNDLE / ".ryeos/config/codex/environment-activation.yaml"
 )
-ENVIRONMENT_PATH = BUNDLE / ".ai/config/codex/environments/default.yaml"
+ENVIRONMENT_PATH = BUNDLE / ".ryeos/config/codex/environments/default.yaml"
 HOSTED_WORKFLOW_PROFILE_PATH = (
-    BUNDLE.parent / ".ai/node/init/profiles/hosted-workflow.yaml"
+    BUNDLE.parent / ".ryeos/node/init/profiles/hosted-workflow.yaml"
 )
 README_PATH = BUNDLE / "README.md"
 WORKER_EXECUTION_PATHS = (
-    BUNDLE / ".ai/worker-executions/codex/login.yaml",
-    BUNDLE / ".ai/worker-executions/codex/trusted-login.yaml",
-    BUNDLE / ".ai/worker-executions/codex/session.yaml",
-    BUNDLE / ".ai/worker-executions/codex/bounded-turn.yaml",
-    BUNDLE / ".ai/worker-executions/codex/bounded-turn-recovery.yaml",
-    BUNDLE / ".ai/worker-executions/codex/external-bounded-turn.yaml",
+    BUNDLE / ".ryeos/worker-executions/codex/login.yaml",
+    BUNDLE / ".ryeos/worker-executions/codex/trusted-login.yaml",
+    BUNDLE / ".ryeos/worker-executions/codex/session.yaml",
+    BUNDLE / ".ryeos/worker-executions/codex/bounded-turn.yaml",
+    BUNDLE / ".ryeos/worker-executions/codex/bounded-turn-recovery.yaml",
+    BUNDLE / ".ryeos/worker-executions/codex/external-bounded-turn.yaml",
 )
 # A remote lease admits a session only when its deadline plus the node's turn-end margin ends before the
 # lease; an external binding's lease is at most 3600 s and the margin is 600 s.
@@ -95,7 +95,7 @@ def load_path(name: str, path: Path):
 def policy_path_for(ref: str) -> Path:
     kind, _, name = ref.partition(":")
     assert kind == "config", ref
-    for root in sorted(BUNDLE.parent.glob("*/.ai/config")):
+    for root in sorted(BUNDLE.parent.glob("*/.ryeos/config")):
         candidate = root / (name + ".yaml")
         if candidate.is_file():
             return candidate
@@ -129,16 +129,16 @@ class CodexContractTests(unittest.TestCase):
 
     def test_guest_runtime_producer_uses_the_pinned_codex_member(self) -> None:
         activation = yaml.safe_load(
-            (BUNDLE / ".ai/config/codex/guest-runtime-activation.yaml").read_text()
+            (BUNDLE / ".ryeos/config/codex/guest-runtime-activation.yaml").read_text()
         )
         producer = yaml.safe_load(
-            (BUNDLE / ".ai/tools/codex/guest-runtime/produce.yaml").read_text()
+            (BUNDLE / ".ryeos/tools/codex/guest-runtime/produce.yaml").read_text()
         )
         recipe = yaml.safe_load(
-            (BUNDLE / ".ai/config/codex/guest-runtime-products.yaml").read_text()
+            (BUNDLE / ".ryeos/config/codex/guest-runtime-products.yaml").read_text()
         )
         graph = yaml.safe_load(
-            (BUNDLE / ".ai/graphs/codex/guest-runtime-production.yaml").read_text()
+            (BUNDLE / ".ryeos/graphs/codex/guest-runtime-production.yaml").read_text()
         )
         original = yaml.safe_load(ACTIVATION_PATH.read_text())
         exact_member = next(
@@ -221,7 +221,7 @@ class CodexContractTests(unittest.TestCase):
 
     def test_checker_runtime_and_code_are_declared_and_selected(self) -> None:
         verifier = yaml.safe_load(
-            (BUNDLE / ".ai/tools/codex/qualification/consumer-runtime-verifier.yaml").read_text()
+            (BUNDLE / ".ryeos/tools/codex/qualification/consumer-runtime-verifier.yaml").read_text()
         )
         runtime = next(item for item in verifier["external_content"] if item["id"] == "checker-runtime")
         self.assertEqual(runtime, {
@@ -242,7 +242,7 @@ class CodexContractTests(unittest.TestCase):
             "mount": "checker-code",
         })
         products = yaml.safe_load(
-            (BUNDLE / ".ai/config/codex/semantic-checker-code-products.yaml").read_text()
+            (BUNDLE / ".ryeos/config/codex/semantic-checker-code-products.yaml").read_text()
         )
         edge = next(
             item for item in products["product_relationships"]["relationships"]
@@ -255,7 +255,7 @@ class CodexContractTests(unittest.TestCase):
         self.assertEqual(edge["producer"]["product_name"], "semantic_checker_code")
         self.assertEqual(edge["qualification"], {"policy_ref": None, "required_claims": []})
         activation = yaml.safe_load(
-            (BUNDLE / ".ai/config/codex/checker-runtime-activation.yaml").read_text()
+            (BUNDLE / ".ryeos/config/codex/checker-runtime-activation.yaml").read_text()
         )
         self.assertEqual(activation["consumer_ref"], "tool:codex/qualification/consumer-runtime-verifier")
         self.assertEqual([c["id"] for c in activation["components"]], ["checker-runtime"])
@@ -268,7 +268,7 @@ class CodexContractTests(unittest.TestCase):
         contract = json.loads(literal)
         self.assertEqual(literal, json.dumps(contract, sort_keys=True, separators=(",", ":")))
         policy = yaml.safe_load(
-            (BUNDLE / ".ai/config/codex/consumer-qualification-policy.yaml").read_text()
+            (BUNDLE / ".ryeos/config/codex/consumer-qualification-policy.yaml").read_text()
         )
         contexts = []
         def collect(node):
@@ -295,7 +295,7 @@ class CodexContractTests(unittest.TestCase):
             self.assertTrue(placeholder)
         else:
             self.assertEqual(checker["code"]["manifest_hash"], expected)
-        script = (BUNDLE / ".ai/tools/codex/qualification/lib/semantic-checker/checker.py").read_bytes()
+        script = (BUNDLE / ".ryeos/tools/codex/qualification/lib/semantic-checker/checker.py").read_bytes()
         self.assertEqual(checker["code"]["script"], {
             "path": "checker.py",
             "bytes": len(script),
@@ -305,7 +305,7 @@ class CodexContractTests(unittest.TestCase):
             value = contract["target"][name]
             self.assertTrue(value == "@@%s@@" % name.upper() or re.fullmatch(r"[0-9a-f]{64}", value), name)
         worker = yaml.safe_load(
-            (BUNDLE / ".ai/workers/codex/external-hosted-authoring.yaml").read_text()
+            (BUNDLE / ".ryeos/workers/codex/external-hosted-authoring.yaml").read_text()
         )
         self.assertEqual(
             contract["helpers"],
@@ -346,7 +346,7 @@ class CodexContractTests(unittest.TestCase):
             with self.assertRaises(build.Refusal):
                 build.canonical(oversized)
 
-            source = BUNDLE / ".ai/tools/codex/qualification/consumer-runtime-verifier.yaml"
+            source = BUNDLE / ".ryeos/tools/codex/qualification/consumer-runtime-verifier.yaml"
             tool = Path(directory) / "tool.yaml"
             tool.write_text(source.read_text())
             header = tool.read_text().splitlines()[0]
@@ -363,16 +363,16 @@ class CodexContractTests(unittest.TestCase):
 
     def test_external_authoring_profile_is_distinct_and_fail_closed(self) -> None:
         worker = yaml.safe_load(
-            (BUNDLE / ".ai/workers/codex/external-hosted-authoring.yaml").read_text()
+            (BUNDLE / ".ryeos/workers/codex/external-hosted-authoring.yaml").read_text()
         )
         environment = yaml.safe_load(
-            (BUNDLE / ".ai/config/codex/environments/external-authoring.yaml").read_text()
+            (BUNDLE / ".ryeos/config/codex/environments/external-authoring.yaml").read_text()
         )
         local_authoring_environment = yaml.safe_load(
-            (BUNDLE / ".ai/config/codex/environments/authoring.yaml").read_text()
+            (BUNDLE / ".ryeos/config/codex/environments/authoring.yaml").read_text()
         )
         product = yaml.safe_load(
-            (BUNDLE / ".ai/config/codex/guest-runtime-products.yaml").read_text()
+            (BUNDLE / ".ryeos/config/codex/guest-runtime-products.yaml").read_text()
         )
         profile = json.loads((SOURCE / "external-authoring.profile.json").read_text())
         relationship = next(
@@ -390,7 +390,7 @@ class CodexContractTests(unittest.TestCase):
         })
         self.assert_unqualified_or_populated(relationship["qualification"])
         verifier = yaml.safe_load(
-            (BUNDLE / ".ai/tools/codex/qualification/consumer-runtime-verifier.yaml").read_text()
+            (BUNDLE / ".ryeos/tools/codex/qualification/consumer-runtime-verifier.yaml").read_text()
         )
         slot = verifier["external_product_slots"][0]
         verifier_relationship = next(
@@ -409,7 +409,7 @@ class CodexContractTests(unittest.TestCase):
         self.assertEqual(environment["worker_ref"], "worker:codex/external-hosted-authoring")
         self.assertIsNone(environment["workload_client"])
         bounded_turn = yaml.safe_load(
-            (BUNDLE / ".ai/worker-executions/codex/bounded-turn.yaml").read_text()
+            (BUNDLE / ".ryeos/worker-executions/codex/bounded-turn.yaml").read_text()
         )
         self.assertIsNone(bounded_turn["config"]["worker_ref"])
         self.assertEqual(bounded_turn["config"]["environment_binding"], "environment")
@@ -447,7 +447,7 @@ class CodexContractTests(unittest.TestCase):
         for name, consumer in (
             ("external-authoring-activation", "worker:codex/external-hosted-authoring"),
         ):
-            activation = yaml.safe_load((BUNDLE / f".ai/config/codex/{name}.yaml").read_text())
+            activation = yaml.safe_load((BUNDLE / f".ryeos/config/codex/{name}.yaml").read_text())
             self.assertEqual(activation["consumer_ref"], consumer)
 
     def test_lease_and_guest_requirements_have_producers(self) -> None:
@@ -479,7 +479,7 @@ class CodexContractTests(unittest.TestCase):
             return found
 
         checked = 0
-        for path in sorted(BUNDLE.parent.glob("*/.ai/workers/*/lib/hosted/*.profile.json")):
+        for path in sorted(BUNDLE.parent.glob("*/.ryeos/workers/*/lib/hosted/*.profile.json")):
             requires = json.loads(path.read_text()).get("requires")
             if requires is None:
                 continue
@@ -529,7 +529,7 @@ class CodexContractTests(unittest.TestCase):
             WORKER_PATH.with_name("trusted-hosted-authoring.yaml"),
             WORKER_PATH.with_name("external-hosted-authoring.yaml"),
             ENVIRONMENT_PATH,
-            BUNDLE / ".ai/config/codex/environments/external-authoring.yaml",
+            BUNDLE / ".ryeos/config/codex/environments/external-authoring.yaml",
         ):
             definition = yaml.safe_load(path.read_text())
             self.assertTrue(definition["external_content"])
@@ -645,8 +645,8 @@ class CodexContractTests(unittest.TestCase):
                 self.assertEqual(policy["filters"][name], "exclude")
 
     def test_profile_discovery_uses_owner_scoped_generic_service(self) -> None:
-        command = yaml.safe_load((BUNDLE.parent / "core/.ai/node/commands/credential-profile-list.yaml").read_text())
-        service = yaml.safe_load((BUNDLE.parent / "core/.ai/services/credential-profiles/list.yaml").read_text())
+        command = yaml.safe_load((BUNDLE.parent / "core/.ryeos/node/commands/credential-profile-list.yaml").read_text())
+        service = yaml.safe_load((BUNDLE.parent / "core/.ryeos/services/credential-profiles/list.yaml").read_text())
         self.assertEqual(command["tokens"], ["credential-profile", "list"])
         self.assertEqual(command["dispatch"]["execute"], "service:credential-profiles/list")
         self.assertEqual(command["dispatch"]["availability"], "daemon")
@@ -821,14 +821,14 @@ class CodexContractTests(unittest.TestCase):
         worker_kind = yaml.safe_load(
             (
                 BUNDLE.parent
-                / "core/.ai/node/engine/kinds/worker/worker.kind-schema.yaml"
+                / "core/.ryeos/node/engine/kinds/worker/worker.kind-schema.yaml"
             ).read_text(encoding="utf-8")
         )
         hard_login = yaml.safe_load(
-            (BUNDLE / ".ai/worker-executions/codex/login.yaml").read_text()
+            (BUNDLE / ".ryeos/worker-executions/codex/login.yaml").read_text()
         )
         trusted_login = yaml.safe_load(
-            (BUNDLE / ".ai/worker-executions/codex/trusted-login.yaml").read_text()
+            (BUNDLE / ".ryeos/worker-executions/codex/trusted-login.yaml").read_text()
         )
 
         self.assertEqual(hard_login["config"]["worker_ref"], "worker:codex/hosted")
@@ -854,7 +854,7 @@ class CodexContractTests(unittest.TestCase):
         self.assertIn(trusted_worker["execution_protocol"], allowed_protocols)
 
         command = yaml.safe_load(
-            (BUNDLE / ".ai/node/commands/login-open-trusted.yaml").read_text()
+            (BUNDLE / ".ryeos/node/commands/login-open-trusted.yaml").read_text()
         )
         self.assertEqual(command["tokens"], ["codex", "login", "open-trusted"])
         self.assertEqual(
@@ -944,7 +944,7 @@ class CodexContractTests(unittest.TestCase):
 
     def test_external_authoring_turn_fits_a_remote_lease(self) -> None:
         execution = yaml.safe_load(
-            (BUNDLE / ".ai/worker-executions/codex/external-bounded-turn.yaml").read_text(encoding="utf-8")
+            (BUNDLE / ".ryeos/worker-executions/codex/external-bounded-turn.yaml").read_text(encoding="utf-8")
         )
         self.assertLessEqual(
             execution["config"]["max_lifetime_seconds"] + TURN_END_MARGIN_SECONDS,
@@ -952,7 +952,7 @@ class CodexContractTests(unittest.TestCase):
         )
         self.assertIn(
             "worker_execution_ref: worker_execution:codex/external-bounded-turn",
-            (BUNDLE / ".ai/config/codex/consumer-qualification-policy.yaml").read_text(encoding="utf-8"),
+            (BUNDLE / ".ryeos/config/codex/consumer-qualification-policy.yaml").read_text(encoding="utf-8"),
         )
 
     def test_every_mapped_codex_file_reconstructs_its_worker_manifest_pin(self) -> None:
@@ -1198,7 +1198,7 @@ class CodexContractTests(unittest.TestCase):
         # The pin is the version reported by the workload, a drift guard; the
         # activation sha256 pins are the binary identity evidence.
         versions = {}
-        for path in sorted((BUNDLE / ".ai/config/codex").glob("*activation*.yaml")):
+        for path in sorted((BUNDLE / ".ryeos/config/codex").glob("*activation*.yaml")):
             found = set(re.findall(r"/codex/releases/([0-9.]+)/codex-package", path.read_text()))
             if found:
                 versions[path.name] = found
@@ -1468,8 +1468,8 @@ class CodexContractTests(unittest.TestCase):
 
 
     def test_one_qualification_whose_holding_the_node_selects_from_listed_protocols(self) -> None:
-        config = BUNDLE / ".ai/config/codex"
-        core_protocols = BUNDLE.parent / "core/.ai/protocols/ryeos/core"
+        config = BUNDLE / ".ryeos/config/codex"
+        core_protocols = BUNDLE.parent / "core/.ryeos/protocols/ryeos/core"
         self.assertFalse((config / "qualification-variants.yaml").exists())
         for name in (
             "consumer-qualification-policy-trusted-lane.yaml",
@@ -1478,9 +1478,9 @@ class CodexContractTests(unittest.TestCase):
             "environments/external-authoring-trusted-lane.yaml",
         ):
             self.assertFalse((config / name).exists(), name)
-        self.assertFalse((BUNDLE / ".ai/workers/codex/external-hosted-authoring-trusted-lane.yaml").exists())
+        self.assertFalse((BUNDLE / ".ryeos/workers/codex/external-hosted-authoring-trusted-lane.yaml").exists())
         self.assertFalse(
-            (BUNDLE / ".ai/tools/codex/qualification/consumer-runtime-verifier-trusted-lane.yaml").exists()
+            (BUNDLE / ".ryeos/tools/codex/qualification/consumer-runtime-verifier-trusted-lane.yaml").exists()
         )
 
         policy_document = yaml.safe_load((config / "consumer-qualification-policy.yaml").read_text())
@@ -1496,9 +1496,9 @@ class CodexContractTests(unittest.TestCase):
             policy["consumer_execution_context"]["environment_ref"], "config:codex/environments/external-authoring"
         )
 
-        worker = yaml.safe_load((BUNDLE / ".ai/workers/codex/external-hosted-authoring.yaml").read_text())
+        worker = yaml.safe_load((BUNDLE / ".ryeos/workers/codex/external-hosted-authoring.yaml").read_text())
         verifier = yaml.safe_load(
-            (BUNDLE / ".ai/tools/codex/qualification/consumer-runtime-verifier.yaml").read_text()
+            (BUNDLE / ".ryeos/tools/codex/qualification/consumer-runtime-verifier.yaml").read_text()
         )
         # The protocol list replaces the scalar protocol and the Worker or Tool
         # filesystem authority: the selected descriptor owns both.
@@ -1558,18 +1558,18 @@ class CodexContractTests(unittest.TestCase):
 
         # A top-level key the tool kind does not know refuses the plan build.
         tool_runtime = yaml.safe_load((
-            BUNDLE.parent / "core/.ai/node/engine/kinds/tool/tool.kind-schema.yaml"
+            BUNDLE.parent / "core/.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml"
         ).read_text())["runtime"]
         known = set(tool_runtime["ignored_keys"]) | {handler["type"] for handler in tool_runtime["handlers"]}
         self.assertEqual(sorted(set(verifier) - known), [])
         tool_kind = yaml.safe_load((
-            BUNDLE.parent / "core/.ai/node/engine/kinds/tool/tool.kind-schema.yaml"
+            BUNDLE.parent / "core/.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml"
         ).read_text())
         allowed = tool_kind["execution"]["terminator"]["protocol"]["allowed"]
         for ref in verifier_protocols:
             self.assertIn(ref, allowed)
         worker_kind = yaml.safe_load((
-            BUNDLE.parent / "core/.ai/node/engine/kinds/worker/worker.kind-schema.yaml"
+            BUNDLE.parent / "core/.ryeos/node/engine/kinds/worker/worker.kind-schema.yaml"
         ).read_text())
         for ref in worker_protocols:
             self.assertIn(ref, worker_kind["execution"]["terminator"]["protocol"]["allowed"])
@@ -1613,7 +1613,7 @@ class CodexContractTests(unittest.TestCase):
         build = load_path("product_contract_build_single", PRODUCT_CONTRACT_DIR / "build.py")
         self.assertFalse(hasattr(build, "VARIANTS"))
         self.assertFalse(hasattr(build, "SETTLEMENT_BY_WORKER"))
-        tool = BUNDLE / ".ai/tools/codex/qualification/consumer-runtime-verifier.yaml"
+        tool = BUNDLE / ".ryeos/tools/codex/qualification/consumer-runtime-verifier.yaml"
         literal = yaml.safe_load(tool.read_text())["config"]["args"][2]
         contract = json.loads(literal)
         # The contract pins the Worker, not a settlement: the Worker's selected

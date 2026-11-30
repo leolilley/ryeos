@@ -2200,15 +2200,15 @@ config:
             "name: bundle-release\nversion: 0.1.0\nprovides_kinds: []\nrequires_kinds: []\n";
         let sign =
             |body: &str| lillux::signature::sign_content(body, &test_signing_key(), "#", None);
-        let installed_manifest = installed.path().join(".ai/manifest.yaml");
+        let installed_manifest = installed.path().join(".ryeos/manifest.yaml");
         fs::create_dir_all(installed_manifest.parent().unwrap()).unwrap();
         fs::write(&installed_manifest, sign(manifest)).unwrap();
         let source_manifest = project
             .path()
-            .join("bundles/bundle-release/.ai/manifest.yaml");
+            .join("bundles/bundle-release/.ryeos/manifest.yaml");
         fs::create_dir_all(source_manifest.parent().unwrap()).unwrap();
         fs::write(&source_manifest, sign(manifest)).unwrap();
-        let config_path = "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml";
+        let config_path = "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml";
         let config = project.path().join(config_path);
         fs::create_dir_all(config.parent().unwrap()).unwrap();
         fs::write(config, sign("purpose: authentic\n")).unwrap();
@@ -2219,7 +2219,7 @@ config:
             "executor_id: null\nconfig:\n  command: /bin/sh\n  input_data: \"${params_json}\"\n",
         )
         .unwrap();
-        let tool = project.path().join(".ai/tools/release.yaml");
+        let tool = project.path().join(".ryeos/tools/release.yaml");
         fs::create_dir_all(tool.parent().unwrap()).unwrap();
         let body = format!(
             "executor_id: \"@subprocess\"\nconfig_resolve:\n  type: strict_signed_project_bundle\n  bundle_name: bundle-release\n  config_path: {config_path}\n"
@@ -2325,7 +2325,7 @@ config:
         let ts = test_ts();
         let tool_schema = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/node/engine/kinds/tool/tool.kind-schema.yaml"
+            "/../../../bundles/core/.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml"
         ));
         let tool_schema = tool_schema
             .lines()
@@ -2434,7 +2434,7 @@ config:
         // runtime allowlist, rather than a fixture-only projection declaration.
         let worker_schema = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/node/engine/kinds/worker/worker.kind-schema.yaml"
+            "/../../../bundles/core/.ryeos/node/engine/kinds/worker/worker.kind-schema.yaml"
         ));
         let worker_schema = worker_schema
             .lines()
@@ -3029,7 +3029,7 @@ config:
                 executor_id: "@subprocess".into(),
                 resolved_ref: "worker:test/session".into(),
                 kind: "worker".into(),
-                source_path: PathBuf::from("/bundle/.ai/workers/test/session.yaml"),
+                source_path: PathBuf::from("/bundle/.ryeos/workers/test/session.yaml"),
                 source_space: crate::contracts::ItemSpace::Project,
                 source_root: crate::contracts::ItemSourceRoot::Search {
                     label: "test".to_owned(),
@@ -3046,7 +3046,7 @@ config:
                 executor_id: "terminal".into(),
                 resolved_ref: "tool:ryeos/core/subprocess/execute".into(),
                 kind: "tool".into(),
-                source_path: PathBuf::from("/bundle/.ai/tools/ryeos/core/subprocess/execute.yaml"),
+                source_path: PathBuf::from("/bundle/.ryeos/tools/ryeos/core/subprocess/execute.yaml"),
                 source_space: crate::contracts::ItemSpace::Project,
                 source_root: crate::contracts::ItemSourceRoot::Search {
                     label: "test".to_owned(),
@@ -3068,7 +3068,7 @@ config:
         let roots = empty_roots();
         let spec = compile_with_handlers(
             &intermediates,
-            &PathBuf::from("/bundle/.ai/workers/test/session.yaml"),
+            &PathBuf::from("/bundle/.ryeos/workers/test/session.yaml"),
             &["@subprocess".into(), "terminal".into()],
             &[],
             &registry,
@@ -3095,7 +3095,7 @@ config:
             executor_id: "@subprocess".into(),
             resolved_ref: "worker:test/session".into(),
             kind: "worker".into(),
-            source_path: PathBuf::from("/bundle/.ai/workers/test/session.yaml"),
+            source_path: PathBuf::from("/bundle/.ryeos/workers/test/session.yaml"),
             source_space: crate::contracts::ItemSpace::Project,
             source_root: crate::contracts::ItemSourceRoot::Search {
                 label: "test".to_owned(),
@@ -3116,7 +3116,7 @@ config:
         let roots = empty_roots();
         let error = compile_with_handlers(
             &intermediates,
-            &PathBuf::from("/bundle/.ai/workers/test/session.yaml"),
+            &PathBuf::from("/bundle/.ryeos/workers/test/session.yaml"),
             &["@subprocess".into()],
             &[],
             &registry,
@@ -3332,7 +3332,7 @@ config:
         let project = PathBuf::from("/project");
         let spec = compile_with_handlers(
             &intermediates,
-            &PathBuf::from("/project/.ai/tools/echo.py"),
+            &PathBuf::from("/project/.ryeos/tools/echo.py"),
             &["runtime".into()],
             &ignored(),
             &registry,
@@ -3355,7 +3355,7 @@ config:
         assert_eq!(
             spec.args,
             vec![
-                PlanArgument::literal("/project/.ai/tools/echo.py"),
+                PlanArgument::literal("/project/.ryeos/tools/echo.py"),
                 PlanArgument::literal("--project-path"),
                 PlanArgument::literal("/project"),
             ]

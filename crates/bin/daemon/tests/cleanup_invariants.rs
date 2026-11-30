@@ -29,7 +29,7 @@ fn build_test_engine() -> ryeos_engine::engine::Engine {
     let trust_store = ryeosd::test_support::fixture_trust_store();
 
     let workspace = workspace_root();
-    let core_kinds = workspace.join("bundles/core/.ai/node/engine/kinds");
+    let core_kinds = workspace.join("bundles/core/.ryeos/node/engine/kinds");
     let workflow_roots: Vec<_> = ["knowledge", "directive", "graph"]
         .iter()
         .map(|name| workspace.join("bundles").join(name))
@@ -38,7 +38,7 @@ fn build_test_engine() -> ryeos_engine::engine::Engine {
     kind_roots.extend(
         workflow_roots
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
     let kinds = KindRegistry::load_base(&kind_roots, &trust_store).expect("load kind registry");
 
@@ -443,7 +443,7 @@ fn gate_12_bundle_path_canonicalization() {
 #[test]
 fn gate_13_bundle_yaml_files_parse() {
     let workspace = workspace_root();
-    let bundle_services_dir = workspace.join("bundles/core").join(".ai").join("services");
+    let bundle_services_dir = workspace.join("bundles/core").join(".ryeos").join("services");
 
     if !bundle_services_dir.is_dir() {
         // No services dir in bundle — skip (bundle layout may vary)

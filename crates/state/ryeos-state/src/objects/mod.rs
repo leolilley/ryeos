@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn project_source_paths_are_kind_agnostic_but_structurally_strict() {
-        assert!(validate_canonical_project_relative_path(".ai/tools/run.sh").is_ok());
+        assert!(validate_canonical_project_relative_path(".ryeos/tools/run.sh").is_ok());
         assert!(validate_canonical_project_relative_path("src/lib.rs").is_ok());
         for invalid in [
             "",

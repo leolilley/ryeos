@@ -73,7 +73,7 @@ fn operator_signs_view(
     marker: &str,
 ) -> u64 {
     use ryeos_node_runtime::item_revision::{ActorRole, ChainItem, Change, append};
-    let relative = ".ai/views/acme/notes.yaml";
+    let relative = ".ryeos/views/acme/notes.yaml";
     let before = std::fs::read(project.join(relative)).ok();
     let after = write_signed(project, relative, &view_body(marker), operator);
     append(
@@ -543,13 +543,13 @@ async fn a_live_seat_picks_up_a_revised_project_view_through_hint_revise_and_reb
     let project = guard.path().canonicalize()?;
     write_signed(
         &project,
-        ".ai/surfaces/acme/ui/notes.yaml",
+        ".ryeos/surfaces/acme/ui/notes.yaml",
         SURFACE_BODY,
         &operator,
     );
     write_signed(
         &project,
-        ".ai/view_sets/acme/notes.yaml",
+        ".ryeos/view_sets/acme/notes.yaml",
         VIEW_SET_BODY,
         &operator,
     );

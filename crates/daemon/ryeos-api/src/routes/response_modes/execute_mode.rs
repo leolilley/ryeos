@@ -670,7 +670,7 @@ pub fn resolve_execution_contract_with_posture(
             .join(ryeos_engine::AI_DIR)
             .is_dir()
     {
-        anyhow::bail!("live project authority requires a project root containing .ai");
+        anyhow::bail!("live project authority requires a project root containing .ryeos");
     }
     let authority = resolve_execution_project_authority(
         policy,
@@ -1760,7 +1760,7 @@ async fn admit_execution_with_publication(
         return Ok((
             StatusCode::BAD_REQUEST,
             json!({
-                "error": "live project_path must name a project root containing .ai"
+                "error": "live project_path must name a project root containing .ryeos"
             }),
         )
             .into());
@@ -4302,8 +4302,8 @@ mod tests {
     #[test]
     fn target_site_plan_rejects_ai_only_binding() {
         let tmpdir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmpdir.path().join(".ai")).unwrap();
-        std::fs::write(tmpdir.path().join(".ai/manifest.yaml"), "name: demo\n").unwrap();
+        std::fs::create_dir_all(tmpdir.path().join(".ryeos")).unwrap();
+        std::fs::write(tmpdir.path().join(".ryeos/manifest.yaml"), "name: demo\n").unwrap();
         let local_key = tmpdir
             .path()
             .canonicalize()
@@ -4342,8 +4342,8 @@ mod tests {
     #[test]
     fn target_site_plan_uses_full_project_binding_for_pinned_source() {
         let tmpdir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmpdir.path().join(".ai")).unwrap();
-        std::fs::write(tmpdir.path().join(".ai/manifest.yaml"), "name: demo\n").unwrap();
+        std::fs::create_dir_all(tmpdir.path().join(".ryeos")).unwrap();
+        std::fs::write(tmpdir.path().join(".ryeos/manifest.yaml"), "name: demo\n").unwrap();
         let local_key = tmpdir
             .path()
             .canonicalize()

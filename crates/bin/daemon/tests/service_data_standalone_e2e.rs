@@ -53,12 +53,12 @@ fn write_testbundle_source(harness: &StandaloneHarness) -> tempfile::TempDir {
     // a core kind would create two providers in the prospective graph, while an
     // unsigned or manifest-less source is intentionally not installable.
     let src = tempfile::tempdir().expect("src tempdir");
-    let src_kinds = src.path().join(".ai/node/engine/kinds/testkind");
+    let src_kinds = src.path().join(".ryeos/node/engine/kinds/testkind");
     std::fs::create_dir_all(&src_kinds).unwrap();
     // Core is installed as an ordinary bundle below the node app root.
     let core_kind = harness
         .app_root
-        .join(".ai/bundles/core/.ai/node/engine/kinds/config/config.kind-schema.yaml");
+        .join(".ryeos/bundles/core/.ryeos/node/engine/kinds/config/config.kind-schema.yaml");
     let config_schema = std::fs::read_to_string(&core_kind).expect("read core config kind schema");
     let test_schema = lillux::signature::strip_signature_lines(&config_schema)
         .replace(
@@ -84,7 +84,7 @@ fn write_testbundle_source(harness: &StandaloneHarness) -> tempfile::TempDir {
         None,
         common::fast_fixture::FAST_FIXTURE_TIME,
     );
-    std::fs::write(src.path().join(".ai/manifest.yaml"), signed_manifest)
+    std::fs::write(src.path().join(".ryeos/manifest.yaml"), signed_manifest)
         .expect("write signed bundle manifest");
     src
 }
@@ -93,7 +93,7 @@ fn write_testbundle_source(harness: &StandaloneHarness) -> tempfile::TempDir {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn standalone_bundle_install_then_list_then_remove() {
-    // Persistent harness: core is installed under .ai/bundles/core/
+    // Persistent harness: core is installed under .ryeos/bundles/core/
     // so preflight's discover_installed_bundle_roots finds it.
     // `testbundle` is granted explicit (empty) command-registration
     // authority in the sealed node policy; install refuses any active bundle
@@ -125,7 +125,7 @@ async fn standalone_bundle_install_then_list_then_remove() {
     // 2. Verify the bundle was copied to disk.
     let installed = harness
         .app_root
-        .join(".ai/bundles/testbundle/.ai/node/engine/kinds/testkind/testkind.kind-schema.yaml");
+        .join(".ryeos/bundles/testbundle/.ryeos/node/engine/kinds/testkind/testkind.kind-schema.yaml");
     assert!(
         installed.exists(),
         "expected installed kind schema at {} (install handler didn't copy)",
@@ -133,7 +133,7 @@ async fn standalone_bundle_install_then_list_then_remove() {
     );
 
     // 3. Verify the signed node-config item was written.
-    let node_item = harness.app_root.join(".ai/node/bundles/testbundle.yaml");
+    let node_item = harness.app_root.join(".ryeos/node/bundles/testbundle.yaml");
     assert!(
         node_item.exists(),
         "expected node-config item at {}",

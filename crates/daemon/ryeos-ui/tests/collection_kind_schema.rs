@@ -11,18 +11,18 @@ use ryeos_engine::test_support::{
 use serde_json::{Value, json};
 
 fn registry() -> KindRegistry {
-    let mut roots = vec![core_bundle_root().join(".ai/node/engine/kinds")];
+    let mut roots = vec![core_bundle_root().join(".ryeos/node/engine/kinds")];
     roots.extend(
         workflow_bundle_roots()
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
-    roots.push(workspace_root().join("bundles/ryeos-ui/.ai/node/engine/kinds"));
+    roots.push(workspace_root().join("bundles/ryeos-ui/.ryeos/node/engine/kinds"));
     KindRegistry::load_base(&roots, &live_trust_store()).expect("signed kind schemas load")
 }
 
 fn authored(relative: &str) -> Value {
-    let path = workspace_root().join("bundles/ryeos-ui/.ai").join(relative);
+    let path = workspace_root().join("bundles/ryeos-ui/.ryeos").join(relative);
     serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
