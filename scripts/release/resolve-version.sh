@@ -10,14 +10,25 @@ event_name="${1:-}"
 ref_name="${2:-}"
 requested_version="${3:-}"
 query="${4:-}"
+# The tag prefix of the workflow pushing the tag: `v` for a release,
+# `substrate-v` for a substrate image. A closed set, so a workflow cannot be
+# made to read another's tags.
+tag_prefix="${5:-v}"
+case "$tag_prefix" in
+    v|substrate-v) ;;
+    *)
+        echo "release version: unsupported tag prefix '$tag_prefix'" >&2
+        exit 2
+        ;;
+esac
 
 case "$event_name" in
     push)
-        if [[ "$ref_name" != v* ]]; then
-            echo "release version: push ref must start with 'v'" >&2
+        if [[ "$ref_name" != "$tag_prefix"* ]]; then
+            echo "release version: push ref must start with '$tag_prefix'" >&2
             exit 2
         fi
-        version="${ref_name#v}"
+        version="${ref_name#"$tag_prefix"}"
         ;;
     workflow_dispatch)
         version="$requested_version"

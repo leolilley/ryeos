@@ -2894,6 +2894,7 @@ fn seed_source_exported_handoff_with_kind(
         origin_site_id: source_site_id.to_owned(),
         upstream_thread_id: None,
         requested_by: Some(fixture_owner_principal()),
+        backend_kind: None,
         project_root: None,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
         base_project_snapshot_hash: None,

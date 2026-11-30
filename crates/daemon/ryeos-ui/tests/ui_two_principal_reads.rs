@@ -83,6 +83,7 @@ fn create_thread(
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: None,
             requested_by: Some(requested_by.to_string()),
+            backend_kind: None,
             project_root: Some(root),
             project_authority,
             base_project_snapshot_hash: None,
