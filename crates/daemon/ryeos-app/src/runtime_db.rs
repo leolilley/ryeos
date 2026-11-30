@@ -25080,6 +25080,58 @@ impl RuntimeDb {
         })
     }
 
+    /// Release a finished member whose refusal ends its whole window, and halt
+    /// that window in the same step: every member of the released row's window
+    /// still awaiting admission is tombstoned, the released row is deleted, and
+    /// only then does global admission run. Admission skips tombstoned rows,
+    /// so nothing from the halted window is admitted now or after a restart,
+    /// while queued members of other windows are admitted as usual. Empty for a
+    /// chain that holds no window row.
+    pub fn launch_window_release_halting(
+        &self,
+        child_chain_root_id: &str,
+        global_live_limit: Option<u32>,
+        now_ms: i64,
+    ) -> Result<LaunchWindowHalt> {
+        self.conn.with_mutable_sql(|conn| {
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Deferred)?;
+            let window_key: Option<String> = tx
+                .query_row(
+                    "SELECT window_key FROM launch_window WHERE child_chain_root_id = ?1",
+                    params![child_chain_root_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(window_key) = window_key else {
+                return Ok(LaunchWindowHalt::default());
+            };
+            let cancelled = {
+                let mut stmt = tx.prepare(
+                    "SELECT child_chain_root_id FROM launch_window
+                      WHERE window_key = ?1 AND launched_at_ms IS NULL AND cancelled_at_ms IS NULL
+                      ORDER BY rowid ASC",
+                )?;
+                stmt.query_map(params![window_key], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            tx.execute(
+                "UPDATE launch_window SET cancelled_at_ms = ?2
+                  WHERE window_key = ?1 AND launched_at_ms IS NULL AND cancelled_at_ms IS NULL",
+                params![window_key, now_ms],
+            )?;
+            tx.execute(
+                "DELETE FROM launch_window WHERE child_chain_root_id = ?1",
+                params![child_chain_root_id],
+            )?;
+            let admitted = self.launch_window_admit_global(global_live_limit, now_ms)?;
+            tx.commit()?;
+            Ok(LaunchWindowHalt {
+                cancelled,
+                admitted,
+            })
+        })
+    }
+
     /// Remove exactly the requested members that are still queued. This is used
     /// by cancellation and intentionally does not admit replacements.
     pub fn launch_window_cancel_queued(
@@ -25238,6 +25290,16 @@ impl RuntimeDb {
             Ok(out)
         })
     }
+}
+
+/// The outcome of a halting launch-window release: the halted window's queued
+/// members that were tombstoned, and the members (of other windows) admitted
+/// into the freed capacity. The caller settles the first and launches the
+/// second.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchWindowHalt {
+    pub cancelled: Vec<String>,
+    pub admitted: Vec<String>,
 }
 
 const FOLLOW_WAITER_COLUMNS: &str = "follow_key, parent_thread_id, parent_chain_root_id, \
@@ -35255,6 +35317,89 @@ mod tests {
         db.launch_window_discard_member("admitted").unwrap();
         db.launch_window_discard_member("queued").unwrap();
         assert!(db.launch_window_cancelled_members().unwrap().is_empty());
+    }
+
+    /// Two windows share a global ceiling of two: `H` (width 1) holds `h1`
+    /// launched with `h2`, `h3` queued; `O` (width 2) holds `o1` launched with
+    /// `o2` held back only by the ceiling.
+    fn seed_halt_windows(db: &crate::runtime_db::test_native::TestRuntime) {
+        db.launch_window_insert("h1", "H", 1, 1).unwrap();
+        db.launch_window_insert("o1", "O", 2, 2).unwrap();
+        db.launch_window_insert("h2", "H", 1, 3).unwrap();
+        db.launch_window_insert("h3", "H", 1, 4).unwrap();
+        db.launch_window_insert("o2", "O", 2, 5).unwrap();
+        assert_eq!(
+            db.launch_window_admit_global(Some(2), 6).unwrap(),
+            vec!["h1", "o1"]
+        );
+    }
+
+    #[test]
+    fn a_halting_release_cancels_only_its_own_windows_queue() {
+        let (_tmp, db) = fresh_db();
+        seed_halt_windows(&db);
+
+        let halt = db.launch_window_release_halting("h1", Some(2), 7).unwrap();
+        assert_eq!(halt.cancelled, vec!["h2", "h3"]);
+        assert_eq!(
+            halt.admitted,
+            vec!["o2"],
+            "the other window's queued member takes the freed slot"
+        );
+        assert!(!db.launch_window_is_member("h1").unwrap());
+        assert!(db.launch_window_is_cancelled("h2").unwrap());
+        assert!(db.launch_window_is_cancelled("h3").unwrap());
+        assert!(!db.launch_window_is_cancelled("o1").unwrap());
+        assert!(!db.launch_window_is_cancelled("o2").unwrap());
+        assert!(!db.launch_window_is_queued("o2").unwrap());
+        assert!(db.launch_window_keys_with_queue().unwrap().is_empty());
+
+        // A non-member halts nothing.
+        assert_eq!(
+            db.launch_window_release_halting("nope", Some(2), 8)
+                .unwrap(),
+            crate::runtime_db::LaunchWindowHalt::default()
+        );
+    }
+
+    #[test]
+    fn a_release_after_a_halt_admits_nothing_from_the_halted_window() {
+        let (_tmp, db) = fresh_db();
+        seed_halt_windows(&db);
+        db.launch_window_release_halting("h1", Some(2), 7).unwrap();
+
+        assert!(
+            db.launch_window_release("o1", Some(2), 8)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(db.launch_window_release("o2", None, 9).unwrap().is_empty());
+        assert!(db.launch_window_admit("H", None, 10).unwrap().is_empty());
+        assert!(db.launch_window_admit_global(None, 11).unwrap().is_empty());
+        assert_eq!(
+            db.launch_window_cancelled_members().unwrap(),
+            vec!["h2", "h3"]
+        );
+    }
+
+    #[test]
+    fn a_halted_window_admits_nothing_after_reopening() {
+        let (tmp, db) = fresh_db();
+        seed_halt_windows(&db);
+        db.launch_window_release_halting("h1", Some(2), 7).unwrap();
+        drop(db);
+
+        let db = crate::runtime_db::test_native::TestRuntime::open(&tmp.path().join("runtime.db"));
+        assert!(db.launch_window_admit_global(None, 8).unwrap().is_empty());
+        assert!(db.launch_window_keys_with_queue().unwrap().is_empty());
+        assert_eq!(
+            db.launch_window_cancelled_members().unwrap(),
+            vec!["h2", "h3"]
+        );
+        assert_eq!(
+            db.launch_window_launched_members().unwrap(),
+            vec!["o1", "o2"]
+        );
     }
 
     #[test]

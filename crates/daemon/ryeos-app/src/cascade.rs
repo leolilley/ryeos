@@ -265,6 +265,69 @@ pub fn cancel_queued_descendants(
     Ok(removed)
 }
 
+/// Outcome code of a window member that never launched because a sibling's
+/// provider-attempt reservation was refused by the shared spend budget.
+pub const BUDGET_EXHAUSTED_OUTCOME_CODE: &str = "budget_exhausted";
+
+const BUDGET_EXHAUSTED_SUMMARY: &str = "cancelled before launch: the shared spend budget was \
+     exhausted when a sibling's provider-attempt reservation was refused; zero provider requests";
+
+/// Settle the members a halting launch-window release tombstoned. Each
+/// never-launched member is finalized `cancelled` with outcome
+/// [`BUDGET_EXHAUSTED_OUTCOME_CODE`] and a typed runtime failure carrying the
+/// same code, so a following graph reads why the member did not run. The
+/// window row is discarded once the thread is settled. A member whose launch
+/// claim is still live is left to its launcher, which observes the tombstone at
+/// attachment. Returns the chain roots that were settled here.
+pub fn settle_budget_halted_members(
+    state: &AppState,
+    chain_roots: &[String],
+) -> anyhow::Result<Vec<String>> {
+    let mut settled = Vec::new();
+    for chain_root in chain_roots {
+        let Some(thread) = state.state_store.get_thread(chain_root)? else {
+            state.state_store.discard_window_member(chain_root)?;
+            continue;
+        };
+        let launch_in_flight = state
+            .state_store
+            .get_launch_claim(&thread.thread_id)?
+            .is_some_and(|claim| claim.lease_expires_at_ms > lillux::time::timestamp_millis());
+        if launch_in_flight {
+            continue;
+        }
+        let terminal = crate::state_store::is_terminal_status(&thread.status);
+        // Only a row that provably never crossed attachment is settled here; a
+        // process-bearing row stays on its own launcher's path.
+        if !terminal && (thread.status != "created" || thread.runtime.process_identity.is_some()) {
+            continue;
+        }
+        if !terminal {
+            let failure = ryeos_runtime::RuntimeFailure::platform(
+                &thread.thread_id,
+                BUDGET_EXHAUSTED_OUTCOME_CODE,
+                BUDGET_EXHAUSTED_OUTCOME_CODE,
+                BUDGET_EXHAUSTED_SUMMARY,
+                false,
+            );
+            state.threads.finalize_thread(&ThreadFinalizeParams {
+                thread_id: thread.thread_id.clone(),
+                status: "cancelled".to_string(),
+                outcome_code: Some(BUDGET_EXHAUSTED_OUTCOME_CODE.to_string()),
+                result: None,
+                error: Some(serde_json::to_value(failure).context("encode budget halt failure")?),
+                metadata: None,
+                artifacts: Vec::new(),
+                final_cost: None,
+                summary_json: None,
+            })?;
+            settled.push(chain_root.clone());
+        }
+        state.state_store.discard_window_member(chain_root)?;
+    }
+    Ok(settled)
+}
+
 /// The outcome code and error reason for cancelling a never-launched
 /// descendant because an ancestor was cancelled. A flagged `dispatch` child is
 /// cancelled because its session ended, and says so; any other descendant keeps

@@ -6592,6 +6592,30 @@ impl AccountingDb {
         })
     }
 
+    /// Whether a provider-attempt reservation of this thread was refused
+    /// because the execution budget it draws from lacked the room. That
+    /// budget is shared by a run and all its paid descendants, so the refusal
+    /// is a fact about every sibling drawing from it; a refusal by the
+    /// directive's own narrower budget is not.
+    pub fn thread_refused_by_execution_budget(&self, thread_id: &str) -> Result<bool> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM provider_attempt_reservation
+                 WHERE budget_authority_site_id = ?1 AND ledger_epoch = ?2
+                   AND thread_id = ?3 AND state = 'reservation_denied'
+                   AND reconciliation_reason = ?4)",
+                rusqlite::params![
+                    self.site_id,
+                    self.epoch_i64(),
+                    thread_id,
+                    ReconciliationReason::InsufficientBudget.as_str()
+                ],
+                |row| row.get(0),
+            )
+            .context("read execution-budget refusals of a thread")
+        })
+    }
+
     /// Launch generations whose accounting gate is still OPEN for one thread.
     /// Unknown-owner terminal recovery fences every one of these — a gate
     /// with no reservation yet is still an open admission surface a racing
@@ -7125,7 +7149,7 @@ impl AccountingDb {
         let authority_json = canonical_json_string(
             &serde_json::to_value(authority).context("encode sealed accounting authority")?,
         )?;
-        let denied = accounts.iter().any(|account| {
+        let lacks_room = |account: &AccountRecord| {
             account.limit_nanos.is_some_and(|limit| {
                 (i128::from(limit)
                     - i128::from(account.committed_nanos)
@@ -7133,7 +7157,18 @@ impl AccountingDb {
                     - i128::from(account.transferred_out_nanos))
                     < i128::from(maximum_nanos)
             })
-        });
+        };
+        // The first account is the execution budget; a refusal names it
+        // whenever it lacks room, so only a refusal by the directive's own
+        // narrower budget alone is reported as that budget.
+        let denial_reason = if lacks_room(&accounts[0]) {
+            Some(ReconciliationReason::InsufficientBudget)
+        } else if accounts[1..].iter().any(lacks_room) {
+            Some(ReconciliationReason::InsufficientDirectiveBudget)
+        } else {
+            None
+        };
+        let denied = denial_reason.is_some();
 
         let state = if denied {
             AttemptBudgetState::ReservationDenied
@@ -7159,11 +7194,7 @@ impl AccountingDb {
             state,
             reserved_nanos: maximum_nanos,
             budget_charge_nanos: None,
-            reconciliation_reason: denied.then(|| {
-                ReconciliationReason::InsufficientBudget
-                    .as_str()
-                    .to_string()
-            }),
+            reconciliation_reason: denial_reason.map(|reason| reason.as_str().to_string()),
             charge_basis: None,
             authority_json,
         };
@@ -7189,7 +7220,7 @@ impl AccountingDb {
                     provider_actual_nanos: None,
                     released_nanos: None,
                     charge_basis: None,
-                    reason: Some(ReconciliationReason::InsufficientBudget),
+                    reason: denial_reason,
                     occurred_at_ms: args.now_ms,
                 },
             )?;
@@ -7201,7 +7232,7 @@ impl AccountingDb {
                 Some(args.execution_budget_id),
                 Some(&row.root_chain_id),
                 Some(args.audit_chain_root_id),
-                Some(ReconciliationReason::InsufficientBudget.as_str()),
+                denial_reason.map(ReconciliationReason::as_str),
                 args.now_ms,
                 Some(outbox_seq),
             )?;
