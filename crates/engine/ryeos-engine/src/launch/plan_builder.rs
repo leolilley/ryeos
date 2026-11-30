@@ -48,6 +48,8 @@ struct RuntimeSourceBundleManifest {
     #[serde(default)]
     uses_kinds: Vec<String>,
     #[serde(default)]
+    requires_bundles: Vec<crate::bundle_requirement::BundleRequirement>,
+    #[serde(default)]
     runtime_authority: RuntimeSourceAuthorityDecls,
     #[serde(default, rename = "smoke")]
     _smoke: Vec<RuntimeSourceSmokeDecl>,
@@ -448,6 +450,14 @@ fn validate_runtime_source_bundle_manifest_body(
             manifest.name, expected_name
         )));
     }
+    crate::bundle_requirement::validate_requirements(&manifest.requires_bundles).map_err(
+        |error| {
+            EngineError::Internal(format!(
+                "runtime source-bundle manifest has invalid requires_bundles at {}: {error}",
+                source_description
+            ))
+        },
+    )?;
     manifest.runtime_authority.validate().map_err(|error| {
         EngineError::Internal(format!(
             "runtime source-bundle manifest has invalid runtime_authority at {}: {error}",
@@ -1688,6 +1698,46 @@ mod tests {
                 &key.verifying_key(),
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn runtime_bundle_manifest_reads_declared_bundle_requirements() {
+        let key = test_signing_key();
+        let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+        let declared = lillux::signature::sign_content_at(
+            "name: needy\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\nrequires_bundles:\n  - name: alpha\n    version: ^1.2\n  - name: beta\n    version: 2.0.0\n",
+            &key,
+            "#",
+            None,
+            "2026-09-29T00:00:00Z",
+        );
+        let identity = verify_retained_signed_bundle_manifest_bytes(
+            declared.as_bytes(),
+            "needy",
+            &fingerprint,
+            &key.verifying_key(),
+        )
+        .unwrap();
+        assert_eq!(identity.name, "needy");
+
+        let unsorted = lillux::signature::sign_content_at(
+            "name: needy\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\nrequires_bundles:\n  - name: beta\n    version: 2.0.0\n  - name: alpha\n    version: ^1.2\n",
+            &key,
+            "#",
+            None,
+            "2026-09-29T00:00:00Z",
+        );
+        let error = verify_retained_signed_bundle_manifest_bytes(
+            unsorted.as_bytes(),
+            "needy",
+            &fingerprint,
+            &key.verifying_key(),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("invalid requires_bundles"),
+            "{error}"
         );
     }
 
