@@ -471,7 +471,9 @@ async fn a_restart_between_the_child_settling_and_the_notice_gives_it_exactly_on
     let child = "steps:\n  - delay_ms: 3000\n    text: child done\n".to_string();
     let exec = "category: \"ryeos-runtime\"\nretries: 3\nbackoff_base_ms: 100\nbackoff_max_ms: 1000\n\
                 unknown_outcome_retry:\n  max_retries: 2\n  on: [timeout, send, mid_stream]\n";
-    let header = delegates_header("");
+    // The held call is cut by the restart; only a directive that declares its
+    // provider contact repeatable is resumed past an unknown outcome.
+    let header = format!("{}provider_contact: repeatable\n", delegates_header(""));
     let mut rig = start_rig(
         &parent,
         RigOptions {
