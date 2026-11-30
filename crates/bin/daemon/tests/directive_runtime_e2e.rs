@@ -822,6 +822,152 @@ async fn e2e_directive_operator_follow_up_successor_completes() {
         "successor result must surface the mock's second-turn text `turn two`: {detail:#}"
     );
 
+    // Each launch commit attests its thread once: the root's birth and the
+    // same-node continuation's.
+    assert_one_job_attestation(&h, &first.chain_root_id, &first_id).await;
+    assert_one_job_attestation(&h, &first.chain_root_id, &successor_id).await;
+
+    drop(project);
+    drop(mock);
+}
+
+/// The thread's own events carry exactly one `job_attested`, naming its
+/// attestation object.
+async fn assert_one_job_attestation(h: &DaemonHarness, chain_root_id: &str, thread_id: &str) {
+    let events = h
+        .chain_events(chain_root_id)
+        .await
+        .expect("events/chain_replay")
+        .expect("the chain is known");
+    let attested: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|(tid, ty, _)| tid == thread_id && ty == "job_attested")
+        .map(|(_, _, payload)| payload)
+        .collect();
+    assert_eq!(
+        attested.len(),
+        1,
+        "a launched thread carries exactly one job_attested event: {thread_id}: {events:#?}"
+    );
+    assert!(
+        attested[0]
+            .get("attestation_hash")
+            .and_then(|hash| hash.as_str())
+            .is_some_and(|hash| hash.len() == 64),
+        "job_attested names its attestation by hash: {:#}",
+        attested[0]
+    );
+}
+
+/// Runs `ryeos thread verify-attestation` against the harness node and
+/// returns (success, stdout and stderr).
+async fn verify_attestation_cli(
+    h: &DaemonHarness,
+    thread_id: &str,
+    pin: Option<&str>,
+) -> (bool, String) {
+    let mut command = tokio::process::Command::new(common::ryeos_binary());
+    command
+        .args(["thread", "verify-attestation", thread_id])
+        .env("RYEOS_APP_ROOT", &h.state_path)
+        .env("HOME", h.user_space.path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null());
+    if let Some(pin) = pin {
+        command.args(["--node", pin]);
+    }
+    let out = command
+        .output()
+        .await
+        .expect("run ryeos thread verify-attestation");
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+// ── Job attestation: a launched thread verifies through the CLI ─────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn e2e_a_launched_directive_verifies_its_job_attestation_against_a_pinned_node() {
+    let mock = MockProvider::start(vec![MockResponse::Text("attested".into())]).await;
+    let mock_url = mock.base_url.clone();
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_mock_provider_bundle(state_path, &mock_url, fixture)
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with mock provider + workflow bundles");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_directive(
+        project.path(),
+        "test/attest",
+        "Say ${inputs.name}.",
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+    let (status, body) = h
+        .post_execute(
+            "directive:test/attest",
+            project.path().to_str().unwrap(),
+            serde_json::json!({"name": "attested"}),
+        )
+        .await
+        .expect("post /execute");
+    assert_eq!(
+        status,
+        reqwest::StatusCode::OK,
+        "the directive runs: {body:#}"
+    );
+    let thread = poll_thread(&h, |t| t.item_ref == "directive:test/attest", true)
+        .await
+        .expect("the launched thread settles");
+    assert_eq!(thread.status, "completed", "{thread:#?}");
+    assert_one_job_attestation(&h, &thread.chain_root_id, &thread.thread_id).await;
+
+    let node_pin = format!(
+        "fp:{}",
+        lillux::crypto::fingerprint(&fixture.node.verifying_key())
+    );
+    let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, Some(&node_pin)).await;
+    assert!(
+        ok,
+        "the attestation verifies against the node's own pin: {text}"
+    );
+    assert!(
+        text.contains("\"verified\": true") || text.contains("\"verified\":true"),
+        "a pinned check reports the attestation verified: {text}"
+    );
+    assert!(
+        text.contains("checked against the pinned node fingerprint"),
+        "{text}"
+    );
+
+    let wrong_pin = format!("fp:{}", "0".repeat(64));
+    let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, Some(&wrong_pin)).await;
+    assert!(
+        !text.contains("\"verified\": true") && !text.contains("\"verified\":true"),
+        "a pin naming another node never reports the attestation verified (exit ok={ok}): {text}"
+    );
+
+    // With no --node, the pin is the served key only if this node's signer
+    // registry already trusts it; otherwise the report says it proved
+    // consistency only.
+    let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, None).await;
+    assert!(ok, "the statement and the record agree: {text}");
+    assert!(
+        text.contains("checked against the pinned node fingerprint")
+            || text.contains("no pin: this proves only that the statement and the record agree"),
+        "an unpinned check says what it proved: {text}"
+    );
+
     drop(project);
     drop(mock);
 }
