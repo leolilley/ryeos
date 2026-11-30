@@ -417,6 +417,7 @@ async fn ryeos_pull_of_a_manifest_in_an_unread_format_is_refused_and_stages_noth
         url: format!("http://{stub}/published/{}", shared.id),
         node: shared.node.clone(),
         expect,
+        version: shared.version.clone(),
     };
 
     let output = pull(&b, &rewritten.url, &rewritten);

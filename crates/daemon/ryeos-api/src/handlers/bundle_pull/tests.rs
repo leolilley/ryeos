@@ -972,7 +972,7 @@ fn a_link_source_that_names_a_local_file_is_refused_by_the_target_check() {
         panic!("a source with a scheme is the link form");
     };
     for allow_internal in [false, true] {
-        let refused = parse_target(url, allow_internal).err().expect("refused");
+        let refused = parse_target(url, allow_internal).unwrap_err();
         assert_eq!(refused.code(), "publication_insecure_url", "{refused}");
     }
 }
