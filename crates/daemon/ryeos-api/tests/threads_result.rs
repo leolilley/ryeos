@@ -45,6 +45,7 @@ fn create_thread(state: &AppState, thread_id: &str, owner: &str) {
             origin_site_id: "site:test".to_owned(),
             upstream_thread_id: None,
             requested_by: Some(owner.to_owned()),
+            backend_kind: None,
             project_root: None,
             project_authority,
             base_project_snapshot_hash: Some(base),

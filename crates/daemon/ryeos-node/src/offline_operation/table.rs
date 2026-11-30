@@ -21,8 +21,8 @@ use super::bundle_apply;
 use super::contract::{RequestBody, SignedRequest};
 use super::facts::{
     FACT_AUTHORIZED_KEYS, FACT_BUNDLE_REGISTRATIONS, FACT_CAPACITY_ACCOUNT,
-    FACT_EXTERNAL_EXECUTION, FACT_POLICY_GENERATION, FACT_PROJECT_REGISTRATIONS, FACT_REMOTES,
-    FACT_RESTART_INHIBITION, FACT_RUNTIME_SNAPSHOTS, FACT_TRUST_REGISTRY,
+    FACT_EXTERNAL_EXECUTION, FACT_POLICY_GENERATION, FACT_PROJECT_REGISTRATIONS, FACT_REGISTRIES,
+    FACT_REMOTES, FACT_RESTART_INHIBITION, FACT_RUNTIME_SNAPSHOTS, FACT_TRUST_REGISTRY,
 };
 use super::handlers;
 use super::host::OfflineHost;
@@ -817,6 +817,62 @@ static OPERATIONS: &[OperationSpec] = &[
             record: "the remotes file entry under the pinned name",
             rerun: Rerun::ConvergesOverEffect,
             why: "pinning the same descriptor under the same name writes the same entry over itself",
+        },
+    },
+    OperationSpec {
+        id: "node.registry.pin",
+        authority_bearing: true,
+        local_signer_only: false,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: &[],
+        preconditions: &[FACT_REGISTRIES],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::RegistryPinArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::registry_pin),
+        recovery: Recovery {
+            record: "the registry pin record under the pinned name",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "pinning the same url and key under the same name writes the same record over itself",
+        },
+    },
+    OperationSpec {
+        id: "node.registry.unpin",
+        authority_bearing: true,
+        local_signer_only: false,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: &[],
+        preconditions: &[FACT_REGISTRIES],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::RegistryUnpinArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::registry_unpin),
+        recovery: Recovery {
+            record: "the absence of the registry pin record under the name",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "removing a record that is already gone leaves the same absence",
         },
     },
     OperationSpec {
@@ -1695,6 +1751,8 @@ mod tests {
             "node.large-objects.purge-quarantine",
             "node.authorize-client",
             "node.remote.pin",
+            "node.registry.pin",
+            "node.registry.unpin",
             "node.bundle.replace",
             "node.bundle.apply-staged",
             "node.bundle.apply-staged-plan",
@@ -1717,7 +1775,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 38);
+        assert_eq!(operations().len(), 40);
     }
 
     #[test]
@@ -1759,6 +1817,8 @@ mod tests {
                 "node.capacity.reanchor",
                 "node.authorize-client",
                 "node.remote.pin",
+                "node.registry.pin",
+                "node.registry.unpin",
                 "node.bundle.replace",
                 "node.bundle.apply-staged",
                 "node.bundle.apply-staged-plan",
@@ -1836,6 +1896,19 @@ mod tests {
                 "{}",
                 spec.id
             );
+        }
+    }
+
+    #[test]
+    fn the_registry_operations_bear_authority_like_a_remote_pin_and_pin_the_registries_fact() {
+        let remote = lookup("node.remote.pin").unwrap();
+        for id in ["node.registry.pin", "node.registry.unpin"] {
+            let spec = lookup(id).unwrap();
+            assert!(spec.authority_bearing, "{id}");
+            assert_eq!(spec.local_signer_only, remote.local_signer_only, "{id}");
+            assert!(!spec.daemon_start_only && !spec.alone, "{id}");
+            assert_eq!(spec.preconditions, [FACT_REGISTRIES], "{id}");
+            assert!(spec.inputs.is_empty(), "{id}");
         }
     }
 

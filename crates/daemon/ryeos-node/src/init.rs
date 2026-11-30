@@ -3627,6 +3627,43 @@ mod tests {
         );
     }
 
+    fn durable_root(app_root: &Path) -> lillux::process_control::RootStorageFacts {
+        lillux::process_control::RootStorageFacts {
+            path: app_root.display().to_string(),
+            filesystem: Some("ext4".to_owned()),
+            f_type: Some(0xEF53),
+            mount_id: Some(40),
+            mount_point: Some("/data".to_owned()),
+            mount_source: Some("/dev/vdb".to_owned()),
+            root_mount_id: Some(20),
+            private_pid_namespace: Some(true),
+            hypervisor: None,
+            hypervisor_basis: "fixture".to_owned(),
+            kernel_kind: "native".to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_member_profile_initialises_on_a_durable_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let mut opts = make_opts(&state, tmp.path());
+        opts.node_profile = Some("member".to_owned());
+        opts.host_class = Some("hosted".to_owned());
+        opts.substrate_identity = Some(
+            SubstrateIdentity::new(
+                format!("sha256:{}", "1".repeat(64)),
+                1,
+                Some("member".to_owned()),
+                Some("hosted".to_owned()),
+            )
+            .unwrap(),
+        );
+        run_init_on_storage(&opts, None, durable_root, |_| Ok(()))
+            .expect("a durable root must admit the member profile");
+        assert!(state.join(".ryeos/node/identity/private_key.pem").exists());
+    }
+
     fn authored_profile(
         name: &str,
     ) -> ryeos_node_runtime::node_policy::generation::NodeInitProfile {

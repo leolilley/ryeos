@@ -966,22 +966,97 @@ pub const SOURCE_HOST_NOT_ADMITTED_CODE: &str = "managed_activation_host_not_adm
 /// The node policy field that lists the admitted hosts.
 pub const SOURCE_HOST_POLICY_FIELD: &str = "managed_activation.limits.allowed_https_hosts";
 
-/// A 403 naming the host and the policy field that would admit it: the caller
-/// is known, and only the node's signed policy can change the answer.
-fn source_host_not_admitted(host: &str) -> crate::handler_error::HandlerError {
-    crate::handler_error::HandlerError::Structured {
-        code: SOURCE_HOST_NOT_ADMITTED_CODE.to_owned(),
-        status: 403,
-        body: serde_json::json!({
-            "code": SOURCE_HOST_NOT_ADMITTED_CODE,
-            "error": format!(
-                "managed activation source host `{host}` is not admitted by node policy: add it to `{SOURCE_HOST_POLICY_FIELD}`"
-            ),
-            "host": host,
-            "policy_field": SOURCE_HOST_POLICY_FIELD,
-            "retryable": false,
-        }),
+/// Where a managed activation met a host the node policy does not admit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivationHostSite {
+    /// The source URL the signed activation names, checked before any attempt.
+    Source,
+    /// A redirect the source server answered with, met during the download.
+    Redirect,
+}
+
+impl ActivationHostSite {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Source => "source",
+            Self::Redirect => "redirect",
+        }
     }
+}
+
+/// A managed activation host the node policy does not admit. It carries the
+/// host name only, never a URL's path, query or userinfo, which can hold a
+/// credential, so it may be stored and shown as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivationHostNotAdmitted {
+    pub code: String,
+    pub kind: ActivationHostSite,
+    pub host: String,
+    pub policy_field: String,
+}
+
+impl ActivationHostNotAdmitted {
+    pub fn new(kind: ActivationHostSite, host: &str) -> Self {
+        Self {
+            code: SOURCE_HOST_NOT_ADMITTED_CODE.to_owned(),
+            kind,
+            host: host.to_owned(),
+            policy_field: SOURCE_HOST_POLICY_FIELD.to_owned(),
+        }
+    }
+
+    /// A stored refusal is accepted back only in the shape this type writes.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.code == SOURCE_HOST_NOT_ADMITTED_CODE
+                && self.policy_field == SOURCE_HOST_POLICY_FIELD,
+            "retained activation host refusal has an unknown code or policy field"
+        );
+        anyhow::ensure!(
+            !self.host.is_empty()
+                && !self.host.contains(['/', '?', '#', '@', ' '])
+                && self.host.is_ascii(),
+            "retained activation host refusal does not hold a bare host name"
+        );
+        Ok(())
+    }
+
+    /// A 403 naming the host and the policy field that would admit it: the
+    /// caller is known, and only the node's signed policy can change the answer.
+    pub fn handler_error(&self) -> crate::handler_error::HandlerError {
+        crate::handler_error::HandlerError::Structured {
+            code: self.code.clone(),
+            status: 403,
+            body: serde_json::json!({
+                "code": self.code,
+                "kind": self.kind,
+                "error": self.to_string(),
+                "host": self.host,
+                "policy_field": self.policy_field,
+                "retryable": false,
+            }),
+        }
+    }
+}
+
+impl std::fmt::Display for ActivationHostNotAdmitted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "managed activation {} host `{}` is not admitted by node policy: add it to `{}`",
+            self.kind.as_str(),
+            self.host,
+            self.policy_field
+        )
+    }
+}
+
+impl std::error::Error for ActivationHostNotAdmitted {}
+
+fn source_host_not_admitted(host: &str) -> crate::handler_error::HandlerError {
+    ActivationHostNotAdmitted::new(ActivationHostSite::Source, host).handler_error()
 }
 
 fn validate_member_path(value: &str) -> anyhow::Result<()> {
@@ -1320,6 +1395,7 @@ mod tests {
                 .unwrap()
                 .contains("foreign.example.test")
         );
+        assert_eq!(body["kind"], "source");
         // An admitted host passes the same check.
         let admitted =
             ManagedExternalContentActivation::from_value(&document_value("releases.example.test"))

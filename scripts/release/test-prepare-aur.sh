@@ -158,3 +158,57 @@ if PATH="$tmp/bin:$PATH" "$root/scripts/release/prepare-aur.sh" \
     echo "expected bundle checksum mismatch to fail" >&2
     exit 1
 fi
+
+# The package builds and checks the node pair as the release's standard image
+# does: the standard set's features from the repository's one list, one Cargo
+# invocation per package, and the daemon's compiled features checked. A fake
+# cargo records each invocation in a copy holding only what build() reads.
+pkg_src="$tmp/pkgbuild-src/ryeos-1.2.3"
+for file in scripts/pkg/bundle-sets.sh scripts/pkg/composition-features.sh scripts/pkg/bundle-features.py \
+    bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml bundles/.ryeos/PUBLISHER_TRUST.toml; do
+    mkdir -p "$(dirname "$pkg_src/$file")"
+    cp "$root/$file" "$pkg_src/$file"
+done
+mkdir -p "$tmp/fake-bin"
+cat > "$tmp/fake-bin/cargo" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$FAKE_CARGO_CALLS"
+[[ "$1" == build ]] || exit 0
+target="${CARGO_TARGET_DIR:-$PWD/target}/release"
+mkdir -p "$target"
+features=""
+args=("$@")
+for i in "${!args[@]}"; do
+    [[ "${args[$i]}" != --features ]] || features="${args[$((i + 1))]}"
+done
+case " $* " in
+    *" -p ryeosd "*)
+        printf '#!/usr/bin/env bash\nprintf "%%s\\n" %s\n' "$(tr ',' ' ' <<<"$features")" > "$target/ryeosd"
+        chmod 0755 "$target/ryeosd" ;;
+esac
+FAKE
+chmod 0755 "$tmp/fake-bin/cargo"
+(
+    export PATH="$tmp/fake-bin:$PATH" FAKE_CARGO_CALLS="$tmp/cargo-calls"
+    cd "$tmp/pkgbuild-src"
+    # shellcheck source=deploy/aur/ryeos/PKGBUILD
+    source "$root/deploy/aur/ryeos/PKGBUILD"
+    # shellcheck disable=SC2034 # read by the PKGBUILD's build() and check()
+    pkgver=1.2.3
+    (build) >/dev/null
+    (check) >/dev/null
+)
+cat > "$tmp/expected-cargo-calls" <<'EXPECTED'
+build --release --locked --no-default-features -p ryeosd --features model-provider-setup,scheduling
+build --release --locked --no-default-features -p ryeos-cli --features model-provider-setup,scheduling
+build --release --locked -p lillux
+test --release --locked --no-default-features -p ryeosd --features model-provider-setup,scheduling --lib --bins
+test --release --locked --no-default-features -p ryeos-cli --features model-provider-setup,scheduling --lib --bins
+test --release --locked -p lillux --lib --bins
+EXPECTED
+cmp "$tmp/expected-cargo-calls" "$tmp/cargo-calls" || {
+    echo "the PKGBUILD's cargo invocations differ from the release's standard pair:" >&2
+    diff "$tmp/expected-cargo-calls" "$tmp/cargo-calls" >&2 || true
+    exit 1
+}

@@ -163,6 +163,12 @@ impl RuntimeRoot {
         self.node().join("remotes")
     }
 
+    /// Node-signed registry pin records, one `<name>.yaml` per pinned
+    /// registry (`.ryeos/node/registries`).
+    pub fn registry_pins_dir(&self) -> PathBuf {
+        self.node().join("registries")
+    }
+
     /// Node-signed machine declaration records, one `<label>.yaml` per
     /// machine (`.ryeos/node/machines`).
     pub fn machine_declarations_dir(&self) -> PathBuf {

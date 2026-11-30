@@ -9,9 +9,15 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-const STILL_WILDCARD: &[&str] = &["lens"];
+const STILL_WILDCARD: &[&str] = &[];
 
 const SERVICE_PREFIX: &str = "ryeos.execute.service.";
+
+/// Services a ceiling names because a service a view binds fans out through
+/// them, so the lane must carry the capability although no view names the
+/// service itself: the machines view reads `ui/ryeos-ui/node/machines`, which
+/// reads the node's locality groups.
+const FAN_OUT: &[&str] = &["node/locality/groups"];
 
 fn root() -> PathBuf {
     ryeos_engine::test_support::workspace_root()
@@ -137,6 +143,55 @@ fn every_service_a_surface_lists_as_an_act_has_required_caps() {
         assert!(
             caps > 0,
             "{surface} lists `{name}` as an act, but it has no required_caps"
+        );
+    }
+}
+
+/// Every service a ceiling names is bound or acted on by some shipped view,
+/// or is a source or act a Surface declares itself. A name nothing uses would
+/// be authority nobody asked for, and `lens`, the root every descendant
+/// narrows from, is the one place such a name would hide.
+#[test]
+fn no_ceiling_names_a_service_nothing_in_the_bundle_uses() {
+    fn collect_refs(value: &serde_yaml::Value, found: &mut BTreeSet<String>) {
+        match value {
+            serde_yaml::Value::String(text) => {
+                if let Some(name) = text.strip_prefix("service:") {
+                    found.insert(name.to_owned());
+                }
+            }
+            serde_yaml::Value::Sequence(items) => {
+                items.iter().for_each(|item| collect_refs(item, found));
+            }
+            serde_yaml::Value::Mapping(map) => {
+                map.values().for_each(|item| collect_refs(item, found));
+            }
+            _ => {}
+        }
+    }
+    fn walk(dir: &std::path::Path, found: &mut BTreeSet<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.extension().is_some_and(|ext| ext == "yaml") {
+                let doc: serde_yaml::Value =
+                    serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                collect_refs(&doc, found);
+            }
+        }
+    }
+    let ui = root().join("bundles/ryeos-ui/.ryeos");
+    let mut used = BTreeSet::new();
+    walk(&ui.join("views"), &mut used);
+    walk(&ui.join("surfaces"), &mut used);
+    for (surface, lane, pattern) in lane_patterns() {
+        let name = pattern
+            .strip_prefix(SERVICE_PREFIX)
+            .unwrap_or_else(|| panic!("{surface} {lane}: `{pattern}` is not a service capability"));
+        assert!(
+            used.contains(name) || FAN_OUT.contains(&name),
+            "{surface} {lane} names `{name}`, which no view or Surface binds or acts on"
         );
     }
 }

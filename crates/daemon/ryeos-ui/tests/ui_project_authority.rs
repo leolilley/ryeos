@@ -72,6 +72,7 @@ fn create_project_thread_stating(
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: None,
             requested_by: Some(test_state::FIXTURE_KEY.to_string()),
+            backend_kind: None,
             project_root: Some(project_root),
             project_authority,
             base_project_snapshot_hash: None,
@@ -106,6 +107,7 @@ fn create_outside_thread(
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: None,
             requested_by: Some(test_state::FIXTURE_KEY.to_string()),
+            backend_kind: None,
             project_root: None,
             base_project_snapshot_hash: match &project_authority {
                 ExecutionProjectAuthority::PinnedGeneration {

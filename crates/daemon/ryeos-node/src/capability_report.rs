@@ -20,7 +20,7 @@ use lillux::process_control::{
 use ryeos_engine::isolation::add_pid_namespace_containment;
 use serde::{Deserialize, Serialize};
 
-pub const CAPABILITY_REPORT_SCHEMA: &str = "ryeos.node.capability-report/v11";
+pub const CAPABILITY_REPORT_SCHEMA: &str = "ryeos.node.capability-report/v12";
 /// Provider-delivered environment values available for authorized delivery.
 pub const SECRETS_PROVIDER_ENV: &str = "secrets:provider_env";
 /// Provider id of the environment the hosting provider delivers to the node
@@ -142,6 +142,33 @@ pub struct DurableIdentityFacts {
     /// filesystem UUID, with or without a subvolume id) or attachment-bound
     /// (the device number fallback).
     pub app_root: lillux::IdentityStability,
+    /// What a resumed live-root run can check about its project directory.
+    pub resume_root_identity: ResumeRootIdentityGuarantee,
+}
+
+/// The check a resume can make that a live project directory is the one the
+/// run was launched on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResumeRootIdentityGuarantee {
+    /// This host exposes a boot identity: a resume within the boot that
+    /// launched the run proves whether the directory was replaced. After a
+    /// reboot the recorded numbers prove nothing, so nothing is compared.
+    SameBoot,
+    /// This host exposes no boot identity: a resume never compares the
+    /// recorded directory identity.
+    Absent,
+}
+
+impl ResumeRootIdentityGuarantee {
+    /// The guarantee this host supports.
+    pub fn observe() -> Self {
+        if lillux::current_boot_id().is_some() {
+            Self::SameBoot
+        } else {
+            Self::Absent
+        }
+    }
 }
 
 impl DurableIdentityFacts {
@@ -152,6 +179,7 @@ impl DurableIdentityFacts {
             .with_context(|| format!("app root {} is absent", app_root.display()))?;
         Ok(Self {
             app_root: root.identity()?.filesystem().stability(),
+            resume_root_identity: ResumeRootIdentityGuarantee::observe(),
         })
     }
 }
@@ -1201,7 +1229,7 @@ mod tests {
                 .retirement_note
                 .contains("does not record which operator request")
         );
-        assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v11"));
+        assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v12"));
     }
 
     #[test]
@@ -1261,10 +1289,27 @@ mod tests {
         assert!(DurableIdentityFacts::observe(&directory.path().join("absent")).is_err());
         let attached = DurableIdentityFacts {
             app_root: lillux::IdentityStability::AttachmentBound,
+            resume_root_identity: ResumeRootIdentityGuarantee::Absent,
         };
         assert_eq!(
             serde_json::to_value(attached).unwrap(),
-            serde_json::json!({"app_root": "attachment_bound"})
+            serde_json::json!({"app_root": "attachment_bound", "resume_root_identity": "absent"})
+        );
+        let same_boot = DurableIdentityFacts {
+            app_root: lillux::IdentityStability::ReattachStable,
+            resume_root_identity: ResumeRootIdentityGuarantee::SameBoot,
+        };
+        assert_eq!(
+            serde_json::to_value(same_boot).unwrap()["resume_root_identity"],
+            "same_boot"
+        );
+        assert_eq!(
+            facts.resume_root_identity,
+            if lillux::current_boot_id().is_some() {
+                ResumeRootIdentityGuarantee::SameBoot
+            } else {
+                ResumeRootIdentityGuarantee::Absent
+            }
         );
     }
 
@@ -1346,6 +1391,7 @@ mod tests {
             credential_home: private_home(0o700, 40),
             durable_identity: DurableIdentityFacts {
                 app_root: lillux::IdentityStability::ReattachStable,
+                resume_root_identity: ResumeRootIdentityGuarantee::SameBoot,
             },
             in_place_roots: BTreeMap::new(),
             floor: match_floor(&requires, &provided),

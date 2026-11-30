@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:a7ef7e904298efc478d2ad9ec71371bef6d0ec3b19a92e8e04ba6ba8d2d9bdb0:HZoe6qw/1PAehdO7n9e1fvFPrWllIGjsHgb8vQ0qnGo58XTBdpsIpoRj/qxCEqDay2juhhwcgtk1lXz5xtipCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T15:28:22Z:cf7b85d0506cbd97f0ef6fb8f903ce95f7c4de5d1683fa86b5321e3e1023c85d:ke773iWhGYchRoo01dm7NMaHLEUQyJi012+y0thC2b2J12V7FUJCzlF6Wo/1TRYI4OFv1fD8V1OnYANvI/K+Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -166,6 +166,31 @@ there are no hardcoded bundle names. Planning checks provider/consumer
 relationships, duplicate providers, cycles, and install order. Existing
 installed bundles are atomically replaced with staging → swap and a
 one-generation backup.
+
+## Host setup: a standard node on a bare machine
+
+The `standard` profile's capability floor names per-scope guarantees (limits,
+quiescence, recovery and termination for each job's cgroup) that only a host
+service can give, by delegating a writable cgroup subtree to the node. A daemon
+started directly on a bare machine has no such subtree, so the profile refuses
+to start it. Container deployments get the subtree from their runtime instead.
+
+Once, after `ryeos init`, the account that will run the node associates it with
+a native host service:
+
+```bash
+ryeos node host setup --confirm --node-memory-bytes <bytes> --node-processes <count>
+```
+
+The two values are the finite memory and task ceilings that enclose the node
+and its jobs. Host setup runs its own administrator step (do not prefix it with
+`sudo`), and it elevates only an exact root-owned `ryeosd` that sits beside the
+`ryeos` you ran, in a directory tree root owns and no one else can write: a
+binary under a home prefix is refused. Install under a root-owned prefix (the
+release installer's default `/usr/local`, or the distribution package) for a
+node that runs this way. Afterwards `ryeos start`, `stop` and `status` go
+through the service. `ryeos node host retire --confirm` removes the association
+again; the node must be stopped first.
 
 ## What init does not do
 

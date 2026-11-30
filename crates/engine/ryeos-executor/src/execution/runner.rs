@@ -3829,14 +3829,47 @@ fn bindings_require_private_copy(
 
 /// Whether the executor prepares the exact mount targets itself in the
 /// scratch input root: the bindings are mounted rather than copied into the
-/// private root, and the root is one the executor owns (the live project's
-/// sparse root or a pinned project's scratch checkout).
+/// private root, and the root is one the executor owns. Those are exactly the
+/// three admitted-input scratch roots `prepare_process_inputs` creates: the
+/// live project's sparse root, a pinned project's read-only scratch checkout,
+/// and a candidate integration's scratch checkout. A new private root kind is
+/// added here, or this comment says why it needs no prepared targets;
+/// otherwise its mounted bindings are refused at launch for an absent target.
 fn prepares_mount_targets(
     live_private_root: bool,
     pinned_read_only_private_root: bool,
+    candidate_integration_private_root: bool,
     private_copy: bool,
 ) -> bool {
-    (live_private_root || pinned_read_only_private_root) && !private_copy
+    (live_private_root || pinned_read_only_private_root || candidate_integration_private_root)
+        && !private_copy
+}
+
+/// A prepared mount target the executor will not place: an ancestor or the
+/// target itself already exists in the scratch root as another kind of entry.
+/// Nothing is created over it and nothing is followed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum MountTargetConflict {
+    #[error(
+        "source mount `{path}` cannot be placed: `{ancestor}` is a {found}, not a directory, in the admitted input"
+    )]
+    AncestorNotDirectory {
+        path: String,
+        ancestor: String,
+        found: String,
+    },
+    #[error(
+        "source mount `{path}` cannot be placed: it is a {found}, not a {expected}, in the admitted input"
+    )]
+    LeafWrongKind {
+        path: String,
+        found: String,
+        expected: &'static str,
+    },
+}
+
+fn entry_kind_name(kind: lillux::secure_fs::PinnedEntryType) -> String {
+    format!("{kind:?}").to_lowercase()
 }
 
 /// Mount attachment may not create entries beneath a bound source directory.
@@ -3848,7 +3881,49 @@ fn prepare_sparse_input_mount_target(
     relative: &str,
     kind: ryeos_engine::external_content::ExternalContentKind,
 ) -> Result<()> {
+    use lillux::secure_fs::PinnedEntryType;
     ryeos_state::objects::validate_canonical_project_relative_path(relative)?;
+    // An entry of the wrong kind at an ancestor or at the target is refused,
+    // typed, before anything is created; every look is no-follow.
+    let mut walked = root.try_clone()?;
+    let components: Vec<&str> = relative.split('/').collect();
+    for (index, component) in components.iter().enumerate() {
+        let name = std::ffi::OsStr::new(component);
+        let found = walked.entry_no_follow(name)?.map(|entry| entry.entry_type);
+        if index + 1 < components.len() {
+            match found {
+                Some(PinnedEntryType::Directory) => {}
+                Some(other) => {
+                    return Err(MountTargetConflict::AncestorNotDirectory {
+                        path: relative.to_owned(),
+                        ancestor: components[..=index].join("/"),
+                        found: entry_kind_name(other),
+                    }
+                    .into());
+                }
+                None => break,
+            }
+            walked = walked
+                .open_child_directory(name)?
+                .ok_or_else(|| anyhow::anyhow!("mount target ancestor disappeared: {relative}"))?;
+            continue;
+        }
+        let expected = match kind {
+            ryeos_engine::external_content::ExternalContentKind::Tree => PinnedEntryType::Directory,
+            ryeos_engine::external_content::ExternalContentKind::File => PinnedEntryType::Regular,
+        };
+        if let Some(other) = found.filter(|found| *found != expected) {
+            return Err(MountTargetConflict::LeafWrongKind {
+                path: relative.to_owned(),
+                found: entry_kind_name(other),
+                expected: match kind {
+                    ryeos_engine::external_content::ExternalContentKind::Tree => "directory",
+                    ryeos_engine::external_content::ExternalContentKind::File => "file",
+                },
+            }
+            .into());
+        }
+    }
     let (parent, name) = super::pinned_output_parent(root, relative)?;
     match kind {
         ryeos_engine::external_content::ExternalContentKind::Tree => {
@@ -4282,17 +4357,197 @@ mod process_input_selection_tests {
     }
 
     #[test]
-    fn mount_targets_are_prepared_for_the_live_and_pinned_scratch_roots_only_when_mounted() {
+    fn mount_targets_are_prepared_for_the_three_scratch_roots_only_when_mounted() {
         // live sparse root, mounted: prepared (as before)
-        assert!(prepares_mount_targets(true, false, false));
+        assert!(prepares_mount_targets(true, false, false, false));
         // pinned scratch checkout under an enforced class, mounted: prepared
-        assert!(prepares_mount_targets(false, true, false));
+        assert!(prepares_mount_targets(false, true, false, false));
+        // a candidate integration's scratch checkout, mounted: prepared
+        assert!(prepares_mount_targets(false, false, true, false));
         // copied into the private root: the copy creates the directories
-        assert!(!prepares_mount_targets(true, false, true));
-        assert!(!prepares_mount_targets(false, true, true));
+        assert!(!prepares_mount_targets(true, false, false, true));
+        assert!(!prepares_mount_targets(false, true, false, true));
+        assert!(!prepares_mount_targets(false, false, true, true));
         // the shared pinned materialization or any other root: never touched
-        assert!(!prepares_mount_targets(false, false, false));
-        assert!(!prepares_mount_targets(false, false, true));
+        assert!(!prepares_mount_targets(false, false, false, false));
+        assert!(!prepares_mount_targets(false, false, false, true));
+    }
+
+    fn listing(root: &std::path::Path) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(&directory).unwrap() {
+                let path = entry.unwrap().path();
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                if std::fs::symlink_metadata(&path).unwrap().is_dir() {
+                    pending.push(path);
+                    found.push(format!("{relative}/"));
+                } else {
+                    found.push(relative);
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    /// A candidate integration's scratch checkout lacks the core integration
+    /// wrapper's tool directory. Preparing its mount target adds exactly that
+    /// directory and its missing ancestors, and nothing else.
+    #[test]
+    fn a_candidate_integration_root_gains_exactly_the_admitted_mount_target() {
+        let scratch = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ryeos/knowledge")).unwrap();
+        std::fs::write(scratch.path().join(".ryeos/knowledge/note.md"), b"candidate").unwrap();
+        std::fs::write(scratch.path().join("README.md"), b"candidate").unwrap();
+        let before = listing(scratch.path());
+        let root = lillux::PinnedDirectory::open(scratch.path())
+            .unwrap()
+            .unwrap();
+        let target = ".ryeos/tools/ryeos/core/integrate";
+
+        prepare_sparse_input_mount_target(
+            &root,
+            target,
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap();
+
+        let mut expected = before.clone();
+        expected.extend(
+            [
+                ".ryeos/tools/",
+                ".ryeos/tools/ryeos/",
+                ".ryeos/tools/ryeos/core/",
+                ".ryeos/tools/ryeos/core/integrate/",
+            ]
+            .map(String::from),
+        );
+        expected.sort();
+        assert_eq!(listing(scratch.path()), expected);
+    }
+
+    /// A candidate integration's result is the daemon-mediated capture of its
+    /// provenance's execution workspace, never of the admitted-input root its
+    /// process is given. Targets prepared in that root, a directory leaf and
+    /// a file leaf, stay there: the two roots are different directories and
+    /// the workspace's captured tree and digest are unchanged.
+    #[test]
+    fn prepared_targets_stay_in_the_admitted_input_root_and_never_reach_the_capture() {
+        let cache = tempfile::tempdir().unwrap();
+        let thread_id = "T-00000000-0000-0000-0000-000000000066";
+        let (input_path, lifeline) =
+            ryeos_app::temp_dir_guard::create_admitted_input_workspace(cache.path(), thread_id)
+                .unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(workspace.path().join(".ryeos/knowledge")).unwrap();
+        std::fs::write(workspace.path().join(".ryeos/knowledge/note.md"), b"c").unwrap();
+        std::fs::write(workspace.path().join("README.md"), b"candidate").unwrap();
+        let input = input_path.canonicalize().unwrap();
+        let captured_root = workspace.path().canonicalize().unwrap();
+        assert_ne!(input, captured_root);
+        assert!(!input.starts_with(&captured_root) && !captured_root.starts_with(&input));
+
+        let state = ryeos_app::test_support::TestState::open(
+            cache.path().join("state").as_path(),
+            std::sync::Arc::new(ryeos_state::TrustStore::new()),
+        )
+        .unwrap();
+        let authority = state.pinned_authority().unwrap();
+        let guard = authority.acquire_shared_guard().unwrap();
+        let policy = ryeos_state::objects::ProjectSnapshotPolicy::new(
+            ryeos_state::project_sync::ProjectSyncScope::FullProject,
+            Vec::new(),
+            Vec::new(),
+            Default::default(),
+        )
+        .unwrap();
+        let capture = || {
+            let project = lillux::PinnedDirectory::open(workspace.path())
+                .unwrap()
+                .unwrap();
+            ryeos_project_capture::ingest_project_tree(&authority, &guard, &project, &policy)
+                .unwrap()
+        };
+        let before = capture();
+
+        let root = lifeline.owned_scratch_root().unwrap();
+        prepare_sparse_input_mount_target(
+            root,
+            ".ryeos/tools/ryeos/core/integrate",
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap();
+        prepare_sparse_input_mount_target(
+            root,
+            ".ryeos/config/integration-input.yaml",
+            ryeos_engine::external_content::ExternalContentKind::File,
+        )
+        .unwrap();
+        assert!(input.join(".ryeos/tools/ryeos/core/integrate").is_dir());
+        assert!(input.join(".ryeos/config/integration-input.yaml").is_file());
+
+        let after = capture();
+        assert_eq!(after, before);
+        assert_eq!(
+            ryeos_state::objects::canonical_value_digest(&after.to_value()).unwrap(),
+            ryeos_state::objects::canonical_value_digest(&before.to_value()).unwrap()
+        );
+    }
+
+    /// An entry of another kind at an ancestor or at the target refuses,
+    /// typed, and nothing is created.
+    #[test]
+    fn a_wrong_kind_ancestor_or_target_is_refused_typed() {
+        let scratch = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ryeos")).unwrap();
+        std::fs::write(scratch.path().join(".ryeos/tools"), b"a file").unwrap();
+        let root = lillux::PinnedDirectory::open(scratch.path())
+            .unwrap()
+            .unwrap();
+        let before = listing(scratch.path());
+        let error = prepare_sparse_input_mount_target(
+            &root,
+            ".ryeos/tools/ryeos/core/integrate",
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<MountTargetConflict>(),
+            Some(&MountTargetConflict::AncestorNotDirectory {
+                path: ".ryeos/tools/ryeos/core/integrate".into(),
+                ancestor: ".ryeos/tools".into(),
+                found: "regular".into(),
+            })
+        );
+        assert_eq!(listing(scratch.path()), before);
+
+        std::fs::remove_file(scratch.path().join(".ryeos/tools")).unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ryeos/tools/ryeos/core")).unwrap();
+        lillux::PinnedDirectory::open(&scratch.path().join(".ryeos/tools/ryeos/core"))
+            .unwrap()
+            .unwrap()
+            .create_symlink(std::ffi::OsStr::new("integrate"), b"/tmp")
+            .unwrap();
+        let error = prepare_sparse_input_mount_target(
+            &root,
+            ".ryeos/tools/ryeos/core/integrate",
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<MountTargetConflict>(),
+            Some(&MountTargetConflict::LeafWrongKind {
+                path: ".ryeos/tools/ryeos/core/integrate".into(),
+                found: "symlink".into(),
+                expected: "directory",
+            })
+        );
     }
 
     /// The scratch root of a pinned project carries no `.ryeos/tools/...` of the
@@ -4894,6 +5149,7 @@ pub(crate) fn prepare_process_inputs(
     if prepares_mount_targets(
         live_private_root,
         pinned_read_only_private_root,
+        candidate_integration_private_root,
         private_copy,
     ) {
         let root = lifeline
@@ -5037,6 +5293,7 @@ fn admitted_root_launch_metadata(
         ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
     )
     .then(|| params.provenance.original_project_path().to_path_buf());
+    let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
     let resume = ResumeContext {
         kind: params.resolved.kind.clone(),
         item_ref: params.resolved.item_ref.clone(),
@@ -5068,6 +5325,7 @@ fn admitted_root_launch_metadata(
         evaluator_origin_chain: params.evaluator_origin_chain.clone(),
         executor_ref: Some(params.resolved.executor_ref.clone()),
         runtime_ref: Some(runtime_ref),
+        live_root_identity,
     };
     let concrete_project_root = admitted_direct_project_root(params)?;
     let admitted_project_root = prepared_plan.bind_logical_project_root(concrete_project_root)?;
@@ -5108,12 +5366,15 @@ fn admitted_root_launch_metadata(
         admitted_project_root.as_deref(),
         Some(&resume.project_authority),
     )?;
-    let mut metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::default()
-        .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor)
-        .with_admitted_artifact_identity(admitted_artifact_identity)
-        .with_admitted_execution_closure(execution_closure)
-        .with_resume_context(resume)
-        .with_sealed_root_request(sealed);
+    let mut metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+        "sha256:{}",
+        state.node_policy.generation_digest()
+    ))
+    .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor)
+    .with_admitted_artifact_identity(admitted_artifact_identity)
+    .with_admitted_execution_closure(execution_closure)
+    .with_resume_context(resume)
+    .with_sealed_root_request(sealed);
     metadata = super::launch::with_root_covering_authority(
         metadata,
         &params.acting_principal,
@@ -6449,7 +6710,7 @@ pub async fn run_and_wait(
     let attached = match held.attach(AttachOptions {
         workspace_lifeline: guard.temp_dir.as_ref(),
         owns_workspace: wait_owns_workspace,
-        launch_metadata,
+        launch_metadata: Some(launch_metadata),
         rearm_resume_budget: false,
     }) {
         Ok(attached) => attached,
@@ -7968,7 +8229,7 @@ async fn dispatch_detached_bg_task(
     let attached = match held.attach(AttachOptions {
         workspace_lifeline: bg_temp_dir.as_ref(),
         owns_workspace: bg_requires_foldback,
-        launch_metadata,
+        launch_metadata: Some(launch_metadata),
         rearm_resume_budget: false,
     }) {
         Ok(attached) => attached,
@@ -9016,18 +9277,62 @@ pub const RESUME_PROJECT_NOT_ADMITTED: &str = "resume_project_not_admitted";
 #[error("resume_project_not_admitted: {0}")]
 pub struct ResumeProjectNotAdmitted(pub String);
 
+/// What a resumed run's re-admission learned about its live root's identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumeRootIdentity {
+    /// The run is not a live-root run: nothing to compare.
+    NotApplicable,
+    /// Same boot, and the re-admitted directory is the one the run was
+    /// launched on.
+    Checked,
+    /// The recorded and current identities are not comparable, so the resume
+    /// checked less. The run continues and its owner is told why.
+    Unchecked(lillux::DirectoryIdentityUnchecked),
+}
+
+/// Compare the identity recorded when a live-root run was launched with that
+/// of the directory re-admitted now. Device and inode are compared only when
+/// both boot ids are known and equal; a mismatch there proves the directory
+/// at the path is another one. In every other case nothing is concluded from
+/// the numbers.
+pub fn check_resumed_live_root_identity(
+    stored: &lillux::DirectoryIdentity,
+    current: &lillux::DirectoryIdentity,
+) -> Result<ResumeRootIdentity, ResumeProjectNotAdmitted> {
+    match stored.compare(current) {
+        lillux::DirectoryIdentityComparison::Same => Ok(ResumeRootIdentity::Checked),
+        lillux::DirectoryIdentityComparison::Replaced => Err(ResumeProjectNotAdmitted(
+            "the project directory is not the one this run was launched on".to_owned(),
+        )),
+        lillux::DirectoryIdentityComparison::Unchecked(reason) => {
+            Ok(ResumeRootIdentity::Unchecked(reason))
+        }
+    }
+}
+
 /// Admit the live project root of a resumed run again, at the node's time now,
-/// for the key that requested the run. A run that is not a live-root run is
-/// not judged here. See [`readmit_live_project`].
+/// for the key that requested the run, then compare the re-admitted
+/// directory's identity with the one recorded at launch. A run that is not a
+/// live-root run is not judged here. See [`readmit_live_project`] and
+/// [`check_resumed_live_root_identity`].
 pub fn readmit_resumed_live_project(
     state: &AppState,
     resume: &ResumeContext,
-) -> Result<(), ResumeProjectNotAdmitted> {
+) -> Result<ResumeRootIdentity, ResumeProjectNotAdmitted> {
     match decide_resume_provenance(resume) {
         ResumeProvenanceDecision::LiveProject(project_root) => {
-            readmit_live_project(state, &resume.requested_by, project_root)
+            let admitted = admit_resumed_live_directory(state, &resume.requested_by, project_root)?;
+            let stored = resume.live_root_identity.as_ref().ok_or_else(|| {
+                ResumeProjectNotAdmitted("the run recorded no live root identity".to_owned())
+            })?;
+            let current = lillux::DirectoryIdentity::of(&admitted.directory).map_err(|error| {
+                ResumeProjectNotAdmitted(format!(
+                    "the re-admitted project directory cannot be identified: {error:#}"
+                ))
+            })?;
+            check_resumed_live_root_identity(stored, &current)
         }
-        _ => Ok(()),
+        _ => Ok(ResumeRootIdentity::NotApplicable),
     }
 }
 
@@ -9043,6 +9348,14 @@ pub fn readmit_live_project(
     requested_by: &ryeos_engine::contracts::EffectivePrincipal,
     project_root: &Path,
 ) -> Result<(), ResumeProjectNotAdmitted> {
+    admit_resumed_live_directory(state, requested_by, project_root).map(|_| ())
+}
+
+fn admit_resumed_live_directory(
+    state: &AppState,
+    requested_by: &ryeos_engine::contracts::EffectivePrincipal,
+    project_root: &Path,
+) -> Result<ryeos_app::live_project_path::AdmittedLiveProject, ResumeProjectNotAdmitted> {
     let key = ryeos_app::operator_authority::requesting_key(requested_by);
     let operator = ryeos_app::operator_authority::is_admitted_operator_key(
         &state.config.app_root,
@@ -9051,7 +9364,6 @@ pub fn readmit_live_project(
         lillux::time::unix_secs_now(),
     );
     ryeos_app::live_project_path::admit_live_project_path(state, key, operator, project_root)
-        .map(|_| ())
         .map_err(|refusal| ResumeProjectNotAdmitted(refusal.to_string()))
 }
 
@@ -11378,6 +11690,15 @@ mod tests {
                 "resume fixture requires an explicit authority for context {context:?} and pushed head {pushed:?}"
             ),
         };
+        let live_root_identity = matches!(
+            &project_authority,
+            ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+        )
+        .then(|| lillux::DirectoryIdentity {
+            boot_id: None,
+            dev: 1,
+            ino: 1,
+        });
         ResumeContext {
             kind: "graph".into(),
             item_ref: "graph:test/item".into(),
@@ -11409,6 +11730,7 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: None,
             runtime_ref: None,
+            live_root_identity,
         }
     }
 
@@ -11527,5 +11849,49 @@ mod tests {
                 other => panic!("expected MissingPushedHeadRef for {pc:?}, got {other:?}"),
             }
         }
+    }
+
+    fn identity(boot: Option<&str>, dev: u64, ino: u64) -> lillux::DirectoryIdentity {
+        lillux::DirectoryIdentity {
+            boot_id: boot.map(str::to_owned),
+            dev,
+            ino,
+        }
+    }
+
+    #[test]
+    fn a_live_root_replaced_within_one_boot_is_refused_as_not_admitted() {
+        let stored = identity(Some("boot-a"), 7, 100);
+        assert_eq!(
+            check_resumed_live_root_identity(&stored, &identity(Some("boot-a"), 7, 100)).unwrap(),
+            ResumeRootIdentity::Checked
+        );
+        let refusal = check_resumed_live_root_identity(&stored, &identity(Some("boot-a"), 7, 101))
+            .unwrap_err();
+        assert!(
+            refusal.to_string().starts_with(RESUME_PROJECT_NOT_ADMITTED),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn a_live_root_identity_from_another_boot_or_without_a_boot_id_is_not_compared() {
+        use lillux::DirectoryIdentityUnchecked::{BootIdUnavailable, DifferentBoot};
+        let stored = identity(Some("boot-a"), 7, 100);
+        // The numbers differ, and still nothing is refused: across boots they
+        // prove nothing.
+        assert_eq!(
+            check_resumed_live_root_identity(&stored, &identity(Some("boot-b"), 8, 999)).unwrap(),
+            ResumeRootIdentity::Unchecked(DifferentBoot)
+        );
+        assert_eq!(
+            check_resumed_live_root_identity(&stored, &identity(None, 8, 999)).unwrap(),
+            ResumeRootIdentity::Unchecked(BootIdUnavailable)
+        );
+        assert_eq!(
+            check_resumed_live_root_identity(&identity(None, 7, 100), &identity(None, 7, 100))
+                .unwrap(),
+            ResumeRootIdentity::Unchecked(BootIdUnavailable)
+        );
     }
 }

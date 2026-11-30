@@ -2800,7 +2800,11 @@ pub(crate) async fn dispatch_method(
             .map_err(|error| DispatchError::Internal(anyhow::anyhow!(error)))?;
         state
             .state_store
-            .seed_isolation_provenance(&thread_id, applied.provenance)
+            .seed_isolation_provenance(
+                &thread_id,
+                applied.provenance,
+                &format!("sha256:{}", state.node_policy.generation_digest()),
+            )
             .map_err(DispatchError::Internal)?;
         let subprocess_request = applied.request;
         if crate::execution::process_attachment::finalize_requested_stop_if_present(

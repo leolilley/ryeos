@@ -4084,16 +4084,23 @@ pub fn spawn_item(
         // canonical for engine-known data (in `SubprocessSpec`); this snapshots
         // the daemon-relevant slice so shutdown/cancel can route without
         // re-loading the spec.
+        let admitted_policy_generation =
+            format!("sha256:{}", state.node_policy.generation_digest());
         let mut launch_metadata = plan
             .nodes
             .iter()
             .find_map(|n| match n {
-                ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. } => Some(
-                    crate::launch_metadata::RuntimeLaunchMetadata::from_spec(spec),
-                ),
+                ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. } => {
+                    Some(crate::launch_metadata::RuntimeLaunchMetadata::from_spec(
+                        spec,
+                        admitted_policy_generation.clone(),
+                    ))
+                }
                 _ => None,
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                crate::launch_metadata::RuntimeLaunchMetadata::admitted(admitted_policy_generation)
+            });
         if let Some(ckpt) = allocated_checkpoint_dir {
             launch_metadata = launch_metadata.with_checkpoint_dir(ckpt);
         }

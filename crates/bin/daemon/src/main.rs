@@ -6188,24 +6188,43 @@ async fn dispatch_resume_intents(
         // A live-root run resumes only while its project root is still
         // admitted to the key that launched it. The refusal is recorded on the
         // thread for every resume kind, so the owner sees why it ended.
-        if let Err(refusal) = ryeos_executor::execution::runner::readmit_resumed_live_project(
+        let root_identity = match ryeos_executor::execution::runner::readmit_resumed_live_project(
             state,
             &intent.resume_context,
         ) {
-            tracing::error!(thread_id, error = %refusal, "resumed live project is no longer admitted");
-            let outcome = ryeos_executor::execution::launch::settle_recovery_preparation_refusal(
-                state,
-                &thread_id,
-                ryeos_executor::execution::runner::RESUME_PROJECT_NOT_ADMITTED,
-                "resume_project_admission",
-                "the project root of this run is no longer admitted to the key that launched it",
-            )?;
-            tracing::warn!(
+            Ok(root_identity) => root_identity,
+            Err(refusal) => {
+                tracing::error!(thread_id, error = %refusal, "resumed live project is no longer admitted");
+                let outcome =
+                    ryeos_executor::execution::launch::settle_recovery_preparation_refusal(
+                        state,
+                        &thread_id,
+                        ryeos_executor::execution::runner::RESUME_PROJECT_NOT_ADMITTED,
+                        "resume_project_admission",
+                        "the project root of this run is no longer admitted to the key that launched it",
+                    )?;
+                tracing::warn!(
+                    thread_id,
+                    ?outcome,
+                    "resume project admission refusal classified"
+                );
+                continue;
+            }
+        };
+        // The recorded directory identity is comparable only within one boot.
+        // A resume that could not compare it continues, and the run's owner is
+        // told it was checked less.
+        if let ryeos_executor::execution::runner::ResumeRootIdentity::Unchecked(reason) =
+            root_identity
+            && let Err(error) = state
+                .threads
+                .record_live_root_identity_unchecked(&thread_id, reason.as_str())
+        {
+            tracing::error!(
                 thread_id,
-                ?outcome,
-                "resume project admission refusal classified"
+                error = %error,
+                "could not record that the resumed live root identity was not checked"
             );
-            continue;
         }
         if matches!(
             intent.kind,

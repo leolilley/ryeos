@@ -398,6 +398,15 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
             evaluator_origin_chain: None,
             executor_ref: Some(request.executor_ref.clone()),
             runtime_ref: Some(runtime_ref.clone()),
+            live_root_identity: matches!(
+                admission.project_authority(),
+                ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+            )
+            .then(|| lillux::DirectoryIdentity {
+                boot_id: None,
+                dev: 1,
+                ino: 1,
+            }),
         };
         let mut metadata = RuntimeLaunchMetadata {
             sealed_root_request: Some(sealed),

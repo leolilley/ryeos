@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:054b6322daa3a2ea96e906281e1b71c59f8d062266aac9457be90663f12b6364:U8gU0xMwavT/KDDsaR1wlcd2TSByAH0xAfi48ZzV+qJCDFAFbs1gNVF0HQkKlBlyNmCXSc/007tG8WA8Le79Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T15:28:22Z:d3411aa88f8f5b2b4d6d3a6fbaeed44843ebcbc820b9a9e6f12010f446448d2f:EbClge4EwCe3pUNGwEMpBwK+PlWGCZpVM/M9HO63nHZv8u6hvtoNCZWdLb/QecdITDMerOCU25///KKvk27PDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, install, setup, init, bundles, getting-started]
@@ -14,12 +14,20 @@ description: >
 ## Quick Start
 
 ```bash
-# Install package, then initialize packaged bundles from /usr/share/ryeos
+# Install package (published with the first 0.6 release), then initialize
+# packaged bundles from /usr/share/ryeos
 yay -S ryeos
 ryeos init --node-profile standard --host-class local
+# Once: a standard node on a bare machine runs under a host service
+ryeos node host setup --confirm --node-memory-bytes <bytes> --node-processes <count>
 ryeos start
 ryeos node status
 ```
+
+Off Arch, the release installer `deploy/install/ryeos-install.sh` places the
+same binaries and bundles under a prefix and prints the `ryeos init` line. Host
+setup is described in [Operator Init](node/operator-init.md): it needs the
+binaries under a root-owned prefix.
 
 For packaged installs, `ryeos init --node-profile standard --host-class local` is the required
 setup command. It
@@ -30,8 +38,10 @@ ryeos init --node-profile standard --host-class local`.
 ## Lifecycle surface
 
 The user lifecycle surface is exactly `ryeos init`, `ryeos start`,
-`ryeos stop`, and `ryeos node status`. There is no restart, enable/disable,
-init-system integration, or separate probe command. Lifecycle commands
+`ryeos stop`, and `ryeos node status`, with the one-time
+`ryeos node host setup` (and `ryeos node host retire`) that hands start, stop
+and status to a native host service. There is no restart, enable/disable, or
+separate probe command. Lifecycle commands
 are local-node operations and ignore `RYEOSD_URL`.
 
 ## What `ryeos init` does

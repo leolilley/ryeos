@@ -123,6 +123,8 @@ async fn narrowed_surfaces_refuse_no_view_source_as_outside_their_ceiling() {
         "surface:ryeos/ui/thread",
         "surface:ryeos/ui/project",
         "surface:ryeos/ui/workbench",
+        "surface:ryeos/ui/assistant",
+        "surface:ryeos/ui/lens",
     ] {
         open_and_check_ceiling(&state, surface_ref, false).await;
     }
