@@ -614,7 +614,7 @@ jobs:
 
       - name: Prepare the runner
         # A separate loop-mounted volume for the node's durable root.
-        run: ./scripts/ci/prepare-runner.sh
+        run: ./.ai/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
 
       - name: Run one service window of the staged node and its rollover
         run: |
@@ -1297,7 +1297,7 @@ jobs:
 
       - name: Prepare the runner
         # A separate loop-mounted volume for the node's durable root.
-        run: ./scripts/ci/prepare-runner.sh
+        run: ./.ai/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
 
       - name: Run one service window of the staged node and its rollover
         run: |
