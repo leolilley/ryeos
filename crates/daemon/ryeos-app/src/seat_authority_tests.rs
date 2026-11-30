@@ -434,18 +434,23 @@ fn live_outcomes_map_to_seat_states() {
     let alpha = project(&k.alpha, "alpha");
     let renamed = project(&k.alpha, "renamed");
     assert_eq!(
-        seat_state_from_outcome(&alpha, LiveSignerOutcome::Stated(alpha.clone())),
+        seat_state_from_outcome(Some(&alpha), LiveSignerOutcome::Stated(alpha.clone())).unwrap(),
         SeatProjectState::Stated(alpha.clone())
     );
     assert_eq!(
-        seat_state_from_outcome(&alpha, LiveSignerOutcome::Stated(renamed.clone())),
+        seat_state_from_outcome(Some(&alpha), LiveSignerOutcome::Stated(renamed.clone())).unwrap(),
         SeatProjectState::Absent(SeatProjectAbsence::Unregistered)
     );
+    // A checkout sealed with no identity states whatever it is registered as.
+    assert_eq!(
+        seat_state_from_outcome(None, LiveSignerOutcome::Stated(renamed.clone())).unwrap(),
+        SeatProjectState::Stated(renamed.clone())
+    );
+    // The registration-only judgement never answers no_live_write; a seat
+    // refuses it rather than folding it into another state.
+    assert!(seat_state_from_outcome(Some(&alpha), LiveSignerOutcome::NoLiveWrite).is_err()
+    );
     for (outcome, absence) in [
-        (
-            LiveSignerOutcome::NoLiveWrite,
-            SeatProjectAbsence::Unregistered,
-        ),
         (
             LiveSignerOutcome::NotRegistered,
             SeatProjectAbsence::Unregistered,
@@ -468,7 +473,7 @@ fn live_outcomes_map_to_seat_states() {
         ),
     ] {
         assert_eq!(
-            seat_state_from_outcome(&alpha, outcome),
+            seat_state_from_outcome(Some(&alpha), outcome).unwrap(),
             SeatProjectState::Absent(absence)
         );
     }

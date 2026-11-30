@@ -347,7 +347,7 @@ fn compile_saved_surface_context(
         }
     };
     let seat_project =
-        crate::seat_project::resolve_for_binding(state, &compiled, &session.granted_caps)?;
+        crate::seat_project::resolve_for_binding(state, &compiled)?;
     Ok((
         crate::browser_session::BindingAttachmentCandidate {
             registered_project_id: project.map(|project| project.local_id),
@@ -978,7 +978,6 @@ pub async fn handle_projects_open(
                 let seat_project = crate::seat_project::resolve_for_binding(
                     &state,
                     &compiled_binding,
-                    &session.granted_caps,
                 )?;
                 let published = state.state_store.with_exact_seat_action_if_mixed_cut(&checked.seat(), &checked.cut(), || {
                 ui.browser_sessions.reconcile_presentation_mount_frontier(
@@ -1419,7 +1418,6 @@ pub async fn handle_particular_view_set_resume(
                 let seat_project = crate::seat_project::resolve_for_binding(
                     &state,
                     &binding,
-                    &session.granted_caps,
                 )?;
                 let published = state.state_store.with_exact_seat_action_if_mixed_cut(&checked.seat(), &checked.cut(), || {
                 ui.browser_sessions.reconcile_presentation_mount_frontier(
