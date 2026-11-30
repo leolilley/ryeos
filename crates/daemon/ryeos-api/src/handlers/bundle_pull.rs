@@ -1133,30 +1133,24 @@ impl BlobSource for PublicBlobSource {
 
 // ── The service ─────────────────────────────────────────────────────
 
-/// A pull names its source in exactly one of two forms: a link with the two
-/// pins (`url`, `node`, `expect`), or a pinned registry with a bundle name and
-/// an exact version (`registry`, `bundle`, `version`).
+/// A pull names its source in one of two forms, told apart by `source`: a
+/// link (`https://<host>/published/<id>`) with the two pins `node` and
+/// `expect`, or `<bundle>@<version>` resolved through a pinned registry, named
+/// by `from` or, when `from` is absent, the only registry this node pins.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    /// Link form: `https://<host>/published/<id>`.
-    #[serde(default)]
-    pub url: Option<String>,
+    /// A `/published/<id>` link, or `<bundle>@<version>`.
+    pub source: String,
     /// Link form: the node key fingerprint to trust, `fp:<hex>`.
     #[serde(default)]
     pub node: Option<String>,
     /// Link form: the publication record hash to expect.
     #[serde(default)]
     pub expect: Option<String>,
-    /// Registry form: the name of a registry pinned on this node.
+    /// Name form: the pinned registry to resolve through.
     #[serde(default)]
-    pub registry: Option<String>,
-    /// Registry form: the bundle name.
-    #[serde(default)]
-    pub bundle: Option<String>,
-    /// Registry form: the exact bundle version.
-    #[serde(default)]
-    pub version: Option<String>,
+    pub from: Option<String>,
     /// Lift the refusal of hosts that are, or resolve to, loopback, private,
     /// link-local or metadata addresses, for a node pulling from inside its
     /// own network.
@@ -1171,38 +1165,49 @@ enum Form<'a> {
         expect: &'a str,
     },
     Registry {
-        registry: &'a str,
+        from: Option<&'a str>,
         bundle: &'a str,
         version: &'a str,
     },
 }
 
 impl Request {
-    /// Which of the two forms the request is. Exactly one form, complete.
+    /// Which of the two forms the request is. A source with a URL scheme is a
+    /// link; anything else must be `<bundle>@<version>`, since a version is
+    /// required. The link form takes no `from`; the name form takes no pins.
     fn form(&self) -> Result<Form<'_>, PullRefusal> {
-        let link = [&self.url, &self.node, &self.expect];
-        let registry = [&self.registry, &self.bundle, &self.version];
-        let given = |fields: &[&Option<String>; 3]| fields.iter().any(|field| field.is_some());
         let invalid = |text: &str| Err(PullRefusal::RequestForm(text.to_owned()));
-        match (given(&link), given(&registry)) {
-            (true, true) => invalid(
-                "give either url, node and expect, or registry, bundle and version, not both",
-            ),
-            (false, false) => {
-                invalid("give either url, node and expect, or registry, bundle and version")
+        if self.source.contains("://") {
+            if self.from.is_some() {
+                return invalid(
+                    "a link pull names no registry: give a link with node and expect, or <bundle>@<version> with from, not both",
+                );
             }
-            (true, false) => match (&self.url, &self.node, &self.expect) {
-                (Some(url), Some(node), Some(expect)) => Ok(Form::Link { url, node, expect }),
-                _ => invalid("the link form needs url, node and expect together"),
-            },
-            (false, true) => match (&self.registry, &self.bundle, &self.version) {
-                (Some(registry), Some(bundle), Some(version)) => Ok(Form::Registry {
-                    registry,
+            return match (&self.node, &self.expect) {
+                (Some(node), Some(expect)) => Ok(Form::Link {
+                    url: &self.source,
+                    node,
+                    expect,
+                }),
+                _ => invalid("a link pull needs both node and expect"),
+            };
+        }
+        if self.node.is_some() || self.expect.is_some() {
+            return invalid(
+                "a pull by name takes no node or expect: the registry's pin supplies the node key and its index the record hash",
+            );
+        }
+        match self.source.split_once('@') {
+            Some((bundle, version)) if !bundle.is_empty() && !version.is_empty() => {
+                Ok(Form::Registry {
+                    from: self.from.as_deref(),
                     bundle,
                     version,
-                }),
-                _ => invalid("the registry form needs registry, bundle and version together"),
-            },
+                })
+            }
+            _ => invalid(
+                "name the bundle as <bundle>@<version>: a version is required, or give a /published/<id> link",
+            ),
         }
     }
 }
@@ -1426,15 +1431,17 @@ pub async fn handle(
             pull_publication(http, key_doc, pins, target, None, &ctx, &state).await
         }
         Form::Registry {
-            registry,
+            from,
             bundle,
             version,
         } => {
+            let registry = crate::registry_pin::choose_registry(&state.config.app_root, from)
+                .map_err(registry_refusal)?;
             let http = PublicHttp::new(req.allow_internal).map_err(refuse)?;
             let resolved = resolve_through_registry(
                 &http,
                 &state,
-                registry,
+                &registry,
                 bundle,
                 version,
                 req.allow_internal,
@@ -1585,6 +1592,7 @@ async fn pull_publication(
                 publication_record_hash: Some(pins.expect.clone()),
                 pinned_node: Some(pins.node.clone()),
                 manifest_hash: Some(verified.served.record.root.manifest_hash.clone()),
+                index_sequence: indexed.as_ref().map(|indexed| indexed.sequence),
             },
             evidence,
         },

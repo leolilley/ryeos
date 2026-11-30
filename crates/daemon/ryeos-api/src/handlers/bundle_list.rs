@@ -143,6 +143,7 @@ mod tests {
                     publication_record_hash: None,
                     pinned_node: None,
                     manifest_hash: None,
+                    index_sequence: None,
                 },
                 requested_by: "bb".to_owned(),
                 policy_generation: "c".repeat(64),

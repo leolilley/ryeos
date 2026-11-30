@@ -222,6 +222,7 @@ mod tests {
                 publication_record_hash: None,
                 pinned_node: None,
                 manifest_hash: None,
+                index_sequence: None,
             },
             requested_by: requester.into(),
             policy_generation: "4".repeat(64),

@@ -66,6 +66,12 @@ const CALLERS: &[Caller] = &[
         test: "managed_activation_rejects_a_remote_node_principal; managed_activation_admits_an_origin_bound_remote_principal (weakened: it no longer proves the operator path)",
     },
     Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/external_content_activation.rs"],
+        class: "DATA",
+        unlocks: "the read-back of a managed activation's durable job, current receipt and component bindings by job id or activation id; the check runs before any lookup",
+        test: "a_non_operator_gets_the_same_refusal_for_an_existing_and_an_unknown_id",
+    },
+    Caller {
         files: &[
             "crates/daemon/ryeos-api/src/handlers/external_content_bind.rs",
             "crates/daemon/ryeos-api/src/handlers/external_content_products.rs",
