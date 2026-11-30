@@ -2155,6 +2155,24 @@ async fn wait_for_terminal_thread(
     state: &Arc<ryeos_app::state::AppState>,
     thread_id: &str,
 ) -> ryeos_state::objects::ThreadSnapshot {
+    let snapshot = wait_for_any_terminal_thread(state, thread_id).await;
+    assert_eq!(
+        snapshot.status,
+        ryeos_state::objects::ThreadStatus::Completed,
+        "candidate operation failed: outcome={:?}; error={:#?}; result={:#?}",
+        snapshot.outcome_code,
+        snapshot.error,
+        snapshot.result,
+    );
+    snapshot
+}
+
+/// The authoritative snapshot of a thread once it is terminal, whatever its
+/// terminal status.
+async fn wait_for_any_terminal_thread(
+    state: &Arc<ryeos_app::state::AppState>,
+    thread_id: &str,
+) -> ryeos_state::objects::ThreadSnapshot {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let thread = state
@@ -2165,19 +2183,11 @@ async fn wait_for_terminal_thread(
         if ryeos_state::objects::ThreadStatus::from_str_lossy(&thread.status)
             .is_some_and(|status| status.is_terminal())
         {
-            let snapshot = state
+            return state
                 .state_store
                 .get_authoritative_root_thread_snapshot(thread_id)
                 .unwrap()
                 .unwrap_or_else(|| panic!("thread {thread_id} has no authoritative snapshot"));
-            assert_eq!(
-                thread.status,
-                ryeos_state::objects::ThreadStatus::Completed.as_str(),
-                "candidate operation failed: error={:#?}; result={:#?}; detail={thread:#?}",
-                snapshot.error,
-                snapshot.result,
-            );
-            return snapshot;
         }
         assert!(Instant::now() < deadline, "thread {thread_id} timed out");
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -3778,11 +3788,11 @@ fn production_tls_stale_base_refuses_candidate_publication() {
 }
 
 /// A wrapper within the empty ceiling cannot change what is integrated: one
-/// that writes an ordinary file, and reads it back, launches and completes,
-/// and the integrated generation is exactly C, without that file.
+/// that writes an ordinary file into its view launches, and the integration is
+/// refused, typed, naming the path; nothing publishes.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
-fn production_tls_integration_that_writes_never_reaches_the_integrated_generation() {
+fn production_tls_integration_whose_wrapper_writes_is_refused() {
     run_production_tls_candidate_with_test_stack(
         None,
         false,
@@ -4020,8 +4030,8 @@ enum PublicationScenario {
     PublicDispatch,
     /// Publish's flow, except C is integrated by a wrapper the empty ceiling
     /// admits (no parameters, no capability, no runtime authority) that writes
-    /// one ordinary file into the scratch view it is given: the write is never
-    /// captured, so the integrated generation is exactly C.
+    /// one ordinary file into its view: the integration is refused,
+    /// candidate_integration_wrapper_wrote, and nothing publishes.
     IntegrationWrites,
 }
 
@@ -6064,9 +6074,9 @@ const WRITING_INTEGRATION_PATH: &str = "src/integration-wrote.txt";
 /// Sign one more wrapper into the scenario's own temporary authoring bundle:
 /// no parameters, no `requires` (so no capability and no runtime authority),
 /// so it holds nothing beyond an empty candidate-integration ceiling. It
-/// writes one ordinary file into the scratch view it runs in and reads it
-/// back, failing unless the write landed, so a completed integration shows the
-/// write was made.
+/// writes one ordinary file into the view it runs in and reads it back,
+/// failing unless the write landed, so the refusal that follows is for a
+/// write that was made.
 fn write_integration_writing_wrapper(
     bundle_root: &Path,
     identity: &ryeos_node_runtime::identity::NodeIdentity,
@@ -6122,14 +6132,14 @@ fn structured_service_refusal(error: &anyhow::Error) -> (&str, &serde_json::Valu
 }
 
 /// Integrate qualified C through the writing wrapper. The wrapper holds
-/// nothing beyond the empty ceiling, so it is admitted, launches, writes one
-/// file into its scratch view and reads it back (it fails otherwise), and
-/// completes. The integration's result is the frozen generation of its own
-/// pinned workspace, which the process never touches, so the integrated
-/// generation is exactly C and holds no written file: a wrapper's write cannot
-/// reach publication. Nothing publishes here, so HEAD stays B.
+/// nothing beyond the empty ceiling, so it is admitted and launches; it writes
+/// one file into its view and reads it back. The executor compares the view
+/// with what it prepared once the process tree has settled, and refuses the
+/// integration, typed candidate_integration_wrapper_wrote, naming the path.
+/// No integrated generation exists, so nothing can publish: HEAD stays B and
+/// publication still refuses the unintegrated bounded C.
 #[allow(clippy::too_many_arguments)]
-async fn integrate_with_writing_wrapper_and_discard_its_write(
+async fn integrate_with_writing_wrapper_and_refuse(
     state: &Arc<ryeos_app::state::AppState>,
     service_owner: &str,
     workflow_chain_root: &str,
@@ -6158,54 +6168,53 @@ async fn integrate_with_writing_wrapper_and_discard_its_write(
         .as_str()
         .expect("the writing integration launched its exact thread")
         .to_owned();
-    let integration_terminal = wait_for_terminal_thread(state, &integration_thread_id).await;
-    let integration_capsule_hash = integration_terminal
-        .admitted_launch_capsule_hash
-        .clone()
-        .expect("the writing integration has an admitted capsule");
-    let integration_result = integration_terminal
-        .result
+    let integration_terminal = wait_for_any_terminal_thread(state, &integration_thread_id).await;
+    assert_eq!(
+        integration_terminal.status,
+        ryeos_state::objects::ThreadStatus::Failed,
+        "a wrapper that wrote into its view is refused: {:?} {:#?}",
+        integration_terminal.outcome_code,
+        integration_terminal.error,
+    );
+    assert_eq!(
+        integration_terminal.outcome_code.as_deref(),
+        Some("candidate_integration_wrapper_wrote")
+    );
+    let error = integration_terminal
+        .error
         .as_ref()
-        .expect("the writing integration has canonical terminal testimony");
-    assert_eq!(
-        integration_result["source_candidate_snapshot_hash"],
-        candidate_snapshot_hash
-    );
-    assert_eq!(
-        integration_result["operation"], "candidate_integration",
-        "the writing wrapper's integration completed; its read-back did not fail"
-    );
-    assert_eq!(
-        integration_result["result_candidate_snapshot_hash"], candidate_snapshot_hash,
-        "a wrapper's write is never captured: the integrated generation is C"
-    );
-    {
-        let authority = state.state_store.pinned_state_authority().unwrap();
-        let guard = authority.acquire_shared_guard().unwrap();
-        let cas = authority.cas_store().unwrap();
-        let integrated =
-            ryeos_state::project_materialization::VerifiedProjectSnapshotClosure::load(
-                &cas,
-                candidate_snapshot_hash,
-            )
-            .unwrap();
-        assert!(
-            integrated
-                .tree()
-                .files()
-                .get(WRITING_INTEGRATION_PATH)
-                .is_none(),
-            "the integrated generation holds no file the wrapper wrote"
-        );
-        drop(guard);
-    }
+        .expect("the refusal carries its typed error");
+    assert_eq!(error["code"], "candidate_integration_wrapper_wrote");
+    assert_eq!(error["path"], WRITING_INTEGRATION_PATH);
     assert!(
-        lillux::valid_hash(&integration_capsule_hash),
-        "the writing integration ran under an admitted capsule"
+        integration_terminal.result_project_snapshot_hash.is_none(),
+        "a refused integration freezes no generation"
     );
-    assert_eq!(
-        integration_result["source_candidate_validation_hash"],
-        candidate_validation_hash
+
+    let publication = try_execute_recorded_service(
+        state,
+        service_owner,
+        "service:worker-executions/publish",
+        serde_json::json!({
+            "chain_root_id":workflow_chain_root,
+            "expected_previous_hash":base_snapshot_hash,
+        }),
+    )
+    .await;
+    let error = match publication {
+        Ok(result) => panic!(
+            "a candidate whose integration was refused unexpectedly published: {}",
+            result.value
+        ),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(
+            error.downcast_ref::<ryeos_executor::dispatch_error::DispatchError>(),
+            Some(ryeos_executor::dispatch_error::DispatchError::MethodInvalidArg { reason, .. })
+                if reason.contains("bounded retained candidates require isolated integration and re-evaluation before publication")
+        ),
+        "publication was refused at the wrong boundary: {error:#}; debug={error:?}"
     );
     assert_eq!(
         state
@@ -6214,7 +6223,7 @@ async fn integrate_with_writing_wrapper_and_discard_its_write(
             .unwrap()
             .as_deref(),
         Some(base_snapshot_hash),
-        "an integration publishes nothing: HEAD stays B"
+        "a refused integration leaves HEAD at B"
     );
 }
 
@@ -6440,7 +6449,7 @@ async fn evaluate_integrate_and_publish_candidate(
         .to_owned();
 
     if publication == PublicationScenario::IntegrationWrites {
-        integrate_with_writing_wrapper_and_discard_its_write(
+        integrate_with_writing_wrapper_and_refuse(
             state,
             &service_owner,
             &workflow_chain_root,
