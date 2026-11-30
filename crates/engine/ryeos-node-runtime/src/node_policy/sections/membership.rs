@@ -371,7 +371,7 @@ mod tests {
         for key in [
             "admitted_through",
             "scope_ceiling",
-            "surface",
+            "surfaces",
             "execute_allowlist",
             "runtime_cap_bundles_reviewed",
             "interpreter_products",
