@@ -715,9 +715,17 @@ mod tests {
         fs::create_dir_all(bundle.join("src")).unwrap();
         fs::write(bundle.join("src/item"), b"authored").unwrap();
         fs::write(bundle.join(".ryeos/node/routes/execute.yaml"), b"route").unwrap();
-        fs::write(bundle.join(".ryeos/node/schedules/nightly.yaml"), b"schedule").unwrap();
+        fs::write(
+            bundle.join(".ryeos/node/schedules/nightly.yaml"),
+            b"schedule",
+        )
+        .unwrap();
         fs::write(bundle.join(".ryeos/node/bundles/runtime.yaml"), b"runtime").unwrap();
-        symlink("/usr/bin/python", bundle.join(".ryeos/state/local/bin/python")).unwrap();
+        symlink(
+            "/usr/bin/python",
+            bundle.join(".ryeos/state/local/bin/python"),
+        )
+        .unwrap();
 
         with_staged_bundle_generation(&bundle, |staging| {
             assert!(!staging.join(".ryeos/state/local").exists());
@@ -787,7 +795,11 @@ mod tests {
         let staging = temp.path().join(".bundle.publish-staging");
         fs::create_dir_all(bundle.join(".ryeos/state/local/bin")).unwrap();
         fs::write(bundle.join("generation"), b"old").unwrap();
-        symlink("/usr/bin/python", bundle.join(".ryeos/state/local/bin/python")).unwrap();
+        symlink(
+            "/usr/bin/python",
+            bundle.join(".ryeos/state/local/bin/python"),
+        )
+        .unwrap();
         fs::create_dir(&staging).unwrap();
         fs::write(staging.join("generation"), b"committed").unwrap();
 
@@ -818,7 +830,11 @@ mod tests {
         fs::create_dir_all(bundle.join(".ryeos/objects/old/fanout")).unwrap();
         fs::write(bundle.join(".ryeos/objects/old/fanout/object"), b"old").unwrap();
         fs::create_dir_all(bundle.join(".ryeos/state/local/bin")).unwrap();
-        symlink("/usr/bin/python", bundle.join(".ryeos/state/local/bin/python")).unwrap();
+        symlink(
+            "/usr/bin/python",
+            bundle.join(".ryeos/state/local/bin/python"),
+        )
+        .unwrap();
 
         fs::create_dir_all(staging.join(".ryeos/objects/new/fanout")).unwrap();
         fs::write(staging.join(".ryeos/objects/new/fanout/object"), b"new").unwrap();

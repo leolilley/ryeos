@@ -1163,7 +1163,9 @@ mod tests {
 
         // A blob whose bytes no longer hash to its name.
         write_record(root.path(), "one", &record_yaml(&sha, ""));
-        let path = root.path().join(format!(".ryeos/pictures/blobs/{sha}.webp"));
+        let path = root
+            .path()
+            .join(format!(".ryeos/pictures/blobs/{sha}.webp"));
         let mut tampered = WEBP_16X10.to_vec();
         tampered[30] ^= 1;
         fs::write(path, tampered).unwrap();
@@ -1182,7 +1184,11 @@ mod tests {
             error.contains(&stray) && error.contains("no record"),
             "{error}"
         );
-        fs::remove_file(root.path().join(format!(".ryeos/pictures/blobs/{stray}.png"))).unwrap();
+        fs::remove_file(
+            root.path()
+                .join(format!(".ryeos/pictures/blobs/{stray}.png")),
+        )
+        .unwrap();
 
         // A record that declares PNG for WebP bytes.
         let wrong = record_yaml(&sha, "").replace("image/webp", "image/png");

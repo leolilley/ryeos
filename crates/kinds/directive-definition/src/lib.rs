@@ -3488,7 +3488,9 @@ mod shipped_model_binding_tests {
         ),
         (
             "code_max",
-            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/code_max.md"),
+            include_str!(
+                "../../../../bundles/directive/.ryeos/directives/ryeos/models/code_max.md"
+            ),
         ),
         (
             "cheap",
@@ -3511,8 +3513,9 @@ mod shipped_model_binding_tests {
     ];
     const OPS_BASE: &str =
         include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/ops/base.md");
-    const ROUTING: &str =
-        include_str!("../../../../bundles/directive/.ryeos/config/ryeos-runtime/model_routing.yaml");
+    const ROUTING: &str = include_str!(
+        "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model_routing.yaml"
+    );
     const DEFAULT_TIER: &str = "general";
 
     /// The frontmatter mapping of a signed directive document.

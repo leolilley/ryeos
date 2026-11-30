@@ -150,7 +150,10 @@ pub fn signed_sources(
             ".ryeos/workers/fixture/enrollment.yaml",
             serde_yaml::to_string(&worker)?,
         ),
-        (".ryeos/worker-executions/fixture/login.yaml", login.to_owned()),
+        (
+            ".ryeos/worker-executions/fixture/login.yaml",
+            login.to_owned(),
+        ),
     ] {
         files.insert(
             path.into(),
@@ -288,7 +291,8 @@ mod tests {
         let files = signed_sources(&"a".repeat(64), &SigningKey::from_bytes(&[42; 32]))
             .expect("current offline enrollment source compilation");
         let profile: Value =
-            serde_json::from_slice(&files[".ryeos/workers/fixture/lib/hosted/profile.json"]).unwrap();
+            serde_json::from_slice(&files[".ryeos/workers/fixture/lib/hosted/profile.json"])
+                .unwrap();
         assert_eq!(profile["external_candidate"], Value::Null);
         assert_eq!(profile["routes"].as_array().unwrap().len(), 2);
         assert!(profile["route_sets"].get("session").is_none());

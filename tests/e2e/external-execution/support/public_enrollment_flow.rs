@@ -527,7 +527,8 @@ mod tests {
         assert_eq!(login["config"]["required_credential_state"], "any");
         assert_eq!(login["config"]["worker_ref"], public_enrollment::WORKER_REF);
         let profile: Value =
-            serde_json::from_slice(&files[".ryeos/workers/fixture/lib/hosted/profile.json"]).unwrap();
+            serde_json::from_slice(&files[".ryeos/workers/fixture/lib/hosted/profile.json"])
+                .unwrap();
         assert_eq!(profile["workload_executable"], "bin/program");
         assert_eq!(profile["external_candidate"], Value::Null);
         assert_eq!(profile["routes"].as_array().unwrap().len(), 2);

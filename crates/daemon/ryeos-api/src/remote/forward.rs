@@ -1225,7 +1225,11 @@ mod tests {
     #[test]
     fn projectless_push_captures_the_effective_source_target_policy() {
         let transfer_ignore = IgnoreMatcher::from_config(&ryeos_state::ignore::IgnoreConfig {
-            patterns: vec!["target/".into(), "/.ryeos/node/remotes/".into(), ".env".into()],
+            patterns: vec![
+                "target/".into(),
+                "/.ryeos/node/remotes/".into(),
+                ".env".into(),
+            ],
         })
         .unwrap();
         let policy = no_project_snapshot_policy(&transfer_ignore).unwrap();

@@ -2603,7 +2603,11 @@ mod tests {
         let binding = pinned_binding(
             authority,
             &active_root,
-            [(".ryeos/tools/x.yaml", active_digest, "name: x\n".len() as u64)],
+            [(
+                ".ryeos/tools/x.yaml",
+                active_digest,
+                "name: x\n".len() as u64,
+            )],
         );
         let (hit, outcome) = cache.get_admitted(&key, &binding).unwrap();
         assert_eq!(outcome, LookupOutcome::Hit);

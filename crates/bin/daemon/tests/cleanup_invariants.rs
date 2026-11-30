@@ -443,7 +443,10 @@ fn gate_12_bundle_path_canonicalization() {
 #[test]
 fn gate_13_bundle_yaml_files_parse() {
     let workspace = workspace_root();
-    let bundle_services_dir = workspace.join("bundles/core").join(".ryeos").join("services");
+    let bundle_services_dir = workspace
+        .join("bundles/core")
+        .join(".ryeos")
+        .join("services");
 
     if !bundle_services_dir.is_dir() {
         // No services dir in bundle — skip (bundle layout may vary)

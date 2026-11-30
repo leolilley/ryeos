@@ -17,7 +17,8 @@ const GET: &str = "service:records/get";
 const KINDS: &str = "service:records/kinds";
 
 fn profile_paths() -> Vec<std::path::PathBuf> {
-    let dir = ryeos_engine::test_support::workspace_root().join("bundles/.ryeos/node/init/profiles");
+    let dir =
+        ryeos_engine::test_support::workspace_root().join("bundles/.ryeos/node/init/profiles");
     let mut paths: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())

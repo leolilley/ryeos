@@ -403,7 +403,11 @@ mod controls {
     fn absent_extension_candidate_is_not_a_read_failure() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join(".ryeos/tools/test")).unwrap();
-        std::fs::write(root.path().join(".ryeos/tools/test/item.yaml"), b"descriptor").unwrap();
+        std::fs::write(
+            root.path().join(".ryeos/tools/test/item.yaml"),
+            b"descriptor",
+        )
+        .unwrap();
         let ignore =
             ryeos_state::ignore::IgnoreMatcher::from_config(&ryeos_state::ignore::IgnoreConfig {
                 patterns: Vec::new(),
@@ -435,7 +439,8 @@ mod controls {
     fn unsafe_extension_candidate_is_not_treated_as_absent() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join(".ryeos/tools/test")).unwrap();
-        std::os::unix::fs::symlink("missing", root.path().join(".ryeos/tools/test/item.py")).unwrap();
+        std::os::unix::fs::symlink("missing", root.path().join(".ryeos/tools/test/item.py"))
+            .unwrap();
         let ignore =
             ryeos_state::ignore::IgnoreMatcher::from_config(&ryeos_state::ignore::IgnoreConfig {
                 patterns: Vec::new(),

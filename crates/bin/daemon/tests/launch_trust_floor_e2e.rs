@@ -472,7 +472,9 @@ async fn project_copy_of_core_python_runtime_is_refused() {
     let (h, fixture) = DaemonHarness::start_fast().await.expect("start daemon");
     let project = tempfile::tempdir().expect("project tempdir");
 
-    let runtime_dir = project.path().join(".ryeos/tools/ryeos/core/runtimes/python");
+    let runtime_dir = project
+        .path()
+        .join(".ryeos/tools/ryeos/core/runtimes/python");
     std::fs::create_dir_all(&runtime_dir).expect("create project runtime dir");
     std::fs::write(
         runtime_dir.join("function.yaml"),

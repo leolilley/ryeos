@@ -3661,8 +3661,8 @@ mod tests {
 
     #[test]
     fn authored_catalogue_inspection_preserves_attachment_project_scope() {
-        let root =
-            ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/views/ryeos");
+        let root = ryeos_engine::test_support::workspace_root()
+            .join("bundles/ryeos-ui/.ryeos/views/ryeos");
         let read = |relative: &str| -> Value {
             serde_yaml::from_str(&std::fs::read_to_string(root.join(relative)).unwrap()).unwrap()
         };
@@ -3912,8 +3912,8 @@ mod tests {
 
     #[test]
     fn authored_outcome_coverage_remains_visible_without_a_result() {
-        let root =
-            ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/views/ryeos");
+        let root = ryeos_engine::test_support::workspace_root()
+            .join("bundles/ryeos-ui/.ryeos/views/ryeos");
         for relative in ["work/evidence.yaml", "threads/detail.yaml"] {
             let authored: Value =
                 serde_yaml::from_str(&std::fs::read_to_string(root.join(relative)).unwrap())
@@ -3966,8 +3966,8 @@ mod tests {
 
     #[test]
     fn authored_artifact_sections_show_signed_identity_and_metadata_without_blob_actions() {
-        let root =
-            ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/views/ryeos");
+        let root = ryeos_engine::test_support::workspace_root()
+            .join("bundles/ryeos-ui/.ryeos/views/ryeos");
         for relative in ["work/evidence.yaml", "threads/detail.yaml"] {
             let authored: Value =
                 serde_yaml::from_str(&std::fs::read_to_string(root.join(relative)).unwrap())
@@ -4025,8 +4025,8 @@ mod tests {
 
     #[test]
     fn authored_execution_inspection_uses_selection_without_conversation_routing() {
-        let root =
-            ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/views/ryeos");
+        let root = ryeos_engine::test_support::workspace_root()
+            .join("bundles/ryeos-ui/.ryeos/views/ryeos");
         let read = |relative: &str| -> Value {
             serde_yaml::from_str(&std::fs::read_to_string(root.join(relative)).unwrap()).unwrap()
         };

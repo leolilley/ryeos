@@ -2034,7 +2034,11 @@ mod tests {
         fs::create_dir_all(target.join(".ryeos/objects/blobs")).unwrap();
         fs::create_dir_all(target.join(".ryeos/refs/bundles")).unwrap();
         fs::write(src.join(".ryeos/node/commands/web.yaml"), b"web").unwrap();
-        fs::write(target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"), b"bin").unwrap();
+        fs::write(
+            target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"),
+            b"bin",
+        )
+        .unwrap();
         fs::write(target.join(".ryeos/objects/blobs/blob"), b"blob").unwrap();
         fs::write(target.join(".ryeos/refs/bundles/manifest"), b"ref").unwrap();
 
@@ -2760,7 +2764,11 @@ mod tests {
         fs::create_dir_all(src.join(".ryeos/bin/x86_64-unknown-linux-gnu")).unwrap();
         fs::create_dir_all(target.join(".ryeos/bin/x86_64-unknown-linux-gnu")).unwrap();
         fs::write(src.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"), b"new").unwrap();
-        fs::write(target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"), b"old").unwrap();
+        fs::write(
+            target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"),
+            b"old",
+        )
+        .unwrap();
 
         replace_for_test(&src, &target, true);
 

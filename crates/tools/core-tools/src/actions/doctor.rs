@@ -710,7 +710,10 @@ mod tests {
             !error.contains("load node trust store") && !error.contains("trust registry is empty"),
             "trust must load from the app root: {error}"
         );
-        assert!(!error.contains(".ryeos/.ryeos"), "doubled .ryeos path: {error}");
+        assert!(
+            !error.contains(".ryeos/.ryeos"),
+            "doubled .ryeos path: {error}"
+        );
     }
 
     #[test]

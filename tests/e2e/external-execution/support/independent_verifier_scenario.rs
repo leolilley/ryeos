@@ -311,7 +311,8 @@ pub(crate) mod tests {
         let requirement = intended_requirement();
         let repository = ryeos_engine::test_support::workspace_root();
         let environment_source = std::fs::read_to_string(
-            repository.join("bundles/codex/.ryeos/config/codex/environments/external-authoring.yaml"),
+            repository
+                .join("bundles/codex/.ryeos/config/codex/environments/external-authoring.yaml"),
         )
         .unwrap();
         let environment_definition: Value = serde_yaml::from_str(&environment_source).unwrap();
@@ -598,11 +599,9 @@ pub(crate) mod tests {
         );
         let key = SigningKey::from_bytes(&[47; 32]);
         let sources = second.signed_sources(&key, "2026-09-29T00:00:00Z").unwrap();
-        assert!(
-            sources.contains_key(
-                ".ryeos/config/fixtures/codex-runtime/direct-codex-empty-candidate.yaml"
-            )
-        );
+        assert!(sources.contains_key(
+            ".ryeos/config/fixtures/codex-runtime/direct-codex-empty-candidate.yaml"
+        ));
         assert!(!sources.contains_key(".ryeos/config/fixtures/codex-runtime/direct-codex.yaml"));
         second.expected_producer_recipe_ref = "config:fixtures/../escape".into();
         assert!(second.signed_sources(&key, "2026-09-29T00:00:00Z").is_err());

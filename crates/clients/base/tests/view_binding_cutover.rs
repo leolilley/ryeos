@@ -601,8 +601,8 @@ fn the_attention_panel_lists_the_whole_queue_and_acknowledges_on_enter() {
     }
     // Both shared presentations offer the panel as a dialog and admit exactly
     // its source and its act.
-    let root =
-        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/config/ryeos/ui");
+    let root = ryeos_engine::test_support::workspace_root()
+        .join("bundles/ryeos-ui/.ryeos/config/ryeos/ui");
     for config in ["presentation.yaml", "terminal-presentation.yaml"] {
         let shared: Value =
             serde_yaml::from_str(&fs::read_to_string(root.join(config)).unwrap()).unwrap();

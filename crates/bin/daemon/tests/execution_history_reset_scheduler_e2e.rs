@@ -1056,7 +1056,10 @@ async fn scheduling_node_follows_the_remedy_to_a_ready_core_node() -> Result<()>
     // Remedy: switch back to the Core profile, which removes the scheduling
     // bundle; the node is Core again.
     switch_node_profile(&h, "core").await?;
-    for removed in [".ryeos/node/bundles/scheduling.yaml", ".ryeos/bundles/scheduling"] {
+    for removed in [
+        ".ryeos/node/bundles/scheduling.yaml",
+        ".ryeos/bundles/scheduling",
+    ] {
         anyhow::ensure!(
             std::fs::symlink_metadata(h.state_path.join(removed)).is_err(),
             "the core profile must remove the scheduling bundle's {removed}"

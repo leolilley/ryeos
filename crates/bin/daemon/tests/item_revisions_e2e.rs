@@ -106,8 +106,9 @@ impl Rig {
     }
 
     fn record_path(&self, seq: u64) -> PathBuf {
-        self.project
-            .join(format!(".ryeos/revisions/graph/authored/ledger/{seq:08}.yaml"))
+        self.project.join(format!(
+            ".ryeos/revisions/graph/authored/ledger/{seq:08}.yaml"
+        ))
     }
 }
 

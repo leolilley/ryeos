@@ -3372,7 +3372,11 @@ mod tests {
         std::fs::write(project.path().join(".ryeos/manifest.yaml"), "old generated").unwrap();
         std::fs::write(project.path().join(".ryeos/directives/old.md"), "old").unwrap();
         std::fs::write(project.path().join(".ryeos/tools/old.sh"), "old").unwrap();
-        std::fs::write(project.path().join(".ryeos/config/schedules/old.yaml"), "old").unwrap();
+        std::fs::write(
+            project.path().join(".ryeos/config/schedules/old.yaml"),
+            "old",
+        )
+        .unwrap();
         std::fs::write(
             project.path().join(".ryeos/node/schedules/runtime.yaml"),
             "runtime",
@@ -3455,7 +3459,8 @@ mod tests {
         let project = TempDir::new().unwrap();
         let outside = TempDir::new().unwrap();
         std::fs::create_dir_all(project.path().join(".ryeos")).unwrap();
-        std::os::unix::fs::symlink(outside.path(), project.path().join(".ryeos/directives")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), project.path().join(".ryeos/directives"))
+            .unwrap();
 
         let project_root = project.path().canonicalize().unwrap();
         let project_directory = PinnedDirectory::open(&project_root).unwrap().unwrap();
@@ -4269,7 +4274,10 @@ schedules:
                     SyncIncludeEntry::directory(".ryeos/views/sub"),
                 ],
             ),
-            ("floor", vec![SyncIncludeEntry::directory(".ryeos/node/vault")]),
+            (
+                "floor",
+                vec![SyncIncludeEntry::directory(".ryeos/node/vault")],
+            ),
         ] {
             let transaction_id = uuid::Uuid::new_v4().to_string();
             let workspace = StagingDirectory::create(&project_directory, &transaction_id).unwrap();

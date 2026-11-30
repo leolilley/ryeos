@@ -786,7 +786,8 @@ mod tests {
             &manifest,
         )
         .unwrap();
-        let error = refuse_undeclared_kinds([".ryeos/tools/t.yaml"], &lookup, &manifest).unwrap_err();
+        let error =
+            refuse_undeclared_kinds([".ryeos/tools/t.yaml"], &lookup, &manifest).unwrap_err();
         assert_code(&error, "publication_lane_kind_undeclared");
     }
 

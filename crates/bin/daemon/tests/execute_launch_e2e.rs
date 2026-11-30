@@ -544,7 +544,8 @@ async fn execute_launch_from_published_snapshot_keeps_thread_state_out_of_the_ma
         .expect("source project manifest");
     let live = tempfile::tempdir().expect("live project tempdir");
     std::fs::create_dir_all(live.path().join(".ryeos")).expect("live project .ryeos");
-    std::fs::write(live.path().join(".ryeos/manifest.yaml"), manifest).expect("live project manifest");
+    std::fs::write(live.path().join(".ryeos/manifest.yaml"), manifest)
+        .expect("live project manifest");
     let live_path = live
         .path()
         .canonicalize()

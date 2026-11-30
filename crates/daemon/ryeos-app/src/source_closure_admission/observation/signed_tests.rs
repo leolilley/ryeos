@@ -165,7 +165,10 @@ external_content:
             verifying_key: key,
             label: Some("source observation fixture".into()),
         }]);
-        let mut kind_roots = vec![self.kind_root.clone(), core.join(".ryeos/node/engine/kinds")];
+        let mut kind_roots = vec![
+            self.kind_root.clone(),
+            core.join(".ryeos/node/engine/kinds"),
+        ];
         kind_roots.extend(
             workflow
                 .iter()

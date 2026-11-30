@@ -1338,8 +1338,9 @@ mod tests {
     #[test]
     fn compile_rejects_nested_node_routes_source() {
         let mut raw = raw_handler_route(Value::Null);
-        raw.source_file =
-            PathBuf::from("/tmp/ryeos-email/.ryeos/node/routes/nested/.ryeos/node/routes/click.yaml");
+        raw.source_file = PathBuf::from(
+            "/tmp/ryeos-email/.ryeos/node/routes/nested/.ryeos/node/routes/click.yaml",
+        );
 
         let err = match HandlerMode.compile(&raw) {
             Ok(_) => panic!("expected nested route source to be rejected"),

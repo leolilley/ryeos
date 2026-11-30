@@ -123,9 +123,9 @@ async fn standalone_bundle_install_then_list_then_remove() {
     );
 
     // 2. Verify the bundle was copied to disk.
-    let installed = harness
-        .app_root
-        .join(".ryeos/bundles/testbundle/.ryeos/node/engine/kinds/testkind/testkind.kind-schema.yaml");
+    let installed = harness.app_root.join(
+        ".ryeos/bundles/testbundle/.ryeos/node/engine/kinds/testkind/testkind.kind-schema.yaml",
+    );
     assert!(
         installed.exists(),
         "expected installed kind schema at {} (install handler didn't copy)",

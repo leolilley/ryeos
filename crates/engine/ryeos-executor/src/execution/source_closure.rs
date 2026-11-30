@@ -1020,7 +1020,10 @@ pub(crate) mod tests {
             source,
             Path::new(".ryeos/tools/arc/vendor")
         ));
-        assert!(mount_destinations_overlap(source, Path::new(".ryeos/tools")));
+        assert!(mount_destinations_overlap(
+            source,
+            Path::new(".ryeos/tools")
+        ));
         assert!(!mount_destinations_overlap(
             source,
             Path::new("vendor/simulator")

@@ -8208,8 +8208,11 @@ mod imp {
                     .contains("changed between retained authority")
             );
             std::fs::remove_dir(temporary.path().join(".ryeos/cache/runtime-view")).unwrap();
-            std::os::unix::fs::symlink("retained", temporary.path().join(".ryeos/cache/runtime-view"))
-                .unwrap();
+            std::os::unix::fs::symlink(
+                "retained",
+                temporary.path().join(".ryeos/cache/runtime-view"),
+            )
+            .unwrap();
             assert!(reanchor_overlay_descendant_source(&overlay_destination, &descendant).is_err());
         }
 

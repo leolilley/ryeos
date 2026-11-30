@@ -3498,7 +3498,11 @@ mod tests {
         );
         for name in ["knowledge", "directive", "graph", "ryeos-docs"] {
             assert!(
-                state.join(".ryeos/bundles").join(name).join(".ryeos").is_dir(),
+                state
+                    .join(".ryeos/bundles")
+                    .join(name)
+                    .join(".ryeos")
+                    .is_dir(),
                 "{name} should be installed at .ryeos/bundles/{name}/.ryeos/"
             );
         }
@@ -5698,8 +5702,9 @@ mod tests {
         let (lock, _) = node_with_pre_cut_capacity_records(&state, &user, &|json| {
             json.replace("\"target_pid\"", "\"target_pidx\"")
         });
-        let files =
-            |name: &str| std::fs::read(state.join(".ryeos/node/native-capacity").join(name)).unwrap();
+        let files = |name: &str| {
+            std::fs::read(state.join(".ryeos/node/native-capacity").join(name)).unwrap()
+        };
         let (account, anchor) = (files("account"), files("anchor"));
         let epoch = ryeos_app::runtime_db::RuntimeDb::current_operator_schema_epoch();
         let error = crate::offline_operation::handlers::reset_execution_history_for_test(

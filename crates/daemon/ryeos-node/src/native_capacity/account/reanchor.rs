@@ -550,8 +550,8 @@ pub fn reanchor_capacity(request: ReanchorRequest<'_>) -> Result<ReanchorReport>
     let prior = report.capacity_account;
     let measured = prior.measured_at(app_root)?;
     let onboarding = onboarding(app_root)?;
-    let state =
-        PinnedDirectory::open(&app_root.join(".ryeos/state"))?.context("capacity runtime absent")?;
+    let state = PinnedDirectory::open(&app_root.join(".ryeos/state"))?
+        .context("capacity runtime absent")?;
     if let Some(log) = state.open_pinned_regular(OsStr::new(REANCHOR_EVIDENCE_LOG), false)? {
         require_owned_log(&log, REANCHOR_EVIDENCE_LOG, "re-anchor")?;
     }
@@ -1819,11 +1819,13 @@ mod controls {
                     .unwrap()
                     .identity()
                     .unwrap(),
-                runtime_identity: PinnedDirectory::open(&temporary.path().join("root/.ryeos/state"))
-                    .unwrap()
-                    .unwrap()
-                    .identity()
-                    .unwrap(),
+                runtime_identity: PinnedDirectory::open(
+                    &temporary.path().join("root/.ryeos/state"),
+                )
+                .unwrap()
+                .unwrap()
+                .identity()
+                .unwrap(),
                 account_directory_identity: directory.identity().unwrap(),
                 account_identity: account.identity().unwrap(),
                 policy,

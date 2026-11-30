@@ -82,7 +82,10 @@ impl ProjectFixture {
         // target and the snapshot's declared name must agree.
         for root in [&live_root, &source_root] {
             std::fs::create_dir_all(root.join(".ryeos"))?;
-            std::fs::write(root.join(".ryeos/manifest.yaml"), "name: schedule-project\n")?;
+            std::fs::write(
+                root.join(".ryeos/manifest.yaml"),
+                "name: schedule-project\n",
+            )?;
         }
         Ok(Self {
             _live: live,

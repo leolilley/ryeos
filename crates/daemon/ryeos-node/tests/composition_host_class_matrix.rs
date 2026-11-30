@@ -1035,8 +1035,8 @@ const PROBE_REF: &str = "tool:ryeos/core/qualification/namespaces-probe";
 /// The `requires` block of the signed probe item the core bundle ships,
 /// read from the item file itself.
 fn shipped_probe_requires() -> ryeos_bundle::runtime_authority::RuntimeRequires {
-    let path =
-        repo_root().join("bundles/core/.ryeos/tools/ryeos/core/qualification/namespaces-probe.yaml");
+    let path = repo_root()
+        .join("bundles/core/.ryeos/tools/ryeos/core/qualification/namespaces-probe.yaml");
     let document: serde_yaml::Value = serde_yaml::from_slice(
         &std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display())),
     )

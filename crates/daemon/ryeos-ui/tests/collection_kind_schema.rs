@@ -22,7 +22,9 @@ fn registry() -> KindRegistry {
 }
 
 fn authored(relative: &str) -> Value {
-    let path = workspace_root().join("bundles/ryeos-ui/.ryeos").join(relative);
+    let path = workspace_root()
+        .join("bundles/ryeos-ui/.ryeos")
+        .join(relative);
     serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 

@@ -1464,7 +1464,8 @@ mod tests {
             }],
         };
         let project_root = PathBuf::from("/not-opened/project");
-        let exact = TestProjectContent::default().with_file(".ryeos/config/test.yaml", config_bytes);
+        let exact =
+            TestProjectContent::default().with_file(".ryeos/config/test.yaml", config_bytes);
         assert!(proof.revalidate_under_project_authority(Some(&project_root), None, Some(&exact)));
 
         let removed = TestProjectContent::default();
@@ -2064,7 +2065,11 @@ mod tests {
             .with_succession_chain(&[]);
             let content =
                 lillux::signature::sign_content("name: authored\n", &authoring, "#", None);
-            create_file(&checkout, &format!(".ryeos/config/{CONFIG_ID}.yaml"), &content);
+            create_file(
+                &checkout,
+                &format!(".ryeos/config/{CONFIG_ID}.yaml"),
+                &content,
+            );
             let envelope = ryeos_engine::contracts::SignatureEnvelope {
                 prefix: "#".to_string(),
                 suffix: None,

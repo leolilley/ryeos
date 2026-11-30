@@ -612,7 +612,10 @@ fn every_shipped_source_has_an_entry_in_every_profile() {
     );
 
     let mut profiles = Vec::new();
-    yaml_files(&root.join("bundles/.ryeos/node/init/profiles"), &mut profiles);
+    yaml_files(
+        &root.join("bundles/.ryeos/node/init/profiles"),
+        &mut profiles,
+    );
     assert_eq!(profiles.len(), 16);
     for path in profiles {
         let profile: serde_json::Value =
@@ -703,7 +706,9 @@ mod revisions {
     /// target reports them.
     fn declared(name: &str) -> BTreeMap<String, String> {
         let root = ryeos_engine::test_support::workspace_root();
-        let path = root.join(format!("bundles/core/.ryeos/services/revisions/{name}.yaml"));
+        let path = root.join(format!(
+            "bundles/core/.ryeos/services/revisions/{name}.yaml"
+        ));
         let service: Value = serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         service["schema"]
             .as_object()
@@ -843,8 +848,9 @@ mod revisions {
         shaping: &ryeos_ui::seat_read_policy::DetachedShaping,
         answer: Value,
     ) -> Result<Value, String> {
-        let path = ryeos_engine::test_support::workspace_root()
-            .join(format!("bundles/core/.ryeos/services/revisions/{name}.yaml"));
+        let path = ryeos_engine::test_support::workspace_root().join(format!(
+            "bundles/core/.ryeos/services/revisions/{name}.yaml"
+        ));
         let item: Value = serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let tier = ServiceDisclosure::parse(&item["disclosure"]).unwrap();
         let by_item = shape_result(

@@ -119,8 +119,8 @@ pub fn reissue_capacity(request: ReissueRequest<'_>) -> Result<ReissueReport> {
     );
     let onboarding = PinnedDirectory::open(&app_root.join(".ryeos/config/onboarding"))?
         .context("operator onboarding absent")?;
-    let state =
-        PinnedDirectory::open(&app_root.join(".ryeos/state"))?.context("capacity runtime absent")?;
+    let state = PinnedDirectory::open(&app_root.join(".ryeos/state"))?
+        .context("capacity runtime absent")?;
     let identity = ReissueIdentity {
         signer,
         operator_fingerprint,

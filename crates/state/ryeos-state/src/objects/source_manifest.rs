@@ -60,7 +60,10 @@ mod tests {
     #[test]
     fn roundtrip() {
         let mut map = HashMap::new();
-        map.insert(".ryeos/directives/test/simple.md".to_string(), "ab".repeat(32));
+        map.insert(
+            ".ryeos/directives/test/simple.md".to_string(),
+            "ab".repeat(32),
+        );
         let original = SourceManifest {
             item_source_hashes: map,
         };

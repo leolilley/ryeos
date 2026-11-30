@@ -126,7 +126,10 @@ fn installable_directive_expression_fields_compile_through_live_loaders() {
         ComposerRegistry::from_kinds(&kinds, &handlers).expect("derive live composer registry");
     let roots = ResolutionRoots::from_flat(
         None,
-        bundle_roots.iter().map(|root| root.join(".ryeos")).collect(),
+        bundle_roots
+            .iter()
+            .map(|root| root.join(".ryeos"))
+            .collect(),
         LogicalProject::Absent(LogicalProjectAbsence::Projectless),
     );
 

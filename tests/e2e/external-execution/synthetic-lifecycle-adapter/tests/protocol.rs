@@ -100,14 +100,14 @@ fn admit_external_worker_evidence(
 /// the real controller, credential, lease and guest floors a hosted session
 /// is judged with.
 fn real_codex_placement_requires(repository_source_root: &Path) -> serde_json::Value {
-    let profile: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(
-            repository_source_root
-                .join("bundles/codex/.ryeos/workers/codex/lib/hosted/external-authoring.profile.json"),
+    let profile: serde_json::Value =
+        serde_json::from_slice(
+            &std::fs::read(repository_source_root.join(
+                "bundles/codex/.ryeos/workers/codex/lib/hosted/external-authoring.profile.json",
+            ))
+            .unwrap(),
         )
-        .unwrap(),
-    )
-    .unwrap();
+        .unwrap();
     profile["requires"].clone()
 }
 

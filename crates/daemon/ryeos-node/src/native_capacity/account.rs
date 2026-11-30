@@ -463,8 +463,8 @@ pub(crate) fn prepare_initial_capacity_binding(
         "capacity allowance omits persistent control files"
     );
     let root = PinnedDirectory::open(app_root)?.context("capacity root absent")?;
-    let runtime =
-        PinnedDirectory::open(&app_root.join(".ryeos/state"))?.context("capacity runtime absent")?;
+    let runtime = PinnedDirectory::open(&app_root.join(".ryeos/state"))?
+        .context("capacity runtime absent")?;
     let node =
         PinnedDirectory::open(&app_root.join(".ryeos/node"))?.context("node namespace absent")?;
     root.ensure_path_binding()?;

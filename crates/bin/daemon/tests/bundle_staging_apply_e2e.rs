@@ -198,7 +198,9 @@ async fn puller_with_a_stage() -> (
 }
 
 fn stage_dir(b: &DaemonHarness, digest: &str) -> PathBuf {
-    b.state_path.join(".ryeos/state/bundle-staging").join(digest)
+    b.state_path
+        .join(".ryeos/state/bundle-staging")
+        .join(digest)
 }
 
 fn app_root(b: &DaemonHarness) -> &Path {

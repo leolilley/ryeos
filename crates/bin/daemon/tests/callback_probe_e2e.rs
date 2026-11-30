@@ -217,7 +217,9 @@ async fn an_author_is_refused_a_capability_it_does_not_hold() {
         "the refusal must name the uncovered capability: {message}"
     );
     assert!(
-        !project.join(".ryeos/graphs/authored/too-wide.yaml").exists(),
+        !project
+            .join(".ryeos/graphs/authored/too-wide.yaml")
+            .exists(),
         "a refused item must not be written"
     );
 }

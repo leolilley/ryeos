@@ -1130,7 +1130,10 @@ mod tests {
         });
 
         let result = bind_argv_with_command(
-            &[".ryeos/directives/a.md".into(), ".ryeos/directives/b.md".into()],
+            &[
+                ".ryeos/directives/a.md".into(),
+                ".ryeos/directives/b.md".into(),
+            ],
             Some(&command),
         )
         .unwrap();

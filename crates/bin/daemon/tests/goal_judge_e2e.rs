@@ -480,8 +480,8 @@ fn repo_root() -> PathBuf {
 /// The judge holds no tool and no capability: its header declares neither.
 #[test]
 fn the_shipped_judge_directive_declares_no_tool_and_no_capability() {
-    let path =
-        repo_root().join("bundles/directive/.ryeos/directives/ryeos/standard/examples/goal-judge.md");
+    let path = repo_root()
+        .join("bundles/directive/.ryeos/directives/ryeos/standard/examples/goal-judge.md");
     let raw = std::fs::read_to_string(path).expect("judge directive");
     let header = raw
         .split("---")

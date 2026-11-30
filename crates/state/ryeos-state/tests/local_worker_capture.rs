@@ -68,8 +68,8 @@ fn shipped_local_worker_pins_the_production_capture_digest() {
         .ancestors()
         .nth(3)
         .expect("ryeos-state lives below the repository root");
-    let worker_root =
-        repository.join("bundles/local-inference/.ryeos/workers/local-inference/lib/local-tinygrad");
+    let worker_root = repository
+        .join("bundles/local-inference/.ryeos/workers/local-inference/lib/local-tinygrad");
     let observed = captured_directory_digest(&worker_root);
 
     for profile in ["qwen3-0.6b-cpu-4096", "qwen3-0.6b-cpu-2048"] {

@@ -712,9 +712,9 @@ fn run_node(app: &Path, binding_id: &str, host: &Path) -> Result<LoopbackOutcome
         .context("runtime manifest has no owner profile")?;
 
     // The binding's requirement as its signed worker profile declares it.
-    let profile_document: serde_json::Value = serde_json::from_slice(&std::fs::read(
-        app.join(".ryeos/bundles/codex/.ryeos/workers/codex/lib/hosted/external-authoring.profile.json"),
-    )?)?;
+    let profile_document: serde_json::Value = serde_json::from_slice(&std::fs::read(app.join(
+        ".ryeos/bundles/codex/.ryeos/workers/codex/lib/hosted/external-authoring.profile.json",
+    ))?)?;
     let mut requirement: ExternalCandidateRequirement =
         serde_json::from_value(profile_document["external_candidate"].clone())?;
     let requirement_digest = requirement.qualification_requirement_digest()?;

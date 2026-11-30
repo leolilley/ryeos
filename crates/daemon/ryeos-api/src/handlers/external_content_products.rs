@@ -986,13 +986,14 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let command: serde_yaml::Value = serde_yaml::from_slice(
-            &std::fs::read(
-                root.join("bundles/core/.ryeos/node/commands/external-content-compose-product.yaml"),
+        let command: serde_yaml::Value =
+            serde_yaml::from_slice(
+                &std::fs::read(root.join(
+                    "bundles/core/.ryeos/node/commands/external-content-compose-product.yaml",
+                ))
+                .unwrap(),
             )
-            .unwrap(),
-        )
-        .unwrap();
+            .unwrap();
         let schema = serde_json::to_value(&service["schema"]).unwrap();
         let contract =
             ryeos_runtime::InvocationInputContract::from_lightweight_schema_value(&schema)

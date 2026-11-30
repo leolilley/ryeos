@@ -780,14 +780,14 @@ fn configure_real_codex_handshake_profile(
     // The pinned Codex app-server can report recoverable startup/configuration
     // warnings before answering a route. Preserve the same schema-checked,
     // durable rules as its signed hosted profile; unknown methods still refuse.
-    let hosted_profile: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(
-            repository_source_root
-                .join("bundles/codex/.ryeos/workers/codex/lib/hosted/structured-session.profile.json"),
+    let hosted_profile: serde_json::Value =
+        serde_json::from_slice(
+            &std::fs::read(repository_source_root.join(
+                "bundles/codex/.ryeos/workers/codex/lib/hosted/structured-session.profile.json",
+            ))
+            .unwrap(),
         )
-        .unwrap(),
-    )
-    .unwrap();
+        .unwrap();
     profile["notifications"] = serde_json::Value::Array(
         hosted_profile["notifications"]
             .as_array()
@@ -808,8 +808,9 @@ fn configure_real_codex_handshake_profile(
     sources.insert(
         "schema/initialize-response.json".into(),
         std::fs::read(
-            repository_source_root
-                .join("bundles/codex/.ryeos/workers/codex/lib/hosted/schema/InitializeResponse.json"),
+            repository_source_root.join(
+                "bundles/codex/.ryeos/workers/codex/lib/hosted/schema/InitializeResponse.json",
+            ),
         )
         .unwrap(),
     );
@@ -825,8 +826,9 @@ fn configure_real_codex_handshake_profile(
     sources.insert(
         "schema/WarningNotification.json".into(),
         std::fs::read(
-            repository_source_root
-                .join("bundles/codex/.ryeos/workers/codex/lib/hosted/schema/WarningNotification.json"),
+            repository_source_root.join(
+                "bundles/codex/.ryeos/workers/codex/lib/hosted/schema/WarningNotification.json",
+            ),
         )
         .unwrap(),
     );

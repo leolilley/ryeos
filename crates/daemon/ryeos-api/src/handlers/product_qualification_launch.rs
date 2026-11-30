@@ -1094,7 +1094,10 @@ mod tests {
         let fixture = gate_fixture();
         let undeclared = store_ai_only_snapshot(
             &fixture.state,
-            &[(".ryeos/config/gate/undeclared.yaml", b"snapshot: undeclared\n")],
+            &[(
+                ".ryeos/config/gate/undeclared.yaml",
+                b"snapshot: undeclared\n",
+            )],
         );
         let refused = state_pinned_qualification_logical_project(
             &fixture.state,

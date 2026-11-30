@@ -3107,15 +3107,19 @@ mod tests {
 
     #[test]
     fn signed_validate_command_uses_existing_pinned_admission_controls() {
-        let path =
-            ryeos_engine::test_support::core_bundle_root().join(".ryeos/node/commands/validate.yaml");
+        let path = ryeos_engine::test_support::core_bundle_root()
+            .join(".ryeos/node/commands/validate.yaml");
         let body = std::fs::read_to_string(path).expect("read signed validate command");
         let mut command: CommandDef =
             serde_yaml::from_str(&body).expect("parse signed validate command");
         command.name = "validate".to_string();
         let project = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(project.path().join(".ryeos")).unwrap();
-        std::fs::write(project.path().join(".ryeos/manifest.yaml"), "name: fixture\n").unwrap();
+        std::fs::write(
+            project.path().join(".ryeos/manifest.yaml"),
+            "name: fixture\n",
+        )
+        .unwrap();
         let resolved = resolve_command_for_daemon_with_commands(
             &s(&[
                 "validate",

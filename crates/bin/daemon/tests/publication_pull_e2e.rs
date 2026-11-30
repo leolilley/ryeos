@@ -208,7 +208,10 @@ async fn a_second_node_pulls_a_published_bundle_with_the_pins_and_only_with_the_
         journal_before,
         "a staged pull wrote to the offline ledger"
     );
-    let stage_dir = b.state_path.join(".ryeos/state/bundle-staging").join(&digest);
+    let stage_dir = b
+        .state_path
+        .join(".ryeos/state/bundle-staging")
+        .join(&digest);
     assert!(stage_dir.join("stage.record").is_file());
     assert!(stage_dir.join("tree").is_dir());
     assert!(stage_dir.join("publication.json").is_file());

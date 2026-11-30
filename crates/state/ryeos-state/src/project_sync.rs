@@ -291,7 +291,8 @@ pub const SYNC_INCLUDE_PROTECTED: &[&str] = &[".ryeos/config/keys"];
 /// else there is node-owned: policies, native capacity, external execution
 /// state, offline-reset and runtime-snapshot records, installed-bundle
 /// registries, trust, identity.
-pub const SYNC_INCLUDE_NODE_ALLOWED: &[&str] = &[".ryeos/node/engine/kinds", ".ryeos/node/commands"];
+pub const SYNC_INCLUDE_NODE_ALLOWED: &[&str] =
+    &[".ryeos/node/engine/kinds", ".ryeos/node/commands"];
 
 /// Why an AI-only path under `.ryeos` can never be project content, whatever any
 /// table says: a live-execution-denied root, protected key material, or node
@@ -1381,7 +1382,11 @@ mod tests {
                 .any(|x| x.as_str() == Some(".ryeos/node/identity"))
         );
         let node_owned = v["node_owned"].as_sequence().unwrap();
-        assert!(node_owned.iter().any(|x| x.as_str() == Some(".ryeos/state")));
+        assert!(
+            node_owned
+                .iter()
+                .any(|x| x.as_str() == Some(".ryeos/state"))
+        );
         assert!(
             node_owned
                 .iter()
@@ -1417,7 +1422,10 @@ mod tests {
             (".ryeos/node/commands", SyncIncludeShape::Directory),
             (".ryeos/config/agent", SyncIncludeShape::Directory),
             (".ryeos/config/execution", SyncIncludeShape::Directory),
-            (".ryeos/config/directive-runtime", SyncIncludeShape::Directory),
+            (
+                ".ryeos/config/directive-runtime",
+                SyncIncludeShape::Directory,
+            ),
             (".ryeos/config/ryeos-runtime", SyncIncludeShape::Directory),
             (".ryeos/config/development", SyncIncludeShape::Directory),
             (".ryeos/config/schedules", SyncIncludeShape::Directory),
@@ -1465,7 +1473,9 @@ mod tests {
                 "{root}: {message}"
             );
         }
-        assert!(refusal(vec![SyncIncludeEntry::file(".ryeos/.bundles.lock")]).contains("node-owned"));
+        assert!(
+            refusal(vec![SyncIncludeEntry::file(".ryeos/.bundles.lock")]).contains("node-owned")
+        );
         assert!(refusal(vec![SyncIncludeEntry::directory(".ryeos/node")]).contains("contains"));
     }
 
@@ -1522,8 +1532,10 @@ mod tests {
     #[test]
     fn floors_are_checked_before_the_table() {
         // Even a table entry that sits next to a floor cannot reach into it.
-        let table =
-            SyncInclude::new(vec![SyncIncludeEntry::directory(".ryeos/node/engine/kinds")]).unwrap();
+        let table = SyncInclude::new(vec![SyncIncludeEntry::directory(
+            ".ryeos/node/engine/kinds",
+        )])
+        .unwrap();
         assert!(matches!(
             classify_project_ai_path(".ryeos/node/vault/x", None, &table),
             ProjectAiPathClass::NeverDeploySecret { .. }
@@ -1551,7 +1563,12 @@ mod tests {
         validate_stored_project_manifest_path(outside, ProjectSyncScope::AiOnly, None)
             .expect("a stored tree is not re-judged against the current table");
         // Floors, safe-path rules and the non-.ryeos refusal still apply.
-        for path in [".ryeos/node/vault/k", ".ryeos/state/x", "src/main.rs", "../x"] {
+        for path in [
+            ".ryeos/node/vault/k",
+            ".ryeos/state/x",
+            "src/main.rs",
+            "../x",
+        ] {
             validate_stored_project_manifest_path(path, ProjectSyncScope::AiOnly, None)
                 .expect_err(path);
         }
@@ -1608,7 +1625,9 @@ mod tests {
             )
         };
         assert!(one("- kind: nope\n").contains("unknown kind 'nope'"));
-        assert!(one("- kind: tool\n  root: .ryeos/tools\n  shape: directory\n").contains("not both"));
+        assert!(
+            one("- kind: tool\n  root: .ryeos/tools\n  shape: directory\n").contains("not both")
+        );
         assert!(one("- root: .ryeos/tools\n").contains("not both and not neither"));
         assert!(one("- shape: file\n").contains("neither"));
         // A kind whose directory is wider than what may travel is refused by the
@@ -1616,7 +1635,8 @@ mod tests {
         assert!(one("- kind: config\n").contains("contains"));
         assert!(one("- kind: node\n").contains("contains"));
         assert!(
-            one("- root: .ryeos/node/trust\n  shape: directory\n").contains("live-execution-denied")
+            one("- root: .ryeos/node/trust\n  shape: directory\n")
+                .contains("live-execution-denied")
         );
         assert!(
             serde_yaml::from_str::<Vec<SyncIncludeDecl>>("- kind: tool\n  surprise: 1\n").is_err(),
@@ -1692,8 +1712,12 @@ mod tests {
                 .expect_err(path);
         }
         // Outside the table but not protected: still not re-judged.
-        validate_stored_project_manifest_path(".ryeos/views/x.yaml", ProjectSyncScope::AiOnly, None)
-            .unwrap();
+        validate_stored_project_manifest_path(
+            ".ryeos/views/x.yaml",
+            ProjectSyncScope::AiOnly,
+            None,
+        )
+        .unwrap();
         validate_stored_project_manifest_path(
             ".ryeos/node/commands/x.yaml",
             ProjectSyncScope::AiOnly,

@@ -142,7 +142,9 @@ mod tests {
         // surface is authored source — including subtrees named `state`.
         assert!(!is_runtime_owned_ai_path(".ryeos/knowledge/state/notes.md"));
         assert!(!is_runtime_owned_ai_path(".ryeos/knowledge/state.md"));
-        assert!(!is_runtime_owned_ai_path(".ryeos/knowledge/stateful/notes.md"));
+        assert!(!is_runtime_owned_ai_path(
+            ".ryeos/knowledge/stateful/notes.md"
+        ));
     }
 
     #[test]

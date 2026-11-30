@@ -151,8 +151,16 @@ async fn fast_fixture_boots_daemon_without_real_init() {
             .join(".ryeos/node/identity/private_key.pem")
             .exists()
     );
-    assert!(h.state_path.join(".ryeos/node/vault/private_key.pem").exists());
-    assert!(h.state_path.join(".ryeos/node/vault/public_key.pem").exists());
+    assert!(
+        h.state_path
+            .join(".ryeos/node/vault/private_key.pem")
+            .exists()
+    );
+    assert!(
+        h.state_path
+            .join(".ryeos/node/vault/public_key.pem")
+            .exists()
+    );
     assert!(h.state_path.join(".ryeos/node/config.yaml").exists());
     assert!(
         h.state_path

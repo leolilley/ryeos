@@ -1104,7 +1104,10 @@ mod tests {
 
     impl Node {
         fn ledger(&self) -> PathBuf {
-            self.config.app_root.join(".ryeos/node").join(LEDGER_DIRECTORY)
+            self.config
+                .app_root
+                .join(".ryeos/node")
+                .join(LEDGER_DIRECTORY)
         }
         fn inspections(&self) -> PathBuf {
             self.config

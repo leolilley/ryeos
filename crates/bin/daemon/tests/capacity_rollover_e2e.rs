@@ -189,7 +189,8 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
 
     let document_path = app_root.join(".ryeos/config/onboarding/native-capacity-reissuance.json");
     let document = std::fs::read(&document_path).expect("published re-issuance document");
-    let evidence = read_capacity_reissuances(&app_root.join(".ryeos/state")).expect("read evidence");
+    let evidence =
+        read_capacity_reissuances(&app_root.join(".ryeos/state")).expect("read evidence");
     assert_eq!(evidence.len(), 1);
     assert_eq!(evidence[0].document_digest, first.document_digest);
     assert_eq!((evidence[0].from_epoch, evidence[0].to_epoch), (1, 2));

@@ -5965,7 +5965,10 @@ formats:
         );
         assert_eq!(roots.ordered[1].space, ItemSpace::Bundle);
         assert_eq!(roots.ordered[1].label, "bundle:core");
-        assert_eq!(roots.ordered[1].ai_root, PathBuf::from("/bundles/core/.ryeos"));
+        assert_eq!(
+            roots.ordered[1].ai_root,
+            PathBuf::from("/bundles/core/.ryeos")
+        );
     }
 
     #[test]

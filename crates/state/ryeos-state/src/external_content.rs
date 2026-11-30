@@ -1512,7 +1512,11 @@ mod tests {
             );
         }
         let identity = crate::project_sync::durable_content_capture_floor_rules();
-        assert!(identity.iter().any(|rule| rule.contains(".ryeos/node/vault")));
+        assert!(
+            identity
+                .iter()
+                .any(|rule| rule.contains(".ryeos/node/vault"))
+        );
         assert!(
             identity
                 .iter()

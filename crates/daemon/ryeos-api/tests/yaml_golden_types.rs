@@ -99,7 +99,10 @@ fn the_bundle_registration_body_is_pinned() {
     .expect("registration");
     let signed = String::from_utf8(signed).expect("utf-8");
     let body = lillux::signature::strip_signature_lines(&signed);
-    assert_eq!(body, "kind: node\npath: /var/lib/node/.ryeos/bundles/core\n");
+    assert_eq!(
+        body,
+        "kind: node\npath: /var/lib/node/.ryeos/bundles/core\n"
+    );
 }
 
 #[test]

@@ -95,7 +95,9 @@ fn app_root(b: &DaemonHarness) -> &Path {
 }
 
 fn stage_dir(b: &DaemonHarness, digest: &str) -> PathBuf {
-    b.state_path.join(".ryeos/state/bundle-staging").join(digest)
+    b.state_path
+        .join(".ryeos/state/bundle-staging")
+        .join(digest)
 }
 
 /// The arguments a correct apply of `digest` carries on `b` as it stands.
@@ -764,7 +766,12 @@ async fn a_lift_the_policy_no_longer_names_is_refused_at_apply_and_shown_to_the_
         "{result:#}"
     );
     assert_eq!(receipt_count(&b), receipts_before + 1);
-    assert!(!b.state_path.join(".ryeos/bundles").join(NAMED_BUNDLE).exists());
+    assert!(
+        !b.state_path
+            .join(".ryeos/bundles")
+            .join(NAMED_BUNDLE)
+            .exists()
+    );
 
     // The operator sees the stage as apply_refused with the closed code.
     let listed = listing(&b).await;
@@ -823,7 +830,12 @@ async fn a_stage_whose_record_names_another_publication_than_its_evidence_is_ref
     let result = apply(&mut b, &args).await;
     assert_eq!(result["outcome"], "refused", "{result:#}");
     assert_eq!(result["code"], "lane_evidence_invalid", "{result:#}");
-    assert!(!b.state_path.join(".ryeos/bundles").join(ITEMS_BUNDLE).exists());
+    assert!(
+        !b.state_path
+            .join(".ryeos/bundles")
+            .join(ITEMS_BUNDLE)
+            .exists()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

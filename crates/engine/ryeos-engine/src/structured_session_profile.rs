@@ -2773,7 +2773,8 @@ mod tests {
     }
 
     fn claude_code_profile_with(mutate: impl FnOnce(&mut Value)) -> Result<()> {
-        let mut files = bundle_source_set("bundles/claude-code/.ryeos/workers/claude-code/lib/hosted");
+        let mut files =
+            bundle_source_set("bundles/claude-code/.ryeos/workers/claude-code/lib/hosted");
         let mut profile: Value =
             serde_json::from_slice(&files["structured-session.profile.json"]).unwrap();
         mutate(&mut profile);

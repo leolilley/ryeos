@@ -2208,7 +2208,8 @@ config:
             .join("bundles/bundle-release/.ryeos/manifest.yaml");
         fs::create_dir_all(source_manifest.parent().unwrap()).unwrap();
         fs::write(&source_manifest, sign(manifest)).unwrap();
-        let config_path = "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml";
+        let config_path =
+            "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml";
         let config = project.path().join(config_path);
         fs::create_dir_all(config.parent().unwrap()).unwrap();
         fs::write(config, sign("purpose: authentic\n")).unwrap();
@@ -3046,7 +3047,9 @@ config:
                 executor_id: "terminal".into(),
                 resolved_ref: "tool:ryeos/core/subprocess/execute".into(),
                 kind: "tool".into(),
-                source_path: PathBuf::from("/bundle/.ryeos/tools/ryeos/core/subprocess/execute.yaml"),
+                source_path: PathBuf::from(
+                    "/bundle/.ryeos/tools/ryeos/core/subprocess/execute.yaml",
+                ),
                 source_space: crate::contracts::ItemSpace::Project,
                 source_root: crate::contracts::ItemSourceRoot::Search {
                     label: "test".to_owned(),

@@ -246,8 +246,8 @@ mod tests {
 
     fn fixture() -> Fixture {
         let root = tempfile::tempdir().unwrap();
-        let node =
-            NodeIdentity::create(&root.path().join(".ryeos/node/identity/private_key.pem")).unwrap();
+        let node = NodeIdentity::create(&root.path().join(".ryeos/node/identity/private_key.pem"))
+            .unwrap();
         let store = Store::for_app_root(root.path());
         store.create_layout().unwrap();
         Fixture { root, node, store }

@@ -6324,7 +6324,11 @@ mod tests {
             prepared.runtime_view_delivery,
             SessionRuntimeViewDelivery::MountedNamespace { .. }
         ));
-        assert!(original.join(".ryeos/cache/ryeos-runtime/cargo/home").is_dir());
+        assert!(
+            original
+                .join(".ryeos/cache/ryeos-runtime/cargo/home")
+                .is_dir()
+        );
         assert!(!workspace.join(".ryeos").exists());
         assert!(
             prepare_session_process_environment(

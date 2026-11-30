@@ -571,7 +571,11 @@ mod tests {
         let node = node();
         let operation = "a".repeat(32);
         let active = "b".repeat(32);
-        let ledger = node.config.app_root.join(".ryeos/node").join(LEDGER_DIRECTORY);
+        let ledger = node
+            .config
+            .app_root
+            .join(".ryeos/node")
+            .join(LEDGER_DIRECTORY);
         let inspections = node
             .config
             .app_root
@@ -668,7 +672,11 @@ mod tests {
     fn scratch_repair_leaves_entries_of_the_wrong_kind_and_continues() {
         let node = node();
         let operation = "e".repeat(32);
-        let ledger = node.config.app_root.join(".ryeos/node").join(LEDGER_DIRECTORY);
+        let ledger = node
+            .config
+            .app_root
+            .join(".ryeos/node")
+            .join(LEDGER_DIRECTORY);
         let inspections = node
             .config
             .app_root
