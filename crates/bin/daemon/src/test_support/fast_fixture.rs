@@ -946,13 +946,6 @@ fn register_composition(
     Ok(())
 }
 
-/// Register the bundle-release bundle, whose services are the node's release
-/// steps. The caller must first prepare it.
-pub fn register_bundle_release_bundle(state_path: &Path, fixture: &FastFixture) -> Result<()> {
-    super::require_bundles_prepared(&["bundle-release"])?;
-    register_bundle_record(state_path, fixture, "bundle-release")
-}
-
 /// Register the separately selected Scheduling bundle without refreshing,
 /// building, or signing workspace artifacts. The caller must first prepare
 /// the published Core+Scheduling bundle set.
