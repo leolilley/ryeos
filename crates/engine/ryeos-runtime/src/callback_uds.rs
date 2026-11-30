@@ -629,6 +629,15 @@ impl RuntimeCallbackAPI for UdsRuntimeClient {
             .map_err(Self::map_rpc_error)
     }
 
+    async fn get_delegate(&self, child_thread_id: &str) -> Result<Value, CallbackError> {
+        let mut params = json!({"child_thread_id": child_thread_id});
+        self.inject_callback_token(&mut params);
+        self.rpc
+            .request("runtime.get_delegate", params)
+            .await
+            .map_err(Self::map_rpc_error)
+    }
+
     async fn request_continuation(
         &self,
         thread_id: &str,

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T03:15:45Z:afc688873ac2526c7b778dc5fedcbf52c628efd663aad734f5bae2d2bbc9a4ed:vUkpKhO69c/s0IFy7MGfXOBj9rDW9xCm+ZVXH/mfKmtPV1HhF0U7rgJwSWCL9JCiBe8BtI3ReVndExkHQ76QCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T22:48:38Z:f894aba2ea380ee207e61cdf291fc69ce73c3fc9ba2cb412bc04d59c927b3d4e:gEr4fDSX3XwaXonvx8c9Lb0kVSWu76H0YjrDPuF1uFsonKn0Q0u+lApy1qU2YjG2AxmwDHLLhl2CRLup2liACA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, directives, workflows, prompts]
 version: "2.1.0"
@@ -304,6 +304,47 @@ call still inside the kept turns carries itself and nothing is added. The pinned
 plan is the model's own words, never the harness speaking, and it counts toward
 the pinned-size bound. It proves nothing about the work: a model can mark every
 step complete without doing it, so the plan is a memory aid, not evidence.
+
+### Delegates
+
+A directive that declares `delegates: { refs, detach, wait_seconds }` in its
+header gets two built-in tools, `delegate` and `delegate_status` (both names are
+reserved). `refs` lists the `directive:` refs the run may start, at most 16;
+`delegate` takes `ref`, one of them, and `inputs`, an object of at most 16 KiB,
+and starts that directive as a detached child. The model gets `{handle, queued}`
+at once and carries on. Without the header field neither tool exists.
+
+A delegate is a child like any other: it takes one of the run's `spawns`, runs
+one level deeper, and cannot start once the run's spend is used up; each of
+these refuses the call with the limit's own code. The daemon admits it exactly
+as it admits a detached child this key launches directly, with no more
+capability than that launch would get; delegation widens nothing.
+
+`delegate_status` reads a handle's state from the daemon's record: `status`,
+`settled` and `outcome_code`, never the child's text. The daemon answers only
+for a child this run's chain started detached; any other handle, even one of
+the same owner, is refused `not_your_child`.
+
+When a delegate settles, the run is told once, before its next turn, by an
+input of origin `delegate` and kind `delegate_done_turn_<turn>_seq_<n>`: a
+fixed line `Delegated run <handle> settled: <outcome>.`, where the outcome is
+the daemon's code, then the child's result as one quoted JSON string of at most
+4 KiB (a longer one is cut and says so). The child's words are data inside that
+frame; they never speak as the harness. Each outstanding delegate is read at
+most once per turn boundary.
+
+A reply that would finish the run while a delegate is still running does not
+finish it. The run reads its delegates with a backoff of at least a second
+until they settle, `wait_seconds` pass (default 120, at most 900) or the run's
+hard stop comes; nothing extends a limit. If notices arrived and a turn is
+left, the model gets that turn. Delegates still running when the wait ends
+fail the run with `delegate_outstanding`. With `detach: true` the run finishes
+at once and names the delegates it left running in its warnings.
+
+The outstanding delegates are rebuilt from the record on a restart and in a
+successor: the handles in `delegate` results less those a recorded notice
+names, so a notice is given exactly once. A delegate shows only that a child
+ran and how it ended; it is not evidence that the child's work is right.
 
 ### Finish checks and reminders
 
