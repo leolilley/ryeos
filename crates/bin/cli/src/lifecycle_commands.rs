@@ -3926,17 +3926,24 @@ fn authorized_keys_check(
             &ryeos_node_runtime::grant_revocation::revocations_dir(&root.authorized_keys_dir()),
             &node,
         )?;
-        Ok((inspections, tombstones, warn_before_secs))
+        let operator =
+            ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)
+                .ok()
+                .map(|operator| operator.fingerprint().to_owned());
+        Ok((inspections, tombstones, warn_before_secs, operator))
     };
     match inspect() {
-        Ok((inspections, tombstones, warn_before_secs)) => {
+        Ok((inspections, tombstones, warn_before_secs, operator)) => {
+            let no_admitted_operator =
+                operator_grant_revoked(&inspections, &tombstones, operator.as_deref());
             let mut report = grant_report(
                 &inspections,
                 warn_before_secs,
                 lillux::time::unix_secs_now(),
             );
             report.add_tombstones(&tombstones);
-            let status = if !report.stale.is_empty()
+            let status = if no_admitted_operator
+                || !report.stale.is_empty()
                 || !report.invalid.is_empty()
                 || !report.invalid_tombstones.is_empty()
             {
@@ -3950,7 +3957,15 @@ fn authorized_keys_check(
             } else {
                 OK
             };
-            check("authorized_keys", status, report.into_detail())
+            let mut detail = report.into_detail();
+            if no_admitted_operator {
+                detail["no_admitted_operator"] = serde_json::json!(
+                    "the configured operator's grant has been revoked: no admitted operator key \
+                     remains on this node until the operator key is rotated or the node is \
+                     initialised again"
+                );
+            }
+            check("authorized_keys", status, detail)
         }
         Err(error) => check(
             "authorized_keys",
@@ -3958,6 +3973,29 @@ fn authorized_keys_check(
             serde_json::json!({ "error": format!("{error:#}") }),
         ),
     }
+}
+
+/// True when the configured operator holds no current grant and a sound
+/// tombstone names its fingerprint: its grant was revoked, so no admitted
+/// operator key remains. A node with no operator grant and no tombstone is
+/// a different fault, reported elsewhere.
+fn operator_grant_revoked(
+    inspections: &[ryeos_node_runtime::identity::GrantFileInspection],
+    tombstones: &[ryeos_node_runtime::grant_revocation::TombstoneInspection],
+    operator: Option<&str>,
+) -> bool {
+    use ryeos_node_runtime::grant_revocation::TombstoneState;
+    use ryeos_node_runtime::identity::GrantFileState;
+    let Some(operator) = operator else {
+        return false;
+    };
+    let current = inspections.iter().any(|entry| {
+        matches!(&entry.state, GrantFileState::Current(grant) if grant.fingerprint == operator)
+    });
+    let revoked = tombstones.iter().any(|entry| {
+        matches!(&entry.state, TombstoneState::Sound(tombstone) if tombstone.fingerprint == operator)
+    });
+    !current && revoked
 }
 
 /// Doctor row for key age: the node, operator, authoring and publisher keys,
@@ -8111,6 +8149,47 @@ mod tests {
                 offline_constraints: Vec::new(),
             })),
         }
+    }
+
+    #[test]
+    fn doctor_names_a_revoked_operator_grant_as_no_admitted_operator() {
+        use ryeos_node_runtime::grant_revocation::{
+            GrantTombstone, TombstoneInspection, TombstoneState,
+        };
+        use ryeos_node_runtime::identity::GrantExpiry;
+        let operator_grant = doctor_grant(7, GrantExpiry::Never);
+        let operator = operator_grant.name.clone();
+        let tombstone = |fingerprint: &str| TombstoneInspection {
+            name: "t".to_owned(),
+            state: TombstoneState::Sound(Box::new(GrantTombstone {
+                schema_version: 1,
+                fingerprint: fingerprint.to_owned(),
+                grant_digest: "b".repeat(64),
+                revoked_at: "2026-12-01T00:00:00Z".to_owned(),
+                revoked_by: operator.clone(),
+                reason: "signer revoked in the trust registry".to_owned(),
+            })),
+        };
+        // Revoked and no current grant: no admitted operator remains.
+        assert!(operator_grant_revoked(
+            &[],
+            &[tombstone(&operator)],
+            Some(&operator)
+        ));
+        // A current grant (re-issued after rotation or re-init) clears it.
+        assert!(!operator_grant_revoked(
+            &[operator_grant],
+            &[tombstone(&operator)],
+            Some(&operator)
+        ));
+        // Another key's tombstone, or no tombstone, is not this fault.
+        assert!(!operator_grant_revoked(
+            &[],
+            &[tombstone("other")],
+            Some(&operator)
+        ));
+        assert!(!operator_grant_revoked(&[], &[], Some(&operator)));
+        assert!(!operator_grant_revoked(&[], &[tombstone(&operator)], None));
     }
 
     #[test]
