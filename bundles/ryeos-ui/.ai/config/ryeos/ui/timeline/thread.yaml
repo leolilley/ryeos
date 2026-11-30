@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-28T02:56:07Z:de5b4bfaf616759ae3c1d972bf19bc20ba8af040d865f293a8b497502981e778:MQuPszHRTJT28HDPMRrJOSSxEU3CY5/KOwYGE6ra5Qv4FTJHLQycqFPuBTBw+emcKwrwGxkQxglCH6T47XzQDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T18:52:10Z:a2bed30ce5df754d4364b8fceeffa641f7d6e8df76b10b04f3d9d924449898a4:GbGgBPyCGoXrYZD/znZnCg/SRJTRG0mbUMM41+wn9NGn6jtRGRvMD5rX7JaggJ8lVNZhR0AIUzvoEjXgSYlwDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -204,6 +204,14 @@ events:
           when: {ne: [item.name, model]}
           tone: [{default: accent}]
           project: {headline: {join: [{path: item.name, prefix: "binding changed: "}]}}
+
+  # A resumed run's project directory could not be compared with the one the
+  # run was launched on (the node restarted since), so the check was weaker.
+  live_root_identity_unchecked:
+    - emit:
+        - type: marker
+          tone: [{default: warn}]
+          project: {headline: {join: [{path: payload.reason, prefix: "project directory not re-checked: "}]}}
 
   # A failed thread writes one terminal event, the daemon's finalization; its
   # `error` carries the typed failure, so the reason reads `payload.error.summary`.

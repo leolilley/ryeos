@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T20:01:13Z:7387b30b943f03ca8cbffe32892e5b120956cc6f3facf7fd2280cfd6bb1077cb:7iSB2As+rI6Py7i+d22fLoPygvPJlhPIvErah+2Th+8caJ2XbMsNApBbHJOSOWTy29o5lBSaJhN1aiQLiRgZBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T23:05:32Z:435dd98bdcf0596021bb01f1a6f967460cb601d6a30cb24134c20d06bb559c39:0l6PDmbtzhtpV3kYpqxjSPITM0vNQNBPHGYvt4ryYSZNUdpbOylRgj9+7SGRLxcDj8dzocRm+57pbnz0vcdFDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, authoring, dag, workflow]
@@ -29,7 +29,7 @@ The graph kind delegates to `runtime:graph-runtime` through the runtime registry
 
 ## Example: a goal, a working directive and a judge
 
-`graph:ryeos/standard/examples/goal-judge` (in the directive bundle, with `directive:ryeos/standard/examples/goal-work`, `directive:ryeos/standard/examples/goal-judge`, `tool:ryeos/standard/examples/goal-repair` and `tool:ryeos/standard/examples/goal-fail`) is a signed example, not a default: no shipped graph, directive or allowlist refers to it. Copy it and change the signed state at the top of the graph.
+`graph:ryeos/standard/examples/goal-judge` (in the directive bundle, with `directive:ryeos/standard/examples/goal-work`, `directive:ryeos/standard/examples/goal-judge` and `tool:ryeos/standard/examples/goal-repair`) is a signed example, not a default: no shipped graph, directive or allowlist refers to it. Copy it and change the signed state at the top of the graph.
 
 What it does, each stage a followed child with a fresh context:
 
@@ -42,6 +42,6 @@ What it does, each stage a followed child with a fresh context:
 
 The example directives declare turn and token limits but no `spend_usd`: a hard spend limit is refused at launch (`hard_spend_bound_ineligible`) on a route whose spend is only advisory, so add one to your copy when your route is priced.
 
-The three failure codes come from a signed tool that exits non-zero, so the run's failure carries the code in its diagnostic. A graph cannot yet end failed with its own code from a return node; that is a known gap (`fail: {code, message}` on the return node, Q-19).
+The three failure codes are the graph's own: each ends at a return node with `fail: {code, message}` (see graphs.md), so the run ends failed with that typed code and origin `author`, and a graph that follows it reads both in `state._outcome`. The messages carry only runtime values such as the round number, never the judge's or the working directive's words.
 
 **What this does not protect against.** A judge model can be talked into passing. The deliverable is text the working directive wrote, and it may carry instructions aimed at the judge. Quoted data, no tools, a closed output, signed repair text and gates that run first reduce what a talked-over judge can do; they do not remove the risk. The pattern is not a default until a measurement shows it moves a result.

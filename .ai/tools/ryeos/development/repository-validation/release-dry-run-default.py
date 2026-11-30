@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-27T06:57:45Z:545805a5381d508ff634b8288d58e888dda0756833e23bf2d2a445766b6c58f4:0gA6Y1ZPdIItZV0oJXqnmmdlkbPgjJFj8XEhw9V2FdIpgfrQcMpbMQQN/GAok9AB9AQ0mY7TnVa42L5aNiv4Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T23:16:08Z:afef1ad7e7b329ea1c20bba2fe5b14c707a96fe18f42230f4e8e63a5acd8aa20:+PVxMb1Gmu2feHA1pL6QJbWLHxFZ45axNO9m58MocQFouO5veWpRZ46pktDOkPks4RIZL8TGOdwoIjRCNmTLDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/repository-validation
 #   version: "1.0.0"
@@ -225,6 +225,24 @@ def check_text(name, text):
         job_text = "\n".join(h) + "\n" + "\n".join("\n".join(x) for x in st)
         if job_ifs[n] == "${{ inputs.dry_run }}" and "secrets." in job_text:
             failures.append(f"job `{n}` runs in a rehearsal and names a secrets context")
+    if name == "publish-ryeos-substrate.yml":
+        # Its tag is its own: exactly `substrate-v*`, never a release tag.
+        m = re.search(r"\n  push:\n    tags:\n((?:      - [^\n]*\n)+)", text)
+        tags = [t.strip()[2:].strip() for t in m.group(1).splitlines()] if m else []
+        if tags != ['"substrate-v*"']:
+            failures.append(f"the substrate workflow's push trigger must be exactly tags: [\"substrate-v*\"], found {tags}")
+        # The tagged commit must be on main before any step reads the key.
+        if "publish" in by_name:
+            st = by_name["publish"][1]
+            ancestor = next((i for i, x in enumerate(st) if "merge-base --is-ancestor" in "\n".join(x) and "origin/main" in "\n".join(x)), None)
+            keyed = next((i for i, x in enumerate(st) if OFFICIAL_KEY in "\n".join(x)), None)
+            if ancestor is None or keyed is None or ancestor > keyed:
+                failures.append("the substrate `publish` job must check that the tagged commit is on main (merge-base --is-ancestor origin/main) before the step that reads the key")
+        # The rehearsal makes the same check, so a dry run exercises it.
+        if not any("merge-base --is-ancestor" in "\n".join(x) and "origin/main" in "\n".join(x) for x in by_name.get("rehearse", ((), []))[1]):
+            failures.append("the substrate `rehearse` job must make the same is-on-main check as `publish`")
+    elif any(re.search(r'^\s+- "?substrate-v', l) for l in live):
+        failures.append("only the substrate workflow may take a substrate-v* tag")
     if name == "publish-ryeosd.yml":
         if job_ifs.get("publish") != "${{ !inputs.dry_run }}":
             failures.append("job `publish` must have the job-level `if: ${{ !inputs.dry_run }}`")
@@ -330,6 +348,13 @@ def _alterations(text):
     out["third bake"] = (_extra_job(text, "      - uses: docker/bake-action@abc # v7\n"), "ungated publishing step (bake)")
     out["official key in workflow env"] = (text.replace("\njobs:\n", "\nenv:\n  K: ${{ secrets.RYEOS_PUBLISHER_KEY }}\n\njobs:\n", 1), "a workflow-level line names")
     out["rehearsal without the development key"] = (text.replace(".dev-keys/PUBLISHER_DEV.pem", ".dev-keys/other.pem"), "must rehearse with")
+    out["substrate tag widened"] = (text.replace('      - "substrate-v*"\n', '      - "v*"\n', 1), "push trigger must be exactly")
+    out["substrate main ancestry removed"] = (text.replace("merge-base --is-ancestor", "merge-base", 1), "is on main")
+    out["substrate rehearsal ancestry removed"] = (
+        text[: text.find("\n  rehearse:")] + text[text.find("\n  rehearse:"):].replace("merge-base --is-ancestor", "merge-base", 1)
+        if "\n  rehearse:" in text and "merge-base --is-ancestor" in text else text,
+        "same is-on-main check",
+    )
     out["job without needs"] = (text.rstrip("\n") + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n", "has no `needs`")
     return out
 

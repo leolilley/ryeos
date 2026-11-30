@@ -3,6 +3,12 @@ name: Publish RyeOS substrate image
 # Temporary GitHub adapter for the same Docker target a RyeOS development node
 # can invoke directly. Normal bundle publication must not call this workflow.
 on:
+  # A real substrate publication comes only from a `substrate-v<SemVer>` tag
+  # pushed on the commit to build. Release tags (`v*`) belong to the release
+  # workflow and never reach this one.
+  push:
+    tags:
+      - "substrate-v*"
   workflow_dispatch:
     inputs:
       source_ref:
@@ -43,18 +49,41 @@ jobs:
           echo "::error::A dispatch only rehearses (dry_run=true). A real release comes from the tag push."
           exit 1
 
+      # The tagged commit is the source and the tag names the version, read by
+      # the repository's strict resolver before anything reads a secret.
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Require an immutable source coordinate
+      - name: Resolve the tagged source and version
+        id: coordinate
         env:
-          EXPECTED_SHA: ${{ inputs.source_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
+          [[ "$EVENT_NAME" == push ]] || { echo "::error::a real substrate publication comes only from a tag push"; exit 1; }
+          VERSION="$(scripts/release/resolve-version.sh "$EVENT_NAME" "$REF_NAME" "" "" substrate-v)"
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
+          {
+            echo "source=$EXPECTED_SHA"
+            echo "version=$VERSION"
+          } >> "$GITHUB_OUTPUT"
+
+      # A tag can be pushed on any commit; only a commit already on main is
+      # published, and this is checked before anything reads the key.
+      - name: Require the tagged commit to be on main
+        env:
+          SOURCE_SHA: ${{ steps.coordinate.outputs.source }}
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main || {
+            echo "::error::tag_not_on_main: $SOURCE_SHA is not on main; a substrate is published only from main"
+            exit 1
+          }
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
@@ -67,8 +96,8 @@ jobs:
       - name: Build and publish immutable substrate
         env:
           PUBLISHER_KEY: ${{ secrets.RYEOS_PUBLISHER_KEY }}
-          SOURCE_SHA: ${{ inputs.source_ref }}
-          VERSION: ${{ inputs.version }}
+          SOURCE_SHA: ${{ steps.coordinate.outputs.source }}
+          VERSION: ${{ steps.coordinate.outputs.version }}
         run: |
           test -n "$PUBLISHER_KEY"
           key_file="$RUNNER_TEMP/ryeos-publisher.pem"
@@ -109,5 +138,17 @@ jobs:
         run: |
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
+
+      # The same check the real publication makes, so a rehearsal exercises
+      # the fetch and the ancestry test on a runner.
+      - name: Require the tagged commit to be on main
+        env:
+          SOURCE_SHA: ${{ inputs.source_ref }}
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main || {
+            echo "::error::tag_not_on_main: $SOURCE_SHA is not on main; a substrate is published only from main"
+            exit 1
+          }
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3

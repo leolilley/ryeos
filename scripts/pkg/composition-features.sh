@@ -16,22 +16,44 @@
 # in `features`. A daemon missing a feature (for example the handlers for an
 # installed bundle's services) otherwise only fails at startup.
 
-ryeos_build_daemon_pair() {
-  local stage="$1" package item feature
-  local -a own parts args
-  for package in ryeosd ryeos-cli; do
-    own=()
-    for item in "${features[@]}"; do
-      IFS=, read -r -a parts <<<"$item"
-      for feature in "${parts[@]}"; do
-        if [[ "$feature" == "$package/"* ]]; then own+=("${feature#"$package/"}"); fi
-      done
+# The Cargo arguments that select one package's own features from `features`.
+ryeos_pair_feature_args() {
+  local package="$1" item feature
+  local -a own parts
+  own=()
+  for item in "${features[@]}"; do
+    IFS=, read -r -a parts <<<"$item"
+    for feature in "${parts[@]}"; do
+      if [[ "$feature" == "$package/"* ]]; then own+=("${feature#"$package/"}"); fi
     done
-    args=()
-    if [ "${#own[@]}" -gt 0 ]; then args=(--features "$(IFS=,; printf '%s' "${own[*]}")"); fi
+  done
+  if [ "${#own[@]}" -gt 0 ]; then printf '%s\n' --features "$(IFS=,; printf '%s' "${own[*]}")"; fi
+}
+
+# The pair is built into RYEOS_PAIR_TARGET_DIR (default /build/target-cache, the
+# release image's cache mount), so a package build places it where it wants.
+ryeos_build_daemon_pair() {
+  local stage="$1" package
+  local -a args
+  for package in ryeosd ryeos-cli; do
+    mapfile -t args < <(ryeos_pair_feature_args "$package")
     echo "$stage: cargo build -p $package ${args[*]:-<no features>}"
-    RYEOS_EXACT_BUILD_PROVENANCE=1 CARGO_TARGET_DIR=/build/target-cache \
+    RYEOS_EXACT_BUILD_PROVENANCE=1 CARGO_TARGET_DIR="${RYEOS_PAIR_TARGET_DIR:-/build/target-cache}" \
       cargo build --release --locked --no-default-features -p "$package" "${args[@]}" || return 1
+  done
+}
+
+# The unit and binary tests of the pair, each package with exactly the features
+# it was built with. The daemon's integration tests need populated bundles and
+# run in CI, not in a package build.
+ryeos_test_daemon_pair() {
+  local stage="$1" package
+  local -a args
+  for package in ryeosd ryeos-cli; do
+    mapfile -t args < <(ryeos_pair_feature_args "$package")
+    echo "$stage: cargo test -p $package ${args[*]:-<no features>}"
+    CARGO_TARGET_DIR="${RYEOS_PAIR_TARGET_DIR:-/build/target-cache}" \
+      cargo test --release --locked --no-default-features -p "$package" "${args[@]}" --lib --bins || return 1
   done
 }
 

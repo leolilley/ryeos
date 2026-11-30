@@ -624,6 +624,10 @@ pub enum RuntimeEventType {
     /// Daemon-authored record, in a rebound successor's birth batch, of the
     /// ref bindings an operator replaced and the launch facts before and after.
     LaunchBindingRebound,
+    /// Daemon-authored record, on a resumed live-root run, that the recorded
+    /// directory identity was not compared with the re-admitted directory
+    /// (the boot differs, or a boot id is unavailable).
+    LiveRootIdentityUnchecked,
     /// A `(key, value)` metadata tag stamped on a thread post-launch (cohort
     /// identity, e.g. `fleet`/`game`). Event-backed so it survives a projection
     /// rebuild, unlike a bare facet-table write.
@@ -717,6 +721,7 @@ impl RuntimeEventType {
             Self::ProcessInputRootSelected => wire::PROCESS_INPUT_ROOT_SELECTED,
             Self::LaunchToolReads => wire::LAUNCH_TOOL_READS,
             Self::LaunchBindingRebound => wire::LAUNCH_BINDING_REBOUND,
+            Self::LiveRootIdentityUnchecked => wire::LIVE_ROOT_IDENTITY_UNCHECKED,
             Self::ThreadFacetSet => wire::THREAD_FACET_SET,
             Self::CognitionIn => wire::COGNITION_IN,
             Self::CognitionOut => wire::COGNITION_OUT,
@@ -779,6 +784,7 @@ impl RuntimeEventType {
             wire::PROCESS_INPUT_ROOT_SELECTED => Ok(Self::ProcessInputRootSelected),
             wire::LAUNCH_TOOL_READS => Ok(Self::LaunchToolReads),
             wire::LAUNCH_BINDING_REBOUND => Ok(Self::LaunchBindingRebound),
+            wire::LIVE_ROOT_IDENTITY_UNCHECKED => Ok(Self::LiveRootIdentityUnchecked),
             wire::THREAD_FACET_SET => Ok(Self::ThreadFacetSet),
             wire::COGNITION_IN => Ok(Self::CognitionIn),
             wire::COGNITION_OUT => Ok(Self::CognitionOut),
@@ -889,6 +895,7 @@ impl RuntimeEventType {
             | Self::ProcessInputRootSelected
             | Self::LaunchToolReads
             | Self::LaunchBindingRebound
+            | Self::LiveRootIdentityUnchecked
             | Self::ThreadFacetSet
             | Self::CognitionIn
             | Self::CognitionOut
@@ -966,6 +973,7 @@ impl RuntimeEventType {
             | Self::ProcessInputRootSelected
             | Self::LaunchToolReads
             | Self::LaunchBindingRebound
+            | Self::LiveRootIdentityUnchecked
             | Self::ThreadFacetSet
             | Self::CognitionIn
             | Self::CognitionOut
@@ -1183,6 +1191,7 @@ mod tests {
             RuntimeEventType::ProcessInputRootSelected,
             RuntimeEventType::LaunchToolReads,
             RuntimeEventType::LaunchBindingRebound,
+            RuntimeEventType::LiveRootIdentityUnchecked,
             RuntimeEventType::ThreadFacetSet,
             RuntimeEventType::CognitionIn,
             RuntimeEventType::CognitionOut,

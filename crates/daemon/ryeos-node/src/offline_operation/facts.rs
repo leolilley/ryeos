@@ -36,6 +36,9 @@ pub const FACT_RUNTIME_SNAPSHOTS: &str = "runtime_snapshot_bindings";
 /// Digest of the node-signed remote pin records, the remote trust anchors it
 /// holds.
 pub const FACT_REMOTES: &str = "remotes";
+/// Digest of the node-signed registry pin records, the registries names
+/// resolve through.
+pub const FACT_REGISTRIES: &str = "registries";
 /// Digest of the signed bundle registrations, the set of bundles the node
 /// runs.
 pub const FACT_BUNDLE_REGISTRATIONS: &str = "bundle_registrations";
@@ -57,6 +60,7 @@ pub const ALL_FACTS: &[&str] = &[
     FACT_EXTERNAL_EXECUTION,
     FACT_RUNTIME_SNAPSHOTS,
     FACT_REMOTES,
+    FACT_REGISTRIES,
     FACT_BUNDLE_REGISTRATIONS,
     FACT_TRUST_REGISTRY,
     FACT_PROJECT_REGISTRATIONS,
@@ -124,6 +128,10 @@ pub fn measure(app_root: &Path, ledger_head: &str) -> NodeFacts {
         ]),
     );
     facts.insert(FACT_REMOTES.to_owned(), tree_digest(&node.join("remotes")));
+    facts.insert(
+        FACT_REGISTRIES.to_owned(),
+        tree_digest(&node.join("registries")),
+    );
     facts.insert(
         FACT_BUNDLE_REGISTRATIONS.to_owned(),
         tree_digest(&node.join("bundles")),
@@ -205,6 +213,7 @@ mod tests {
         assert_eq!(facts[FACT_CAPACITY_ACCOUNT], FACT_ABSENT);
         assert_eq!(facts[FACT_RUNTIME_SNAPSHOTS], FACT_ABSENT);
         assert_eq!(facts[FACT_REMOTES], FACT_ABSENT);
+        assert_eq!(facts[FACT_REGISTRIES], FACT_ABSENT);
         assert_eq!(facts[FACT_BUNDLE_REGISTRATIONS], FACT_ABSENT);
         assert_eq!(facts[FACT_LEDGER_HEAD], "head");
         assert_eq!(facts.len(), ALL_FACTS.len());
