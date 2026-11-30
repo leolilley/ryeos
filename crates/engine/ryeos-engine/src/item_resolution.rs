@@ -2197,4 +2197,82 @@ mod tests {
         };
         assert_eq!(field_val("ref"), Some("tool:trace_tool"));
     }
+
+    /// A project whose superseded control directory holds plausible control
+    /// files (a tool, a node policy section, a trust record and a bundle
+    /// manifest) resolves none of them: every project and bundle read goes
+    /// through a root's control directory, which is `.ryeos`. The same files
+    /// under `.ryeos` are the project's control, resolved by the normal rules
+    /// and denied to a run's writes.
+    #[test]
+    fn a_planted_superseded_control_directory_is_ordinary_content() {
+        use crate::control_directory::SUPERSEDED_CONTROL_DIR;
+        let schema = make_kind_schema("tools", vec![(".py", "python/tool-header")]);
+        let tool = CanonicalRef::parse("tool:planted").unwrap();
+        let plant = |control_root: &Path| {
+            write_item(control_root, "tools", "planted", ".py", "# planted");
+            write_item(
+                control_root,
+                "config/node",
+                "policy",
+                ".yaml",
+                "planted: true\n",
+            );
+            write_item(
+                control_root,
+                "node/trust/signers",
+                "planted",
+                ".toml",
+                "fingerprint = \"0\"\n",
+            );
+            write_item(control_root, "", "manifest", ".yaml", "name: planted\n");
+        };
+
+        let project = tempdir();
+        let bundle = tempdir();
+        plant(&project.join(SUPERSEDED_CONTROL_DIR));
+        plant(&bundle.join(SUPERSEDED_CONTROL_DIR));
+        let registered = [RegisteredBundleRoot {
+            owned_namespaces: Vec::new(),
+            name: "planted".to_owned(),
+            canonical_root: bundle.clone(),
+        }];
+        let roots = ResolutionRoots::from_registered(
+            Some(project.clone()),
+            &registered,
+            LogicalProject::Absent(LogicalProjectAbsence::NotRegistered),
+        );
+        for root in &roots.ordered {
+            assert!(
+                root.ai_root.ends_with(crate::AI_DIR),
+                "every control read is under the current directory: {}",
+                root.ai_root.display()
+            );
+        }
+        match resolve_item(&roots, &schema, &tool) {
+            Err(EngineError::ItemNotFound { .. }) => {}
+            other => panic!("a planted tool resolved: {other:?}"),
+        }
+        assert!(enumerate_kind_refs(&roots, &schema, "tool").is_empty());
+        // A node root holding only the old name is refused at start, never
+        // read: its trust records and policy are not loaded.
+        assert!(crate::control_directory::refuse_superseded_control_directory(&project).is_err());
+
+        plant(&project.join(crate::AI_DIR));
+        let (path, space, _) = resolve_item(&roots, &schema, &tool).unwrap();
+        assert_eq!(space, ItemSpace::Project);
+        assert!(path.starts_with(project.join(crate::AI_DIR)));
+        let denied = ryeos_state::project_sync::live_execution_denied_control_paths();
+        assert!(
+            denied.iter().any(|path| path == crate::AI_DIR),
+            "{denied:?}"
+        );
+        assert!(
+            !denied.iter().any(|path| path == SUPERSEDED_CONTROL_DIR),
+            "{denied:?}"
+        );
+
+        fs::remove_dir_all(project).unwrap();
+        fs::remove_dir_all(bundle).unwrap();
+    }
 }
