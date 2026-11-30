@@ -284,3 +284,89 @@ fn racing_indexes_on_one_registry_lose_no_update() {
         "{stored}"
     );
 }
+
+fn node_identity(root: &Path) -> ryeos_node_runtime::identity::NodeIdentity {
+    std::fs::create_dir_all(root.join(".ai/node/identity")).unwrap();
+    ryeos_node_runtime::identity::NodeIdentity::create(
+        &root.join(".ai/node/identity/private_key.pem"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_registry_pin_operation_writes_a_record_the_pull_reads_and_unpin_removes_it() {
+    let root = app_root();
+    let identity = node_identity(root.path());
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(root.path()),
+    )
+    .unwrap();
+    let receipt = apply_registry_pin(ryeos_node::offline_operation::RegistryPinWrite {
+        app_root: root.path(),
+        state_lock: &lock,
+        node: &identity,
+        name: "pull-pub",
+        url: "http://127.0.0.1:7461",
+        node_fingerprint: &format!("fp:{}", fingerprint()),
+    })
+    .unwrap();
+    assert_eq!(receipt["registry"], "pull-pub");
+    assert_eq!(receipt["node_fingerprint"], fingerprint());
+    // The test volume holds the node's private key only, so the record is
+    // verified under that identity's key directly.
+    let pin = load_registry_pin_under(root.path(), "pull-pub", identity.verifying_key()).unwrap();
+    assert_eq!(pin.url, "http://127.0.0.1:7461");
+    assert_eq!(pin.node_fingerprint, fingerprint());
+
+    let unpin = |name: &str| {
+        apply_registry_unpin(ryeos_node::offline_operation::RegistryUnpin {
+            app_root: root.path(),
+            state_lock: &lock,
+            name,
+        })
+        .unwrap()
+    };
+    assert_eq!(unpin("pull-pub")["removed"], true);
+    assert_eq!(
+        load_registry_pin_under(root.path(), "pull-pub", identity.verifying_key())
+            .unwrap_err()
+            .code(),
+        "registry_not_pinned"
+    );
+    // A repeated removal converges: nothing to remove, no error.
+    assert_eq!(unpin("pull-pub")["removed"], false);
+}
+
+#[test]
+fn the_registry_operations_refuse_a_traversal_name_before_any_path() {
+    use ryeos_node::offline_operation::handlers::{RegistryPinArguments, RegistryUnpinArguments};
+    for name in [
+        "../x",
+        ".hidden",
+        "a/b",
+        "",
+        &"a".repeat(MAX_REGISTRY_NAME_BYTES + 1),
+    ] {
+        let pin = RegistryPinArguments {
+            name: name.to_owned(),
+            url: "http://127.0.0.1:7461".to_owned(),
+            node_fingerprint: fingerprint(),
+        };
+        assert!(pin.validate().is_err(), "{name:?}");
+        let unpin = RegistryUnpinArguments {
+            name: name.to_owned(),
+        };
+        assert!(unpin.validate().is_err(), "{name:?}");
+        assert_eq!(
+            validate_registry_name(name),
+            Err(RegistryError::NameInvalid),
+            "{name:?}"
+        );
+    }
+    let bad_key = RegistryPinArguments {
+        name: "pull-pub".to_owned(),
+        url: "http://127.0.0.1:7461".to_owned(),
+        node_fingerprint: "fp:abc".to_owned(),
+    };
+    assert!(bad_key.validate().is_err());
+}
