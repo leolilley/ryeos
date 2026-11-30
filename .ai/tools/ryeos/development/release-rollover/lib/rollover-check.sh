@@ -1,25 +1,39 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-30T08:33:59Z:bca765577d7a781fc5a6422f0f6637aae3b19514a07c95313eecb7904a10b028:tnAScIryLp85v48P2UG38T59UKJOmnfeFgaksXKCNgGXnjG/eAF1NuZKoNq0RKzl5t2GFhhsPwfil3Ip32Q/CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T08:48:52Z:6f5024ba9cc26469e273d97b42ad09528d72f799c2d137e8be45450c4be1034a:BQkCH2+JzXpSLngsZjJ8cuHctxWuQ6H/TR38cfzEG9xAHjizcyMDAZDxeSr4zwY/a1zk04Ar9KGhKx5ivvTNAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI and release helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
 #
 # Prove that a node initialised from a bundle tree survives one real orderly
-# service-window rollover. The node is a throwaway: a fresh app root and key
-# under --work, the shipped `standard` profile as it is (nothing is rewritten,
-# so the window is the profile's own, two hours for every shipped profile),
-# an explicit loopback bind. The daemon runs in the foreground as this
-# script's child, so its exit code is read directly.
+# service-window rollover, run the way an operator runs it: as a native host
+# service. The node is a throwaway: a fresh app root and key under --work, the
+# shipped `standard` profile as it is (nothing is rewritten, so the window is
+# the profile's own, two hours for every shipped profile), an explicit
+# loopback bind. The standard profile's floor names per-scope guarantees that
+# only a host-service association delegates (a writable cgroup subtree), so
+# the binaries under test are installed root-owned under /opt, the node is
+# associated with `ryeos node host setup --confirm`, started and supervised by
+# runit, and retired with `ryeos node host retire --confirm` at the end. The
+# runner is prepared first by prepare-runner.sh in this directory (runit
+# included).
 #
 # Passes only when:
-#   1. the daemon becomes ready, then exits 75 (an orderly rollover) within
-#      --bound-seconds of its start;
-#   2. a second start becomes ready (a clean restart);
+#   1. the service's node becomes ready, and its supervised log records the
+#      orderly service-window rollover (`service_window_rollover`, the daemon's
+#      exit 75) within --bound-seconds of its start;
+#   2. runit starts the next incarnation and it becomes ready (a new pid);
 #   3. the node's public identity is byte-for-byte the same;
 #   4. `ryeos node doctor` passes on the restarted node;
 #   5. the capacity account carried across: the restarted node reports the
 #      epoch the rollover renewed to, one more than the epoch it ran in.
-# The node is stopped and its directory removed, pass or fail.
+# The service is stopped and retired, the installed binaries and the node's
+# directory removed, pass or fail.
+#
+# Checks 3 to 5 begin after the fixed line `ROLLOVER-CHECK: ASSERTIONS BEGIN`.
+# `--red-expect-new-identity` inverts check 3; only the red twin passes it, and
+# the red twin counts only when that line is followed by
+# `ROLLOVER-CHECK FAILED: red twin: the node identity is unchanged across the
+# rollover`. A red run that fails anywhere earlier proves nothing.
 #
 # `ryeos init` requires a substrate identity (`--substrate-image-digest`); this
 # throwaway node is not a deployed substrate, so it is given the digest of the
@@ -28,8 +42,10 @@
 #
 # A release passes no trust file: the binary's compiled-in pin verifies the
 # tree. CI passes the dev publisher's trust file for its dev-signed tree.
-# `--red-expect-new-identity` inverts check 3; only the red twin passes it, to
-# show the check fails when its assertion does not hold.
+#
+# Every privileged step here is `sudo -n`. `ryeos node host setup` and
+# `host retire` elevate through the product's own administrator path. It
+# refuses to run outside a GitHub runner.
 #
 # Usage: rollover-check.sh --ryeos BIN --ryeosd BIN --source DIR --work DIR
 #          [--trust-file FILE] [--bind ADDR] [--bound-seconds N]
@@ -38,8 +54,8 @@
 set -euo pipefail
 export LC_ALL=C
 
-ryeos_bin=""
-ryeosd_bin=""
+ryeos_src=""
+ryeosd_src=""
 source_dir=""
 work=""
 trust_file=""
@@ -47,6 +63,9 @@ bind="127.0.0.1:7499"
 bound_seconds=7800
 red_identity=0
 ready_seconds=300
+node_memory_bytes=8589934592
+node_processes=8192
+service_log_root=/var/log/lillux-host-service
 
 fail() {
     printf 'ROLLOVER-CHECK FAILED: %s\n' "$*" >&2
@@ -55,8 +74,8 @@ fail() {
 
 while (($#)); do
     case "$1" in
-        --ryeos) ryeos_bin="${2:-}"; shift 2 ;;
-        --ryeosd) ryeosd_bin="${2:-}"; shift 2 ;;
+        --ryeos) ryeos_src="${2:-}"; shift 2 ;;
+        --ryeosd) ryeosd_src="${2:-}"; shift 2 ;;
         --source) source_dir="${2:-}"; shift 2 ;;
         --work) work="${2:-}"; shift 2 ;;
         --trust-file) trust_file="${2:-}"; shift 2 ;;
@@ -66,30 +85,37 @@ while (($#)); do
         *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
     esac
 done
-[[ -x "$ryeos_bin" && -x "$ryeosd_bin" && -d "$source_dir/.ai" && -d "$work" ]] || {
+[[ -x "$ryeos_src" && -x "$ryeosd_src" && -d "$source_dir/.ai" && -d "$work" ]] || {
     printf 'usage: %s --ryeos BIN --ryeosd BIN --source DIR --work DIR [--trust-file FILE] [--bind ADDR] [--bound-seconds N] [--red-expect-new-identity]\n' "$0" >&2
     exit 2
 }
 [[ "$bound_seconds" =~ ^[0-9]+$ ]] || { printf 'bound-seconds must be a whole number\n' >&2; exit 2; }
 [[ -z "$trust_file" || -f "$trust_file" ]] || { printf 'no trust file at %s\n' "$trust_file" >&2; exit 2; }
+[[ "${GITHUB_ACTIONS:-}" == true && -n "${RUNNER_TEMP:-}" ]] || {
+    printf 'rollover-check: refused: this installs a root-owned host service on a disposable GitHub runner (GITHUB_ACTIONS and RUNNER_TEMP must be set)\n' >&2
+    exit 2
+}
 
 umask 077
 node_dir="$(mktemp -d "$work/rollover-node.XXXXXX")"
 chmod 0700 "$node_dir"
 app_root="$node_dir/app"
-daemon_pid=""
+export RYEOS_APP_ROOT="$app_root"
+install_root="/opt/ryeos-rollover-$$"
+bin_dir="$install_root/bin"
+ryeos_bin="$bin_dir/ryeos"
+ryeosd_bin="$bin_dir/ryeosd"
+associated=0
 
 cleanup() {
     local status=$?
-    if [[ -n "$daemon_pid" ]] && kill -0 "$daemon_pid" 2>/dev/null; then
-        kill -TERM "$daemon_pid" 2>/dev/null || true
-        for _ in $(seq 1 60); do
-            kill -0 "$daemon_pid" 2>/dev/null || break
-            sleep 1
-        done
-        kill -KILL "$daemon_pid" 2>/dev/null || true
-        wait "$daemon_pid" 2>/dev/null || true
+    if ((associated)); then
+        timeout 120 "$ryeos_bin" stop >/dev/null 2>&1 \
+            || timeout 60 "$ryeos_bin" stop --force >/dev/null 2>&1 || true
+        timeout 120 "$ryeos_bin" node host retire --confirm --app-root "$app_root" >&2 2>&1 \
+            || printf 'rollover-check: host retire failed during teardown\n' >&2
     fi
+    sudo -n rm -rf -- "$install_root" || true
     rm -rf "$node_dir"
     exit "$status"
 }
@@ -122,40 +148,51 @@ print(value if not isinstance(value, (dict, list)) else json.dumps(value))
 ' "$1"
 }
 
+# The supervised log of this node's service: exactly one service is
+# provisioned on the disposable runner.
+service_log() {
+    local dirs
+    dirs="$(find "$service_log_root" -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true)"
+    [[ -n "$dirs" && "$(wc -l <<<"$dirs")" == 1 ]] || return 1
+    printf '%s/current\n' "$dirs"
+}
+
 # The daemon's own error and its causes, then the log's end. A backtrace can
 # be longer than the tail, so the error chain is printed first by itself.
-show_daemon_log() {
-    sed -n '/^Error: /,/^Stack backtrace:/p' "$node_dir/daemon.log" | head -n 60 >&2 || true
-    tail -n 80 "$node_dir/daemon.log" >&2 || true
+show_service_log() {
+    local log
+    log="$(service_log)" || { printf 'rollover-check: no single service log under %s\n' "$service_log_root" >&2; return 0; }
+    sed -n '/Error: /,/Stack backtrace:/p' "$log" | head -n 60 >&2 || true
+    tail -n 80 "$log" >&2 || true
 }
 
-start_daemon() {
-    "$ryeosd_bin" --app-root "$app_root" >>"$node_dir/daemon.log" 2>&1 &
-    daemon_pid=$!
-}
-
+# Wait until the node reports Running with ready_at, under a pid other than
+# $1 (empty: any pid). Prints the status document.
 wait_ready() {
-    local deadline=$((SECONDS + ready_seconds)) doc
+    local not_pid="$1" deadline=$((SECONDS + ready_seconds)) doc pid
     while ((SECONDS < deadline)); do
-        kill -0 "$daemon_pid" 2>/dev/null || {
-            show_daemon_log
-            fail "the daemon exited before it became ready"
-        }
         doc="$(status_json)"
+        pid="$(status_field metadata.pid <<<"$doc")"
         if [[ "$(status_field variant <<<"$doc")" == Running \
-            && -n "$(status_field ready_at <<<"$doc")" ]]; then
+            && -n "$(status_field ready_at <<<"$doc")" \
+            && -n "$pid" && "$pid" != "$not_pid" ]]; then
             printf '%s\n' "$doc"
             return 0
         fi
         sleep 2
     done
-    show_daemon_log
-    fail "the daemon did not become ready within ${ready_seconds}s"
+    show_service_log
+    fail "the node did not become ready within ${ready_seconds}s"
 }
 
 identity_digest() {
     sha256sum -- "$app_root/.ai/node/identity/public-identity.json" | awk '{print $1}'
 }
+
+# The binaries under test, root-owned, as host setup and runit require.
+sudo -n install -d -o root -g root -m 0755 "$install_root" "$bin_dir"
+sudo -n install -o root -g root -m 0755 "$ryeos_src" "$ryeos_bin"
+sudo -n install -o root -g root -m 0755 "$ryeosd_src" "$ryeosd_bin"
 
 printf 'rollover-check: initialising a throwaway standard node at %s\n' "$bind"
 init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
@@ -169,34 +206,49 @@ timeout 600 "$ryeos_bin" "${init_args[@]}" >"$node_dir/init.log" 2>&1 || {
 }
 identity_before="$(identity_digest)"
 
-started_at=$SECONDS
-start_daemon
-first="$(wait_ready)"
-epoch_before="$(status_field capacity.epoch <<<"$first")"
-[[ "$epoch_before" =~ ^[0-9]+$ ]] || fail "the running node reports no capacity epoch"
-printf 'rollover-check: ready in %ss, epoch %s; waiting for the planned rollover (bound %ss)\n' \
-    "$((SECONDS - started_at))" "$epoch_before" "$bound_seconds"
-
-# Check 1: an orderly rollover, exit 75, inside the bound.
-deadline=$((started_at + bound_seconds))
-while kill -0 "$daemon_pid" 2>/dev/null; do
-    ((SECONDS < deadline)) || fail "no rollover within ${bound_seconds}s of the start"
-    sleep 15
-done
-set +e
-wait "$daemon_pid"
-exit_code=$?
-set -e
-daemon_pid=""
-printf 'rollover-check: the daemon exited %s after %ss\n' "$exit_code" "$((SECONDS - started_at))"
-((exit_code == 75)) || {
-    show_daemon_log
-    fail "the daemon exited $exit_code, not 75 (an orderly rollover)"
+printf 'rollover-check: associating the node with a native host service\n'
+associated=1
+timeout 180 "$ryeos_bin" node host setup --confirm --app-root "$app_root" \
+    --node-memory-bytes "$node_memory_bytes" --node-processes "$node_processes" \
+    >"$node_dir/host-setup.log" 2>&1 || {
+    sed 's/^/    /' "$node_dir/host-setup.log" >&2
+    fail "host setup failed"
 }
 
-# Check 2: a clean restart.
-start_daemon
-second="$(wait_ready)"
+started_at=$SECONDS
+timeout 300 "$ryeos_bin" start >"$node_dir/start.log" 2>&1 || {
+    sed 's/^/    /' "$node_dir/start.log" >&2
+    show_service_log
+    fail "the service did not start"
+}
+first="$(wait_ready "")"
+pid_before="$(status_field metadata.pid <<<"$first")"
+epoch_before="$(status_field capacity.epoch <<<"$first")"
+[[ "$epoch_before" =~ ^[0-9]+$ ]] || fail "the running node reports no capacity epoch"
+log="$(service_log)" || fail "no single service log under $service_log_root"
+printf 'rollover-check: ready in %ss as pid %s, epoch %s; waiting for the planned rollover (bound %ss)\n' \
+    "$((SECONDS - started_at))" "$pid_before" "$epoch_before" "$bound_seconds"
+
+# Check 1: the supervised log records the orderly rollover, inside the bound.
+deadline=$((started_at + bound_seconds))
+# One log line carries both the outcome field and the message, in either order.
+rolled_over() {
+    grep 'orderly stop complete' "$log" 2>/dev/null | grep -q 'service_window_rollover'
+}
+until rolled_over; do
+    ((SECONDS < deadline)) || { show_service_log; fail "no rollover within ${bound_seconds}s of the start"; }
+    sleep 15
+done
+printf 'rollover-check: the supervised log records the service-window rollover after %ss\n' \
+    "$((SECONDS - started_at))"
+grep 'service_window_rollover' "$log" | tail -n 3
+
+# Check 2: runit starts the next incarnation.
+second="$(wait_ready "$pid_before")"
+pid_after="$(status_field metadata.pid <<<"$second")"
+printf 'rollover-check: runit restarted the node as pid %s\n' "$pid_after"
+
+printf 'ROLLOVER-CHECK: ASSERTIONS BEGIN\n'
 
 # Check 3: the same node.
 identity_after="$(identity_digest)"
@@ -219,5 +271,5 @@ epoch_after="$(status_field capacity.epoch <<<"$second")"
 [[ "$epoch_after" == "$((epoch_before + 1))" ]] \
     || fail "the restarted node is at epoch ${epoch_after:-none}, expected $((epoch_before + 1))"
 
-printf 'rollover-check: PASSED: exit 75 after one window, clean restart, same node, doctor clean, epoch %s -> %s\n' \
-    "$epoch_before" "$epoch_after"
+printf 'rollover-check: PASSED: supervised rollover after one window, runit restart (pid %s -> %s), same node, doctor clean, epoch %s -> %s\n' \
+    "$pid_before" "$pid_after" "$epoch_before" "$epoch_after"

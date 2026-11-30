@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-30T07:47:57Z:0c18f312de48e30e36c775b3fd3a6c349b2bdf895d2769569d1827ba037439f4:TeEPKMAD+bAcHPATjZey/maz8DWsfxDjALCo36pS1AEicHGwBrDcploiyAksllZSma7Ea9S9XpHK/XOQqCFEDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T08:48:52Z:1ba88c2d0fac852ec97fd58b375811b2e5c94f1a14ddd791fd3f4d50ec9f4d54:+9/YW9IevYN3+Ny+ho65xErqflLdkLs0zDP+BKqecF+di8ZGSTDqK15yFJ7TR+mCCLBY6d3Ld1D1SZGy2GakAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked release helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
 #
 # Prepare a hosted GitHub runner for the release rollover jobs, which run one
-# service window of the staged node. It does three things and nothing else:
+# service window of the staged node. It does four things and nothing else:
 #   1. frees the preinstalled SDKs' disk;
 #   2. places TMPDIR on a loop-mounted ext4 volume distinct from / (the node's
 #      durable-root probe refuses an app root on the root disk);
 #   3. allows unprivileged user namespaces (the node's sandbox probe maps one;
-#      this selects the runner's baseline on a disposable VM).
-# It installs no service manager: the rollover runs the daemon in the
-# foreground as rollover-check.sh's child.
+#      this selects the runner's baseline on a disposable VM);
+#   4. installs runit and makes sure a runsvdir supervises
+#      /etc/runit/runsvdir/default. The rollover runs the node as a native
+#      host service (`ryeos node host setup`), because the shipped standard
+#      profile's floor needs the cgroup subtree a host service delegates.
 #
 # Every privileged step is `sudo -n`, so it fails rather than prompts. It
 # refuses to run outside a GitHub runner.
@@ -40,3 +42,16 @@ findmnt --target "$mount_point"
 echo "TMPDIR=$mount_point" >> "$GITHUB_ENV"
 
 sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+root="$(cd "$(dirname "$0")/../../../../../.." && pwd)"
+"$root/.ai/tools/ryeos/development/runner-host/lib/apt-update.sh"
+sudo -n apt-get install -y --no-install-recommends runit
+for tool in sv chpst svlogd runsvdir runsv; do
+    command -v "$tool" || { echo "prepare-runner: runit tool missing: $tool" >&2; exit 1; }
+done
+sudo -n mkdir -p /etc/runit/sv /etc/runit/runsvdir/default
+if ! pgrep -af runsvdir | grep -E -- '/etc/(runit/runsvdir/default|service)'; then
+    sudo -n systemd-run --unit=ryeos-runsvdir --collect \
+        /usr/bin/runsvdir -P /etc/runit/runsvdir/default
+fi
+pgrep -af runsvdir

@@ -1680,7 +1680,9 @@ jobs:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
 
       - name: Prepare the runner
-        run: ./scripts/ci/prepare-runner.sh
+        # Disk, a loop-mounted volume for the node's durable root, user
+        # namespaces and runit: the node runs as a native host service.
+        run: ./.ai/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
 
       - name: Restore or refresh the bundle state
         uses: ./.github/actions/restore-bundle-state
@@ -1698,17 +1700,38 @@ jobs:
           ROLLOVER_MODE: ${{ inputs.release_rollover }}
         run: |
           mkdir -p "$TMPDIR/release-rollover"
-          red=()
-          [[ "$ROLLOVER_MODE" != red ]] || red=(--red-expect-new-identity)
-          ./.ai/tools/ryeos/development/release-rollover/lib/rollover-check.sh \
-            --ryeos "$PWD/target/debug/ryeos" \
-            --ryeosd "$PWD/target/debug/ryeosd" \
-            --source "$PWD/bundles" \
-            --trust-file "$PWD/bundles/.ai/PUBLISHER_TRUST.toml" \
-            --work "$TMPDIR/release-rollover" \
-            --bind 127.0.0.1:7499 \
-            --bound-seconds 7800 \
-            "${red[@]}"
+          check=(./.ai/tools/ryeos/development/release-rollover/lib/rollover-check.sh
+            --ryeos "$PWD/target/debug/ryeos"
+            --ryeosd "$PWD/target/debug/ryeosd"
+            --source "$PWD/bundles"
+            --trust-file "$PWD/bundles/.ai/PUBLISHER_TRUST.toml"
+            --work "$TMPDIR/release-rollover"
+            --bind 127.0.0.1:7499
+            --bound-seconds 7800)
+          if [[ "$ROLLOVER_MODE" != red ]]; then
+            "${check[@]}"
+            exit 0
+          fi
+          # The red twin counts only for its own reason: the run reached the
+          # assertions and the inverted identity check is what failed it.
+          set +e
+          "${check[@]}" --red-expect-new-identity 2>&1 | tee "$RUNNER_TEMP/rollover-red.log"
+          status="${PIPESTATUS[0]}"
+          set -e
+          if [[ "$status" == 0 ]]; then
+            echo "::error::the red twin passed: the inverted identity check did not fail"
+            exit 1
+          fi
+          awk '/^ROLLOVER-CHECK: ASSERTIONS BEGIN$/ { begun = 1; next }
+               begun && /^ROLLOVER-CHECK FAILED: / {
+                 found = ($0 == "ROLLOVER-CHECK FAILED: red twin: the node identity is unchanged across the rollover")
+                 exit
+               }
+               END { exit !found }' "$RUNNER_TEMP/rollover-red.log" || {
+            echo "::error::the red twin failed before its assertion, or on another one: it proves nothing"
+            exit 1
+          }
+          echo "red twin: failed at the inverted identity assertion, as it must"
 
   test:
     name: Workspace tests
