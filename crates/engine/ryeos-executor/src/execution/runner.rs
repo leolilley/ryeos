@@ -2219,6 +2219,12 @@ fn finalize_completion(
     result_generation: Option<&ryeos_state::objects::WorkspaceGenerationPair>,
     launch_owner: &str,
 ) -> std::result::Result<ThreadDetail, ExecutionCleanupFailure> {
+    // A target the adapter never executed is engine_error/spawn; its reason
+    // is recorded operator-side before the thread is finalized, as for a
+    // spawn that returned an error.
+    if let Some(reason) = completion.launch_failure_diagnostic.as_deref() {
+        record_failure_reason(state, thread_id, "spawn", redacted_reason(reason));
+    }
     let finalized = state.threads.finalize_from_completion_owned(
         thread_id,
         launch_owner,
@@ -8582,7 +8588,13 @@ fn engine_error_reason(error: &(dyn std::error::Error + 'static)) -> String {
         }
         current = link.source();
     }
-    let reason = redact_url_userinfo(&parts.join(": "));
+    redacted_reason(&parts.join(": "))
+}
+
+/// Redact environment values, authorization credentials, URL userinfo and
+/// secret-looking query values from a reason, then bound it.
+fn redacted_reason(text: &str) -> String {
+    let reason = redact_url_userinfo(text);
     let reason = redact_authorization_credentials(&reason);
     let reason = redact_environment_assignments(&reason);
     let reason = redact_secret_query_values(&reason);
@@ -8611,7 +8623,12 @@ fn record_engine_error_diagnostics(
     step: &str,
     error: &(dyn std::error::Error + 'static),
 ) {
-    let reason = engine_error_reason(error);
+    record_failure_reason(state, thread_id, step, engine_error_reason(error));
+}
+
+/// Store an already-redacted operator-side reason for `step`. A failed write
+/// is logged and never fails the failure path it describes.
+fn record_failure_reason(state: &AppState, thread_id: &str, step: &str, reason: String) {
     // The stored document is bounded again at its own constructor, so the
     // trailing marker of an over-long reason is cut with it.
     let diagnostics = ryeos_app::runtime_db::ThreadFailureDiagnostics::new(step, &reason);
@@ -10560,6 +10577,7 @@ mod tests {
 
     fn timed_out_completion() -> ExecutionCompletion {
         ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ryeos_engine::contracts::ThreadTerminalStatus::Killed,
             outcome_code: Some("timeout".to_owned()),
             result: None,

@@ -50,6 +50,7 @@ pub fn execute_plan(
             }
             PlanNode::Complete { .. } => {
                 return Ok(result.unwrap_or(ExecutionCompletion {
+                    launch_failure_diagnostic: None,
                     status: ThreadTerminalStatus::Completed,
                     outcome_code: None,
                     result: None,
@@ -64,6 +65,7 @@ pub fn execute_plan(
     }
 
     Ok(result.unwrap_or(ExecutionCompletion {
+        launch_failure_diagnostic: None,
         status: ThreadTerminalStatus::Completed,
         outcome_code: None,
         result: None,
@@ -331,8 +333,39 @@ fn spec_to_request(spec: &PlanSubprocessSpec) -> Result<lillux::SubprocessReques
 
 /// Translate a Lillux SubprocessResult into an ExecutionCompletion.
 fn translate_result(result: lillux::SubprocessResult) -> ExecutionCompletion {
+    // The trusted launcher stated, on its status channel after the receipt,
+    // that Lillux never executed the target (or that statement broke the
+    // status grammar). That is a spawn failure: the thread and its answers
+    // carry the code and step only, and the reason goes to the operator-side
+    // diagnostics. Exit status and stderr text are never read for this.
+    if let Some(not_executed) = result.target_not_executed {
+        let reason = match not_executed {
+            Ok(statement) => format!(
+                "the isolation adapter reports the target was not executed: stage={} errno={} {}",
+                statement.stage.as_str(),
+                statement.errno,
+                statement.diagnostic
+            ),
+            Err(refusal) => format!("invalid not-executed status document: {refusal}"),
+        };
+        return ExecutionCompletion {
+            launch_failure_diagnostic: Some(reason),
+            status: ThreadTerminalStatus::Failed,
+            outcome_code: Some("engine_error".to_owned()),
+            result: None,
+            error: Some(serde_json::json!({ "code": "engine_error", "step": "spawn" })),
+            artifacts: Vec::new(),
+            final_cost: None,
+            continuation_request: None,
+            metadata: Some(serde_json::json!({
+                "duration_ms": result.duration_ms,
+                "pid": result.pid,
+            })),
+        };
+    }
     if let Some(exceeded) = result.output_limit_exceeded {
         return ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ThreadTerminalStatus::Failed,
             outcome_code: Some(format!("output_limit:{}", exceeded.as_str())),
             result: None,
@@ -355,6 +388,7 @@ fn translate_result(result: lillux::SubprocessResult) -> ExecutionCompletion {
     }
     if result.timed_out {
         return ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ThreadTerminalStatus::Killed,
             outcome_code: Some("timeout".to_owned()),
             result: None,
@@ -436,6 +470,7 @@ pub fn interpret_external_terminal(
         Reason::TargetExited => (ThreadTerminalStatus::Failed, "external_target_signal"),
     };
     ExecutionCompletion {
+        launch_failure_diagnostic: None,
         status,
         outcome_code: Some(outcome.into()),
         // Interrupted output cannot carry a parseable success envelope, even
@@ -466,6 +501,7 @@ fn interpret_terminal_output_with_success(
     // prefix that can stop midway through a traceback.
     if !success {
         return ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ThreadTerminalStatus::Failed,
             outcome_code: Some(format!("exit:{exit_code}")),
             result: None,
@@ -507,6 +543,7 @@ fn interpret_terminal_output_with_success(
     // subprocess-leaf failure off `error` being non-null.
     if parsed.as_ref().is_some_and(result_reports_failure) {
         return ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status: ThreadTerminalStatus::Failed,
             outcome_code: Some(format!("exit:{exit_code}")),
             result: Some(result_value),
@@ -526,6 +563,7 @@ fn interpret_terminal_output_with_success(
     // Genuine success. Keep stderr OUT of the durable record so healthy
     // runs don't spam logs. The execution owner can retain its byte count.
     ExecutionCompletion {
+        launch_failure_diagnostic: None,
         status: ThreadTerminalStatus::Completed,
         outcome_code: Some(format!("exit:{exit_code}")),
         result: Some(result_value),

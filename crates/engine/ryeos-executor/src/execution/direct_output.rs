@@ -471,6 +471,7 @@ mod tests {
 
     fn completion(status: ThreadTerminalStatus) -> ExecutionCompletion {
         ExecutionCompletion {
+            launch_failure_diagnostic: None,
             status,
             outcome_code: Some("exit:7".into()),
             result: None,

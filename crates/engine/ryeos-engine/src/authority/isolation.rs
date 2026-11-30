@@ -4825,7 +4825,7 @@ impl IsolationRuntime {
             .as_ref()
             .map(lillux::time::OriginalNamespaceOccupancyHandoff::original_deadline);
         let (
-            supervised_status,
+            mut supervised_status,
             status_writer,
             status_fd,
             adapter_lifecycle,
@@ -4903,6 +4903,14 @@ impl IsolationRuntime {
                 )
             }
         };
+        // Every adapter launch reads the adapter's not-executed document: a
+        // target Lillux never executed is a spawn failure, never a run failure.
+        supervised_status
+            .accept_target_not_executed(
+                ryeos_isolation_protocol::ISOLATION_TARGET_NOT_EXECUTED_STATUS_SCHEMA,
+                ryeos_isolation_protocol::MAX_NOT_EXECUTED_DIAGNOSTIC_BYTES,
+            )
+            .map_err(|reason| refused(format!("accept not-executed status: {reason}")))?;
         inherited_fds.push(status_writer);
         let mut authorities = Vec::new();
         let mut mounts = Vec::new();
