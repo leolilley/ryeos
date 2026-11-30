@@ -4432,6 +4432,74 @@ mod process_input_selection_tests {
         assert_eq!(listing(scratch.path()), expected);
     }
 
+    /// A candidate integration's result is the daemon-mediated capture of its
+    /// provenance's execution workspace, never of the admitted-input root its
+    /// process is given. Targets prepared in that root, a directory leaf and
+    /// a file leaf, stay there: the two roots are different directories and
+    /// the workspace's captured tree and digest are unchanged.
+    #[test]
+    fn prepared_targets_stay_in_the_admitted_input_root_and_never_reach_the_capture() {
+        let cache = tempfile::tempdir().unwrap();
+        let thread_id = "T-00000000-0000-0000-0000-000000000066";
+        let (input_path, lifeline) =
+            ryeos_app::temp_dir_guard::create_admitted_input_workspace(cache.path(), thread_id)
+                .unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(workspace.path().join(".ai/knowledge")).unwrap();
+        std::fs::write(workspace.path().join(".ai/knowledge/note.md"), b"c").unwrap();
+        std::fs::write(workspace.path().join("README.md"), b"candidate").unwrap();
+        let input = input_path.canonicalize().unwrap();
+        let captured_root = workspace.path().canonicalize().unwrap();
+        assert_ne!(input, captured_root);
+        assert!(!input.starts_with(&captured_root) && !captured_root.starts_with(&input));
+
+        let state = ryeos_app::test_support::TestState::open(
+            cache.path().join("state").as_path(),
+            std::sync::Arc::new(ryeos_state::TrustStore::new()),
+        )
+        .unwrap();
+        let authority = state.pinned_authority().unwrap();
+        let guard = authority.acquire_shared_guard().unwrap();
+        let policy = ryeos_state::objects::ProjectSnapshotPolicy::new(
+            ryeos_state::project_sync::ProjectSyncScope::FullProject,
+            Vec::new(),
+            Vec::new(),
+            Default::default(),
+        )
+        .unwrap();
+        let capture = || {
+            let project = lillux::PinnedDirectory::open(workspace.path())
+                .unwrap()
+                .unwrap();
+            ryeos_project_capture::ingest_project_tree(&authority, &guard, &project, &policy)
+                .unwrap()
+        };
+        let before = capture();
+
+        let root = lifeline.owned_scratch_root().unwrap();
+        prepare_sparse_input_mount_target(
+            root,
+            ".ai/tools/ryeos/core/integrate",
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap();
+        prepare_sparse_input_mount_target(
+            root,
+            ".ai/config/integration-input.yaml",
+            ryeos_engine::external_content::ExternalContentKind::File,
+        )
+        .unwrap();
+        assert!(input.join(".ai/tools/ryeos/core/integrate").is_dir());
+        assert!(input.join(".ai/config/integration-input.yaml").is_file());
+
+        let after = capture();
+        assert_eq!(after, before);
+        assert_eq!(
+            ryeos_state::objects::canonical_value_digest(&after.to_value()).unwrap(),
+            ryeos_state::objects::canonical_value_digest(&before.to_value()).unwrap()
+        );
+    }
+
     /// An entry of another kind at an ancestor or at the target refuses,
     /// typed, and nothing is created.
     #[test]
