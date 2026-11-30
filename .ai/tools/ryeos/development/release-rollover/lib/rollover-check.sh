@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-30T09:04:40Z:7d3780b1ef383a345011995304bf5ed586f5b26ed295b25ec3f42dc19ae4d5af:5Cd+fk4IvI+9gluOvXcW+/Gzd2UFoOtz0YiCdeAJFSVSTMiew0vN+fAQlpwYVQ2eRC+QJcNI9McfczQg78WLDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T11:21:48Z:faa41a95e1ee1a3dc6634d886bee1760c8304d5e7acce38fec5c683fb6e50086:GXO6y7A3ZFXgT9SsMmqGNHUS75HtbkGSOrZezP5h5B2KZZr5hgr8xtwde6pMAHau/ipl1Xv73A8UwBIi8ca0BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI and release helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -226,6 +226,16 @@ identity_digest() {
 sudo -n install -d -o root -g root -m 0755 "$install_root" "$bin_dir"
 sudo -n install -o root -g root -m 0755 "$ryeos_src" "$ryeos_bin"
 sudo -n install -o root -g root -m 0755 "$ryeosd_src" "$ryeosd_bin"
+
+# The standard profile installs services that exist only in a daemon built with
+# the standard composition's features; say what this one carries, and stop now
+# if it lacks them, rather than at the service catalog check after setup.
+compiled="$("$ryeosd_bin" build-info --features 2>&1 | tr '\n' ' ')" || fail "ryeosd build-info failed: $compiled"
+printf 'rollover-check: the daemon under test was built with: %s\n' "$compiled"
+for feature in model-provider-setup scheduling; do
+    grep -qw -- "$feature" <<<"$compiled" \
+        || fail "the daemon under test lacks the standard composition feature $feature (it has: $compiled)"
+done
 
 printf 'rollover-check: initialising a throwaway standard node at %s\n' "$bind"
 init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
