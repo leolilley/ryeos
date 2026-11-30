@@ -1800,6 +1800,29 @@ fn record_candidate_integration_process_completion(
     Ok(Some(fact))
 }
 
+/// Once the whole process tree has settled, a candidate integration's view
+/// is compared with its prepared baseline before anything is recorded: a
+/// changed or uninventoriable view is refused and no completion fact is
+/// appended. Otherwise the completion fact is recorded. Both the waited and
+/// the detached path settle through this one step.
+fn settle_candidate_integration_completion(
+    state: &AppState,
+    thread_id: &str,
+    authority: Option<&ryeos_app::thread_lifecycle::CandidateEvaluationAuthority>,
+    completion: &ExecutionCompletion,
+    view: Option<&Arc<TempDirGuard>>,
+) -> Result<
+    std::result::Result<
+        Option<ryeos_app::thread_lifecycle::CandidateIntegrationProcessCompletionFact>,
+        CandidateIntegrationWrapperWrote,
+    >,
+> {
+    if let Some(refusal) = integration_view_refusal(view) {
+        return Ok(Err(refusal));
+    }
+    record_candidate_integration_process_completion(state, thread_id, authority, completion).map(Ok)
+}
+
 struct PostExecutionFoldbackParams<'a> {
     pub state: &'a AppState,
     pub contact_fence: &'a ryeos_app::hosted_operation::HostedRootTerminalizationGuard,
@@ -4500,6 +4523,173 @@ mod process_input_selection_tests {
         );
     }
 
+    /// A candidate integration's admitted-input view: a generation, X-66's
+    /// prepared mount target, and its installed baseline.
+    fn prepared_integration_view(
+        cache: &std::path::Path,
+    ) -> (std::path::PathBuf, Arc<TempDirGuard>) {
+        let (path, lifeline) = ryeos_app::temp_dir_guard::create_admitted_input_workspace(
+            cache,
+            "T-00000000-0000-0000-0000-000000000067",
+        )
+        .unwrap();
+        std::fs::create_dir_all(path.join(".ai/knowledge")).unwrap();
+        std::fs::write(path.join("README.md"), b"candidate").unwrap();
+        prepare_sparse_input_mount_target(
+            lifeline.owned_scratch_root().unwrap(),
+            ".ai/tools/ryeos/core/integrate",
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap();
+        install_integration_view_baseline(&lifeline, INTEGRATION_VIEW_BOUNDS).unwrap();
+        (path, lifeline)
+    }
+
+    /// Bounds a small view exceeds: too few entries, or too few bytes.
+    fn exceeded_bounds() -> [IntegrationViewBounds; 2] {
+        [
+            IntegrationViewBounds {
+                budget: lillux::DirectoryTraversalBudget {
+                    max_entries: 1,
+                    max_depth: 256,
+                },
+                max_bytes: INTEGRATION_VIEW_BOUNDS.max_bytes,
+            },
+            IntegrationViewBounds {
+                budget: INTEGRATION_VIEW_BOUNDS.budget,
+                max_bytes: 1,
+            },
+        ]
+    }
+
+    /// A view that exceeds its bounds fails closed, refused typed
+    /// `InventoryFailed`, both when the baseline is taken and at exit.
+    #[test]
+    fn an_exceeded_bound_refuses_at_baseline_and_at_exit() {
+        for bounds in exceeded_bounds() {
+            let cache = tempfile::tempdir().unwrap();
+            let (path, lifeline) = ryeos_app::temp_dir_guard::create_admitted_input_workspace(
+                cache.path(),
+                "T-00000000-0000-0000-0000-000000000069",
+            )
+            .unwrap();
+            std::fs::create_dir_all(path.join(".ai/knowledge")).unwrap();
+            std::fs::write(path.join("README.md"), b"candidate").unwrap();
+            let error = install_integration_view_baseline(&lifeline, bounds).unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<CandidateIntegrationWrapperWrote>(),
+                Some(&CandidateIntegrationWrapperWrote::InventoryFailed),
+                "{error:#}"
+            );
+            assert!(lifeline.prepared_view_baseline().is_none());
+
+            let cache = tempfile::tempdir().unwrap();
+            let (_path, lifeline) = prepared_integration_view(cache.path());
+            assert_eq!(integration_view_refusal(Some(&lifeline)), None);
+            assert_eq!(
+                integration_view_refusal_within(Some(&lifeline), bounds),
+                Some(CandidateIntegrationWrapperWrote::InventoryFailed)
+            );
+        }
+    }
+
+    /// The post-reap step both launch paths settle through: a changed view is
+    /// refused typed and the thread holds no integration-completed fact; an
+    /// unchanged view goes on to the completion record (here refused for the
+    /// fixture's missing capsule, which shows the record was reached).
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_refused_integration_records_no_completion_fact() {
+        use crate::augmentations::compose_context_positions::tests::{
+            augmentation_child_record, lifecycle_test_state,
+        };
+        use ryeos_app::thread_lifecycle::{
+            CANDIDATE_INTEGRATION_PROCESS_COMPLETED_EVENT, CandidateEvaluationAuthority,
+            CandidateOperationPurpose,
+        };
+        let (_temp, _store_owner, state) = lifecycle_test_state();
+        let thread_id = "T-00000000-0000-4000-8000-000000000067";
+        state
+            .state_store
+            .create_thread_for_test(&augmentation_child_record(thread_id))
+            .unwrap();
+        let authority = CandidateEvaluationAuthority {
+            schema_version: CandidateEvaluationAuthority::SCHEMA_VERSION,
+            source_chain_root_id: "T-00000000-0000-4000-8000-000000000001".to_owned(),
+            source_placement_thread_id: "T-00000000-0000-4000-8000-000000000002".to_owned(),
+            owner_principal: "node:integration-view-test".to_owned(),
+            base_snapshot_hash: "a".repeat(64),
+            candidate_snapshot_hash: "c".repeat(64),
+            candidate_validation_hash: "b".repeat(64),
+            integration_operation_hash: Some("d".repeat(64)),
+            integration_launch_id: Some("L-0123456789abcdef0123456789abcdef".to_owned()),
+            purpose: CandidateOperationPurpose::Integrate {
+                accepted_evaluation_hash: "e".repeat(64),
+            },
+        };
+        let completion = ExecutionCompletion {
+            status: ryeos_engine::contracts::ThreadTerminalStatus::Completed,
+            outcome_code: Some("exit:0".into()),
+            result: None,
+            error: None,
+            artifacts: vec![],
+            final_cost: None,
+            continuation_request: None,
+            metadata: None,
+        };
+        let completion_facts = || {
+            state
+                .state_store
+                .replay_events_of_types(
+                    thread_id,
+                    Some(thread_id),
+                    None,
+                    100,
+                    1 << 20,
+                    Some(&[CANDIDATE_INTEGRATION_PROCESS_COMPLETED_EVENT.to_owned()]),
+                )
+                .unwrap()
+                .events
+        };
+
+        let cache = tempfile::tempdir().unwrap();
+        let (path, lifeline) = prepared_integration_view(cache.path());
+        std::fs::write(path.join("src-wrote.txt"), b"written").unwrap();
+        let settled = settle_candidate_integration_completion(
+            &state,
+            thread_id,
+            Some(&authority),
+            &completion,
+            Some(&lifeline),
+        )
+        .unwrap();
+        let Err(refusal) = settled else {
+            panic!("a changed view was not refused");
+        };
+        assert_eq!(
+            refusal,
+            CandidateIntegrationWrapperWrote::Changed("src-wrote.txt".into())
+        );
+        assert!(completion_facts().is_empty());
+
+        let cache = tempfile::tempdir().unwrap();
+        let (_path, lifeline) = prepared_integration_view(cache.path());
+        let Err(error) = settle_candidate_integration_completion(
+            &state,
+            thread_id,
+            Some(&authority),
+            &completion,
+            Some(&lifeline),
+        ) else {
+            panic!("an unchanged view did not reach the completion record");
+        };
+        assert!(
+            format!("{error:#}").contains("has no admitted capsule"),
+            "{error:#}"
+        );
+        assert!(completion_facts().is_empty());
+    }
+
     /// The candidate integration's view check: prepared targets with no write
     /// are not refused; a write outside the view (the sandbox's private /tmp)
     /// is not refused; a write in the view is refused naming its path; an
@@ -4507,28 +4697,7 @@ mod process_input_selection_tests {
     /// baseline is never checked.
     #[test]
     fn the_integration_view_check_refuses_only_a_changed_view_and_fails_closed() {
-        let view = |cache: &std::path::Path| {
-            let (path, lifeline) = ryeos_app::temp_dir_guard::create_admitted_input_workspace(
-                cache,
-                "T-00000000-0000-0000-0000-000000000067",
-            )
-            .unwrap();
-            std::fs::create_dir_all(path.join(".ai/knowledge")).unwrap();
-            std::fs::write(path.join("README.md"), b"candidate").unwrap();
-            prepare_sparse_input_mount_target(
-                lifeline.owned_scratch_root().unwrap(),
-                ".ai/tools/ryeos/core/integrate",
-                ryeos_engine::external_content::ExternalContentKind::Tree,
-            )
-            .unwrap();
-            let baseline = lifeline
-                .owned_scratch_root()
-                .unwrap()
-                .inventory_tree_bounded(INTEGRATION_VIEW_BUDGET, INTEGRATION_VIEW_MAX_BYTES)
-                .unwrap();
-            lifeline.install_prepared_view_baseline(baseline).unwrap();
-            (path, Arc::new(lifeline))
-        };
+        let view = prepared_integration_view;
 
         let cache = tempfile::tempdir().unwrap();
         let (path, lifeline) = view(cache.path());
@@ -5252,15 +5421,7 @@ pub(crate) fn prepare_process_inputs(
         let root = lifeline
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("candidate integration view lost its owner"))?;
-        let baseline = root
-            .owned_scratch_root()?
-            .inventory_tree_bounded(INTEGRATION_VIEW_BUDGET, INTEGRATION_VIEW_MAX_BYTES)
-            .map_err(|error| {
-                anyhow::Error::new(CandidateIntegrationWrapperWrote::InventoryFailed).context(
-                    format!("inventory the prepared candidate integration view: {error:#}"),
-                )
-            })?;
-        root.install_prepared_view_baseline(baseline)?;
+        install_integration_view_baseline(root, INTEGRATION_VIEW_BOUNDS)?;
     }
     let isolation_immutable_project = if isolation_project_authority
         == ryeos_engine::isolation::IsolationProjectAuthority::ReadOnly
@@ -6913,12 +7074,7 @@ pub async fn run_and_wait(
 
     // The whole process tree has settled (settle_after_reap above): only now
     // is the view compared, so no descendant writes after the check.
-    if let Some(refusal) = integration_view_refusal(guard.process_input_dir.as_ref()) {
-        guard.fail_thread_with_error(CANDIDATE_INTEGRATION_WRAPPER_WROTE, refusal.failure());
-        guard.cleanup();
-        return Err(anyhow::Error::new(refusal));
-    }
-    let candidate_integration_completion = record_candidate_integration_process_completion(
+    let candidate_integration_completion = match settle_candidate_integration_completion(
         &state,
         &running.thread_id,
         params
@@ -6926,7 +7082,15 @@ pub async fn run_and_wait(
             .candidate_evaluation_scope()
             .map(|scope| scope.authority()),
         &completion,
-    )?;
+        guard.process_input_dir.as_ref(),
+    )? {
+        Ok(fact) => fact,
+        Err(refusal) => {
+            guard.fail_thread_with_error(CANDIDATE_INTEGRATION_WRAPPER_WROTE, refusal.failure());
+            guard.cleanup();
+            return Err(anyhow::Error::new(refusal));
+        }
+    };
 
     if !state.state_store.process_attachment_admission_is_open() {
         let _ = state.state_store.reset_resume_attempts(&running.thread_id);
@@ -8450,44 +8614,44 @@ async fn dispatch_detached_bg_task(
         Ok(mut completion) => {
             record_deadline_cut(&mut completion, bg_deadline_cut);
             // The whole process tree settled above (settle_after_reap).
-            if let Some(refusal) = integration_view_refusal(bg_process_input_dir.as_ref()) {
-                tracing::error!(thread_id = %bg_thread_id, %refusal, "candidate integration refused");
-                let _ = fail_thread_static_owned_with_error(
-                    &bg_state,
-                    &bg_thread_id,
-                    CANDIDATE_INTEGRATION_WRAPPER_WROTE,
-                    refusal.failure(),
-                    None,
-                    &launch_owner,
-                );
-                drop(bg_temp_dir.take());
-                return;
-            }
-            let candidate_integration_completion =
-                match record_candidate_integration_process_completion(
-                    &bg_state,
-                    &bg_thread_id,
-                    bg_candidate_operation_authority.as_ref(),
-                    &completion,
-                ) {
-                    Ok(fact) => fact,
-                    Err(error) => {
-                        tracing::error!(
-                            phase = log_phase,
-                            thread_id = %bg_thread_id,
-                            %error,
-                            "candidate integration completion could not be journaled"
-                        );
-                        let _ = fail_thread_static_owned(
-                            &bg_state,
-                            &bg_thread_id,
-                            "candidate_integration_completion_invalid",
-                            &launch_owner,
-                        );
-                        drop(bg_temp_dir.take());
-                        return;
-                    }
-                };
+            let candidate_integration_completion = match settle_candidate_integration_completion(
+                &bg_state,
+                &bg_thread_id,
+                bg_candidate_operation_authority.as_ref(),
+                &completion,
+                bg_process_input_dir.as_ref(),
+            ) {
+                Ok(Err(refusal)) => {
+                    tracing::error!(thread_id = %bg_thread_id, %refusal, "candidate integration refused");
+                    let _ = fail_thread_static_owned_with_error(
+                        &bg_state,
+                        &bg_thread_id,
+                        CANDIDATE_INTEGRATION_WRAPPER_WROTE,
+                        refusal.failure(),
+                        None,
+                        &launch_owner,
+                    );
+                    drop(bg_temp_dir.take());
+                    return;
+                }
+                Ok(Ok(fact)) => fact,
+                Err(error) => {
+                    tracing::error!(
+                        phase = log_phase,
+                        thread_id = %bg_thread_id,
+                        %error,
+                        "candidate integration completion could not be journaled"
+                    );
+                    let _ = fail_thread_static_owned(
+                        &bg_state,
+                        &bg_thread_id,
+                        "candidate_integration_completion_invalid",
+                        &launch_owner,
+                    );
+                    drop(bg_temp_dir.take());
+                    return;
+                }
+            };
             if !bg_state.state_store.process_attachment_admission_is_open() {
                 let _ = bg_state.state_store.reset_resume_attempts(&bg_thread_id);
                 release_tree_publication(
@@ -8932,12 +9096,39 @@ async fn dispatch_detached_bg_task(
 /// Outcome code of a candidate integration whose wrapper changed its
 /// admitted-input view, or whose view could not be inventoried.
 const CANDIDATE_INTEGRATION_WRAPPER_WROTE: &str = "candidate_integration_wrapper_wrote";
-const INTEGRATION_VIEW_BUDGET: lillux::DirectoryTraversalBudget =
-    lillux::DirectoryTraversalBudget {
+/// The bounds a candidate integration's view is inventoried within, at
+/// baseline and at exit. Exceeding either refuses the integration.
+#[derive(Clone, Copy)]
+struct IntegrationViewBounds {
+    budget: lillux::DirectoryTraversalBudget,
+    max_bytes: u64,
+}
+
+const INTEGRATION_VIEW_BOUNDS: IntegrationViewBounds = IntegrationViewBounds {
+    budget: lillux::DirectoryTraversalBudget {
         max_entries: 200_000,
         max_depth: 256,
-    };
-const INTEGRATION_VIEW_MAX_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+    },
+    max_bytes: 64 * 1024 * 1024 * 1024,
+};
+
+/// Inventory the prepared view (its generation plus the exact mount
+/// targets) before the process exists and install it as the baseline. A view
+/// that cannot be inventoried within `bounds` refuses the integration.
+fn install_integration_view_baseline(
+    root: &TempDirGuard,
+    bounds: IntegrationViewBounds,
+) -> Result<()> {
+    let baseline = root
+        .owned_scratch_root()?
+        .inventory_tree_bounded(bounds.budget, bounds.max_bytes)
+        .map_err(|error| {
+            anyhow::Error::new(CandidateIntegrationWrapperWrote::InventoryFailed).context(format!(
+                "inventory the prepared candidate integration view: {error:#}"
+            ))
+        })?;
+    root.install_prepared_view_baseline(baseline)
+}
 
 /// Why a candidate integration was refused at its view check. Fail closed:
 /// an inventory that cannot be taken refuses like a write.
@@ -8969,11 +9160,18 @@ impl CandidateIntegrationWrapperWrote {
 fn integration_view_refusal(
     view: Option<&Arc<TempDirGuard>>,
 ) -> Option<CandidateIntegrationWrapperWrote> {
+    integration_view_refusal_within(view, INTEGRATION_VIEW_BOUNDS)
+}
+
+fn integration_view_refusal_within(
+    view: Option<&Arc<TempDirGuard>>,
+    bounds: IntegrationViewBounds,
+) -> Option<CandidateIntegrationWrapperWrote> {
     let view = view?;
     let baseline = view.prepared_view_baseline()?;
-    let after = view.owned_scratch_root().and_then(|root| {
-        root.inventory_tree_bounded(INTEGRATION_VIEW_BUDGET, INTEGRATION_VIEW_MAX_BYTES)
-    });
+    let after = view
+        .owned_scratch_root()
+        .and_then(|root| root.inventory_tree_bounded(bounds.budget, bounds.max_bytes));
     match after {
         Ok(after) => lillux::first_inventory_difference(baseline, &after)
             .map(CandidateIntegrationWrapperWrote::Changed),
