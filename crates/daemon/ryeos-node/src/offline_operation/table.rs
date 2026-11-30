@@ -539,6 +539,32 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.bundle-release.abandon-record",
+        // Local operator only: it releases CAS roots a release run holds, so
+        // no delegation can cover it.
+        authority_bearing: true,
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: handlers::validate_abandon_release_record,
+        handler: Handler::EffectThenReceipt(handlers::abandon_release_record),
+        recovery: Recovery {
+            record: "the abandoned bundle-release records directory, which keeps the moved record under its own name",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a rerun after the move finds the record already kept in the abandoned directory and reports it without moving anything; a rerun before the move moves the same record",
+        },
+    },
+    OperationSpec {
         id: "node.capacity.reissue",
         authority_bearing: true,
         local_signer_only: true,
@@ -1678,10 +1704,11 @@ mod tests {
             "node.project.unregister",
             "node.key.link",
             "node.key.unlink",
+            "node.bundle-release.abandon-record",
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 37);
+        assert_eq!(operations().len(), 38);
     }
 
     #[test]
