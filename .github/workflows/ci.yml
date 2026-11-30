@@ -17,7 +17,7 @@ on:
         default: true
         type: boolean
       merge_gates:
-        description: "Branch pre-merge mode: run the gate jobs only. Always: classify, static policy, rust-policy, browser-policy, secrets and ui-assets. By what the branch changes: ui-gate (a UI-only branch), or touched-tests (the changed crates' tests) and e2e-archive with e2e-shard (the daemon e2e binaries crates/bin/daemon/tests/e2e-coverage.toml selects), and, when a changed path matches a [full_ci.<suite>] list in that map, the process-scope jobs (bundles, process-scope-native, process-scope-e2e) or the crash qualification chain (bundles, crash-archive, crash-phase), which take hours. Skipped: bundle refresh, the workspace test archive and shards, the scheduler compositions. Full tests run on next after merge."
+        description: "Branch pre-merge mode: run the gate jobs only. Always: classify, static policy, rust-policy, browser-policy, secrets, ui-assets and dockerfile-apt-retry. By what the branch changes: ui-gate (a UI-only branch), or touched-tests (the changed crates' tests) and e2e-archive with e2e-shard (the daemon e2e binaries crates/bin/daemon/tests/e2e-coverage.toml selects), and, when a changed path matches a [full_ci.<suite>] list in that map, the process-scope jobs (bundles, process-scope-native, process-scope-e2e) or the crash qualification chain (bundles, crash-archive, crash-phase), which take hours. Skipped: bundle refresh, the workspace test archive and shards, the scheduler compositions. Full tests run on next after merge."
         required: true
         default: false
         type: boolean
