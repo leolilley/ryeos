@@ -445,6 +445,34 @@ fn every_shipped_profile_declares_the_host_classes_its_composition_runs_on() {
     }
 }
 
+#[test]
+fn a_hosted_only_profile_carries_no_ui_bundle_except_member() {
+    let mut checked = 0;
+    for name in profile_names() {
+        let profile = load_profile(&name);
+        let classes: Vec<&str> = host_classes(&profile)
+            .keys()
+            .map(|key| key.as_str().unwrap())
+            .collect();
+        if classes != ["hosted"] {
+            continue;
+        }
+        checked += 1;
+        let hosts_ui = profile["exact_bundles"]
+            .as_sequence()
+            .expect("exact_bundles")
+            .iter()
+            .any(|bundle| bundle.as_str() == Some("ryeos-ui"));
+        // The member profile serves the member's UI seat.
+        assert_eq!(
+            hosts_ui,
+            name == "member",
+            "{name}: ryeos-ui in exact_bundles"
+        );
+    }
+    assert!(checked > 0, "no hosted-only profile was checked");
+}
+
 fn class_lane(profile: &serde_yaml::Value, class: &str) -> (String, bool) {
     let entry = host_classes(profile)
         .get(class)

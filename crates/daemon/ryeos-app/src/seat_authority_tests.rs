@@ -160,12 +160,27 @@ fn absent() -> LogicalProject {
     LogicalProject::Absent(LogicalProjectAbsence::NotRegistered)
 }
 
-fn reader(key: &str, seat_project: SeatProjectState) -> ThreadReader {
-    ThreadReader {
-        key: key.to_string(),
-        seat_project,
-        project_authored_source: false,
-    }
+/// A seat reader built the only way a seat reader is built: through its
+/// sealed binding. `seat` names the state wanted; only states a sealed
+/// binding can produce are accepted.
+fn reader(key: &str, seat: SeatProjectState) -> ThreadReader {
+    sealed_reader(key, seat, false)
+}
+
+fn sealed_reader(key: &str, seat: SeatProjectState, project_authored: bool) -> ThreadReader {
+    let (bound, sealed) = match &seat {
+        SeatProjectState::Projectless => (false, absent()),
+        SeatProjectState::Stated(identity) => (true, LogicalProject::Stated(identity.clone())),
+        SeatProjectState::Absent(SeatProjectAbsence::Unregistered) => (true, absent()),
+        SeatProjectState::Absent(SeatProjectAbsence::NoProjectName) => (
+            true,
+            LogicalProject::Absent(LogicalProjectAbsence::NoProjectName),
+        ),
+        other => panic!("a sealed seat binding never states {other:?}"),
+    };
+    let reader = ThreadReader::for_sealed_seat(key, bound, &sealed, project_authored);
+    assert_eq!(reader.seat_project, seat);
+    reader
 }
 
 /// The hole this closes: B's seat bound to A's checkout path read every
@@ -258,7 +273,7 @@ fn an_absent_seat_reads_stated_threads_its_key_launched() {
         live("/work/alpha", LogicalProject::Stated(alpha.clone())),
     );
     for absence in [
-        SeatProjectAbsence::CheckoutNameChanged,
+        SeatProjectAbsence::NoProjectName,
         SeatProjectAbsence::Unregistered,
     ] {
         let seat = SeatProjectState::Absent(absence);
@@ -277,7 +292,7 @@ fn an_absent_seat_reads_stated_threads_its_key_launched() {
         &k.alpha_root,
         live("/work/alpha", LogicalProject::Stated(alpha)),
     );
-    let seat = SeatProjectState::Absent(SeatProjectAbsence::CheckoutNameChanged);
+    let seat = SeatProjectState::Absent(SeatProjectAbsence::NoProjectName);
     assert!(!reader(&k.alpha_root, seat.clone()).admits(&k.trust, &before_rotation));
     assert!(!reader(&k.alpha_now, seat).admits(&k.trust, &before_rotation));
 }
@@ -314,11 +329,7 @@ fn unstated_threads_are_read_by_their_active_launcher_only() {
 fn a_project_authored_source_is_confined_to_its_seat_project() {
     let k = keys();
     let alpha = project(&k.alpha, "alpha");
-    let source = ThreadReader {
-        key: k.alpha_now.clone(),
-        seat_project: SeatProjectState::Stated(alpha.clone()),
-        project_authored_source: true,
-    };
+    let source = sealed_reader(&k.alpha_now, SeatProjectState::Stated(alpha.clone()), true);
     assert!(source.admits(
         &k.trust,
         &subject(
@@ -340,10 +351,7 @@ fn a_project_authored_source_is_confined_to_its_seat_project() {
             "{authority:?}"
         );
     }
-    let projectless_source = ThreadReader {
-        seat_project: SeatProjectState::Projectless,
-        ..source
-    };
+    let projectless_source = sealed_reader(&k.alpha_now, SeatProjectState::Projectless, true);
     assert!(!projectless_source.admits(
         &k.trust,
         &subject(
@@ -434,18 +442,22 @@ fn live_outcomes_map_to_seat_states() {
     let alpha = project(&k.alpha, "alpha");
     let renamed = project(&k.alpha, "renamed");
     assert_eq!(
-        seat_state_from_outcome(&alpha, LiveSignerOutcome::Stated(alpha.clone())),
+        seat_state_from_outcome(Some(&alpha), LiveSignerOutcome::Stated(alpha.clone())).unwrap(),
         SeatProjectState::Stated(alpha.clone())
     );
     assert_eq!(
-        seat_state_from_outcome(&alpha, LiveSignerOutcome::Stated(renamed.clone())),
+        seat_state_from_outcome(Some(&alpha), LiveSignerOutcome::Stated(renamed.clone())).unwrap(),
         SeatProjectState::Absent(SeatProjectAbsence::Unregistered)
     );
+    // A checkout sealed with no identity states whatever it is registered as.
+    assert_eq!(
+        seat_state_from_outcome(None, LiveSignerOutcome::Stated(renamed.clone())).unwrap(),
+        SeatProjectState::Stated(renamed.clone())
+    );
+    // The registration-only judgement never answers no_live_write; a seat
+    // refuses it rather than folding it into another state.
+    assert!(seat_state_from_outcome(Some(&alpha), LiveSignerOutcome::NoLiveWrite).is_err());
     for (outcome, absence) in [
-        (
-            LiveSignerOutcome::NoLiveWrite,
-            SeatProjectAbsence::Unregistered,
-        ),
         (
             LiveSignerOutcome::NotRegistered,
             SeatProjectAbsence::Unregistered,
@@ -468,7 +480,7 @@ fn live_outcomes_map_to_seat_states() {
         ),
     ] {
         assert_eq!(
-            seat_state_from_outcome(&alpha, outcome),
+            seat_state_from_outcome(Some(&alpha), outcome).unwrap(),
             SeatProjectState::Absent(absence)
         );
     }
@@ -493,5 +505,28 @@ fn live_outcomes_map_to_seat_states() {
             &LogicalProject::Absent(LogicalProjectAbsence::Projectless)
         ),
         SeatProjectState::Projectless
+    );
+}
+
+/// A signed key's reader is exactly the value the operator's seat read as
+/// before readers could only be built here: its `fp:` key, no seat project,
+/// not a project-authored source.
+#[test]
+fn a_signed_key_reads_as_its_key_with_no_seat() {
+    let key = format!("fp:{}", "c3".repeat(32));
+    let reader = ThreadReader::for_signed_key(&key);
+    assert_eq!(reader.key.as_bytes(), key.as_bytes());
+    assert_eq!(reader.seat_project, SeatProjectState::Projectless);
+    assert!(!reader.project_authored_source);
+}
+
+/// A bare fingerprint is read in its `fp:` form, the form thread subjects
+/// and owners name keys in.
+#[test]
+fn a_bare_fingerprint_is_normalised_to_its_fp_form() {
+    let bare = "c3".repeat(32);
+    assert_eq!(
+        ThreadReader::for_signed_key(&bare),
+        ThreadReader::for_signed_key(&format!("fp:{bare}"))
     );
 }

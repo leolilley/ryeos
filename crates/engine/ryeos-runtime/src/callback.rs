@@ -125,6 +125,38 @@ pub enum CallbackError {
     Transport(#[from] anyhow::Error),
 }
 
+/// What `runtime.get_delegate` answers for a child the caller started: the
+/// daemon's terminal record (`status`, `outcome_code`), never the child's own
+/// words outside `result_text`, which is bounded and quoted data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DelegateRead {
+    pub child_thread_id: String,
+    pub status: String,
+    /// True once the child reached an end (not `continued`).
+    pub settled: bool,
+    pub outcome_code: Option<String>,
+    pub result_text: String,
+    pub truncated: bool,
+}
+
+/// The code `runtime.get_delegate` answers for a child the caller did not start.
+pub const NOT_YOUR_CHILD_CODE: &str = "not_your_child";
+
+impl DelegateRead {
+    /// Decode the daemon's answer; a refusal carries its code.
+    pub fn from_response(value: Value) -> Result<Self, String> {
+        if let Some(code) = value
+            .get("error")
+            .and_then(|error| error.get("code"))
+            .and_then(Value::as_str)
+        {
+            return Err(code.to_string());
+        }
+        serde_json::from_value(value).map_err(|error| format!("malformed delegate read: {error}"))
+    }
+}
+
 pub const RUNTIME_ACTION_OUTCOME_UNKNOWN_CODE: &str = "runtime_action_outcome_unknown";
 pub const RUNTIME_ACTION_RESULT_UNAVAILABLE_CODE: &str = "runtime_action_result_unavailable";
 
@@ -1061,6 +1093,17 @@ pub trait RuntimeCallbackAPI: Send + Sync {
 
     async fn get_thread(&self, thread_id: &str) -> Result<Value, CallbackError>;
 
+    /// The terminal state of a child this thread started detached
+    /// (`runtime.get_delegate`). The default is a refusal, so a client that
+    /// does not speak to the daemon answers nothing rather than a guess.
+    async fn get_delegate(&self, _child_thread_id: &str) -> Result<Value, CallbackError> {
+        Err(CallbackError::ActionFailed {
+            code: "get_delegate_unsupported".to_string(),
+            message: "this callback client cannot read a delegate".to_string(),
+            retryable: false,
+        })
+    }
+
     /// Machine continuation handoff: the running source was cut off by a limit
     /// mid-task and asks the daemon to spawn + launch a chain-fold successor.
     /// Autonomous by construction — carries no reason/gate/mode, only an
@@ -1462,6 +1505,25 @@ mod tests {
         );
         assert!(long.validate().is_ok());
         assert_eq!(long.summary.chars().count(), 4_096);
+    }
+
+    #[test]
+    fn a_delegate_read_decodes_the_daemons_answer_and_its_refusal() {
+        let read = DelegateRead::from_response(json!({
+            "child_thread_id": "T-child",
+            "status": "completed",
+            "settled": true,
+            "outcome_code": "success",
+            "result_text": "done",
+            "truncated": false,
+        }))
+        .unwrap();
+        assert!(read.settled && read.outcome_code.as_deref() == Some("success"));
+        assert_eq!(
+            DelegateRead::from_response(json!({"error": {"code": "not_your_child"}})),
+            Err(NOT_YOUR_CHILD_CODE.to_string())
+        );
+        assert!(DelegateRead::from_response(json!({"status": "completed"})).is_err());
     }
 
     #[test]

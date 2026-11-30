@@ -120,7 +120,7 @@ async fn pull(b: &DaemonHarness, url: &str, node: &str, expect: &str) -> (u16, V
     service(
         b,
         "service:bundle/pull",
-        json!({ "url": url, "node": node, "expect": expect }),
+        json!({ "source": url, "node": node, "expect": expect }),
     )
     .await
 }
@@ -422,14 +422,33 @@ fn assert_nothing_staged(b: &DaemonHarness) {
     );
 }
 
+/// Every stage record on the node.
+fn stage_records(b: &DaemonHarness) -> Vec<std::path::PathBuf> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.file_name().is_some_and(|name| name == "stage.record") {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&b.state_path.join(".ai/state/bundle-staging"), &mut out);
+    out
+}
+
 async fn pull_by_name(b: &DaemonHarness, version: &str) -> (u16, Value) {
     service(
         b,
         "service:bundle/pull",
         json!({
-            "registry": REGISTRY,
-            "bundle": BUNDLE,
-            "version": version,
+            "source": format!("{BUNDLE}@{version}"),
+            "from": REGISTRY,
         }),
     )
     .await
@@ -454,6 +473,16 @@ async fn a_pull_by_name_and_version_through_a_pinned_registry_stages_the_bundle(
     assert_eq!(result["registry"], REGISTRY, "{staged:#}");
     assert!(result["index_sequence"].is_u64(), "{staged:#}");
     assert_eq!(result["index_entry_id"], publication.id, "{staged:#}");
+    // The node-signed stage record carries the index position, so apply can
+    // put it in the lane marker.
+    let sequence = result["index_sequence"].as_u64().unwrap();
+    let records = stage_records(&b);
+    assert_eq!(records.len(), 1, "{records:?}");
+    let record = std::fs::read_to_string(&records[0]).unwrap();
+    assert!(
+        record.contains(&format!("\"index_sequence\":{sequence}")),
+        "{record}"
+    );
     assert!(
         high_water_file(&b).is_file(),
         "the pull did not record the index high-water"
@@ -544,12 +573,10 @@ async fn a_pull_by_name_with_both_forms_is_refused() {
         &b,
         "service:bundle/pull",
         json!({
-            "url": publication.url,
+            "source": publication.url,
             "node": format!("fp:{}", publication.node_fingerprint),
             "expect": publication.record_hash,
-            "registry": REGISTRY,
-            "bundle": BUNDLE,
-            "version": publication.version,
+            "from": REGISTRY,
         }),
     )
     .await;
@@ -561,4 +588,47 @@ async fn a_pull_by_name_with_both_forms_is_refused() {
         "{refused:#}"
     );
     assert_nothing_staged(&b);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_by_name_without_from_on_a_node_pinning_two_registries_is_refused_naming_them() {
+    let (a, a_fixture) = start_publisher().await;
+    let publication = publish_on(&a, &a_fixture).await;
+    let registry_url = format!("http://{}", a.bind);
+    let fingerprint = publication.node_fingerprint.clone();
+    let (b, _b_fixture) =
+        DaemonHarness::start_fast_core_knowledge_with_node_and_user_keys_and_plant(
+            puller_node_key(),
+            SigningKey::from_bytes(&[0x5c; 32]),
+            move |app_root, _, _| {
+                for name in [REGISTRY, "mirror"] {
+                    ryeos_api::registry_pin::write_registry_pin(
+                        app_root,
+                        &puller_node_key(),
+                        name,
+                        &registry_url,
+                        &fingerprint,
+                    )?;
+                }
+                Ok(())
+            },
+        )
+        .await
+        .expect("start the pulling node with two registry pins");
+
+    let (status, refused) = service(
+        &b,
+        "service:bundle/pull",
+        json!({ "source": format!("{BUNDLE}@{}", publication.version) }),
+    )
+    .await;
+    assert_eq!(status, 422, "{refused:#}");
+    let text = refused.to_string();
+    assert!(text.contains("registry_choice_required"), "{refused:#}");
+    assert!(text.contains(&format!("mirror, {REGISTRY}")), "{refused:#}");
+    assert_nothing_staged(&b);
+    assert!(
+        !high_water_file(&b).exists(),
+        "a refused choice fetched an index"
+    );
 }
