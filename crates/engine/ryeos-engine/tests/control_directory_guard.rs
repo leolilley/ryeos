@@ -11,6 +11,11 @@
 //! Binaries are checked too, for the path form only. `ryeosd` and the CLI
 //! carry the old name once, on purpose, to refuse a root that has only it, so
 //! a built binary may hold the bare name but never a path through it.
+//!
+//! Blind spots: symlinks are not followed (a link's target is not read, and
+//! a linked directory is not walked), and compressed or packed content
+//! (archives, compressed bundle payloads) is scanned only as its raw bytes,
+//! so a path inside it is not seen.
 
 use std::path::{Path, PathBuf};
 
