@@ -2896,7 +2896,7 @@ mod tests {
         )
     }
 
-    fn refusal_code(error: &anyhow::Error) -> Option<String> {
+    fn handler_code(error: &anyhow::Error) -> Option<String> {
         ryeos_app::handler_error::extract_handler_error(error).map(|error| match error {
             crate::handler_error::HandlerError::Structured { code, .. } => code,
             _ => String::new(),
@@ -2912,7 +2912,7 @@ mod tests {
         let error =
             install_requiring(tmp.path(), &identity, &trust, &["notes"], false, false).unwrap_err();
         assert_eq!(
-            refusal_code(&error).as_deref(),
+            handler_code(&error).as_deref(),
             Some(ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE),
             "{error:#}"
         );
@@ -2933,7 +2933,7 @@ mod tests {
         let error =
             install_requiring(tmp.path(), &identity, &trust, &["notes"], true, false).unwrap_err();
         assert_eq!(
-            refusal_code(&error).as_deref(),
+            handler_code(&error).as_deref(),
             Some(ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE),
             "{error:#}"
         );
@@ -2953,7 +2953,7 @@ mod tests {
 
         let error = install_requiring(tmp.path(), &identity, &trust, &[], false, true).unwrap_err();
         assert_eq!(
-            refusal_code(&error).as_deref(),
+            handler_code(&error).as_deref(),
             Some(ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE),
             "{error:#}"
         );

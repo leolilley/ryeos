@@ -678,7 +678,8 @@ async fn a_native_bundle_requiring_a_publication_bundle_holds_back_its_pull_and_
 
     // The stage pulled before the native install is refused at apply, by the
     // install's check under the registry lock, and nothing is installed.
-    let result = apply(&mut b, &arguments(&b, BUNDLE, &digest)).await;
+    let request = arguments(&b, BUNDLE, &digest);
+    let result = apply(&mut b, &request).await;
     assert_eq!(result["outcome"], "refused", "{result:#}");
     assert_eq!(result["code"], "lane_refused", "{result:#}");
     let detail = result["detail"].as_str().expect("detail");
