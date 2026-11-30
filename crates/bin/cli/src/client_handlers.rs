@@ -1231,131 +1231,6 @@ fn local_error(error: impl std::fmt::Display) -> CliError {
     local(error.to_string())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn endorse_flags_accept_one_value_or_a_list() {
-        assert!(text_list(None, "item").unwrap().is_empty());
-        assert_eq!(
-            text_list(Some(&json!("view:a")), "item").unwrap(),
-            vec!["view:a".to_owned()]
-        );
-        assert_eq!(
-            text_list(Some(&json!(["view:a", "view:b"])), "item").unwrap(),
-            vec!["view:a".to_owned(), "view:b".to_owned()]
-        );
-        assert!(text_list(Some(&json!([1])), "item").is_err());
-        assert!(text_list(Some(&json!(true)), "item").is_err());
-    }
-
-    #[tokio::test]
-    async fn endorse_refuses_a_mix_of_items_and_standing_before_touching_the_node() {
-        let project = tempfile::tempdir().unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let path = project.path().to_str().unwrap();
-        for parameters in [
-            json!({ "project_path": path }),
-            json!({ "project_path": path, "standing": true, "item": ["view:a"], "kind": ["view"] }),
-            json!({ "project_path": path, "standing": true }),
-            json!({ "project_path": path, "item": ["view:a"], "kind": ["view"] }),
-            json!({ "project_path": path, "item": ["view:a"], "lifetime_secs": 5 }),
-            json!({ "project_path": path, "standing": true, "kind": ["view"], "lifetime_secs": 0 }),
-            // A standing endorsement must end.
-            json!({ "project_path": path, "standing": true, "kind": ["knowledge"] }),
-        ] {
-            let console = crate::tty::Console::new(crate::tty::TerminalCapabilities::plain(80));
-            let error = endorse_items(root.path(), &console, &parameters)
-                .await
-                .unwrap_err();
-            assert!(
-                matches!(error, CliError::Local { .. }),
-                "{parameters}: {error:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn artifact_hash_requires_lowercase_sha256() {
-        validate_blob_hash(&"a".repeat(64)).unwrap();
-        assert!(validate_blob_hash(&"A".repeat(64)).is_err());
-        assert!(validate_blob_hash("abc").is_err());
-        assert!(validate_blob_hash(&"g".repeat(64)).is_err());
-    }
-
-    #[test]
-    fn artifact_destination_rejects_ambiguous_text() {
-        assert!(absolute_destination("").is_err());
-        assert!(absolute_destination(" result.bin").is_err());
-        assert!(absolute_destination("result\nbin").is_err());
-        assert!(absolute_destination("result.bin").unwrap().is_absolute());
-    }
-
-    fn unsigned_testimony(issuer: &str, claim: &str) -> ryeos_state::objects::Attestation {
-        ryeos_state::objects::Attestation::unsigned(
-            "a".repeat(64),
-            claim.to_owned(),
-            "ryeos.remote_qualification_testimony.v1".to_owned(),
-            "2026-11-15T00:00:00Z".to_owned(),
-            Some("2026-11-16T00:00:00Z".to_owned()),
-            json!({}),
-        )
-        .for_issuer(issuer)
-        .unwrap()
-    }
-
-    #[tokio::test]
-    async fn a_change_is_announced_only_to_a_node_that_is_running() {
-        // No node runs under a fresh directory: the announcement is skipped and
-        // says so, and nothing is raised, because the change is already made.
-        if std::env::var_os("RYEOSD_URL").is_some() {
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        let outcome = announce_revised(
-            root.path(),
-            json!({ "project_path": "/nowhere", "item_refs": ["graph:a/b"] }),
-        )
-        .await;
-        assert_eq!(outcome["status"], "skipped", "{outcome}");
-        assert_eq!(outcome["reason"], "the node is not running", "{outcome}");
-    }
-
-    #[test]
-    fn the_cli_signs_only_the_testimony_it_asked_for() {
-        let operator = "b".repeat(64);
-        let check = |testimony: &ryeos_state::objects::Attestation| {
-            check_prepared_testimony(
-                testimony,
-                &operator,
-                &"c".repeat(64),
-                "config:test/policy",
-                None,
-            )
-            .unwrap_err()
-            .to_string()
-        };
-
-        // Already signed by someone.
-        let mut signed = unsigned_testimony(&operator, "qualification_testimony");
-        signed.signature = "AAAA".to_owned();
-        assert!(check(&signed).contains("already signed"));
-
-        // Another issuer than the key this CLI holds.
-        let other = unsigned_testimony(&"d".repeat(64), "qualification_testimony");
-        assert!(check(&other).contains("another issuer"));
-
-        // Not a remote qualification testimony at all.
-        let wrong_claim = unsigned_testimony(&operator, "something_else");
-        assert!(check(&wrong_claim).contains("not a remote qualification testimony"));
-
-        // A body that is not a testimony body is never signed.
-        let hollow = unsigned_testimony(&operator, "qualification_testimony");
-        assert!(check(&hollow).contains("testimony body is invalid"));
-    }
-}
-
 /// `ryeos thread verify-attestation <thread_id> [--node fp:<hex>]`: fetch a
 /// thread's attestation and verify it against a pinned node fingerprint. The
 /// pin is `--node`, or the served node key when the caller's node registry
@@ -1512,4 +1387,129 @@ fn decode_ed25519_key(text: &str) -> Result<lillux::crypto::VerifyingKey, CliErr
         .map_err(|_| local("the node's signing key is not 32 bytes"))?;
     lillux::crypto::VerifyingKey::from_bytes(&bytes)
         .map_err(|error| local(format!("the node's signing key is invalid: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endorse_flags_accept_one_value_or_a_list() {
+        assert!(text_list(None, "item").unwrap().is_empty());
+        assert_eq!(
+            text_list(Some(&json!("view:a")), "item").unwrap(),
+            vec!["view:a".to_owned()]
+        );
+        assert_eq!(
+            text_list(Some(&json!(["view:a", "view:b"])), "item").unwrap(),
+            vec!["view:a".to_owned(), "view:b".to_owned()]
+        );
+        assert!(text_list(Some(&json!([1])), "item").is_err());
+        assert!(text_list(Some(&json!(true)), "item").is_err());
+    }
+
+    #[tokio::test]
+    async fn endorse_refuses_a_mix_of_items_and_standing_before_touching_the_node() {
+        let project = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let path = project.path().to_str().unwrap();
+        for parameters in [
+            json!({ "project_path": path }),
+            json!({ "project_path": path, "standing": true, "item": ["view:a"], "kind": ["view"] }),
+            json!({ "project_path": path, "standing": true }),
+            json!({ "project_path": path, "item": ["view:a"], "kind": ["view"] }),
+            json!({ "project_path": path, "item": ["view:a"], "lifetime_secs": 5 }),
+            json!({ "project_path": path, "standing": true, "kind": ["view"], "lifetime_secs": 0 }),
+            // A standing endorsement must end.
+            json!({ "project_path": path, "standing": true, "kind": ["knowledge"] }),
+        ] {
+            let console = crate::tty::Console::new(crate::tty::TerminalCapabilities::plain(80));
+            let error = endorse_items(root.path(), &console, &parameters)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, CliError::Local { .. }),
+                "{parameters}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn artifact_hash_requires_lowercase_sha256() {
+        validate_blob_hash(&"a".repeat(64)).unwrap();
+        assert!(validate_blob_hash(&"A".repeat(64)).is_err());
+        assert!(validate_blob_hash("abc").is_err());
+        assert!(validate_blob_hash(&"g".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn artifact_destination_rejects_ambiguous_text() {
+        assert!(absolute_destination("").is_err());
+        assert!(absolute_destination(" result.bin").is_err());
+        assert!(absolute_destination("result\nbin").is_err());
+        assert!(absolute_destination("result.bin").unwrap().is_absolute());
+    }
+
+    fn unsigned_testimony(issuer: &str, claim: &str) -> ryeos_state::objects::Attestation {
+        ryeos_state::objects::Attestation::unsigned(
+            "a".repeat(64),
+            claim.to_owned(),
+            "ryeos.remote_qualification_testimony.v1".to_owned(),
+            "2026-11-15T00:00:00Z".to_owned(),
+            Some("2026-11-16T00:00:00Z".to_owned()),
+            json!({}),
+        )
+        .for_issuer(issuer)
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_change_is_announced_only_to_a_node_that_is_running() {
+        // No node runs under a fresh directory: the announcement is skipped and
+        // says so, and nothing is raised, because the change is already made.
+        if std::env::var_os("RYEOSD_URL").is_some() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let outcome = announce_revised(
+            root.path(),
+            json!({ "project_path": "/nowhere", "item_refs": ["graph:a/b"] }),
+        )
+        .await;
+        assert_eq!(outcome["status"], "skipped", "{outcome}");
+        assert_eq!(outcome["reason"], "the node is not running", "{outcome}");
+    }
+
+    #[test]
+    fn the_cli_signs_only_the_testimony_it_asked_for() {
+        let operator = "b".repeat(64);
+        let check = |testimony: &ryeos_state::objects::Attestation| {
+            check_prepared_testimony(
+                testimony,
+                &operator,
+                &"c".repeat(64),
+                "config:test/policy",
+                None,
+            )
+            .unwrap_err()
+            .to_string()
+        };
+
+        // Already signed by someone.
+        let mut signed = unsigned_testimony(&operator, "qualification_testimony");
+        signed.signature = "AAAA".to_owned();
+        assert!(check(&signed).contains("already signed"));
+
+        // Another issuer than the key this CLI holds.
+        let other = unsigned_testimony(&"d".repeat(64), "qualification_testimony");
+        assert!(check(&other).contains("another issuer"));
+
+        // Not a remote qualification testimony at all.
+        let wrong_claim = unsigned_testimony(&operator, "something_else");
+        assert!(check(&wrong_claim).contains("not a remote qualification testimony"));
+
+        // A body that is not a testimony body is never signed.
+        let hollow = unsigned_testimony(&operator, "qualification_testimony");
+        assert!(check(&hollow).contains("testimony body is invalid"));
+    }
 }
