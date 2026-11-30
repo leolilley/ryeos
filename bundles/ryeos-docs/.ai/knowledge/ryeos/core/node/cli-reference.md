@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T15:52:51Z:07db801372138583030f61141fcf0d018147a9c3e397508ec5afaee6a7a4ec98:GALugbi7JG0i16jpll5ath9ED2I0UuAETUnDMX9hmZOJfctrEthqaPqIUxWimHmS9LeCqeWqsME10Vhr8hUpCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T20:28:26Z:fdf8e9a178e086fac9bb75505b3f0f86b6a26bf40ac0bd781c918b0bb7c30ca5:FkC3fBYXaHw4UL0faw0H0S0FV+W56xHItXvCBsc2SHYKPW3FOehvUys2qKGw6ANqvd0tkrM6OJIlXxLeVx4aDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -400,6 +400,13 @@ Rotation and keys:
   its own grant, which is what carries scope. Every link expires (`not_after`,
   at most 365 days; a link into the operator's owner defaults to 90), an
   expired link owns nothing, and `ryeos node doctor` warns 30 days before.
+  To renew a link, make a new one before the old one ends: the same
+  `link-body` (its `--days` counted from now), `link-sign` twice and
+  `key link`, with the owner's own active key as the linking key. While both
+  are live the key keeps the same owner; the old link then lapses at its
+  `not_after`, or `ryeos key unlink --link-id <old id>` withdraws it at once.
+  A key whose link has already lapsed is its own owner until a new link is
+  applied.
   `ryeos key unlink` withdraws a link by id, or every link one key signed.
 
 Before installing, on the old binary: run `ryeos trust list` and re-scope every signer record that lists project paths (a v1 record with paths is refused by name). On the release authority, take the public dev key out of project space with `--space bundle --any-project`.
