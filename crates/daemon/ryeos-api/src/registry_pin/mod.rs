@@ -25,7 +25,7 @@ mod tests;
 /// Schema tag of the pin record.
 pub const REGISTRY_PIN_SCHEMA: &str = "ryeos/registry-pin/v1";
 /// Longest registry name, in bytes.
-pub const MAX_REGISTRY_NAME_BYTES: usize = 64;
+pub use ryeos_node::offline_operation::handlers::MAX_REGISTRY_NAME_BYTES;
 /// Largest pin record read.
 const MAX_REGISTRY_PIN_BYTES: u64 = 64 * 1024;
 /// Mode of the pin directory and of each pin record.
@@ -119,12 +119,7 @@ impl RegistryError {
 /// never starting with `.` (which also refuses `.` and `..`). Checked before
 /// the name forms any path.
 pub fn validate_registry_name(name: &str) -> Result<(), RegistryError> {
-    let valid = (1..=MAX_REGISTRY_NAME_BYTES).contains(&name.len())
-        && !name.starts_with('.')
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
-    if valid {
+    if ryeos_node::offline_operation::handlers::is_registry_name(name) {
         Ok(())
     } else {
         Err(RegistryError::NameInvalid)
@@ -215,6 +210,59 @@ pub fn write_registry_pin(
         RegistryError::PinWriteFailed(format!("write {}: {error}", path.display()))
     })?;
     Ok(path)
+}
+
+/// Remove one registry's pin record. Returns whether a record was there; an
+/// absent record is not an error, so a repeated removal converges. Callers
+/// must have admitted the operator.
+pub fn remove_registry_pin(app_root: &Path, name: &str) -> Result<bool, RegistryError> {
+    let path = registry_pin_path(app_root, name)?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(RegistryError::PinWriteFailed(format!(
+            "remove {}: {error}",
+            path.display()
+        ))),
+    }
+}
+
+/// Apply `node.registry.pin` for a host: write the node-signed pin record
+/// under the state lock. Shared by every host that links this crate.
+pub fn apply_registry_pin(
+    request: ryeos_node::offline_operation::RegistryPinWrite<'_>,
+) -> anyhow::Result<serde_json::Value> {
+    request
+        .state_lock
+        .ensure_protects_app_root(request.app_root)?;
+    let path = write_registry_pin(
+        request.app_root,
+        request.node.signing_key(),
+        request.name,
+        request.url,
+        request.node_fingerprint,
+    )?;
+    Ok(serde_json::json!({
+        "registry": request.name,
+        "url": request.url,
+        "node_fingerprint": strip_fingerprint(request.node_fingerprint),
+        "record": path,
+    }))
+}
+
+/// Apply `node.registry.unpin` for a host: remove the pin record under the
+/// state lock. The receipt says whether a record was removed.
+pub fn apply_registry_unpin(
+    request: ryeos_node::offline_operation::RegistryUnpin<'_>,
+) -> anyhow::Result<serde_json::Value> {
+    request
+        .state_lock
+        .ensure_protects_app_root(request.app_root)?;
+    let removed = remove_registry_pin(request.app_root, request.name)?;
+    Ok(serde_json::json!({
+        "registry": request.name,
+        "removed": removed,
+    }))
 }
 
 /// Load and verify one registry's pin under this node's own key. An absent

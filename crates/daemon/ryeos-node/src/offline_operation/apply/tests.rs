@@ -628,6 +628,39 @@ fn a_remote_node_grant_may_not_sign() {
     assert_eq!(fx.only_refusal(), RefusalReason::SignerClassNotPermitted);
 }
 
+fn registry_pin_arguments() -> Value {
+    json!({
+        "name": "pull-pub",
+        "url": "http://127.0.0.1:7461",
+        "node_fingerprint": format!("fp:{}", "ab".repeat(32)),
+    })
+}
+
+#[test]
+fn a_grant_without_the_exact_registry_scope_is_refused() {
+    for (operation, arguments) in [
+        ("node.registry.pin", registry_pin_arguments()),
+        ("node.registry.unpin", json!({ "name": "pull-pub" })),
+    ] {
+        let fx = fixture();
+        // A neighbouring offline scope is not the registry scope.
+        let (key, grant) = fx.remote_principal(
+            &["ryeos.offline.node.remote.pin"],
+            SITE,
+            WildcardPolicy::Reject,
+        );
+        let mut body = fx.remote_body(&key, &grant, SITE, operation);
+        body.arguments = arguments;
+        fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
+        fx.run();
+        assert_eq!(
+            fx.only_refusal(),
+            RefusalReason::ScopeNotGranted,
+            "{operation}"
+        );
+    }
+}
+
 #[test]
 fn an_authority_bearing_operation_is_not_delegable_by_default() {
     let fx = fixture();
@@ -1944,6 +1977,8 @@ fn undelegated_operation_refused_for_remote_signer() {
             ),
         ),
         ("node.remote.pin", json!({ "name": "origin" })),
+        ("node.registry.pin", registry_pin_arguments()),
+        ("node.registry.unpin", json!({ "name": "pull-pub" })),
         ("node.bundle.replace", json!({ "name": "site" })),
     ] {
         let fx = fixture();
