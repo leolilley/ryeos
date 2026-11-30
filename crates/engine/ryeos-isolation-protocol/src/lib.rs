@@ -1966,8 +1966,18 @@ pub enum IsolationDiagnosticCode {
     IncompatibleArtifact,
     PlatformUnavailable,
     LaunchRefused,
+    /// A workspace lifecycle operation refused the workspace (for example a
+    /// declared overlay placeholder in the wrong state at freeze).
+    WorkspaceRefused,
     Internal,
 }
+
+/// Detail key of a refused overlay placeholder's closed reason, as named by
+/// Lillux. A diagnostic carrying it carries exactly it and
+/// [`PLACEHOLDER_PATH_DETAIL`], and nothing else.
+pub const PLACEHOLDER_REFUSAL_DETAIL: &str = "placeholder_refusal";
+/// Detail key of a refused overlay placeholder's project-relative path.
+pub const PLACEHOLDER_PATH_DETAIL: &str = "path";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

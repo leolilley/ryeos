@@ -3893,6 +3893,31 @@ fn prepare_sparse_input_mount_target(
 mod engine_error_diagnostics_tests {
     use super::*;
 
+    /// A freeze that refused an overlay placeholder fails the run with the
+    /// closed reason and the project-relative path, read by type through any
+    /// context the fold-back added; any other failure is not mistaken for it.
+    #[test]
+    fn a_refused_overlay_placeholder_fails_the_run_typed() {
+        let refused = anyhow::Error::new(
+            ryeos_engine::error::EngineError::OverlayPlaceholderRefused {
+                reason: lillux::LinuxOverlayPlaceholderReason::LowerWhiteout,
+                path: ".ai/tools/ryeos/core".into(),
+            },
+        )
+        .context("freeze, validate, and publish authoritative project delta");
+        let failure = overlay_placeholder_failure(&refused).expect("typed failure");
+        assert_eq!(
+            failure,
+            json!({
+                "code": "overlay_placeholder_refused",
+                "reason": "lower_whiteout",
+                "path": ".ai/tools/ryeos/core",
+            })
+        );
+        assert!(!failure["path"].as_str().unwrap().starts_with('/'));
+        assert!(overlay_placeholder_failure(&anyhow::anyhow!("lower_whiteout")).is_none());
+    }
+
     #[derive(Debug)]
     struct Layer(&'static str, Option<Box<dyn std::error::Error + 'static>>);
 
@@ -6723,9 +6748,14 @@ pub async fn run_and_wait(
                                 Some(&not_applied.retained),
                             );
                         }
-                        None => {
-                            guard.fail_thread("foldback_failed");
-                        }
+                        None => match overlay_placeholder_failure(error) {
+                            Some(failure) => {
+                                guard.fail_thread_with_error(OVERLAY_PLACEHOLDER_REFUSED, failure);
+                            }
+                            None => {
+                                guard.fail_thread("foldback_failed");
+                            }
+                        },
                     }
                 })?;
                 let generation = pending.generation().clone();
@@ -8361,7 +8391,12 @@ async fn dispatch_detached_bg_task(
                                 Some(not_applied) => {
                                     (super::HEAD_ADVANCE_NOT_APPLIED, not_applied.error_payload())
                                 }
-                                None => ("foldback_failed", json!({ "code": "foldback_failed" })),
+                                None => match overlay_placeholder_failure(&error) {
+                                    Some(failure) => (OVERLAY_PLACEHOLDER_REFUSED, failure),
+                                    None => {
+                                        ("foldback_failed", json!({ "code": "foldback_failed" }))
+                                    }
+                                },
                             };
                             if let Err(cleanup_error) = fail_thread_static_owned_with_error(
                                 &bg_state,
@@ -8627,6 +8662,28 @@ async fn dispatch_detached_bg_task(
 /// code and the step that failed, nothing else. The thread is readable by its
 /// non-operator owner, so the reason lives in the operator-side diagnostics
 /// record (see [`record_engine_error_diagnostics`]), never here.
+/// Outcome code of a run whose workspace freeze refused an overlay mount
+/// placeholder.
+const OVERLAY_PLACEHOLDER_REFUSED: &str = "overlay_placeholder_refused";
+
+/// The typed failure of a freeze that refused an overlay placeholder: the
+/// closed reason and the project-relative path, read from the typed engine
+/// error, never from its text.
+fn overlay_placeholder_failure(error: &anyhow::Error) -> Option<serde_json::Value> {
+    error.chain().find_map(
+        |cause| match cause.downcast_ref::<ryeos_engine::error::EngineError>() {
+            Some(ryeos_engine::error::EngineError::OverlayPlaceholderRefused { reason, path }) => {
+                Some(json!({
+                    "code": OVERLAY_PLACEHOLDER_REFUSED,
+                    "reason": reason.as_str(),
+                    "path": path,
+                }))
+            }
+            _ => None,
+        },
+    )
+}
+
 fn engine_error_terminal(step: &str) -> serde_json::Value {
     json!({ "code": "engine_error", "step": step })
 }

@@ -398,6 +398,15 @@ pub enum EngineError {
     #[error("isolation policy refused execution: {reason}")]
     IsolationPolicyRefused { reason: String },
 
+    /// The isolation backend refused an overlay mount placeholder, with its
+    /// closed reason and project-relative path, decoded strictly from the
+    /// adapter's refusal document.
+    #[error("overlay placeholder {path} refused: {}", reason.as_str())]
+    OverlayPlaceholderRefused {
+        reason: lillux::LinuxOverlayPlaceholderReason,
+        path: String,
+    },
+
     #[error(
         "isolation policy field `{field}` is {value_ms} ms, above the maximum of {maximum_ms} ms"
     )]

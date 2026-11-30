@@ -48,7 +48,8 @@ fn main() {
         },
         Some("workspace") => match workspace(request_fd) {
             Ok(response) => write_json_response(&response, MAX_WORKSPACE_RESPONSE_BYTES),
-            Err(error) => fail(&error),
+            Err(WorkspaceFailure::Placeholder(refusal)) => emit_workspace_refusal(&refusal),
+            Err(WorkspaceFailure::Other(error)) => fail(&error),
         },
         Some("launch") => launch(request_fd),
         _ => fail("unsupported adapter operation"),
@@ -779,7 +780,61 @@ fn workspace_placeholder_destination(destination: &str, relative: &str) -> Resul
     Ok(PathBuf::from(destination).join(path))
 }
 
-fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, String> {
+/// Why a workspace operation failed: a typed overlay placeholder refusal,
+/// answered with a refusal document, or anything else, answered as now.
+enum WorkspaceFailure {
+    Placeholder(lillux::LinuxOverlayPlaceholderRefusal),
+    Other(String),
+}
+
+impl From<String> for WorkspaceFailure {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<lillux::LinuxOverlayWorkspaceError> for WorkspaceFailure {
+    fn from(error: lillux::LinuxOverlayWorkspaceError) -> Self {
+        match error {
+            lillux::LinuxOverlayWorkspaceError::Placeholder(refusal) => Self::Placeholder(refusal),
+            lillux::LinuxOverlayWorkspaceError::Other(error) => Self::Other(error),
+        }
+    }
+}
+
+/// The typed refusal document of a placeholder the workspace operation
+/// refused: the closed reason and the project-relative path, on stdout.
+fn workspace_refusal_document(
+    refusal: &lillux::LinuxOverlayPlaceholderRefusal,
+) -> LauncherRefusalDocument {
+    LauncherRefusalDocument {
+        refused: IsolationDiagnostic {
+            code: IsolationDiagnosticCode::WorkspaceRefused,
+            message: refusal.to_string(),
+            details: BTreeMap::from([
+                (
+                    ryeos_isolation_protocol::PLACEHOLDER_REFUSAL_DETAIL.to_string(),
+                    refusal.reason.as_str().to_string(),
+                ),
+                (
+                    ryeos_isolation_protocol::PLACEHOLDER_PATH_DETAIL.to_string(),
+                    refusal.path.clone(),
+                ),
+            ]),
+        },
+    }
+}
+
+fn emit_workspace_refusal(refusal: &lillux::LinuxOverlayPlaceholderRefusal) -> ! {
+    let bytes = serde_json::to_vec(&workspace_refusal_document(refusal))
+        .unwrap_or_else(|error| fail(&format!("serialize workspace refusal: {error}")));
+    if std::io::stdout().write_all(&bytes).is_err() {
+        std::process::exit(1);
+    }
+    std::process::exit(126)
+}
+
+fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, WorkspaceFailure> {
     let request: AdapterWorkspaceRequest = read_request(request_fd)?;
     request
         .validate()
@@ -790,7 +845,9 @@ fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, String> {
             .iter()
             .any(|authority| authority.inherited_fd == request_fd)
     {
-        return Err("workspace role aliases the sealed request descriptor".to_string());
+        return Err("workspace role aliases the sealed request descriptor"
+            .to_string()
+            .into());
     }
     let deadline = lillux::time::MonotonicDeadline::after(WORKSPACE_TRANSFER_ENTRY_TIMEOUT);
     let sender = request
@@ -883,7 +940,9 @@ fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, String> {
         .len()
         > MAX_WORKSPACE_RESPONSE_BYTES
     {
-        return Err("workspace response exceeds its stdout limit".to_string());
+        return Err("workspace response exceeds its stdout limit"
+            .to_string()
+            .into());
     }
     match (sender, template) {
         (Some(sender), Some(template)) => {
@@ -899,7 +958,11 @@ fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, String> {
                 .map_err(|error| format!("transfer created workspace view: {error}"))?;
         }
         (None, None) => {}
-        _ => return Err("workspace transfer and created-view ownership disagree".to_string()),
+        _ => {
+            return Err("workspace transfer and created-view ownership disagree"
+                .to_string()
+                .into());
+        }
     }
     Ok(response)
 }
@@ -1141,6 +1204,32 @@ fn fail(message: &str) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_placeholder_refusal_becomes_a_typed_workspace_refusal_document() {
+        let document = workspace_refusal_document(&lillux::LinuxOverlayPlaceholderRefusal {
+            reason: lillux::LinuxOverlayPlaceholderReason::PlaceholderNotEmpty,
+            path: ".ai/tools/ryeos/core/evaluate".into(),
+        });
+        assert_eq!(
+            document.refused.code,
+            IsolationDiagnosticCode::WorkspaceRefused
+        );
+        assert_eq!(
+            document.refused.details,
+            BTreeMap::from([
+                (
+                    "placeholder_refusal".to_string(),
+                    "placeholder_not_empty".to_string()
+                ),
+                (
+                    "path".to_string(),
+                    ".ai/tools/ryeos/core/evaluate".to_string()
+                ),
+            ])
+        );
+        document.refused.validate().unwrap();
+    }
 
     fn payload_authority(fd: u32) -> ryeos_isolation_protocol::IsolationAuthority {
         ryeos_isolation_protocol::IsolationAuthority {

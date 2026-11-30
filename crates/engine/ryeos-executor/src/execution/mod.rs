@@ -1193,7 +1193,9 @@ pub(crate) fn freeze_workspace_for_foldback(
             mount_identity: workspace_record.mount_identity.as_deref(),
             declared_placeholders: &declared_placeholders,
         })
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        // Keep the typed engine error: a refused overlay placeholder is read
+        // from it, by type, for the run's failure.
+        .map_err(anyhow::Error::new)?;
     let pinned = lillux::canonical_json(&serde_json::to_value(
         &lifecycle.evidence.pinned_root_identities,
     )?)?;

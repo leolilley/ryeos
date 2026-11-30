@@ -1482,6 +1482,9 @@ impl IsolationRuntime {
                 // caller's original deadline covers both creator wait and receive.
                 drop(transfer_child.take());
                 if !result.success {
+                    if let Some(refusal) = decode_workspace_placeholder_refusal(&result.stdout)? {
+                        return Err(refusal);
+                    }
                     return Err(refused(format!(
                         "workspace lifecycle adapter failed: {}",
                         result.stderr.trim()
@@ -8275,8 +8278,121 @@ fn relocate_sources_off_target_slots(
     Ok(())
 }
 
+/// Decode the adapter's typed placeholder refusal document, strictly. Empty
+/// output is no document. A document must be a `workspace_refused` refusal
+/// carrying exactly the closed reason and a canonical project-relative path;
+/// anything else is a protocol refusal, never a default.
+fn decode_workspace_placeholder_refusal(stdout: &str) -> Result<Option<EngineError>, EngineError> {
+    if stdout.trim().is_empty() {
+        return Ok(None);
+    }
+    let invalid = |why: &str| refused(format!("invalid workspace refusal document: {why}"));
+    let document: ryeos_isolation_protocol::LauncherRefusalDocument =
+        ryeos_isolation_protocol::from_json_str_strict(stdout)
+            .map_err(|_| invalid("not a refusal document"))?;
+    let diagnostic = document.refused;
+    if diagnostic.code != ryeos_isolation_protocol::IsolationDiagnosticCode::WorkspaceRefused {
+        return Err(invalid("not a workspace refusal"));
+    }
+    if diagnostic.details.len() != 2 {
+        return Err(invalid("details are not exactly the reason and the path"));
+    }
+    let reason = diagnostic
+        .details
+        .get(ryeos_isolation_protocol::PLACEHOLDER_REFUSAL_DETAIL)
+        .and_then(|name| lillux::LinuxOverlayPlaceholderReason::from_name(name))
+        .ok_or_else(|| invalid("missing or unknown placeholder reason"))?;
+    let path = diagnostic
+        .details
+        .get(ryeos_isolation_protocol::PLACEHOLDER_PATH_DETAIL)
+        .ok_or_else(|| invalid("missing placeholder path"))?;
+    ryeos_state::objects::validate_canonical_project_relative_path(path)
+        .map_err(|_| invalid("placeholder path is not canonical and project-relative"))?;
+    Ok(Some(EngineError::OverlayPlaceholderRefused {
+        reason,
+        path: path.clone(),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
+
+    fn refusal_document(details: &[(&str, &str)], code: &str) -> String {
+        let details: serde_json::Map<String, serde_json::Value> = details
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), serde_json::Value::from(*value)))
+            .collect();
+        serde_json::json!({"refused": {"code": code, "message": "m", "details": details}})
+            .to_string()
+    }
+
+    /// Every closed reason decodes to the typed refusal with its relative
+    /// path; anything else is a protocol refusal, never a default.
+    #[test]
+    fn a_workspace_placeholder_refusal_decodes_strictly() {
+        for reason in lillux::LinuxOverlayPlaceholderReason::ALL {
+            let document = refusal_document(
+                &[
+                    ("placeholder_refusal", reason.as_str()),
+                    ("path", ".ai/tools/x"),
+                ],
+                "workspace_refused",
+            );
+            match decode_workspace_placeholder_refusal(&document) {
+                Ok(Some(EngineError::OverlayPlaceholderRefused { reason: got, path })) => {
+                    assert_eq!(got, reason);
+                    assert_eq!(path, ".ai/tools/x");
+                }
+                other => panic!("{reason:?}: {other:?}"),
+            }
+        }
+        assert!(matches!(decode_workspace_placeholder_refusal(""), Ok(None)));
+        for (details, code) in [
+            (
+                vec![
+                    ("placeholder_refusal", "lower_counterpart"),
+                    ("path", ".ai/x"),
+                ],
+                "workspace_refused",
+            ),
+            (
+                vec![("placeholder_refusal", "lower_present")],
+                "workspace_refused",
+            ),
+            (vec![("path", ".ai/x")], "workspace_refused"),
+            (
+                vec![
+                    ("placeholder_refusal", "lower_present"),
+                    ("path", "/var/cache/x"),
+                ],
+                "workspace_refused",
+            ),
+            (
+                vec![("placeholder_refusal", "lower_present"), ("path", "../x")],
+                "workspace_refused",
+            ),
+            (
+                vec![
+                    ("placeholder_refusal", "lower_present"),
+                    ("path", ".ai/x"),
+                    ("extra", "y"),
+                ],
+                "workspace_refused",
+            ),
+            (
+                vec![("placeholder_refusal", "lower_present"), ("path", ".ai/x")],
+                "launch_refused",
+            ),
+        ] {
+            let document = refusal_document(&details, code);
+            assert!(
+                decode_workspace_placeholder_refusal(&document).is_err(),
+                "{document}"
+            );
+        }
+        let duplicated = r#"{"refused":{"code":"workspace_refused","message":"m","details":{"placeholder_refusal":"lower_present","placeholder_refusal":"lower_whiteout","path":".ai/x"}}}"#;
+        assert!(decode_workspace_placeholder_refusal(duplicated).is_err());
+    }
     use super::*;
     use ryeos_isolation_protocol::{
         InspectedArtifact, IsolationArtifactRole, IsolationBackendDeclaration,

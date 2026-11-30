@@ -2011,6 +2011,124 @@ pub struct LinuxOverlayMutation {
     pub kind: LinuxOverlayMutationKind,
 }
 
+/// Why an overlay mount placeholder was refused, at creation in the
+/// sandbox child or when the workspace is observed. The set is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxOverlayPlaceholderReason {
+    NotBeneathOverlay,
+    NotNormalized,
+    ComponentNotDirectory,
+    PlaceholderNotDirectory,
+    PlaceholderNotEmpty,
+    LowerPresent,
+    LowerWhiteout,
+    AncestorOverLowerNonDirectory,
+    OpaqueAncestorOverNonEmptyLower,
+}
+
+impl LinuxOverlayPlaceholderReason {
+    pub const ALL: [Self; 9] = [
+        Self::NotBeneathOverlay,
+        Self::NotNormalized,
+        Self::ComponentNotDirectory,
+        Self::PlaceholderNotDirectory,
+        Self::PlaceholderNotEmpty,
+        Self::LowerPresent,
+        Self::LowerWhiteout,
+        Self::AncestorOverLowerNonDirectory,
+        Self::OpaqueAncestorOverNonEmptyLower,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotBeneathOverlay => "not_beneath_overlay",
+            Self::NotNormalized => "not_normalized",
+            Self::ComponentNotDirectory => "component_not_directory",
+            Self::PlaceholderNotDirectory => "placeholder_not_directory",
+            Self::PlaceholderNotEmpty => "placeholder_not_empty",
+            Self::LowerPresent => "lower_present",
+            Self::LowerWhiteout => "lower_whiteout",
+            Self::AncestorOverLowerNonDirectory => "ancestor_over_lower_non_directory",
+            Self::OpaqueAncestorOverNonEmptyLower => "opaque_ancestor_over_non_empty_lower",
+        }
+    }
+
+    /// The reason `as_str` names, or `None` for any other name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|reason| reason.as_str() == name)
+    }
+
+    pub(crate) fn wire(self) -> u8 {
+        Self::ALL
+            .iter()
+            .position(|reason| *reason == self)
+            .map_or(0, |index| index as u8 + 1)
+    }
+
+    pub(crate) fn from_wire(byte: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(byte).checked_sub(1)?).copied()
+    }
+}
+
+/// A refused overlay placeholder: the closed reason and the project-relative
+/// path it concerns, never a host path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinuxOverlayPlaceholderRefusal {
+    pub reason: LinuxOverlayPlaceholderReason,
+    pub path: String,
+}
+
+impl std::fmt::Display for LinuxOverlayPlaceholderRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "overlay placeholder {}: {}",
+            self.path,
+            self.reason.as_str()
+        )
+    }
+}
+
+impl std::error::Error for LinuxOverlayPlaceholderRefusal {}
+
+/// A failed overlay workspace operation: a typed placeholder refusal, or any
+/// other failure as text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinuxOverlayWorkspaceError {
+    Placeholder(LinuxOverlayPlaceholderRefusal),
+    Other(String),
+}
+
+impl LinuxOverlayWorkspaceError {
+    pub(crate) fn placeholder(reason: LinuxOverlayPlaceholderReason, path: &str) -> Self {
+        Self::Placeholder(LinuxOverlayPlaceholderRefusal {
+            reason,
+            path: path.to_owned(),
+        })
+    }
+}
+
+impl From<String> for LinuxOverlayWorkspaceError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<&str> for LinuxOverlayWorkspaceError {
+    fn from(message: &str) -> Self {
+        Self::Other(message.to_owned())
+    }
+}
+
+impl std::fmt::Display for LinuxOverlayWorkspaceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Placeholder(refusal) => refusal.fmt(f),
+            Self::Other(message) => f.write_str(message),
+        }
+    }
+}
+
 /// Exact roots and optional upper-layer mutations for one overlay workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinuxOverlayWorkspaceObservation {
@@ -2186,7 +2304,7 @@ pub fn operate_linux_overlay_workspace(
     operation: LinuxOverlayWorkspaceOperation,
     max_mutations: usize,
     declared_placeholders: &[String],
-) -> Result<LinuxOverlayWorkspaceObservation, String> {
+) -> Result<LinuxOverlayWorkspaceObservation, LinuxOverlayWorkspaceError> {
     imp::workspace(
         project_fd,
         state_fd,
@@ -2370,8 +2488,12 @@ mod imp {
         _operation: LinuxOverlayWorkspaceOperation,
         _max_mutations: usize,
         _declared_placeholders: &[String],
-    ) -> Result<LinuxOverlayWorkspaceObservation, String> {
-        Err("native Linux overlay workspaces are unavailable on this platform".to_string())
+    ) -> Result<LinuxOverlayWorkspaceObservation, LinuxOverlayWorkspaceError> {
+        Err(
+            "native Linux overlay workspaces are unavailable on this platform"
+                .to_string()
+                .into(),
+        )
     }
 
     pub fn write_descriptor(_fd: u32, _bytes: &[u8]) -> Result<(), String> {
@@ -6309,12 +6431,14 @@ mod imp {
         operation: LinuxOverlayWorkspaceOperation,
         max_mutations: usize,
         declared_placeholders: &[String],
-    ) -> Result<LinuxOverlayWorkspaceObservation, String> {
+    ) -> Result<LinuxOverlayWorkspaceObservation, LinuxOverlayWorkspaceError> {
         let project = inherited_directory(project_fd, "overlay project")?;
         let state = inherited_directory(state_fd, "overlay state")?;
         let placeholders = PlaceholderChain::new(declared_placeholders)?;
         if operation != LinuxOverlayWorkspaceOperation::Observe && !placeholders.is_empty() {
-            return Err("only overlay observation takes declared placeholders".to_string());
+            return Err("only overlay observation takes declared placeholders"
+                .to_string()
+                .into());
         }
         if operation == LinuxOverlayWorkspaceOperation::Destroy {
             // The journal retains this exact backend-state authority until
@@ -6328,7 +6452,9 @@ mod imp {
                 entry.entry_type != crate::PinnedEntryType::Directory
                     || !matches!(entry.name.to_str(), Some("upper" | "work"))
             }) {
-                return Err("overlay destruction state has an invalid layout".to_string());
+                return Err("overlay destruction state has an invalid layout"
+                    .to_string()
+                    .into());
             }
             for entry in entries {
                 let child = state
@@ -6348,7 +6474,9 @@ mod imp {
                     .map(|receipt| receipt.is_some())
                     .map_err(|error| format!("remove overlay destruction child: {error:#}"))?
                 {
-                    return Err("overlay destruction child remained non-empty".to_string());
+                    return Err("overlay destruction child remained non-empty"
+                        .to_string()
+                        .into());
                 }
             }
             return Ok(LinuxOverlayWorkspaceObservation {
@@ -6389,7 +6517,7 @@ mod imp {
                     || !matches!(entry.name.to_str(), Some("upper" | "work"))
             })
         {
-            return Err("overlay state has an invalid layout".to_string());
+            return Err("overlay state has an invalid layout".to_string().into());
         }
         let mutations = if operation == LinuxOverlayWorkspaceOperation::Observe {
             let upper = upper
@@ -6435,9 +6563,11 @@ mod imp {
         /// Re-check the declared set as plain data: each entry is a canonical
         /// relative path (no empty, `.` or `..` component, no NUL), the set
         /// is sorted and unique, and no placeholder nests inside another.
-        fn new(declared: &[String]) -> Result<Self, String> {
+        fn new(declared: &[String]) -> Result<Self, LinuxOverlayWorkspaceError> {
             if declared.len() > MAX_DECLARED_PLACEHOLDERS {
-                return Err("overlay observation declares too many placeholders".to_string());
+                return Err("overlay observation declares too many placeholders"
+                    .to_string()
+                    .into());
             }
             let mut chain = Self::default();
             let mut previous: Option<&str> = None;
@@ -6448,8 +6578,9 @@ mod imp {
                     .any(|component| matches!(component, "" | "." | ".."))
                     || previous.is_some_and(|previous| previous >= path.as_str())
                 {
-                    return Err(format!(
-                        "declared overlay placeholder {path} is not canonical, sorted and unique"
+                    return Err(LinuxOverlayWorkspaceError::placeholder(
+                        LinuxOverlayPlaceholderReason::NotNormalized,
+                        path,
                     ));
                 }
                 previous = Some(path.as_str());
@@ -6469,8 +6600,9 @@ mod imp {
                 .iter()
                 .find(|path| chain.ancestors.contains(*path))
             {
-                return Err(format!(
-                    "declared overlay placeholder {nested} contains another placeholder"
+                return Err(LinuxOverlayWorkspaceError::placeholder(
+                    LinuxOverlayPlaceholderReason::NotNormalized,
+                    nested,
                 ));
             }
             Ok(chain)
@@ -6520,7 +6652,7 @@ mod imp {
         directory_fd: RawFd,
         max_mutations: usize,
         placeholders: &PlaceholderChain,
-    ) -> Result<ScannedOverlayUpper, String> {
+    ) -> Result<ScannedOverlayUpper, LinuxOverlayWorkspaceError> {
         let mut scanned = ScannedOverlayUpper {
             mutations: Vec::new(),
             chain: Vec::new(),
@@ -6550,7 +6682,7 @@ mod imp {
                 .map_err(|error| format!("inspect overlay directory {prefix}: {error:#}"))?
                 != expected
             {
-                return Err(format!("overlay directory changed during scan: {prefix}"));
+                return Err(format!("overlay directory changed during scan: {prefix}").into());
             }
             let descriptor = directory
                 .try_clone_descriptor()
@@ -6577,7 +6709,7 @@ mod imp {
         pending: &mut Vec<(String, crate::PinnedDirectoryIdentity)>,
         max_mutations: usize,
         placeholders: &PlaceholderChain,
-    ) -> Result<(), String> {
+    ) -> Result<(), LinuxOverlayWorkspaceError> {
         let directory = inherited_directory(directory_fd as u32, "overlay scan root")?;
         // Placeholder-chain entries never count toward the mutation bound,
         // but they still occupy directory slots.
@@ -6600,12 +6732,15 @@ mod imp {
                         format!("{prefix}/{lossy}")
                     };
                     if let Some(placeholder) = placeholders.containing_placeholder(&path) {
-                        return Err(format!(
-                            "declared overlay placeholder {placeholder} is not empty: {path}"
+                        return Err(LinuxOverlayWorkspaceError::placeholder(
+                            LinuxOverlayPlaceholderReason::PlaceholderNotEmpty,
+                            placeholder,
                         ));
                     }
                     if mutations.len() >= max_mutations {
-                        return Err(format!("overlay delta exceeds {max_mutations} mutations"));
+                        return Err(
+                            format!("overlay delta exceeds {max_mutations} mutations").into()
+                        );
                     }
                     mutations.push(LinuxOverlayMutation {
                         path,
@@ -6617,7 +6752,9 @@ mod imp {
                 }
             };
             if matches!(name.as_str(), "." | "..") || name.contains('/') {
-                return Err("overlay mutation has an invalid path component".to_string());
+                return Err("overlay mutation has an invalid path component"
+                    .to_string()
+                    .into());
             }
             let relative = if prefix.is_empty() {
                 name.clone()
@@ -6625,13 +6762,14 @@ mod imp {
                 format!("{prefix}/{name}")
             };
             if let Some(placeholder) = placeholders.containing_placeholder(&relative) {
-                return Err(format!(
-                    "declared overlay placeholder {placeholder} is not empty: {relative}"
+                return Err(LinuxOverlayWorkspaceError::placeholder(
+                    LinuxOverlayPlaceholderReason::PlaceholderNotEmpty,
+                    placeholder,
                 ));
             }
             let in_chain = placeholders.contains(&relative);
             if !in_chain && mutations.len() >= max_mutations {
-                return Err(format!("overlay delta exceeds {max_mutations} mutations"));
+                return Err(format!("overlay delta exceeds {max_mutations} mutations").into());
             }
             let name_c = CString::new(name).map_err(|_| "overlay path contains NUL".to_string())?;
             let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
@@ -6650,8 +6788,9 @@ mod imp {
             if placeholders.declared.contains(&relative)
                 && stat.st_mode & libc::S_IFMT != libc::S_IFDIR
             {
-                return Err(format!(
-                    "declared overlay placeholder {relative} is not an empty directory"
+                return Err(LinuxOverlayWorkspaceError::placeholder(
+                    LinuxOverlayPlaceholderReason::PlaceholderNotDirectory,
+                    &relative,
                 ));
             }
             let kind = match stat.st_mode & libc::S_IFMT {
@@ -6687,7 +6826,8 @@ mod imp {
                         return Err(format!(
                             "open overlay mutation directory {relative}: {}",
                             std::io::Error::last_os_error()
-                        ));
+                        )
+                        .into());
                     }
                     let child = unsafe { File::from_raw_fd(child) };
                     let mut opened = std::mem::MaybeUninit::<libc::stat>::uninit();
@@ -6697,7 +6837,9 @@ mod imp {
                     )?;
                     let opened = unsafe { opened.assume_init() };
                     if opened.st_dev != stat.st_dev || opened.st_ino != stat.st_ino {
-                        return Err(format!("overlay directory changed before scan: {relative}"));
+                        return Err(
+                            format!("overlay directory changed before scan: {relative}").into()
+                        );
                     }
                     let opaque = directory_is_opaque(child.as_raw_fd())?;
                     let pinned = crate::PinnedDirectory::from_open_directory(
@@ -6732,7 +6874,7 @@ mod imp {
                 },
             };
             if in_chain && mutations.len() >= max_mutations {
-                return Err(format!("overlay delta exceeds {max_mutations} mutations"));
+                return Err(format!("overlay delta exceeds {max_mutations} mutations").into());
             }
             mutations.push(LinuxOverlayMutation {
                 path: relative,
@@ -6750,7 +6892,9 @@ mod imp {
         Directory {
             has_entries: bool,
         },
-        /// A file, symlink, whiteout or other non-directory entry.
+        /// An overlay whiteout (a 0/0 character device).
+        Whiteout,
+        /// A file, symlink or other non-directory entry.
         Other,
     }
 
@@ -6780,15 +6924,17 @@ mod imp {
                     "inspect lower counterpart of overlay placeholder {relative}: {error}"
                 ));
             }
-            let is_directory =
-                unsafe { stat.assume_init() }.st_mode & libc::S_IFMT == libc::S_IFDIR;
+            let stat = unsafe { stat.assume_init() };
+            let is_directory = stat.st_mode & libc::S_IFMT == libc::S_IFDIR;
             let last = index + 1 == components.len();
             if !is_directory {
                 // A non-directory ancestor means nothing exists below it.
-                return Ok(if last {
-                    LowerCounterpart::Other
-                } else {
+                return Ok(if !last {
                     LowerCounterpart::Absent
+                } else if stat.st_mode & libc::S_IFMT == libc::S_IFCHR && stat.st_rdev == 0 {
+                    LowerCounterpart::Whiteout
+                } else {
+                    LowerCounterpart::Other
                 });
             }
             let child = unsafe {
@@ -6857,7 +7003,7 @@ mod imp {
         scanned: ScannedOverlayUpper,
         placeholders: &PlaceholderChain,
         max_mutations: usize,
-    ) -> Result<Vec<LinuxOverlayMutation>, String> {
+    ) -> Result<Vec<LinuxOverlayMutation>, LinuxOverlayWorkspaceError> {
         let ScannedOverlayUpper {
             mut mutations,
             mut chain,
@@ -6894,31 +7040,41 @@ mod imp {
             let lower = lower_counterpart(lower_fd, &entry.path)?;
             if placeholders.declared.contains(&entry.path) {
                 if lower != LowerCounterpart::Absent {
-                    return Err(format!(
-                        "declared overlay placeholder {} has a lower counterpart",
-                        entry.path
+                    return Err(LinuxOverlayWorkspaceError::placeholder(
+                        if lower == LowerCounterpart::Whiteout {
+                            LinuxOverlayPlaceholderReason::LowerWhiteout
+                        } else {
+                            LinuxOverlayPlaceholderReason::LowerPresent
+                        },
+                        &entry.path,
                     ));
                 }
                 if children.contains_key(&entry.path) {
-                    return Err(format!(
-                        "declared overlay placeholder {} is not empty",
-                        entry.path
+                    return Err(LinuxOverlayWorkspaceError::placeholder(
+                        LinuxOverlayPlaceholderReason::PlaceholderNotEmpty,
+                        &entry.path,
                     ));
                 }
                 dropped.insert(entry.path);
                 continue;
             }
             match lower {
+                LowerCounterpart::Whiteout => {
+                    return Err(LinuxOverlayWorkspaceError::placeholder(
+                        LinuxOverlayPlaceholderReason::LowerWhiteout,
+                        &entry.path,
+                    ));
+                }
                 LowerCounterpart::Other => {
-                    return Err(format!(
-                        "overlay placeholder ancestor {} replaces a lower non-directory",
-                        entry.path
+                    return Err(LinuxOverlayWorkspaceError::placeholder(
+                        LinuxOverlayPlaceholderReason::AncestorOverLowerNonDirectory,
+                        &entry.path,
                     ));
                 }
                 LowerCounterpart::Directory { has_entries: true } if entry.opaque => {
-                    return Err(format!(
-                        "overlay placeholder ancestor {} is opaque over a non-empty lower directory",
-                        entry.path
+                    return Err(LinuxOverlayWorkspaceError::placeholder(
+                        LinuxOverlayPlaceholderReason::OpaqueAncestorOverNonEmptyLower,
+                        &entry.path,
                     ));
                 }
                 _ => {}
@@ -6930,7 +7086,7 @@ mod imp {
                 dropped.insert(entry.path);
             } else {
                 if mutations.len() >= max_mutations {
-                    return Err(format!("overlay delta exceeds {max_mutations} mutations"));
+                    return Err(format!("overlay delta exceeds {max_mutations} mutations").into());
                 }
                 mutations.push(LinuxOverlayMutation {
                     kind: if entry.opaque {
@@ -7079,6 +7235,7 @@ mod imp {
                 assert!(
                     scan_overlay_upper(descriptor.as_raw_fd(), 64, &none)
                         .unwrap_err()
+                        .to_string()
                         .contains("exceeds 64 mutations")
                 );
                 return;
@@ -11897,7 +12054,7 @@ mod tests {
             &self,
             max_mutations: usize,
             declared: &[&str],
-        ) -> Result<LinuxOverlayWorkspaceObservation, String> {
+        ) -> Result<LinuxOverlayWorkspaceObservation, LinuxOverlayWorkspaceError> {
             self.operate(
                 LinuxOverlayWorkspaceOperation::Observe,
                 max_mutations,
@@ -11910,7 +12067,7 @@ mod tests {
             operation: LinuxOverlayWorkspaceOperation,
             max_mutations: usize,
             declared: &[&str],
-        ) -> Result<LinuxOverlayWorkspaceObservation, String> {
+        ) -> Result<LinuxOverlayWorkspaceObservation, LinuxOverlayWorkspaceError> {
             let project_fd = self.project.try_clone_descriptor().unwrap();
             let state_fd = self.state.try_clone_descriptor().unwrap();
             let declared = declared
@@ -11977,6 +12134,49 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    /// The typed placeholder refusal of a failed observation.
+    fn refusal(
+        observed: Result<LinuxOverlayWorkspaceObservation, LinuxOverlayWorkspaceError>,
+    ) -> LinuxOverlayPlaceholderRefusal {
+        match observed {
+            Err(LinuxOverlayWorkspaceError::Placeholder(refusal)) => refusal,
+            Err(other) => panic!("expected a typed placeholder refusal, got: {other}"),
+            Ok(_) => panic!("expected a typed placeholder refusal, got an observation"),
+        }
+    }
+
+    fn refused(
+        reason: LinuxOverlayPlaceholderReason,
+        path: &str,
+    ) -> LinuxOverlayPlaceholderRefusal {
+        LinuxOverlayPlaceholderRefusal {
+            reason,
+            path: path.to_owned(),
+        }
+    }
+
+    #[test]
+    fn placeholder_reasons_round_trip_by_name_and_wire_and_refuse_unknowns() {
+        for reason in LinuxOverlayPlaceholderReason::ALL {
+            assert_eq!(
+                LinuxOverlayPlaceholderReason::from_name(reason.as_str()),
+                Some(reason)
+            );
+            assert_eq!(
+                LinuxOverlayPlaceholderReason::from_wire(reason.wire()),
+                Some(reason)
+            );
+        }
+        assert_eq!(
+            LinuxOverlayPlaceholderReason::from_name("lower_counterpart"),
+            None
+        );
+        assert_eq!(LinuxOverlayPlaceholderReason::from_wire(0), None);
+        assert_eq!(LinuxOverlayPlaceholderReason::from_wire(10), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn overlay_observation_refuses_content_inside_a_declared_placeholder() {
         let workspace = PlaceholderWorkspace::new();
         std::fs::write(
@@ -11987,8 +12187,13 @@ mod tests {
             b"written through the mount target",
         )
         .unwrap();
-        let error = workspace.observe(16, &[DECLARED_PLACEHOLDER]).unwrap_err();
-        assert!(error.contains(DECLARED_PLACEHOLDER), "{error}");
+        assert_eq!(
+            refusal(workspace.observe(16, &[DECLARED_PLACEHOLDER])),
+            refused(
+                LinuxOverlayPlaceholderReason::PlaceholderNotEmpty,
+                DECLARED_PLACEHOLDER
+            )
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -12002,8 +12207,14 @@ mod tests {
                 "file" => std::fs::write(&target, b"not a directory").unwrap(),
                 _ => std::os::unix::fs::symlink("../elsewhere", &target).unwrap(),
             }
-            let error = workspace.observe(16, &[DECLARED_PLACEHOLDER]).unwrap_err();
-            assert!(error.contains(DECLARED_PLACEHOLDER), "{plant}: {error}");
+            assert_eq!(
+                refusal(workspace.observe(16, &[DECLARED_PLACEHOLDER])),
+                refused(
+                    LinuxOverlayPlaceholderReason::PlaceholderNotDirectory,
+                    DECLARED_PLACEHOLDER
+                ),
+                "{plant}"
+            );
         }
     }
 
@@ -12012,9 +12223,13 @@ mod tests {
     fn overlay_observation_refuses_a_declared_placeholder_with_a_lower_counterpart() {
         let workspace = PlaceholderWorkspace::new();
         std::fs::create_dir_all(workspace.project_path.join(DECLARED_PLACEHOLDER)).unwrap();
-        let error = workspace.observe(16, &[DECLARED_PLACEHOLDER]).unwrap_err();
-        assert!(error.contains("lower counterpart"), "{error}");
-        assert!(error.contains(DECLARED_PLACEHOLDER), "{error}");
+        assert_eq!(
+            refusal(workspace.observe(16, &[DECLARED_PLACEHOLDER])),
+            refused(
+                LinuxOverlayPlaceholderReason::LowerPresent,
+                DECLARED_PLACEHOLDER
+            )
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -12043,8 +12258,13 @@ mod tests {
             "set user.overlay.opaque on the test filesystem: {}",
             std::io::Error::last_os_error()
         );
-        let error = workspace.observe(16, &[DECLARED_PLACEHOLDER]).unwrap_err();
-        assert!(error.contains("opaque over a non-empty lower"), "{error}");
+        assert_eq!(
+            refusal(workspace.observe(16, &[DECLARED_PLACEHOLDER])),
+            refused(
+                LinuxOverlayPlaceholderReason::OpaqueAncestorOverNonEmptyLower,
+                ".ai"
+            )
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -12073,16 +12293,24 @@ mod tests {
         let workspace = PlaceholderWorkspace::new();
         std::fs::create_dir_all(workspace.project_path.join(".ai/tools/ryeos/core")).unwrap();
         plant_whiteout(&workspace.project_path.join(DECLARED_PLACEHOLDER));
-        let error = workspace.observe(16, &[DECLARED_PLACEHOLDER]).unwrap_err();
-        assert!(error.contains("lower counterpart"), "{error}");
-        assert!(error.contains(DECLARED_PLACEHOLDER), "{error}");
+        assert_eq!(
+            refusal(workspace.observe(16, &[DECLARED_PLACEHOLDER])),
+            refused(
+                LinuxOverlayPlaceholderReason::LowerWhiteout,
+                DECLARED_PLACEHOLDER
+            )
+        );
 
         let workspace = PlaceholderWorkspace::new();
         std::fs::create_dir_all(workspace.project_path.join(".ai/tools/ryeos")).unwrap();
         plant_whiteout(&workspace.project_path.join(".ai/tools/ryeos/core"));
-        let error = workspace.observe(16, &[DECLARED_PLACEHOLDER]).unwrap_err();
-        assert!(error.contains("replaces a lower non-directory"), "{error}");
-        assert!(error.contains(".ai/tools/ryeos/core"), "{error}");
+        assert_eq!(
+            refusal(workspace.observe(16, &[DECLARED_PLACEHOLDER])),
+            refused(
+                LinuxOverlayPlaceholderReason::LowerWhiteout,
+                ".ai/tools/ryeos/core"
+            )
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -12101,6 +12329,15 @@ mod tests {
         ] {
             assert!(workspace.observe(16, &declared).is_err(), "{declared:?}");
         }
+        // Unsorted, duplicated or nested declarations are typed not_normalized.
+        assert_eq!(
+            refusal(workspace.observe(16, &["b", "a"])),
+            refused(LinuxOverlayPlaceholderReason::NotNormalized, "a")
+        );
+        assert_eq!(
+            refusal(workspace.observe(16, &[".ai/tools", DECLARED_PLACEHOLDER])),
+            refused(LinuxOverlayPlaceholderReason::NotNormalized, ".ai/tools")
+        );
         assert!(
             workspace
                 .operate(
@@ -12184,7 +12421,12 @@ mod tests {
                     &[],
                 )
             };
-            assert!(destroy().unwrap_err().contains("invalid layout"));
+            assert!(
+                destroy()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("invalid layout")
+            );
             assert_eq!(
                 std::fs::read(state_path.join(remaining).join("kept")).unwrap(),
                 b"owned"

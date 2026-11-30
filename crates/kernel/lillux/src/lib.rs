@@ -193,13 +193,13 @@ pub use secure_fs::{
 };
 
 pub use sandbox::{
-    LinuxOverlayMutation, LinuxOverlayMutationKind, LinuxOverlayTemplate,
-    LinuxOverlayUnrepresentableReason, LinuxOverlayWorkspaceObservation,
-    LinuxOverlayWorkspaceOperation, LinuxSandboxAggregateLimits,
-    LinuxSandboxAppliedLaunchCommitments, LinuxSandboxAppliedLaunchReceipt,
-    LinuxSandboxAppliedLaunchTarget, LinuxSandboxCharacterDevice, LinuxSandboxExit,
-    LinuxSandboxFixedParentView, LinuxSandboxInspection, LinuxSandboxLifecycle, LinuxSandboxMount,
-    LinuxSandboxMountAccess, LinuxSandboxMountPreparationCommitments,
+    LinuxOverlayMutation, LinuxOverlayMutationKind, LinuxOverlayPlaceholderReason,
+    LinuxOverlayPlaceholderRefusal, LinuxOverlayTemplate, LinuxOverlayUnrepresentableReason,
+    LinuxOverlayWorkspaceError, LinuxOverlayWorkspaceObservation, LinuxOverlayWorkspaceOperation,
+    LinuxSandboxAggregateLimits, LinuxSandboxAppliedLaunchCommitments,
+    LinuxSandboxAppliedLaunchReceipt, LinuxSandboxAppliedLaunchTarget, LinuxSandboxCharacterDevice,
+    LinuxSandboxExit, LinuxSandboxFixedParentView, LinuxSandboxInspection, LinuxSandboxLifecycle,
+    LinuxSandboxMount, LinuxSandboxMountAccess, LinuxSandboxMountPreparationCommitments,
     LinuxSandboxMountPreparationReceipt, LinuxSandboxNativeTerminalObservation,
     LinuxSandboxNetwork, LinuxSandboxOverlay, LinuxSandboxOverlayDescendantMount,
     LinuxSandboxProcFilesystem, LinuxSandboxProcess, LinuxSandboxRequest, LinuxSandboxTermination,
