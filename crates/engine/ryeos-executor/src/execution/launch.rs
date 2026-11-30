@@ -6890,7 +6890,12 @@ async fn build_and_launch_inner(
         )?;
     authority
         .launch_metadata
-        .get_or_insert_with(Default::default)
+        .as_mut()
+        .ok_or_else(|| {
+            BuildAndLaunchError::Internal(anyhow::anyhow!(
+                "managed launch lost its admitted metadata before sealing its root request"
+            ))
+        })?
         .set_sealed_root_request(sealed_request);
     if let Some(effect_authority) = params.effect_authority {
         let metadata = authority.launch_metadata.as_mut().ok_or_else(|| {
