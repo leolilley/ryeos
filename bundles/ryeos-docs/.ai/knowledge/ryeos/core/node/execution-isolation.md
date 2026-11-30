@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-19T16:51:25Z:a85c1e9b9f9b35a1e35d9429f6ede070fc66f21f6c55d02c41148b3bde1ab96a:G+HViNHJhi5PU30PBFSmi8tgiJnNlKz7oE/aGZtDB6KTO24aUBLPLOq2XF5tAp1ZxpZQuGpui6wpI+D3fiNyDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T20:51:42Z:c197ca73c0ec61e6267f69da61860dc22554bd9c5197405e00ec88b34203ca2a:F67EpAjzpKoeSMuvdG7HwIyFS+g26GQO72naz6oSTm/Uu7ClNCG0SmhW6F4rhPKMC0MG1ixKJlGLfxYAF0nxDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, isolation, security, subprocess, node-policy]
@@ -692,7 +692,10 @@ ryeos node host setup --confirm [--app-root <existing-node-root>] \
 
 This is an administrator-maintenance transition, not a worker operation. The
 CLI selects the already initialized app root and its current account; Lillux
-performs the host-specific elevation, native service provisioning, executable
+performs the host-specific elevation (never on a cached administrator
+credential; at a terminal a password at most once, and without a terminal no
+prompt at all, so the command runs only under a host rule that allows it
+exactly), native service provisioning, executable
 pinning and selected process-scope delegation. RyeOS receives only an
 already-open opaque Lillux scope provider after rechecking the exact app-root,
 node-identity and account association. RyeOS keeps generic app-root,

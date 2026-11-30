@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T12:08:20Z:825c11c8be04e4e92ebf6652857899df1325b47bca03df9f0a935a5e4e60d4e7:hg4z9bccLlQyJHLTZ1mY/xpSkbPnTGH9At+LpSNQF277rjXgOUoh+cpXzjPFdsIqCQTQ+LZZEtNxm1B2tGvZAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T20:51:41Z:7c9ada210fca0c51866c06b35da7340e7bb77328069c00e19524cfa90b3feba8:8P8u4TbUimCfemZiwj466lR05v2EmOvMmKutDGyVi2zu11QQrx/VyYk2Pp/oyCmZumo9NOoKnOMeFMgMW1PWDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -184,7 +184,7 @@ ryeos node host setup --confirm --node-memory-bytes <bytes> --node-processes <co
 
 The two values are the finite memory and task ceilings that enclose the node
 and its jobs. Host setup runs its own administrator step (do not prefix it with
-`sudo`), and it elevates only an exact root-owned `ryeosd` that sits beside the
+`sudo`). It never uses an administrator credential cached by an earlier command. At a terminal it may ask for the administrator password once, for this command; without a terminal (a script, a service, a worker) it never asks, and runs only if the host's rules allow the exact command without a password, otherwise failing at once with "a password is required". It elevates only an exact root-owned `ryeosd` that sits beside the
 `ryeos` you ran, in a directory tree root owns and no one else can write: a
 binary under a home prefix is refused. Install under a root-owned prefix (the
 release installer's default `/usr/local`, or the distribution package) for a

@@ -296,7 +296,7 @@ a host service; the installer says which case it installed. Then, once, after
 `ryeos init` and as the account that runs the node, run
 `ryeos node host setup --confirm` with a memory and a process ceiling for the
 node (`--node-memory-bytes`, `--node-processes`). Do not prefix it with `sudo`:
-it runs its own administrator step. `ryeos start`, `stop` and `status` then go
+it runs its own administrator step. It never uses an administrator credential cached by an earlier command. At a terminal it may ask for the administrator password once, for this command; without a terminal (a script, a service, a worker) it never asks, and runs only if the host's rules allow the exact command without a password, otherwise failing at once with "a password is required". `ryeos start`, `stop` and `status` then go
 through the service. Host setup does not yet work on Ubuntu 26.04, whose
 coreutils it refuses.
 
