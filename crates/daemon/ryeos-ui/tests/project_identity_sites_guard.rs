@@ -182,11 +182,66 @@ fn rust_sources(directory: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+/// Statement chunks of `source` (split after `;`, `{` and `}`, with `//`
+/// comments blanked) that mention the operator, call `principal_id()` and
+/// compare with `==` or `!=`, each reported at the line where it starts.
+fn find_hand_operator_key_comparisons(relative: &str, source: &str) -> Vec<String> {
+    let code: String = source
+        .split_inclusive('\n')
+        .map(|line| match line.find("//") {
+            Some(start) => {
+                let newline = if line.ends_with('\n') { "\n" } else { "" };
+                format!("{}{newline}", &line[..start])
+            }
+            None => line.to_owned(),
+        })
+        .collect();
+    let mut comparisons = Vec::new();
+    let mut offset = 0;
+    for statement in code.split_inclusive([';', '{', '}']) {
+        let compact: String = statement
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect();
+        if compact.contains("operator")
+            && compact.contains("principal_id()")
+            && (statement.contains("==") || statement.contains("!="))
+        {
+            let leading = statement.len() - statement.trim_start().len();
+            let line = code[..offset + leading]
+                .bytes()
+                .filter(|byte| *byte == b'\n')
+                .count()
+                + 1;
+            comparisons.push(format!(
+                "{relative}:{line}: {}",
+                statement.split_whitespace().collect::<Vec<_>>().join(" ")
+            ));
+        }
+        offset += statement.len();
+    }
+    comparisons
+}
+
 #[test]
 fn the_operator_key_comparison_has_one_home_in_the_workspace() {
     // Whether a key is the configured local operator is decided by
     // `OperatorPublicIdentity::is_key`; no other code compares a key with the
-    // operator's principal id by hand.
+    // operator's principal id by hand. A statement chunk keeps the receiver,
+    // method call and comparison operator together even when rustfmt puts them
+    // on separate lines.
+    let multiline = "if operator\n    .principal_id()\n    == requesting_key\n{\n}\n";
+    assert_eq!(
+        find_hand_operator_key_comparisons("multiline.rs", multiline).len(),
+        1,
+        "a comparison split across lines is still one hand comparison"
+    );
+    let benign = "let id = operator.principal_id();\nif a == b {}\n// the operator's principal_id() == a key is decided\n// by is_key, never by hand\n";
+    assert!(
+        find_hand_operator_key_comparisons("benign.rs", benign).is_empty(),
+        "separate statements do not combine into a comparison"
+    );
+
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let exempt = [
         "crates/engine/ryeos-node-runtime/src/operator_identity.rs",
@@ -206,14 +261,7 @@ fn the_operator_key_comparison_has_one_home_in_the_workspace() {
             continue;
         }
         let source = std::fs::read_to_string(&path).unwrap_or_default();
-        for (number, line) in source.lines().enumerate() {
-            let compares = line.contains("operator")
-                && line.contains("principal_id()")
-                && (line.contains("==") || line.contains("!="));
-            if compares {
-                by_hand.push(format!("{relative}:{}: {}", number + 1, line.trim()));
-            }
-        }
+        by_hand.extend(find_hand_operator_key_comparisons(&relative, &source));
     }
     assert!(
         by_hand.is_empty(),

@@ -607,7 +607,7 @@ mod tests {
     #[test]
     fn environment_identity_that_contradicts_the_runtime_is_refused() -> Result<()> {
         let mut conflicting = environment_realization();
-        conflicting.id = "codex".into();
+        conflicting.id = test_support::FIXTURE_REALIZATION_ID.into();
         let error = derive_with(&ExternalContentRealizationSet::new(vec![conflicting])?)
             .err()
             .context("conflicting environment identity was accepted")?;
