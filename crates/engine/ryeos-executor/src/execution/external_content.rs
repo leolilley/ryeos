@@ -1512,13 +1512,55 @@ where
 /// consulted for source bytes. A borrowed child arrives here with its own
 /// finalized resolution; the parent contributes workspace/lineage provenance,
 /// not an alternate prepared-launch realization set.
+/// A launch whose content has no operator binding, or whose project has no
+/// identity a project-product binding could match, is refused with its own
+/// code and the exact command that cures it, not as an internal failure.
+pub(crate) fn classify_content_binding_refusal(
+    error: &anyhow::Error,
+) -> Option<crate::dispatch_error::DispatchError> {
+    use ryeos_app::external_content_admission::{
+        ExternalContentBindingUnavailable, ExternalContentProjectIdentityAbsent,
+    };
+    if let Some(absent) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<ExternalContentProjectIdentityAbsent>())
+    {
+        return Some(
+            crate::dispatch_error::DispatchError::LaunchResourceNotFound {
+                code: ExternalContentProjectIdentityAbsent::CODE.to_owned(),
+                message: absent.to_string(),
+                binding: None,
+            },
+        );
+    }
+    let unavailable = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<ExternalContentBindingUnavailable>())?;
+    Some(
+        crate::dispatch_error::DispatchError::LaunchResourceNotFound {
+            code: "external_content_binding_unavailable".to_owned(),
+            message: format!(
+                "no active operator binding for manifest {} and consumer {}; {}",
+                unavailable.manifest_hash,
+                unavailable.consumer_ref,
+                unavailable.fix()
+            ),
+            binding: Some(unavailable.consumer_ref.clone()),
+        },
+    )
+}
+
 /// A launch whose content needs a large object that scrub quarantined, or a
 /// reference object whose root or file no longer holds, is
 /// refused as an operator-correctable resource state, not an internal
-/// failure. The message is the store's own, which names the cure.
+/// failure. The message is the store's own, which names the cure. A missing
+/// content binding keeps its own code the same way.
 pub(crate) fn classify_quarantined_large_object(
     error: &anyhow::Error,
 ) -> Option<crate::dispatch_error::DispatchError> {
+    if let Some(refusal) = classify_content_binding_refusal(error) {
+        return Some(refusal);
+    }
     if let Some(live) = error.chain().find_map(|cause| {
         cause.downcast_ref::<super::runner::LiveProjectUnavailableToSourcedRuntime>()
     }) {
@@ -3314,6 +3356,45 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn content_binding_refusals_keep_their_codes_through_context() {
+        let project: ryeos_state::project_identity::ProjectIdentity =
+            format!("pid:v1:{}/alpha", "a".repeat(64)).parse().unwrap();
+        let unavailable = anyhow::Error::new(
+            ryeos_app::external_content_admission::ExternalContentBindingUnavailable {
+                manifest_hash: "b".repeat(64),
+                consumer_ref: project.to_string(),
+                project: Some(project.clone()),
+            },
+        )
+        .context("admit external realizations")
+        .context("finalize direct program");
+        match classify_quarantined_large_object(&unavailable) {
+            Some(crate::dispatch_error::DispatchError::LaunchResourceNotFound {
+                code,
+                message,
+                ..
+            }) => {
+                assert_eq!(code, "external_content_binding_unavailable");
+                assert!(message.contains("--project-identity"), "{message}");
+            }
+            other => panic!("unexpected classification: {other:?}"),
+        }
+        let absent = anyhow::Error::new(
+            ryeos_app::external_content_admission::ExternalContentProjectIdentityAbsent {
+                consumer_ref: "tool:project/build".to_owned(),
+                reason: ryeos_state::project_identity::LogicalProjectAbsence::NotStated,
+            },
+        )
+        .context("finalize direct program");
+        match classify_quarantined_large_object(&absent) {
+            Some(crate::dispatch_error::DispatchError::LaunchResourceNotFound { code, .. }) => {
+                assert_eq!(code, "external_content_project_identity_absent");
+            }
+            other => panic!("unexpected classification: {other:?}"),
+        }
+    }
+
     #[cfg(unix)]
     fn a_quarantined_large_object_refuses_typed_until_clean_bytes_rebuild_the_generation() {
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
