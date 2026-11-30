@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T04:59:02Z:d01cc0855f4734164cf51b8496a472982152f7a5a60fb48fb55a901b805ee268:N9N3D+tGrREBXjBcD6J6ESy3qgR0ZQmo/t1iuQWNrSXu9+I39lupPk3JIj59qs00RlHP8bCPONXd66+K8TaDCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-29T19:19:46Z:a5e1621ae4dfaea2014bb846809c0ea21a49d06dec835dbb8f6371b71cedf5a4:zkYEDaIJgHruhMZ/hNdfOsMyQR/t92TfAC1wllZFpfjRnGSH0LAhChoEYDZ+lCJcaSyxsTjZWPd7PlLZo+nRCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "signed-offline-operations"
@@ -147,13 +147,28 @@ the same code (`apply_local`).
 
 `ryeos start` refuses an inhibited node before it spawns `ryeosd`, so it first
 applies the inbox in its own process: a request that clears the inhibition is
-then in effect before that check. Two operations, `node.bundle.replace` and
-`node.bundle.apply-staged`, are applied only by the daemon's own startup,
-because they need the node's full configuration composed as the daemon
-composes it (`daemon_start_only` in the table). On any other host such a
+then in effect before that check. Three operations, `node.bundle.replace`,
+`node.bundle.apply-staged` and `node.bundle.apply-staged-plan`, are applied
+only by the daemon's own startup, because they need the node's full
+configuration composed as the daemon composes it (`daemon_start_only` in the
+table). On any other host such a
 request stops the pass: it stays queued, it is not counted against its three
 startups, and the log line says
 `offline-operations: waits for the daemon's start: <operation> request <digest>`.
+
+`node.bundle.apply-staged-plan` is the plan-level sibling of
+`node.bundle.apply-staged`: it applies several already-staged bundles in one
+start, in the order the signed request names them. The request pins the bundle
+set the whole plan leaves and each stage's publication record hash, and the
+node checks every stage against it before installing any. If an install is
+refused part-way, the receipt is `partially_applied` and names the applied
+prefix and the stages left staged. A fault of the environment on the first
+stage is retried at the next start; a fault after a stage is in place is not,
+because that install moved the registrations the request pins: the receipt is
+`partially_applied` with code `install_fault`, it consumes the request, and the
+operator signs a new plan for the stages left staged. A crash part-way keeps
+the intent record, and the next start resumes it, counting a stage that is gone
+as applied when the installed bundle of its name has the plan's tree digest.
 
 One exception keeps an inhibited node startable. When the earliest ready
 request is daemon-only and a later ready request clears a gate `ryeos start`

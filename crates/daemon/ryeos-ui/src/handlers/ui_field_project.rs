@@ -800,4 +800,76 @@ mod tests {
         }));
         assert!(!encoded.contains(tmp.path().to_string_lossy().as_ref()));
     }
+
+    /// A refusal recorded before refusals named a thread, and one that names
+    /// a follow child's thread, both project for their principal; another
+    /// principal's refusal on the same project chain never appears.
+    #[test]
+    fn admission_facts_carry_old_and_thread_naming_refusals_for_their_principal_only() {
+        use ryeos_app::admission_events::{
+            AdmissionRefused, AdmissionStage, append_admission_refused,
+            read_admission_events_for_principal,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let project = root.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        for (principal, thread_id, detail) in [
+            ("owner", None, "the ordinary refusal"),
+            ("owner", Some("T-child"), "the follow child refusal"),
+            ("other", Some("T-foreign"), "another principal's refusal"),
+        ] {
+            append_admission_refused(
+                &state.state_store,
+                AdmissionRefused {
+                    project_path: &project,
+                    canonical_ref: "directive:child",
+                    stage: AdmissionStage::Preparation,
+                    reason_code: "hard_spend_bound_ineligible",
+                    detail,
+                    acting_principal: principal,
+                    thread_id,
+                },
+            )
+            .unwrap();
+        }
+        let read = read_admission_events_for_principal(&state.state_store, &project, "owner", 10);
+        let mut builder = FieldFactsBuilder::new(
+            "project",
+            SERVICE_REF,
+            FieldFactSubject {
+                kind: "project".to_string(),
+                id: "project:test".to_string(),
+                definition_ref: None,
+                effective_definition_digest: None,
+            },
+        );
+        add_admission_facts(&mut builder, Some(read)).unwrap();
+        let facts = builder.finish().unwrap();
+        let admissions: Vec<&Value> = facts
+            .entities
+            .iter()
+            .filter(|entity| entity.kind == "admission")
+            .map(|entity| {
+                assert_eq!(entity.status.as_deref(), Some("refused"));
+                &entity.attributes["payload"]
+            })
+            .collect();
+        assert_eq!(admissions.len(), 2, "{admissions:#?}");
+        assert!(
+            admissions
+                .iter()
+                .any(|payload| payload.get("thread_id").is_none()),
+            "the record without a thread still projects: {admissions:#?}"
+        );
+        assert!(
+            admissions
+                .iter()
+                .any(|payload| payload["thread_id"] == "T-child"),
+            "the follow child's thread is projected: {admissions:#?}"
+        );
+        let encoded = serde_json::to_string(&facts).unwrap();
+        assert!(!encoded.contains("T-foreign"), "{encoded}");
+        assert!(!encoded.contains("another principal"), "{encoded}");
+    }
 }

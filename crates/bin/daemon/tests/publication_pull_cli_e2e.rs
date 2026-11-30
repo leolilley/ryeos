@@ -17,7 +17,10 @@ use std::path::Path;
 use std::process::Output;
 
 use common::DaemonHarness;
-use common::fast_fixture::{FAST_FIXTURE_TIME, FastFixture, register_workflow_bundles};
+use common::fast_fixture::{
+    FAST_FIXTURE_TIME, FastFixture, authorize_fixture_bundle, register_workflow_bundles,
+    set_fixture_bundle_modes,
+};
 use lillux::crypto::SigningKey;
 use serde_json::{Value, json};
 
@@ -86,6 +89,10 @@ fn assert_refused(output: &Output, codes: &[&str]) {
 
 /// Nothing was staged, installed or registered on the pulling node.
 fn assert_nothing_staged(b: &DaemonHarness) {
+    assert_nothing_staged_named(b, BUNDLE);
+}
+
+fn assert_nothing_staged_named(b: &DaemonHarness, bundle: &str) {
     let staging = b.state_path.join(".ai/state/bundle-staging");
     let stages: Vec<String> = std::fs::read_dir(&staging)
         .map(|read| {
@@ -95,13 +102,13 @@ fn assert_nothing_staged(b: &DaemonHarness) {
         .unwrap_or_default();
     assert!(stages.is_empty(), "a refused pull left a stage: {stages:?}");
     assert!(
-        !b.state_path.join(".ai/bundles").join(BUNDLE).exists(),
+        !b.state_path.join(".ai/bundles").join(bundle).exists(),
         "a refused pull left a bundle behind"
     );
     assert!(
         !b.state_path
             .join(".ai/node/bundles")
-            .join(format!("{BUNDLE}.yaml"))
+            .join(format!("{bundle}.yaml"))
             .exists(),
         "a refused pull registered a bundle"
     );
@@ -146,8 +153,12 @@ struct Shared {
 }
 
 fn publish(a: &DaemonHarness, not_after: &str) -> Shared {
+    publish_named(a, BUNDLE, not_after)
+}
+
+fn publish_named(a: &DaemonHarness, bundle: &str, not_after: &str) -> Shared {
     let published = succeeded(
-        &ryeos(a, &["publish", BUNDLE, "--not-after", not_after]),
+        &ryeos(a, &["publish", bundle, "--not-after", not_after]),
         "ryeos publish",
     );
     let share = field(&published, "share");
@@ -428,4 +439,89 @@ async fn ryeos_pull_of_a_url_that_is_not_https_is_refused_and_stages_nothing() {
         &["publication_insecure_url"],
     );
     assert_nothing_staged(&b);
+}
+
+/// Install on the publisher a bundle holding only its manifest, signed by the
+/// fixture publisher, and register it with the node key.
+fn plant_bundle(
+    state_path: &Path,
+    fixture: &FastFixture,
+    name: &str,
+    manifest_body: &str,
+) -> anyhow::Result<()> {
+    let root = state_path.join(".ai/bundles").join(name);
+    std::fs::create_dir_all(root.join(".ai"))?;
+    std::fs::write(
+        root.join(".ai/manifest.yaml"),
+        lillux::signature::sign_content_at(
+            manifest_body,
+            &fixture.publisher,
+            "#",
+            None,
+            FAST_FIXTURE_TIME,
+        ),
+    )?;
+    set_fixture_bundle_modes(&root)?;
+    let registrations = state_path.join(".ai/node/bundles");
+    std::fs::create_dir_all(&registrations)?;
+    std::fs::write(
+        registrations.join(format!("{name}.yaml")),
+        lillux::signature::sign_content_at(
+            &format!("kind: node\npath: {}\n", root.canonicalize()?.display()),
+            &fixture.node,
+            "#",
+            None,
+            FAST_FIXTURE_TIME,
+        ),
+    )?;
+    authorize_fixture_bundle(state_path, name, &fixture.node)
+}
+
+/// The pulling node has core and knowledge only. A bundle that uses the
+/// `graph` kind is refused when its manifest is read, before any other blob.
+#[tokio::test(flavor = "multi_thread")]
+async fn ryeos_pull_of_a_bundle_needing_a_kind_this_node_lacks_is_refused_and_stages_nothing() {
+    const NEEDY: &str = "needs-graph";
+    let (a, _a_fixture) = start_publisher_with(|state_path, fixture| {
+        plant_bundle(
+            state_path,
+            fixture,
+            NEEDY,
+            "name: needs-graph\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds:\n- graph\n",
+        )
+    })
+    .await;
+    let (b, _b_fixture) = start_puller().await;
+    let shared = publish_named(&a, NEEDY, &an_hour_from_now());
+
+    assert_refused(
+        &pull(&b, &shared.url, &shared),
+        &["missing_kind", "`graph`"],
+    );
+    assert_nothing_staged_named(&b, NEEDY);
+}
+
+/// A bundle requiring a version of an installed bundle that this node does
+/// not have is refused before any other blob, naming the installed version.
+#[tokio::test(flavor = "multi_thread")]
+async fn ryeos_pull_of_a_bundle_whose_required_version_is_not_installed_is_refused_and_stages_nothing()
+ {
+    const NEEDY: &str = "needs-new-knowledge";
+    let (a, _a_fixture) = start_publisher_with(|state_path, fixture| {
+        plant_bundle(
+            state_path,
+            fixture,
+            NEEDY,
+            "name: needs-new-knowledge\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\nrequires_bundles:\n- name: knowledge\n  version: ^99\n",
+        )
+    })
+    .await;
+    let (b, _b_fixture) = start_puller().await;
+    let shared = publish_named(&a, NEEDY, &an_hour_from_now());
+
+    assert_refused(
+        &pull(&b, &shared.url, &shared),
+        &["dependency_unsatisfiable", "`knowledge` ^99", "0.5.0"],
+    );
+    assert_nothing_staged_named(&b, NEEDY);
 }

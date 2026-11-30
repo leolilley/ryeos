@@ -47,6 +47,32 @@ pub(super) fn thread_detail_from_committed_snapshot(
 }
 
 impl StateStore {
+    /// Record why the thread's launch failed, once, at the same StateStore
+    /// linearization point as the other runtime writes. Returns whether this
+    /// call wrote the document; see
+    /// [`runtime_db::RuntimeDb::record_thread_failure_diagnostics`].
+    pub fn record_thread_failure_diagnostics(
+        &self,
+        thread_id: &str,
+        diagnostics: &runtime_db::ThreadFailureDiagnostics,
+    ) -> Result<bool> {
+        let _permit = self.acquire_write_permit()?;
+        self.lock()?
+            .runtime_db
+            .record_thread_failure_diagnostics(thread_id, diagnostics)
+    }
+
+    /// The operator-side failure diagnostics of the thread, or `None`; see
+    /// [`runtime_db::RuntimeDb::read_thread_failure_diagnostics`].
+    pub fn read_thread_failure_diagnostics(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<runtime_db::ThreadFailureDiagnostics>> {
+        self.lock()?
+            .runtime_db
+            .read_thread_failure_diagnostics(thread_id)
+    }
+
     pub fn get_thread(&self, thread_id: &str) -> Result<Option<ThreadDetail>> {
         let g = self.lock()?;
         let thread_row = match g.state_db.get_thread(thread_id)? {
