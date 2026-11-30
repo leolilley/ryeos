@@ -4118,7 +4118,7 @@ mod engine_error_diagnostics_tests {
     #[test]
     fn both_spawn_failure_sites_record_the_diagnostics_before_finalizing() {
         let source = include_str!("runner.rs");
-        let terminal_call = ["let payload = engine_error_", "terminal(\"spawn\");"].concat();
+        let terminal_call = ["let payload = spawn_failure_", "terminal(&err);"].concat();
         assert_eq!(
             source.matches(terminal_call.as_str()).count(),
             2,
