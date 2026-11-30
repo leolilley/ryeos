@@ -1005,6 +1005,10 @@ class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
+[services."threads/diagnostics"]
+class = "operator_only"
+handler_fns = ["handle"]
+
 [services."threads/get"]
 class = "owner_filtered"
 handler_fns = ["handle"]

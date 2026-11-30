@@ -361,3 +361,43 @@ async fn a_detached_child_refused_at_launch_ends_failed_with_its_code() {
     let refusals = child_refusals_on_the_admission_chain(&mut run, &child).await;
     assert_one_chain_refusal(&child, &refusals);
 }
+
+/// The refused child's thread ids among `directive:refused` launches, from
+/// the principal's events.
+async fn refused_child_launches(run: &Run) -> Vec<String> {
+    run.h
+        .principal_events()
+        .await
+        .into_iter()
+        .filter(|(_, ty, payload)| {
+            ty == "thread_created" && payload["item_ref"] == "directive:refused"
+        })
+        .map(|(tid, _, _)| tid)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_after_a_refused_child_adds_no_second_record() {
+    let mut run = start().await;
+    let parent = execute(&run, "graph:detach_parent").await;
+    let (child, event_type, payload) = refused_child_terminal(&mut run, &parent).await;
+    assert_typed_refusal(&event_type, &payload);
+
+    // Kill the node and start it again: startup recovery and the window pass
+    // run over the refused child's row a second time.
+    run.h.restart().await.expect("kill and restart the node");
+    assert!(
+        run.h
+            .wait_for_thread_terminal_event(&child, Duration::from_secs(60))
+            .await,
+        "the refused child is still terminal after the restart"
+    );
+    assert_eq!(
+        refused_child_launches(&run).await,
+        vec![child.clone()],
+        "the restart launched no second refused child"
+    );
+
+    let refusals = child_refusals_on_the_admission_chain(&mut run, &child).await;
+    assert_one_chain_refusal(&child, &refusals);
+}

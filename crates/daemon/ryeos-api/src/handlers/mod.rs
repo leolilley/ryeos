@@ -159,6 +159,7 @@ pub mod system_routes;
 pub mod threads_cancel;
 pub mod threads_chain;
 pub mod threads_children;
+pub mod threads_diagnostics;
 pub mod threads_get;
 pub mod threads_input;
 pub mod threads_list;
@@ -228,6 +229,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     threads_timeline::DESCRIPTOR,
     threads_cancel::DESCRIPTOR,
     threads_children::DESCRIPTOR,
+    threads_diagnostics::DESCRIPTOR,
     threads_set_facet::DESCRIPTOR,
     commands_dispatch::DESCRIPTOR,
     commands_list::DESCRIPTOR,

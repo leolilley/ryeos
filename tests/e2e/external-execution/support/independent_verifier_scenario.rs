@@ -25,6 +25,8 @@ pub const POLICY_REF: &str = "config:fixtures/codex-runtime/qualification";
 pub const PRODUCER_SCENARIO_ID: &str = "native_codex";
 pub const DIRECT_PRODUCER_RECIPE_REF: &str = "config:fixtures/codex-runtime/direct-codex";
 pub const VERIFIER_BIN: &str = "codex-runtime-verifier";
+/// The workload realization id the signed Codex worker profiles name.
+pub const CODEX_REALIZATION_ID: &str = "codex";
 const SCENARIO: &str = "test.independent_routed_runtime.v1";
 pub const CLAIMS: [&str; 5] = DIRECT_QUALIFICATION_CLAIMS;
 
@@ -319,7 +321,7 @@ pub(crate) mod tests {
         let process_environment =
             serde_json::from_value(environment_configuration["process_environment"].clone())
                 .unwrap();
-        let mut realized = ryeos_state::external_execution::admission::test_support::fixture_provider_realizations()
+        let mut realized = ryeos_state::external_execution::admission::test_support::fixture_provider_realizations_for(CODEX_REALIZATION_ID)
             .unwrap()
             .iter()
             .cloned()
@@ -437,10 +439,12 @@ pub(crate) mod tests {
         let mut value = serde_json::to_value(&seed).unwrap();
         value.as_object_mut().unwrap().remove("qualification_use");
         let configuration = serde_json::from_value(value).unwrap();
-        let profile = ryeos_state::external_execution::admission::test_support::fixture_profile(
-            &seed.requirement,
-        )
-        .unwrap();
+        let profile =
+            ryeos_state::external_execution::admission::test_support::fixture_profile_for(
+                &seed.requirement,
+                CODEX_REALIZATION_ID,
+            )
+            .unwrap();
         let source =
             ryeos_state::external_execution::admission::test_support::fixture_source_projection();
         let authored =
