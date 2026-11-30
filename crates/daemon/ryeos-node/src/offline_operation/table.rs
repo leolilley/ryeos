@@ -1745,6 +1745,7 @@ mod tests {
                 "node.external-execution.snapshot-qualification-compose",
                 "node.external-execution.recompose",
                 "node.external-execution.retire",
+                "node.bundle-release.abandon-record",
                 "node.capacity.reissue",
                 "node.capacity.repair-account",
                 "node.capacity.reanchor",
@@ -1833,7 +1834,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_signer_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 19);
+        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 20);
     }
 
     #[test]
