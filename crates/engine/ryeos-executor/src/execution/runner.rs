@@ -6445,7 +6445,7 @@ pub async fn run_and_wait(
         Ok(Ok(s)) => s,
         Ok(Err(err)) => {
             tracing::error!(error = ?err, "engine error while spawning waited execution");
-            let payload = engine_error_terminal("spawn");
+            let payload = spawn_failure_terminal(&err);
             record_engine_error_diagnostics(&state, &created.thread_id, "spawn", &err);
             if err.contact_is_settled() {
                 let outcome = fail_settled_unattached_thread_with_error(
@@ -7935,7 +7935,7 @@ async fn dispatch_detached_bg_task(
                 error = ?err,
                 "engine error during spawn"
             );
-            let payload = engine_error_terminal("spawn");
+            let payload = spawn_failure_terminal(&err);
             record_engine_error_diagnostics(&bg_state, &bg_thread_id, "spawn", &err);
             let cleanup = if err.contact_is_settled() {
                 fail_settled_unattached_thread_with_error(
@@ -8682,6 +8682,30 @@ fn overlay_placeholder_failure(error: &anyhow::Error) -> Option<serde_json::Valu
             _ => None,
         },
     )
+}
+
+/// The terminal payload of a spawn that returned an error: engine_error at
+/// step spawn, plus, when the isolation adapter refused a declared overlay
+/// placeholder at creation, its closed reason and project-relative path, read
+/// by type from the error chain.
+fn spawn_failure_terminal(error: &(dyn std::error::Error + 'static)) -> serde_json::Value {
+    let mut payload = engine_error_terminal("spawn");
+    let mut current = Some(error);
+    while let Some(link) = current {
+        if let Some(ryeos_engine::error::EngineError::SubprocessSpawnFailed {
+            placeholder_refusal: Some(refusal),
+            ..
+        }) = link.downcast_ref::<ryeos_engine::error::EngineError>()
+        {
+            payload["placeholder_refusal"] = json!({
+                "reason": refusal.reason.as_str(),
+                "path": refusal.path,
+            });
+            break;
+        }
+        current = link.source();
+    }
+    payload
 }
 
 fn engine_error_terminal(step: &str) -> serde_json::Value {

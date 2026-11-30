@@ -380,6 +380,9 @@ pub enum EngineError {
     SubprocessSpawnFailed {
         reason: String,
         aborted_before_attachment: Option<lillux::AbortedProcess>,
+        /// The isolation adapter's typed overlay placeholder refusal at
+        /// creation, decoded strictly from its launch refusal.
+        placeholder_refusal: Option<lillux::LinuxOverlayPlaceholderRefusal>,
     },
 
     #[error("budget exhausted for thread `{thread_id}`")]

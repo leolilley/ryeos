@@ -4408,6 +4408,146 @@ mod imp {
         Ok(())
     }
 
+    #[cfg(test)]
+    mod placeholder_creation_tests {
+        use super::*;
+        use std::os::fd::{AsRawFd as _, FromRawFd as _};
+
+        fn created(overlay: &Path, destination: &Path) -> Option<LinuxOverlayPlaceholderRefusal> {
+            CHILD_PLACEHOLDER_REFUSAL_SLOT.with(|slot| slot.borrow_mut().take());
+            let result = create_declared_overlay_placeholder(overlay, destination);
+            let refusal = CHILD_PLACEHOLDER_REFUSAL_SLOT.with(|slot| slot.borrow_mut().take());
+            assert!(refusal.is_none() || result.is_err());
+            refusal
+        }
+
+        fn refused(
+            reason: LinuxOverlayPlaceholderReason,
+            path: &str,
+        ) -> Option<LinuxOverlayPlaceholderRefusal> {
+            Some(LinuxOverlayPlaceholderRefusal {
+                reason,
+                path: path.into(),
+            })
+        }
+
+        /// Each creation refusal is typed with its reason and the
+        /// project-relative path, never the overlay's host path; an absent
+        /// chain is created with its exact mode.
+        #[test]
+        fn creation_refusals_are_typed_and_relative() {
+            let temporary = tempfile::tempdir().unwrap();
+            let overlay = temporary.path().canonicalize().unwrap();
+
+            assert_eq!(
+                created(&overlay, Path::new("/elsewhere/x")),
+                refused(LinuxOverlayPlaceholderReason::NotBeneathOverlay, "")
+            );
+            assert_eq!(
+                created(&overlay, &overlay.join("a/../b")),
+                refused(LinuxOverlayPlaceholderReason::NotNormalized, "a/../b")
+            );
+
+            std::fs::write(overlay.join(".ai"), b"a file").unwrap();
+            assert_eq!(
+                created(&overlay, &overlay.join(".ai/tools/x")),
+                refused(LinuxOverlayPlaceholderReason::ComponentNotDirectory, ".ai")
+            );
+            std::fs::remove_file(overlay.join(".ai")).unwrap();
+
+            std::fs::create_dir_all(overlay.join(".ai/tools")).unwrap();
+            std::fs::write(overlay.join(".ai/tools/x"), b"a file").unwrap();
+            assert_eq!(
+                created(&overlay, &overlay.join(".ai/tools/x")),
+                refused(
+                    LinuxOverlayPlaceholderReason::PlaceholderNotDirectory,
+                    ".ai/tools/x"
+                )
+            );
+            std::fs::remove_file(overlay.join(".ai/tools/x")).unwrap();
+
+            assert_eq!(created(&overlay, &overlay.join(".ai/tools/x/y")), None);
+            use std::os::unix::fs::PermissionsExt as _;
+            for made in [".ai/tools/x", ".ai/tools/x/y"] {
+                assert_eq!(
+                    std::fs::metadata(overlay.join(made))
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o7777,
+                    0o755,
+                    "{made}"
+                );
+            }
+        }
+
+        fn pipe() -> (std::fs::File, std::fs::File) {
+            let mut fds = [0; 2];
+            assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
+            unsafe {
+                (
+                    std::fs::File::from_raw_fd(fds[0]),
+                    std::fs::File::from_raw_fd(fds[1]),
+                )
+            }
+        }
+
+        fn decode(bytes: &[u8]) -> Result<LinuxOverlayPlaceholderRefusal, String> {
+            use std::io::Write as _;
+            let (reader, mut writer) = pipe();
+            writer.write_all(bytes).unwrap();
+            drop(writer);
+            let deadline =
+                crate::time::MonotonicDeadline::after(crate::time::Duration::from_secs(5));
+            let mut kind = [0_u8; 1];
+            read_exact_fd_until(reader.as_raw_fd(), &mut kind, deadline)?;
+            assert_eq!(kind[0], CHILD_PLACEHOLDER_REFUSAL);
+            read_placeholder_refusal_until(reader.as_raw_fd(), deadline)
+        }
+
+        /// The child's record round-trips; an unknown reason byte, a length
+        /// over the bound, and a non-UTF-8, absolute or unnormalized path are
+        /// refused, never read as text.
+        #[test]
+        fn the_placeholder_refusal_record_decodes_strictly() {
+            let (reader, writer) = pipe();
+            let refusal = LinuxOverlayPlaceholderRefusal {
+                reason: LinuxOverlayPlaceholderReason::ComponentNotDirectory,
+                path: ".ai/tools".into(),
+            };
+            write_placeholder_refusal(writer.as_raw_fd(), &refusal).unwrap();
+            drop(writer);
+            let deadline =
+                crate::time::MonotonicDeadline::after(crate::time::Duration::from_secs(5));
+            let mut kind = [0_u8; 1];
+            read_exact_fd_until(reader.as_raw_fd(), &mut kind, deadline).unwrap();
+            assert_eq!(kind[0], CHILD_PLACEHOLDER_REFUSAL);
+            assert_eq!(
+                read_placeholder_refusal_until(reader.as_raw_fd(), deadline),
+                Ok(refusal)
+            );
+
+            let record = |reason: u8, path: &[u8]| {
+                let mut bytes = vec![CHILD_PLACEHOLDER_REFUSAL, reason];
+                bytes.extend_from_slice(&(path.len() as u32).to_ne_bytes());
+                bytes.extend_from_slice(path);
+                bytes
+            };
+            let valid = LinuxOverlayPlaceholderReason::LowerPresent.wire();
+            assert!(decode(&record(0, b".ai/x")).is_err());
+            assert!(decode(&record(99, b".ai/x")).is_err());
+            assert!(decode(&record(valid, b"/var/cache/x")).is_err());
+            assert!(decode(&record(valid, b".ai/../x")).is_err());
+            assert!(decode(&record(valid, b"")).is_err());
+            assert!(decode(&record(valid, &[b'a', 0xff])).is_err());
+            let mut oversized = vec![CHILD_PLACEHOLDER_REFUSAL, valid];
+            oversized.extend_from_slice(
+                &((MAX_PLACEHOLDER_REFUSAL_PATH_BYTES + 1) as u32).to_ne_bytes(),
+            );
+            assert!(decode(&oversized).is_err());
+        }
+    }
+
     fn reopen_directory_no_follow(parent: RawFd, name: &CStr, label: &str) -> Result<File, String> {
         let fd = unsafe {
             libc::openat(
