@@ -210,6 +210,16 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         ));
     }
     authorize_route_context(&ctx, &state, &attachment, &req)?;
+    // Every call is judged against the session policy of the Surface it
+    // reaches, not only the open that attached it.
+    let binding_surface = &attachment.compiled_binding.binding.surface.canonical_ref;
+    if binding_surface.starts_with("surface:") {
+        crate::session_surface_policy::require_surface_admitted(
+            &state,
+            &attachment.compiled_binding.binding.principal_id,
+            binding_surface,
+        )?;
+    }
     let project_access =
         crate::seat_auth::attachment_project_access(&attachment).map_err(|_| {
             binding_stale("the selected project path no longer names its retained authority")
