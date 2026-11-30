@@ -1,0 +1,285 @@
+//! The registry pin: where a node resolves `name@version` through a
+//! registry's published index.
+//!
+//! A pin is a node-signed record at `<app_root>/.ai/node/registries/<name>.yaml`
+//! naming the registry's base URL and the fingerprint of the node key that
+//! signs its index. It is verified under this node's own key on every read,
+//! like a remote pin. It grants nothing: the publisher pin, the node key pin
+//! and every check of the pull still bind each byte. A pin only chooses where
+//! a name is looked up.
+//!
+//! The registry name becomes a file stem, so it has a closed grammar that is
+//! checked before the name forms any path.
+
+mod high_water;
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+pub use high_water::{Admission, admit_index, high_water_path};
+
+#[cfg(test)]
+mod tests;
+
+/// Schema tag of the pin record.
+pub const REGISTRY_PIN_SCHEMA: &str = "ryeos/registry-pin/v1";
+/// Longest registry name, in bytes.
+pub const MAX_REGISTRY_NAME_BYTES: usize = 64;
+/// Largest pin record read.
+const MAX_REGISTRY_PIN_BYTES: u64 = 64 * 1024;
+/// Mode of the pin directory and of each pin record.
+const PIN_DIR_MODE: u32 = 0o700;
+const PIN_FILE_MODE: u32 = 0o600;
+
+/// Why a registry pin, or the index high-water, refused. Every variant has a
+/// stable code.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RegistryError {
+    #[error(
+        "registry_name_invalid: a registry name is 1 to {MAX_REGISTRY_NAME_BYTES} bytes of \
+         letters, digits, '-', '_' or '.', and does not start with '.'"
+    )]
+    NameInvalid,
+    #[error(
+        "registry_not_pinned: no registry named `{name}` is pinned on this node. Pin it with \
+         the offline registry pin operation first"
+    )]
+    NotPinned { name: String },
+    #[error("registry_pin_invalid: {path} {reason}. Delete the file and pin the registry again")]
+    PinInvalid { path: PathBuf, reason: String },
+    #[error("registry_pin_unreadable: {path} cannot be read securely: {reason}")]
+    PinUnreadable { path: PathBuf, reason: String },
+    #[error("registry_pin_input_invalid: {0}")]
+    PinInputInvalid(String),
+    #[error("registry_pin_write_failed: {0}")]
+    PinWriteFailed(String),
+    #[error(
+        "index_rollback_refused: registry `{name}` served index sequence {served}, below the \
+         {seen} this node has already seen from it. Nothing was staged"
+    )]
+    IndexRollback {
+        name: String,
+        served: u64,
+        seen: u64,
+    },
+    #[error(
+        "index_equivocation_refused: registry `{name}` served index sequence {sequence} with \
+         entries digest {served_digest}, but this node already saw sequence {sequence} with \
+         entries digest {seen_digest}. One sequence names one set of entries; nothing was \
+         staged"
+    )]
+    IndexEquivocation {
+        name: String,
+        sequence: u64,
+        seen_digest: String,
+        served_digest: String,
+    },
+    #[error(
+        "index_high_water_unreadable: {path} is present but cannot be used ({reason}). The \
+         high-water is never reset on its own; restore the file, or remove it to accept any \
+         index from this registry again"
+    )]
+    HighWaterUnreadable { path: PathBuf, reason: String },
+    #[error("index_high_water_write_failed: {0}")]
+    HighWaterWriteFailed(String),
+}
+
+impl RegistryError {
+    /// Stable machine code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NameInvalid => "registry_name_invalid",
+            Self::NotPinned { .. } => "registry_not_pinned",
+            Self::PinInvalid { .. } => "registry_pin_invalid",
+            Self::PinUnreadable { .. } => "registry_pin_unreadable",
+            Self::PinInputInvalid(_) => "registry_pin_input_invalid",
+            Self::PinWriteFailed(_) => "registry_pin_write_failed",
+            Self::IndexRollback { .. } => "index_rollback_refused",
+            Self::IndexEquivocation { .. } => "index_equivocation_refused",
+            Self::HighWaterUnreadable { .. } => "index_high_water_unreadable",
+            Self::HighWaterWriteFailed(_) => "index_high_water_write_failed",
+        }
+    }
+
+    /// HTTP status of the refusal.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NameInvalid | Self::PinInputInvalid(_) => 400,
+            Self::PinUnreadable { .. }
+            | Self::PinWriteFailed(_)
+            | Self::HighWaterUnreadable { .. }
+            | Self::HighWaterWriteFailed(_) => 500,
+            _ => 422,
+        }
+    }
+}
+
+/// A registry name is also a file stem: 1 to 64 bytes of `[A-Za-z0-9._-]`,
+/// never starting with `.` (which also refuses `.` and `..`). Checked before
+/// the name forms any path.
+pub fn validate_registry_name(name: &str) -> Result<(), RegistryError> {
+    let valid = (1..=MAX_REGISTRY_NAME_BYTES).contains(&name.len())
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    if valid {
+        Ok(())
+    } else {
+        Err(RegistryError::NameInvalid)
+    }
+}
+
+/// A verified registry pin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegistryPin {
+    pub name: String,
+    /// The registry node's base URL: scheme and host, no path.
+    pub url: String,
+    /// The registry node key fingerprint, 64 lowercase hex digits.
+    pub node_fingerprint: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegistryPinRecord {
+    schema: String,
+    name: String,
+    url: String,
+    node_fingerprint: String,
+}
+
+/// Directory of the node-signed pin records.
+pub fn registry_pins_dir(app_root: &Path) -> PathBuf {
+    ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).registry_pins_dir()
+}
+
+/// Path of one registry's pin record. The name is checked first.
+pub fn registry_pin_path(app_root: &Path, name: &str) -> Result<PathBuf, RegistryError> {
+    validate_registry_name(name)?;
+    Ok(registry_pins_dir(app_root).join(format!("{name}.yaml")))
+}
+
+/// The pin's URL is a canonical base URL (https, or http to loopback) with no
+/// path: the pull builds every URL from the origin, so a path prefix would
+/// silently be dropped.
+fn check_url(url: &str) -> Result<(), String> {
+    crate::remote::config::validate_url(url).map_err(|error| format!("{error:#}"))?;
+    let parsed = url::Url::parse(url).map_err(|error| error.to_string())?;
+    if !matches!(parsed.path(), "" | "/") {
+        return Err("the registry URL must be a scheme and host with no path".to_owned());
+    }
+    Ok(())
+}
+
+fn strip_fingerprint(raw: &str) -> &str {
+    raw.strip_prefix("fp:").unwrap_or(raw)
+}
+
+fn check_fingerprint(fingerprint: &str) -> Result<(), String> {
+    if lillux::valid_hash(fingerprint) {
+        Ok(())
+    } else {
+        Err("node_fingerprint must be 64 lowercase hex digits".to_owned())
+    }
+}
+
+/// Write one registry's node-signed pin record, replacing any previous record
+/// for the name. Callers must have admitted the operator. The directory is
+/// created 0o700 and the record 0o600, whatever the umask. `.ai/node` must
+/// already exist.
+pub fn write_registry_pin(
+    app_root: &Path,
+    node_key: &lillux::crypto::SigningKey,
+    name: &str,
+    url: &str,
+    node_fingerprint: &str,
+) -> Result<PathBuf, RegistryError> {
+    let path = registry_pin_path(app_root, name)?;
+    check_url(url).map_err(RegistryError::PinInputInvalid)?;
+    let fingerprint = strip_fingerprint(node_fingerprint);
+    check_fingerprint(fingerprint).map_err(RegistryError::PinInputInvalid)?;
+    let record = RegistryPinRecord {
+        schema: REGISTRY_PIN_SCHEMA.to_owned(),
+        name: name.to_owned(),
+        url: url.to_owned(),
+        node_fingerprint: fingerprint.to_owned(),
+    };
+    let body = serde_yaml::to_string(&record)
+        .map_err(|error| RegistryError::PinWriteFailed(format!("serialize the pin: {error}")))?;
+    let signed = lillux::signature::sign_content(&body, node_key, "#", None);
+    lillux::create_dir_exact_mode(&registry_pins_dir(app_root), PIN_DIR_MODE)
+        .map_err(|error| RegistryError::PinWriteFailed(format!("{error:#}")))?;
+    lillux::atomic_write_with_mode(&path, signed.as_bytes(), PIN_FILE_MODE).map_err(|error| {
+        RegistryError::PinWriteFailed(format!("write {}: {error}", path.display()))
+    })?;
+    Ok(path)
+}
+
+/// Load and verify one registry's pin under this node's own key. An absent
+/// record is `registry_not_pinned`; a record whose signature or shape fails is
+/// `registry_pin_invalid`.
+pub fn load_registry_pin(app_root: &Path, name: &str) -> Result<RegistryPin, RegistryError> {
+    let path = registry_pin_path(app_root, name)?;
+    let node_key = ryeos_engine::trust::load_node_verifying_key(app_root).map_err(|error| {
+        RegistryError::PinUnreadable {
+            path: path.clone(),
+            reason: error.to_string(),
+        }
+    })?;
+    load_registry_pin_under(app_root, name, &node_key)
+}
+
+/// [`load_registry_pin`] with the node's verifying key supplied.
+pub fn load_registry_pin_under(
+    app_root: &Path,
+    name: &str,
+    node_key: &lillux::crypto::VerifyingKey,
+) -> Result<RegistryPin, RegistryError> {
+    let path = registry_pin_path(app_root, name)?;
+    let bytes = lillux::read_optional_regular_file_bounded_no_follow(&path, MAX_REGISTRY_PIN_BYTES)
+        .map_err(|error| RegistryError::PinUnreadable {
+            path: path.clone(),
+            reason: format!("{error:#}"),
+        })?
+        .ok_or_else(|| RegistryError::NotPinned {
+            name: name.to_owned(),
+        })?;
+    parse_registry_pin(&path, &bytes, name, node_key)
+}
+
+fn parse_registry_pin(
+    path: &Path,
+    bytes: &[u8],
+    name: &str,
+    node_key: &lillux::crypto::VerifyingKey,
+) -> Result<RegistryPin, RegistryError> {
+    let invalid = |reason: String| RegistryError::PinInvalid {
+        path: path.to_path_buf(),
+        reason,
+    };
+    let body = ryeos_engine::trust::verify_node_signed_text(path, bytes, node_key)
+        .map_err(|error| invalid(error.to_string()))?;
+    let record: RegistryPinRecord = serde_yaml::from_str(&body)
+        .map_err(|error| invalid(format!("does not match the registry pin shape: {error}")))?;
+    if record.schema != REGISTRY_PIN_SCHEMA {
+        return Err(invalid(format!(
+            "declares schema `{}`, this node reads `{REGISTRY_PIN_SCHEMA}`",
+            record.schema
+        )));
+    }
+    if record.name != name {
+        return Err(invalid(format!(
+            "describes registry `{}` but is named `{name}.yaml`",
+            record.name
+        )));
+    }
+    check_url(&record.url).map_err(|reason| invalid(format!("has an unusable url: {reason}")))?;
+    check_fingerprint(&record.node_fingerprint).map_err(invalid)?;
+    Ok(RegistryPin {
+        name: record.name,
+        url: record.url,
+        node_fingerprint: record.node_fingerprint,
+    })
+}
