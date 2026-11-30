@@ -17,9 +17,10 @@ use sha2::{Digest as _, Sha256};
 use crate::handler_context::HandlerContext;
 use crate::registry::ServiceDescriptor;
 use lillux::time::Duration;
-use ryeos_app::handler_error::typed_refusal;
+use ryeos_app::handler_error::{HandlerError, typed_refusal};
 use ryeos_app::managed_external_content::{
-    ManagedActivationSource, ManagedMemberDisposition, ResolvedManagedExternalContentActivation,
+    ActivationHostNotAdmitted, ActivationHostSite, ManagedActivationSource,
+    ManagedMemberDisposition, ResolvedManagedExternalContentActivation,
 };
 use ryeos_app::managed_external_content_operation::{
     AcquisitionMode, MANAGED_ACTIVATION_OPERATION, ManagedActivationJobOperation,
@@ -375,20 +376,7 @@ fn submit_operation_with_status(
         existing.state,
         ryeos_state::SyncJobState::Failed | ryeos_state::SyncJobState::Cancelled
     ) {
-        return Err(typed_refusal(
-            "activation_job_terminal",
-            409,
-            format!(
-                "managed activation job {} is terminal in state {}: {}",
-                job_id,
-                existing.state.as_str(),
-                existing
-                    .last_error
-                    .as_deref()
-                    .unwrap_or("no retained diagnostic")
-            ),
-        )
-        .into());
+        return Err(terminal_job_refusal(&job_id, &existing)?);
     }
 
     let submitted =
@@ -412,21 +400,7 @@ fn submit_operation_with_status(
         submitted.job.state,
         ryeos_state::SyncJobState::Failed | ryeos_state::SyncJobState::Cancelled
     ) {
-        return Err(typed_refusal(
-            "activation_job_terminal",
-            409,
-            format!(
-                "managed activation job {} is terminal in state {}: {}",
-                job_id,
-                submitted.job.state.as_str(),
-                submitted
-                    .job
-                    .last_error
-                    .as_deref()
-                    .unwrap_or("no retained diagnostic")
-            ),
-        )
-        .into());
+        return Err(terminal_job_refusal(&job_id, &submitted.job)?);
     }
 
     let response = Response {
@@ -460,7 +434,7 @@ fn submit_operation_with_status(
         if spawned.is_err() {
             let detail = "the daemon is shutting down; the activation attempt was not started";
             if let Err(error) = settle_retryable_attempt_failure(
-                &state,
+                &state.state_store,
                 &job_id,
                 &refused_attempt_id,
                 detail.to_owned(),
@@ -515,7 +489,7 @@ async fn execute_claimed_operation(
                 "retained managed activation no longer matches current signed or node authority: {error:#}"
             ));
             settle_attempt(
-                &state,
+                &state.state_store,
                 &job_id,
                 &attempt_id,
                 ryeos_state::SyncJobAttemptState::Failed,
@@ -556,7 +530,7 @@ async fn execute_claimed_operation(
         Ok(directories) => directories,
         Err(error) => {
             let terminal = settle_retryable_attempt_failure(
-                &state,
+                &state.state_store,
                 &job_id,
                 &attempt_id,
                 bounded_error(&format!("{error:#}")),
@@ -581,7 +555,7 @@ async fn execute_claimed_operation(
             };
             let result = serde_json::to_value(&response)?;
             settle_attempt(
-                &state,
+                &state.state_store,
                 &job_id,
                 &attempt_id,
                 ryeos_state::SyncJobAttemptState::Completed,
@@ -598,8 +572,7 @@ async fn execute_claimed_operation(
             Ok(response)
         }
         Err(error) => {
-            let detail = bounded_error(&format!("{error:#}"));
-            let terminal = settle_retryable_attempt_failure(&state, &job_id, &attempt_id, detail)?;
+            let terminal = settle_failed_attempt(&state.state_store, &job_id, &attempt_id, &error)?;
             if terminal {
                 cleanup_terminal_staging(directories, &job_id).await;
             }
@@ -1581,7 +1554,10 @@ fn admit_redirect_url(
             .iter()
             .any(|allowed| allowed == host)
     {
-        bail!("managed activation redirect host is not admitted by node policy");
+        return Err(anyhow::Error::new(ActivationHostNotAdmitted::new(
+            ActivationHostSite::Redirect,
+            host,
+        )));
     }
     Ok(())
 }
@@ -2277,7 +2253,7 @@ fn verify_reader(
 }
 
 fn settle_attempt(
-    state: &AppState,
+    state_store: &ryeos_app::state_store::StateStore,
     job_id: &str,
     attempt_id: &str,
     attempt_state: ryeos_state::SyncJobAttemptState,
@@ -2287,7 +2263,7 @@ fn settle_attempt(
     error: Option<String>,
     result: Option<Value>,
 ) -> Result<()> {
-    state.state_store.with_state_db(|db| {
+    state_store.with_state_db(|db| {
         let latest = db
             .get_sync_job(job_id)?
             .ok_or_else(|| anyhow::anyhow!("managed activation job disappeared"))?;
@@ -2314,8 +2290,84 @@ fn settle_attempt(
     })
 }
 
+/// The phase of a job its node's own policy refused during an attempt.
+const POLICY_REFUSED_PHASE: &str = "policy_refused";
+
+/// Settle a failed attempt. A refusal by the node's own policy fails the same
+/// way on every retry of this operation (its digest covers the policy, so once
+/// the operator changes the policy the next activate is a new job): it ends the
+/// job at once and keeps the typed refusal. Every other failure, a remote
+/// server's refusal among them, stays retryable.
+fn settle_failed_attempt(
+    state_store: &ryeos_app::state_store::StateStore,
+    job_id: &str,
+    attempt_id: &str,
+    error: &anyhow::Error,
+) -> Result<bool> {
+    let detail = bounded_error(&format!("{error:#}"));
+    let Some(refusal) = error.downcast_ref::<ActivationHostNotAdmitted>() else {
+        return settle_retryable_attempt_failure(state_store, job_id, attempt_id, detail);
+    };
+    settle_attempt(
+        state_store,
+        job_id,
+        attempt_id,
+        ryeos_state::SyncJobAttemptState::Failed,
+        ryeos_state::SyncJobState::Failed,
+        POLICY_REFUSED_PHASE,
+        None,
+        Some(detail),
+        Some(serde_json::json!({ "refusal": refusal })),
+    )?;
+    Ok(true)
+}
+
+/// The refusal for a job that is terminal. A job the node's policy ended
+/// carries that typed refusal as its cause, read back through a typed parse.
+fn terminal_job_refusal(job_id: &str, job: &ryeos_state::SyncJobRecord) -> Result<anyhow::Error> {
+    let message = format!(
+        "managed activation job {} is terminal in state {}: {}",
+        job_id,
+        job.state.as_str(),
+        job.last_error
+            .as_deref()
+            .unwrap_or("no retained diagnostic")
+    );
+    let Some(cause) = retained_policy_refusal(job)? else {
+        return Ok(typed_refusal("activation_job_terminal", 409, message).into());
+    };
+    Ok(HandlerError::Structured {
+        code: "activation_job_terminal".to_owned(),
+        status: 409,
+        body: serde_json::json!({
+            "code": "activation_job_terminal",
+            "error": message,
+            "retryable": false,
+            "cause": cause,
+        }),
+    }
+    .into())
+}
+
+fn retained_policy_refusal(
+    job: &ryeos_state::SyncJobRecord,
+) -> Result<Option<ActivationHostNotAdmitted>> {
+    if job.phase != POLICY_REFUSED_PHASE {
+        return Ok(None);
+    }
+    let value = job
+        .result
+        .as_ref()
+        .and_then(|result| result.get("refusal"))
+        .context("a policy-refused managed activation job retains no refusal")?;
+    let refusal = ActivationHostNotAdmitted::deserialize(value)
+        .context("parse the retained managed activation refusal")?;
+    refusal.validate()?;
+    Ok(Some(refusal))
+}
+
 fn settle_retryable_attempt_failure(
-    state: &AppState,
+    state_store: &ryeos_app::state_store::StateStore,
     job_id: &str,
     attempt_id: &str,
     detail: String,
@@ -2326,7 +2378,7 @@ fn settle_retryable_attempt_failure(
         .context("managed activation job disappeared before failure settlement")?;
     let terminal = latest.attempts_exhausted();
     settle_attempt(
-        state,
+        state_store,
         job_id,
         attempt_id,
         ryeos_state::SyncJobAttemptState::Failed,
@@ -2985,6 +3037,170 @@ mod tests {
         assert!(
             operation.validate().is_err(),
             "offline root name must use the node-policy namespace"
+        );
+    }
+
+    fn claimed_fixture_job(
+        state_store: &ryeos_app::state_store::StateStore,
+        max_attempts: u64,
+    ) -> (String, Value, String) {
+        let operation = serde_json::json!({
+            "operation_type": MANAGED_ACTIVATION_OPERATION,
+            "schema": "fixture",
+        });
+        let operation_digest = ryeos_state::objects::canonical_value_digest(&operation).unwrap();
+        let job_id = activation_job_id(&operation_digest);
+        let (_, reused) =
+            reserve_activation_job(state_store, &job_id, &operation, max_attempts).unwrap();
+        let attempt_id = claim_activation_attempt(state_store, &job_id, &operation, reused)
+            .unwrap()
+            .attempt_id
+            .unwrap();
+        (job_id, operation, attempt_id)
+    }
+
+    #[test]
+    fn a_redirect_to_an_unadmitted_host_ends_the_job_after_one_attempt_with_a_typed_cause() {
+        let root = tempfile::tempdir().unwrap();
+        let state_store = test_state_store(root.path());
+        let (job_id, operation, attempt_id) = claimed_fixture_job(&state_store, 3);
+        let redirect = reqwest::Url::parse(
+            "https://foreign.example.test/archive/secret-path?token=SECRET-TOKEN",
+        )
+        .unwrap();
+        // The error reaches the attempt through the download's own context.
+        let error = admit_redirect_url(&redirect, &test_policy())
+            .unwrap_err()
+            .context("download managed activation archive");
+
+        assert!(settle_failed_attempt(&state_store, &job_id, &attempt_id, &error).unwrap());
+        let job = state_store
+            .with_state_db(|db| db.get_sync_job(&job_id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.state, ryeos_state::SyncJobState::Failed);
+        assert_eq!(job.phase, POLICY_REFUSED_PHASE);
+        assert_eq!(job.attempt_count, 1);
+        let again = claim_activation_attempt(&state_store, &job_id, &operation, true).unwrap();
+        assert!(
+            again.attempt_id.is_none(),
+            "a policy refusal is not retried"
+        );
+        assert_eq!(again.job.attempt_count, 1);
+
+        let refusal = terminal_job_refusal(&job_id, &job).unwrap();
+        let Some(HandlerError::Structured { code, status, body }) =
+            ryeos_app::handler_error::extract_handler_error(&refusal)
+        else {
+            panic!("the terminal refusal is not typed: {refusal:#}");
+        };
+        assert_eq!(code, "activation_job_terminal");
+        assert_eq!(status, 409);
+        assert_eq!(
+            body["cause"]["code"],
+            ryeos_app::managed_external_content::SOURCE_HOST_NOT_ADMITTED_CODE
+        );
+        assert_eq!(body["cause"]["kind"], "redirect");
+        assert_eq!(body["cause"]["host"], "foreign.example.test");
+        assert_eq!(
+            body["cause"]["policy_field"],
+            ryeos_app::managed_external_content::SOURCE_HOST_POLICY_FIELD
+        );
+        // Nothing retained or shown carries the redirect's path or query.
+        for retained in [
+            body.to_string(),
+            job.last_error.clone().unwrap_or_default(),
+            job.result.clone().unwrap_or_default().to_string(),
+        ] {
+            assert!(!retained.contains("SECRET-TOKEN"), "{retained}");
+            assert!(!retained.contains("secret-path"), "{retained}");
+        }
+    }
+
+    #[test]
+    fn a_remote_server_refusal_stays_retryable() {
+        let root = tempfile::tempdir().unwrap();
+        let state_store = test_state_store(root.path());
+        let (job_id, operation, attempt_id) = claimed_fixture_job(&state_store, 3);
+        let error = anyhow::anyhow!("HTTP status client error (403 Forbidden)")
+            .context("managed activation archive server refused the request");
+
+        assert!(!settle_failed_attempt(&state_store, &job_id, &attempt_id, &error).unwrap());
+        let job = state_store
+            .with_state_db(|db| db.get_sync_job(&job_id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.state, ryeos_state::SyncJobState::Retryable);
+        let again = claim_activation_attempt(&state_store, &job_id, &operation, true).unwrap();
+        assert!(again.attempt_id.is_some(), "a remote refusal is retried");
+        assert_eq!(again.job.attempt_count, 2);
+    }
+
+    #[test]
+    fn admitting_the_refused_host_makes_the_next_activation_a_new_job() {
+        let limits =
+            ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportLimits {
+                max_depth: 8,
+                max_entries: 64,
+                max_file_bytes: 8192,
+                max_total_bytes: 16384,
+                store_budget_bytes: 32768,
+                minimum_free_bytes: 4096,
+            };
+        let mut policy = test_policy();
+        let refused_digest =
+            ryeos_app::managed_external_content_operation::managed_policy_digest(&limits, &policy)
+                .unwrap();
+        policy
+            .allowed_https_hosts
+            .push("foreign.example.test".to_owned());
+        let admitted_digest =
+            ryeos_app::managed_external_content_operation::managed_policy_digest(&limits, &policy)
+                .unwrap();
+        assert_ne!(refused_digest, admitted_digest);
+
+        // The policy digest is part of the operation, so the job id changes
+        // and the refused job is never the one the next activate reuses.
+        let operation = |policy_digest: String| {
+            serde_json::json!({
+                "operation_type": MANAGED_ACTIVATION_OPERATION,
+                "schema": "fixture",
+                "policy_digest": policy_digest,
+            })
+        };
+        let job = |value: &Value| {
+            activation_job_id(&ryeos_state::objects::canonical_value_digest(value).unwrap())
+        };
+        let root = tempfile::tempdir().unwrap();
+        let state_store = test_state_store(root.path());
+        let refused_operation = operation(refused_digest);
+        let refused_job = job(&refused_operation);
+        let (_, reused) =
+            reserve_activation_job(&state_store, &refused_job, &refused_operation, 3).unwrap();
+        let attempt_id =
+            claim_activation_attempt(&state_store, &refused_job, &refused_operation, reused)
+                .unwrap()
+                .attempt_id
+                .unwrap();
+        let error = admit_redirect_url(
+            &reqwest::Url::parse("https://foreign.example.test/archive").unwrap(),
+            &test_policy(),
+        )
+        .unwrap_err();
+        assert!(settle_failed_attempt(&state_store, &refused_job, &attempt_id, &error).unwrap());
+
+        let admitted_operation = operation(admitted_digest);
+        let admitted_job = job(&admitted_operation);
+        assert_ne!(refused_job, admitted_job);
+        let (fresh, reused) =
+            reserve_activation_job(&state_store, &admitted_job, &admitted_operation, 3).unwrap();
+        assert!(!reused);
+        assert_eq!(fresh.state, ryeos_state::SyncJobState::Planned);
+        assert!(
+            claim_activation_attempt(&state_store, &admitted_job, &admitted_operation, reused)
+                .unwrap()
+                .attempt_id
+                .is_some()
         );
     }
 
