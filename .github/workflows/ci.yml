@@ -17,7 +17,7 @@ on:
         default: true
         type: boolean
       merge_gates:
-        description: "Branch pre-merge mode: run only the five merge gates (lint/policy, static policy, test archive build, crash qualification build, scheduler compositions); skip bundle refresh, test shards and crash phases. A branch whose changed paths are all UI paths runs the UI-only gate instead (see the classify job). Every gate also runs the tests of each crate the branch changed (touched-tests job). Full tests run on next after merge."
+        description: "Branch pre-merge mode: run the gate jobs only. Always: classify, static policy, rust-policy, browser-policy, secrets and ui-assets. By what the branch changes: ui-gate (a UI-only branch), or touched-tests (the changed crates' tests) and e2e-archive with e2e-shard (the daemon e2e binaries crates/bin/daemon/tests/e2e-coverage.toml selects), and, when a changed path matches a [full_ci.<suite>] list in that map, the process-scope jobs (bundles, process-scope-native, process-scope-e2e) or the crash qualification chain (bundles, crash-archive, crash-phase), which take hours. Skipped: bundle refresh, the workspace test archive and shards, the scheduler compositions. Full tests run on next after merge."
         required: true
         default: false
         type: boolean
@@ -165,6 +165,12 @@ jobs:
       # crates/bin/daemon/tests/e2e-coverage.toml; ERROR fails the e2e archive job.
       e2e_tests: ${{ steps.classify.outputs.e2e_tests || 'ERROR' }}
       e2e_shards: ${{ steps.classify.outputs.e2e_shards || '[1]' }}
+      # `true` or `false` per full-CI-only suite, from [full_ci.<suite>] in the same map: a gate
+      # runs the process-scope jobs or the crash qualification chain only when the branch
+      # changes a path the suite declares. Unset or ERROR (a fault) runs the suite; only
+      # `false` skips it.
+      process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}
+      crash: ${{ steps.classify.outputs.crash || 'ERROR' }}
       # JSON list of {suite, test} real-isolation smoke tests the Process-scope e2e job runs in a
       # merge gate: non-empty only when the branch touches operator authority or the trust store
       # (the [authority] table of the coverage map). ERROR fails that job.
@@ -195,7 +201,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|e2e_tests|e2e_shards|process_scope_suites)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|e2e_tests|e2e_shards|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -669,10 +675,10 @@ jobs:
 
   bundles:
     name: Bundle refresh for tests
-    needs: [reuse]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1657,7 +1663,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: [reuse, classify]
-    if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only') }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests || (inputs.merge_gates && needs.classify.outputs.crash != 'false')) && needs.classify.outputs.mode != 'ui-only') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1818,10 +1824,10 @@ jobs:
   # requirement is missing or a group runs fewer tests than it must.
   process-scope-native:
     name: Process-scope native qualification
-    needs: [reuse]
+    needs: [reuse, classify]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    if: ${{ needs.reuse.outputs.skip != 'true' && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.process_scope != 'false')) }}
     env:
       # The delegated cgroup parent is created by the probe step; the steps
       # that follow read it from here.
@@ -2112,11 +2118,16 @@ jobs:
     # The handoff acceptance matrix alone runs 55 to 90 minutes depending on
     # the runner, and the claude follow suite runs after it.
     timeout-minutes: 180
-    # A merge gate runs this job only for a branch that touches operator authority or the trust
-    # store (classify's process_scope_suites), and then only the named smoke test; the full
-    # matrix stays on next.
-    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (needs.bundles.result == 'success' || needs.bundles.result == 'skipped') && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.process_scope_suites != '[]')) }}
+    # A merge gate runs this job for a branch that touches operator authority or the trust store
+    # (classify's process_scope_suites: then only the named smoke test), or that changes a source
+    # the process-scope suites declare themselves (classify's process_scope, [full_ci] in the
+    # coverage map: then the full matrix, as on next).
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (needs.bundles.result == 'success' || needs.bundles.result == 'skipped') && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.process_scope_suites != '[]') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.process_scope != 'false')) }}
     env:
+      # `true` runs the full matrix (every full CI, and a merge gate whose classify selected
+      # process_scope or could not decide it); `false` is a gate that runs only the authority
+      # smoke tests.
+      PS_FULL: ${{ !inputs.merge_gates || needs.classify.outputs.process_scope != 'false' }}
       RUST_MIN_STACK: 8388608
       E2E_FEATURES: scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support
     steps:
@@ -2193,25 +2204,25 @@ jobs:
           sudo -n rmdir /sys/fs/cgroup/ryeos-controller-evidence
 
       - name: Restore or refresh the bundle state (merge gate)
-        if: ${{ inputs.merge_gates }}
+        if: ${{ env.PS_FULL != 'true' }}
         uses: ./.github/actions/restore-bundle-state
         with:
           bundles-changed: ${{ needs.classify.outputs.bundles_changed }}
           github-token: ${{ github.token }}
 
       - name: Download the refreshed bundle state
-        if: ${{ needs.bundles.result == 'success' && !inputs.merge_gates }}
+        if: ${{ needs.bundles.result == 'success' && env.PS_FULL == 'true' }}
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
       - name: Restore the refreshed bundles
-        if: ${{ needs.bundles.result == 'success' && !inputs.merge_gates }}
+        if: ${{ needs.bundles.result == 'success' && env.PS_FULL == 'true' }}
         run: ./scripts/ci/unpack-bundle-state.sh "$RUNNER_TEMP/bundle-state/bundle-state.tar.zst"
 
       - name: Restore next's bundle state (no bundles job in this run)
-        if: ${{ needs.bundles.result != 'success' && !inputs.merge_gates }}
+        if: ${{ needs.bundles.result != 'success' && env.PS_FULL == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         # Restores the bundle state of the newest next CI run whose bundles job succeeded and
@@ -2290,7 +2301,7 @@ jobs:
       - name: Build the e2e test binaries
         env:
           # A merge gate builds only the suites its smoke tests name.
-          SUITES: ${{ inputs.merge_gates && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || 'session_secret_delivery_e2e handoff_crash_recovery_e2e claude_code_worker_follow_e2e' }}
+          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || 'session_secret_delivery_e2e handoff_crash_recovery_e2e claude_code_worker_follow_e2e' }}
         run: |
           set -euo pipefail
           for suite in $SUITES; do
@@ -2353,7 +2364,7 @@ jobs:
       # A merge gate runs each named smoke test once and requires exactly one test run and
       # passed; run-suite fails a skip, so a smoke test that skips fails the job.
       - name: Authority smoke tests (merge gate)
-        if: ${{ inputs.merge_gates }}
+        if: ${{ env.PS_FULL != 'true' }}
         env:
           SMOKE: ${{ needs.classify.outputs.process_scope_suites }}
         run: |
@@ -2363,17 +2374,17 @@ jobs:
           done
 
       - name: Session secret delivery (real isolation)
-        if: ${{ !inputs.merge_gates && (!inputs.process_scope_suite || inputs.process_scope_suite == 'session_secret_delivery_e2e') }}
+        if: ${{ env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'session_secret_delivery_e2e') }}
         run: |
           "$RUNNER_TEMP/run-suite" session_secret_delivery_e2e 7 0
 
       - name: Handoff crash recovery (real isolation)
-        if: ${{ !cancelled() && !inputs.merge_gates && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
+        if: ${{ !cancelled() && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'handoff_crash_recovery_e2e') }}
         run: |
           "$RUNNER_TEMP/run-suite" handoff_crash_recovery_e2e 17 0
 
       - name: Claude Code worker follow (real isolation)
-        if: ${{ !cancelled() && !inputs.merge_gates && (!inputs.process_scope_suite || inputs.process_scope_suite == 'claude_code_worker_follow_e2e') }}
+        if: ${{ !cancelled() && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'claude_code_worker_follow_e2e') }}
         # The suite's development-hosted nodes start as the only child of tini,
         # pid 1 of their own user, pid, mount and cgroup namespace (the
         # enclosure placement, the shipped image's shape).
