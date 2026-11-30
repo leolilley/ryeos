@@ -1731,9 +1731,15 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Build the standard distribution's binaries
+        # One cargo invocation per package with its own unqualified features,
+        # as the release's pair stages build them: a single multi-package build
+        # with package-qualified features compiles ryeosd with none of them
+        # (scripts/pkg/composition-features.sh).
         run: |
-          cargo build --locked -p ryeosd -p ryeos-cli --bin ryeosd --bin ryeos \
-            --features ryeosd/model-provider-setup,ryeosd/scheduling,ryeos-cli/model-provider-setup,ryeos-cli/scheduling
+          cargo build --locked --no-default-features -p ryeosd --bin ryeosd \
+            --features model-provider-setup,scheduling
+          cargo build --locked --no-default-features -p ryeos-cli --bin ryeos \
+            --features model-provider-setup,scheduling
 
       - name: Run one service window and its rollover
         env:
