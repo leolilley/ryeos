@@ -52,7 +52,9 @@ use crate::routes::invokers::dispatch_invocation::{
     CompiledDispatchInvoker, DispatchAuthority, FIXED_PRINCIPAL_REFUSAL, FixedPrincipalConfinement,
     PinnedDispatchSubject,
 };
-use crate::routes::secret_floor_gate::{caller_floor, withhold_answer};
+use crate::routes::secret_floor_gate::{
+    CallerFloor, caller_floor, withhold_answer, withhold_error,
+};
 use ryeos_app::secret_floor::SecretFloor;
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::contracts::{EffectivePrincipal, PlanContext, Principal, ProjectContext};
@@ -331,9 +333,16 @@ impl CompiledResponseMode for CompiledHandlerMode {
         compiled: &CompiledRoute,
         ctx: RouteDispatchContext,
     ) -> Result<Response, RouteDispatchError> {
-        self.handle_request(compiled, ctx)
+        // The caller's secret floor, built once before anything runs: whoever
+        // sent the request, the response or failure is served to them, so a
+        // caller that is not the operator receives either only when it holds
+        // none of the node's secrets.
+        let floor = caller_floor(&ctx.state, Some(&ctx.principal))?;
+        self.handle_request(compiled, ctx, floor.clone())
             .await
-            .map_err(|error| error.conceal_handler_detail(&compiled.id, &self.source_ref))
+            .map_err(|error| {
+                floor_handler_error(floor.as_deref(), &compiled.id, &self.source_ref, error)
+            })
     }
 }
 
@@ -345,6 +354,7 @@ impl CompiledHandlerMode {
         &self,
         compiled: &CompiledRoute,
         ctx: RouteDispatchContext,
+        floor: CallerFloor,
     ) -> Result<Response, RouteDispatchError> {
         let anchored = assert_resolved_handler_source_anchored(
             &ctx,
@@ -394,12 +404,6 @@ impl CompiledHandlerMode {
                 })
         })?;
         let pinned_subject = anchored.subject;
-
-        // The caller's secret floor, built once before anything runs: whoever
-        // sent the request, the response is served to them, so a caller that is
-        // not the operator receives it only when it holds none of the node's
-        // secrets.
-        let floor = caller_floor(&ctx.state, Some(&ctx.principal))?;
 
         let envelope = build_route_envelope(
             compiled,
@@ -957,6 +961,18 @@ fn query_params_to_json(query: Option<&str>) -> Value {
     }
 
     Value::Object(map)
+}
+
+/// A handler route failure for the caller: internal detail concealed for
+/// everyone, then, for a caller that is not the operator, the failure only
+/// when its text and body hold none of the node's secrets.
+fn floor_handler_error(
+    floor: Option<&SecretFloor>,
+    route_id: &str,
+    source_ref: &str,
+    error: RouteDispatchError,
+) -> RouteDispatchError {
+    withhold_error(floor, error.conceal_handler_detail(route_id, source_ref))
 }
 
 /// The HTTP response a handler's envelope describes. `floor` is the caller's
@@ -1656,6 +1672,39 @@ mod tests {
             other => panic!("not the typed refusal: {other}"),
         }
         assert!(envelope_to_response(envelope(), default_response_bytes_max(), None).is_ok());
+    }
+
+    #[test]
+    fn a_handler_route_failure_with_a_secret_is_refused_to_a_non_operator() {
+        const SECRET: &str = "sk-live-0123456789";
+        let floor = SecretFloor::from_values(vec![SECRET.to_owned()]);
+        let structured = || RouteDispatchError::Structured {
+            code: "handler_refused".to_owned(),
+            status: axum::http::StatusCode::BAD_REQUEST,
+            body: serde_json::json!({"detail": format!("token {SECRET}")}),
+            thread_id: None,
+        };
+        assert!(matches!(
+            floor_handler_error(Some(&floor), "route", "source", structured()),
+            RouteDispatchError::Structured { code, .. } if code == "secret_floor_withheld"
+        ));
+        // Internal detail is concealed for everyone, the operator included.
+        match floor_handler_error(
+            None,
+            "route",
+            "source",
+            RouteDispatchError::Internal(format!("path /x {SECRET}")),
+        ) {
+            RouteDispatchError::Internal(detail) => assert!(!detail.contains(SECRET)),
+            _ => panic!("internal detail was not concealed"),
+        }
+        // The operator receives any other failure whole.
+        match floor_handler_error(None, "route", "source", structured()) {
+            RouteDispatchError::Structured { body, .. } => {
+                assert!(body.to_string().contains(SECRET));
+            }
+            _ => panic!("the operator's failure was changed"),
+        }
     }
 
     #[test]
