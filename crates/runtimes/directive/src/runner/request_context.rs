@@ -24,6 +24,7 @@ pub(super) fn visible_provider_tools(
     dispatch_tools_available: bool,
     run_deadline: bool,
     plan: bool,
+    delegates: Option<&ryeos_directive_definition::DelegateSpec>,
 ) -> Vec<ToolSchema> {
     let mut visible_tools_owned: Vec<_> = if dispatch_tools_available {
         crate::provider_adapter::tools::filter_tools_by_caps(tools, effective_caps)
@@ -48,7 +49,43 @@ pub(super) fn visible_provider_tools(
     if plan {
         visible_tools_owned.push(build_plan_tool());
     }
+    // A directive whose signed header lists delegates gets the two in-process
+    // delegation tools; the list is the only thing `delegate` may start.
+    if let Some(spec) = delegates {
+        visible_tools_owned.push(build_delegate_tool(spec));
+        visible_tools_owned.push(build_delegate_status_tool());
+    }
     visible_tools_owned
+}
+
+/// Synthesize the in-process `delegate` provider tool.
+fn build_delegate_tool(spec: &ryeos_directive_definition::DelegateSpec) -> ToolSchema {
+    ToolSchema {
+        name: crate::directive::DELEGATE_TOOL.to_string(),
+        item_id: "lifecycle:delegate".to_string(),
+        description: Some(
+            "Start one of the listed directives as a delegate run. You get a handle at once \
+             and carry on; when the delegate settles you are told before your next turn, \
+             with its result quoted. Your run does not finish while a delegate it started is \
+             still running."
+                .to_string(),
+        ),
+        input_schema: Some(crate::delegate::delegate_input_schema(spec)),
+    }
+}
+
+/// Synthesize the in-process `delegate_status` provider tool.
+fn build_delegate_status_tool() -> ToolSchema {
+    ToolSchema {
+        name: crate::directive::DELEGATE_STATUS_TOOL.to_string(),
+        item_id: "lifecycle:delegate_status".to_string(),
+        description: Some(
+            "Report a delegate's state by its handle: its status, whether it settled, and \
+             its outcome code."
+                .to_string(),
+        ),
+        input_schema: Some(crate::delegate::status_input_schema()),
+    }
 }
 
 /// Synthesize the in-process `plan` provider tool.
@@ -165,7 +202,7 @@ mod tests {
 
     #[test]
     fn empty_outputs_do_not_advertise_directive_return() {
-        assert!(visible_provider_tools(&[], &[], Some(&[]), true, false, false).is_empty());
+        assert!(visible_provider_tools(&[], &[], Some(&[]), true, false, false, None).is_empty());
     }
 
     #[test]
@@ -188,6 +225,7 @@ mod tests {
             false,
             false,
             false,
+            None,
         );
         assert_eq!(visible.len(), 1);
         assert_eq!(visible[0].name, DIRECTIVE_RETURN_TOOL);
@@ -195,18 +233,40 @@ mod tests {
 
     #[test]
     fn a_directive_that_declares_a_plan_offers_the_plan_tool() {
-        let visible = visible_provider_tools(&[], &[], None, false, false, true);
+        let visible = visible_provider_tools(&[], &[], None, false, false, true, None);
         assert_eq!(visible.len(), 1);
         assert_eq!(visible[0].name, crate::directive::PLAN_TOOL);
-        assert!(visible_provider_tools(&[], &[], None, false, false, false).is_empty());
+        assert!(visible_provider_tools(&[], &[], None, false, false, false, None).is_empty());
+    }
+
+    #[test]
+    fn a_directive_that_declares_delegates_offers_both_delegation_tools() {
+        let spec = ryeos_directive_definition::DelegateSpec {
+            refs: vec!["directive:examples/child".to_string()],
+            detach: false,
+            wait_seconds: 60,
+        };
+        let visible = visible_provider_tools(&[], &[], None, false, false, false, Some(&spec));
+        let names: Vec<_> = visible.iter().map(|tool| tool.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                crate::directive::DELEGATE_TOOL,
+                crate::directive::DELEGATE_STATUS_TOOL
+            ]
+        );
+        assert_eq!(
+            visible[0].input_schema.as_ref().unwrap()["properties"]["ref"]["enum"],
+            serde_json::json!(["directive:examples/child"])
+        );
     }
 
     #[test]
     fn a_run_with_a_deadline_offers_time_left_even_without_other_tools() {
-        let visible = visible_provider_tools(&[], &[], None, false, true, false);
+        let visible = visible_provider_tools(&[], &[], None, false, true, false, None);
         assert_eq!(visible.len(), 1);
         assert_eq!(visible[0].name, TIME_LEFT_TOOL);
         assert_eq!(visible[0].item_id, "lifecycle:time_left");
-        assert!(visible_provider_tools(&[], &[], None, true, false, false).is_empty());
+        assert!(visible_provider_tools(&[], &[], None, true, false, false, None).is_empty());
     }
 }

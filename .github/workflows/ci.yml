@@ -51,6 +51,12 @@ on:
         required: true
         default: false
         type: boolean
+      release_rollover:
+        description: "Run the release rollover gate on its own: one real two-hour service window of a node from the dev-signed tree (green), or its red twin (red)"
+        required: true
+        default: none
+        type: choice
+        options: [none, green, red]
       rust_2024_audit:
         description: "Inventory Rust 2024 compatibility diagnostics"
         required: true
@@ -329,8 +335,14 @@ jobs:
       - name: Check deterministic AUR metadata preparation
         run: ./scripts/release/test-prepare-aur.sh
 
+      - name: Check the release archive installer
+        run: ./deploy/install/test-ryeos-install.sh
+
       - name: Check deterministic official bundle packaging
         run: ./scripts/release/test-package-bundle-artifact.sh
+
+      - name: Check the staged release archive handoff
+        run: ./.ai/tools/ryeos/development/release-rollover/lib/test-staged-artifacts.sh
 
       - name: Check released bundle materialization
         run: ./scripts/release/test-materialize-release-bundles.sh
@@ -1672,6 +1684,103 @@ jobs:
           markers="$(grep -o 'rollover [0-9][0-9]* completed' "$log" | sed 's/^rollover \([0-9][0-9]*\) completed$/\1/' | tr '\n' ' ')"
           expected="$(seq -s ' ' 1 21) "
           [[ "$markers" == "$expected" ]] || { echo "FAIL: expected the rollover markers 1 to 21, saw: ${markers:-none}" >&2; exit 1; }
+
+  # R-56 (rulings 1.114, 1.116): a node initialised from the bundle tree
+  # survives one real orderly service-window rollover. The shipped profiles'
+  # window is two hours and nothing shortens it, so this runs only on request.
+  # The release workflow runs the same helper on its staged archive and
+  # release binaries with no trust file; here the tree is dev-signed. `red`
+  # inverts one post-rollover assertion, so a green helper is seen failing.
+  release-rollover:
+    name: Release rollover gate (one real service window)
+    needs: [reuse]
+    # Pinned like every host-service and process-scope job: ubuntu-latest's
+    # Rust coreutils `install` is a multi-call link that host setup's
+    # root-owned executable check refuses.
+    runs-on: ubuntu-24.04
+    # Build, init, a window of at most 2 h 10 min, restart, doctor, teardown.
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    if: ${{ needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.release_rollover != 'none' }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Set up sccache (plain rustc if it is down)
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+
+      - name: Prepare the runner
+        # Disk, a loop-mounted volume for the node's durable root, user
+        # namespaces and runit: the node runs as a native host service.
+        run: ./.ai/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
+
+      - name: Restore or refresh the bundle state
+        uses: ./.github/actions/restore-bundle-state
+        with:
+          bundles-changed: "false"
+          github-token: ${{ github.token }}
+
+      - name: Build the standard distribution's binaries
+        # One cargo invocation per package with its own unqualified features,
+        # as the release's pair stages build them: a single multi-package build
+        # with package-qualified features compiles ryeosd with none of them
+        # (scripts/pkg/composition-features.sh).
+        run: |
+          cargo build --locked --no-default-features -p ryeosd --bin ryeosd \
+            --features model-provider-setup,scheduling
+          cargo build --locked --no-default-features -p ryeos-cli --bin ryeos \
+            --features model-provider-setup,scheduling
+
+      - name: Run one service window and its rollover
+        env:
+          ROLLOVER_MODE: ${{ inputs.release_rollover }}
+        run: |
+          mkdir -p "$TMPDIR/release-rollover"
+          check=(./.ai/tools/ryeos/development/release-rollover/lib/rollover-check.sh
+            --ryeos "$PWD/target/debug/ryeos"
+            --ryeosd "$PWD/target/debug/ryeosd"
+            --source "$PWD/bundles"
+            --trust-file "$PWD/bundles/.ai/PUBLISHER_TRUST.toml"
+            --work "$TMPDIR/release-rollover"
+            --bind 127.0.0.1:7499
+            --bound-seconds 7800)
+          if [[ "$ROLLOVER_MODE" != red ]]; then
+            "${check[@]}"
+            exit 0
+          fi
+          # The red twin counts only for its own reason: the run reached the
+          # assertions and the inverted identity check is what failed it.
+          set +e
+          "${check[@]}" --red-expect-new-identity 2>&1 | tee "$RUNNER_TEMP/rollover-red.log"
+          status="${PIPESTATUS[0]}"
+          set -e
+          if [[ "$status" == 0 ]]; then
+            echo "::error::the red twin passed: the inverted identity check did not fail"
+            exit 1
+          fi
+          awk '/^ROLLOVER-CHECK: ASSERTIONS BEGIN$/ { begun = 1; next }
+               begun && /^ROLLOVER-CHECK FAILED: / {
+                 found = ($0 == "ROLLOVER-CHECK FAILED: red twin: the node identity is unchanged across the rollover")
+                 exit
+               }
+               END { exit !found }' "$RUNNER_TEMP/rollover-red.log" || {
+            echo "::error::the red twin failed before its assertion, or on another one: it proves nothing"
+            exit 1
+          }
+          echo "red twin: failed at the inverted identity assertion, as it must"
 
   test:
     name: Workspace tests

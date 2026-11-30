@@ -1573,8 +1573,9 @@ mod direct_continuation_producer_controls {
         let mut literals = 0usize;
         for path in files {
             let source = std::fs::read_to_string(&path).unwrap();
-            // Production code only: stop at the first test module.
-            let source = source.split("#[cfg(test)]").next().unwrap_or("");
+            let production =
+                crate::rust_source_text::production_text(&path.to_string_lossy(), &source);
+            let source = production.as_str();
             for name in ["DispatchRequest {", "DispatchLaunchOptions {"] {
                 for (index, _) in source.match_indices(name) {
                     let prefix = &source[..index];

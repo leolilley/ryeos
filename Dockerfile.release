@@ -256,6 +256,22 @@ FROM compiled-publication AS development-publication
 # Local qualification must not masquerade as official publication.
 RUN python3 -c 'import tomllib; from pathlib import Path; actual=tomllib.loads(Path("bundles/.ai/PUBLISHER_TRUST.toml").read_text()); expected=tomllib.loads(Path(".dev-keys/PUBLISHER_DEV_TRUST.toml").read_text()); assert actual["fingerprint"] == expected["fingerprint"]; assert actual["owner"] != "ryeos-official"'
 
+# A release rehearsal packages the development-signed tree with the same
+# script and gates as `published`, under --rehearsal: the development
+# publisher only, the rehearsal archive name. No official stage or upload
+# names this stage.
+FROM development-publication AS rehearsal-published
+RUN --mount=type=cache,id=ryeos-release-cargo-target,target=/build/target-cache,sharing=locked,from=dependency-build,source=/build/target-cache \
+    --mount=type=cache,id=ryeos-release-verify-root,target=/verify-root,sharing=locked \
+    ./scripts/release/package-bundle-artifact.sh \
+      --rehearsal \
+      --version "$VERSION" \
+      --source /build/bundles \
+      --output "/rehearsal-out/ryeos-bundles-${VERSION}-x86_64.rehearsal.tar.gz" \
+      --source-date-epoch "$SOURCE_DATE_EPOCH" \
+      --verify-root /verify-root \
+      --ryeos-bin /build/target/release/ryeos
+
 # Every runtime image takes its binaries and bundles from the selected
 # publication. Only the distributable archives below name `published`, the one
 # stage that runs the official-only packaging gate.
@@ -532,6 +548,9 @@ FROM ${CONTAINED_PUBLICATION_STAGE} AS contained-publication
 
 FROM scratch AS bundle-artifact
 COPY --from=published /out/ /
+
+FROM scratch AS rehearsal-bundle-artifact
+COPY --from=rehearsal-published /rehearsal-out/ /
 
 FROM scratch AS workload-client-artifact
 COPY --from=published /workload-out/ /
