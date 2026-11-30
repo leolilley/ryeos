@@ -374,7 +374,9 @@ fn the_registry_pin_operation_writes_a_record_the_pull_reads_and_unpin_removes_i
     .unwrap();
     assert_eq!(receipt["registry"], "pull-pub");
     assert_eq!(receipt["node_fingerprint"], fingerprint());
-    let pin = load_registry_pin(root.path(), "pull-pub").unwrap();
+    // The test volume holds the node's private key only, so the record is
+    // verified under that identity's key directly.
+    let pin = load_registry_pin_under(root.path(), "pull-pub", identity.verifying_key()).unwrap();
     assert_eq!(pin.url, "http://127.0.0.1:7461");
     assert_eq!(pin.node_fingerprint, fingerprint());
 
@@ -388,7 +390,7 @@ fn the_registry_pin_operation_writes_a_record_the_pull_reads_and_unpin_removes_i
     };
     assert_eq!(unpin("pull-pub")["removed"], true);
     assert_eq!(
-        load_registry_pin(root.path(), "pull-pub")
+        load_registry_pin_under(root.path(), "pull-pub", identity.verifying_key())
             .unwrap_err()
             .code(),
         "registry_not_pinned"
