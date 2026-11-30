@@ -401,3 +401,83 @@ async fn a_restart_after_a_refused_child_adds_no_second_record() {
     let refusals = child_refusals_on_the_admission_chain(&mut run, &child).await;
     assert_one_chain_refusal(&child, &refusals);
 }
+
+/// Stop the node and read every `admission_refused` payload on the project's
+/// admission chain, as the principal that requested `child`.
+async fn refusals_on_the_admission_chain(run: &mut Run, child: &str) -> Vec<Value> {
+    run.h.kill_daemon().await.expect("stop the node");
+    let store = common::open_stopped_node_store(&run.h.state_path).expect("open stopped store");
+    let principal = store
+        .get_thread(child)
+        .expect("read the child row")
+        .expect("the child row exists")
+        .requested_by
+        .expect("the child names its principal");
+    let project = run.project.path().canonicalize().expect("project path");
+    let read = ryeos_app::admission_events::read_admission_events_for_principal(
+        &store, &project, &principal, 50,
+    )
+    .expect("read the project's admission chain");
+    read.records
+        .iter()
+        .filter(|record| {
+            record.event.event_type == ryeos_app::admission_events::ADMISSION_REFUSED_EVENT_TYPE
+        })
+        .map(|record| record.event.payload.clone())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ordinary_refused_launch_records_its_own_refusal_without_a_thread() {
+    let mut run = start().await;
+    let parent = execute(&run, "graph:detach_parent").await;
+    let (child, event_type, payload) = refused_child_terminal(&mut run, &parent).await;
+    assert_typed_refusal(&event_type, &payload);
+
+    // The same principal launches the refused directive itself: an ordinary
+    // launch, refused before any child exists.
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(60),
+        run.h.post_execute(
+            "directive:refused",
+            run.project.path().to_str().unwrap(),
+            serde_json::json!({}),
+        ),
+    )
+    .await
+    .expect("execute timed out")
+    .expect("post /execute");
+    assert!(
+        !status.is_success(),
+        "the direct launch is refused: {status} {body:#}"
+    );
+    assert!(body.to_string().contains(REFUSAL), "{body:#}");
+
+    let refusals = refusals_on_the_admission_chain(&mut run, &child).await;
+    let (with_thread, ordinary): (Vec<&Value>, Vec<&Value>) = refusals
+        .iter()
+        .partition(|refusal| refusal.get("thread_id").is_some());
+    assert_eq!(
+        with_thread.len(),
+        1,
+        "one record names the refused child: {refusals:#?}"
+    );
+    assert_eq!(with_thread[0]["thread_id"], child.as_str(), "{refusals:#?}");
+    assert_eq!(
+        ordinary.len(),
+        1,
+        "the ordinary launch records its own refusal, with no thread: {refusals:#?}"
+    );
+    let ordinary = ordinary[0];
+    assert_eq!(ordinary["reason_code"], REFUSAL, "{ordinary:#}");
+    assert_eq!(
+        ordinary["canonical_ref"], "directive:refused",
+        "{ordinary:#}"
+    );
+    assert!(
+        ordinary["stage"]
+            .as_str()
+            .is_some_and(|stage| !stage.is_empty()),
+        "{ordinary:#}"
+    );
+}
