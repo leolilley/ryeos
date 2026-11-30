@@ -184,6 +184,20 @@ impl OfflineHost for CliHost {
             None,
         )
     }
+
+    fn pin_registry(
+        &self,
+        request: ryeos_node::offline_operation::RegistryPinWrite<'_>,
+    ) -> Result<Value> {
+        ryeos_api::registry_pin::apply_registry_pin(request)
+    }
+
+    fn unpin_registry(
+        &self,
+        request: ryeos_node::offline_operation::RegistryUnpin<'_>,
+    ) -> Result<Value> {
+        ryeos_api::registry_pin::apply_registry_unpin(request)
+    }
 }
 
 /// A string field of a handler's JSON result.

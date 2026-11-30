@@ -223,17 +223,53 @@ fn seat_state_from_outcome(
 
 /// One reader of threads: a key, the project its seat is bound to, and
 /// whether the read is made by a source a project-authored item declared.
+///
+/// The fields are private and the constructors below are the only way to
+/// make one, so every thread read in every crate is judged as either a signed
+/// key or a sealed seat binding, never a reader assembled by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadReader {
     /// The reader key, `fp:<hex>`.
-    pub key: String,
-    pub seat_project: SeatProjectState,
+    key: String,
+    seat_project: SeatProjectState,
     /// A source a project-authored view or Surface declared reads threads of
     /// its seat's own project and nothing else.
-    pub project_authored_source: bool,
+    project_authored_source: bool,
 }
 
 impl ThreadReader {
+    /// The reader a signed request is: its key and no seat. It reads the
+    /// threads of projects its key speaks for now and the unstated threads it
+    /// launched. A bare fingerprint is written in its `fp:` form.
+    pub fn for_signed_key(fingerprint: &str) -> Self {
+        let key = if fingerprint.starts_with("fp:") {
+            fingerprint.to_owned()
+        } else {
+            format!("fp:{fingerprint}")
+        };
+        Self {
+            key,
+            seat_project: SeatProjectState::Projectless,
+            project_authored_source: false,
+        }
+    }
+
+    /// The reader a seat binding is: the key it was compiled for, the project
+    /// it sealed at mint (see [`SeatProjectState::from_sealed`]), and whether
+    /// the read comes from a source a project-authored item declared.
+    pub fn for_sealed_seat(
+        key: &str,
+        bound_to_checkout: bool,
+        signer_project: &ryeos_state::project_identity::LogicalProject,
+        project_authored_source: bool,
+    ) -> Self {
+        Self {
+            key: key.to_owned(),
+            seat_project: SeatProjectState::from_sealed(bound_to_checkout, signer_project),
+            project_authored_source,
+        }
+    }
+
     /// Whether this reader may read `subject`, judged against `trust` (the
     /// node registry store) now.
     pub fn admits(&self, trust: &TrustStore, subject: &AuthoritativeThreadSubject) -> bool {
@@ -300,6 +336,22 @@ pub fn authorize_thread_subjects(
     } else {
         Err(HandlerError::NotFound)
     }
+}
+
+/// The signed subjects of `thread_ids` when `reader` may read every one of
+/// them, for a handler call. A call that arrived from another site reads no
+/// thread here: missing, refused and cross-site subjects are all `NotFound`.
+/// This is the one place a handler's thread read checks its origin site.
+pub fn authorize_exact_thread_subjects(
+    ctx: &crate::handler_context::HandlerContext,
+    state: &AppState,
+    reader: &ThreadReader,
+    thread_ids: &[&str],
+) -> Result<Vec<AuthoritativeThreadSubject>, HandlerError> {
+    if ctx.authenticated_origin_site_id.is_some() {
+        return Err(HandlerError::NotFound);
+    }
+    authorize_thread_subjects(state, reader, thread_ids)
 }
 
 /// The signed subjects of `thread_ids`, `None` for each that does not exist.
