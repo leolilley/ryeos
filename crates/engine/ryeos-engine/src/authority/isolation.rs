@@ -2682,14 +2682,14 @@ impl IsolationRuntime {
                 "realization command member is {size} bytes, exceeding configured per-file limit {max_bytes}"
             )));
         }
-        let mode = observed.permission_mode().map_err(|error| {
+        let mode = observed.full_permission_mode().map_err(|error| {
             refused(format!("inspect realization command member mode: {error}"))
         })?;
         // A content tree keeps an executable at 0o755; the large-object
-        // store publishes one shared read-only inode at 0o555. Either is an
-        // executable no one but its owner could have written; any other mode
-        // (a write bit for group or other, setuid, setgid, partial execute) is
-        // refused. The content hash below is checked either way.
+        // store publishes one shared read-only inode at 0o555. The full mode
+        // is read, set-id and sticky bits included, so any other mode (a
+        // write bit for group or other, setuid, setgid, sticky, partial
+        // execute) is refused. The content hash below is checked either way.
         if !REALIZATION_COMMAND_MODES.contains(&mode) {
             return Err(refused(format!(
                 "realization command member mode is {mode:#o}, expected 0o755 or 0o555"
@@ -8603,7 +8603,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_only_large_object_command_binds_and_writable_or_special_modes_do_not() {
+    fn a_realization_command_binds_at_0o755_or_0o555_and_no_other_full_mode() {
         use lillux::tree_entry::test_support::set_mode;
 
         let app_root = tempfile::tempdir().unwrap();
@@ -8641,7 +8641,15 @@ mod tests {
                 .is_err()
         );
 
-        for mode in [0o775, 0o757, 0o4755, 0o2755, 0o554, 0o744] {
+        // A content tree's executable.
+        set_mode(&cargo, 0o755).unwrap();
+        runtime
+            .bind_admitted_realization_member_command(&mount, member, &expected)
+            .unwrap();
+
+        // The set-id and sticky modes read as 0o755 once masked to 0o777, so
+        // they are refused only because the full mode is checked.
+        for mode in [0o775, 0o757, 0o4755, 0o2755, 0o1755, 0o554] {
             set_mode(&cargo, mode).unwrap();
             let refusal = runtime
                 .bind_admitted_realization_member_command(&mount, member, &expected)
