@@ -10,11 +10,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::EffectiveSourceClosureProjection;
+use crate::project_identity::ProjectIdentity;
 
 pub const EXTERNAL_CONTENT_BINDING_KIND: &str = "external_content_binding";
-pub const EXTERNAL_CONTENT_BINDING_SCHEMA: &str = "ryeos.external_content_binding.v3";
+pub const EXTERNAL_CONTENT_BINDING_SCHEMA: &str = "ryeos.external_content_binding.v4";
 pub const EXTERNAL_CONTENT_BINDING_HEAD_NAMESPACE: &str = "external-content-bindings";
-pub const EXTERNAL_CONTENT_BINDING_SCHEMA_EPOCH: u32 = 4;
+pub const EXTERNAL_CONTENT_BINDING_SCHEMA_EPOCH: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,10 +27,15 @@ pub enum ExternalContentBindingState {
 /// Exact authority of the item for which retained bytes are authorized.
 ///
 /// Bundle consumers retain the installed-publisher boundary used by managed
-/// activation. Project consumers are deliberately generation-scoped and
-/// commit to the effective item after exact source admission but before
-/// external realization admission; using the post-realization digest would
-/// make binding authority circular.
+/// activation. A project consumer without product selections binds to the
+/// project identity (owner and name) only: any revision of the project whose
+/// signed item names the manifest, and whose signer the node trusts for that
+/// project, uses the one binding. The bytes of each revision are checked by
+/// signature verification and source admission, not by this authority.
+/// A consumer with product selections stays generation-scoped and commits to
+/// the effective item after exact source admission but before external
+/// realization admission; using the post-realization digest would make
+/// binding authority circular.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ExternalContentConsumerAuthority {
@@ -48,6 +54,9 @@ pub enum ExternalContentConsumerAuthority {
         // Missing fields are invalid; this is not a source-admission fallback.
         #[serde(deserialize_with = "super::deserialize_required_nullable")]
         source_closure: Option<EffectiveSourceClosureProjection>,
+    },
+    ProjectProduct {
+        project: ProjectIdentity,
     },
 }
 
@@ -82,14 +91,25 @@ impl ExternalContentConsumerAuthority {
         Ok(authority)
     }
 
-    pub fn consumer_ref(&self) -> &str {
+    /// A binding for every revision of one project; the identity is already
+    /// validated by its own parser.
+    pub fn project_product(project: ProjectIdentity) -> Self {
+        Self::ProjectProduct { project }
+    }
+
+    /// The consumer item, for authorities that name one. A project-product
+    /// binding names a project, not an item.
+    pub fn consumer_ref(&self) -> Option<&str> {
         match self {
             Self::InstalledBundle { consumer_ref, .. }
-            | Self::PinnedProject { consumer_ref, .. } => consumer_ref,
+            | Self::PinnedProject { consumer_ref, .. } => Some(consumer_ref),
+            Self::ProjectProduct { .. } => None,
         }
     }
 
-    pub fn publisher_fingerprint(&self) -> &str {
+    /// The pinned publisher, for authorities that pin one. A project-product
+    /// binding leaves signer trust to the live project-scoped trust check.
+    pub fn publisher_fingerprint(&self) -> Option<&str> {
         match self {
             Self::InstalledBundle {
                 publisher_fingerprint,
@@ -98,23 +118,46 @@ impl ExternalContentConsumerAuthority {
             | Self::PinnedProject {
                 publisher_fingerprint,
                 ..
-            } => publisher_fingerprint,
+            } => Some(publisher_fingerprint),
+            Self::ProjectProduct { .. } => None,
+        }
+    }
+
+    /// The project identity of a project-product binding.
+    pub fn project(&self) -> Option<&ProjectIdentity> {
+        match self {
+            Self::ProjectProduct { project } => Some(project),
+            Self::InstalledBundle { .. } | Self::PinnedProject { .. } => None,
         }
     }
 
     pub fn source_closure(&self) -> Option<&EffectiveSourceClosureProjection> {
         match self {
-            Self::InstalledBundle { .. } => None,
+            Self::InstalledBundle { .. } | Self::ProjectProduct { .. } => None,
             Self::PinnedProject { source_closure, .. } => source_closure.as_ref(),
         }
     }
 
+    /// A human-readable name of the consumer: its item ref, or the project
+    /// identity of a project-product binding.
+    pub fn display_name(&self) -> String {
+        match self {
+            Self::InstalledBundle { consumer_ref, .. }
+            | Self::PinnedProject { consumer_ref, .. } => consumer_ref.clone(),
+            Self::ProjectProduct { project } => format!("project {project}"),
+        }
+    }
+
     pub fn validate(&self) -> anyhow::Result<()> {
-        validate_bounded_identity("external-content consumer ref", self.consumer_ref())?;
-        validate_hash(
-            "external-content consumer publisher fingerprint",
-            self.publisher_fingerprint(),
-        )?;
+        if let (Some(consumer_ref), Some(publisher_fingerprint)) =
+            (self.consumer_ref(), self.publisher_fingerprint())
+        {
+            validate_bounded_identity("external-content consumer ref", consumer_ref)?;
+            validate_hash(
+                "external-content consumer publisher fingerprint",
+                publisher_fingerprint,
+            )?;
+        }
         if let Self::PinnedProject {
             project_snapshot_hash,
             effective_consumer_digest,
@@ -253,7 +296,7 @@ impl ExternalContentBinding {
             target_node_fingerprint,
         )?;
         let canonical = lillux::canonical_json(&serde_json::json!({
-            "schema": "ryeos.external_content_binding_subject.v3",
+            "schema": "ryeos.external_content_binding_subject.v4",
             "manifest_hash": manifest_hash,
             "manifest_kind": manifest_kind,
             "consumer": consumer,
@@ -416,27 +459,89 @@ mod tests {
         )
         .unwrap();
         let mut predecessor = binding.to_value().unwrap();
-        predecessor["schema"] = serde_json::json!("ryeos.external_content_binding.v2");
+        predecessor["schema"] = serde_json::json!("ryeos.external_content_binding.v3");
         assert!(ExternalContentBinding::from_value(&predecessor).is_err());
     }
 
+    fn project(name: &str) -> ProjectIdentity {
+        format!("pid:v1:{}/{name}", "9".repeat(64)).parse().unwrap()
+    }
+
     #[test]
-    fn project_binding_identity_includes_generation_source_node_and_authorizer() {
-        let consumer = ExternalContentConsumerAuthority::pinned_project(
-            "tool:project/build".to_owned(),
-            "b".repeat(64),
-            "c".repeat(64),
-            "d".repeat(64),
-            Some(EffectiveSourceClosureProjection {
-                schema: super::super::EFFECTIVE_SOURCE_BINDING_SCHEMA,
-                binding_hash: "e".repeat(64),
-                content_manifest_hash: "f".repeat(64),
-                owner_key: "1".repeat(64),
-                file_count: 1,
-                total_bytes: 1,
-            }),
-        )
-        .unwrap();
+    fn project_product_subject_depends_only_on_manifest_kind_project_and_node() {
+        let subject = |manifest: char, kind: &str, project_name: &str, node: char| {
+            ExternalContentBinding::derive_binding_subject_id(
+                &manifest.to_string().repeat(64),
+                kind,
+                &ExternalContentConsumerAuthority::project_product(project(project_name)),
+                &node.to_string().repeat(64),
+            )
+            .unwrap()
+        };
+        let content = super::super::EXTERNAL_CONTENT_MANIFEST_KIND;
+        let large = super::super::EXTERNAL_LARGE_CONTENT_MANIFEST_KIND;
+        let base = subject('a', content, "alpha", '2');
+        assert_eq!(base, subject('a', content, "alpha", '2'));
+        assert_ne!(base, subject('b', content, "alpha", '2'));
+        assert_ne!(base, subject('a', large, "alpha", '2'));
+        assert_ne!(base, subject('a', content, "beta", '2'));
+        assert_ne!(base, subject('a', content, "alpha", '3'));
+        let other_owner: ProjectIdentity =
+            format!("pid:v1:{}/alpha", "8".repeat(64)).parse().unwrap();
+        assert_ne!(
+            base,
+            ExternalContentBinding::derive_binding_subject_id(
+                &"a".repeat(64),
+                content,
+                &ExternalContentConsumerAuthority::project_product(other_owner),
+                &"2".repeat(64),
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn project_product_names_no_snapshot_digest_publisher_or_source() {
+        let consumer = ExternalContentConsumerAuthority::project_product(project("alpha"));
+        assert_eq!(consumer.consumer_ref(), None);
+        assert_eq!(consumer.publisher_fingerprint(), None);
+        assert!(consumer.source_closure().is_none());
+        assert_eq!(consumer.project(), Some(&project("alpha")));
+        let value = serde_json::to_value(&consumer).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "kind": "project_product",
+                "project": format!("pid:v1:{}/alpha", "9".repeat(64)),
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<ExternalContentConsumerAuthority>(value.clone()).unwrap(),
+            consumer
+        );
+        for (field, extra) in [
+            ("project_snapshot_hash", serde_json::json!("c".repeat(64))),
+            (
+                "effective_consumer_digest",
+                serde_json::json!("d".repeat(64)),
+            ),
+            ("consumer_ref", serde_json::json!("tool:project/build")),
+        ] {
+            let mut widened = value.clone();
+            widened[field] = extra;
+            assert!(
+                serde_json::from_value::<ExternalContentConsumerAuthority>(widened).is_err(),
+                "{field} must be refused"
+            );
+        }
+        let mut bad_project = value;
+        bad_project["project"] = serde_json::json!("alpha");
+        assert!(serde_json::from_value::<ExternalContentConsumerAuthority>(bad_project).is_err());
+    }
+
+    #[test]
+    fn project_binding_identity_includes_project_node_and_authorizer() {
+        let consumer = ExternalContentConsumerAuthority::project_product(project("alpha"));
         let active = ExternalContentBinding::active(
             "a".repeat(64),
             super::super::EXTERNAL_LARGE_CONTENT_MANIFEST_KIND.to_owned(),
@@ -452,6 +557,9 @@ mod tests {
             active
         );
         assert!(active_value.get("project_path").is_none());
+        let mut predecessor = active_value.clone();
+        predecessor["schema"] = serde_json::json!("ryeos.external_content_binding.v3");
+        assert!(ExternalContentBinding::from_value(&predecessor).is_err());
         let foreign_subject = ExternalContentBinding::derive_binding_subject_id(
             &active.manifest_hash,
             &active.manifest_kind,

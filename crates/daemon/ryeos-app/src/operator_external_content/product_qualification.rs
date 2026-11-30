@@ -5144,11 +5144,13 @@ fn resolve_current_bundle_verifier_identity_in_generation(
                 &resolution,
                 &preview_policy,
                 binding_subject_authority,
+                roots.signer_project(),
             )?;
             if !preview.validation.ready_for_admission {
                 let consumer = crate::external_content_admission::consumer_authority(
                     &resolution,
                     binding_subject_authority,
+                    roots.signer_project(),
                 )?;
                 return Err(
                     crate::external_content_admission::ContentBindingMissing::from_preview(

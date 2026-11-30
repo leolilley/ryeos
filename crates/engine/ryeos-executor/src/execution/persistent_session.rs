@@ -960,6 +960,7 @@ pub(crate) fn admit_or_verify_prepared_sessions(
             state,
             prepared,
             subject_resolution_authority,
+            roots.signer_project(),
             recovered,
         )?;
     let environment_by_target = resolve_target_environments(
@@ -1082,6 +1083,18 @@ pub(crate) fn classify_prepared_session_admission_error(
     if let Some(quarantined) = super::external_content::classify_quarantined_large_object(error) {
         return Some(quarantined);
     }
+    if let Some(absent) = error.downcast_ref::<
+        ryeos_app::external_content_admission::ExternalContentProjectIdentityAbsent,
+    >() {
+        return Some(
+            crate::dispatch_error::DispatchError::LaunchResourceNotFound {
+                code: ryeos_app::external_content_admission::ExternalContentProjectIdentityAbsent::CODE
+                    .to_owned(),
+                message: absent.to_string(),
+                binding: Some(absent.consumer_ref.clone()),
+            },
+        );
+    }
     let unavailable = error
         .downcast_ref::<ryeos_app::external_content_admission::ExternalContentBindingUnavailable>(
     )?;
@@ -1089,8 +1102,10 @@ pub(crate) fn classify_prepared_session_admission_error(
         crate::dispatch_error::DispatchError::LaunchResourceNotFound {
             code: "external_content_binding_unavailable".to_owned(),
             message: format!(
-                "no active operator binding for manifest {} and consumer {}; run `ryeos external-content bindings {} <installed_bundle|pinned_project> [project-snapshot-hash]` to list its bindings, and `ryeos external-content rebind` to renew one made at an earlier generation",
-                unavailable.manifest_hash, unavailable.consumer_ref, unavailable.consumer_ref
+                "no active operator binding for manifest {} and consumer {}; {}",
+                unavailable.manifest_hash,
+                unavailable.consumer_ref,
+                unavailable.fix()
             ),
             binding: Some(unavailable.consumer_ref.clone()),
         },
@@ -1230,6 +1245,7 @@ pub(crate) fn preview_prepared_dependencies(
                 &resolution,
                 &dependency.external_content_policy,
                 subject_resolution_authority,
+                resolution_roots.signer_project(),
             )?;
         let ready = preview.validation.ready_for_admission;
         if let Some(realized) = preview.realizations.as_ref() {
@@ -1543,10 +1559,13 @@ fn prepare_product_selections(
     Ok(())
 }
 
+/// `logical_project` is the outer launch's established project identity: a
+/// project-dependent content dependency binds to it.
 fn admit_or_verify_content_dependencies(
     state: &AppState,
     prepared: &mut PreparedRuntimeLaunch,
     subject_resolution_authority: &SubjectResolutionAuthority,
+    logical_project: &LogicalProject,
     recovered: bool,
 ) -> Result<(
     TargetContentSets,
@@ -1580,6 +1599,7 @@ fn admit_or_verify_content_dependencies(
                 &mut resolution,
                 &dependency.external_content_policy,
                 subject_resolution_authority,
+                logical_project,
                 None,
                 &mut publication,
             )?;
@@ -5736,6 +5756,7 @@ mod tests {
             ryeos_app::external_content_admission::ExternalContentBindingUnavailable {
                 manifest_hash: "a".repeat(64),
                 consumer_ref: "worker:fixture/exact".to_owned(),
+                project: None,
             },
         )
         .context("admit prepared content dependency");

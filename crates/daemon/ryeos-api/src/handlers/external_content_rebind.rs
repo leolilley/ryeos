@@ -22,11 +22,32 @@ pub async fn bindings(
     state: Arc<AppState>,
 ) -> Result<Value> {
     req.validate()?;
+    // Project-product bindings are listed by project identity; no consumer is
+    // prepared for them.
+    if req.consumer_kind == BindConsumerKind::ProjectProduct {
+        let inventory_state = Arc::clone(&state);
+        let response = tokio::task::spawn_blocking(move || {
+            ryeos_app::operator_external_content::rebind::project_inventory(
+                &inventory_state,
+                &ctx,
+                &req,
+            )
+        })
+        .await
+        .map_err(|error| {
+            anyhow::anyhow!("external-content project binding inventory panicked: {error}")
+        })??;
+        return Ok(serde_json::to_value(response)?);
+    }
+    let consumer_ref = req
+        .consumer_ref
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("a consumer inventory requires a consumer_ref"))?;
     let prepared = prepare_consumer(
         &state,
         &ctx,
         ConsumerPreparation {
-            consumer_ref: req.consumer_ref.clone(),
+            consumer_ref,
             consumer_kind: req.consumer_kind,
             project_snapshot_hash: req.project_snapshot_hash.clone(),
             project_path: req.project_path.clone(),

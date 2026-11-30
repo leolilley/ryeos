@@ -1,8 +1,11 @@
-//! Binding inventory and explicit generation renewal of pinned-project
-//! content bindings.
+//! Binding inventory, and explicit generation renewal of selected-product
+//! pinned-project content bindings.
 //!
-//! A pinned-project binding authorizes one consumer at one exact project
-//! generation and one exact effective definition. A new snapshot or a
+//! A project-product binding names one project identity and covers every
+//! revision of that project; the inventory lists those by project identity
+//! and nothing renews them. A pinned-project binding exists only for a
+//! consumer with product selections: it authorizes that consumer at one exact
+//! project generation and one exact effective definition. A new snapshot or a
 //! re-signed consumer is a new consumer authority, so every earlier binding
 //! stops authorizing it. The node never carries a binding forward on its own:
 //! the inventory reports which bindings no longer match, and `rebind` is the
@@ -58,8 +61,13 @@ impl RebindRefused {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BindingsRequest {
-    pub consumer_ref: String,
+    /// The consumer item. Absent when listing project-product bindings.
+    #[serde(default)]
+    pub consumer_ref: Option<String>,
     pub consumer_kind: BindConsumerKind,
+    /// The project whose project-product bindings are listed.
+    #[serde(default)]
+    pub project_identity: Option<String>,
     #[serde(default)]
     pub project_snapshot_hash: Option<String>,
     #[serde(default)]
@@ -72,9 +80,13 @@ pub struct BindingsRequest {
 
 impl BindingsRequest {
     pub fn validate(&self) -> anyhow::Result<()> {
-        validate_canonical_consumer_ref(&self.consumer_ref)?;
+        validate_consumer_ref_presence(self.consumer_kind, self.consumer_ref.as_deref())?;
+        if let Some(consumer_ref) = self.consumer_ref.as_deref() {
+            validate_canonical_consumer_ref(consumer_ref)?;
+        }
         validate_consumer_fields(
             self.consumer_kind,
+            self.project_identity.as_deref(),
             self.project_snapshot_hash.as_deref(),
             self.project_path.as_deref(),
             self.product_selections.as_deref(),
@@ -110,6 +122,7 @@ impl RebindRequest {
         }
         validate_consumer_fields(
             BindConsumerKind::PinnedProject,
+            None,
             Some(&self.project_snapshot_hash),
             self.project_path.as_deref(),
             self.product_selections.as_deref(),
@@ -122,7 +135,10 @@ impl RebindRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConsumerSummary {
     pub kind: &'static str,
-    pub publisher_fingerprint: String,
+    /// Absent for a project-product binding, which pins no publisher.
+    pub publisher_fingerprint: Option<String>,
+    /// Present only for a project-product binding.
+    pub project_identity: Option<String>,
     pub project_snapshot_hash: Option<String>,
     pub effective_consumer_digest: Option<String>,
 }
@@ -135,7 +151,8 @@ impl ConsumerSummary {
                 ..
             } => Self {
                 kind: "installed_bundle",
-                publisher_fingerprint: publisher_fingerprint.clone(),
+                publisher_fingerprint: Some(publisher_fingerprint.clone()),
+                project_identity: None,
                 project_snapshot_hash: None,
                 effective_consumer_digest: None,
             },
@@ -146,9 +163,17 @@ impl ConsumerSummary {
                 ..
             } => Self {
                 kind: "pinned_project",
-                publisher_fingerprint: publisher_fingerprint.clone(),
+                publisher_fingerprint: Some(publisher_fingerprint.clone()),
+                project_identity: None,
                 project_snapshot_hash: Some(project_snapshot_hash.clone()),
                 effective_consumer_digest: Some(effective_consumer_digest.clone()),
+            },
+            ExternalContentConsumerAuthority::ProjectProduct { project } => Self {
+                kind: "project_product",
+                publisher_fingerprint: None,
+                project_identity: Some(project.to_string()),
+                project_snapshot_hash: None,
+                effective_consumer_digest: None,
             },
         }
     }
@@ -194,6 +219,15 @@ pub struct BindingsResponse {
     pub bindings: Vec<BindingInventoryEntry>,
 }
 
+/// Every binding head of one project identity. A project-product binding is
+/// `current` while its authorizer's grant is current, `stale` when it is not,
+/// and `released` once released; no revision of the project makes it stale.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProjectBindingsResponse {
+    pub project_identity: String,
+    pub bindings: Vec<BindingInventoryEntry>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RebindResponse {
     pub prior_binding_hash: String,
@@ -219,7 +253,10 @@ pub struct PriorBinding {
 
 impl PriorBinding {
     pub fn consumer_ref(&self) -> &str {
-        self.binding.consumer.consumer_ref()
+        self.binding
+            .consumer
+            .consumer_ref()
+            .expect("a prior binding is checked to be a pinned-project binding")
     }
 }
 
@@ -238,7 +275,11 @@ pub fn inventory(
 ) -> anyhow::Result<BindingsResponse> {
     crate::operator_authority::require_local_configured_operator(state, context)?;
     request.validate()?;
-    if resolution.root.resolved_ref != request.consumer_ref {
+    let consumer_ref = request
+        .consumer_ref
+        .as_deref()
+        .context("a consumer inventory names its consumer_ref")?;
+    if resolution.root.resolved_ref != consumer_ref {
         bail!("prepared consumer does not match the requested consumer ref");
     }
     let subject = match request.consumer_kind {
@@ -253,8 +294,15 @@ pub fn inventory(
                     .expect("validated pinned-project request"),
             }
         }
+        BindConsumerKind::ProjectProduct => {
+            bail!("project-product bindings are listed by project identity, not by consumer")
+        }
     };
-    let current = crate::external_content_admission::consumer_authority(resolution, &subject)?;
+    // An installed-bundle or selected pinned-project consumer: the same
+    // authority launch derives for it, without a project identity.
+    let current = crate::external_content_admission::generation_scoped_consumer_authority(
+        resolution, &subject,
+    )?;
     let declarations = retained_declarations(state, resolution)?;
     let node = state.identity.fingerprint().to_owned();
 
@@ -262,7 +310,9 @@ pub fn inventory(
     let guard = authority.acquire_shared_guard()?;
     let cas = authority.cas_store()?;
     let mut bindings = Vec::new();
-    for (binding_hash, binding) in consumer_binding_heads(state, &cas, &request.consumer_ref)? {
+    for (binding_hash, binding) in consumer_binding_heads(state, &cas, |consumer| {
+        consumer.consumer_ref() == Some(consumer_ref)
+    })? {
         let declared = declarations
             .iter()
             .any(|(_, digest)| digest == &binding.manifest_hash);
@@ -322,10 +372,71 @@ pub fn inventory(
     }
     drop(guard);
     Ok(BindingsResponse {
-        consumer_ref: request.consumer_ref.clone(),
+        consumer_ref: consumer_ref.to_owned(),
         current_consumer: ConsumerSummary::of(&current),
         ready_for_admission,
         declarations: declaration_statuses,
+        bindings,
+    })
+}
+
+/// List every binding head of one project identity. No consumer is prepared:
+/// a project-product binding names no item, snapshot or path. Read-only: no
+/// head, stage or CAS root is written.
+pub fn project_inventory(
+    state: &AppState,
+    context: &HandlerContext,
+    request: &BindingsRequest,
+) -> anyhow::Result<ProjectBindingsResponse> {
+    crate::operator_authority::require_local_configured_operator(state, context)?;
+    request.validate()?;
+    if request.consumer_kind != BindConsumerKind::ProjectProduct {
+        bail!("a project inventory lists project-product bindings only");
+    }
+    let project = request
+        .project_identity
+        .as_deref()
+        .context("a project inventory names its project_identity")?
+        .parse::<ryeos_state::project_identity::ProjectIdentity>()?;
+    let consumer = ExternalContentConsumerAuthority::project_product(project.clone());
+    let authority = state.state_store.pinned_state_authority()?;
+    let guard = authority.acquire_shared_guard()?;
+    let cas = authority.cas_store()?;
+    let mut bindings = Vec::new();
+    for (binding_hash, binding) in
+        consumer_binding_heads(state, &cas, |candidate| candidate == &consumer)?
+    {
+        let (status, stale_reasons) = match binding.state {
+            ExternalContentBindingState::Released => ("released", Vec::new()),
+            ExternalContentBindingState::Active
+                if require_current_binding_authorizer(state, &binding).is_ok() =>
+            {
+                ("current", Vec::new())
+            }
+            ExternalContentBindingState::Active => ("stale", vec!["authorizer_not_current"]),
+        };
+        bindings.push(BindingInventoryEntry {
+            binding_hash,
+            binding_subject_id: binding.binding_subject_id.clone(),
+            binding_id: binding.binding_id.clone(),
+            manifest_hash: binding.manifest_hash.clone(),
+            manifest_kind: binding.manifest_kind.clone(),
+            consumer: ConsumerSummary::of(&binding.consumer),
+            authorized_by: binding.authorized_by.clone(),
+            recorded_at: binding.recorded_at.clone(),
+            status,
+            stale_reasons,
+        });
+    }
+    drop(guard);
+    bindings.sort_by(|left, right| {
+        right
+            .recorded_at
+            .cmp(&left.recorded_at)
+            .then_with(|| left.binding_hash.cmp(&right.binding_hash))
+    });
+    Ok(ProjectBindingsResponse {
+        project_identity: project.to_string(),
         bindings,
     })
 }
@@ -358,8 +469,13 @@ pub fn prior_binding(
         return Err(RebindRefused::new(
             RebindRefused::NOT_GENERATION_SCOPED,
             format!(
-                "binding {} authorizes an installed-bundle consumer, which does not depend on a project generation; nothing to renew",
-                request.prior_binding_hash
+                "binding {} authorizes {}, which does not depend on a project generation; nothing to renew",
+                request.prior_binding_hash,
+                match &binding.consumer {
+                    ExternalContentConsumerAuthority::ProjectProduct { project } =>
+                        format!("every revision of project {project}"),
+                    _ => "an installed-bundle consumer".to_owned(),
+                }
             ),
         )
         .into());
@@ -378,7 +494,7 @@ pub fn prior_binding(
             format!(
                 "binding {} is released or no longer the current head of its subject; run `ryeos external-content bindings {} pinned_project <snapshot>` for the current prior binding",
                 request.prior_binding_hash,
-                binding.consumer.consumer_ref()
+                binding.consumer.display_name()
             ),
         )
         .into());
@@ -416,16 +532,20 @@ pub async fn rebind(
     let subject = ryeos_engine::contracts::SubjectResolutionAuthority::PinnedGeneration {
         snapshot_hash: request.project_snapshot_hash.clone(),
     };
-    let current = crate::external_content_admission::consumer_authority(resolution, &subject)
-        .map_err(|error| {
-            RebindRefused::new(
-                RebindRefused::CONSUMER_CHANGED,
-                format!(
-                    "{consumer_ref} has no pinned-project consumer authority at snapshot {}: {error:#}",
-                    request.project_snapshot_hash
-                ),
-            )
-        })?;
+    // Rebind is only for selected consumers, whose product selections keep
+    // them generation-scoped.
+    let current = crate::external_content_admission::generation_scoped_consumer_authority(
+        resolution, &subject,
+    )
+    .map_err(|error| {
+        RebindRefused::new(
+            RebindRefused::CONSUMER_CHANGED,
+            format!(
+                "{consumer_ref} has no pinned-project consumer authority at snapshot {}: {error:#}",
+                request.project_snapshot_hash
+            ),
+        )
+    })?;
     check_same_consumer(&prior.binding, &current)?;
     let declared = retained_declarations(&state, resolution)?
         .iter()
@@ -463,7 +583,10 @@ pub async fn rebind(
             binding_hash,
             manifest_hash: binding.manifest_hash,
             consumer_ref,
-            publisher_fingerprint: current.publisher_fingerprint().to_owned(),
+            publisher_fingerprint: current
+                .publisher_fingerprint()
+                .context("a pinned-project consumer pins its publisher")?
+                .to_owned(),
             idempotent: true,
         });
     }
@@ -497,18 +620,15 @@ pub async fn rebind(
         staging_id: staged.staging_id,
         request_digest: staged.request_digest,
         manifest_hash: staged.manifest_hash,
-        consumer_ref: consumer_ref.clone(),
+        consumer_ref: Some(consumer_ref.clone()),
         consumer_kind: BindConsumerKind::PinnedProject,
+        project_identity: None,
         project_snapshot_hash: Some(request.project_snapshot_hash.clone()),
         project_path: request.project_path,
         product_selections: request.product_selections,
         product_owner_principal: request.product_owner_principal,
     };
-    let bound = if bind_request.product_selections.is_some() {
-        bind_selected_literal_resolution(state, context, bind_request, resolution).await?
-    } else {
-        bind_pinned_project(state, context, bind_request, resolution).await?
-    };
+    let bound = bind_selected_literal_resolution(state, context, bind_request, resolution).await?;
     Ok(RebindResponse {
         prior_binding_hash: prior.binding_hash,
         project_snapshot_hash: request.project_snapshot_hash,
@@ -517,7 +637,9 @@ pub async fn rebind(
         binding_hash: bound.binding_hash,
         manifest_hash: bound.manifest_hash,
         consumer_ref,
-        publisher_fingerprint: bound.publisher_fingerprint,
+        publisher_fingerprint: bound
+            .publisher_fingerprint
+            .context("a pinned-project binding pins its publisher")?,
         idempotent: bound.idempotent,
     })
 }
@@ -536,7 +658,7 @@ fn check_same_consumer(
             RebindRefused::CONSUMER_CHANGED,
             format!(
                 "{} no longer depends on the pinned project; bind it as an installed-bundle consumer instead",
-                current.consumer_ref()
+                current.display_name()
             ),
         )
         .into());
@@ -546,8 +668,8 @@ fn check_same_consumer(
             RebindRefused::CONSUMER_CHANGED,
             format!(
                 "prepared consumer {} differs from the prior binding's consumer {}",
-                current.consumer_ref(),
-                prior.consumer.consumer_ref()
+                current.display_name(),
+                prior.consumer.display_name()
             ),
         )
         .into());
@@ -557,9 +679,14 @@ fn check_same_consumer(
             RebindRefused::CONSUMER_CHANGED,
             format!(
                 "{} is now signed by {}, not {}; a new publisher needs a fresh operator bind",
-                current.consumer_ref(),
-                current.publisher_fingerprint(),
-                prior.consumer.publisher_fingerprint()
+                current.display_name(),
+                current
+                    .publisher_fingerprint()
+                    .unwrap_or("no pinned publisher"),
+                prior
+                    .consumer
+                    .publisher_fingerprint()
+                    .unwrap_or("no pinned publisher")
             ),
         )
         .into());
@@ -611,6 +738,18 @@ fn binding_status(
             ExternalContentConsumerAuthority::InstalledBundle { .. },
             ExternalContentConsumerAuthority::InstalledBundle { .. },
         ) => {}
+        (
+            ExternalContentConsumerAuthority::ProjectProduct {
+                project: prior_project,
+            },
+            ExternalContentConsumerAuthority::ProjectProduct {
+                project: current_project,
+            },
+        ) => {
+            if prior_project != current_project {
+                reasons.push("project_changed");
+            }
+        }
         _ => reasons.push("consumer_kind_changed"),
     }
     if !declared {
@@ -668,13 +807,13 @@ fn retained_declarations(
         .collect())
 }
 
-/// Every binding head whose consumer is `consumer_ref`. Heads are keyed by a
+/// Every binding head whose consumer `selects` accepts. Heads are keyed by a
 /// digest over manifest and consumer authority, so this is a scan of the
 /// node's binding namespace; corrupt heads fail the read, as in scrub.
 fn consumer_binding_heads(
     state: &AppState,
     cas: &lillux::CasStore,
-    consumer_ref: &str,
+    selects: impl Fn(&ExternalContentConsumerAuthority) -> bool,
 ) -> anyhow::Result<Vec<(String, ExternalContentBinding)>> {
     let node = state.identity.fingerprint();
     let heads = state
@@ -690,7 +829,7 @@ fn consumer_binding_heads(
         })?;
         let binding = ExternalContentBinding::from_value(&value)
             .with_context(|| format!("external-content binding head {}", head.name))?;
-        if binding.consumer.consumer_ref() != consumer_ref {
+        if !selects(&binding.consumer) {
             continue;
         }
         if head.signer != node
@@ -792,7 +931,8 @@ mod tests {
                 manifest_kind: String::new(),
                 consumer: ConsumerSummary {
                     kind,
-                    publisher_fingerprint: hash('c'),
+                    publisher_fingerprint: Some(hash('c')),
+                    project_identity: None,
                     project_snapshot_hash: None,
                     effective_consumer_digest: None,
                 },
@@ -841,12 +981,24 @@ mod tests {
         );
     }
 
+    fn selections() -> serde_json::Value {
+        serde_json::json!([{
+            "declaration_id": "runtime",
+            "witness_hash": hash('f'),
+            "witness_source": {"kind": "local_capture"},
+            "qualification_hash": null,
+            "remote_testimony": null,
+        }])
+    }
+
     #[test]
-    fn rebind_request_is_closed_and_pinned() {
+    fn rebind_request_is_closed_pinned_and_selected() {
         let request = serde_json::json!({
             "prior_binding_hash": hash('a'),
             "project_snapshot_hash": hash('b'),
             "project_path": "/abs/project",
+            "product_selections": selections(),
+            "product_owner_principal": format!("fp:{}", hash('c')),
         });
         let parsed: RebindRequest = serde_json::from_value(request.clone()).unwrap();
         parsed.validate().unwrap();
@@ -857,20 +1009,24 @@ mod tests {
             ("prior_binding_hash", serde_json::json!("A".repeat(64))),
             ("project_snapshot_hash", serde_json::json!("b".repeat(63))),
             ("maximum_bytes", serde_json::json!(0)),
-            (
-                "product_owner_principal",
-                serde_json::json!(format!("fp:{}", hash('c'))),
-            ),
         ] {
             let mut invalid = request.clone();
             invalid[field] = value;
             let parsed: RebindRequest = serde_json::from_value(invalid).unwrap();
             assert!(parsed.validate().is_err(), "{field} must be refused");
         }
-        let mut no_path = request;
-        no_path.as_object_mut().unwrap().remove("project_path");
-        let parsed: RebindRequest = serde_json::from_value(no_path).unwrap();
-        assert!(parsed.validate().is_err());
+        // An unselected project consumer binds to its project identity and
+        // has nothing to renew per generation.
+        for removed in [
+            "project_path",
+            "product_selections",
+            "product_owner_principal",
+        ] {
+            let mut invalid = request.clone();
+            invalid.as_object_mut().unwrap().remove(removed);
+            let parsed: RebindRequest = serde_json::from_value(invalid).unwrap();
+            assert!(parsed.validate().is_err(), "{removed} is required");
+        }
     }
 
     #[test]
@@ -893,6 +1049,15 @@ mod tests {
         );
         pinned["project_snapshot_hash"] = serde_json::json!(hash('b'));
         pinned["project_path"] = serde_json::json!("/abs/project");
+        assert!(
+            serde_json::from_value::<BindingsRequest>(pinned.clone())
+                .unwrap()
+                .validate()
+                .is_err(),
+            "a pinned project is only for a selected consumer"
+        );
+        pinned["product_selections"] = selections();
+        pinned["product_owner_principal"] = serde_json::json!(format!("fp:{}", hash('c')));
         serde_json::from_value::<BindingsRequest>(pinned.clone())
             .unwrap()
             .validate()
@@ -903,6 +1068,68 @@ mod tests {
                 .unwrap()
                 .validate()
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn bindings_request_names_only_the_project_for_project_products() {
+        let project = serde_json::json!({
+            "consumer_kind": "project_product",
+            "project_identity": format!("pid:v1:{}/alpha", hash('9')),
+        });
+        serde_json::from_value::<BindingsRequest>(project.clone())
+            .unwrap()
+            .validate()
+            .unwrap();
+        for (field, value) in [
+            ("consumer_ref", serde_json::json!("tool:example/verify")),
+            ("project_snapshot_hash", serde_json::json!(hash('b'))),
+            ("project_path", serde_json::json!("/abs/project")),
+            ("project_identity", serde_json::json!("alpha")),
+        ] {
+            let mut invalid = project.clone();
+            invalid[field] = value;
+            assert!(
+                serde_json::from_value::<BindingsRequest>(invalid)
+                    .unwrap()
+                    .validate()
+                    .is_err(),
+                "{field} must be refused"
+            );
+        }
+        let mut no_project = project;
+        no_project
+            .as_object_mut()
+            .unwrap()
+            .remove("project_identity");
+        assert!(
+            serde_json::from_value::<BindingsRequest>(no_project)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn project_product_binding_is_current_across_revisions_and_stale_only_by_project() {
+        let project = |name: &str| {
+            ExternalContentConsumerAuthority::project_product(
+                format!("pid:v1:{}/{name}", hash('9')).parse().unwrap(),
+            )
+        };
+        let prior = binding(project("alpha"));
+        let (status, reasons) = binding_status(&prior, &project("alpha"), true, true);
+        assert_eq!(status, "current");
+        assert!(reasons.is_empty());
+        let (status, reasons) = binding_status(&prior, &project("beta"), true, true);
+        assert_eq!(status, "stale");
+        assert_eq!(reasons, vec!["project_changed"]);
+        let summary = ConsumerSummary::of(&prior.consumer);
+        assert_eq!(summary.kind, "project_product");
+        assert!(summary.publisher_fingerprint.is_none());
+        assert_eq!(
+            summary.project_identity,
+            Some(format!("pid:v1:{}/alpha", hash('9')))
         );
     }
 }

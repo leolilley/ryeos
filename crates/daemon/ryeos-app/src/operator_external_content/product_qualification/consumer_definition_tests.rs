@@ -482,6 +482,9 @@ product_qualification_policy:
         crate::external_content_admission::consumer_authority(
             &resolution,
             &ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
+            &ryeos_engine::contracts::LogicalProject::Absent(
+                ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+            ),
         )
     })?;
     let operator =
@@ -504,7 +507,10 @@ product_qualification_policy:
     )?;
     let wrong_consumer = ryeos_state::objects::ExternalContentConsumerAuthority::installed_bundle(
         "config:test/other".into(),
-        consumer.publisher_fingerprint().into(),
+        consumer
+            .publisher_fingerprint()
+            .ok_or_else(|| anyhow::anyhow!("installed-bundle consumer pins its publisher"))?
+            .into(),
     )?;
     let wrong = ryeos_state::objects::ExternalContentBinding::active(
         manifest_hash.clone(),
