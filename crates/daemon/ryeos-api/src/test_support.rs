@@ -250,7 +250,7 @@ pub fn set_membership_classes(state: &mut AppState, classes: &[(&str, &[&str])])
                 serde_json::json!({
                     "admitted_through": ["admission_token"],
                     "scope_ceiling": ceiling,
-                    "surface": "member-home",
+                    "surfaces": ["surface:ryeos/ui/member-home"],
                     "execute_allowlist": [],
                     "runtime_cap_bundles_reviewed": [],
                     "interpreter_products": [],
