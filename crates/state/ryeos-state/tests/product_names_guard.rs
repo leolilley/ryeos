@@ -4,10 +4,10 @@
 //!   strings included, `#[cfg(test)]` items excluded, read through the shared
 //!   `rust_source_text` helper) contains none of the product words, except at
 //!   pinned entries. A pin is a path, one word and the exact number of times
-//!   it occurs, with the row that removes it; a pin that no longer matches
+//!   it occurs, with the work that removes it; a pin that no longer matches
 //!   fails, so a removed name cannot leave a stale allowance behind.
 //! - no shared crate depends on a product crate through a normal or build
-//!   dependency, except at pinned edges that name their row.
+//!   dependency, except at pinned edges that name the work that removes them.
 //!
 //! "Shared" is structural. A crate is a product crate when its package name
 //! holds a product word. Host-adapter crates (`crates/host-adapters/`) run a
@@ -32,88 +32,94 @@ struct Pin {
     path: &'static str,
     word: &'static str,
     count: usize,
-    /// The roadmap row whose work removes this occurrence.
-    row: &'static str,
+    /// The change that removes this occurrence, in a sentence.
+    removed_when: &'static str,
 }
+
+/// Removes the Codex words from the CLI.
+const W8_SIGN_IN: &str =
+    "the Codex login composite moves out of the CLI into the codex bundle's signed sign-in graph";
+/// Removes the provider words from the directive kind and runtime.
+const Q20_PROTOCOL_FAMILY: &str = "a provider's protocol family becomes data its provider record declares, resolved to a registered codec";
 
 const PINS: &[Pin] = &[
     Pin {
         path: "crates/bin/cli/src/codex_device_login.rs",
         word: "codex",
         count: 10,
-        row: "W-8",
+        removed_when: W8_SIGN_IN,
     },
     Pin {
         path: "crates/bin/cli/src/dispatcher.rs",
         word: "codex",
         count: 4,
-        row: "W-8",
+        removed_when: W8_SIGN_IN,
     },
     Pin {
         path: "crates/bin/cli/src/help.rs",
         word: "codex",
         count: 5,
-        row: "W-8",
+        removed_when: W8_SIGN_IN,
     },
     Pin {
         path: "crates/bin/cli/src/lib.rs",
         word: "codex",
         count: 1,
-        row: "W-8",
+        removed_when: W8_SIGN_IN,
     },
     Pin {
         path: "crates/bin/cli/src/lifecycle_commands.rs",
         word: "codex",
         count: 5,
-        row: "W-8",
+        removed_when: W8_SIGN_IN,
     },
     Pin {
         path: "crates/bin/cli/src/tty/help_flow.rs",
         word: "codex",
         count: 2,
-        row: "W-8",
+        removed_when: W8_SIGN_IN,
     },
     Pin {
         path: "crates/kinds/directive-definition/src/lib.rs",
         word: "anthropic",
         count: 5,
-        row: "Q-20",
+        removed_when: Q20_PROTOCOL_FAMILY,
     },
     Pin {
         path: "crates/runtimes/directive/src/provider_adapter/messages.rs",
         word: "anthropic",
         count: 1,
-        row: "Q-20",
+        removed_when: Q20_PROTOCOL_FAMILY,
     },
     Pin {
         path: "crates/runtimes/directive/src/provider_adapter/messages.rs",
         word: "openai",
         count: 7,
-        row: "Q-20",
+        removed_when: Q20_PROTOCOL_FAMILY,
     },
     Pin {
         path: "crates/runtimes/directive/src/provider_adapter/streaming.rs",
         word: "anthropic",
         count: 3,
-        row: "Q-20",
+        removed_when: Q20_PROTOCOL_FAMILY,
     },
     Pin {
         path: "crates/runtimes/directive/src/provider_adapter/streaming.rs",
         word: "claude",
         count: 1,
-        row: "Q-20",
+        removed_when: Q20_PROTOCOL_FAMILY,
     },
     Pin {
         path: "crates/runtimes/directive/src/provider_adapter/streaming.rs",
         word: "openai",
         count: 3,
-        row: "Q-20",
+        removed_when: Q20_PROTOCOL_FAMILY,
     },
     Pin {
         path: "crates/runtimes/directive/src/provider_adapter/tools.rs",
         word: "openai",
         count: 3,
-        row: "Q-20",
+        removed_when: Q20_PROTOCOL_FAMILY,
     },
 ];
 
@@ -121,7 +127,8 @@ const PINS: &[Pin] = &[
 struct EdgePin {
     package: &'static str,
     dependency: &'static str,
-    row: &'static str,
+    /// The change that removes this edge, in a sentence.
+    removed_when: &'static str,
 }
 
 const EDGE_PINS: &[EdgePin] = &[];
@@ -262,7 +269,11 @@ fn name_violations(
 ) -> Vec<String> {
     let mut pinned = BTreeMap::new();
     for pin in pins {
-        assert!(!pin.row.is_empty(), "pin {} names no row", pin.path);
+        assert!(
+            !pin.removed_when.is_empty(),
+            "pin {} names no removing change",
+            pin.path
+        );
         assert!(
             pinned.insert((pin.path, pin.word), pin).is_none(),
             "pin {} {} is listed twice",
@@ -276,7 +287,7 @@ fn name_violations(
             None => violations.push(format!("{path}: names `{word}` {count} time(s), unpinned")),
             Some(pin) if pin.count != *count => violations.push(format!(
                 "{path}: `{word}` occurs {count} time(s), the pin ({}) says {}",
-                pin.row, pin.count
+                pin.removed_when, pin.count
             )),
             Some(_) => {}
         }
@@ -285,7 +296,7 @@ fn name_violations(
         if !observed.contains_key(&(path.to_string(), *word)) {
             violations.push(format!(
                 "{path}: the pin for `{word}` ({}) no longer occurs; delete it",
-                pin.row
+                pin.removed_when
             ));
         }
     }
@@ -347,8 +358,8 @@ fn edge_violations(edges: &BTreeSet<(String, String)>, pins: &[EdgePin]) -> Vec<
     let mut pinned = BTreeSet::new();
     for pin in pins {
         assert!(
-            !pin.row.is_empty(),
-            "edge pin {} -> {} names no row",
+            !pin.removed_when.is_empty(),
+            "edge pin {} -> {} names no removing change",
             pin.package,
             pin.dependency
         );
@@ -407,7 +418,7 @@ mod planted {
             path,
             word,
             count,
-            row: "TEST",
+            removed_when: "a test change",
         }
     }
 
@@ -511,7 +522,7 @@ mod planted {
         let stale = [EdgePin {
             package: "shared",
             dependency: "ryeos-codex-thing",
-            row: "TEST",
+            removed_when: "a test change",
         }];
         let violations = edge_violations(&BTreeSet::new(), &stale);
         assert_eq!(violations.len(), 1, "{violations:?}");
