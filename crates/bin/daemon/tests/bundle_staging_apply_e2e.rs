@@ -1007,18 +1007,29 @@ async fn the_caps_a_node_stages_under_are_the_ones_its_signed_policy_states() {
 /// installed. The bundle is pulled again to go on.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stage_applied_after_its_offer_closed_is_refused_and_installs_nothing() {
-    const WINDOW_SECS: u64 = 20;
+    // Wide enough for a slow runner to pull inside the window; the pull's
+    // timing is asserted, not assumed.
+    const WINDOW_SECS: u64 = 60;
+    // Past not_after by more than the clock's one-second resolution.
+    const MARGIN_SECS: u64 = 2;
     let (a, a_fixture) = start_publisher().await;
     let (mut b, _b_fixture) = start_puller().await;
     let publication = publish_for(&a, &a_fixture, WINDOW_SECS).await;
     let digest = pull(&b, &publication).await;
+    let staged_at = lillux::time::unix_secs_now();
+    assert!(
+        staged_at < publication.not_after_secs,
+        "the pull staged at {staged_at}, not before the offer's not_after {}: the runner was too slow for this test's window",
+        publication.not_after_secs
+    );
 
     // Let the offer close: the apply runs after not_after.
-    let left = publication
-        .not_after_secs
-        .saturating_sub(lillux::time::unix_secs_now())
-        + 1;
-    tokio::time::sleep(std::time::Duration::from_secs(left)).await;
+    let wake = publication.not_after_secs + MARGIN_SECS;
+    tokio::time::sleep(std::time::Duration::from_secs(
+        wake.saturating_sub(lillux::time::unix_secs_now()),
+    ))
+    .await;
+    assert!(lillux::time::unix_secs_now() > publication.not_after_secs);
 
     let request = arguments(&b, BUNDLE, &digest);
     let result = apply(&mut b, &request).await;
