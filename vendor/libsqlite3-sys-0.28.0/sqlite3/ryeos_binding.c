@@ -2,6 +2,7 @@
 #if defined(__linux__) && SQLITE_OS_UNIX && !defined(SQLITE_OMIT_WAL)
 #include <stdio.h>
 #include <stdatomic.h>
+#include <sched.h>
 /* Original signed native arena. Allocator, VFS and shared-memory callbacks
    allocate no host bookkeeping and never call Rust. The only call into Rust is
    the installed commit verifier, made from the commit gate while this
@@ -116,6 +117,13 @@ SQLITE_API int ryeos_native_process_matches(void){
     && marker->magic==RYEOS_NATIVE_MAGIC);
   atomic_fetch_sub(&ryeosNativeProcessReaders,1);return valid;
 }
+#ifdef RYEOS_NATIVE_TEST_HOOKS
+/* Test builds only: hold or end the release window without an arena, so a
+   test can observe the check inside it. Never compiled into a release. */
+SQLITE_API void ryeos_native_test_hold_closing(int held){
+  atomic_store(&ryeosNativeProcessClosing,held?1:0);
+}
+#endif
 static int ryeosNativeCharge(RyeosNativeArena *a,uint64_t steps,int cleanup){
   if(!ryeos_native_process_matches()){return 0;}
   _Atomic uint64_t *counter; uint64_t previous,limit,next;
