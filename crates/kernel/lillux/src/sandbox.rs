@@ -2160,6 +2160,8 @@ pub fn inspect_linux_sandbox() -> Result<LinuxSandboxInspection, String> {
 /// namespace and private root. This API is intended for a dedicated adapter
 /// process, not an application daemon.
 pub fn launch_linux_sandbox(request: LinuxSandboxRequest) -> Result<LinuxSandboxProcess, String> {
+    // A refusal held from an earlier launch never attaches to this one.
+    clear_launch_placeholder_refusal();
     imp::launch(request)
 }
 
@@ -2174,6 +2176,8 @@ pub fn launch_linux_sandbox_with_original_namespace_occupancy(
     cleanup_allowance: crate::time::Duration,
     original_deadline: crate::time::MonotonicDeadline,
 ) -> Result<LinuxSandboxProcess, String> {
+    // A refusal held from an earlier launch never attaches to this one.
+    clear_launch_placeholder_refusal();
     if !matches!(
         request.lifecycle,
         LinuxSandboxLifecycle::AwaitRelease { .. }
@@ -2205,6 +2209,8 @@ pub fn launch_linux_sandbox_with_original_namespace_occupancy_and_terminal_write
     original_deadline: crate::time::MonotonicDeadline,
     writer: &crate::InheritedDescriptorAuthority,
 ) -> Result<LinuxSandboxProcess, String> {
+    // A refusal held from an earlier launch never attaches to this one.
+    clear_launch_placeholder_refusal();
     imp::validate_terminal_writer_request(&request, writer, original_deadline)?;
     let mut pending = crate::exec::PendingNamespaceWatchdog::prepare(
         limit,
@@ -2234,6 +2240,8 @@ pub fn launch_linux_sandbox_from_sealed_sources_with_original_namespace_occupanc
     original_deadline: crate::time::MonotonicDeadline,
     writer: &crate::InheritedDescriptorAuthority,
 ) -> Result<PrivateSourceLinuxSandboxProcess, String> {
+    // A refusal held from an earlier launch never attaches to this one.
+    clear_launch_placeholder_refusal();
     imp::validate_private_sources_request(&source, selections, &request)
         .unwrap_or_else(|error| imp::fatal_private_source_transition(&error));
     imp::validate_terminal_writer_request(&request, writer, original_deadline)
@@ -2274,6 +2282,8 @@ pub fn launch_linux_sandbox_with_loopback_ingress(
     payload: &[u8],
     deadline: crate::time::MonotonicDeadline,
 ) -> Result<LinuxSandboxProcess, String> {
+    // A refusal held from an earlier launch never attaches to this one.
+    clear_launch_placeholder_refusal();
     if request.network != LinuxSandboxNetwork::Isolated
         || !matches!(
             request.lifecycle,
@@ -2301,6 +2311,10 @@ pub fn launch_linux_sandbox_with_loopback_ingress(
 /// The typed overlay placeholder refusal of the last launch on this thread
 /// that failed with one, taken once. A launch that failed for any other
 /// reason leaves none.
+fn clear_launch_placeholder_refusal() {
+    let _ = take_launch_placeholder_refusal();
+}
+
 pub fn take_launch_placeholder_refusal() -> Option<LinuxOverlayPlaceholderRefusal> {
     #[cfg(target_os = "linux")]
     {
@@ -11901,6 +11915,23 @@ mod tests {
         );
         assert!(writer.file_identity().is_ok());
         assert!(alias.file_identity().is_ok());
+    }
+
+    /// A refusal left untaken by an earlier launch is cleared when the next
+    /// launch starts, so an unrelated failure never reports it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stale_launch_placeholder_refusal_never_attaches_to_a_later_failure() {
+        imp::LAUNCH_PLACEHOLDER_REFUSAL.with(|slot| {
+            *slot.borrow_mut() = Some(LinuxOverlayPlaceholderRefusal {
+                reason: LinuxOverlayPlaceholderReason::PlaceholderNotEmpty,
+                path: ".ai/tools/stale".into(),
+            })
+        });
+        let mut request = minimal_request();
+        request.executable = PathBuf::from("relative/not-allowed");
+        assert!(launch_linux_sandbox(request).is_err());
+        assert_eq!(take_launch_placeholder_refusal(), None);
     }
 
     pub(super) fn minimal_request() -> LinuxSandboxRequest {
