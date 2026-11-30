@@ -4717,6 +4717,18 @@ mod process_input_selection_tests {
             ))
         );
 
+        // A write that creates its directory is refused naming the file.
+        let cache = tempfile::tempdir().unwrap();
+        let (path, lifeline) = view(cache.path());
+        std::fs::create_dir(path.join("src")).unwrap();
+        std::fs::write(path.join("src/integration-wrote.txt"), b"written").unwrap();
+        assert_eq!(
+            integration_view_refusal(Some(&lifeline)),
+            Some(CandidateIntegrationWrapperWrote::Changed(
+                "src/integration-wrote.txt".into()
+            ))
+        );
+
         let cache = tempfile::tempdir().unwrap();
         let (path, lifeline) = view(cache.path());
         lillux::tree_entry::test_support::make_fifo(&path.join("pipe")).unwrap();

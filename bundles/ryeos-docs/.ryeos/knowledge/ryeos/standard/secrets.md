@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T06:09:11Z:4de1d0241d8b1b2009b0b00cee3b7b03d48a72f95215a2c113ccbd94d42fc714:yncpDCu5Q7KX2RQLRD8mKilplqyRt+4d7o/+18TPaXS5XxJkBRGZFQkKo9dIFTb4I/PSGyZaOBBrhIR5W4iTBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T17:50:24Z:422b82cee805aad9c10cd7c722c9ff7c9064b2a5944a69782cbf8c2efae83676:1ZCXIQNMbYvCk8n/EL0cSjdzOfx1NBP5Pq5NaKWWnUSod+mbLpu7SgLSPS05XAN7/NEzr6QklmVkxumvG37KDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [secrets, vault, env, dotenv, providers, security]
@@ -152,8 +152,10 @@ value the node holds (sealed store or provider environment), byte for byte, is
 refused whole with `secret_floor_withheld`. It is an exact match on values of
 at least the report's `minimum_matched_bytes`: it does not see encoded,
 hashed, split or shortened values or values the node does not hold, a reader
-who controls answer text can confirm a guessed secret, and event and stream
-records are not yet masked. See
+who controls answer text can confirm a guessed secret. Event and stream
+records are masked instead of refused: each matched secret becomes the fixed
+marker `[withheld]`. Matching is per record: a secret streamed across two
+records, part in each, is not matched. See
 [HTTP API](../core/node/http-api.md#secret-floor-secret_floor_withheld).
 
 ## The `.env` overlay only reads what was declared

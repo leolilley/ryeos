@@ -52,6 +52,10 @@ use crate::routes::invokers::dispatch_invocation::{
     CompiledDispatchInvoker, DispatchAuthority, FIXED_PRINCIPAL_REFUSAL, FixedPrincipalConfinement,
     PinnedDispatchSubject,
 };
+use crate::routes::secret_floor_gate::{
+    CallerFloor, caller_floor, withhold_answer, withhold_error,
+};
+use ryeos_app::secret_floor::SecretFloor;
 use ryeos_engine::canonical_ref::CanonicalRef;
 use ryeos_engine::contracts::{EffectivePrincipal, PlanContext, Principal, ProjectContext};
 use ryeos_engine::route_raw::{RawRequestBody, RawRouteSpec};
@@ -329,9 +333,16 @@ impl CompiledResponseMode for CompiledHandlerMode {
         compiled: &CompiledRoute,
         ctx: RouteDispatchContext,
     ) -> Result<Response, RouteDispatchError> {
-        self.handle_request(compiled, ctx)
+        // The caller's secret floor, built once before anything runs: whoever
+        // sent the request, the response or failure is served to them, so a
+        // caller that is not the operator receives either only when it holds
+        // none of the node's secrets.
+        let floor = caller_floor(&ctx.state, Some(&ctx.principal))?;
+        self.handle_request(compiled, ctx, floor.clone())
             .await
-            .map_err(|error| error.conceal_handler_detail(&compiled.id, &self.source_ref))
+            .map_err(|error| {
+                floor_handler_error(floor.as_deref(), &compiled.id, &self.source_ref, error)
+            })
     }
 }
 
@@ -343,6 +354,7 @@ impl CompiledHandlerMode {
         &self,
         compiled: &CompiledRoute,
         ctx: RouteDispatchContext,
+        floor: CallerFloor,
     ) -> Result<Response, RouteDispatchError> {
         let anchored = assert_resolved_handler_source_anchored(
             &ctx,
@@ -500,6 +512,7 @@ impl CompiledHandlerMode {
 
         match result {
             RouteInvocationResult::Json { value, thread_id } => {
+                let value = withhold_answer(floor.as_deref(), value)?;
                 let handler_value = handler_output_value(&value);
                 let response_value = handler_value
                     .get(&self.result_config.envelope_field)
@@ -516,8 +529,11 @@ impl CompiledHandlerMode {
                             self.source_ref
                         ))
                     })?;
-                let mut response =
-                    envelope_to_response(envelope, self.result_config.response_bytes_max)?;
+                let mut response = envelope_to_response(
+                    envelope,
+                    self.result_config.response_bytes_max,
+                    floor.as_deref(),
+                )?;
                 attach_recorded_thread_header(&mut response, thread_id.as_deref())?;
                 Ok(response)
             }
@@ -947,9 +963,25 @@ fn query_params_to_json(query: Option<&str>) -> Value {
     Value::Object(map)
 }
 
+/// A handler route failure for the caller: internal detail concealed for
+/// everyone, then, for a caller that is not the operator, the failure only
+/// when its text and body hold none of the node's secrets.
+fn floor_handler_error(
+    floor: Option<&SecretFloor>,
+    route_id: &str,
+    source_ref: &str,
+    error: RouteDispatchError,
+) -> RouteDispatchError {
+    withhold_error(floor, error.conceal_handler_detail(route_id, source_ref))
+}
+
+/// The HTTP response a handler's envelope describes. `floor` is the caller's
+/// secret floor (`None` for the operator): a base64 body is judged decoded,
+/// since its encoded text cannot show a secret.
 fn envelope_to_response(
     envelope: HttpResponseEnvelope,
     response_bytes_max: usize,
+    floor: Option<&SecretFloor>,
 ) -> Result<Response, RouteDispatchError> {
     let status_raw = envelope.status.unwrap_or(200);
     if !(200..=599).contains(&status_raw) {
@@ -1040,6 +1072,10 @@ fn envelope_to_response(
                 ))
             })?;
         validate_response_size(body.len(), response_bytes_max)?;
+        withhold_answer(
+            floor,
+            Value::String(String::from_utf8_lossy(&body).into_owned()),
+        )?;
         Body::from(body)
     } else {
         Body::empty()
@@ -1487,6 +1523,7 @@ mod tests {
                 json: None,
             },
             default_response_bytes_max(),
+            None,
         )
         .unwrap();
 
@@ -1509,6 +1546,7 @@ mod tests {
                 json: None,
             },
             default_response_bytes_max(),
+            None,
         )
         .unwrap();
 
@@ -1535,6 +1573,7 @@ mod tests {
                 json: None,
             },
             default_response_bytes_max(),
+            None,
         )
         .unwrap_err()
         .to_string();
@@ -1557,6 +1596,7 @@ mod tests {
                     json: None,
                 },
                 default_response_bytes_max(),
+                None,
             )
             .unwrap_err()
             .to_string();
@@ -1577,6 +1617,7 @@ mod tests {
                 json: Some(json!({"ok": true})),
             },
             default_response_bytes_max(),
+            None,
         )
         .unwrap_err()
         .to_string();
@@ -1599,10 +1640,83 @@ mod tests {
                 json: None,
             },
             4,
+            None,
         )
         .unwrap_err()
         .to_string();
 
         assert!(err.contains("exceeding response_bytes_max"), "got: {err}");
+    }
+
+    #[test]
+    fn a_decoded_body_holding_a_secret_is_refused_to_a_non_operator_only() {
+        use base64::Engine as _;
+        const SECRET: &str = "sk-live-0123456789";
+        let floor = SecretFloor::from_values(vec![SECRET.to_owned()]);
+        let envelope = || HttpResponseEnvelope {
+            status: Some(200),
+            headers: BTreeMap::new(),
+            content_type: Some("text/plain".into()),
+            body: None,
+            body_base64: Some(
+                base64::engine::general_purpose::STANDARD.encode(format!("token {SECRET}")),
+            ),
+            json: None,
+        };
+        let refused = envelope_to_response(envelope(), default_response_bytes_max(), Some(&floor))
+            .unwrap_err();
+        match refused {
+            RouteDispatchError::Structured { code, body, .. } => {
+                assert_eq!(code, "secret_floor_withheld");
+                assert!(!body.to_string().contains(SECRET));
+            }
+            other => panic!("not the typed refusal: {other}"),
+        }
+        assert!(envelope_to_response(envelope(), default_response_bytes_max(), None).is_ok());
+    }
+
+    #[test]
+    fn a_handler_route_failure_with_a_secret_is_refused_to_a_non_operator() {
+        const SECRET: &str = "sk-live-0123456789";
+        let floor = SecretFloor::from_values(vec![SECRET.to_owned()]);
+        let structured = || RouteDispatchError::Structured {
+            code: "handler_refused".to_owned(),
+            status: 400,
+            body: serde_json::json!({"detail": format!("token {SECRET}")}),
+            thread_id: None,
+        };
+        assert!(matches!(
+            floor_handler_error(Some(&floor), "route", "source", structured()),
+            RouteDispatchError::Structured { code, .. } if code == "secret_floor_withheld"
+        ));
+        // Internal detail is concealed for everyone, the operator included.
+        match floor_handler_error(
+            None,
+            "route",
+            "source",
+            RouteDispatchError::Internal(format!("path /x {SECRET}")),
+        ) {
+            RouteDispatchError::Internal(detail) => assert!(!detail.contains(SECRET)),
+            _ => panic!("internal detail was not concealed"),
+        }
+        // The operator receives any other failure whole.
+        match floor_handler_error(None, "route", "source", structured()) {
+            RouteDispatchError::Structured { body, .. } => {
+                assert!(body.to_string().contains(SECRET));
+            }
+            _ => panic!("the operator's failure was changed"),
+        }
+    }
+
+    #[test]
+    fn a_handler_answer_with_a_secret_is_refused_to_a_non_operator_whole() {
+        const SECRET: &str = "sk-live-0123456789";
+        let floor = SecretFloor::from_values(vec![SECRET.to_owned()]);
+        let answer = json!({"result": {"response": {"json": {"k": format!("v {SECRET}")}}}});
+        assert!(matches!(
+            withhold_answer(Some(&floor), answer.clone()),
+            Err(RouteDispatchError::Structured { code, .. }) if code == "secret_floor_withheld"
+        ));
+        assert_eq!(withhold_answer(None, answer.clone()).unwrap(), answer);
     }
 }

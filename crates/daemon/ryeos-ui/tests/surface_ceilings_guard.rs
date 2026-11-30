@@ -195,3 +195,160 @@ fn no_ceiling_names_a_service_nothing_in_the_bundle_uses() {
         );
     }
 }
+
+/// A root Surface's ceiling is exactly the union of what it and every Surface
+/// below it reach (ruling 1.71 item 3): its own body and the body of each
+/// descendant that declares no ceiling of its own, every view and view set
+/// those name, followed through `open_view` to the views they open, and the
+/// declared ceiling of each descendant that declares one. A root that admits
+/// no acts (an observation Surface, `affordances: []`) compiles its views'
+/// affordances out, so nothing under an `affordances` key counts for it. A name the root
+/// lists that nothing below it reaches, or a name reached that the root does
+/// not list, fails.
+#[test]
+fn every_root_ceiling_is_exactly_its_subtree_union() {
+    let ai = root().join("bundles/ryeos-ui/.ryeos");
+    let load = |kind_dir: &str, reference: &str, prefix: &str| -> Option<serde_yaml::Value> {
+        let rel = reference.strip_prefix(prefix)?;
+        let path = ai.join(kind_dir).join(format!("{rel}.yaml"));
+        let text = std::fs::read_to_string(&path).ok()?;
+        Some(serde_yaml::from_str(&text).unwrap())
+    };
+    // Every `service:`, `view:` and `view_set:` reference in `value`; with
+    // `acts` false, none under an `affordances` key.
+    fn refs(value: &serde_yaml::Value, acts: bool, out: &mut Vec<String>) {
+        match value {
+            serde_yaml::Value::String(text)
+                if text.starts_with("service:")
+                    || text.starts_with("view:")
+                    || text.starts_with("view_set:") =>
+            {
+                out.push(text.clone());
+            }
+            serde_yaml::Value::Sequence(items) => {
+                items.iter().for_each(|item| refs(item, acts, out))
+            }
+            serde_yaml::Value::Mapping(map) => {
+                for (key, item) in map {
+                    if !acts && key.as_str() == Some("affordances") {
+                        continue;
+                    }
+                    refs(item, acts, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn declared(doc: &serde_yaml::Value) -> Option<BTreeSet<String>> {
+        let lanes = doc.get("capabilities")?;
+        let mut names = BTreeSet::new();
+        for lane in ["sources", "affordances"] {
+            for pattern in lanes
+                .get(lane)
+                .and_then(serde_yaml::Value::as_sequence)
+                .into_iter()
+                .flatten()
+            {
+                let pattern = pattern.as_str().unwrap();
+                names.insert(
+                    pattern
+                        .strip_prefix(SERVICE_PREFIX)
+                        .unwrap_or(pattern)
+                        .to_owned(),
+                );
+            }
+        }
+        Some(names)
+    }
+    let body = |doc: &serde_yaml::Value| -> serde_yaml::Value {
+        let mut doc = doc.clone();
+        if let Some(map) = doc.as_mapping_mut() {
+            map.remove("capabilities");
+            map.remove("extends");
+        }
+        doc
+    };
+    // Services reached from a body: its own `service:` refs, and those of
+    // every view and view set it names, followed to the views they open.
+    let reach = |start: &serde_yaml::Value, acts: bool, used: &mut BTreeSet<String>| {
+        let mut pending = Vec::new();
+        refs(start, acts, &mut pending);
+        let mut seen = BTreeSet::new();
+        while let Some(reference) = pending.pop() {
+            if !seen.insert(reference.clone()) {
+                continue;
+            }
+            if let Some(name) = reference.strip_prefix("service:") {
+                used.insert(name.to_owned());
+            } else if let Some(doc) = load("views", &reference, "view:")
+                .or_else(|| load("view_sets", &reference, "view_set:"))
+            {
+                refs(&doc, acts, &mut pending);
+            }
+        }
+    };
+
+    let dir = ai.join("surfaces/ryeos/ui");
+    let mut surfaces = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "yaml") {
+            let name = format!(
+                "surface:ryeos/ui/{}",
+                path.file_stem().unwrap().to_string_lossy()
+            );
+            let doc: serde_yaml::Value =
+                serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            surfaces.insert(name, doc);
+        }
+    }
+    let parent = |doc: &serde_yaml::Value| {
+        doc.get("extends")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+    };
+    let root_of = |name: &str| {
+        let mut current = name.to_owned();
+        while let Some(up) = parent(&surfaces[&current]) {
+            current = up;
+        }
+        current
+    };
+    let mut checked = 0;
+    for (name, doc) in &surfaces {
+        if parent(doc).is_some() {
+            continue;
+        }
+        let ceiling = declared(doc).unwrap_or_else(|| panic!("root {name} declares a ceiling"));
+        let acts = doc
+            .get("capabilities")
+            .and_then(|lanes| lanes.get("affordances"))
+            .and_then(serde_yaml::Value::as_sequence)
+            .is_some_and(|lane| !lane.is_empty());
+        let mut used = BTreeSet::new();
+        for (member, member_doc) in &surfaces {
+            if root_of(member) != *name {
+                continue;
+            }
+            if member != name
+                && let Some(own) = declared(member_doc)
+            {
+                used.extend(own);
+                continue;
+            }
+            reach(&body(member_doc), acts, &mut used);
+        }
+        // A service a reached service fans out through is on the lane too.
+        if used.contains("ui/ryeos-ui/node/machines") {
+            used.extend(FAN_OUT.iter().map(|name| (*name).to_owned()));
+        }
+        let unreached: Vec<_> = ceiling.difference(&used).collect();
+        let unlisted: Vec<_> = used.difference(&ceiling).collect();
+        assert!(
+            unreached.is_empty() && unlisted.is_empty(),
+            "{name}: listed but reached by nothing below it {unreached:?}; reached but not listed {unlisted:?}"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 5, "the guard saw the root Surfaces ({checked})");
+}

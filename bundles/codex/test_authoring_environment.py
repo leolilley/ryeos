@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:29Z:8313b0cbfad66a75c62bc7c1b7d58eb3f78004d45eb3245fd33db93b9a80df61:vjXF8xfsAEL/VeCI0NME8B7s7IVR7HeFKUvh/H+44RV29RlquC+x45n1pEfrf1ylRHhL0ElVLVRqYRa+DFhPBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T22:08:44Z:1c3ebe0ca6d4cf5f03307a4c01047c595aec04b6cfc9876434c8a472982c1a18:wwrH2LhW2PNcRtqGb41UA1DoL4ZmcLoQKfrUvnC4jbNdkOm+9aXnz6Z+oH9YH+zH4LUDOiRqNQ94ZZngeYxqCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Data contracts for the explicit authoring worker/environment composition."""
 
 import copy
@@ -149,6 +149,14 @@ class AuthoringEnvironmentTests(unittest.TestCase):
         self.assertEqual(started["observations"][0]["value"]["fields"]["turn_id"]["pointer"],
                          "/message/params/turn/id")
         started["observations"] = []
+        # Authoring enables raw events, so it also ignores the raw-response
+        # notifications the pinned app-server then sends; the default profile
+        # leaves raw events off and never receives them.
+        raw_events = {"rawResponse/completed", "rawResponseItem/completed"}
+        self.assertEqual(raw_events - set(actual["ignored_notifications"]), set())
+        self.assertEqual(raw_events & set(original["ignored_notifications"]), set())
+        for method in raw_events:
+            actual["ignored_notifications"].pop(method)
         self.assertEqual(actual["baseline_config"], "authoring.config.toml")
         actual["baseline_config"] = original["baseline_config"]
         self.assertIn('approval_policy="never"', actual["workload_args"])

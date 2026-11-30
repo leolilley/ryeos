@@ -28,6 +28,7 @@ use crate::route_error::{RouteConfigError, RouteDispatchError};
 use crate::routes::compile::{
     CompiledResponseMode, CompiledRoute, ResponseMode, RouteDispatchContext,
 };
+use crate::routes::secret_floor_gate::caller_floor;
 use ryeos_app::execution_policy::{
     ExecutionEnvironmentPolicy, ExecutionPolicy, ExecutionResponse, ExecutionTarget,
     PinnedRealization, PinnedSource, ProjectExecutionPolicy, TerminalPublication,
@@ -1319,7 +1320,11 @@ impl CompiledResponseMode for CompiledExecuteMode {
         // HTTP only owns ingress/response adaptation, never a second admission.
         let accepted = ctx.request_parts.uri.path() == "/execute/launch";
         let identity = ctx.state.identity.clone();
-        let mut outcome = admit_execution_with_publication(
+        // The answer goes to whoever sent the request. Its secret floor is
+        // built once, before the run: a caller that is not the operator
+        // receives the outcome only when it holds none of the node's secrets.
+        let floor = caller_floor(&ctx.state, Some(&ctx.principal))?;
+        let admitted = admit_execution_with_publication(
             request,
             ctx.principal.handler_context(),
             ctx.state,
@@ -1327,7 +1332,8 @@ impl CompiledResponseMode for CompiledExecuteMode {
             ctx.launch_timings,
             ctx.publication,
         )
-        .await?;
+        .await;
+        let mut outcome = floor_admission(floor.as_deref(), admitted)?;
         if let Some((request_digest, item_ref)) = attestation_binding
             && outcome.status.is_success()
         {
@@ -1343,6 +1349,35 @@ impl CompiledResponseMode for CompiledExecuteMode {
         }
         Ok((outcome.status, axum::Json(outcome.body)).into_response())
     }
+}
+
+/// What the caller receives of an admission: an outcome through
+/// [`floor_outcome`], and a refusal or failure whole for the operator but,
+/// for any other caller, only when its text and body hold none of the node's
+/// secrets.
+fn floor_admission(
+    floor: Option<&ryeos_app::secret_floor::SecretFloor>,
+    admitted: Result<AdmissionOutcome, RouteDispatchError>,
+) -> Result<AdmissionOutcome, RouteDispatchError> {
+    match admitted {
+        Ok(outcome) => floor_outcome(floor, outcome),
+        Err(error) => Err(crate::routes::secret_floor_gate::withhold_error(
+            floor, error,
+        )),
+    }
+}
+
+/// What the caller receives of an execution outcome: the body whole for the
+/// operator (`floor` is `None`), otherwise only a body that holds none of the
+/// node's secrets.
+fn floor_outcome(
+    floor: Option<&ryeos_app::secret_floor::SecretFloor>,
+    outcome: AdmissionOutcome,
+) -> Result<AdmissionOutcome, RouteDispatchError> {
+    Ok(AdmissionOutcome {
+        status: outcome.status,
+        body: crate::routes::secret_floor_gate::withhold_answer(floor, outcome.body)?,
+    })
 }
 
 /// Typed execution result shared by HTTP and command-service callers. Errors
@@ -2923,6 +2958,72 @@ mod tests {
             },
             ..ExecutionPolicy::projectless(ExecutionResponse::Wait)
         }
+    }
+
+    #[test]
+    fn an_execution_outcome_with_a_secret_is_refused_to_a_non_operator_whole() {
+        const SECRET: &str = "sk-live-0123456789";
+        let floor = ryeos_app::secret_floor::SecretFloor::from_values(vec![SECRET.to_owned()]);
+        let outcome = || AdmissionOutcome {
+            status: StatusCode::OK,
+            body: json!({"result": {"stdout": format!("key {SECRET}")}}),
+        };
+        match floor_outcome(Some(&floor), outcome()) {
+            Err(RouteDispatchError::Structured {
+                code, status, body, ..
+            }) => {
+                assert_eq!((code.as_str(), status), ("secret_floor_withheld", 403));
+                assert!(!body.to_string().contains(SECRET));
+            }
+            _ => panic!("a secret-bearing outcome was served"),
+        }
+        let served = floor_outcome(None, outcome()).unwrap();
+        assert!(served.body.to_string().contains(SECRET));
+        let clean = AdmissionOutcome {
+            status: StatusCode::OK,
+            body: json!({"result": "ok"}),
+        };
+        assert!(floor_outcome(Some(&floor), clean).is_ok());
+    }
+
+    #[test]
+    fn an_admission_failure_with_a_secret_is_refused_to_a_non_operator_whole() {
+        const SECRET: &str = "sk-live-0123456789";
+        let floor = ryeos_app::secret_floor::SecretFloor::from_values(vec![SECRET.to_owned()]);
+        let failure = || {
+            Err(RouteDispatchError::Structured {
+                code: "launch_refused".to_owned(),
+                status: 400,
+                body: json!({"detail": format!("provider said {SECRET}")}),
+                thread_id: None,
+            })
+        };
+        match floor_admission(Some(&floor), failure()) {
+            Err(RouteDispatchError::Structured { code, body, .. }) => {
+                assert_eq!(code, "secret_floor_withheld");
+                assert!(!body.to_string().contains(SECRET));
+            }
+            _ => panic!("a secret-bearing admission failure was served"),
+        }
+        let text = Err(RouteDispatchError::Forbidden(format!("refused: {SECRET}")));
+        assert!(matches!(
+            floor_admission(Some(&floor), text),
+            Err(RouteDispatchError::Structured { code, .. }) if code == "secret_floor_withheld"
+        ));
+        // The operator receives the failure whole; a clean failure passes.
+        match floor_admission(None, failure()) {
+            Err(RouteDispatchError::Structured { body, .. }) => {
+                assert!(body.to_string().contains(SECRET));
+            }
+            _ => panic!("the operator's failure was changed"),
+        }
+        assert!(matches!(
+            floor_admission(
+                Some(&floor),
+                Err(RouteDispatchError::BadRequest("no such item".to_owned()))
+            ),
+            Err(RouteDispatchError::BadRequest(_))
+        ));
     }
 
     #[test]
