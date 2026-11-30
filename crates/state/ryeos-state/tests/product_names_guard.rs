@@ -37,89 +37,89 @@ struct Pin {
 }
 
 /// Removes the Codex words from the CLI.
-const W8_SIGN_IN: &str =
+const CODEX_SIGN_IN_MOVES_TO_BUNDLE: &str =
     "the Codex login composite moves out of the CLI into the codex bundle's signed sign-in graph";
 /// Removes the provider words from the directive kind and runtime.
-const Q20_PROTOCOL_FAMILY: &str = "a provider's protocol family becomes data its provider record declares, resolved to a registered codec";
+const PROTOCOL_FAMILY_BECOMES_DATA: &str = "a provider's protocol family becomes data its provider record declares, resolved to a registered codec";
 
 const PINS: &[Pin] = &[
     Pin {
         path: "crates/bin/cli/src/codex_device_login.rs",
         word: "codex",
         count: 10,
-        removed_when: W8_SIGN_IN,
+        removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
     },
     Pin {
         path: "crates/bin/cli/src/dispatcher.rs",
         word: "codex",
         count: 4,
-        removed_when: W8_SIGN_IN,
+        removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
     },
     Pin {
         path: "crates/bin/cli/src/help.rs",
         word: "codex",
         count: 5,
-        removed_when: W8_SIGN_IN,
+        removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
     },
     Pin {
         path: "crates/bin/cli/src/lib.rs",
         word: "codex",
         count: 1,
-        removed_when: W8_SIGN_IN,
+        removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
     },
     Pin {
         path: "crates/bin/cli/src/lifecycle_commands.rs",
         word: "codex",
         count: 5,
-        removed_when: W8_SIGN_IN,
+        removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
     },
     Pin {
         path: "crates/bin/cli/src/tty/help_flow.rs",
         word: "codex",
         count: 2,
-        removed_when: W8_SIGN_IN,
+        removed_when: CODEX_SIGN_IN_MOVES_TO_BUNDLE,
     },
     Pin {
         path: "crates/kinds/directive-definition/src/lib.rs",
         word: "anthropic",
         count: 5,
-        removed_when: Q20_PROTOCOL_FAMILY,
+        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
     },
     Pin {
         path: "crates/runtimes/directive/src/provider_adapter/messages.rs",
         word: "anthropic",
         count: 1,
-        removed_when: Q20_PROTOCOL_FAMILY,
+        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
     },
     Pin {
         path: "crates/runtimes/directive/src/provider_adapter/messages.rs",
         word: "openai",
         count: 7,
-        removed_when: Q20_PROTOCOL_FAMILY,
+        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
     },
     Pin {
         path: "crates/runtimes/directive/src/provider_adapter/streaming.rs",
         word: "anthropic",
         count: 3,
-        removed_when: Q20_PROTOCOL_FAMILY,
+        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
     },
     Pin {
         path: "crates/runtimes/directive/src/provider_adapter/streaming.rs",
         word: "claude",
         count: 1,
-        removed_when: Q20_PROTOCOL_FAMILY,
+        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
     },
     Pin {
         path: "crates/runtimes/directive/src/provider_adapter/streaming.rs",
         word: "openai",
         count: 3,
-        removed_when: Q20_PROTOCOL_FAMILY,
+        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
     },
     Pin {
         path: "crates/runtimes/directive/src/provider_adapter/tools.rs",
         word: "openai",
         count: 3,
-        removed_when: Q20_PROTOCOL_FAMILY,
+        removed_when: PROTOCOL_FAMILY_BECOMES_DATA,
     },
 ];
 
