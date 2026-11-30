@@ -458,16 +458,23 @@ impl SchedulerContext for AppSchedulerContext {
                             principal: execution.principal_id(),
                         },
                     )?
-                    .with_signer_project(
-                        ryeos_api::routes::response_modes::execute_mode::admission_signer_project(
-                            &state,
-                            &execution.policy,
-                            Some(&context.original_path),
-                            context.current_head_destination.as_ref(),
-                            execution.principal_id(),
-                            &handler_context.scopes,
-                        )?,
-                    )?;
+                    .with_signer_project(match &execution.sealed_project {
+                        // A snapshot schedule fires as the project it was
+                        // registered under; its head may have moved since.
+                        Some(identity) => {
+                            ryeos_engine::contracts::LogicalProject::Stated(identity.clone())
+                        }
+                        None => {
+                            ryeos_api::routes::response_modes::execute_mode::admission_signer_project(
+                                &state,
+                                &execution.policy,
+                                Some(&context.original_path),
+                                context.current_head_destination.as_ref(),
+                                execution.principal_id(),
+                                &handler_context.scopes,
+                            )?
+                        }
+                    })?;
                     ryeos_api::routes::response_modes::execute_mode::authorize_terminal_publication(
                         &execution.policy,
                         context.current_head_destination.as_ref(),
