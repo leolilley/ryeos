@@ -34,12 +34,17 @@ const LOGGER_STATUS_FIFOS: [&str; 1] = ["ok"];
 // this adapter rather than for any client: one directory per service name,
 // owned by the service's account, beneath an administrator-owned base.
 const LOG_ROOT: &str = "/var/log/lillux-host-service";
-const LOG_DIRECTORY_TOOL: &str = "/usr/bin/install";
+/// The distribution's log parent and the name of Lillux's log root in it.
+/// `LOG_ROOT` is exactly `LOG_PARENT/LOG_ROOT_NAME`.
+const LOG_PARENT: &str = "/var/log";
+const LOG_ROOT_NAME: &str = "lillux-host-service";
+const LOG_ROOT_MODE: u32 = 0o755;
+const SERVICE_LOG_MODE: u32 = 0o750;
 const LOG_CREDENTIAL_TOOL: &str = "/usr/bin/chpst";
 const LOG_WRITER_TOOL: &str = "/usr/bin/svlogd";
 // Every association now carries an adapter-rendered logger. Associations
 // published under an earlier contract are refused and must be re-provisioned.
-const RUNIT_INTEGRATION_VERSION: u32 = 2;
+const RUNIT_INTEGRATION_VERSION: u32 = 3;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -350,28 +355,25 @@ fn run_program(launch: &HostServiceLaunch) -> Result<Vec<u8>> {
     Ok(body.into_bytes())
 }
 
-/// Logger program for the service's `log` sub-service. It runs as root under
-/// runsv only long enough to establish the exact log directories, then drops
-/// to the service account for the log writer. Account ids and paths are fixed
-/// at provisioning so the rendered bytes are part of the association contract.
+/// Logger program for the service's `log` sub-service. Lillux creates the
+/// exact log directories at provisioning (see [`ensure_service_log_directories`]);
+/// the program only drops to the service account for the log writer. Account
+/// ids and paths are fixed at provisioning so the rendered bytes are part of
+/// the association contract.
 fn log_program(name: &str, launch: &HostServiceLaunch) -> Result<Vec<u8>> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
         bail!("host service name must be one exact path component");
     }
     let (uid, gid) = launch.account.unix_ids().map_err(anyhow::Error::msg)?;
-    let root = shell_quote(LOG_ROOT)?;
     let directory = shell_quote(&format!("{LOG_ROOT}/{name}"))?;
     Ok(format!(
         "#!{NATIVE_SCRIPT_INTERPRETER}\nexec 2>&1\n\
-         {LOG_DIRECTORY_TOOL} -d -o 0 -g 0 -m 0755 {root}\n\
-         {LOG_DIRECTORY_TOOL} -d -o {uid} -g {gid} -m 0750 {directory}\n\
          exec {LOG_CREDENTIAL_TOOL} -u :{uid}:{gid} {LOG_WRITER_TOOL} -tt {directory}\n"
     )
     .into_bytes())
 }
 
 fn validate_logger_tools() -> Result<()> {
-    validate_root_executable(Path::new(LOG_DIRECTORY_TOOL), "logger directory tool")?;
     validate_root_executable(Path::new(LOG_CREDENTIAL_TOOL), "logger credential tool")?;
     validate_root_executable(Path::new(LOG_WRITER_TOOL), "logger writer")
 }
@@ -472,7 +474,10 @@ fn require_published_service(
     let records = records(directory)?;
     let _ = canonical_launch(launch)?;
     require_matching_launch_record(&records, launch)?;
-    ensure_root_regular(&records, MANAGER_RECORD, &manager_bytes()?, 0o644)?;
+    ensure_root_regular(&records, MANAGER_RECORD, &manager_bytes()?, 0o644).context(
+        "the existing association records another runit integration version; with the node \
+         stopped, run `ryeos node host retire --confirm`, then set it up again",
+    )?;
     ensure_root_regular(directory, RUN_PROGRAM, &run_program(launch)?, 0o755)?;
     // runsv selects its logger only when it starts the service, so a logger
     // added to a live association would not run. It must already be exact.
@@ -583,6 +588,9 @@ pub(super) fn provision(name: &str, launch: &HostServiceLaunch) -> Result<()> {
     // A logger whose tools are absent would only fail later, in a runsv
     // restart loop. Refuse the association before publishing anything.
     validate_logger_tools()?;
+    // The logger must find its exact directories when runsv first starts it.
+    let (uid, gid) = launch.account.unix_ids().map_err(anyhow::Error::msg)?;
+    ensure_service_log_directories(&open_host_log_parent()?, name, uid, gid)?;
     let service_root = service_directory().context("runit is unavailable on this platform")?;
     let parent = PinnedDirectory::open_owned_hierarchy(&service_root, 0)?
         .context("runit service directory is absent")?;
@@ -628,7 +636,12 @@ pub(super) fn discover(name: &str) -> Result<Option<HostServiceInstallation>> {
         &configuration.read_stable_bounded(&configuration.observation()?, 16 * 1024)?,
     )?;
     if configuration.schema_version != RUNIT_INTEGRATION_VERSION {
-        bail!("runit host integration contract is not current");
+        bail!(
+            "runit host integration contract {} is not current ({RUNIT_INTEGRATION_VERSION}); \
+             with the node stopped, run `ryeos node host retire --confirm`, then \
+             `ryeos node host setup --confirm`",
+            configuration.schema_version
+        );
     }
     let launch_file = records
         .open_pinned_regular(OsStr::new(LAUNCH_RECORD), false)?
@@ -693,6 +706,21 @@ impl RunitLayout {
             owned_hierarchy: true,
             supervisor_exit_timeout: SUPERVISOR_EXIT_TIMEOUT,
         })
+    }
+
+    /// Open Lillux's log root. On the host its parent is the distribution's
+    /// `/var/log`, admitted by [`admit_log_parent`]; a fixture checks only
+    /// its own directory.
+    fn open_logs(&self) -> Result<Option<PinnedDirectory>> {
+        if !self.owned_hierarchy {
+            return self.open_base(&self.logs);
+        }
+        let Some(root) = open_host_log_parent()?.open_child_directory(OsStr::new(LOG_ROOT_NAME))?
+        else {
+            return Ok(None);
+        };
+        root.require_owner(self.owner)?;
+        Ok(Some(root))
     }
 
     fn open_base(&self, path: &Path) -> Result<Option<PinnedDirectory>> {
@@ -804,10 +832,17 @@ fn list_in(
                 .is_some_and(|actual| actual == target.as_os_str().as_encoded_bytes()),
             None => false,
         };
+        let log_directory = match &launch {
+            Ok(launch) => inspect_service_logs(layout, name, launch),
+            Err(_) => Err(
+                "the launch record is unreadable, so the log directory's owner is unknown".into(),
+            ),
+        };
         associations.push(super::HostServiceAssociation {
             name: name.to_owned(),
             launch,
             activated,
+            log_directory,
         });
     }
     Ok(Some(associations))
@@ -869,7 +904,7 @@ fn stop_supervised(directory: PinnedDirectory) -> Result<()> {
 }
 
 fn remove_service_logs(layout: &RunitLayout, name: &str) -> Result<bool> {
-    let Some(root) = layout.open_base(&layout.logs)? else {
+    let Some(root) = layout.open_logs()? else {
         return Ok(false);
     };
     // The per-service log directory belongs to the service account; only
@@ -885,6 +920,202 @@ fn remove_service_logs(layout: &RunitLayout, name: &str) -> Result<bool> {
         bail!("host service log directory `{name}` was not empty after removal");
     }
     Ok(true)
+}
+
+/// A log directory Lillux will not use or adopt: absent where it must exist,
+/// a symlink or non-directory, or with an owner or mode other than exactly
+/// the one provisioning sets. Lillux never changes an existing directory's
+/// owner or mode to make it fit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostServiceLogDirectoryRefused {
+    pub path: PathBuf,
+    pub found: String,
+    pub remedy: String,
+}
+
+impl HostServiceLogDirectoryRefused {
+    pub const CODE: &'static str = "host_service_log_directory_refused";
+}
+
+impl std::fmt::Display for HostServiceLogDirectoryRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: {}: {}; {}",
+            Self::CODE,
+            self.path.display(),
+            self.found,
+            self.remedy
+        )
+    }
+}
+
+impl std::error::Error for HostServiceLogDirectoryRefused {}
+
+fn log_refusal(path: PathBuf, found: String, remedy: &str) -> anyhow::Error {
+    HostServiceLogDirectoryRefused {
+        path,
+        found,
+        remedy: remedy.to_owned(),
+    }
+    .into()
+}
+
+/// Open the host's `/var/log` through `/var`, which must be an
+/// administrator-owned hierarchy.
+fn open_host_log_parent() -> Result<PinnedDirectory> {
+    let parent = Path::new(LOG_PARENT);
+    let var = PinnedDirectory::open_owned_hierarchy(
+        parent.parent().context("log parent has no parent")?,
+        0,
+    )?
+    .context("/var is absent")?;
+    admit_log_parent(
+        &var,
+        parent.file_name().context("log parent has no name")?,
+        0,
+    )
+}
+
+/// Admit the distribution's log parent. Ubuntu and Debian ship `/var/log` as
+/// root:syslog 0775, so a group-writable parent is admitted when it is owned
+/// by `owner` and not world-writable: every step below it is descriptor
+/// relative and does not follow links, so the group can neither redirect nor
+/// replace what Lillux creates and then checks exactly. A symlinked,
+/// non-directory, otherwise-owned or world-writable parent is refused.
+fn admit_log_parent(above: &PinnedDirectory, name: &OsStr, owner: u32) -> Result<PinnedDirectory> {
+    let path = above.path().join(name);
+    let remedy = "the log parent must be a directory owned by root and not writable by others";
+    match above.entry_no_follow(name)? {
+        None => return Err(log_refusal(path, "absent".into(), remedy)),
+        Some(entry) if entry.entry_type != PinnedEntryType::Directory => {
+            return Err(log_refusal(
+                path,
+                format!("a {:?}, not a directory", entry.entry_type).to_lowercase(),
+                remedy,
+            ));
+        }
+        Some(_) => {}
+    }
+    let directory = above
+        .open_child_directory(name)?
+        .ok_or_else(|| log_refusal(path.clone(), "disappeared while opening".into(), remedy))?;
+    let (uid, _, mode) = directory.owner_group_mode()?;
+    if uid != owner {
+        return Err(log_refusal(path, format!("owned by uid {uid}"), remedy));
+    }
+    if mode & 0o002 != 0 {
+        return Err(log_refusal(
+            path,
+            format!("world-writable (mode {mode:04o})"),
+            remedy,
+        ));
+    }
+    Ok(directory)
+}
+
+/// Create `name` under `parent` with exactly `uid`, `gid` and `mode`, or
+/// accept an existing directory only when it already has exactly those.
+/// Creation is `mkdirat`, then `fchown` and `fchmod` on the new directory's
+/// own descriptor; an existing directory is never changed.
+fn ensure_exact_directory(
+    parent: &PinnedDirectory,
+    name: &OsStr,
+    uid: u32,
+    gid: u32,
+    mode: u32,
+) -> Result<PinnedDirectory> {
+    let path = parent.path().join(name);
+    let remedy = format!(
+        "with the node stopped, remove it (it holds only host-service logs) so host setup \
+         creates it again, or set it to owner {uid}:{gid} mode {mode:04o}; a different owner \
+         can be a former id of an account that was deleted and created again"
+    );
+    let directory = match parent.entry_no_follow(name)? {
+        None => {
+            let created = parent.create_child(name, 0o700)?;
+            created.set_owner_group(uid, gid)?;
+            created.set_mode(mode)?;
+            created
+        }
+        Some(entry) if entry.entry_type != PinnedEntryType::Directory => {
+            return Err(log_refusal(
+                path,
+                format!("a {:?}, not a directory", entry.entry_type).to_lowercase(),
+                &remedy,
+            ));
+        }
+        Some(_) => parent.open_child_directory(name)?.ok_or_else(|| {
+            log_refusal(path.clone(), "disappeared while opening".into(), &remedy)
+        })?,
+    };
+    require_exact_directory(&directory, uid, gid, mode, &remedy)?;
+    Ok(directory)
+}
+
+fn require_exact_directory(
+    directory: &PinnedDirectory,
+    uid: u32,
+    gid: u32,
+    mode: u32,
+    remedy: &str,
+) -> Result<()> {
+    let (found_uid, found_gid, found_mode) = directory.owner_group_mode()?;
+    if (found_uid, found_gid, found_mode) != (uid, gid, mode) {
+        return Err(log_refusal(
+            directory.path().to_path_buf(),
+            format!("owner {found_uid}:{found_gid} mode {found_mode:04o}"),
+            remedy,
+        ));
+    }
+    Ok(())
+}
+
+/// Establish Lillux's log root (root, 0755) and the service's own log
+/// directory (the service account, 0750) under the admitted log parent.
+fn ensure_service_log_directories(
+    log_parent: &PinnedDirectory,
+    name: &str,
+    uid: u32,
+    gid: u32,
+) -> Result<()> {
+    require_service_name(name)?;
+    let root = ensure_exact_directory(log_parent, OsStr::new(LOG_ROOT_NAME), 0, 0, LOG_ROOT_MODE)?;
+    ensure_exact_directory(&root, OsStr::new(name), uid, gid, SERVICE_LOG_MODE)?;
+    Ok(())
+}
+
+/// What doctor shows for one association's log directory: `Ok` when it
+/// exists with exactly the owner and mode provisioning sets.
+fn inspect_service_logs(
+    layout: &RunitLayout,
+    name: &str,
+    launch: &HostServiceLaunch,
+) -> std::result::Result<(), String> {
+    let inspect = || -> Result<()> {
+        let (uid, gid) = launch.account.unix_ids().map_err(anyhow::Error::msg)?;
+        let remedy = "run `ryeos node host setup --confirm` again with the node stopped; it creates a missing log directory and refuses a wrong one";
+        let root = layout
+            .open_logs()?
+            .ok_or_else(|| log_refusal(layout.logs.clone(), "absent".into(), remedy))?;
+        let path = root.path().join(name);
+        match root.entry_no_follow(OsStr::new(name))? {
+            None => return Err(log_refusal(path, "absent".into(), remedy)),
+            Some(entry) if entry.entry_type != PinnedEntryType::Directory => {
+                return Err(log_refusal(
+                    path,
+                    format!("a {:?}, not a directory", entry.entry_type).to_lowercase(),
+                    remedy,
+                ));
+            }
+            Some(_) => {}
+        }
+        let directory = root
+            .open_child_directory(OsStr::new(name))?
+            .ok_or_else(|| log_refusal(path, "disappeared while opening".into(), remedy))?;
+        require_exact_directory(&directory, uid, gid, SERVICE_LOG_MODE, remedy)
+    };
+    inspect().map_err(|error| format!("{error:#}"))
 }
 
 pub(super) fn retire(name: &str, expected: &HostServiceLaunch) -> Result<bool> {
@@ -1045,8 +1276,6 @@ mod tests {
         assert_eq!(
             rendered,
             "#!/bin/sh\nexec 2>&1\n\
-             /usr/bin/install -d -o 0 -g 0 -m 0755 '/var/log/lillux-host-service'\n\
-             /usr/bin/install -d -o 1000 -g 1000 -m 0750 '/var/log/lillux-host-service/ryeos-4b17'\n\
              exec /usr/bin/chpst -u :1000:1000 /usr/bin/svlogd -tt '/var/log/lillux-host-service/ryeos-4b17'\n"
         );
 
@@ -1055,7 +1284,6 @@ mod tests {
         other["account"]["gid"] = 1002.into();
         let other: HostServiceLaunch = serde_json::from_value(other).unwrap();
         let other = String::from_utf8(log_program("ryeos-4b17", &other).unwrap()).unwrap();
-        assert!(other.contains("-o 1001 -g 1002 -m 0750"));
         assert!(other.contains("chpst -u :1001:1002 "));
         assert_ne!(other, rendered);
     }
@@ -1153,6 +1381,163 @@ mod tests {
             std::fs::create_dir(self.logs(name)).unwrap();
             std::fs::write(self.logs(name).join("current"), b"log line\n").unwrap();
         }
+    }
+
+    fn current_ids(path: &Path) -> (u32, u32) {
+        use std::os::unix::fs::MetadataExt as _;
+        let metadata = std::fs::metadata(path).unwrap();
+        (metadata.uid(), metadata.gid())
+    }
+
+    fn refusal(error: &anyhow::Error) -> &HostServiceLogDirectoryRefused {
+        error
+            .downcast_ref::<HostServiceLogDirectoryRefused>()
+            .unwrap_or_else(|| panic!("not a typed log-directory refusal: {error:#}"))
+    }
+
+    #[test]
+    fn the_log_root_is_the_log_parent_and_its_name() {
+        assert_eq!(
+            Path::new(LOG_PARENT).join(LOG_ROOT_NAME),
+            Path::new(LOG_ROOT)
+        );
+    }
+
+    #[test]
+    fn the_log_program_runs_no_directory_tool() {
+        let rendered =
+            String::from_utf8(log_program("ryeos-4b17", &launch(serde_json::json!({}))).unwrap())
+                .unwrap();
+        assert_eq!(rendered.lines().count(), 3, "{rendered}");
+        assert!(!rendered.contains("install"), "{rendered}");
+    }
+
+    /// Ubuntu and Debian ship `/var/log` as root:syslog 0775: an owned,
+    /// group-writable parent is admitted; a world-writable, otherwise-owned,
+    /// symlinked or non-directory one is refused, typed.
+    #[test]
+    fn the_log_parent_admits_an_owned_group_writable_directory_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let above = PinnedDirectory::open(&tmp.path().canonicalize().unwrap())
+            .unwrap()
+            .unwrap();
+        let owner = crate::effective_uid().unwrap();
+        let log = tmp.path().join("log");
+        std::fs::create_dir(&log).unwrap();
+        set_mode(&log, 0o775);
+        admit_log_parent(&above, OsStr::new("log"), owner).unwrap();
+
+        set_mode(&log, 0o777);
+        let error = admit_log_parent(&above, OsStr::new("log"), owner).unwrap_err();
+        assert!(
+            refusal(&error).found.contains("world-writable"),
+            "{error:#}"
+        );
+        set_mode(&log, 0o775);
+
+        let error = admit_log_parent(&above, OsStr::new("log"), owner + 1).unwrap_err();
+        assert!(
+            refusal(&error).found.contains(&format!("uid {owner}")),
+            "{error:#}"
+        );
+
+        std::os::unix::fs::symlink(&log, tmp.path().join("linked")).unwrap();
+        let error = admit_log_parent(&above, OsStr::new("linked"), owner).unwrap_err();
+        assert!(refusal(&error).found.contains("symlink"), "{error:#}");
+
+        std::fs::write(tmp.path().join("file"), b"").unwrap();
+        let error = admit_log_parent(&above, OsStr::new("file"), owner).unwrap_err();
+        assert!(
+            refusal(&error).found.contains("not a directory"),
+            "{error:#}"
+        );
+
+        let error = admit_log_parent(&above, OsStr::new("absent"), owner).unwrap_err();
+        assert_eq!(refusal(&error).found, "absent");
+    }
+
+    /// A log directory is created with exactly the owner and mode asked for,
+    /// accepted again when it has exactly them, and otherwise refused, typed,
+    /// naming what was found. An existing directory is never changed.
+    #[test]
+    fn a_log_directory_is_created_exact_and_an_existing_one_is_never_adopted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let parent = PinnedDirectory::open(&root).unwrap().unwrap();
+        let (uid, gid) = current_ids(&root);
+
+        let created = ensure_exact_directory(&parent, OsStr::new("svc"), uid, gid, 0o750).unwrap();
+        assert_eq!(created.owner_group_mode().unwrap(), (uid, gid, 0o750));
+        ensure_exact_directory(&parent, OsStr::new("svc"), uid, gid, 0o750).unwrap();
+
+        set_mode(&root.join("svc"), 0o755);
+        let error =
+            ensure_exact_directory(&parent, OsStr::new("svc"), uid, gid, 0o750).unwrap_err();
+        let refused = refusal(&error);
+        assert_eq!(refused.path, root.join("svc"));
+        assert!(refused.found.contains("mode 0755"), "{error:#}");
+        assert!(refused.remedy.contains("former id"), "{error:#}");
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            std::fs::metadata(root.join("svc"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o755,
+            "an existing directory is never changed"
+        );
+
+        let error =
+            ensure_exact_directory(&parent, OsStr::new("svc"), uid + 1, gid, 0o755).unwrap_err();
+        assert!(
+            refusal(&error)
+                .found
+                .contains(&format!("owner {uid}:{gid}")),
+            "{error:#}"
+        );
+
+        std::fs::create_dir(root.join("target")).unwrap();
+        std::os::unix::fs::symlink(root.join("target"), root.join("linked")).unwrap();
+        let error =
+            ensure_exact_directory(&parent, OsStr::new("linked"), uid, gid, 0o750).unwrap_err();
+        assert!(refusal(&error).found.contains("symlink"), "{error:#}");
+    }
+
+    /// Doctor's view: a service's log directory is reported when absent or
+    /// not exactly as provisioning creates it, and is clean when exact.
+    #[test]
+    fn listing_reports_a_missing_or_wrong_log_directory() {
+        let fixture = Fixture::new();
+        let (uid, gid) = current_ids(&fixture.layout.logs);
+        let mut launch = serde_json::to_value(launch(serde_json::json!({}))).unwrap();
+        launch["account"]["uid"] = uid.into();
+        launch["account"]["gid"] = gid.into();
+        let launch: HostServiceLaunch = serde_json::from_value(launch).unwrap();
+        fixture.associate("ryeos-logs", &launch);
+        let listed = |fixture: &Fixture| {
+            list_in(&fixture.layout, "ryeos-")
+                .unwrap()
+                .unwrap()
+                .into_iter()
+                .find(|association| association.name == "ryeos-logs")
+                .unwrap()
+                .log_directory
+        };
+        set_mode(&fixture.logs("ryeos-logs"), 0o750);
+        assert_eq!(listed(&fixture), Ok(()));
+
+        set_mode(&fixture.logs("ryeos-logs"), 0o700);
+        let problem = listed(&fixture).unwrap_err();
+        assert!(
+            problem.contains(HostServiceLogDirectoryRefused::CODE),
+            "{problem}"
+        );
+        assert!(problem.contains("mode 0700"), "{problem}");
+
+        std::fs::remove_dir_all(fixture.logs("ryeos-logs")).unwrap();
+        let problem = listed(&fixture).unwrap_err();
+        assert!(problem.contains("absent"), "{problem}");
     }
 
     fn set_mode(path: &Path, mode: u32) {
@@ -1359,6 +1744,6 @@ mod tests {
     fn integration_contract_records_the_adapter_logger_generation() {
         let manager: serde_json::Value = serde_json::from_slice(&manager_bytes().unwrap()).unwrap();
         assert_eq!(manager["schema_version"], RUNIT_INTEGRATION_VERSION);
-        assert_eq!(RUNIT_INTEGRATION_VERSION, 2);
+        assert_eq!(RUNIT_INTEGRATION_VERSION, 3);
     }
 }

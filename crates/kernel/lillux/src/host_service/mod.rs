@@ -17,6 +17,8 @@ use crate::{ControllerAccount, PinnedDirectory};
 mod installation;
 mod runit;
 
+pub use runit::HostServiceLogDirectoryRefused;
+
 /// Exact host-selected process image for one supervised service. This is an
 /// administrator-only host-maintenance input, never node policy or a worker
 /// request.
@@ -88,6 +90,9 @@ pub struct HostServiceAssociation {
     pub launch: std::result::Result<HostServiceLaunch, String>,
     /// Whether the service manager is currently set to supervise it.
     pub activated: bool,
+    /// Whether the service's log directory exists with exactly the owner and
+    /// mode provisioning sets, or what is wrong with it. Doctor reports it.
+    pub log_directory: std::result::Result<(), String>,
 }
 
 /// Enumerate native service associations whose name starts with `prefix`.
