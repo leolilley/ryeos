@@ -2680,3 +2680,41 @@ fn a_thread_record_with_an_owner_stamps_its_birth_event_and_one_without_stamps_n
         Ok(None)
     );
 }
+
+#[test]
+fn a_launched_thread_stamps_its_backend_kind_and_one_born_without_a_launch_stamps_none() {
+    use ryeos_state::objects::ExecutionLaunchDriver;
+    let store = test_store();
+    for (thread_id, kind, name) in [
+        (
+            "T-managed-birth",
+            Some(ExecutionLaunchDriver::ManagedRuntime),
+            "managed_runtime",
+        ),
+        (
+            "T-handler-birth",
+            Some(ExecutionLaunchDriver::InProcessHandler),
+            "in_process_handler",
+        ),
+        ("T-unlaunched-birth", None, ""),
+    ] {
+        let mut record = thread_record(thread_id, thread_id);
+        record.backend_kind = kind;
+        store
+            .create_thread_for_test(&record)
+            .expect("create the thread");
+        let birth = store
+            .replay_events(thread_id, Some(thread_id), None, 8, 1024 * 1024)
+            .expect("replay the thread's events")
+            .events
+            .into_iter()
+            .find(|event| event.event_type == ryeos_state::event_types::THREAD_CREATED)
+            .expect("the birth event")
+            .payload;
+        assert_eq!(ryeos_state::backend_stamp::read(&birth), Ok(kind));
+        match kind {
+            Some(_) => assert_eq!(birth["backend_kind"], name),
+            None => assert!(birth.get("backend_kind").is_none()),
+        }
+    }
+}

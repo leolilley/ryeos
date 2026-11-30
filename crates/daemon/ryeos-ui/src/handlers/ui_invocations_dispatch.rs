@@ -43,7 +43,6 @@ struct BoundInvocation {
 
 pub(crate) fn validate_prepared_operation_binding(
     state: &AppState,
-    scopes: &[String],
     attachment: &AdmittedBindingAttachment,
     operation: &ryeos_client_base::ui::admission_operation::UiPreparedPresentationOperation,
 ) -> Result<()> {
@@ -53,7 +52,7 @@ pub(crate) fn validate_prepared_operation_binding(
     let marker = crate::seat_auth::attachment_project_query_identity(attachment)
         .map_err(|error| HandlerError::Forbidden(error.to_string()))?
         .map(|path| path.to_string_lossy().into_owned());
-    let markers = SessionMarkers::for_attachment(state, attachment, scopes, marker.as_deref());
+    let markers = SessionMarkers::for_attachment(state, attachment, marker.as_deref());
     let bound = resolve_binding_request(attachment, &admission.request, &markers)?;
     use ryeos_client_base::ui::admission_operation::UiPresentationOperationKind;
     let purpose = match bound.target.result_effect {
@@ -210,6 +209,16 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         ));
     }
     authorize_route_context(&ctx, &state, &attachment, &req)?;
+    // Every call is judged against the session policy of the Surface it
+    // reaches, not only the open that attached it.
+    let binding_surface = &attachment.compiled_binding.binding.surface.canonical_ref;
+    if binding_surface.starts_with("surface:") {
+        crate::session_surface_policy::require_surface_admitted(
+            &state,
+            &attachment.compiled_binding.binding.principal_id,
+            binding_surface,
+        )?;
+    }
     let project_access =
         crate::seat_auth::attachment_project_access(&attachment).map_err(|_| {
             binding_stale("the selected project path no longer names its retained authority")
@@ -224,12 +233,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     // a request or durable row.
     let project_marker = crate::seat_auth::attachment_project_query_identity(&attachment)?
         .map(|path| path.to_string_lossy().into_owned());
-    let markers = SessionMarkers::for_attachment(
-        &state,
-        &attachment,
-        &session.granted_caps,
-        project_marker.as_deref(),
-    );
+    let markers = SessionMarkers::for_attachment(&state, &attachment, project_marker.as_deref());
     let mut bound = resolve_binding_request(&attachment, &req, &markers)?;
     let item_ref = bound.target.identity.canonical_ref.clone();
     // Every read passes the node's seat read policy: parameters are pinned and
@@ -348,12 +352,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
             (Some(_), Some(operation_id)) => {
                 let operation =
                     ingress.require_prepared(&state, &session, &producer, operation_id, &req)?;
-                validate_prepared_operation_binding(
-                    &state,
-                    &session.granted_caps,
-                    &attachment,
-                    &operation,
-                )?;
+                validate_prepared_operation_binding(&state, &attachment, &operation)?;
                 if bound
                     .params
                     .get("creation_request_id")
@@ -1525,14 +1524,12 @@ pub(crate) struct SessionMarkers<'a> {
 struct TypedSessionFacts<'a> {
     state: &'a AppState,
     compiled: &'a crate::compiled_binding::SessionCompiledUiBinding,
-    scopes: &'a [String],
 }
 
 impl<'a> SessionMarkers<'a> {
     pub(crate) fn for_attachment(
         state: &'a AppState,
         attachment: &'a AdmittedBindingAttachment,
-        scopes: &'a [String],
         project_root: Option<&'a str>,
     ) -> Self {
         Self {
@@ -1540,7 +1537,6 @@ impl<'a> SessionMarkers<'a> {
             typed: Some(TypedSessionFacts {
                 state,
                 compiled: &attachment.compiled_binding,
-                scopes,
             }),
         }
     }
@@ -1580,7 +1576,7 @@ impl<'a> SessionMarkers<'a> {
 
     fn project(&self) -> Result<String> {
         let facts = self.typed("@session:project")?;
-        match crate::seat_project::resolve_for_binding(facts.state, facts.compiled, facts.scopes)? {
+        match crate::seat_project::resolve_for_binding(facts.state, facts.compiled)? {
             ryeos_client_base::ui::UiSeatProject::Stated { project } => Ok(project),
             ryeos_client_base::ui::UiSeatProject::Absent { absence } => Err(marker_refusal(
                 absence.code(),
@@ -2999,7 +2995,7 @@ mod tests {
     fn marker_session(
         state: &AppState,
         checkout: Option<&std::path::Path>,
-    ) -> (Arc<AdmittedBindingAttachment>, Vec<String>) {
+    ) -> Arc<AdmittedBindingAttachment> {
         let launch = crate::test_support::launch_context(
             "surface:ryeos/ui/base",
             checkout
@@ -3018,10 +3014,7 @@ mod tests {
             .browser_sessions
             .get_session(&session_id)
             .expect("session");
-        (
-            session.attachments[&session.root_attachment_id].clone(),
-            session.granted_caps.clone(),
-        )
+        session.attachments[&session.root_attachment_id].clone()
     }
 
     fn refusal_code(error: &anyhow::Error) -> Option<String> {
@@ -3086,8 +3079,7 @@ mod tests {
             .get_session(&session_id)
             .expect("session");
         let attachment = session.attachments[&session.root_attachment_id].clone();
-        let scopes = vec!["*".to_owned()];
-        let markers = SessionMarkers::for_attachment(&state, &attachment, &scopes, None);
+        let markers = SessionMarkers::for_attachment(&state, &attachment, None);
 
         // The registration states the project: the marker is its identity, with the name.
         let stated = resolve_session_markers(&json!("@session:project"), &markers).unwrap();
@@ -3110,14 +3102,104 @@ mod tests {
         assert_eq!(refusal_code(&error).as_deref(), Some("unregistered"));
     }
 
+    /// A seat whose session does not hold live project write still states the
+    /// project its key registered: the seat's judgement reads the
+    /// registration alone. The sealed judgement every act is admitted by is
+    /// unchanged: the launch sealed no identity, a thread reader built from
+    /// the seal is absent, and admission still refuses without live write.
+    #[test]
+    fn a_seat_without_live_write_states_its_registered_project_and_admission_is_unchanged() {
+        let (_dir, _owner, state) = crate::test_support::build_test_state();
+        let checkout = tempfile::TempDir::new().expect("checkout");
+        let canonical = checkout.path().canonicalize().expect("canonical checkout");
+        let identity = crate::test_support::register_operator_checkout(&state, &canonical, "demo");
+        let operator = crate::test_support::operator_launch_context(&state);
+        let key = if operator.fingerprint.starts_with("fp:") {
+            operator.fingerprint.clone()
+        } else {
+            format!("fp:{}", operator.fingerprint)
+        };
+        let scopes = vec!["ryeos.execute.service.*".to_owned()];
+        assert!(!ryeos_app::project_registry::holds_live_project_write(
+            &state, &scopes
+        ));
+        let mut launch = crate::test_support::launch_context(
+            "surface:ryeos/ui/base",
+            Some(&canonical.to_string_lossy()),
+            crate::compiled_binding::EffectiveUiPosture::ObservationOnly,
+            None,
+        );
+        {
+            // The seal a launch without live write receives: no identity.
+            let binding = &mut Arc::make_mut(&mut launch.compiled_binding).binding;
+            binding.principal_id = key.clone();
+            binding.signer_project = ryeos_app::project_registry::live_logical_project(
+                &state, &key, &scopes, &canonical,
+            );
+        }
+        launch.granted_caps = scopes.clone();
+        let (session_id, token) = crate::test_support::mint_launch(&state, launch);
+        let ui = get_ui_state(&state).expect("UI state");
+        ui.browser_sessions.consume_launch_token(&token);
+        let session = ui
+            .browser_sessions
+            .get_session(&session_id)
+            .expect("session");
+        let attachment = session.attachments[&session.root_attachment_id].clone();
+
+        // (A) unchanged: the seal states no identity, and a thread reader
+        // built from it is absent, as on a node before this change.
+        let sealed = &attachment.compiled_binding.binding.signer_project;
+        assert!(
+            matches!(
+                sealed,
+                ryeos_state::project_identity::LogicalProject::Absent(_)
+            ),
+            "{sealed:?}"
+        );
+        assert_eq!(
+            ryeos_app::seat_authority::SeatProjectState::from_sealed(true, sealed),
+            ryeos_app::seat_authority::SeatProjectState::Absent(
+                ryeos_app::seat_authority::SeatProjectAbsence::Unregistered
+            )
+        );
+
+        // The seat states its registered project, in its descriptor and as
+        // `@session:project`. The marker names an identity the same key could
+        // name on a direct signed request; the service judges the key.
+        assert_eq!(
+            crate::seat_project::resolve_for_binding(&state, &attachment.compiled_binding).unwrap(),
+            ryeos_client_base::ui::UiSeatProject::Stated {
+                project: identity.to_string()
+            }
+        );
+        let markers = SessionMarkers::for_attachment(&state, &attachment, None);
+        assert_eq!(
+            resolve_session_markers(&json!("@session:project"), &markers).unwrap(),
+            json!(identity.to_string())
+        );
+
+        // A write needs live project write, which this seat does not hold:
+        // admission judges its project absent, exactly as before.
+        assert!(matches!(
+            ryeos_app::project_registry::live_logical_project(
+                &state,
+                &key,
+                &session.granted_caps,
+                &canonical
+            ),
+            ryeos_state::project_identity::LogicalProject::Absent(_)
+        ));
+    }
+
     #[test]
     fn the_typed_markers_say_who_the_seat_is_and_what_it_stands_for() {
         let (_dir, _owner, state) = crate::test_support::build_test_state();
         let project = tempfile::TempDir::new().expect("checkout");
 
         // A seat on no checkout: the key and its owner resolve; a project does not.
-        let (attachment, scopes) = marker_session(&state, None);
-        let markers = SessionMarkers::for_attachment(&state, &attachment, &scopes, None);
+        let attachment = marker_session(&state, None);
+        let markers = SessionMarkers::for_attachment(&state, &attachment, None);
         assert_eq!(
             resolve_session_markers(&json!({"k": "@session:key"}), &markers).unwrap(),
             json!({"k": crate::test_support::FIXTURE_KEY})
@@ -3137,11 +3219,13 @@ mod tests {
         let error = resolve_session_markers(&json!("@session:project"), &markers).unwrap_err();
         assert_eq!(refusal_code(&error).as_deref(), Some("project_required"));
 
-        // A seat on a checkout that states no project: the typed absence, never a path.
-        let (attachment, scopes) = marker_session(&state, Some(project.path()));
-        let markers = SessionMarkers::for_attachment(&state, &attachment, &scopes, None);
+        // A seat on a checkout that states no project: the typed absence, never a
+        // path. The seat judges the checkout itself, so the absence says why:
+        // this checkout's manifest declares no name.
+        let attachment = marker_session(&state, Some(project.path()));
+        let markers = SessionMarkers::for_attachment(&state, &attachment, None);
         let error = resolve_session_markers(&json!("@session:project"), &markers).unwrap_err();
-        assert_eq!(refusal_code(&error).as_deref(), Some("unregistered"));
+        assert_eq!(refusal_code(&error).as_deref(), Some("no_project_name"));
 
         // The typed markers need a session to read: without one they are refused.
         let bare = SessionMarkers::project_root_only(None);

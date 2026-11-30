@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T13:13:12Z:f1dc31098a61c5cbbb0d93cca69a3296d4ebe69987b47215cebf7178d29f116e:r11vFXVpLlzeqNkmxc6wSDXuSd66Tbt31SPPomhmBZ8Pcle7d/lXEhas20RddDac6IOff9kXY6y631adp9qlDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T15:52:51Z:07db801372138583030f61141fcf0d018147a9c3e397508ec5afaee6a7a4ec98:GALugbi7JG0i16jpll5ath9ED2I0UuAETUnDMX9hmZOJfctrEthqaPqIUxWimHmS9LeCqeWqsME10Vhr8hUpCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -306,6 +306,13 @@ other than the node key (`remote_pin_wrong_signer`), edited after signing
 the remote with
 `ryeos remote configure <name> --url <url> --expect-fingerprint <fingerprint>`.
 
+The `registry_pins` row verifies every node-signed registry pin record under
+`.ai/node/registries/` and lists each registry's URL and pinned node key. It
+fails for a record that does not verify under the node key
+(`registry_pin_invalid`) or a file there that is not a pin
+(`registry_name_invalid`): remove the file and pin the registry again with
+`ryeos registry add <name> <url> --node fp:<key>`.
+
 The `external_bindings` row compares every pin of every installed
 `external_execution`, `runtime_snapshot_production` and
 `runtime_snapshot_qualification` binding with the installed signed bundles and
@@ -348,6 +355,10 @@ The fix, named exactly in each row and refusal, is
 `ryeos node external-execution retire <section>/<id>` on the stopped node, then
 compose the binding again. Recompose skips and lists each stale id with this
 cure; see [`retire`](#ryeos-node-external-execution-retire).
+
+Operator note for the live root identity cut, epoch 149.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 148 --schema-cut-to 149` on its next upgrade. Launch metadata schema 42 records, for every live-project run, the device, inode and boot of the project directory as the launch admitted it, and a detached child that cannot be born at restart because its project root is no longer admitted keeps its reservation with a stored `resume_project_not_admitted` refusal, which the parent's operation result and `ryeos doctor` show. A resumed live-root run compares the recorded directory with the re-admitted one only within the same boot, where a replaced directory ends the run `resume_project_not_admitted`; after a reboot the recorded numbers prove nothing, so nothing is compared, the run continues, and its thread records a `live_root_identity_unchecked` event naming `different_boot` or `boot_id_unavailable`. The node capability report states which check this host supports as `resume_root_identity`: `same_boot` where a boot identity is readable, `absent` where not.
 
 Operator note for the detached workspace input cut, epoch 146.
 
@@ -1012,7 +1023,10 @@ until the external snapshot driver is retired.
 - `ryeos admission-token --class <local_client|remote_node|remote_principal> --membership-class <class id> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]` — mint a one-time local admission token file that admits one grant class into one membership class. `--membership-class` is required and must name a class of the node's membership policy, or the mint is refused `membership_class_unknown`. `--origin-site-id` is required for `remote_principal` and refused otherwise.
 - `ryeos bundle publish <source>` — the full bundle release pipeline (sign, manifest, trust doc).
 - `ryeos publish <bundle> --not-after <YYYY-MM-DD or RFC 3339 UTC instant>` — publish an installed bundle to anyone holding the link, signing the record with your operator key in this CLI.
+  The node also serves `GET /published/index` with no credential: a node-signed list of its live publications by name and version, with each entry's record hash and the bundle's `requires_bundles`. Its sequence moves up only when the list changes and is kept in `<app root>/.ai/state/publication-index.state`. If that file becomes unreadable, the index answers 503 and the sequence is not reset, because pullers refuse a lower sequence than one they have seen: restore the file, or write `{"sequence": N, "entries_digest": ""}` with N above the last sequence the node served.
 - `ryeos pull <https://host/published/id> --node fp:<node key fingerprint> --expect <record hash> [--allow-internal true]` — fetch, verify and stage a published bundle. It is staged, not installed; it takes effect at the next start by a signed operation (`ryeos node bundle-staging apply`).
+- `ryeos registry add <name> <url> --node fp:<key>` and `ryeos registry remove <name>` — queue the signed request that pins, or unpins, a registry: a node whose signed `/published/index` names resolve through. Nothing changes until the node's next start applies it; the receipt is read with `ryeos node offline-operation list`. A pin grants nothing: the publisher pin and the node key still bind every pulled byte.
+- `ryeos pull <bundle>@<version> [--from <registry>] [--allow-internal true]` — stage that exact bundle through a pinned registry. `--from` may be left out only when exactly one registry is pinned (`registry_choice_required` lists them otherwise), and a version is always required. The node fetches the registry's index, verifies it under the pinned key, refuses one older than (`index_rollback_refused`) or forked from (`index_equivocation_refused`) the last it saw, resolves the entry, then runs the link pull on the entry's record hash and compares the entry with what it verified before staging.
 
 ## Endorsement verbs
 

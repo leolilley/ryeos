@@ -79,6 +79,7 @@ mod integration_tests {
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: upstream.map(|s| s.to_string()),
             requested_by: Some("user:test".to_string()),
+            backend_kind: None,
             project_root: None,
             project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
             base_project_snapshot_hash: None,
@@ -366,6 +367,14 @@ mod integration_tests {
                         evaluator_origin_chain: None,
                         executor_ref: None,
                         runtime_ref: None,
+                        live_root_identity: Some(
+                            lillux::DirectoryIdentity::of(
+                                &lillux::PinnedDirectory::open(&std::env::temp_dir())
+                                    .unwrap()
+                                    .unwrap(),
+                            )
+                            .unwrap(),
+                        ),
                     }),
             )
             .unwrap();
@@ -420,6 +429,7 @@ mod integration_tests {
                         evaluator_origin_chain: None,
                         executor_ref: None,
                         runtime_ref: None,
+                        live_root_identity: None,
                     }),
             )
             .unwrap();
@@ -1635,6 +1645,14 @@ mod integration_tests {
             evaluator_origin_chain: None,
             executor_ref: None,
             runtime_ref: None,
+            live_root_identity: Some(
+                lillux::DirectoryIdentity::of(
+                    &lillux::PinnedDirectory::open(&std::env::temp_dir())
+                        .unwrap()
+                        .unwrap(),
+                )
+                .unwrap(),
+            ),
         };
         // A machine continuation requires the source be RUNNING with a captured
         // ResumeContext, so make each successor continuable before extending.
@@ -1783,6 +1801,14 @@ mod integration_tests {
             evaluator_origin_chain: None,
             executor_ref: None,
             runtime_ref: None,
+            live_root_identity: Some(
+                lillux::DirectoryIdentity::of(
+                    &lillux::PinnedDirectory::open(&std::env::temp_dir())
+                        .unwrap()
+                        .unwrap(),
+                )
+                .unwrap(),
+            ),
         };
         let make_continuable = |id: &str| {
             store

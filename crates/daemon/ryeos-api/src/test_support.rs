@@ -245,13 +245,26 @@ pub fn empty_membership_record() -> Arc<dyn ryeos_node_runtime::node_policy::Era
 pub fn set_membership_classes(state: &mut AppState, classes: &[(&str, &[&str])]) {
     let classes = classes
         .iter()
-        .map(|(id, ceiling)| {
+        .map(|(id, ceiling)| (*id, *ceiling, &["surface:ryeos/ui/member-home"][..]))
+        .collect::<Vec<_>>();
+    set_membership_classes_with_surfaces(state, &classes);
+}
+
+/// [`set_membership_classes`] with each class's Surfaces stated: `(id, scope
+/// ceiling, surfaces)`.
+pub fn set_membership_classes_with_surfaces(
+    state: &mut AppState,
+    classes: &[(&str, &[&str], &[&str])],
+) {
+    let classes = classes
+        .iter()
+        .map(|(id, ceiling, surfaces)| {
             (
                 (*id).to_owned(),
                 serde_json::json!({
                     "admitted_through": ["admission_token"],
                     "scope_ceiling": ceiling,
-                    "surface": "member-home",
+                    "surfaces": surfaces,
                     "execute_allowlist": [],
                     "runtime_cap_bundles_reviewed": [],
                     "interpreter_products": [],
@@ -410,5 +423,53 @@ fn test_object_closure_policy()
         max_response_bytes: 256 * 1024 * 1024,
         max_links_per_object: 100_000,
         local_verification: None,
+    }
+}
+
+/// A key admitted into membership class `class` the way an admission-token
+/// claim admits one: a claimed token record that keeps the class, and a grant
+/// whose `granted_by` names that record. The class itself is the caller's to
+/// declare (see [`set_membership_classes_with_surfaces`]). Returns the key's
+/// principal id (`fp:` form).
+pub fn admit_key_into_class(
+    state: &AppState,
+    key: &lillux::crypto::SigningKey,
+    class: &str,
+    scopes: &[&str],
+) -> String {
+    use base64::Engine as _;
+    let vk = key.verifying_key();
+    let fp = lillux::signature::compute_fingerprint(&vk);
+    let hash = lillux::cas::sha256_hex(format!("test-admission-{fp}").as_bytes());
+    let dir = state.config.app_root.join(".ai/node/admission/tokens");
+    std::fs::create_dir_all(&dir).expect("admission token directory");
+    let body = format!(
+        "version = {}\ntoken_hash = \"{hash}\"\nscopes = [\"ryeos.fetch.item.read\"]\nexpires_at_unix = 4102444800\nclass = \"local_client\"\nmembership_class = \"{class}\"\n",
+        ryeos_core_tools::actions::authorize::ADMISSION_TOKEN_FORMAT_VERSION
+    );
+    std::fs::write(
+        dir.join(format!("{hash}.claimed")),
+        ryeos_node_runtime::identity::sign_node_toml(&body, &state.identity),
+    )
+    .expect("claimed token record");
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fp,
+        &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+        &scopes
+            .iter()
+            .map(|scope| (*scope).to_owned())
+            .collect::<Vec<_>>(),
+        "member-test",
+        &format!("admission:{}", &hash[..12]),
+        "2026-01-01T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        state.identity.signing_key(),
+    )
+    .expect("member grant");
+    if fp.starts_with("fp:") {
+        fp
+    } else {
+        format!("fp:{fp}")
     }
 }

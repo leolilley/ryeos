@@ -44,6 +44,7 @@ pub mod events_chain_replay;
 pub mod events_replay;
 pub mod external_content_accept_qualification_testimony;
 pub mod external_content_activate;
+pub mod external_content_activation;
 pub mod external_content_bind;
 pub mod external_content_export_qualification_testimony;
 pub mod external_content_import;
@@ -159,6 +160,7 @@ pub mod system_routes;
 pub mod threads_cancel;
 pub mod threads_chain;
 pub mod threads_children;
+pub mod threads_diagnostics;
 pub mod threads_get;
 pub mod threads_input;
 pub mod threads_list;
@@ -228,6 +230,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     threads_timeline::DESCRIPTOR,
     threads_cancel::DESCRIPTOR,
     threads_children::DESCRIPTOR,
+    threads_diagnostics::DESCRIPTOR,
     threads_set_facet::DESCRIPTOR,
     commands_dispatch::DESCRIPTOR,
     commands_list::DESCRIPTOR,
@@ -269,6 +272,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     product_qualification_launch::DESCRIPTOR,
     product_qualification_launch::CONTENT_DESCRIPTOR,
     external_content_activate::DESCRIPTOR,
+    external_content_activation::DESCRIPTOR,
     external_content_bind::DESCRIPTOR,
     external_content_rebind::BINDINGS_DESCRIPTOR,
     external_content_rebind::REBIND_DESCRIPTOR,
