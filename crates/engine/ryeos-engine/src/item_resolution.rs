@@ -2203,7 +2203,7 @@ mod tests {
     /// manifest) resolves none of them: every project and bundle read goes
     /// through a root's control directory, which is `.ryeos`. The same files
     /// under `.ryeos` are the project's control, resolved by the normal rules
-    /// and denied to a run's writes.
+    /// and its node-owned control paths are denied to a run's writes.
     #[test]
     fn a_planted_superseded_control_directory_is_ordinary_content() {
         use crate::control_directory::SUPERSEDED_CONTROL_DIR;
@@ -2264,15 +2264,25 @@ mod tests {
         let (path, space, _) = resolve_item(&roots, &schema, &tool).unwrap();
         assert_eq!(space, ItemSpace::Project);
         assert!(path.starts_with(project.join(crate::AI_DIR)));
+        // A run's writes are denied the node-owned control paths, every one
+        // of them under `.ryeos/`; none is under the old name, which is
+        // ordinary project content.
         let denied = ryeos_state::project_sync::live_execution_denied_control_paths();
-        assert!(
-            denied.iter().any(|path| path == crate::AI_DIR),
-            "{denied:?}"
-        );
-        assert!(
-            !denied.iter().any(|path| path == SUPERSEDED_CONTROL_DIR),
-            "{denied:?}"
-        );
+        assert!(!denied.is_empty());
+        for path in &denied {
+            let first = Path::new(path).components().next();
+            assert_eq!(
+                first,
+                Some(std::path::Component::Normal(crate::AI_DIR.as_ref())),
+                "{denied:?}"
+            );
+            assert!(
+                !Path::new(path)
+                    .components()
+                    .any(|part| part.as_os_str() == SUPERSEDED_CONTROL_DIR),
+                "{denied:?}"
+            );
+        }
 
         fs::remove_dir_all(project).unwrap();
         fs::remove_dir_all(bundle).unwrap();
