@@ -2232,10 +2232,15 @@ mod apply_staged {
         DeclaredFacets, SOURCE_REMOTE, STAGING_SCHEMA, StagedSource, StagingArea, StagingCaps,
         StagingRecord, TreeFile, tree_digest,
     };
-    use crate::offline_operation::bundle_apply::{bundle_set_after, installed_bundle_names};
+    use crate::offline_operation::bundle_apply::{
+        bundle_set_after, bundle_set_after_plan, installed_bundle_names,
+    };
     use crate::offline_operation::host::StagedBundleApply;
 
     const OPERATION: &str = "node.bundle.apply-staged";
+    const PLAN_OPERATION: &str = "node.bundle.apply-staged-plan";
+    /// The publication record hash the plan tests give their stages.
+    const RECORD_HASH: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
     /// What the fake host does when asked to apply a stage.
     enum Behaviour {
@@ -2243,8 +2248,14 @@ mod apply_staged {
         Install,
         /// Refuse with a closed code.
         Refuse(ApplyRefusalCode),
+        /// Install every bundle but the one of this name, which is refused
+        /// with the code.
+        RefuseName(String, ApplyRefusalCode),
         /// A fault of the environment.
         Fault,
+        /// Install every bundle but the one of this name, whose install fails
+        /// with a fault of the environment.
+        FaultName(String),
     }
 
     struct StagingHost {
@@ -2291,24 +2302,32 @@ mod apply_staged {
                 request.staged.record.tree_digest.clone(),
                 request.replace,
             ));
+            let install = || -> anyhow::Result<Value> {
+                let registrations = request.app_root.join(".ai/node/bundles");
+                std::fs::create_dir_all(&registrations)?;
+                std::fs::write(
+                    registrations.join(format!("{}.yaml", request.staged.record.bundle_name)),
+                    b"kind: node\n",
+                )?;
+                Ok(
+                    json!({ "name": request.staged.record.bundle_name, "replaced": request.replace }),
+                )
+            };
             match &self.behaviour {
-                Behaviour::Install => {
-                    let registrations = request.app_root.join(".ai/node/bundles");
-                    std::fs::create_dir_all(&registrations)?;
-                    std::fs::write(
-                        registrations.join(format!("{}.yaml", request.staged.record.bundle_name)),
-                        b"kind: node\n",
-                    )?;
-                    Ok(
-                        json!({ "name": request.staged.record.bundle_name, "replaced": request.replace }),
-                    )
+                Behaviour::Install => install(),
+                Behaviour::RefuseName(name, _) if *name != request.staged.record.bundle_name => {
+                    install()
                 }
-                Behaviour::Refuse(code) => Err(anyhow::Error::new(ApplyRefusal::new(
-                    *code,
-                    "refused by the host",
-                ))
-                .context("install")),
-                Behaviour::Fault => Err(anyhow::anyhow!("the disk is full")),
+                Behaviour::Refuse(code) | Behaviour::RefuseName(_, code) => Err(
+                    anyhow::Error::new(ApplyRefusal::new(*code, "refused by the host"))
+                        .context("install"),
+                ),
+                Behaviour::FaultName(name) if *name != request.staged.record.bundle_name => {
+                    install()
+                }
+                Behaviour::Fault | Behaviour::FaultName(_) => {
+                    Err(anyhow::anyhow!("the disk is full"))
+                }
             }
         }
     }
@@ -2320,6 +2339,17 @@ mod apply_staged {
     /// Commit a stage of `name` requested by an arbitrary key, and return its
     /// digest.
     fn stage(fx: &Fixture, name: &str, content: &[u8]) -> String {
+        stage_with_record_hash(fx, name, content, None)
+    }
+
+    /// Like [`stage`], with the publication record hash the stage was pulled
+    /// from.
+    fn stage_with_record_hash(
+        fx: &Fixture,
+        name: &str,
+        content: &[u8],
+        record_hash: Option<&str>,
+    ) -> String {
         let digest = tree_digest(
             name,
             &[TreeFile {
@@ -2337,7 +2367,7 @@ mod apply_staged {
             source: StagedSource {
                 kind: SOURCE_REMOTE.to_owned(),
                 origin: "remote:test".to_owned(),
-                publication_record_hash: None,
+                publication_record_hash: record_hash.map(str::to_owned),
                 pinned_node: None,
                 manifest_hash: None,
             },
@@ -2775,6 +2805,408 @@ mod apply_staged {
             "{:?}",
             report.log_lines()
         );
+    }
+
+    /// Stage each named bundle with distinct content and [`RECORD_HASH`], and
+    /// return `(name, staged digest)` in the order given.
+    fn stage_plan(fx: &Fixture, names: &[&str]) -> Vec<(String, String)> {
+        names
+            .iter()
+            .map(|name| {
+                let digest = stage_with_record_hash(
+                    fx,
+                    name,
+                    format!("content of {name}").as_bytes(),
+                    Some(RECORD_HASH),
+                );
+                ((*name).to_owned(), digest)
+            })
+            .collect()
+    }
+
+    fn plan_arguments(
+        fx: &Fixture,
+        stages: &[(String, String)],
+        expected: Option<String>,
+    ) -> Value {
+        let expected = expected.unwrap_or_else(|| {
+            let pairs: Vec<(&str, &str)> = stages
+                .iter()
+                .map(|(name, digest)| (name.as_str(), digest.as_str()))
+                .collect();
+            bundle_set_after_plan(&installed_bundle_names(fx.path()).unwrap(), &pairs).unwrap()
+        });
+        json!({
+            "bundles": stages
+                .iter()
+                .map(|(name, digest)| json!({
+                    "name": name,
+                    "staged_digest": digest,
+                    "record_hash": RECORD_HASH,
+                }))
+                .collect::<Vec<_>>(),
+            "expected_bundle_set": expected,
+        })
+    }
+
+    fn plan_body(
+        fx: &Fixture,
+        stages: &[(String, String)],
+        expected: Option<String>,
+    ) -> RequestBody {
+        fx.body(PLAN_OPERATION, plan_arguments(fx, stages, expected))
+    }
+
+    fn stages_left(fx: &Fixture) -> usize {
+        area(fx)
+            .list(&fx.node.signing_key().verifying_key())
+            .unwrap()
+            .len()
+    }
+
+    #[test]
+    fn a_two_stage_plan_applies_both_in_order_under_one_receipt() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["site", "base"]);
+        let request = fx.sign(plan_body(&fx, &stages, None));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(report.applied[0].operation, PLAN_OPERATION);
+        assert_eq!(
+            *host.seen.borrow(),
+            [
+                ("site".to_owned(), stages[0].1.clone(), false),
+                ("base".to_owned(), stages[1].1.clone(), false),
+            ]
+        );
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "applied");
+        let applied = result["applied"].as_array().unwrap();
+        assert_eq!(applied.len(), 2);
+        for (item, (name, digest)) in applied.iter().zip(&stages) {
+            assert_eq!(item["name"], name.as_str());
+            assert_eq!(item["staged_digest"], digest.as_str());
+            assert_eq!(item["replaced"], false);
+            assert_eq!(item["converged"], false);
+            assert_eq!(item["stage_removed"], true);
+        }
+        assert!(result["bundle_set_after"].is_string());
+        assert!(result["note"].as_str().unwrap().contains("not_after"));
+        assert_eq!(stages_left(&fx), 0);
+        assert_eq!(
+            installed_bundle_names(fx.path())
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["base".to_owned(), "site".to_owned()]
+        );
+        assert!(fx.inbox_names().is_empty());
+    }
+
+    #[test]
+    fn only_the_local_operator_may_sign_a_plan_even_with_the_exact_scope() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["site", "base"]);
+        let scope = format!("ryeos.offline.{PLAN_OPERATION}");
+        let (key, grant) = fx.remote_principal(&[scope.as_str()], SITE, WildcardPolicy::Reject);
+        let mut body = fx.remote_body(&key, &grant, SITE, PLAN_OPERATION);
+        body.arguments = plan_arguments(&fx, &stages, None);
+        fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
+        let host = StagingHost::new(Behaviour::Install);
+        run_with(&fx, &host);
+        assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+        assert_eq!(host.calls.get(), 0);
+        assert_eq!(stages_left(&fx), 2);
+    }
+
+    #[test]
+    fn a_host_that_is_not_the_daemons_start_leaves_a_plan_queued_and_uncounted() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["site", "base"]);
+        let request = fx.sign(plan_body(&fx, &stages, None));
+        let request_digest = request.digest().unwrap();
+        let name = fx.drop_request(&request);
+
+        let report = fx.run();
+        assert!(report.applied.is_empty());
+        assert_eq!(
+            report.stopped,
+            Some(StopReason::WaitsForDaemonStart {
+                operation: PLAN_OPERATION.to_owned(),
+                request_digest: request_digest.clone(),
+            })
+        );
+        assert_eq!(fx.store.attempts(&request_digest), 0);
+        assert!(fx.store.load_pending(&request_digest).unwrap().is_none());
+        assert!(fx.refusals().is_empty());
+        assert_eq!(fx.inbox_names(), [format!("{name}.json")]);
+        assert_eq!(fx.ledger().last_sequence, 0);
+        assert_eq!(stages_left(&fx), 2);
+    }
+
+    #[test]
+    fn a_plan_naming_a_bundle_installed_with_another_tree_is_refused_before_any_install() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["site", "base"]);
+        // `base` is already registered, with an installed tree that is not
+        // the staged one.
+        let registrations = fx.path().join(".ai/node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        std::fs::write(registrations.join("base.yaml"), b"kind: node\n").unwrap();
+        let tree = fx.path().join(".ai/bundles/base");
+        std::fs::create_dir_all(&tree).unwrap();
+        lillux::atomic_write_with_mode(&tree.join("f.txt"), b"another tree", 0o644).unwrap();
+        let request = fx.sign(plan_body(&fx, &stages, None));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(host.calls.get(), 0);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "refused");
+        assert_eq!(result["code"], "bundle_already_installed");
+        assert_eq!(stages_left(&fx), 2);
+    }
+
+    #[test]
+    fn a_plan_with_a_wrong_expected_bundle_set_installs_nothing_and_writes_no_marker() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["site", "base"]);
+        let request = fx.sign(plan_body(&fx, &stages, Some("0".repeat(64))));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(host.calls.get(), 0);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "refused");
+        assert_eq!(result["code"], "bundle_set_mismatch");
+        assert_eq!(result["marker_written"], false);
+        assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
+        let listed = area(&fx)
+            .list(&fx.node.signing_key().verifying_key())
+            .unwrap();
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().all(|stage| stage.refusal.is_none()));
+    }
+
+    #[test]
+    fn a_record_hash_that_is_not_the_stages_is_refused_before_any_install() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["site", "base"]);
+        let mut arguments = plan_arguments(&fx, &stages, None);
+        // The second stage was pulled from another publication record.
+        arguments["bundles"][1]["record_hash"] = json!("d".repeat(64));
+        let request = fx.sign(fx.body(PLAN_OPERATION, arguments));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(host.calls.get(), 0);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "refused");
+        assert_eq!(result["code"], "stage_record_hash_mismatch");
+        assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
+        assert_eq!(stages_left(&fx), 2);
+    }
+
+    #[test]
+    fn a_refused_second_install_leaves_the_first_installed_and_the_rest_staged() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        let request = fx.sign(plan_body(&fx, &stages, None));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::RefuseName(
+            "site".to_owned(),
+            ApplyRefusalCode::AdmissionRefused,
+        ));
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        assert_eq!(host.calls.get(), 2);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "partially_applied");
+        assert_eq!(result["applied"], json!(["base"]));
+        assert_eq!(result["refused"]["name"], "site");
+        assert_eq!(result["refused"]["code"], "admission_refused");
+        assert_eq!(result["still_staged"], json!(["site"]));
+        // The set it reports is the one that stands, not the one the plan
+        // expected.
+        let now = bundle_set_after_plan(
+            &installed_bundle_names(fx.path()).unwrap(),
+            &[(stages[0].0.as_str(), stages[0].1.as_str())],
+        )
+        .unwrap();
+        assert_eq!(result["bundle_set_now"], now.as_str());
+        assert!(result.get("bundle_set_after").is_none());
+        assert_eq!(
+            installed_bundle_names(fx.path())
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["base".to_owned()]
+        );
+        // The applied stage is gone and the refused one stays.
+        let listed = area(&fx)
+            .list(&fx.node.signing_key().verifying_key())
+            .unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].record.bundle_name, "site");
+    }
+
+    #[test]
+    fn a_fault_during_a_plan_is_a_retry_not_a_refusal() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        let request = fx.sign(plan_body(&fx, &stages, None));
+        fx.drop_request(&request);
+        let report = run_with(&fx, &StagingHost::new(Behaviour::Fault));
+        assert!(matches!(
+            report.stopped,
+            Some(StopReason::HandlerFailed { .. })
+        ));
+        assert_eq!(fx.ledger().last_sequence, 0);
+        assert_eq!(stages_left(&fx), 2);
+    }
+
+    /// A fault after the first stage is in place is not retried: the request
+    /// pins the registrations that install moved. The receipt records the
+    /// applied prefix and the rest stays staged.
+    #[test]
+    fn a_fault_after_a_stage_is_in_place_records_the_prefix_and_is_not_retried() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        let request = fx.sign(plan_body(&fx, &stages, None));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::FaultName("site".into()));
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "partially_applied", "{result}");
+        assert_eq!(result["applied"], json!(["base"]));
+        assert_eq!(result["refused"]["name"], "site");
+        assert_eq!(result["refused"]["code"], "install_fault");
+        assert_eq!(result["still_staged"], json!(["site"]));
+        assert_eq!(stages_left(&fx), 1);
+        assert!(fx.store.pending_digests().unwrap().is_empty());
+    }
+
+    /// The crash rerun itself: the first attempt installed the first stage and
+    /// removed it, then the process died, leaving its intent record. The next
+    /// start resumes through that record (its preconditions are not re-checked,
+    /// since the first install changed them) and converges to the whole plan
+    /// under one receipt.
+    #[test]
+    fn an_interrupted_plan_resumes_through_its_intent_record_and_converges() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        // Signed before anything was installed, as the first attempt was.
+        let request = fx.sign(plan_body(&fx, &stages, None));
+        let request_digest = request.digest().unwrap();
+        install_like_the_host(&fx, "base", b"content of base");
+        area(&fx).remove(&stages[0].1).unwrap();
+        let inbox_name = fx.drop_request(&request);
+        fx.store
+            .save_pending(&Pending {
+                request_digest: request_digest.clone(),
+                inbox_name,
+                request: request.clone(),
+                phase: Phase::Running,
+                measured_preconditions: BTreeMap::new(),
+                result: None,
+                discarded_grant_digests: Vec::new(),
+                started_at: stamp(-10),
+            })
+            .unwrap();
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(
+            report.applied.len(),
+            1,
+            "{:?} {:?}",
+            report.stopped,
+            report.refused
+        );
+        assert_eq!(
+            *host.seen.borrow(),
+            [("site".to_owned(), stages[1].1.clone(), false)]
+        );
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "applied", "{result}");
+        let applied = result["applied"].as_array().unwrap();
+        assert_eq!(applied[0]["name"], "base");
+        assert_eq!(applied[0]["converged"], true);
+        assert_eq!(applied[1]["name"], "site");
+        assert_eq!(stages_left(&fx), 0);
+        assert_eq!(fx.ledger().last_sequence, 1);
+        assert!(fx.store.pending_digests().unwrap().is_empty());
+    }
+
+    /// Put the tree a stage holds where an install of it would leave it:
+    /// registered, and under `.ai/bundles/<name>` with the stage's bytes.
+    fn install_like_the_host(fx: &Fixture, name: &str, content: &[u8]) {
+        let registrations = fx.path().join(".ai/node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        std::fs::write(registrations.join(format!("{name}.yaml")), b"kind: node\n").unwrap();
+        let tree = fx.path().join(".ai/bundles").join(name);
+        std::fs::create_dir_all(&tree).unwrap();
+        // The stage digest covers mode 0o644 for the file, whatever the umask.
+        lillux::atomic_write_with_mode(&tree.join("f.txt"), content, 0o644).unwrap();
+        lillux::set_tree_directory_modes(&tree).unwrap();
+    }
+
+    #[test]
+    fn a_rerun_after_the_first_stage_was_installed_and_removed_converges() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        // An earlier run installed the first stage and removed it, then the
+        // node died before the second.
+        install_like_the_host(&fx, "base", b"content of base");
+        area(&fx).remove(&stages[0].1).unwrap();
+        // Signed against the node as the rerun finds it: a real rerun
+        // resumes through its intent record, which does not re-check the
+        // registrations the first install changed.
+        let request = fx.sign(plan_body(&fx, &stages, None));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::Install);
+        let report = run_with(&fx, &host);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        // Only the second stage went through the host.
+        assert_eq!(
+            *host.seen.borrow(),
+            [("site".to_owned(), stages[1].1.clone(), false)]
+        );
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "applied", "{result}");
+        let applied = result["applied"].as_array().unwrap();
+        assert_eq!(applied[0]["name"], "base");
+        assert_eq!(applied[0]["converged"], true);
+        assert_eq!(applied[1]["name"], "site");
+        assert_eq!(applied[1]["converged"], false);
+        assert_eq!(stages_left(&fx), 0);
+    }
+
+    #[test]
+    fn a_missing_stage_with_no_matching_installed_bundle_is_not_found() {
+        let fx = fixture();
+        let stages = stage_plan(&fx, &["base", "site"]);
+        // The first stage is gone and what is installed under its name holds
+        // other bytes.
+        install_like_the_host(&fx, "base", b"other bytes");
+        area(&fx).remove(&stages[0].1).unwrap();
+        // Signed against the node as the rerun finds it: a real rerun
+        // resumes through its intent record, which does not re-check the
+        // registrations the first install changed.
+        let request = fx.sign(plan_body(&fx, &stages, None));
+        fx.drop_request(&request);
+        let host = StagingHost::new(Behaviour::Install);
+        run_with(&fx, &host);
+        assert_eq!(host.calls.get(), 0);
+        let result = receipt_result(&fx, &request);
+        assert_eq!(result["outcome"], "refused");
+        assert_eq!(result["code"], "stage_not_found");
+        assert_eq!(stages_left(&fx), 1);
     }
 
     /// An inhibited node, with an apply queued before an inhibition clear,

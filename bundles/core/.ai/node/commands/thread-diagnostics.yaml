@@ -1,0 +1,11 @@
+# ryeos:signed:2026-11-29T21:25:26Z:baaff65a43e7b7475d0ac0108cfe6aa7754d7c906e5c14993af78ed0b8d21da5:wtNtX8yFBH2QqQ/hVvn1zrJSUfYGR2SmTJLMAnqLnorBu8AkMqYq8C2VTSfBU716pRUIiipneOGd4Q3ZlLzGCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- thread
+- diagnostics
+description: Why a thread's launch failed, for the node's operator (the redacted, bounded reason; the thread itself carries only the code and the step)
+forms:
+- slots:
+  - field: thread_id
+dispatch:
+  kind: execute_ref
+  execute: service:threads/diagnostics

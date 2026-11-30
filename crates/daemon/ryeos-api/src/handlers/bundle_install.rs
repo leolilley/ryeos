@@ -1690,6 +1690,121 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_plan_depending_on_a_laned_bundle_that_boot_skips_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".ai/node/identity")).unwrap();
+        let identity = ryeos_node_runtime::identity::NodeIdentity::create(
+            &root.path().join(".ai/node/identity/private_key.pem"),
+        )
+        .unwrap();
+        let publisher =
+            lillux::crypto::create_signing_key(&root.path().join("publisher.pem")).unwrap();
+        ryeos_engine::test_support::pin_signer(
+            root.path(),
+            &publisher.verifying_key(),
+            "publisher",
+            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerScope::everywhere(),
+        );
+
+        let registrations = root.path().join(".ai/node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        let lane = ryeos_engine::trust::BundleLane::publication(
+            "a".repeat(64),
+            "b".repeat(64),
+            "c".repeat(64),
+            "1.0.0",
+        );
+        for (name, provided_kind, lane) in [
+            ("base", "config", None),
+            ("pulled", "pulled-kind", Some(lane)),
+        ] {
+            let bundle = root.path().join(".ai/bundles").join(name);
+            let schema_dir = bundle.join(".ai/node/engine/kinds").join(provided_kind);
+            std::fs::create_dir_all(&schema_dir).unwrap();
+            let schema = format!(
+                "location:\n  directory: {provided_kind}\neffective_trust:\n  include_references: false\nresolution: []\nformats:\n  - extensions: [\".yaml\", \".yml\"]\n    parser: parser:ryeos/core/yaml/yaml\n    signature:\n      prefix: \"#\"\ncomposer: handler:ryeos/core/identity\ncomposed_value_contract:\n  root_type: mapping\n  required: {{}}\n"
+            );
+            std::fs::write(
+                schema_dir.join(format!("{provided_kind}.kind-schema.yaml")),
+                lillux::signature::sign_content(&schema, &publisher, "#", None),
+            )
+            .unwrap();
+            let manifest = format!(
+                "name: {name}\nversion: \"1.0.0\"\nprovides_kinds: [{provided_kind}]\nrequires_kinds: []\nuses_kinds: []\n"
+            );
+            std::fs::write(
+                bundle.join(".ai/manifest.yaml"),
+                lillux::signature::sign_content(&manifest, &publisher, "#", None),
+            )
+            .unwrap();
+
+            let mut registration = serde_json::json!({ "kind": "node", "path": &bundle });
+            if let Some(lane) = lane {
+                registration["lane"] = serde_json::to_value(lane).unwrap();
+            }
+            let yaml = serde_yaml::to_string(&registration).unwrap();
+            std::fs::write(
+                registrations.join(format!("{name}.yaml")),
+                lillux::signature::sign_content(&yaml, identity.signing_key(), "#", None),
+            )
+            .unwrap();
+        }
+
+        let trust_store = TrustStore::load_node_registry(root.path()).unwrap();
+        let loader = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+            app_root: root.path(),
+            trust_store: &trust_store,
+        };
+        let (loaded, skipped) = loader.load_bundle_section_reporting_skipped().unwrap();
+        assert_eq!(
+            loaded.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            vec!["base"]
+        );
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].name, "pulled");
+        assert_eq!(skipped[0].code, "publication_lane_policy_unavailable");
+        // R-35: a skipped laned bundle is not loaded, but its registration
+        // still holds its name and lane in the raw registration set.
+        let registered = loader.load_registrations().unwrap();
+        assert!(
+            registered
+                .iter()
+                .any(|record| record.name == "pulled" && record.lane.is_some()),
+            "raw registrations: {registered:?}"
+        );
+
+        let write_candidate = |directory: &Path, required_kind: &str| {
+            std::fs::create_dir_all(directory.join(".ai")).unwrap();
+            let manifest = format!(
+                "name: extra\nversion: \"1.0.0\"\nprovides_kinds: []\nrequires_kinds: [{required_kind}]\nuses_kinds: []\n"
+            );
+            std::fs::write(
+                directory.join(".ai/manifest.yaml"),
+                lillux::signature::sign_content(&manifest, &publisher, "#", None),
+            )
+            .unwrap();
+        };
+        let candidate = root.path().join("candidate");
+        write_candidate(&candidate, "pulled-kind");
+        let error =
+            build_prospective_bundle_plan(root.path(), "extra", &candidate, false).unwrap_err();
+        let message = format!("{error:#}");
+        // Planning has no typed missing-provider code; assert the exact
+        // no-provider reason rather than only the kind name appearing somewhere.
+        assert!(
+            message.contains(
+                "bundle 'extra' requires/uses kind 'pulled-kind' but no bundle in the effective graph provides it"
+            ),
+            "{message}"
+        );
+
+        let native_candidate = root.path().join("native-candidate");
+        write_candidate(&native_candidate, "config");
+        build_prospective_bundle_plan(root.path(), "extra", &native_candidate, false).unwrap();
+    }
+
     fn replace_for_test(src: &Path, target: &Path, preserve: bool) {
         let app_root = target.ancestors().nth(3).unwrap();
         let registry_lock =
