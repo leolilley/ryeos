@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-29T23:12:16Z:c4ccc6dabb19fba969b51a881a430a03831f537d9979b3ea7343f7a2515c5058:hztUoAXjZRiysMQCuNJmFwVSpgcKAfM4ov+U9R4LnarWwXNb7izGDo8gVoafa9oQXKlnENemFdedZZsg3D8QAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T08:33:59Z:bca765577d7a781fc5a6422f0f6637aae3b19514a07c95313eecb7904a10b028:tnAScIryLp85v48P2UG38T59UKJOmnfeFgaksXKCNgGXnjG/eAF1NuZKoNq0RKzl5t2GFhhsPwfil3Ip32Q/CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI and release helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -122,6 +122,13 @@ print(value if not isinstance(value, (dict, list)) else json.dumps(value))
 ' "$1"
 }
 
+# The daemon's own error and its causes, then the log's end. A backtrace can
+# be longer than the tail, so the error chain is printed first by itself.
+show_daemon_log() {
+    sed -n '/^Error: /,/^Stack backtrace:/p' "$node_dir/daemon.log" | head -n 60 >&2 || true
+    tail -n 80 "$node_dir/daemon.log" >&2 || true
+}
+
 start_daemon() {
     "$ryeosd_bin" --app-root "$app_root" >>"$node_dir/daemon.log" 2>&1 &
     daemon_pid=$!
@@ -131,7 +138,7 @@ wait_ready() {
     local deadline=$((SECONDS + ready_seconds)) doc
     while ((SECONDS < deadline)); do
         kill -0 "$daemon_pid" 2>/dev/null || {
-            tail -n 80 "$node_dir/daemon.log" >&2 || true
+            show_daemon_log
             fail "the daemon exited before it became ready"
         }
         doc="$(status_json)"
@@ -142,7 +149,7 @@ wait_ready() {
         fi
         sleep 2
     done
-    tail -n 80 "$node_dir/daemon.log" >&2 || true
+    show_daemon_log
     fail "the daemon did not become ready within ${ready_seconds}s"
 }
 
@@ -183,7 +190,7 @@ set -e
 daemon_pid=""
 printf 'rollover-check: the daemon exited %s after %ss\n' "$exit_code" "$((SECONDS - started_at))"
 ((exit_code == 75)) || {
-    tail -n 80 "$node_dir/daemon.log" >&2 || true
+    show_daemon_log
     fail "the daemon exited $exit_code, not 75 (an orderly rollover)"
 }
 
