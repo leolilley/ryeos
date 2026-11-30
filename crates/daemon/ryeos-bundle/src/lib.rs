@@ -1,3 +1,4 @@
+pub mod dependency_plan;
 pub mod installed;
 pub mod lane;
 pub mod manifest;
