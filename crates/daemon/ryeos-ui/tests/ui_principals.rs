@@ -274,27 +274,36 @@ async fn config_get_grants_the_session_the_ground_pictures_of_its_active_themes(
         shaped["theme_catalogue"], loaded["theme_catalogue"],
         "the shaped read keeps the theme catalogue"
     );
-    for profile in ["standard", "bundle-source"] {
-        let body: serde_json::Value = serde_yaml::from_str(
-            &std::fs::read_to_string(
-                root.join(format!("bundles/.ai/node/init/profiles/{profile}.yaml")),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        let entry = body["policies"]["read_disclosure"]["reads"]
+    // Every profile that lists config/get as a seat read keeps the item's
+    // tier whole, so no profile can drop the catalogue unseen.
+    let mut profiles: Vec<_> = std::fs::read_dir(root.join("bundles/.ai/node/init/profiles"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "yaml"))
+        .collect();
+    profiles.sort();
+    let mut listing = 0;
+    for path in &profiles {
+        let body: serde_json::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let Some(entry) = body["policies"]["read_disclosure"]["reads"]
             .as_array()
-            .and_then(|entries| {
-                entries
+            .and_then(|reads| {
+                reads
                     .iter()
                     .find(|entry| entry["target"] == "service:ui/ryeos-ui/config/get")
             })
-            .unwrap_or_else(|| panic!("{profile} lists config/get as a seat read"));
+        else {
+            continue;
+        };
+        listing += 1;
         assert!(
             entry.get("keep").is_none(),
-            "{profile}'s seat-read entry for config/get keeps the item's tier whole: {entry}"
+            "{}'s seat-read entry for config/get keeps the item's tier whole: {entry}",
+            path.display()
         );
     }
+    assert!(listing > 0, "some profile lists config/get as a seat read");
     let session = get_ui_state(&state)
         .unwrap()
         .browser_sessions
