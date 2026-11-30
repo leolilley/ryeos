@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-20T23:17:05Z:82d42cb49cdc9edceef815a2390de875ebeabe6ef794d966a63b14bd8712240c:6K6bvhkFYHsWr/MOE9kEzfqmByB3Ewkk2I9ma48EmQLOR23oxOwQiY5x54+XWjnqR1ZCB4xNAsYZPqD1HKb0CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-29T23:11:58Z:f22703323ce115066326f96acced31e35377af946c37e8bd663d4cc9aaad1070:W2I1gM8hI4RyC23N4k5GF/tcrFU9NYEjRLxIyvhns+1m/Ab43kxmnBRAzQatlU85ZQPXS8wWOwyYBv692lDXBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: core
 version: 0.5.0
 description: 'Engine foundation: kind schemas, handlers, parsers, services, tools'
@@ -58,7 +58,7 @@ sync_include:
   shape: directory
 isolation_backends:
 - id: linux-lillux
-  protocol: ryeos.isolation-adapter/v16
+  protocol: ryeos.isolation-adapter/v17
   targets:
   - x86_64-unknown-linux-gnu
   - aarch64-unknown-linux-gnu

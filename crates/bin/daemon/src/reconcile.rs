@@ -4554,6 +4554,7 @@ fn cleanup_dead_execution_workspace(
             base_snapshot: &workspace.base_snapshot,
             project_path: &layout.project,
             mount_identity: workspace.mount_identity.as_deref(),
+            declared_placeholders: &[],
         })
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let pinned = lillux::canonical_json(&serde_json::to_value(&response.pinned_root_identities)?)?;

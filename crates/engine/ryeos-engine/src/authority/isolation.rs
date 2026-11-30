@@ -465,6 +465,10 @@ pub struct WorkspaceLifecycleInvocation<'a> {
     /// Exact accepted creation identity. Absent for Create or proved cleanup
     /// of a construction which never reached a bound view; required for freeze.
     pub mount_identity: Option<&'a str>,
+    /// Project-relative mount placeholders the launch declared beneath the
+    /// workspace view. Only FreezeAndDiff carries any; the backend filters
+    /// exactly these from the captured diff.
+    pub declared_placeholders: &'a [String],
 }
 
 impl std::fmt::Debug for IsolationRuntime {
@@ -1218,6 +1222,7 @@ impl IsolationRuntime {
             base_snapshot,
             project_path,
             mount_identity,
+            declared_placeholders,
         } = invocation;
         if (operation == WorkspaceLifecycleOperation::Create && mount_identity.is_some())
             || (operation == WorkspaceLifecycleOperation::FreezeAndDiff && mount_identity.is_none())
@@ -1235,6 +1240,7 @@ impl IsolationRuntime {
                 base_snapshot,
                 project_path,
                 mount_identity,
+                declared_placeholders,
                 attach_creator,
                 deadline,
             );
@@ -1396,6 +1402,7 @@ impl IsolationRuntime {
                     .transpose()
                     .map_err(|error| refused(format!("inspect workspace view channel: {error}")))?,
                 mount_identity: mount_identity.map(str::to_owned),
+                declared_placeholders: declared_placeholders.to_vec(),
             };
             request
                 .validate()
@@ -5221,6 +5228,10 @@ impl IsolationRuntime {
                     .map_err(|error| refused(error.to_string()))?,
                 });
             }
+            let declared_placeholders = overlay_placeholders_beneath_view(
+                context.external_read_only_mounts,
+                &project_destination,
+            )?;
             Some(IsolationProjectWorkspace {
                 workspace_id: workspace.workspace_id,
                 view,
@@ -5228,6 +5239,7 @@ impl IsolationRuntime {
                 destination: IsolationPath::new(project_destination.to_string_lossy().into_owned())
                     .map_err(|error| refused(error.to_string()))?,
                 writable_descendant_mounts,
+                declared_placeholders,
             })
         } else {
             None
@@ -8140,6 +8152,37 @@ fn expected_mount_preparation_commitments(
         .map_err(|error| refused(format!("compile final-root mount commitments: {error}")))
 }
 
+/// The declared overlay placeholders of one launch beneath its project view.
+/// Only a daemon-declared project-realization mount may become one, and only
+/// at its own coordinate: its destination must equal the view destination
+/// joined with the declared relative path, exactly.
+fn overlay_placeholders_beneath_view(
+    mounts: &[IsolationReadOnlyMountAuthority],
+    project_destination: &Path,
+) -> Result<Vec<String>, EngineError> {
+    let mut declared = Vec::new();
+    for mount in mounts {
+        let Some(relative) = mount.overlay_placeholder() else {
+            continue;
+        };
+        if mount.scope() != IsolationReadOnlyMountScope::ProjectRealization
+            || mount.destination() != project_destination.join(relative)
+        {
+            return Err(refused(format!(
+                "declared overlay placeholder {relative} is not its mount's coordinate beneath the project view"
+            )));
+        }
+        declared.push(relative.to_owned());
+    }
+    declared.sort();
+    if declared.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(refused(
+            "declared overlay placeholders must be unique".to_string(),
+        ));
+    }
+    Ok(declared)
+}
+
 fn refused(reason: String) -> EngineError {
     EngineError::IsolationPolicyRefused { reason }
 }
@@ -8240,6 +8283,76 @@ mod tests {
         IsolationBackendSelection, IsolationCapability,
     };
     use std::collections::BTreeSet;
+
+    #[cfg(unix)]
+    #[test]
+    fn overlay_placeholder_must_be_its_mounts_coordinate_beneath_the_project_view() {
+        const RELATIVE: &str = ".ai/tools/ryeos/core/evaluate";
+        let source = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let plain = |destination: PathBuf| {
+            IsolationReadOnlyMountAuthority::new(
+                source.path().to_path_buf(),
+                destination,
+                lillux::PinnedDirectory::open(source.path())
+                    .unwrap()
+                    .unwrap()
+                    .inherited_descriptor_authority()
+                    .unwrap(),
+            )
+        };
+        let declared = |destination: PathBuf, relative: &str| {
+            plain(destination)
+                .declare_overlay_placeholder(relative.to_owned())
+                .unwrap()
+        };
+        assert_eq!(
+            overlay_placeholders_beneath_view(
+                &[
+                    declared(project.path().join(RELATIVE), RELATIVE),
+                    plain(project.path().join(".ai/tools/plain")),
+                ],
+                project.path(),
+            )
+            .unwrap(),
+            vec![RELATIVE.to_owned()]
+        );
+        // A shorter relative path is a suffix of the destination, so the
+        // mount accepts the declaration, but it is not the mount's own
+        // coordinate beneath the view: the plan builder refuses it.
+        let suffix = "tools/ryeos/core/evaluate";
+        let error = overlay_placeholders_beneath_view(
+            &[declared(project.path().join(RELATIVE), suffix)],
+            project.path(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains(suffix), "{error}");
+        // The same relative path below another root is not beneath this view.
+        assert!(
+            overlay_placeholders_beneath_view(
+                &[declared(elsewhere.path().join(RELATIVE), RELATIVE)],
+                project.path(),
+            )
+            .is_err()
+        );
+        // A declaration that names no part of the destination never forms.
+        assert!(
+            plain(project.path().join(RELATIVE))
+                .declare_overlay_placeholder(".ai/tools/other".to_owned())
+                .is_err()
+        );
+        assert!(
+            overlay_placeholders_beneath_view(
+                &[
+                    declared(project.path().join(RELATIVE), RELATIVE),
+                    declared(project.path().join(RELATIVE), RELATIVE),
+                ],
+                project.path(),
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn target_open_files_stays_the_request_narrowed_by_policy() {
@@ -8359,6 +8472,7 @@ mod tests {
             ],
             transfer_fd: Some(12),
             mount_identity: None,
+            declared_placeholders: Vec::new(),
         };
         let mut response = AdapterWorkspaceResponse {
             protocol: request.protocol,
@@ -12601,6 +12715,7 @@ mod tests {
             base_snapshot: &base_snapshot,
             project_path: &project,
             mount_identity,
+            declared_placeholders: &[],
         };
         assert!(
             runtime

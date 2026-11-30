@@ -2756,10 +2756,13 @@ pub(crate) async fn dispatch_method(
         let workspace_view = if request.provenance.isolation_project_authority()
             == ryeos_engine::isolation::IsolationProjectAuthority::RuntimeWorkspace
         {
+            // This launch passes no read-only mounts, so it declares no
+            // overlay placeholders.
             crate::execution::runner::borrow_bound_workspace_view(
                 state,
                 request.provenance.workspace_lifeline().as_ref(),
                 &thread_id,
+                &[],
             )
             .map_err(DispatchError::Internal)?
         } else {

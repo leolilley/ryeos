@@ -1233,6 +1233,7 @@ fn prepare_owned_workspace_after_thread_birth(
                     base_snapshot: &record.base_snapshot,
                     project_path: &layout.project,
                     mount_identity: None,
+                    declared_placeholders: &[],
                 },
                 &|held| {
                     #[cfg(target_os = "linux")]
@@ -1354,10 +1355,16 @@ fn validate_retained_workspace_output_coordinates(
 /// per-launch membership. A path, chain relationship or absent runtime row
 /// must never manufacture borrow authority. Process attachment repeats the
 /// journal gate before releasing the held target.
+///
+/// `declared_placeholders` are the overlay mount placeholders this launch
+/// declares (see [`super::declared_overlay_placeholders`]). A borrower that is
+/// not the workspace owner may declare only placeholders in the owner's own
+/// derived set, because the owner's freeze filters exactly that set.
 pub(crate) fn borrow_bound_workspace_view(
     state: &AppState,
     lifeline: Option<&Arc<TempDirGuard>>,
     thread_id: &str,
+    declared_placeholders: &[String],
 ) -> Result<Option<lillux::InheritedDescriptorAuthority>> {
     let original = lifeline
         .map(|lifeline| lifeline.owned_workspace_lifeline())
@@ -1394,7 +1401,23 @@ pub(crate) fn borrow_bound_workspace_view(
     state
         .state_store
         .authorize_thread_workspace_contact(thread_id, &binding)?;
-    lifeline.borrow_workspace_view(&workspace_id, &view_identity)
+    let view = lifeline.borrow_workspace_view(&workspace_id, &view_identity)?;
+    if view.is_some() && !declared_placeholders.is_empty() {
+        let record = state
+            .state_store
+            .execution_workspace(&workspace_id)?
+            .ok_or_else(|| anyhow::anyhow!("borrowed workspace journal row is missing"))?;
+        let owner = record
+            .thread_id
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("borrowed workspace has no owner thread"))?;
+        if owner != thread_id {
+            let owner_set =
+                super::admitted_mount_placeholders(state, owner, &record.base_snapshot)?;
+            super::require_placeholders_within_owner(declared_placeholders, &owner_set)?;
+        }
+    }
+    Ok(view)
 }
 
 /// Activate an owner-bound workspace only after the held process identity is
@@ -1702,6 +1725,7 @@ fn close_owned_workspace_from_states(
             base_snapshot: &record.base_snapshot,
             project_path: &layout.project,
             mount_identity: record.mount_identity.as_deref(),
+            declared_placeholders: &[],
         })
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let pinned = lillux::canonical_json(&serde_json::to_value(&destroyed.pinned_root_identities)?)?;
@@ -1869,7 +1893,8 @@ fn post_execution_foldback(
     // write from the first fold-back object through the signed publication;
     // the adapter's output is workspace evidence, not staged CAS state.
     let lifecycle = crate::execution::freeze_workspace_for_foldback(
-        &state.isolation,
+        state,
+        thread_id,
         workspace_id,
         launch_owner,
         base_snapshot_hash,
@@ -4699,6 +4724,30 @@ pub(crate) fn prepare_process_inputs(
         }
     }
 
+    // Only a copy-on-write project view has a lower whose base generation
+    // decides which source-mount destinations are placeholders.
+    // It is the workspace journal's base generation, the same one the freeze
+    // reads, and must agree with this launch's pinned provenance.
+    let copy_on_write_base = if isolation_project_authority
+        == ryeos_engine::isolation::IsolationProjectAuthority::RuntimeWorkspace
+    {
+        let workspace_id = path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| anyhow::anyhow!("copy-on-write project has no workspace id"))?;
+        let record = state
+            .state_store
+            .execution_workspace(workspace_id)?
+            .ok_or_else(|| anyhow::anyhow!("copy-on-write workspace journal row is missing"))?;
+        anyhow::ensure!(
+            provenance.pinned_snapshot_hash() == Some(record.base_snapshot.as_str()),
+            "copy-on-write launch provenance contradicts its workspace base generation"
+        );
+        Some(record.base_snapshot)
+    } else {
+        None
+    };
     let (external, source) = if private_copy {
         let budget = match budget.as_ref() {
             Some(budget) => budget,
@@ -4741,6 +4790,7 @@ pub(crate) fn prepare_process_inputs(
                 retained_resolution,
                 &path,
                 source_placement,
+                copy_on_write_base.as_deref(),
             )?,
         )
     };
@@ -6085,8 +6135,13 @@ pub async fn run_and_wait(
     let wait_workspace_view = if wait_isolation_project_authority
         == ryeos_engine::isolation::IsolationProjectAuthority::RuntimeWorkspace
     {
-        borrow_bound_workspace_view(&state, guard.temp_dir.as_ref(), &created.thread_id)
-            .map_err(|error| guard.fail_before_spawn(error))?
+        borrow_bound_workspace_view(
+            &state,
+            guard.temp_dir.as_ref(),
+            &created.thread_id,
+            &super::declared_overlay_placeholders(&wait_external_mounts),
+        )
+        .map_err(|error| guard.fail_before_spawn(error))?
     } else {
         None
     };
@@ -7510,7 +7565,12 @@ async fn dispatch_detached_bg_task(
     let bg_workspace_view = if bg_isolation_project_authority
         == ryeos_engine::isolation::IsolationProjectAuthority::RuntimeWorkspace
     {
-        match borrow_bound_workspace_view(&bg_state, bg_temp_dir.as_ref(), &bg_thread_id) {
+        match borrow_bound_workspace_view(
+            &bg_state,
+            bg_temp_dir.as_ref(),
+            &bg_thread_id,
+            &super::declared_overlay_placeholders(&bg_external_mounts),
+        ) {
             Ok(view) => view,
             Err(error) => {
                 tracing::error!(thread_id = %bg_thread_id, %error, "workspace borrow refused before detached spawn");

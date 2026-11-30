@@ -10331,6 +10331,7 @@ pub mod test_support {
                                 base_snapshot: base_snapshot_hash,
                                 project_path: project_root,
                                 mount_identity: None,
+                                declared_placeholders: &[],
                             },
                             &|held| {
                                 let identity = crate::process::execution_process_identity_from_lillux(
@@ -10840,6 +10841,7 @@ pub mod test_support {
                                     base_snapshot: &reservation.base_snapshot_hash,
                                     project_path: project_root,
                                     mount_identity: None,
+                                    declared_placeholders: &[],
                                 },
                                 &|held| {
                                     let identity = crate::process::execution_process_identity_from_lillux(

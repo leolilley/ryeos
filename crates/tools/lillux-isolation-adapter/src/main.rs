@@ -576,6 +576,13 @@ fn translate_launch(request: &AdapterLaunchRequest) -> Result<lillux::LinuxSandb
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?,
+                declared_placeholders: workspace
+                    .declared_placeholders
+                    .iter()
+                    .map(|relative| {
+                        workspace_placeholder_destination(workspace.destination.as_str(), relative)
+                    })
+                    .collect::<Result<Vec<_>, String>>()?,
             })
         })
         .transpose()?;
@@ -750,6 +757,28 @@ fn merge_target_descriptors(
     Ok(channels)
 }
 
+/// Join one declared workspace placeholder to the view destination. The
+/// relative path is request data: it is re-checked here, and Lillux checks
+/// the resulting destination again before creating anything.
+fn workspace_placeholder_destination(destination: &str, relative: &str) -> Result<PathBuf, String> {
+    let path = std::path::Path::new(relative);
+    if relative.is_empty()
+        || path.is_absolute()
+        || relative.ends_with('/')
+        || relative
+            .split('/')
+            .any(|component| matches!(component, "" | "." | ".."))
+        || path
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(format!(
+            "declared workspace placeholder {relative} is not a canonical relative path"
+        ));
+    }
+    Ok(PathBuf::from(destination).join(path))
+}
+
 fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, String> {
     let request: AdapterWorkspaceRequest = read_request(request_fd)?;
     request
@@ -793,6 +822,7 @@ fn workspace(request_fd: u32) -> Result<AdapterWorkspaceResponse, String> {
         descriptor_for(IsolationAuthorityPurpose::WorkspaceBackendState)?,
         operation,
         MAX_WORKSPACE_MUTATIONS,
+        &request.declared_placeholders,
     )?;
     let template = if request.operation == WorkspaceLifecycleOperation::Create {
         Some(lillux::create_linux_overlay_template(
@@ -1316,6 +1346,20 @@ mod tests {
     }
 
     #[test]
+    fn workspace_placeholder_destination_rechecks_relative_data() {
+        assert_eq!(
+            workspace_placeholder_destination("/workspace", ".ai/tools/core/evaluate").unwrap(),
+            PathBuf::from("/workspace/.ai/tools/core/evaluate")
+        );
+        for relative in ["", "/abs", "a/../b", "a/./b", "a//b", "a/", ".."] {
+            assert!(
+                workspace_placeholder_destination("/workspace", relative).is_err(),
+                "{relative}"
+            );
+        }
+    }
+
+    #[test]
     fn workspace_receipt_commits_exact_canonical_request_and_full_response() {
         let request: AdapterWorkspaceRequest = serde_json::from_value(serde_json::json!({
             "protocol": IsolationAdapterProtocolVersion::Current,
@@ -1324,7 +1368,7 @@ mod tests {
             "authorities": [
                 {"id":"project", "inherited_fd":10, "purpose":"workspace_project"},
                 {"id":"state", "inherited_fd":11, "purpose":"workspace_backend_state"}
-            ], "transfer_fd":12, "mount_identity":null
+            ], "transfer_fd":12, "mount_identity":null, "declared_placeholders":[]
         }))
         .unwrap();
         request.validate().unwrap();
