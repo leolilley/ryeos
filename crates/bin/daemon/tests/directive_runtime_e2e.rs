@@ -3333,9 +3333,12 @@ async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
             "ref_bindings": {},
             "project_path": project.path().to_str().unwrap(),
             "parameters": {"name": "member"},
+            // A member holds no operator vault capability, so its launch
+            // leaves the operator vault out of the environment.
             "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
                 ryeos_app::execution_policy::ExecutionResponse::Wait,
-            ),
+            )
+            .exclude_operator_vault(),
         }),
     )
     .await;
