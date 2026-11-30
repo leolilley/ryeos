@@ -75,6 +75,14 @@ target "bundle-artifact" {
   cache-to = ["type=gha,scope=ryeos-release-unified,mode=max"]
 }
 
+# Rehearsal only: the development-signed bundle archive. The official
+# promotion never names this target.
+target "rehearsal-bundle-artifact" {
+  inherits = ["_release"]
+  target   = "rehearsal-bundle-artifact"
+  output   = ["type=local,dest=${ARTIFACT_DIR}"]
+}
+
 target "workload-client-artifact" {
   inherits = ["_release"]
   target   = "workload-client-artifact"

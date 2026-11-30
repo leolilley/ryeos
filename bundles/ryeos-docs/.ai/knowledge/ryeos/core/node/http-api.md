@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T11:35:55Z:1b822918ef550852904b70b17f74b5a64f77020209faf1c9069f0956a49797b4:yxxTIslht/1eZDc38NOYsfMRjqWrt8PUyv4Zqdmfx7q4pFyoh1sbVzzi79BdxziYtdei5J1TvqS9XaqXbb4/Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T17:50:24Z:c453b01f27076582faa5586f346e71ac8d063ddcddac50b511ade79e03397843:BY7glkvaL+Tsh5X2KSXZN5AqewGfMxK0Ssm7bFd7gUDAJqHnY74qFiAJILK5tR4DylkeMADNvQo2M3qMfVxMAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -124,8 +124,13 @@ The floor has limits, and the node's capability report states them in its
 - Secret values shorter than `minimum_matched_bytes` are not matched.
 - Encoded, hashed, split or shortened values, and values the node does not
   hold, are not matched.
-- Event and stream records are not yet masked (`event_streams_masked` is
-  `false`); the floor covers service answers only.
+- Event and stream records are masked, not withheld (`event_streams_masked`
+  is `true`): in a record served to a caller other than the operator, each
+  matched secret is replaced by the fixed marker `[withheld]` and the record
+  is kept. A stored thread event or snapshot that holds a secret is refused
+  whole to a raw object read.
+- Matching is per record. A secret streamed across two records, part in
+  each, is not matched in either.
 
 ### `POST /execute/stream`
 

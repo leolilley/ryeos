@@ -730,7 +730,9 @@ pub(crate) fn is_unsettled_launch_cleanup(error: &anyhow::Error) -> bool {
 pub(crate) struct AttachOptions<'a> {
     pub workspace_lifeline: Option<&'a Arc<TempDirGuard>>,
     pub owns_workspace: bool,
-    pub launch_metadata: ryeos_app::launch_metadata::RuntimeLaunchMetadata,
+    /// Launch facts of this attempt; absent, the attachment carries no facts
+    /// of its own and the row's admitted metadata stays authoritative.
+    pub launch_metadata: Option<ryeos_app::launch_metadata::RuntimeLaunchMetadata>,
     pub rearm_resume_budget: bool,
 }
 
@@ -821,7 +823,14 @@ impl<P: HeldProcess> HeldLaunch<P> {
             pgid: self.process.pgid(),
             process_identity: Some(self.identity.clone()),
             metadata: None,
-            launch_metadata: options.launch_metadata,
+            // An attempt without facts names the node's current generation
+            // only because every metadata value names one.
+            launch_metadata: options.launch_metadata.unwrap_or_else(|| {
+                ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+                    "sha256:{}",
+                    self.state.node_policy.generation_digest()
+                ))
+            }),
         };
         let attached = if options.rearm_resume_budget {
             self.state

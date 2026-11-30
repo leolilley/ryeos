@@ -1198,7 +1198,7 @@ admission_enabled: {admission_enabled}
         let class = r#"
     admitted_through: [admission_token]
     scope_ceiling: ["ryeos.fetch.item.*"]
-    surface: member-home
+    surfaces: ["surface:ryeos/ui/member-home"]
     execute_allowlist: []
     runtime_cap_bundles_reviewed: []
     interpreter_products: []

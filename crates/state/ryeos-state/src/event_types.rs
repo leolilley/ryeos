@@ -76,6 +76,12 @@ event_types! {
     /// successor: the source thread, each replaced ref binding (`from`, `to`)
     /// and the launch's runtime facts before and after.
     LAUNCH_BINDING_REBOUND = "launch_binding_rebound";
+    /// Daemon-authored, once on a resumed run of a live project root whose
+    /// recorded directory identity could not be compared with the re-admitted
+    /// directory (`reason`: `different_boot` or `boot_id_unavailable`). It
+    /// tells the run's owner that the resume checked less than it does within
+    /// one boot.
+    LIVE_ROOT_IDENTITY_UNCHECKED = "live_root_identity_unchecked";
     THREAD_FACET_SET = "thread_facet_set";
 
     COGNITION_IN = "cognition_in";

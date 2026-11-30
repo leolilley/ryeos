@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T19:19:46Z:a5e1621ae4dfaea2014bb846809c0ea21a49d06dec835dbb8f6371b71cedf5a4:zkYEDaIJgHruhMZ/hNdfOsMyQR/t92TfAC1wllZFpfjRnGSH0LAhChoEYDZ+lCJcaSyxsTjZWPd7PlLZo+nRCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T10:35:21Z:09d4553704c2bc981dce1f0a4b96beef09b0d10a10666611b2ecf875c61a0ccb:Uq48/SM4kwCMXS0ww5jjAuBcNGUElxA8KTNEzOjngD2p7jcUFm63Qcc1rB91PKvSIshwXdqjPs1LBowbpiJ1Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "signed-offline-operations"
@@ -169,6 +169,19 @@ because that install moved the registrations the request pins: the receipt is
 operator signs a new plan for the stages left staged. A crash part-way keeps
 the intent record, and the next start resumes it, counting a stage that is gone
 as applied when the installed bundle of its name has the plan's tree digest.
+
+`node.registry.pin` and `node.registry.unpin` set and remove a registry pin: a
+node-signed record at `.ai/node/registries/<name>.yaml` naming a registry
+node's base URL and the fingerprint of the key that signs its index. A pull by
+name (`bundle/pull` with `source` `<bundle>@<version>` and `from`, or
+`ryeos pull <bundle>@<version> --from <name>`) resolves names through it;
+`ryeos registry add` and `ryeos registry remove` sign and queue the two
+operations with the node's operator key. Both take arguments only (`name`, `url` and
+`node_fingerprint`; `name` alone for the removal), pin the `registries` fact,
+and bear authority as `node.remote.pin` does: not local-signer-only, and open
+to a remote signer only where the node's signed profile delegates them. A pin
+grants nothing: the publisher pin and the node key still bind every pulled
+byte. Removing a pin that is not there converges.
 
 One exception keeps an inhibited node startable. When the earliest ready
 request is daemon-only and a later ready request clears a gate `ryeos start`

@@ -286,6 +286,16 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["registry", "add"],
+        summary: "Queue the signed request that pins a registry at the node's next start",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
+        tokens: &["registry", "remove"],
+        summary: "Queue the signed request that unpins a registry at the node's next start",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["trust", "pin"],
         summary: "Pin a signer key from a PUBLISHER_TRUST.toml on a stopped node",
         category: "maintenance",
@@ -579,6 +589,10 @@ pub async fn try_dispatch(
         ("node", Some("bundle-staging")) if argv.get(2).map(String::as_str) == Some("apply") => {
             crate::lifecycle_bundle_staging::run_apply(&argv[3..], console)
                 .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("registry", Some(verb @ ("add" | "remove"))) => {
+            crate::lifecycle_registry::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("trust", Some(verb @ ("pin" | "scope" | "retire" | "revoke" | "succeed"))) => {
@@ -3170,6 +3184,18 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // Registry pins: node-signed records under `.ai/node/registries`, the
+    // registries a pull by name resolves through.
+    if initialized {
+        checks.push(registry_pins_check(&config.app_root));
+    } else {
+        checks.push(check(
+            "registry_pins",
+            NA,
+            serde_json::json!({ "note": "not initialized" }),
+        ));
+    }
+
     // Live project registrations: node-signed records under
     // `.ai/node/projects`. Inert until the owner+name trust cut; the rows
     // report what the cut will trust.
@@ -3320,6 +3346,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     // recovery pass; the rows stay the authority.
     if initialized {
         checks.push(process_quarantine_check(&config.app_root));
+        checks.push(detached_birth_refusal_check(&config.app_root));
         checks.push(sync_apply_quarantine_check(&config.app_root));
         checks.push(stale_publication_check(&config.app_root));
         checks.push(node_journal_check(&config.app_root));
@@ -4146,7 +4173,11 @@ fn durable_identity_check(
             check(
                 "durable_identity",
                 status,
-                serde_json::json!({ "app_root": facts.app_root, "note": note }),
+                serde_json::json!({
+                    "app_root": facts.app_root,
+                    "resume_root_identity": facts.resume_root_identity,
+                    "note": note,
+                }),
             )
         }
         Err(error) => check(
@@ -4320,6 +4351,41 @@ fn process_quarantine_check(
             serde_json::json!({
                 "error": format!("{error:#}"),
                 "path": ryeos_app::process_quarantine_report::report_path(&state_dir),
+            }),
+        ),
+    }
+}
+
+/// Doctor row for detached reservations the node keeps because their child
+/// cannot be born: each one with its operation, child and refusal code. The
+/// daemon mirrors the runtime rows into a report after each recovery pass.
+fn detached_birth_refusal_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    let state_dir = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).state();
+    match ryeos_app::detached_birth_refusal_report::read_report(&state_dir) {
+        Ok(None) => check("detached_birth_refusals", OK, serde_json::json!({})),
+        Ok(Some(report)) => check(
+            "detached_birth_refusals",
+            WARN,
+            serde_json::json!({
+                "message": format!(
+                    "{} detached reservation(s) kept with a child that cannot be born",
+                    report.reservations.len()
+                ),
+                "written_at": report.written_at,
+                "reservations": report.reservations,
+                "note": "each reservation is its operation's one-child authority, so it is kept; the same operation answers with the stored code and never mints another child",
+                "fix": "start the work again as a new operation once the code's cause is resolved (for the project root, register the checkout to the key that launched it)",
+            }),
+        ),
+        Err(error) => check(
+            "detached_birth_refusals",
+            WARN,
+            serde_json::json!({
+                "error": format!("{error:#}"),
+                "path": ryeos_app::detached_birth_refusal_report::report_path(&state_dir),
             }),
         ),
     }
@@ -5775,6 +5841,64 @@ fn remote_pins_check(app_root: &Path) -> ryeos_core_tools::actions::doctor::Chec
     }
 }
 
+/// The `registry_pins` doctor row: every registry pin record verified under
+/// the node key. A record that does not verify, or a file in the directory
+/// that is not a pin, fails the row naming the cure.
+fn registry_pins_check(app_root: &Path) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::FAIL;
+    match ryeos_api::registry_pin::list_registry_pins(app_root) {
+        Ok(report) => registry_pins_row(&report),
+        Err(error) => check(
+            "registry_pins",
+            FAIL,
+            serde_json::json!({ "code": error.code(), "error": error.to_string() }),
+        ),
+    }
+}
+
+fn registry_pins_row(
+    report: &ryeos_api::registry_pin::RegistryPinsReport,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, OK};
+    let registries: Vec<serde_json::Value> = report
+        .pins
+        .iter()
+        .map(|pin| {
+            serde_json::json!({
+                "name": pin.name,
+                "url": pin.url,
+                "node_fingerprint": pin.node_fingerprint,
+                "signature": "verified",
+            })
+        })
+        .collect();
+    if report.invalid.is_empty() {
+        return check(
+            "registry_pins",
+            OK,
+            serde_json::json!({ "registries": registries }),
+        );
+    }
+    let invalid: Vec<serde_json::Value> = report
+        .invalid
+        .iter()
+        .map(|entry| {
+            serde_json::json!({
+                "name": entry.name,
+                "code": entry.error.code(),
+                "path": entry.path,
+                "error": entry.error.to_string(),
+                "fix": "remove the file, then pin the registry again with `ryeos registry add`",
+            })
+        })
+        .collect();
+    check(
+        "registry_pins",
+        FAIL,
+        serde_json::json!({ "registries": registries, "invalid_registries": invalid }),
+    )
+}
+
 /// The three bundle state rows: the inventory of node-owned homes and whether
 /// each verifies, the homes kept after their bundle was removed, and whether
 /// the node can enforce the mount that confines a home to its bundle.
@@ -6720,6 +6844,52 @@ fn policy_carry_choices(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_registry_pins_row_lists_verified_pins_and_fails_on_an_invalid_record() {
+        use ryeos_api::registry_pin::{
+            InvalidRegistryPin, RegistryError, RegistryPin, RegistryPinsReport,
+        };
+        use ryeos_core_tools::actions::doctor::{FAIL, OK};
+        let pin = RegistryPin {
+            name: "pull-pub".to_owned(),
+            url: "https://registry.example".to_owned(),
+            node_fingerprint: "ab".repeat(32),
+        };
+        let row = super::registry_pins_row(&RegistryPinsReport {
+            pins: vec![pin.clone()],
+            invalid: Vec::new(),
+        });
+        assert_eq!(row.name, "registry_pins");
+        assert_eq!(row.status, OK);
+        assert_eq!(row.detail["registries"][0]["name"], "pull-pub");
+        assert_eq!(row.detail["registries"][0]["signature"], "verified");
+
+        let row = super::registry_pins_row(&RegistryPinsReport {
+            pins: vec![pin],
+            invalid: vec![InvalidRegistryPin {
+                name: "forged".to_owned(),
+                path: "/x/forged.yaml".into(),
+                error: RegistryError::PinInvalid {
+                    path: "/x/forged.yaml".into(),
+                    reason: "not signed".to_owned(),
+                },
+            }],
+        });
+        assert_eq!(row.status, FAIL);
+        let invalid = &row.detail["invalid_registries"][0];
+        assert_eq!(invalid["code"], "registry_pin_invalid");
+        assert!(
+            invalid["fix"]
+                .as_str()
+                .unwrap()
+                .contains("ryeos registry add"),
+            "{invalid}"
+        );
+        // A node with no registries directory has no pins and passes.
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(super::registry_pins_check(app.path()).status, OK);
+    }
+
+    #[test]
     fn doctor_lists_every_quarantine_leftover_with_its_path() {
         let app = tempfile::tempdir().unwrap();
         let state = app.path().join(".ai").join("state");
@@ -7413,6 +7583,37 @@ mod tests {
     }
 
     #[test]
+    fn doctor_lists_each_kept_detached_reservation_with_its_refusal_code() {
+        use ryeos_core_tools::actions::doctor::{OK, WARN};
+        let app_root = tempfile::tempdir().unwrap();
+        let state_dir =
+            ryeos_engine::roots::RuntimeRoot::new(app_root.path().to_path_buf()).state();
+        std::fs::create_dir_all(&state_dir).unwrap();
+        let clean = detached_birth_refusal_check(app_root.path());
+        assert_eq!(clean.name, "detached_birth_refusals");
+        assert_eq!(clean.status, OK);
+
+        ryeos_app::detached_birth_refusal_report::write_report(
+            &state_dir,
+            vec![
+                ryeos_app::detached_birth_refusal_report::DetachedBirthRefusal {
+                    operation_id: "op-refused".to_owned(),
+                    child_thread_id: "T-unborn".to_owned(),
+                    parent_thread_id: "T-parent".to_owned(),
+                    code: "resume_project_not_admitted".to_owned(),
+                },
+            ],
+        )
+        .unwrap();
+        let refused = detached_birth_refusal_check(app_root.path());
+        assert_eq!(refused.status, WARN);
+        let listed = &refused.detail["reservations"][0];
+        assert_eq!(listed["operation_id"], "op-refused");
+        assert_eq!(listed["child_thread_id"], "T-unborn");
+        assert_eq!(listed["code"], "resume_project_not_admitted");
+    }
+
+    #[test]
     fn doctor_names_the_cure_for_a_newly_required_policy_section() {
         use ryeos_node_runtime::node_policy::generation::{
             NodePolicySectionsMissing, POLICY_GENERATION_RESET_COMMAND,
@@ -7639,6 +7840,8 @@ mod tests {
             ),
             durable_identity: ryeos_node::capability_report::DurableIdentityFacts {
                 app_root: lillux::IdentityStability::ReattachStable,
+                resume_root_identity:
+                    ryeos_node::capability_report::ResumeRootIdentityGuarantee::SameBoot,
             },
             in_place_roots: std::collections::BTreeMap::new(),
             provided: std::collections::BTreeMap::new(),

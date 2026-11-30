@@ -247,3 +247,129 @@ ryeos_bundle_set_host_support_bins() {
     *) return 1 ;;
   esac
 }
+
+# The policy files one init of `profile_file` must leave in `app_root`: one
+# per section the profile names, plus the signed operator-sections record.
+# Prints the difference and returns 1 when they do not match.
+ryeos_node_init_generation_matches() {
+  local profile_file="$1" app_root="$2"
+  local policy_directory="$app_root/.ai/node/policies" expected actual
+  [[ -d "$policy_directory" && ! -L "$policy_directory" ]] || {
+    printf 'no safe policy generation under %s\n' "$app_root" >&2
+    return 1
+  }
+  [[ -z "$(find "$policy_directory" -mindepth 1 -maxdepth 1 ! -type f -print -quit)" ]] || {
+    printf 'unsafe entry in the policy generation under %s\n' "$app_root" >&2
+    return 1
+  }
+  expected="$(
+    {
+      ryeos_node_init_profile_policy_names "$profile_file" | sed 's/$/.yaml/'
+      printf '%s\n' _operator-sections.yaml
+    } | LC_ALL=C sort
+  )"
+  actual="$(find "$policy_directory" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)"
+  [[ "$actual" == "$expected" ]] || {
+    printf 'wrong policy generation under %s\n' "$app_root" >&2
+    diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") >&2 || true
+    return 1
+  }
+}
+
+# Run the real `ryeos init` for every node profile `source_dir` ships, under
+# every host class that profile declares, each on a fresh app root under
+# `work`, and check each generation it publishes. Profiles and host classes
+# are read from the signed source tree, never listed here, so a new profile or
+# class is covered the day it ships.
+#
+#   trust_file    a publisher trust file, or empty for the binary's compiled-in
+#                 pin (a release build passes none).
+#   missing_mode  `skip` reports a pair whose bundles the source lacks and goes
+#                 on; `fail` fails it.
+#
+# A pair a host refuses only because it cannot provide the enforced sandbox
+# (`enforced_lane_admission_refused`) is reported by name and never counted
+# as initialised; any other refusal fails. Returns 1 when any pair failed or
+# none initialised.
+ryeos_init_every_profile() {
+  local ryeos_bin="$1" source_dir="$2" work="$3" substrate_digest="$4"
+  local trust_file="$5" missing_mode="$6"
+  local profile_dir="$source_dir/.ai/node/init/profiles"
+  local pairs profile host_class bundles bundle missing label app_root log
+  local passed=0 host_refused=0 skipped=0 failed=0 n=0
+  local -a trust_args=()
+  [[ -z "$trust_file" ]] || trust_args=(--trust-file "$trust_file")
+  [[ "$missing_mode" == skip || "$missing_mode" == fail ]] || {
+    printf 'ryeos_init_every_profile: missing_mode must be skip or fail\n' >&2
+    return 2
+  }
+  pairs="$(python3 -I - "$profile_dir" <<'PY'
+import sys, pathlib, yaml
+for path in sorted(pathlib.Path(sys.argv[1]).glob("*.yaml")):
+    doc = yaml.safe_load(path.read_text())
+    classes = (((doc.get("policies") or {}).get("isolation") or {}).get("policy") or {}).get("host_classes") or {}
+    for name in sorted(classes):
+        print(path.stem, name, *doc.get("exact_bundles", []))
+PY
+)" || return 1
+  [[ -n "$pairs" ]] || {
+    printf 'no profile declares a host class\n' >&2
+    return 1
+  }
+  while read -r profile host_class bundles; do
+    n=$((n + 1))
+    label="$profile/$host_class"
+    missing=""
+    for bundle in $bundles; do
+      [[ -d "$source_dir/$bundle/.ai" ]] || missing+=" $bundle"
+    done
+    if [[ -n "$missing" ]]; then
+      if [[ "$missing_mode" == skip ]]; then
+        printf 'skip %s: bundle not present in this source:%s\n' "$label" "$missing"
+        skipped=$((skipped + 1))
+      else
+        printf 'FAIL %s: bundle not present in this source:%s\n' "$label" "$missing" >&2
+        failed=$((failed + 1))
+      fi
+      continue
+    fi
+    app_root="$work/node-$n"
+    log="$work/init-$n.log"
+    if timeout 300 "$ryeos_bin" init \
+        --non-interactive \
+        --app-root "$app_root" \
+        --source "$source_dir" \
+        "${trust_args[@]+"${trust_args[@]}"}" \
+        --substrate-image-digest "$substrate_digest" \
+        --substrate-protocol 1 \
+        --node-profile "$profile" \
+        --host-class "$host_class" >"$log" 2>&1; then
+      if ryeos_node_init_generation_matches "$profile_dir/$profile.yaml" "$app_root"; then
+        printf 'ok   %s\n' "$label"
+        passed=$((passed + 1))
+      else
+        printf 'FAIL %s: init published the wrong policy generation\n' "$label" >&2
+        failed=$((failed + 1))
+      fi
+    elif grep -q 'storage:durable_root' "$log"; then
+      printf 'FAIL %s: refused at the durable-root gate\n' "$label" >&2
+      sed 's/^/    /' "$log" >&2
+      failed=$((failed + 1))
+    elif grep -q 'enforced_lane_admission_refused' "$log"; then
+      printf 'host %s: this host cannot provide the enforced sandbox (not counted as initialised)\n' "$label"
+      host_refused=$((host_refused + 1))
+    else
+      printf 'FAIL %s\n' "$label" >&2
+      sed 's/^/    /' "$log" >&2
+      failed=$((failed + 1))
+    fi
+    rm -rf "$app_root" "$log"
+  done <<<"$pairs"
+  printf 'profiles x host classes: %d; initialised %d; sandbox refused by host %d; skipped %d; failed %d\n' \
+    "$n" "$passed" "$host_refused" "$skipped" "$failed"
+  ((failed == 0)) || return 1
+  ((passed > 0)) || {
+    printf 'no profile was initialised\n' >&2
+    return 1
+  }
+}

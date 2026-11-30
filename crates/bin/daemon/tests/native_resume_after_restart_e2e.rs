@@ -181,7 +181,10 @@ fn launch_metadata_from_spec_carries_native_resume() {
     let spec = build_subprocess_spec(&project_dir);
     let _ = fs::remove_dir_all(&project_dir);
 
-    let metadata = RuntimeLaunchMetadata::from_spec(&spec);
+    let metadata = RuntimeLaunchMetadata::from_spec(
+        &spec,
+        ryeos_app::launch_metadata::TEST_ADMITTED_POLICY_GENERATION,
+    );
     assert!(
         metadata.declares_native_resume(),
         "metadata derived from a native_resume tool must be resume-eligible"
