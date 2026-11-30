@@ -99,23 +99,38 @@ static _Atomic int ryeosNativeProcessPid=0;
 static _Atomic unsigned int ryeosNativeProcessReaders=0;
 static _Atomic int ryeosNativeProcessClosing=0,ryeosNativeProcessGuardReady=0;
 static _Atomic(RyeosNativeArena*) ryeosNativeProcessMarker=0;
+/* An inherited (forked) process is refused at once: the pid comparison runs
+   first on every pass, so a child forked while its parent was releasing the
+   arena, which inherits closing set, still fails it and never waits.
+   A thread of the owning process that meets another thread's arena release
+   is not refused: it waits for that release to end and re-runs the whole
+   check. It holds no reader count while it waits, and release never waits for
+   a reader that has not counted itself (it backs off if one has), so the
+   releasing thread always finishes: it either unmaps the arena and clears the
+   marker, after which the check passes on the cleared marker, or reverts and
+   leaves the marker valid. Either way it clears closing without waiting on
+   anyone, which is why the wait needs no timeout. */
 SQLITE_API int ryeos_native_process_matches(void){
-  int pid=(int)getpid(),expected=0,original;
+  int pid=(int)getpid(),expected,original;
   RyeosNativeArena *marker;int valid;
-  original=atomic_load(&ryeosNativeProcessPid);
-  if(!original){
-    atomic_compare_exchange_strong(&ryeosNativeProcessPid,&expected,pid);
+  for(;;){
+    expected=0;
     original=atomic_load(&ryeosNativeProcessPid);
+    if(!original){
+      atomic_compare_exchange_strong(&ryeosNativeProcessPid,&expected,pid);
+      original=atomic_load(&ryeosNativeProcessPid);
+    }
+    if(original!=pid)return 0;
+    if(atomic_load(&ryeosNativeProcessClosing)){sched_yield();continue;}
+    atomic_fetch_add(&ryeosNativeProcessReaders,1);
+    if(atomic_load(&ryeosNativeProcessClosing)){
+      atomic_fetch_sub(&ryeosNativeProcessReaders,1);sched_yield();continue;
+    }
+    marker=atomic_load(&ryeosNativeProcessMarker);
+    valid=!marker || (atomic_load(&ryeosNativeProcessGuardReady)
+      && marker->magic==RYEOS_NATIVE_MAGIC);
+    atomic_fetch_sub(&ryeosNativeProcessReaders,1);return valid;
   }
-  if(original!=pid || atomic_load(&ryeosNativeProcessClosing))return 0;
-  atomic_fetch_add(&ryeosNativeProcessReaders,1);
-  if(atomic_load(&ryeosNativeProcessClosing)){
-    atomic_fetch_sub(&ryeosNativeProcessReaders,1);return 0;
-  }
-  marker=atomic_load(&ryeosNativeProcessMarker);
-  valid=!marker || (atomic_load(&ryeosNativeProcessGuardReady)
-    && marker->magic==RYEOS_NATIVE_MAGIC);
-  atomic_fetch_sub(&ryeosNativeProcessReaders,1);return valid;
 }
 #ifdef RYEOS_NATIVE_TEST_HOOKS
 /* Test builds only: hold or end the release window without an arena, so a
