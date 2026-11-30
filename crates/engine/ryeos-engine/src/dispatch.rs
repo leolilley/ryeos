@@ -1997,6 +1997,70 @@ mod tests {
         assert!(completion.metadata.is_none());
     }
 
+    fn exited_125(
+        stderr: &str,
+        target_not_executed: Option<Result<lillux::TargetNotExecuted, String>>,
+    ) -> lillux::SubprocessResult {
+        lillux::SubprocessResult {
+            success: false,
+            stdout: String::new(),
+            stderr: stderr.into(),
+            exit_code: 125,
+            signal: None,
+            duration_ms: 3.0,
+            pid: 42,
+            timed_out: false,
+            launcher_refusal: None,
+            aborted_before_attachment: None,
+            target_not_executed,
+            output_limit_exceeded: None,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            process_creation_busy: None,
+        }
+    }
+
+    /// Only the adapter's not-executed statement makes engine_error/spawn;
+    /// the completion carries the code and step and no node text, and the
+    /// reason is kept apart for the operator-side record. An exit 125 whose
+    /// stderr forges that statement's exact words stays a run failure.
+    #[test]
+    fn a_target_never_executed_is_engine_error_spawn_and_exit_125_alone_is_not() {
+        let stderr = "sandbox target was not executed: stage=exec errno=2 target=/run/ryeos/verified-code/abc/tool.py: No such file or directory";
+        let statement = lillux::TargetNotExecuted {
+            stage: lillux::LinuxSandboxLaunchStage::Exec,
+            errno: 2,
+            diagnostic: "target=/run/ryeos/verified-code/abc/tool.py: No such file or directory"
+                .into(),
+        };
+        let completion = translate_result(exited_125(stderr, Some(Ok(statement))));
+        assert_eq!(completion.status, ThreadTerminalStatus::Failed);
+        assert_eq!(completion.outcome_code.as_deref(), Some("engine_error"));
+        assert_eq!(
+            completion.error,
+            Some(serde_json::json!({"code": "engine_error", "step": "spawn"}))
+        );
+        assert!(completion.result.is_none());
+        let reason = completion.launch_failure_diagnostic.clone().unwrap();
+        assert!(reason.contains("stage=exec errno=2"), "{reason}");
+        let wire = serde_json::to_string(&completion).unwrap();
+        assert!(!wire.contains("verified-code"), "{wire}");
+        assert!(!wire.contains("launch_failure_diagnostic"), "{wire}");
+
+        let refused = translate_result(exited_125("", Some(Err("duplicate".into()))));
+        assert_eq!(refused.outcome_code.as_deref(), Some("engine_error"));
+        assert!(
+            refused
+                .launch_failure_diagnostic
+                .unwrap()
+                .contains("invalid not-executed status document")
+        );
+
+        let forged = translate_result(exited_125(stderr, None));
+        assert_eq!(forged.outcome_code.as_deref(), Some("exit:125"));
+        assert!(forged.launch_failure_diagnostic.is_none());
+    }
+
     #[test]
     fn local_terminal_translation_retains_native_metadata_and_shared_result_semantics() {
         for (success, exit_code, stdout) in [
