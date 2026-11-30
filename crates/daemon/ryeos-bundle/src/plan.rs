@@ -337,11 +337,9 @@ fn resolve_dependencies(
                 .collect();
             let external: BTreeSet<KindName> = bundle
                 .manifest
-                .requires_kinds
-                .iter()
-                .chain(bundle.manifest.uses_kinds.iter())
-                .filter(|kind| !provided.contains(kind.as_str()))
-                .cloned()
+                .needed_kind_names()
+                .filter(|kind| !provided.contains(kind))
+                .map(KindName::from)
                 .collect();
             (name.clone(), external.into_iter().collect())
         })

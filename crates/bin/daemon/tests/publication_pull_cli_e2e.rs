@@ -510,6 +510,100 @@ async fn ryeos_pull_of_a_bundle_needing_a_kind_this_node_lacks_is_refused_and_st
     assert_nothing_staged_named(&b, NEEDY);
 }
 
+/// Bytes the publisher has reserved for reads in its served-bytes journal: every
+/// `/published` answer and every blob it serves reserves its size first.
+fn served_bytes(publisher: &DaemonHarness) -> u64 {
+    std::fs::read_to_string(ryeos_engine::trust::served_ledger_path(
+        &publisher.state_path,
+    ))
+    .unwrap_or_default()
+    .lines()
+    .filter_map(|line| line.split(' ').nth(1)?.parse::<u64>().ok())
+    .sum()
+}
+
+/// Plant `name` with `manifest_body` and one signed knowledge item of
+/// `PAYLOAD_BYTES`, so a pull that fetched the payload would show it in the
+/// publisher's served bytes.
+fn plant_bundle_with_payload(
+    state_path: &Path,
+    fixture: &FastFixture,
+    name: &str,
+    manifest_body: &str,
+) -> anyhow::Result<()> {
+    plant_bundle(state_path, fixture, name, manifest_body)?;
+    let item = state_path
+        .join(".ai/bundles")
+        .join(name)
+        .join(".ai/knowledge")
+        .join(name)
+        .join("payload.md");
+    std::fs::create_dir_all(item.parent().expect("the item has a directory"))?;
+    let body = format!("# Payload\n\n{}\n", "x".repeat(PAYLOAD_BYTES));
+    std::fs::write(
+        &item,
+        lillux::signature::sign_content_at(
+            &body,
+            &fixture.publisher,
+            "<!--",
+            Some("-->"),
+            FAST_FIXTURE_TIME,
+        ),
+    )?;
+    set_fixture_bundle_modes(&state_path.join(".ai/bundles").join(name))
+}
+
+const PAYLOAD_BYTES: usize = 64 * 1024;
+
+/// The pulling node has core and knowledge (whose kind schema is 1.0.0). A
+/// bundle needing a kind it lacks, and a bundle needing `knowledge@^99`, are
+/// each refused when the bundle manifest is read: the publisher serves fewer
+/// bytes for the whole pull than the payload alone, so no payload object was
+/// fetched, and nothing is staged.
+#[tokio::test(flavor = "multi_thread")]
+async fn ryeos_pull_of_a_bundle_whose_kind_requirement_this_node_cannot_meet_fetches_no_payload() {
+    const MISSING: &str = "needs-graph-payload";
+    const TOO_NEW: &str = "needs-knowledge-99";
+    let (a, _a_fixture) = start_publisher_with(|state_path, fixture| {
+        plant_bundle_with_payload(
+            state_path,
+            fixture,
+            MISSING,
+            "name: needs-graph-payload\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds:\n- knowledge\nuses_kinds:\n- graph\n",
+        )?;
+        plant_bundle_with_payload(
+            state_path,
+            fixture,
+            TOO_NEW,
+            "name: needs-knowledge-99\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds:\n- knowledge@^99\n",
+        )
+    })
+    .await;
+    let (b, _b_fixture) = start_puller().await;
+
+    for (bundle, refusal) in [
+        (MISSING, vec!["missing_kind", "`graph`"]),
+        (
+            TOO_NEW,
+            vec![
+                "kind_version_unsatisfiable",
+                "kind `knowledge` ^99",
+                "version 1.0.0",
+            ],
+        ),
+    ] {
+        let shared = publish_named(&a, bundle, &an_hour_from_now());
+        let before = served_bytes(&a);
+        assert_refused(&pull(&b, &shared.url, &shared), &refusal);
+        let served = served_bytes(&a) - before;
+        assert!(
+            served > 0 && served < PAYLOAD_BYTES as u64,
+            "{bundle}: the publisher served {served} bytes for a refused pull; the payload alone is {PAYLOAD_BYTES}"
+        );
+        assert_nothing_staged_named(&b, bundle);
+    }
+}
+
 /// A bundle requiring a version of an installed bundle that this node does
 /// not have is refused before any other blob, naming the installed version.
 #[tokio::test(flavor = "multi_thread")]

@@ -398,10 +398,8 @@ fn refuse_undeclared_kind(
     manifest: &BundleManifest,
 ) -> Result<(), LaneRefusal> {
     let declared = manifest
-        .uses_kinds
-        .iter()
-        .chain(manifest.requires_kinds.iter())
-        .chain(manifest.provides_kinds.iter())
+        .needed_kind_names()
+        .chain(manifest.provides_kinds.iter().map(String::as_str))
         .any(|declared| declared == kind);
     if declared {
         Ok(())
