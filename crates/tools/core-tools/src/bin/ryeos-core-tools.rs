@@ -1990,6 +1990,102 @@ mod tests {
     }
 
     #[test]
+    fn bundle_verify_excludes_a_laned_bundle_that_boot_skips_from_dependency_roots() {
+        let (node, source) = node_and_source();
+        let publisher = SigningKey::generate(&mut OsRng);
+        ryeos_engine::test_support::pin_signer(
+            node.path(),
+            &publisher.verifying_key(),
+            "publisher",
+            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerScope::everywhere(),
+        );
+        let node_key = lillux::crypto::load_signing_key(
+            &node.path().join(".ai/node/identity/private_key.pem"),
+        )
+        .unwrap();
+
+        let base = node.path().join(".ai/bundles/base");
+        let pulled = node.path().join(".ai/bundles/pulled");
+        let lane = ryeos_engine::trust::BundleLane::publication(
+            "a".repeat(64),
+            "b".repeat(64),
+            "c".repeat(64),
+            "1.0.0",
+        );
+        let registrations = node.path().join(".ai/node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        for (name, provided_kind, bundle, lane) in [
+            ("base", "config", base.clone(), None),
+            ("pulled", "pulled-kind", pulled.clone(), Some(lane)),
+        ] {
+            let schema_dir = bundle.join(".ai/node/engine/kinds").join(provided_kind);
+            std::fs::create_dir_all(&schema_dir).unwrap();
+            let schema = format!(
+                "location:\n  directory: {provided_kind}\neffective_trust:\n  include_references: false\nresolution: []\nformats:\n  - extensions: [\".yaml\", \".yml\"]\n    parser: parser:ryeos/core/yaml/yaml\n    signature:\n      prefix: \"#\"\ncomposer: handler:ryeos/core/identity\ncomposed_value_contract:\n  root_type: mapping\n  required: {{}}\n"
+            );
+            std::fs::write(
+                schema_dir.join(format!("{provided_kind}.kind-schema.yaml")),
+                lillux::signature::sign_content(&schema, &publisher, "#", None),
+            )
+            .unwrap();
+            let manifest = format!(
+                "name: {name}\nversion: \"1.0.0\"\nprovides_kinds: [{provided_kind}]\nrequires_kinds: []\nuses_kinds: []\n"
+            );
+            std::fs::write(
+                bundle.join(".ai/manifest.yaml"),
+                lillux::signature::sign_content(&manifest, &publisher, "#", None),
+            )
+            .unwrap();
+
+            let mut registration = serde_json::json!({ "kind": "node", "path": &bundle });
+            if let Some(lane) = lane {
+                registration["lane"] = serde_json::to_value(lane).unwrap();
+            }
+            let yaml = serde_yaml::to_string(&registration).unwrap();
+            std::fs::write(
+                registrations.join(format!("{name}.yaml")),
+                lillux::signature::sign_content(&yaml, &node_key, "#", None),
+            )
+            .unwrap();
+        }
+        std::fs::create_dir_all(source.path().join(".ai")).unwrap();
+        std::fs::write(
+            source.path().join(".ai/manifest.source.yaml"),
+            "name: extra\nversion: \"1.0.0\"\nrequires_kinds: [pulled-kind]\nuses_kinds: []\n",
+        )
+        .unwrap();
+
+        let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(node.path()).unwrap();
+        let loader = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+            app_root: node.path(),
+            trust_store: &trust_store,
+        };
+        let (loaded, skipped) = loader.load_bundle_section_reporting_skipped().unwrap();
+        assert_eq!(
+            loaded.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            vec!["base"]
+        );
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].name, "pulled");
+        assert_eq!(skipped[0].code, "publication_lane_policy_unavailable");
+        // R-35: boot skipping it must not erase its registration or lane.
+        let registered = loader.load_registrations().unwrap();
+        assert!(
+            registered
+                .iter()
+                .any(|record| record.name == "pulled" && record.lane.is_some()),
+            "raw registrations: {registered:?}"
+        );
+
+        let roots = bundle_verify_dependency_roots(source.path(), Vec::new(), node.path()).unwrap();
+        let base = base.canonicalize().unwrap();
+        let pulled = pulled.canonicalize().unwrap();
+        assert!(roots.contains(&base), "dependency roots: {roots:?}");
+        assert!(!roots.contains(&pulled), "dependency roots: {roots:?}");
+    }
+
+    #[test]
     fn authorize_client_stdin_contract_carries_transition_authority() {
         let params: AuthorizeClientStdinParams = serde_json::from_value(serde_json::json!({
             "public_key": "ZmFrZQ==",
