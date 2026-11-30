@@ -1594,6 +1594,13 @@ impl ProviderConfig {
             let profile_context = format!("{context} profile {}", profile.name);
             resolved.validate_cache_marks_route(&profile_context)?;
             resolved.validate_cache_included_in_input_tariff(&profile_context)?;
+            if let Some(tool_choice) = resolved
+                .schemas
+                .as_ref()
+                .and_then(|schemas| schemas.tool_choice.as_ref())
+            {
+                tool_choice.validate(&profile_context)?;
+            }
             if let Some(image_input) = &profile.image_input {
                 image_input.validate(&format!("{context} profile {}", profile.name))?;
             }
@@ -3494,6 +3501,41 @@ mod shipped_provider_config_tests {
                 .validate(&format!(" for shipped model {model}"))
                 .unwrap_or_else(|error| panic!("invalid shipped DeepSeek config: {error:#}"));
         }
+    }
+
+    #[test]
+    fn a_profile_tool_choice_form_is_validated_at_load() {
+        let mut value: serde_json::Value = serde_yaml::from_str(include_str!(
+            "../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/zen.yaml"
+        ))
+        .expect("shipped Zen provider YAML");
+        let provider: ProviderConfig =
+            serde_json::from_value(value.clone()).expect("shipped Zen provider config");
+        provider
+            .validate("")
+            .expect("the shipped profiles' forms load");
+
+        let profile = value["profiles"]
+            .as_array_mut()
+            .and_then(|profiles| profiles.iter_mut().find(|p| p["name"] == "anthropic"))
+            .expect("the shipped anthropic profile");
+        profile["schemas"]["tool_choice"]["named"] =
+            serde_json::json!({"tool_choice": {"type": "tool", "name": "lookup"}});
+        let provider: ProviderConfig = serde_json::from_value(value.clone()).unwrap();
+        let error = provider.validate("").unwrap_err().to_string();
+        assert!(error.contains("profile anthropic"), "{error}");
+        assert!(error.contains("schemas.tool_choice.named"), "{error}");
+
+        let profile = value["profiles"]
+            .as_array_mut()
+            .and_then(|profiles| profiles.iter_mut().find(|p| p["name"] == "anthropic"))
+            .unwrap();
+        profile["schemas"]["tool_choice"]["named"] = serde_json::json!("required");
+        let provider: ProviderConfig = serde_json::from_value(value).unwrap();
+        assert!(
+            provider.validate("").is_err(),
+            "a bare string is not a fragment"
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T22:17:28Z:2920274db9fabd64f2385ce792b04edfc3f537308427e34f8882726f2a8c836e:I/ROzztDa397+sD78CN9ycK4ZrSc06lq9yj/guJQintIERvAEip4qkRO30Vr4JgE704sFMWGukKbF64KoILrBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-11-30T23:27:00Z:94faa170e61717d7c75e41b1319cf7f76e3f0dce1e0373f339682d2871005f89:EQZm6cQqG+Hbb+8xhp7djWqdhfwQB2g4DeCDDaNL5sMT1zSAeiZzv8NRYfv9J0S6w0NGKWXRGiOdUYcakBCvCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, directives, workflows, prompts]
 version: "2.1.0"
@@ -401,7 +401,8 @@ loads hook policy from the live filesystem.
 
 `tool_choice` says whether a turn must call a tool: `auto` (the default) leaves
 it to the model, `any` requires some call, and any other value names the one
-tool the model must call. `require_tool_after_rejection: true` requires a call
+tool the model must call (so a tool literally named `auto` or `any` cannot be
+required by name). `require_tool_after_rejection: true` requires a call
 on the turn that follows a finish-check rejection; with `tool_choice: auto` that
 turn requires any call, and a named choice stays named. A turn that offers no
 tools (a compaction summary, or a run whose tool calls are used up) requires
