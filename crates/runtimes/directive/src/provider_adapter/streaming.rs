@@ -4999,6 +4999,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
             schemas: Some(SchemasConfig {
                 accounting: None,
                 output_limit: None,
+                tool_choice: None,
                 messages: Some(MessageSchemas {
                     role_map: None,
                     content_key: None,

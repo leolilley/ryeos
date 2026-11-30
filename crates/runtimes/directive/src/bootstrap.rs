@@ -220,6 +220,7 @@ pub fn bootstrap(
         .to_string();
 
     let provider_effects_recorded = header.effects.records_provider_calls();
+    let tool_requirement = header.tool_requirement();
 
     Ok(BootstrapOutput {
         config: BootstrapConfig {
@@ -235,7 +236,7 @@ pub fn bootstrap(
             outputs: header.outputs,
             return_nudge: header.return_nudge,
             plan: header.plan,
-            tool_requirement: header.tool_requirement(),
+            tool_requirement,
             delegates: header.delegates,
             continuation: header.continuation,
             continuation_runtime,
