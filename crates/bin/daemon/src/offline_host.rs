@@ -81,6 +81,20 @@ impl OfflineHost for DaemonOfflineHost<'_> {
         pin_remote(request)
     }
 
+    fn pin_registry(
+        &self,
+        request: ryeos_node::offline_operation::RegistryPinWrite<'_>,
+    ) -> Result<Value> {
+        ryeos_api::registry_pin::apply_registry_pin(request)
+    }
+
+    fn unpin_registry(
+        &self,
+        request: ryeos_node::offline_operation::RegistryUnpin<'_>,
+    ) -> Result<Value> {
+        ryeos_api::registry_pin::apply_registry_unpin(request)
+    }
+
     fn replace_bundle(&self, request: BundleReplace<'_>) -> Result<Value> {
         request
             .state_lock
