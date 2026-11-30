@@ -24,6 +24,10 @@ use ryeos_isolation_protocol::{
     WorkspaceLifecycleOperation,
 };
 
+/// Modes a realization-member command may have on disk: a content tree's
+/// executable, or the large-object store's shared read-only executable.
+const REALIZATION_COMMAND_MODES: [u32; 2] = [0o755, 0o555];
+
 mod authority;
 mod backend;
 mod generation_scope;
@@ -2681,9 +2685,14 @@ impl IsolationRuntime {
         let mode = observed.permission_mode().map_err(|error| {
             refused(format!("inspect realization command member mode: {error}"))
         })?;
-        if mode != 0o755 {
+        // A content tree keeps an executable at 0o755; the large-object
+        // store publishes one shared read-only inode at 0o555. Either is an
+        // executable no one but its owner could have written; any other mode
+        // (a write bit for group or other, setuid, setgid, partial execute) is
+        // refused. The content hash below is checked either way.
+        if !REALIZATION_COMMAND_MODES.contains(&mode) {
             return Err(refused(format!(
-                "realization command member mode is {mode:#o}, expected 0o755"
+                "realization command member mode is {mode:#o}, expected 0o755 or 0o555"
             )));
         }
         let observed_hash = member
@@ -8589,8 +8598,60 @@ mod tests {
                 .bind_admitted_realization_member_command(&mount, Path::new("codex"), &expected)
                 .unwrap_err()
                 .to_string()
-                .contains("expected 0o755")
+                .contains("expected 0o755 or 0o555")
         );
+    }
+
+    #[test]
+    fn a_read_only_large_object_command_binds_and_writable_or_special_modes_do_not() {
+        use lillux::tree_entry::test_support::set_mode;
+
+        let app_root = tempfile::tempdir().unwrap();
+        let backend = resolved_backend();
+        let mut policy = IsolationPolicy::disabled_for_authoring();
+        policy.mode = IsolationMode::Enforce;
+        policy.backend = Some(backend.selection.clone());
+        write_policy(app_root.path(), &policy);
+        let runtime =
+            IsolationRuntime::load_with_backend(app_root.path(), Some(Arc::new(backend))).unwrap();
+
+        let source = app_root.path().join("platform");
+        std::fs::create_dir_all(source.join("rust/bin")).unwrap();
+        let cargo = source.join("rust/bin/cargo");
+        std::fs::write(&cargo, b"exact-cargo").unwrap();
+        let pinned = lillux::PinnedDirectory::open(&source).unwrap().unwrap();
+        let mount = IsolationReadOnlyMountAuthority::new_execution_runtime(
+            source.clone(),
+            PathBuf::from("/ryeos/realizations/platform"),
+            pinned.inherited_descriptor_authority().unwrap(),
+        );
+        let expected = lillux::sha256_hex(b"exact-cargo");
+        let member = Path::new("rust/bin/cargo");
+
+        // The large-object store's shared executable inode.
+        set_mode(&cargo, 0o555).unwrap();
+        let promoted = runtime
+            .bind_admitted_realization_member_command(&mount, member, &expected)
+            .unwrap();
+        assert_eq!(promoted.command().identity().content_hash, expected);
+        // Read-only, but not the exact pinned bytes: still refused.
+        assert!(
+            runtime
+                .bind_admitted_realization_member_command(&mount, member, &"0".repeat(64))
+                .is_err()
+        );
+
+        for mode in [0o775, 0o757, 0o4755, 0o2755, 0o554, 0o744] {
+            set_mode(&cargo, mode).unwrap();
+            let refusal = runtime
+                .bind_admitted_realization_member_command(&mount, member, &expected)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refusal.contains("expected 0o755 or 0o555"),
+                "{mode:#o}: {refusal}"
+            );
+        }
     }
 
     #[cfg(unix)]
