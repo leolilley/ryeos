@@ -261,7 +261,7 @@ impl SecretFloorReport {
             matching: "exact".to_owned(),
             minimum_matched_bytes: minimum as u64,
             note: format!(
-                "the match is an equality match on secret values of at least {minimum} bytes, in raw, JSON-escaped or ASCII-escaped form: a reader who controls answer text can confirm a guessed secret, so the floor protects high-entropy secrets only; encoded, hashed, split or shortened values, shorter secrets and values the node does not hold are not matched; in an event or stream record every matched secret is replaced by the fixed marker {marker}, and a stored thread event or snapshot that holds one is refused to a raw read; the operator's own answers are never filtered"
+                "the match is an equality match on secret values of at least {minimum} bytes, in raw, JSON-escaped or ASCII-escaped form: a reader who controls answer text can confirm a guessed secret, so the floor protects high-entropy secrets only; encoded, hashed, split or shortened values, shorter secrets and values the node does not hold are not matched; in an event or stream record every matched secret is replaced by the fixed marker {marker}; matching is per record, so a secret streamed across two records, part in each, is not matched; and a stored thread event or snapshot that holds one is refused to a raw read; the operator's own answers are never filtered"
             ),
         }
     }
@@ -1269,6 +1269,7 @@ mod tests {
             "encoded, hashed, split or shortened",
             "values the node does not hold",
             "replaced by the fixed marker [withheld]",
+            "matching is per record, so a secret streamed across two records",
             "refused to a raw read",
             "operator's own answers are never filtered",
         ] {
