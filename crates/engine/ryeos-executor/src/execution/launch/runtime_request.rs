@@ -782,6 +782,12 @@ impl ReleaseTestimony for ManagedReleaseError {
     fn cleanup_is_settled(&self) -> bool {
         matches!(self, Self::Release(error) if error.cleanup_is_settled())
     }
+    fn target_not_executed(&self) -> Option<&lillux::TargetNotExecuted> {
+        match self {
+            Self::Release(error) => error.target_not_executed(),
+            Self::IncompleteOccupancyContract => None,
+        }
+    }
 }
 
 impl HeldProcess for ManagedHeld {

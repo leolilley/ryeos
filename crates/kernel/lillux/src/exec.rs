@@ -168,8 +168,10 @@ struct TargetNotExecutedSchema {
     max_diagnostic_bytes: usize,
 }
 
-/// The trusted launcher's statement that the target was never executed:
-/// Lillux's own child failed at `stage` before or at `execve`.
+/// The statement that the target was never executed: from the trusted
+/// launcher's status document (Lillux's own sandbox child failed at `stage`
+/// before or at `execve`), or from Lillux's own failed `Command::spawn` on the
+/// direct path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetNotExecuted {
     pub stage: crate::LinuxSandboxLaunchStage,
@@ -7127,6 +7129,12 @@ impl AttachmentReleaseError {
     pub fn cleanup_is_settled(&self) -> bool {
         self.cleanup_is_settled
     }
+
+    /// Lillux's own statement that the released target was never executed:
+    /// its exec failed after release. `None` for every other release failure.
+    pub fn target_not_executed(&self) -> Option<&TargetNotExecuted> {
+        self.result.target_not_executed.as_ref()?.as_ref().ok()
+    }
 }
 
 impl std::fmt::Display for AttachmentReleaseError {
@@ -7377,7 +7385,12 @@ impl ProcessAwaitingAttachment {
                             result: if detail.is_empty() {
                                 result
                             } else {
-                                spawn_failure(Instant::now(), format!("{}{detail}", result.stderr))
+                                let mut failure = spawn_failure(
+                                    Instant::now(),
+                                    format!("{}{detail}", result.stderr),
+                                );
+                                failure.target_not_executed = result.target_not_executed;
+                                failure
                             },
                         })
                     }
@@ -10847,7 +10860,7 @@ fn lib_spawn_with_stdio(
             return Err(spawn_deadline_failure(start));
         }
         Err(e) => {
-            return Err(spawn_failure(start, format!("Failed to spawn: {e}")));
+            return Err(spawn_not_executed(start, &e));
         }
     };
     #[cfg(target_os = "linux")]
@@ -14335,6 +14348,37 @@ pub(crate) fn spawn_failure(start: Instant, reason: impl Into<String>) -> Subpro
         stderr_truncated: false,
         process_creation_busy: None,
     }
+}
+
+/// `Command::spawn` returned an error, so no process of this request ever
+/// executed its program: std reports a failed fork, a failed pre-exec hook
+/// and a failed `execve` alike, only after its close-on-exec pipe shows that
+/// the exec did not happen. This is Lillux's own observation, never a
+/// document the target could write; the stage is `exec` because std does not
+/// separate the hook from `execve`. The diagnostic is operator-side only.
+fn spawn_not_executed(start: Instant, error: &std::io::Error) -> SubprocessResult {
+    let mut failure = spawn_failure(start, format!("Failed to spawn: {error}"));
+    let mut diagnostic: String = error
+        .to_string()
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    if diagnostic.len() > MAX_TARGET_NOT_EXECUTED_DIAGNOSTIC_BYTES {
+        let mut end = MAX_TARGET_NOT_EXECUTED_DIAGNOSTIC_BYTES;
+        while !diagnostic.is_char_boundary(end) {
+            end -= 1;
+        }
+        diagnostic.truncate(end);
+    }
+    failure.target_not_executed = Some(Ok(TargetNotExecuted {
+        stage: crate::LinuxSandboxLaunchStage::Exec,
+        errno: error
+            .raw_os_error()
+            .and_then(|errno| u32::try_from(errno).ok())
+            .unwrap_or(0),
+        diagnostic,
+    }));
+    failure
 }
 
 fn spawn_failure_with_launcher_refusal(start: Instant, diagnostic: String) -> SubprocessResult {
