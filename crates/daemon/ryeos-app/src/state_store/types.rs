@@ -665,3 +665,47 @@ pub enum StopIfAdmissionOpenOutcome {
     PreservedForFollow,
     PreservedForShutdown,
 }
+
+/// One event of a chain named by its chain, sequence and hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChainEventRef {
+    pub chain_root_id: String,
+    pub seq: i64,
+    pub event_hash: String,
+}
+
+/// How a descendant chain of a run is linked to the chain that spawned it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunChainLink {
+    pub parent_chain_root_id: String,
+    pub parent_thread_id: String,
+    /// The relation the runtime link row records (`follow`, `dispatch`, ...).
+    pub relation: String,
+    /// The parent's `child_thread_spawned` event naming the child, when the
+    /// parent chain holds one. `None` when only the runtime link row exists.
+    pub spawned_event: Option<ChainEventRef>,
+}
+
+/// One chain of a run, as [`StateStore::run_chains`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunChainRow {
+    pub chain_root_id: String,
+    /// `None` for the run's root chain.
+    pub link: Option<RunChainLink>,
+    /// The chain's root thread was requested by a principal other than the
+    /// one who requested the run's root chain. Such a chain carries no head
+    /// and no spawn event, and the walk does not descend below it.
+    pub other_owner: bool,
+    /// The chain's highest projected event. `None` when the chain has none,
+    /// and always `None` for a chain with another owner.
+    pub head: Option<ChainEventRef>,
+}
+
+/// Every chain a run produced, breadth-first from the root chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunChains {
+    pub root_chain_id: String,
+    pub chains: Vec<RunChainRow>,
+    /// The walk stopped at its chain limit with chains still unread.
+    pub truncated: bool,
+}

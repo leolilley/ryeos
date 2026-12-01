@@ -239,6 +239,11 @@ pub struct HandlerContext {
     /// is never request input, and it carries no signed key.
     #[serde(skip)]
     minted_session_grant: Option<MintedSessionGrant>,
+    /// The bounds the invoked service's signed item declares for its handler.
+    /// Set only by the executor from the verified item; never request input
+    /// and never serialized.
+    #[serde(skip)]
+    service_limits: crate::service_registry::ServiceLimits,
 }
 
 /// The grant a live browser session was minted with.
@@ -268,6 +273,7 @@ impl HandlerContext {
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
+            service_limits: crate::service_registry::ServiceLimits::default(),
         }
     }
 
@@ -294,6 +300,7 @@ impl HandlerContext {
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
+            service_limits: crate::service_registry::ServiceLimits::default(),
         }
     }
 
@@ -321,6 +328,7 @@ impl HandlerContext {
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
+            service_limits: crate::service_registry::ServiceLimits::default(),
         }
     }
 
@@ -349,6 +357,7 @@ impl HandlerContext {
             original_execution_budget: None,
             task_scope: None,
             minted_session_grant: None,
+            service_limits: crate::service_registry::ServiceLimits::default(),
         }
     }
 
@@ -442,6 +451,20 @@ impl HandlerContext {
 
     pub fn task_scope(&self) -> Option<&HandlerTaskScope> {
         self.task_scope.as_ref()
+    }
+
+    /// Install the bounds the invoked service's signed item declares.
+    pub fn with_service_limits(mut self, limits: crate::service_registry::ServiceLimits) -> Self {
+        self.service_limits = limits;
+        self
+    }
+
+    /// The named bound the invoked service's signed item declares. A handler
+    /// that needs a bound its item does not declare cannot run.
+    pub fn service_limit(&self, name: &str) -> Result<u64, HandlerError> {
+        self.service_limits.get(name).ok_or_else(|| {
+            HandlerError::Internal(format!("the service definition declares no `{name}` limit"))
+        })
     }
 
     pub fn recorded_service_root_id(&self) -> Option<&str> {
@@ -763,6 +786,9 @@ impl HandlerContext {
         // A nested execution receives its own lifecycle root. The parent
         // service's append authority must never cross that boundary.
         narrowed.recorded_service_root_id = None;
+        // The bounds belong to the service that was invoked, not to whatever
+        // the nested execution runs.
+        narrowed.service_limits = crate::service_registry::ServiceLimits::default();
         narrowed.validate_execution_authority(
             &narrowed.fingerprint,
             &narrowed.scopes,

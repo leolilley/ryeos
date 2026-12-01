@@ -180,6 +180,51 @@ pub fn requires_compiled_service_handler(composed: &Value) -> Result<bool> {
     }
 }
 
+/// The bounds a signed service item declares for its own handler under
+/// `limits`: each a name and a positive integer. The executor hands them to
+/// the handler with its context, so a bound is part of the signed definition
+/// and no request can raise it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServiceLimits(std::collections::BTreeMap<String, u64>);
+
+impl ServiceLimits {
+    /// Limits holding exactly `bounds`, for handler tests that call a handler
+    /// without its signed item.
+    pub fn from_bounds<'a>(bounds: impl IntoIterator<Item = (&'a str, u64)>) -> Self {
+        Self(
+            bounds
+                .into_iter()
+                .map(|(name, bound)| (name.to_owned(), bound))
+                .collect(),
+        )
+    }
+
+    /// The named bound, or `None` when the item declares no such bound.
+    pub fn get(&self, name: &str) -> Option<u64> {
+        self.0.get(name).copied()
+    }
+}
+
+/// Extract `limits` from a verified service item's metadata. Absent means the
+/// item declares no bound; anything other than a mapping of positive
+/// integers is refused.
+pub fn extract_service_limits(metadata_extra: &HashMap<String, Value>) -> Result<ServiceLimits> {
+    let Some(value) = metadata_extra.get("limits") else {
+        return Ok(ServiceLimits::default());
+    };
+    let Value::Object(map) = value else {
+        anyhow::bail!("service YAML field 'limits' must be a mapping");
+    };
+    let mut limits = std::collections::BTreeMap::new();
+    for (name, bound) in map {
+        let bound = bound.as_u64().filter(|bound| *bound > 0).ok_or_else(|| {
+            anyhow::anyhow!("service YAML limit '{name}' must be a positive integer")
+        })?;
+        limits.insert(name.clone(), bound);
+    }
+    Ok(ServiceLimits(limits))
+}
+
 /// Whether a verified service invocation should create a durable lifecycle
 /// thread. Auditability remains the secure default.
 pub fn extract_record_thread(metadata_extra: &HashMap<String, Value>) -> Result<bool> {

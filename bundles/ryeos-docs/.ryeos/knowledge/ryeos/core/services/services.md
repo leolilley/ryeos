@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:c448d6e76a4fe6946763969e07725589dc9cef70ddda8fd3b872cf65a07afc2f:B65ajELmYPbUwoteRR19niSnpi9Oqhb4O/+u72kMFqEygWrRxIkYnFWZXb5C0Y9srCFGWeZsj1AQFltRnHpDDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T01:42:31Z:bd2b820bbfe68524dffb7773d0a28f62aa5dd6a69d5b0ead18ac8a8b873af48e:bUoMusi7aaRQ2jg5nGcKh0fsVgmbCRoKaRnoOqGIt1B5soMcR6MsyPGY7VrCh+BQFDPayDvXi8auWVahG3wHDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -223,6 +223,7 @@ The `threads/*`, `events/*` and `commands/*` services below are shipped by the c
 |---|---|---|
 | `threads/children` | `threads.children` | none |
 | `threads/chain` | `threads.chain` | none |
+| `threads/run_chains` | `threads.run_chains` | none |
 | `threads/cancel` | `threads.cancel` | route-backed control surface |
 | `events/replay` | `events.replay` | none |
 | `events/chain_replay` | `events.chain_replay` | none |
@@ -234,6 +235,16 @@ The `threads/*`, `events/*` and `commands/*` services below are shipped by the c
 | `scheduler/resume` | `scheduler.resume` | `ryeos.execute.service.scheduler/resume` |
 | `scheduler/reauthorize` | `scheduler.reauthorize` | `ryeos.execute.service.scheduler/reauthorize` |
 | `scheduler/show_fires` | `scheduler.show_fires` | `ryeos.execute.service.scheduler/show_fires` |
+
+`threads/run_chains` lists every chain of a run the caller owns: the root
+chain and each followed or spawned child chain at any depth, each with its
+head, its parent link and whether that link is backed by a signed
+`child_thread_spawned` event (`signed`) or only by the runtime link
+(`link_only`). A descendant chain with a different owner is listed withheld,
+ids only, and not walked. The walk stops at the service's own signed
+`limits.max_chains` and says `truncated`; a request cannot raise it. A
+service item may declare such positive-integer `limits`; its handler reads
+them and refuses to run when one it needs is absent.
 
 Scheduler support is a node/runtime surface, not part of HTTP route
 handling. Schedules are represented as signed node config records under

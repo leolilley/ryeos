@@ -1038,6 +1038,11 @@ class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["require_owner("]
 
+[services."threads/run_chains"]
+class = "owner_filtered"
+handler_fns = ["handle"]
+filter = ["require_owner("]
+
 [services."threads/set_facet"]
 class = "owner_filtered"
 handler_fns = ["handle"]
