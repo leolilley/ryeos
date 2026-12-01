@@ -299,7 +299,9 @@ struct FollowTree {
 /// it shows the parent suspended, the child completed under a `follow` edge
 /// and the successor completed under a `continued` edge. While members are
 /// still moving the read may answer the tree absent; that is retried, never
-/// asserted on.
+/// asserted on. A member can still be written after its status is final, so
+/// the tree counts as settled only once two reads in a row carry the same
+/// revision.
 async fn settled_follow_tree(w: &mut World) -> FollowTree {
     let (status, body) = execute_as(
         &w.h,
@@ -326,16 +328,23 @@ async fn settled_follow_tree(w: &mut World) -> FollowTree {
         .to_owned();
 
     let deadline = Instant::now() + Duration::from_secs(120);
+    let mut last_revision: Option<String> = None;
     loop {
         let (status, body) = tree_as(&*w, &w.p1, json!({"thread_id": parent})).await;
         if status == StatusCode::OK {
+            let current = revision(&body);
+            let unchanged = last_revision.as_deref() == Some(current.as_str());
+            last_revision = Some(current);
             let rows = rows(status, &body);
             let settled = rows
                 .iter()
                 .all(|row| matches!(row["status"].as_str(), Some("completed" | "continued")));
             let child = rows.iter().find(|row| relation(row) == "follow");
             let successor = rows.iter().find(|row| relation(row) == "continued");
-            if settled && let (Some(child), Some(successor)) = (child, successor) {
+            if settled
+                && unchanged
+                && let (Some(child), Some(successor)) = (child, successor)
+            {
                 return FollowTree {
                     parent,
                     child: thread_id(child).to_owned(),
