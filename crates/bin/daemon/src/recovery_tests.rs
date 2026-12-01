@@ -1315,7 +1315,9 @@ async fn a_resume_whose_launch_record_names_no_covering_authority_settles_as_reb
         .state_store
         .seed_launch_metadata(
             thread,
-            &RuntimeLaunchMetadata::default().with_resume_context(projectless_resume()),
+            &RuntimeLaunchMetadata::default()
+                .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor)
+                .with_resume_context(projectless_resume()),
         )
         .unwrap();
 
