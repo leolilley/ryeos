@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:08:36Z:a42a13242f5c6225bada00cacc8fad93ab63ab2cc2e41656ede884079540d1cd:ohYe67tvyJbd8qIg7IIs0LbLvlIE6EOUguSU2bO705aAmk71qL5jzTrlMBv+1sNfIapo5W31L1qfN81M8H0PDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T08:42:31Z:a42a13242f5c6225bada00cacc8fad93ab63ab2cc2e41656ede884079540d1cd:ohYe67tvyJbd8qIg7IIs0LbLvlIE6EOUguSU2bO705aAmk71qL5jzTrlMBv+1sNfIapo5W31L1qfN81M8H0PDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # RyeOS Codex
 
 First-class signed integration for hosting the pinned Codex App Server on a

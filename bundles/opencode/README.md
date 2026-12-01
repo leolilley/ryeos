@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:08:37Z:db033bd718f34491714a6cf633eb9e0945c03da8296eab5e01f3cafe628db3e0:Pp1pkGQPInSpG0nHxasWRUXtEMJeky0FfPRCxtlpZ4toUNtXCbkzY3b8Mir3D+CK5TRMSWbC+LFZOmdcpT6lAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T08:42:31Z:db033bd718f34491714a6cf633eb9e0945c03da8296eab5e01f3cafe628db3e0:Pp1pkGQPInSpG0nHxasWRUXtEMJeky0FfPRCxtlpZ4toUNtXCbkzY3b8Mir3D+CK5TRMSWbC+LFZOmdcpT6lAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # RyeOS OpenCode
 
 Provider data for hosting a pinned OpenCode server through RyeOS's generic

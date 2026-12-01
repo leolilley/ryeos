@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:08:37Z:c0dc9f7042adc4d6ff74bda387c540f1af867ed660aa6732b90bedcc79511704:SlAg3k9ZnzQfJnDFC/PTRT2Njf4sLukRzgOmmNqkx0a7mkirhPSkrRgRQDIeX26MwNx3Ue3iUH2Vp4KSX7N9BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T08:42:31Z:c0dc9f7042adc4d6ff74bda387c540f1af867ed660aa6732b90bedcc79511704:SlAg3k9ZnzQfJnDFC/PTRT2Njf4sLukRzgOmmNqkx0a7mkirhPSkrRgRQDIeX26MwNx3Ue3iUH2Vp4KSX7N9BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/work/approval-history
 version: "1.0.0"

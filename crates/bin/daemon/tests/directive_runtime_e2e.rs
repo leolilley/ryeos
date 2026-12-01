@@ -12,6 +12,9 @@
 //! P3b.3 — root semantics pin re-asserted vs real spawn (this file).
 //! P3b.4 / P3b.5 — tool-call round-trip + cap-denial (follow-on).
 
+#[path = "common/fanout_budget.rs"]
+mod fanout_budget;
+
 use ryeosd::test_support as common;
 
 use std::path::Path;
@@ -22,6 +25,13 @@ use common::fast_fixture::{
 };
 use common::mock_provider::{MockProvider, MockResponse, MockToolCallSpec};
 use lillux::crypto::SigningKey;
+
+use fanout_budget::{
+    LedgerAccount, LedgerAttempt, fanout_children, fanout_receipt_after_one_resume,
+    is_terminal_status, launch_fanout_at_limit, plant_fanout_child_directive, plant_fanout_graph,
+    plant_hard_budget_mock_provider, plant_model_routing, read_fanout_ledger,
+    wait_for_fanout_children,
+};
 
 /// Plant the `model-providers/mock` config under
 /// `<root>/.ryeos/config/ryeos-runtime/model-providers/mock.yaml`.
@@ -71,21 +81,6 @@ fn register_mock_provider_bundle(
         fixture,
         |bundle_root| plant_mock_provider(bundle_root, mock_base_url, &fixture.publisher),
     )
-}
-
-/// Plant `model_routing` mapping `tier: general` to provider `mock`.
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ryeos/config/ryeos-runtime");
-    std::fs::create_dir_all(&dir)?;
-    let body = r#"tiers:
-  general:
-    provider: mock
-    model: mock-model
-    context_window: 200000
-"#;
-    let signed = lillux::signature::sign_content(body, signer, "#", None);
-    std::fs::write(dir.join("model_routing.yaml"), signed)?;
-    Ok(())
 }
 
 /// Plant a directive at `<root>/.ryeos/directives/<rel>.md`. The body
@@ -1921,55 +1916,6 @@ async fn e2e_directive_rebind_on_a_running_thread_is_not_applied() {
 
 // ── Hard budget: reserve → issue → settle through the daemon ledger ────
 
-/// Mock provider carrying a signed spend authority: a
-/// `DerivedWorstCaseCharge` tariff at $2/$10 per million plus the
-/// output-limit contract the derived certificate requires. Worst case at
-/// context 200_000 and the default output ceiling 32_768:
-/// `0.4 + 0.32768 = $0.72768` reserved per attempt.
-fn plant_hard_budget_mock_provider(
-    root: &Path,
-    mock_base_url: &str,
-    signer: &SigningKey,
-) -> anyhow::Result<()> {
-    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
-    std::fs::create_dir_all(&dir)?;
-    let body = format!(
-        r#"family: chat_completions
-transport:
-  kind: remote_http
-  base_url: "{mock_base_url}"
-body_template:
-  model: "{{model}}"
-  messages: "{{messages}}"
-  tools: "{{tools}}"
-  stream: "{{stream}}"
-auth: {{}}
-headers: {{}}
-schemas:
-  streaming:
-    mode: delta_merge
-  output_limit: {{path: max_tokens, semantics: provider_native_output_tokens}}
-pricing:
-  input_per_million: "2"
-  output_per_million: "10"
-spend_authority:
-  billing_principal: e2e-mock
-  credential_authority_generation: gen-1
-  pricing_contract_subject: e2e-mock-2026-07
-  tariff:
-    schema_version: 1
-    currency: usd
-    pricing_generation: e2e-2026-07
-    input_per_million: "2"
-    output_per_million: "10"
-    covered_dimensions: [input_tokens, output_tokens]
-"#
-    );
-    let signed = lillux::signature::sign_content(&body, signer, "#", None);
-    std::fs::write(dir.join("mock.yaml"), signed)?;
-    Ok(())
-}
-
 /// `plant_directive` plus an authored hard spend limit (canonical decimal
 /// string, per the fixed-point cut).
 fn plant_directive_with_spend_limit(
@@ -2187,153 +2133,6 @@ async fn e2e_hard_budget_reserves_settles_and_denies_via_daemon_ledger() {
 
 // ── Hard budget: a fan-out shares the root's limit ─────────────────────
 
-/// A directive with no limits of its own and no inputs: whatever allowance it
-/// has comes from the run that launched it.
-fn plant_fanout_child_directive(
-    root: &Path,
-    name: &str,
-    signer: &SigningKey,
-) -> anyhow::Result<()> {
-    let dir = root.join(".ryeos/directives");
-    std::fs::create_dir_all(&dir)?;
-    let body = format!(
-        r#"---
-name: {name}
-category: ""
-description: "fan-out budget e2e child"
-model:
-  tier: general
----
-Do the work.
-"#
-    );
-    let signed = lillux::signature::sign_content(&body, signer, "<!--", Some("-->"));
-    std::fs::write(dir.join(format!("{name}.md")), signed)?;
-    Ok(())
-}
-
-/// A graph whose one node follows a directive child per item, all launched
-/// at once, under an authored hard spend limit. The graph runtime does not
-/// pay providers itself; its paid descendants charge the graph run's budget.
-fn plant_fanout_graph(
-    root: &Path,
-    graph: &str,
-    child: &str,
-    spend_usd: &str,
-    signer: &SigningKey,
-) -> anyhow::Result<()> {
-    let dir = root.join(".ryeos/graphs");
-    std::fs::create_dir_all(&dir)?;
-    let body = format!(
-        r#"category: test
-version: "1.0.0"
-requires:
-  capabilities:
-    declared:
-      - ryeos.execute.directive.{child}
-limits:
-  spend_usd: "{spend_usd}"
-config:
-  start: fan
-  max_steps: 100
-  on_error: continue
-  config_schema:
-    type: object
-    required: [items]
-    properties:
-      items: {{type: array}}
-  nodes:
-    fan:
-      node_type: action
-      over: "${{inputs.items}}"
-      as: item
-      parallel: true
-      max_concurrency: 4
-      follow: true
-      action:
-        item_id: "directive:{child}"
-        ref_bindings:
-          model: "directive:{child}"
-        params: {{}}
-      collect: results
-      collect_threads: result_threads
-      next:
-        type: unconditional
-        to: done
-    done:
-      node_type: return
-"#
-    );
-    let signed = lillux::signature::sign_content(&body, signer, "#", None);
-    std::fs::write(dir.join(format!("{graph}.yaml")), signed)?;
-    Ok(())
-}
-
-/// One provider attempt in the accounting ledger.
-/// The fan-out's child threads, as the daemon lists them.
-async fn fanout_children(h: &DaemonHarness) -> Vec<common::ListedThread> {
-    h.list_threads(200)
-        .await
-        .expect("list threads")
-        .into_iter()
-        .filter(|thread| thread.item_ref.contains("fanout_child"))
-        .collect()
-}
-
-#[derive(Debug, Clone)]
-struct LedgerAttempt {
-    thread_id: String,
-    execution_budget_id: String,
-    state: String,
-    reserved_nanos: i64,
-    charge_nanos: Option<i64>,
-}
-
-/// One budget account row: `(account_kind, execution_budget_id, limit, committed, held)`.
-type LedgerAccount = (String, String, Option<i64>, i64, i64);
-
-fn read_fanout_ledger(h: &DaemonHarness) -> (Vec<LedgerAttempt>, Vec<LedgerAccount>) {
-    let db = h
-        .state_path
-        .join(ryeos_engine::AI_DIR)
-        .join("state")
-        .join(ryeos_app::accounting_db::ACCOUNTING_DB_FILENAME);
-    ryeos_app::test_support::read_existing_accounting(&db, |connection| {
-        let mut attempts = connection.prepare(
-            "SELECT thread_id, execution_budget_id, state, reserved_usd_nanos, \
-             budget_charge_usd_nanos FROM provider_attempt_reservation \
-             ORDER BY created_at_ms",
-        )?;
-        let attempts = attempts
-            .query_map([], |row| {
-                Ok(LedgerAttempt {
-                    thread_id: row.get(0)?,
-                    execution_budget_id: row.get(1)?,
-                    state: row.get(2)?,
-                    reserved_nanos: row.get(3)?,
-                    charge_nanos: row.get(4)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut accounts = connection.prepare(
-            "SELECT account_kind, execution_budget_id, limit_usd_nanos, \
-             committed_usd_nanos, held_usd_nanos FROM budget_account",
-        )?;
-        let accounts = accounts
-            .query_map([], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok((attempts, accounts))
-    })
-}
-
 /// A run with a finite hard spend limit fans out four model-thread children.
 /// The children share the root's allowance: together they never reserve or
 /// charge past it, the ones that cannot reserve are refused before any
@@ -2390,7 +2189,9 @@ async fn a_fan_out_shares_the_roots_spend_limit() {
         project.path(),
         "fanout_root",
         "fanout_child",
-        "1",
+        Some("1"),
+        4,
+        &[],
         &fixture.publisher,
     )
     .expect("plant fan-out graph");
@@ -2578,6 +2379,307 @@ async fn a_fan_out_shares_the_roots_spend_limit() {
             .iter()
             .all(|a| child_ids.contains(a.thread_id.as_str())),
         "every ledger attempt belongs to a fan-out child: {attempts:#?}"
+    );
+
+    drop(project);
+    drop(mock);
+}
+
+// ── Hard budget: a cohort at its shared limit stops launching ──────────
+
+/// Six children share a $1 limit that holds one worst-case reservation
+/// ($0.72768), launched through a window of width 2. While the first launched
+/// child holds the only reservation, its launched sibling is refused by the
+/// shared ledger. That refusal halts the cohort: the four members still
+/// waiting for a window slot are never launched — each ends `cancelled` with
+/// outcome `budget_exhausted` and no provider contact — while the running
+/// child is left to finish. The parent graph resumes exactly once, with the
+/// halted members counted in its fan-out receipt.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fan_out_at_its_limit_stops_launching() {
+    const LIMIT_NANOS: i64 = 1_000_000_000;
+    const CHILDREN: usize = 6;
+    const WIDTH: u32 = 2;
+
+    let (mut h, mock, project) = launch_fanout_at_limit(CHILDREN, WIDTH, |_| {}).await;
+
+    // While the first launched child holds the only reservation, every other
+    // member settles: the refused sibling and the four halted members.
+    wait_for_fanout_children(
+        &mut h,
+        CHILDREN,
+        "the refused sibling never halted the cohort",
+        |listed| {
+            listed
+                .iter()
+                .filter(|t| is_terminal_status(&t.status))
+                .count()
+                >= CHILDREN - 1
+        },
+    )
+    .await;
+    assert_eq!(
+        mock.captured_bodies().await.len(),
+        1,
+        "only the child holding the reservation may contact the provider"
+    );
+
+    mock.release_responses();
+    let listed = wait_for_fanout_children(&mut h, CHILDREN, "children never settled", |listed| {
+        listed.iter().all(|t| is_terminal_status(&t.status))
+    })
+    .await;
+
+    let (attempts, accounts) = read_fanout_ledger(&h);
+    let denied: Vec<&LedgerAttempt> = attempts
+        .iter()
+        .filter(|a| a.state == "reservation_denied")
+        .collect();
+    assert_eq!(
+        denied.len(),
+        1,
+        "exactly one reservation is refused before the cohort halts: {attempts:#?}"
+    );
+    assert_eq!(
+        read_denial_reasons(&h),
+        vec![Some("insufficient_budget".to_string())],
+        "the halting refusal is the shared execution budget's"
+    );
+    let attempted: std::collections::BTreeSet<&str> =
+        attempts.iter().map(|a| a.thread_id.as_str()).collect();
+    assert_eq!(
+        attempted.len(),
+        WIDTH as usize,
+        "only the members launched before the halt reach the ledger: {attempts:#?}"
+    );
+    assert_eq!(
+        mock.captured_bodies().await.len(),
+        1,
+        "no member launched after the refusal contacts the provider"
+    );
+
+    // Settled plus still-reserved spend stays within the shared limit.
+    let charged: i64 = attempts.iter().filter_map(|a| a.charge_nanos).sum();
+    let still_reserved: i64 = attempts
+        .iter()
+        .filter(|a| matches!(a.state.as_str(), "reserved" | "issued"))
+        .map(|a| a.reserved_nanos)
+        .sum();
+    assert!(
+        charged > 0,
+        "the admitted child settled a charge: {attempts:#?}"
+    );
+    assert!(
+        charged + still_reserved <= LIMIT_NANOS,
+        "the cohort spent past the shared limit: {attempts:#?}"
+    );
+    for (kind, _, limit, committed, held) in &accounts {
+        if kind == "execution" {
+            assert_eq!(*limit, Some(LIMIT_NANOS), "{accounts:#?}");
+            assert!(committed + held <= LIMIT_NANOS, "{accounts:#?}");
+        }
+    }
+
+    // The launched pair: one completed, one refused by the shared ledger.
+    assert_eq!(
+        listed.iter().filter(|t| t.status == "completed").count(),
+        1,
+        "{listed:#?}"
+    );
+    assert_eq!(
+        listed.iter().filter(|t| t.status == "failed").count(),
+        1,
+        "{listed:#?}"
+    );
+    assert_eq!(
+        denied[0].thread_id,
+        listed
+            .iter()
+            .find(|t| t.status == "failed")
+            .expect("refused child")
+            .thread_id,
+        "the failed child is the one the ledger refused"
+    );
+
+    // The halted members never launched and say why.
+    let halted: Vec<&common::ListedThread> =
+        listed.iter().filter(|t| t.status == "cancelled").collect();
+    assert_eq!(halted.len(), CHILDREN - WIDTH as usize, "{listed:#?}");
+    for member in halted {
+        assert!(
+            !attempted.contains(member.thread_id.as_str()),
+            "a halted member reached the ledger: {member:#?}; {attempts:#?}"
+        );
+        let record = h
+            .get_thread(&member.thread_id)
+            .await
+            .expect("get_thread")
+            .expect("thread exists");
+        assert_eq!(
+            record.pointer("/result/outcome_code"),
+            Some(&serde_json::json!("budget_exhausted")),
+            "a halted member ends with outcome budget_exhausted: {record:#}"
+        );
+        assert_eq!(
+            record.pointer("/result/error/code"),
+            Some(&serde_json::json!("budget_exhausted")),
+            "a halted member carries the typed budget_exhausted failure: {record:#}"
+        );
+    }
+
+    // The parent graph resumes exactly once, and its fan-out receipt counts
+    // the halted members apart from the other failures.
+    let fan_receipt = fanout_receipt_after_one_resume(&mut h).await;
+    assert_eq!(
+        fan_receipt["budget_exhausted"],
+        serde_json::json!(CHILDREN - WIDTH as usize),
+        "{fan_receipt:#?}"
+    );
+    assert_eq!(
+        fan_receipt["failed"],
+        serde_json::json!(CHILDREN - 1),
+        "{fan_receipt:#?}"
+    );
+
+    drop(project);
+    drop(mock);
+}
+
+/// A fan-out child with its own spend limit, below one worst-case
+/// reservation on the hard-budget mock route ($0.72768), so its directive
+/// budget refuses its first attempt.
+fn plant_own_cap_child_directive(
+    root: &Path,
+    name: &str,
+    spend_usd: &str,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
+    let dir = root.join(".ryeos/directives");
+    std::fs::create_dir_all(&dir)?;
+    let body = format!(
+        r#"---
+name: {name}
+category: ""
+description: "fan-out own-cap e2e child"
+model:
+  tier: general
+limits:
+  spend_usd: "{spend_usd}"
+---
+Do the work.
+"#
+    );
+    let signed = lillux::signature::sign_content(&body, signer, "<!--", Some("-->"));
+    std::fs::write(dir.join(format!("{name}.md")), signed)?;
+    Ok(())
+}
+
+/// The reason the ledger recorded for each refused reservation, in order.
+fn read_denial_reasons(h: &DaemonHarness) -> Vec<Option<String>> {
+    let db = h
+        .state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("state")
+        .join(ryeos_app::accounting_db::ACCOUNTING_DB_FILENAME);
+    ryeos_app::test_support::read_existing_accounting(&db, |connection| {
+        let mut reasons = connection.prepare(
+            "SELECT reconciliation_reason FROM provider_attempt_reservation \
+             WHERE state = 'reservation_denied' ORDER BY created_at_ms",
+        )?;
+        let reasons = reasons
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(reasons)
+    })
+}
+
+/// Each child's own directive budget ($0.5) is below one worst-case
+/// reservation, while the run's shared budget ($100) has room for all of
+/// them. Every child is refused by its own budget, and the ledger says so;
+/// that is the member's own cap, not the cohort's shared account, so the
+/// window keeps admitting: the queued members still launch, none is
+/// cancelled, and none contacts the provider.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_refused_by_its_own_cap_does_not_halt_the_cohort() {
+    const CHILDREN: usize = 4;
+    const WIDTH: u32 = 2;
+
+    let mock = MockProvider::start(
+        (0..CHILDREN + 1)
+            .map(|index| MockResponse::Text(format!("child answer {index}")))
+            .collect(),
+    )
+    .await;
+    let mock_url = mock.base_url.clone();
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_config_fixture_bundle(
+            state_path,
+            "fixture-fanout-own-cap-model-config",
+            fixture,
+            |bundle_root| {
+                plant_hard_budget_mock_provider(bundle_root, &mock_url, &fixture.publisher)
+            },
+        )
+    };
+    let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |cmd| {
+        cmd.env(
+            "RUST_LOG",
+            std::env::var("RUST_LOG").unwrap_or_else(|_| "info,ryeosd=debug".into()),
+        );
+    })
+    .await
+    .expect("start daemon with hard-budget mock provider");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_own_cap_child_directive(project.path(), "fanout_child", "0.5", &fixture.publisher)
+        .expect("plant child directive");
+    plant_fanout_graph(
+        project.path(),
+        "fanout_root",
+        "fanout_child",
+        Some("100"),
+        WIDTH,
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant fan-out graph");
+
+    let items: Vec<String> = (0..CHILDREN).map(|index| format!("item-{index}")).collect();
+    let (status, body) = h
+        .post_execute(
+            "graph:fanout_root",
+            project.path().to_str().unwrap(),
+            serde_json::json!({ "items": items }),
+        )
+        .await
+        .expect("post fan-out graph");
+    assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+
+    let listed = wait_for_fanout_children(&mut h, CHILDREN, "children never settled", |listed| {
+        listed.iter().all(|t| is_terminal_status(&t.status))
+    })
+    .await;
+    assert!(
+        listed.iter().all(|t| t.status == "failed"),
+        "every child ends on its own budget, none is cancelled by a halt: {listed:#?}"
+    );
+    let reasons = read_denial_reasons(&h);
+    assert_eq!(
+        reasons.len(),
+        CHILDREN,
+        "every child launched and reached the ledger: {reasons:#?}"
+    );
+    assert!(
+        reasons
+            .iter()
+            .all(|reason| reason.as_deref() == Some("insufficient_directive_budget")),
+        "each refusal is recorded against the child's own budget: {reasons:#?}"
+    );
+    assert!(
+        mock.captured_bodies().await.is_empty(),
+        "a refused reservation never contacts the provider"
     );
 
     drop(project);

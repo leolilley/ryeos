@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:08:36Z:fa8df0bdcada3f7e164fadef334bd50ac79ed06bc582556a5061b07008e164d4:FT3yPMRqKlujQ+447hIJFpKZ7q96vP6JLVTBTfjG7vwt9ozX5m5skui3eoBZJ8BqbfDXX1S+NRO837ienxSJAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T08:42:31Z:fa8df0bdcada3f7e164fadef334bd50ac79ed06bc582556a5061b07008e164d4:FT3yPMRqKlujQ+447hIJFpKZ7q96vP6JLVTBTfjG7vwt9ozX5m5skui3eoBZJ8BqbfDXX1S+NRO837ienxSJAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [worker, session, approval]
 description: "Resolve one digest-fenced hosted worker approval"
 forms:
