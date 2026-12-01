@@ -4676,6 +4676,7 @@ mod process_input_selection_tests {
             final_cost: None,
             continuation_request: None,
             metadata: None,
+            launch_failure_diagnostic: None,
         };
         let completion_facts = || {
             state
