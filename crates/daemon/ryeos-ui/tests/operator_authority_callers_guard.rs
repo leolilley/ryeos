@@ -17,7 +17,7 @@ mod rust_source_text;
 /// after a test module counts). The seventh is a substring of the third, as the
 /// scan counts text.
 const EXPECTED: &[(&str, usize)] = &[
-    ("require_admitted_operator(", 109),
+    ("require_admitted_operator(", 110),
     ("require_admitted_operator_or_this_node(", 1),
     ("disclosure_class_for(", 12),
     ("admitted_operator_authority_digest(", 11),
@@ -203,6 +203,12 @@ const CALLERS: &[Caller] = &[
         class: "DATA",
         unlocks: "sync job listing and inspection are operator-only",
         test: "the shared narrowing test; a non-operator remote principal is refused by require_admitted_operator",
+    },
+    Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/threads_attestation.rs"],
+        class: "DATA",
+        unlocks: "threads/attestation: the operator, judged by key, reads any thread's job attestation on its node; any other key reads only the attestation of a thread it owns, and an unknown thread is not found",
+        test: "e2e_a_member_reads_and_verifies_only_its_own_threads_attestation (ryeosd/tests/directive_runtime_e2e.rs): a member reads and verifies its own thread's attestation; another member is refused it with the same answer as an unknown thread; the operator reads it and it verifies",
     },
     Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/threads_diagnostics.rs"],
