@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn policy_requires_an_exact_root_filesystem_identity() {
         let value = serde_json::json!({
-            "schema": 2,
+            "schema": EXTERNAL_CONTENT_POLICY_SCHEMA,
             "roots": {
                 "source": {"path": "/srv/source", "root_identity": {"filesystem": {"device": 7}}}
             },
@@ -543,6 +543,64 @@ mod tests {
             "managed_activation": {"enabled": false, "limits": null}
         });
         assert!(serde_json::from_value::<ExternalContentImportPolicyRecord>(value).is_err());
+    }
+
+    fn held_record(schema: u32, offline_only: Option<Value>) -> Value {
+        let mut limits = serde_json::json!({
+            "allow_online": true,
+            "allowed_https_hosts": ["releases.example.test"],
+            "max_redirects": 0,
+            "max_archives": 2,
+            "max_compressed_bytes": 1024,
+            "max_expanded_bytes": 2048,
+            "max_members": 8,
+            "max_member_bytes": 1024,
+            "max_concurrent_activations": 1,
+            "cache_budget_bytes": 4096,
+            "store_budget_bytes": 8192,
+            "minimum_free_bytes": 1024,
+            "max_attempts": 3
+        });
+        if let Some(list) = offline_only {
+            limits["offline_only_activation_refs"] = list;
+        }
+        serde_json::json!({
+            "schema": schema,
+            "roots": {},
+            "declared_roots": {},
+            "limits": {
+                "max_depth": 8,
+                "max_entries": 8,
+                "max_file_bytes": 1024,
+                "max_total_bytes": 1024,
+                "store_budget_bytes": 2048,
+                "minimum_free_bytes": 1024
+            },
+            "managed_activation": {"enabled": true, "limits": limits}
+        })
+    }
+
+    fn parse_held(body: Value) -> anyhow::Result<ExternalContentImportPolicyRecord> {
+        let record: ExternalContentImportPolicyRecord = serde_json::from_value(body)?;
+        record.validate()?;
+        Ok(record)
+    }
+
+    #[test]
+    fn a_record_shaped_as_nodes_hold_it_before_this_schema_is_refused() {
+        // Schema 2 with enabled managed activation and no offline-only list:
+        // the shape every node holds before this cut.
+        assert!(parse_held(held_record(2, None)).is_err());
+        // The current schema number does not rescue a body missing the list.
+        assert!(parse_held(held_record(EXTERNAL_CONTENT_POLICY_SCHEMA, None)).is_err());
+        // An old number with the new list is still refused.
+        assert!(parse_held(held_record(2, Some(serde_json::json!([])))).is_err());
+        // The current shape loads.
+        parse_held(held_record(
+            EXTERNAL_CONTENT_POLICY_SCHEMA,
+            Some(serde_json::json!([])),
+        ))
+        .unwrap();
     }
 
     #[test]
