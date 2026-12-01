@@ -9,13 +9,13 @@
 //! After [`populate_initialized_state_with_profile`] returns, the following files
 //! have identical bytes across every run of the fixture:
 //!
-//!   * `<state>/.ai/node/identity/private_key.pem`   (deterministic Ed25519)
-//!   * `<state>/.ai/node/identity/public-identity.json`
-//!   * `<state>/.ai/node/substrate-identity.json`
-//!   * `<state>/.ai/node/vault/private_key.pem`      (deterministic X25519)
-//!   * `<state>/.ai/node/vault/public_key.pem`
-//!   * `<user>/.ai/node/operator/signing/private_key.pem`
-//!   * `<state>/.ai/node/trust/signers/<fp>.yaml` node-signed registry records
+//!   * `<state>/.ryeos/node/identity/private_key.pem`   (deterministic Ed25519)
+//!   * `<state>/.ryeos/node/identity/public-identity.json`
+//!   * `<state>/.ryeos/node/substrate-identity.json`
+//!   * `<state>/.ryeos/node/vault/private_key.pem`      (deterministic X25519)
+//!   * `<state>/.ryeos/node/vault/public_key.pem`
+//!   * `<user>/.ryeos/node/operator/signing/private_key.pem`
+//!   * `<state>/.ryeos/node/trust/signers/<fp>.yaml` node-signed registry records
 //!     for the publisher and operator keys (the node key is the implicit root)
 //!
 //! Determinism is achieved by signing all fixture-authored content with
@@ -36,7 +36,7 @@
 //!     bootstrap aborts. Real `init` doesn't seed this either; the
 //!     operator pins the platform author key manually or via the
 //!     standard install flow.
-//!   * The harness writes `<state>/.ai/node/config.yaml` after selecting
+//!   * The harness writes `<state>/.ryeos/node/config.yaml` after selecting
 //!     the exact temporary UDS path and bind. Those paths vary across
 //!     runs and are outside the fixture's byte-stability assertions.
 //!
@@ -440,18 +440,18 @@ pub fn install_signed_bundle_binary(
 /// What it writes:
 ///
 /// ```text
-/// <state>/.ai/node/identity/private_key.pem            (deterministic node Ed25519)
-/// <state>/.ai/node/policies/*.yaml                    (complete node-signed generation)
-/// <state>/.ai/node/vault/private_key.pem               (deterministic vault X25519)
-/// <state>/.ai/node/vault/public_key.pem
-/// <state>/.ai/node/auth/authorized_keys/               (empty dir)
-/// <state>/.ai/state/objects/                           (empty dir)
-/// <state>/.ai/state/locators/                          (empty dir)
-/// <state>/.ai/state/refs/                              (empty dir)
-/// <state>/.ai/state/recovery/thread-projection/        (empty dir)
-/// <state>/.ai/node/operator/signing/private_key.pem      (deterministic operator Ed25519)
-/// <state>/.ai/node/trust/signers/<publisher_fp>.yaml   (node-signed signer record)
-/// <state>/.ai/node/trust/signers/<user_fp>.yaml        (node-signed signer record)
+/// <state>/.ryeos/node/identity/private_key.pem            (deterministic node Ed25519)
+/// <state>/.ryeos/node/policies/*.yaml                    (complete node-signed generation)
+/// <state>/.ryeos/node/vault/private_key.pem               (deterministic vault X25519)
+/// <state>/.ryeos/node/vault/public_key.pem
+/// <state>/.ryeos/node/auth/authorized_keys/               (empty dir)
+/// <state>/.ryeos/state/objects/                           (empty dir)
+/// <state>/.ryeos/state/locators/                          (empty dir)
+/// <state>/.ryeos/state/refs/                              (empty dir)
+/// <state>/.ryeos/state/recovery/thread-projection/        (empty dir)
+/// <state>/.ryeos/node/operator/signing/private_key.pem      (deterministic operator Ed25519)
+/// <state>/.ryeos/node/trust/signers/<publisher_fp>.yaml   (node-signed signer record)
+/// <state>/.ryeos/node/trust/signers/<user_fp>.yaml        (node-signed signer record)
 /// ```
 ///
 /// Populate fast-fixture state and node policies from an explicit authored

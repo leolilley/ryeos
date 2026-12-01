@@ -1788,7 +1788,7 @@ mod direct_protocol_tests {
             signer_fingerprint: "2".repeat(64),
             descriptor: serde_yaml::from_str(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/protocols/ryeos/core/tool_streaming.yaml"
+                "/../../../bundles/core/.ryeos/protocols/ryeos/core/tool_streaming.yaml"
             )))
             .unwrap(),
             trust_class: ryeos_engine::resolution::TrustClass::TrustedBundle,
@@ -1810,7 +1810,7 @@ mod direct_protocol_tests {
         let mut protocol = streaming();
         protocol.descriptor = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/protocols/ryeos/core/qualification_consumer_callback.yaml"
+            "/../../../bundles/core/.ryeos/protocols/ryeos/core/qualification_consumer_callback.yaml"
         )))
         .unwrap();
         // Canonical label cannot determine the mechanics or grant readiness.
@@ -1877,7 +1877,7 @@ mod direct_protocol_tests {
         let mut original = streaming();
         original.descriptor = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/protocols/ryeos/core/qualification_consumer_callback.yaml"
+            "/../../../bundles/core/.ryeos/protocols/ryeos/core/qualification_consumer_callback.yaml"
         )))
         .unwrap();
         let mut changed = original.clone();
@@ -1916,11 +1916,11 @@ mod direct_protocol_tests {
         for body in [
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/protocols/ryeos/core/opaque.yaml"
+                "/../../../bundles/core/.ryeos/protocols/ryeos/core/opaque.yaml"
             )),
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/protocols/ryeos/core/tool_streaming.yaml"
+                "/../../../bundles/core/.ryeos/protocols/ryeos/core/tool_streaming.yaml"
             )),
         ] {
             let mut protocol = streaming();

@@ -37,7 +37,7 @@ use crate::lifecycle_external_snapshot_compose::{
     no_binary_name = true
 )]
 struct QualificationSessionComposeArgs {
-    /// Binding id (the file stem under `.ai/node/external_execution/`).
+    /// Binding id (the file stem under `.ryeos/node/external_execution/`).
     #[arg(long)]
     id: String,
 
@@ -110,7 +110,7 @@ struct QualificationSessionComposeArgs {
     #[arg(long)]
     limits: Option<PathBuf>,
 
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -366,14 +366,14 @@ mod tests {
         parts.extend_from_slice(&REQUIRED);
         let error = run_qualification_session_compose(&argv(&parts), &console()).unwrap_err();
         assert!(format!("{error:#}").contains("parse limits"), "{error:#}");
-        assert!(!node.path().join(".ai/node/external_execution").exists());
+        assert!(!node.path().join(".ryeos/node/external_execution").exists());
     }
 
     #[test]
     fn the_banner_names_the_installed_document_and_carries_no_secret() {
         let report = QualificationBindingReport {
             id: "qualification".into(),
-            path: PathBuf::from("/srv/node/.ai/node/external_execution/qualification.yaml"),
+            path: PathBuf::from("/srv/node/.ryeos/node/external_execution/qualification.yaml"),
             backend: "test-backend".into(),
             account: "acct".into(),
             capacity_group: "qualification-workers".into(),

@@ -4414,7 +4414,7 @@ impl IsolationRuntime {
         // Admitted realization mounts are added only after workspace
         // supersession: they are launch-admitted authority, not configured
         // project content, and their cache source lives under the project's
-        // `.ai/state` — the retain above would silently strip them in
+        // `.ryeos/state` — the retain above would silently strip them in
         // pinned-workspace mode, leaving live or absent bytes where identity
         // claims the realization.
         let mut external_destinations = Vec::with_capacity(context.external_read_only_mounts.len());
@@ -7477,7 +7477,7 @@ struct ResolvedBundleStateHome {
 }
 
 /// Prove `home` is one exact namespace directory of one bundle's home beneath
-/// `<app_root>/.ai/state/bundle-state/` and pin it. Anything else, including
+/// `<app_root>/.ryeos/state/bundle-state/` and pin it. Anything else, including
 /// the root itself, a bundle's whole home, a deeper descendant, or a path
 /// that resolves outside through a link, is refused.
 fn resolve_bundle_state_home(
@@ -9552,7 +9552,7 @@ mod tests {
         write_policy(app_root.path(), &IsolationPolicy::disabled_for_authoring());
         let runtime = IsolationRuntime::load(app_root.path()).unwrap();
         let project = tempfile::tempdir().unwrap();
-        std::fs::create_dir(project.path().join(".ai")).unwrap();
+        std::fs::create_dir(project.path().join(".ryeos")).unwrap();
         let command = project.path().join("owned-command");
         std::fs::write(&command, b"#!/bin/sh\nprintf sealed\n").unwrap();
         std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -9622,7 +9622,7 @@ mod tests {
         write_policy(app_root.path(), &IsolationPolicy::disabled_for_authoring());
         let runtime = IsolationRuntime::load(app_root.path()).unwrap();
         let project = tempfile::tempdir().unwrap();
-        std::fs::create_dir(project.path().join(".ai")).unwrap();
+        std::fs::create_dir(project.path().join(".ryeos")).unwrap();
         let tool = project.path().join("tool.sh");
         std::fs::write(&tool, b"printf admitted").unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -9729,7 +9729,7 @@ mod tests {
             ryeos_isolation_protocol::IsolationProcFilesystem::PidNamespaceNested;
 
         let project = tempfile::tempdir().unwrap();
-        let tool = project.path().join(".ai/tools/probe/tool.py");
+        let tool = project.path().join(".ryeos/tools/probe/tool.py");
         let admitted_source_parent = tempfile::tempdir().unwrap();
         let admitted_source = admitted_source_parent.path().join("source");
         std::fs::create_dir(&admitted_source).unwrap();
@@ -10612,7 +10612,7 @@ mod tests {
             }
         }
 
-        /// `<app_root>/.ai/state/bundle-state/<bundle>/<namespace>`, created.
+        /// `<app_root>/.ryeos/state/bundle-state/<bundle>/<namespace>`, created.
         fn namespace(&self, bundle: &str, namespace: &str) -> PathBuf {
             let path = self
                 .app_root
@@ -10864,7 +10864,7 @@ mod tests {
         write_policy(app_root.path(), &IsolationPolicy::disabled_for_authoring());
         let runtime = IsolationRuntime::load(app_root.path()).unwrap();
         let project = tempfile::tempdir().unwrap();
-        std::fs::create_dir(project.path().join(".ai")).unwrap();
+        std::fs::create_dir(project.path().join(".ryeos")).unwrap();
         let command = project.path().join("runner");
         std::fs::write(&command, b"#!/bin/sh\nexit 0\n").unwrap();
         std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -10948,10 +10948,10 @@ mod tests {
         ));
         assert!(!admitted_verified_command_matches(
             Path::new("/usr/bin/python3.14"),
-            Path::new("/project/.ai/tools/task.py"),
-            Path::new("/project/.ai/tools/task.py"),
-            Path::new("/project/.ai/tools/task.py"),
-            Path::new("/project/.ai/tools/task.py"),
+            Path::new("/project/.ryeos/tools/task.py"),
+            Path::new("/project/.ryeos/tools/task.py"),
+            Path::new("/project/.ryeos/tools/task.py"),
+            Path::new("/project/.ryeos/tools/task.py"),
         ));
     }
 
@@ -11628,7 +11628,7 @@ mod tests {
             )
             .unwrap();
         let workspace_view = project.inherited_descriptor_authority().unwrap();
-        let relative = ".ai/cache/ryeos-runtime/cargo/home";
+        let relative = ".ryeos/cache/ryeos-runtime/cargo/home";
         let source = workspace_view
             .open_or_create_private_directory_descendant(Path::new(relative))
             .unwrap();
@@ -13199,7 +13199,7 @@ mod tests {
                 serde_json::json!({"filesystem": {"device": 0}, "inode": 0}),
             )
             .unwrap(),
-            denied_control_paths: vec![PathBuf::from(".ai")],
+            denied_control_paths: vec![PathBuf::from(".ryeos")],
             authorized_write_namespaces: vec!["project".to_string()],
         };
         let error = runtime
@@ -13718,7 +13718,7 @@ mod tests {
     #[test]
     fn every_shipped_profile_signs_a_control_timeout_within_the_maximum() {
         let profiles = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/.ai/node/init/profiles");
+            .join("../../../bundles/.ryeos/node/init/profiles");
         let mut seen = 0;
         for entry in std::fs::read_dir(&profiles).unwrap() {
             let path = entry.unwrap().path();

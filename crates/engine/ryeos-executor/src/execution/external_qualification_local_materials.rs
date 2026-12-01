@@ -296,7 +296,7 @@ mod tests {
 
     fn protocol(cleanup: Cleanup, workspace: Workspace) -> PersistentSessionProtocol {
         let signed = include_str!(
-            "../../../../../bundles/core/.ai/protocols/ryeos/core/contained_structured_session.yaml"
+            "../../../../../bundles/core/.ryeos/protocols/ryeos/core/contained_structured_session.yaml"
         );
         let descriptor: ryeos_engine::protocols::descriptor::ProtocolDescriptor =
             serde_yaml::from_str(signed).unwrap();
@@ -330,7 +330,7 @@ mod tests {
         // The shipped signed descriptor itself, not a hand-built one.
         let shipped: ryeos_engine::protocols::descriptor::ProtocolDescriptor = serde_yaml::from_str(
             include_str!(
-                "../../../../../bundles/core/.ai/protocols/ryeos/core/contained_structured_session.yaml"
+                "../../../../../bundles/core/.ryeos/protocols/ryeos/core/contained_structured_session.yaml"
             ),
         )
         .unwrap();
@@ -393,10 +393,10 @@ mod tests {
             serde_yaml::from_str(source).unwrap()
         };
         let contained = shipped(include_str!(
-            "../../../../../bundles/core/.ai/protocols/ryeos/core/contained_structured_session.yaml"
+            "../../../../../bundles/core/.ryeos/protocols/ryeos/core/contained_structured_session.yaml"
         ));
         let trusted = shipped(include_str!(
-            "../../../../../bundles/core/.ai/protocols/ryeos/core/trusted_structured_session.yaml"
+            "../../../../../bundles/core/.ryeos/protocols/ryeos/core/trusted_structured_session.yaml"
         ));
         let session = |descriptor: &ryeos_engine::protocols::descriptor::ProtocolDescriptor| {
             ryeos_engine::protocols::validate_persistent_session_protocol(descriptor)

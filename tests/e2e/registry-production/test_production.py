@@ -9,12 +9,12 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / ".ai/tools/ryeos/development/registry-production/lib"))
+sys.path.insert(0, str(ROOT / ".ryeos/tools/ryeos/development/registry-production/lib"))
 import registry_inputs as owner
 
 class RegistryProductionTests(unittest.TestCase):
     def setUp(self):
-        self.config = yaml.safe_load((ROOT / ".ai/config/development/ryeos/registry-acquisition.yaml").read_text())
+        self.config = yaml.safe_load((ROOT / ".ryeos/config/development/ryeos/registry-acquisition.yaml").read_text())
         self.archive = b"verified opaque crate archive; unpacking belongs to Cargo"
         self.checksum = hashlib.sha256(self.archive).hexdigest()
         self.lock = (f'version = 4\n[[package]]\nname = "example"\nversion = "1.0.0"\n'
@@ -105,7 +105,7 @@ class RegistryProductionTests(unittest.TestCase):
                                source_kind="admitted_retained_inputs")
 
     def test_admitted_tool_has_exact_offline_dependencies_not_ambient_transport(self):
-        text = (ROOT / ".ai/tools/ryeos/development/registry-production/assemble.py").read_text()
+        text = (ROOT / ".ryeos/tools/ryeos/development/registry-production/assemble.py").read_text()
         header = text[text.index("# ryeos-tool:"):].split("\n\n", 1)[0]
         spec = yaml.safe_load("\n".join(line[2:] for line in header.splitlines()))["ryeos-tool"]
         self.assertEqual(spec["filesystem_authority"], "captured_execution")

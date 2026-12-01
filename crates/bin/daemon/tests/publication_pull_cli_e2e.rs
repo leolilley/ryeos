@@ -96,7 +96,7 @@ fn assert_nothing_staged(b: &DaemonHarness) {
 }
 
 fn assert_nothing_staged_named(b: &DaemonHarness, bundle: &str) {
-    let staging = b.state_path.join(".ai/state/bundle-staging");
+    let staging = b.state_path.join(".ryeos/state/bundle-staging");
     let stages: Vec<String> = std::fs::read_dir(&staging)
         .map(|read| {
             read.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -105,12 +105,12 @@ fn assert_nothing_staged_named(b: &DaemonHarness, bundle: &str) {
         .unwrap_or_default();
     assert!(stages.is_empty(), "a refused pull left a stage: {stages:?}");
     assert!(
-        !b.state_path.join(".ai/bundles").join(bundle).exists(),
+        !b.state_path.join(".ryeos/bundles").join(bundle).exists(),
         "a refused pull left a bundle behind"
     );
     assert!(
         !b.state_path
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{bundle}.yaml"))
             .exists(),
         "a refused pull registered a bundle"
@@ -229,7 +229,7 @@ async fn ryeos_pull_stages_what_ryeos_publish_shared() {
         .to_owned();
     assert!(
         b.state_path
-            .join(".ai/state/bundle-staging")
+            .join(".ryeos/state/bundle-staging")
             .join(&digest)
             .join("stage.record")
             .is_file(),
@@ -296,7 +296,7 @@ async fn ryeos_pull_of_an_expired_publication_is_refused_and_stages_nothing() {
 /// Rewrite the node-signed publication policy so the day's read cap is
 /// `bytes`, before the init completion seals the generation.
 fn set_daily_cap(state_path: &Path, node: &SigningKey, bytes: u64) -> anyhow::Result<()> {
-    let path = state_path.join(".ai/node/policies/publication.yaml");
+    let path = state_path.join(".ryeos/node/policies/publication.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
     let mut policy: serde_yaml::Value = serde_yaml::from_str(&body)?;
@@ -458,10 +458,10 @@ fn plant_bundle(
     name: &str,
     manifest_body: &str,
 ) -> anyhow::Result<()> {
-    let root = state_path.join(".ai/bundles").join(name);
-    std::fs::create_dir_all(root.join(".ai"))?;
+    let root = state_path.join(".ryeos/bundles").join(name);
+    std::fs::create_dir_all(root.join(".ryeos"))?;
     std::fs::write(
-        root.join(".ai/manifest.yaml"),
+        root.join(".ryeos/manifest.yaml"),
         lillux::signature::sign_content_at(
             manifest_body,
             &fixture.publisher,
@@ -471,7 +471,7 @@ fn plant_bundle(
         ),
     )?;
     set_fixture_bundle_modes(&root)?;
-    let registrations = state_path.join(".ai/node/bundles");
+    let registrations = state_path.join(".ryeos/node/bundles");
     std::fs::create_dir_all(&registrations)?;
     std::fs::write(
         registrations.join(format!("{name}.yaml")),
@@ -548,7 +548,7 @@ async fn ryeos_pull_by_name_through_a_registry_stages_the_bundle() {
     let by_name = format!("{BUNDLE}@{}", shared.version);
     let pin = b
         .state_path
-        .join(".ai/node/registries")
+        .join(".ryeos/node/registries")
         .join(format!("{REGISTRY}.yaml"));
 
     let queued = succeeded(

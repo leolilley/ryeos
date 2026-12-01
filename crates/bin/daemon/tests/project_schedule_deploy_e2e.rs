@@ -29,7 +29,7 @@ use common::DaemonHarness;
 
 const SCHEDULE_ID: &str = "project-deploy-doctor";
 const RETIRED_ID: &str = "project-deploy-doctor-retired";
-const DECLARATION: &str = ".ai/config/schedules/deploy.yaml";
+const DECLARATION: &str = ".ryeos/config/schedules/deploy.yaml";
 
 /// One pushed project generation's schedule declarations.
 #[derive(Clone, Copy, Debug)]
@@ -81,8 +81,11 @@ impl ProjectFixture {
         // Both checkouts name the same project in their manifests: the push
         // target and the snapshot's declared name must agree.
         for root in [&live_root, &source_root] {
-            std::fs::create_dir_all(root.join(".ai"))?;
-            std::fs::write(root.join(".ai/manifest.yaml"), "name: schedule-project\n")?;
+            std::fs::create_dir_all(root.join(".ryeos"))?;
+            std::fs::write(
+                root.join(".ryeos/manifest.yaml"),
+                "name: schedule-project\n",
+            )?;
         }
         Ok(Self {
             _live: live,
@@ -248,7 +251,7 @@ async fn assert_generation(
 
 /// No apply transaction workspace may outlive settlement or recovery.
 fn assert_no_apply_transaction_left(live_root: &Path) -> Result<()> {
-    let transactions = live_root.join(".ai/state/project-apply-transactions");
+    let transactions = live_root.join(".ryeos/state/project-apply-transactions");
     match std::fs::read_dir(&transactions) {
         Ok(entries) => {
             let left: Vec<_> = entries
@@ -356,7 +359,7 @@ async fn core_refuses_a_push_declaring_schedules() -> Result<()> {
         "a refused deploy must not publish a deployed ref"
     );
     assert!(
-        !project.live_root.join(".ai/config").exists(),
+        !project.live_root.join(".ryeos/config").exists(),
         "a refused deploy must not materialize any live AI surface"
     );
     assert_no_apply_transaction_left(&project.live_root)?;
@@ -612,7 +615,7 @@ mod crash {
         // schema-1 shape no reader exists for.
         let transactions = project
             .live_root
-            .join(".ai/state/project-apply-transactions");
+            .join(".ryeos/state/project-apply-transactions");
         let mut dirs = std::fs::read_dir(&transactions)?
             .map(|entry| entry.map(|entry| entry.path()))
             .collect::<std::io::Result<Vec<_>>>()?;

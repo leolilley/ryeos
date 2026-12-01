@@ -1,0 +1,31 @@
+# ryeos:signed:2026-11-30T09:22:29Z:ccf219c9e09aec73eafe5a3309ef92d657aa947d6eeea11411b00ee7513870c2:hyE9EQqQMBGxKB1lc/pbf/gEelvgcbTnkNoYJ3AzNNvIlQIhdoaEAxZOP252RnRgNKb+dxfC7mIf14y9S/CqBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Execution config — system defaults
+# Override per-project: .ryeos/config/execution/execution.yaml
+category: "execution"
+version: "2.1.0"
+schema_version: "2.1.0"
+
+# Defaults applied to all tool executions
+defaults:
+  timeout: 86400
+  max_steps: 100
+  max_concurrency: 10
+  # Stop policy for every managed launch (runtimes, tools, workers), recorded
+  # in its launch metadata and applied when the daemon stops it. Items that
+  # supply the rich `native_async: { cancel_mode, graceful_shutdown_secs }`
+  # form override these per item. Modes: "graceful" (SIGTERM to the target,
+  # wait, then SIGKILL the group) | "hard" (SIGKILL immediately). The node
+  # caps the grace at 5 seconds.
+  cancellation_mode: "graceful"
+  cancellation_grace_secs: 5
+
+# Per-item overrides, keyed first by canonical kind and then bare item id.
+# items:
+#   tool:
+#     "my/scraper/tool":
+#       timeout: 600
+#       cancellation_grace_secs: 30
+
+# Node-wide admission, retention, and host-environment authority lives only in
+# the complete current-node-signed `.ryeos/node/policies/` generation. This
+# bundle file contains workload execution defaults and cannot widen node policy.

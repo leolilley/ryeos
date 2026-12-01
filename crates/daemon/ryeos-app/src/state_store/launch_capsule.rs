@@ -623,9 +623,9 @@ mod rebind_tests {
     /// The shipped directive runtime lets an operator rebind `model`; the
     /// shipped graph runtime declares `product_recipe` and seals it.
     const REBINDABLE_RUNTIME: &str =
-        include_str!("../../../../../bundles/directive/.ai/runtimes/directive-runtime.yaml");
+        include_str!("../../../../../bundles/directive/.ryeos/runtimes/directive-runtime.yaml");
     const SEALED_RUNTIME: &str =
-        include_str!("../../../../../bundles/graph/.ai/runtimes/graph-runtime.yaml");
+        include_str!("../../../../../bundles/graph/.ryeos/runtimes/graph-runtime.yaml");
 
     fn names(names: &[&str]) -> std::collections::BTreeSet<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
