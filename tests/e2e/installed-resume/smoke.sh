@@ -165,7 +165,22 @@ time.sleep(600)
   for attempt in first second; do
     start_log="$WORK_ROOT/held-port-start-$attempt.log"
     set +e
-    timeout 120 ryeos start --bind "127.0.0.1:$held_port" >"$start_log" 2>&1
+    timeout 120 ryeos start --bind "127.0.0.1:$held_port" >"$start_log" 2>&1 &
+    start_pid=$!
+    sleep 15
+    if kill -0 "$start_pid" 2>/dev/null; then
+      echo "--- the $attempt start is still running after 15 s; process and lock snapshot" >&2
+      ps -eo pid,ppid,stat,wchan:20,etime,args 2>/dev/null | grep -E "ryeos|runsv|runit|sv " | grep -v grep >&2 || true
+      for pid in $(pgrep -f "ryeos start --bind" || true); do
+        echo "-- pid $pid wchan: $(cat /proc/$pid/wchan 2>/dev/null)" >&2
+        ls -l "/proc/$pid/fd" 2>&1 | head -n 20 >&2 || true
+      done
+      echo "-- file locks (inode holders)" >&2
+      cat /proc/locks >&2 || true
+      echo "-- service state" >&2
+      sudo -n sh -c 'for d in /etc/runit/sv/ryeos-*; do echo "$d"; sv status "$d" 2>&1; done' >&2 2>&1 || true
+    fi
+    wait "$start_pid"
     status=$?
     set -e
     output="$(cat "$start_log")"
