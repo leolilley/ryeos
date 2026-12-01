@@ -57,36 +57,40 @@ impl std::fmt::Display for BundleSignerRefusal {
 
 impl std::error::Error for BundleSignerRefusal {}
 
-fn is_hex64(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+/// The comment envelopes a signature line may sit in, chosen by the file's
+/// extension the way the signing helper chooses them: Markdown items carry an
+/// HTML comment, every other signed item a `#` comment. A file with another
+/// extension is tried in each envelope in turn.
+fn envelopes_for(path: &Path) -> &'static [(&'static str, Option<&'static str>)] {
+    const HASH: (&str, Option<&str>) = ("#", None);
+    const HTML: (&str, Option<&str>) = ("<!--", Some("-->"));
+    const SLASHES: (&str, Option<&str>) = ("//", None);
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("md") => &[HTML],
+        Some("yaml" | "yml" | "toml" | "sh" | "py") => &[HASH],
+        _ => &[HASH, HTML, SLASHES],
+    }
 }
 
-/// The signature a line states, in any comment envelope.
-fn stated_signature(line: &str) -> Option<(String, String)> {
-    let at = line.find(lillux::signature::SIGNATURE_PREFIX)?;
-    let mut payload = line[at + lillux::signature::SIGNATURE_PREFIX.len()..].trim_end();
-    for suffix in ["-->", "*/"] {
-        if let Some(stripped) = payload.strip_suffix(suffix) {
-            payload = stripped.trim_end();
-            break;
-        }
-    }
-    let parts: Vec<&str> = payload.rsplitn(4, ':').collect();
-    if parts.len() != 4 || !is_hex64(parts[0]) || !is_hex64(parts[2]) {
-        return None;
-    }
-    Some((parts[0].to_owned(), parts[2].to_owned()))
+fn signature_in(line: &str, envelopes: &[(&str, Option<&str>)]) -> Option<(String, String)> {
+    envelopes.iter().find_map(|(prefix, suffix)| {
+        lillux::signature::parse_signature_line(line, prefix, *suffix)
+            .map(|header| (header.signer_fingerprint, header.content_hash))
+    })
 }
 
-fn signature_of_head(head: &[u8]) -> Option<(String, String)> {
+/// The signature a file's head states: its first line, or its second after a
+/// shebang. A file with no parseable signature line states none.
+fn signature_of_head(head: &[u8], path: &Path) -> Option<(String, String)> {
+    let envelopes = envelopes_for(path);
     let text = String::from_utf8_lossy(head);
     let mut lines = text.lines();
     let first = lines.next()?;
-    if let Some(found) = stated_signature(first) {
+    if let Some(found) = signature_in(first, envelopes) {
         return Some(found);
     }
     if first.starts_with("#!") {
-        return lines.next().and_then(stated_signature);
+        return lines.next().and_then(|line| signature_in(line, envelopes));
     }
     None
 }
@@ -119,7 +123,7 @@ pub fn stated_signatures(root: &Path) -> Vec<StatedSignature> {
             if read.is_err() {
                 continue;
             }
-            if let Some((fingerprint, content_hash)) = signature_of_head(&head) {
+            if let Some((fingerprint, content_hash)) = signature_of_head(&head, &path) {
                 found.push(StatedSignature {
                     path: path
                         .strip_prefix(root)
@@ -138,7 +142,8 @@ pub fn stated_signatures(root: &Path) -> Vec<StatedSignature> {
 }
 
 /// Ask the trust store whether every signer in the tree may stand behind
-/// what it signed. The first signer without standing is returned; the
+/// what it signed. Only files that state a parseable signature are judged; a
+/// file without one is never judged and never counts as revoked. The first signer without standing is returned; the
 /// manifest and every item are judged the same way, each by its own hash, so
 /// a record vouching for one statement covers no other.
 pub fn audit_tree_signers(root: &Path, trust: &TrustStore) -> Result<(), BundleSignerRefusal> {
@@ -167,26 +172,38 @@ mod tests {
     }
 
     #[test]
-    fn a_statement_is_read_in_every_envelope() {
-        for (prefix, suffix) in [("#", ""), ("//", ""), ("<!--", " -->")] {
+    fn a_statement_is_read_in_the_envelope_of_its_extension() {
+        for (name, prefix, suffix) in [
+            ("a.yaml", "#", ""),
+            ("a.py", "#", ""),
+            ("a.md", "<!--", " -->"),
+            ("a.txt", "//", ""),
+        ] {
             let text = format!("{}\nbody\n", line(prefix, suffix));
             assert_eq!(
-                signature_of_head(text.as_bytes()),
+                signature_of_head(text.as_bytes(), Path::new(name)),
                 Some((FP.to_owned(), HASH.to_owned())),
-                "{prefix}"
+                "{name}"
             );
         }
+        // A Markdown item states its signature in an HTML comment only.
+        let hash_in_md = format!("{}\nbody\n", line("#", ""));
+        assert_eq!(
+            signature_of_head(hash_in_md.as_bytes(), Path::new("a.md")),
+            None
+        );
     }
 
     #[test]
     fn a_shebang_file_states_its_signature_on_line_two() {
+        let path = Path::new("a.sh");
         let text = format!("#!/bin/sh\n{}\n", line("#", ""));
         assert_eq!(
-            signature_of_head(text.as_bytes()),
+            signature_of_head(text.as_bytes(), path),
             Some((FP.to_owned(), HASH.to_owned()))
         );
         let late = format!("plain\n{}\n", line("#", ""));
-        assert_eq!(signature_of_head(late.as_bytes()), None);
+        assert_eq!(signature_of_head(late.as_bytes(), path), None);
     }
 
     #[test]

@@ -24,6 +24,18 @@ pub const BUNDLE_SIGNER_REVOKED: &str = "bundle_signer_revoked";
 pub struct BundleRegistrationRefusal {
     pub code: &'static str,
     pub message: String,
+    /// For a bundle left out over a signer without standing: that signer's
+    /// fingerprint and the standing refusal's code (`signer_revoked` when the
+    /// registry revoked the key, `principal_key_revoked` when a principal
+    /// record did). `None` for any other reason.
+    pub signer: Option<SkippedSigner>,
+}
+
+/// The signer behind a [`BUNDLE_SIGNER_REVOKED`] skip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedSigner {
+    pub fingerprint: String,
+    pub standing_code: &'static str,
 }
 
 impl BundleRegistrationRefusal {
@@ -265,6 +277,10 @@ impl<'a> BundleBootstrapLoader<'a> {
                         name: record.name.clone(),
                         code: BUNDLE_SIGNER_REVOKED,
                         message,
+                        signer: Some(SkippedSigner {
+                            fingerprint: refusal.fingerprint.clone(),
+                            standing_code: refusal.code(),
+                        }),
                     });
                 }
             }
@@ -333,6 +349,7 @@ impl<'a> BundleBootstrapLoader<'a> {
                 name: record.name.clone(),
                 code,
                 message,
+                signer: None,
             });
         }
         (kept, skipped)
@@ -663,6 +680,13 @@ mod tests {
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].name, "demo");
         assert_eq!(skipped[0].code, BUNDLE_SIGNER_REVOKED);
+        assert_eq!(
+            skipped[0].signer,
+            Some(SkippedSigner {
+                fingerprint: publisher_fingerprint(&node),
+                standing_code: "signer_revoked",
+            })
+        );
         assert!(
             skipped[0].message.contains("signer_revoked"),
             "{}",
@@ -696,6 +720,13 @@ mod tests {
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].name, "pulled");
         assert_eq!(skipped[0].code, BUNDLE_SIGNER_REVOKED);
+        assert_eq!(
+            skipped[0]
+                .signer
+                .as_ref()
+                .map(|signer| signer.standing_code),
+            Some("principal_key_revoked")
+        );
         assert!(
             skipped[0].message.contains("principal_key_revoked"),
             "{}",
@@ -737,6 +768,38 @@ mod tests {
             .unwrap();
         assert!(skipped.is_empty());
         assert_eq!(loaded.len(), 2);
+    }
+
+    #[test]
+    fn an_unsigned_data_file_is_never_judged_and_the_bundle_loads() {
+        let node = Node::new();
+        node.register("core");
+        let demo = publisher_bundle(&node, "demo", &"a".repeat(64), &"b".repeat(64));
+        // A data file with no signature line, and one whose first line only
+        // mentions the signing prefix without stating a signature.
+        std::fs::create_dir_all(demo.join("data")).unwrap();
+        std::fs::write(demo.join("data/table.csv"), "a,b\n1,2\n").unwrap();
+        std::fs::write(
+            demo.join("data/notes.txt"),
+            "see ryeos:signed: for details\n",
+        )
+        .unwrap();
+        node.register_signed_by("demo", &demo, node.identity.signing_key());
+        let store = registry_store(&node, SignerStatus::Active);
+
+        ryeos_bundle::signer_standing::audit_tree_signers(&demo, &store).unwrap();
+        let (loaded, skipped) = loader_for(&node, &store)
+            .load_bundle_section_reporting_skipped()
+            .unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(loaded.len(), 2);
+        assert!(loaded.iter().any(|r| r.name == "demo"));
+
+        // Under a revoked signer the refusal names a signed file, never one
+        // of the unsigned data files.
+        let store = registry_store(&node, SignerStatus::Revoked);
+        let refusal = ryeos_bundle::signer_standing::audit_tree_signers(&demo, &store).unwrap_err();
+        assert!(refusal.path.starts_with(".ai/"), "{refusal}");
     }
 
     #[test]

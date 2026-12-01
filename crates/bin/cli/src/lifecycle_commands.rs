@@ -6173,13 +6173,19 @@ fn skipped_lane_check(
     bundle: &ryeos_node_runtime::bundle_bootstrap::SkippedLaneBundle,
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
     if bundle.code == ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED {
+        let signer = bundle.signer.as_ref();
         return check(
             ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED,
             ryeos_core_tools::actions::doctor::FAIL,
             serde_json::json!({
                 "bundle": bundle.name,
+                "signer_fingerprint": signer.map(|signer| signer.fingerprint.as_str()),
+                // `signer_revoked`: the node's trust registry revoked the key.
+                // `principal_key_revoked`: a pinned principal record did.
+                "revoked_by": signer.map(|signer| signer.standing_code),
                 "code": bundle.code,
                 "error": bundle.message,
+                "summary": "bundles left out at start because their signer is revoked are reported here",
                 "note": "a signer of this bundle has lost standing, so the bundle is not loaded and contributes nothing; remove it with bundle remove, or install a build signed by a key that stands",
             }),
         );
@@ -7053,6 +7059,7 @@ mod tests {
             message:
                 "publication_lane_never_admitted: bin/tool is in a native executable directory"
                     .to_owned(),
+            signer: None,
         };
         let row = skipped_lane_check(&skipped);
         assert_eq!(row.name, "bundle_lane_not_loaded");
@@ -7081,12 +7088,25 @@ mod tests {
             name: "native-demo".to_owned(),
             code: ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED,
             message: "signer_revoked: signer ab of .ai/manifest.yaml".to_owned(),
+            signer: Some(ryeos_node_runtime::bundle_bootstrap::SkippedSigner {
+                fingerprint: "ab".repeat(32),
+                standing_code: "principal_key_revoked",
+            }),
         };
         let row = skipped_lane_check(&skipped);
         assert_eq!(row.name, "bundle_signer_revoked");
         assert_eq!(row.status, ryeos_core_tools::actions::doctor::FAIL);
         assert_eq!(row.detail["bundle"], "native-demo");
         assert_eq!(row.detail["code"], "bundle_signer_revoked");
+        assert_eq!(row.detail["signer_fingerprint"], "ab".repeat(32));
+        assert_eq!(row.detail["revoked_by"], "principal_key_revoked");
+        assert!(
+            row.detail["summary"].as_str().unwrap().contains(
+                "bundles left out at start because their signer is revoked are reported here"
+            ),
+            "{}",
+            row.detail
+        );
     }
 
     #[test]

@@ -4,7 +4,10 @@
 //! publisher. The operator revokes that publisher with a signed offline
 //! operation and the node restarts. The node comes up, the second bundle is
 //! not loaded and contributes nothing, the others are unaffected, and the
-//! doctor lists the bundle under its stable code.
+//! doctor lists the bundle under its stable code. The skip is checked on the
+//! live node: one of the bundle's items no longer resolves through the items
+//! service and one of its routes answers 404, where both worked before the
+//! revocation.
 
 use ryeosd::test_support as common;
 
@@ -19,6 +22,40 @@ use serde_json::{Value, json};
 
 const BUNDLE: &str = "revoked-signer-demo";
 const REVOKE: &str = "node.trust.revoke";
+const TOOL_REF: &str = "tool:revoked-signer-demo/hello/report";
+const ROUTE_PATH: &str = "/revoked-signer-demo/hello";
+
+const TOOL: &str = r#"#!/usr/bin/env python3
+# ryeos-tool:
+#   category: revoked-signer-demo/hello
+#   version: "1.0.0"
+#   executor_id: "tool:ryeos/core/runtimes/python/script"
+#   execution_protocol: "protocol:ryeos/core/opaque"
+#   description: "Answers a route request"
+
+import json
+import sys
+
+print(json.dumps({"response": {"status": 200, "json": {"hello": "bundle"}}}))
+sys.exit(0)
+"#;
+
+const ROUTE: &str = r#"id: revoked-signer-demo/hello
+path: /revoked-signer-demo/hello
+methods:
+  - GET
+auth: none
+limits:
+  body_bytes_max: 0
+  timeout_ms: 30000
+  concurrent_max: 4
+response:
+  mode: handler
+  source: tool:revoked-signer-demo/hello/report
+  source_config:
+    request:
+      query: true
+"#;
 
 fn second_publisher() -> SigningKey {
     SigningKey::from_bytes(&[0x61; 32])
@@ -28,7 +65,8 @@ fn second_publisher_fingerprint() -> String {
     lillux::signature::compute_fingerprint(&second_publisher().verifying_key())
 }
 
-/// Pin the second publisher and install a bundle whose manifest it signed.
+/// Pin the second publisher and install a bundle it signed throughout: the
+/// manifest, one tool and one route that runs the tool.
 fn plant_second_publisher_bundle(
     state_path: &Path,
     _: &Path,
@@ -44,12 +82,19 @@ fn plant_second_publisher_bundle(
     let root = state_path.join(".ai/bundles").join(BUNDLE);
     std::fs::create_dir_all(root.join(".ai"))?;
     let manifest = format!(
-        "name: {BUNDLE}\nversion: 1.0.0\ndescription: synthetic revoked-signer fixture\nprovides_kinds: []\nrequires_kinds:\n  - config\nuses_kinds: []\n"
+        "name: {BUNDLE}\nversion: 1.0.0\ndescription: synthetic revoked-signer fixture\nprovides_kinds: []\nrequires_kinds:\n  - config\n  - handler\n  - parser\n  - runtime\nuses_kinds: []\n"
     );
-    std::fs::write(
-        root.join(".ai/manifest.yaml"),
-        lillux::signature::sign_content_at(&manifest, &key, "#", None, FAST_FIXTURE_TIME),
-    )?;
+    let sign =
+        |body: &str| lillux::signature::sign_content_at(body, &key, "#", None, FAST_FIXTURE_TIME);
+    for (rel, body) in [
+        (".ai/tools/revoked-signer-demo/hello/report.py", TOOL),
+        (".ai/node/routes/hello.yaml", ROUTE),
+    ] {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().expect("fixture file has a parent"))?;
+        std::fs::write(path, sign(body))?;
+    }
+    std::fs::write(root.join(".ai/manifest.yaml"), sign(&manifest))?;
     register_presigned_fixture_bundle(state_path, BUNDLE, &root, fixture)
 }
 
@@ -155,6 +200,31 @@ fn is_installed(listed: &Value, name: &str) -> bool {
         .any(|entry| entry["name"] == name)
 }
 
+/// Resolve the bundle's tool through the live items service: the status and
+/// body of the answer.
+async fn resolve_tool(h: &DaemonHarness) -> (u16, Value) {
+    let (status, body) = h
+        .post_execute(
+            "service:items/effective",
+            ".",
+            json!({ "canonical_ref": TOOL_REF }),
+        )
+        .await
+        .expect("post /execute");
+    (status.as_u16(), body)
+}
+
+/// The status of an anonymous request to the bundle's route.
+async fn route_status(h: &DaemonHarness) -> u16 {
+    reqwest::Client::new()
+        .get(format!("http://{}{ROUTE_PATH}", h.bind))
+        .send()
+        .await
+        .expect("get the bundle route")
+        .status()
+        .as_u16()
+}
+
 fn doctor_rows(h: &DaemonHarness) -> Vec<Value> {
     let output = std::process::Command::new(common::ryeos_binary())
         .args([
@@ -191,6 +261,9 @@ async fn revoked_bundle_signer_e2e() {
     let before = listing(&h).await;
     assert!(is_installed(&before, BUNDLE), "{before:#}");
     assert!(is_installed(&before, "core"), "{before:#}");
+    let (resolved, body) = resolve_tool(&h).await;
+    assert_eq!(resolved, 200, "the bundle's tool resolves before: {body:#}");
+    assert_eq!(route_status(&h).await, 200, "the bundle's route answers");
 
     // The operator revokes the second publisher. The request is applied when
     // the node stops and starts again.
@@ -210,6 +283,15 @@ async fn revoked_bundle_signer_e2e() {
     assert!(!is_installed(&after, BUNDLE), "{after:#}");
     assert!(is_installed(&after, "core"), "{after:#}");
 
+    // Left out on the live node: the item no longer resolves through the
+    // items service and the route is not registered.
+    let (resolved, body) = resolve_tool(&h).await;
+    assert!(
+        !(200..300).contains(&resolved),
+        "a skipped bundle's tool still resolves: {resolved} {body:#}"
+    );
+    assert_eq!(route_status(&h).await, 404, "the skipped bundle's route");
+
     // Its registration is still on the volume: the bundle is left out, not
     // removed. The doctor names it under its stable code.
     assert!(
@@ -225,4 +307,10 @@ async fn revoked_bundle_signer_e2e() {
         .unwrap_or_else(|| panic!("doctor has no bundle_signer_revoked row: {rows:#?}"));
     assert_eq!(row["detail"]["bundle"], BUNDLE, "{row}");
     assert_eq!(row["detail"]["code"], "bundle_signer_revoked", "{row}");
+    assert_eq!(
+        row["detail"]["signer_fingerprint"],
+        second_publisher_fingerprint(),
+        "{row}"
+    );
+    assert_eq!(row["detail"]["revoked_by"], "signer_revoked", "{row}");
 }
