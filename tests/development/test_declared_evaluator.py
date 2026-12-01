@@ -137,7 +137,8 @@ class DeclaredEvaluator(unittest.TestCase):
             line for line in command.read_text().splitlines() if not line.startswith("# ryeos:signed")
         )
         examples = yaml.safe_load(text)["help"]["examples"]
-        sealed_by_the_daemon = {"base_config", "changed_paths"}
+        sealed_always = {"candidate_snapshot_hash", "base_snapshot_hash"}
+        sealed_with_base_config = {"base_config", "changed_paths"}
         seen = set()
         for example in examples:
             tool = re.search(r"tool:ryeos/core/evaluate/(\w+)", example).group(1)
@@ -146,6 +147,8 @@ class DeclaredEvaluator(unittest.TestCase):
             body = json.loads(raw)
             self.assertIn("launch_id", body)
             parameters = dict(body.get("evaluator_parameters", {}))
+            self.assertFalse(set(parameters) & (sealed_always | sealed_with_base_config), f"{tool}: an example names a parameter only the daemon seals")
+            parameters.update({key: "0" * 64 for key in sealed_always})
             header = []
             for line in (root / f"bundles/core/.ryeos/tools/ryeos/core/evaluate/{tool}.py").read_text().splitlines():
                 if line.startswith("#   config_schema:"):
@@ -156,7 +159,7 @@ class DeclaredEvaluator(unittest.TestCase):
                     break
             schema = yaml.safe_load("\n".join(header))["config_schema"]
             if "evaluator_base_config_ref" in body:
-                parameters.update({key: {} for key in sealed_by_the_daemon & set(schema["properties"])})
+                parameters.update({key: {} for key in sealed_with_base_config & set(schema["properties"])})
             self.assertTrue(set(schema["required"]) <= set(parameters), f"{tool}: {sorted(set(schema['required']) - set(parameters))} missing")
             self.assertTrue(set(parameters) <= set(schema["properties"]), f"{tool}: {sorted(set(parameters) - set(schema['properties']))} not in the schema")
             for name, spec in schema["properties"].items():

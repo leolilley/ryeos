@@ -891,7 +891,7 @@ fn the_lane_receipt_says_only_what_the_node_enforces() {
     assert!(default.contains("items that act only when invoked, under the caller's own grants"));
     assert!(!default.contains("kinds ["), "{default}");
     assert!(
-        default.ends_with("is not checked when a stage is applied."),
+        default.ends_with("and the bundle is pulled again."),
         "{default}"
     );
 
