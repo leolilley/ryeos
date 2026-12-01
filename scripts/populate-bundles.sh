@@ -168,13 +168,25 @@ sign_seed_yaml() {
 
 write_seed_trust_doc() {
   local target="$ROOT/bundles/.ryeos/PUBLISHER_TRUST.toml"
-  local tmp
+  local tmp claims=""
+  # The namespaces and runtime authority a publisher claims are data held in
+  # this file, bound to its key. They are kept while the key is unchanged; a
+  # different key starts with no claims, so seed bundles that need one are
+  # refused until its claims are written.
+  if [[ -f "$target" ]] && grep -qx "fingerprint = \"$PUBLISHER_FP\"" "$target"; then
+    claims="$(sed -n '/^namespaces = /,$p' "$target")"
+  elif [[ -f "$target" ]]; then
+    ryeos_term_info "publisher key changed: the seed trust file starts with no namespace claims"
+  fi
   tmp="$(mktemp "${target}.tmp.XXXXXX")"
   cat > "$tmp" <<EOF
 public_key = "ed25519:$PUBLISHER_PUBKEY_RAW_B64"
 fingerprint = "$PUBLISHER_FP"
 owner = "$OWNER"
 EOF
+  if [[ -n "$claims" ]]; then
+    printf '%s\n' "$claims" >> "$tmp"
+  fi
   if cmp -s "$tmp" "$target"; then
     rm -f "$tmp"
     return 0
