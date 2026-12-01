@@ -687,11 +687,214 @@ async fn ryeos_pull_by_name_through_a_registry_stages_the_bundle() {
     assert_nothing_staged(&b);
 
     // `--from` may be left out: this node pins exactly one registry.
-    let staged = succeeded(&ryeos(&b, &["pull", &by_name]), "ryeos pull by name");
-    assert_eq!(field(&staged, "status"), "staged", "{staged:#}");
-    assert_eq!(field(&staged, "installed"), false, "{staged:#}");
-    assert_eq!(field(&staged, "registry"), REGISTRY, "{staged:#}");
-    assert_eq!(field(&staged, "record_hash"), shared.expect.as_str());
-    assert_eq!(field(&staged, "index_entry_id"), shared.id.as_str());
-    assert!(field(&staged, "index_sequence").is_u64(), "{staged:#}");
+    let answer = succeeded(&ryeos(&b, &["pull", &by_name]), "ryeos pull by name");
+    assert_eq!(field(&answer, "registry"), REGISTRY, "{answer:#}");
+    let plan = field(&answer, "plan").as_array().expect("the plan");
+    assert_eq!(plan.len(), 1, "{answer:#}");
+    assert_eq!(plan[0]["name"], BUNDLE, "{answer:#}");
+    let stages = field(&answer, "stages").as_array().expect("the stages");
+    assert_eq!(stages.len(), 1, "{answer:#}");
+    let staged = &stages[0];
+    assert_eq!(field(staged, "status"), "staged", "{staged:#}");
+    assert_eq!(field(staged, "installed"), false, "{staged:#}");
+    assert_eq!(field(staged, "registry"), REGISTRY, "{staged:#}");
+    assert_eq!(field(staged, "record_hash"), shared.expect.as_str());
+    assert_eq!(field(staged, "index_entry_id"), shared.id.as_str());
+    assert!(field(staged, "index_sequence").is_u64(), "{staged:#}");
+}
+
+const CHAIN: [&str; 3] = ["chain-base", "chain-mid", "chain-top"];
+
+/// Three bundles in a chain on the publisher, each requiring the one before,
+/// and a puller pinning it as a registry. `ryeos pull` of the top one by name
+/// plans all three before fetching, dependencies first, and stages each.
+/// Returns the puller (the publisher must outlive it) and one
+/// `<name>:<tree digest>:<record hash>` per stage, in plan order.
+async fn a_chain_pulled_by_name() -> (DaemonHarness, DaemonHarness, Vec<String>) {
+    const REGISTRY: &str = "pull-pub";
+    let (a, _a_fixture) = start_publisher_with(|state_path, fixture| {
+        plant_bundle(
+            state_path,
+            fixture,
+            CHAIN[0],
+            "name: chain-base\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\n",
+        )?;
+        plant_bundle(
+            state_path,
+            fixture,
+            CHAIN[1],
+            "name: chain-mid\nversion: 1.2.0\nprovides_kinds: []\nrequires_kinds: []\nrequires_bundles:\n- name: chain-base\n  version: ^1\n",
+        )?;
+        plant_bundle(
+            state_path,
+            fixture,
+            CHAIN[2],
+            "name: chain-top\nversion: 2.0.0\nprovides_kinds: []\nrequires_kinds: []\nrequires_bundles:\n- name: chain-mid\n  version: ^1\n",
+        )
+    })
+    .await;
+    let (mut b, _b_fixture) = start_puller().await;
+    let published: Vec<Shared> = CHAIN
+        .iter()
+        .map(|name| publish_named(&a, name, &an_hour_from_now()))
+        .collect();
+
+    succeeded(
+        &ryeos(
+            &b,
+            &[
+                "registry",
+                "add",
+                REGISTRY,
+                &format!("http://{}", a.bind),
+                "--node",
+                &published[0].node,
+            ],
+        ),
+        "ryeos registry add",
+    );
+    b.stop_gracefully().await.expect("stop the pulling node");
+    b.respawn_with(|_| {})
+        .await
+        .expect("the pulling node boots");
+
+    let top = format!("{}@{}", CHAIN[2], published[2].version);
+    let answer = succeeded(&ryeos(&b, &["pull", &top]), "ryeos pull of the chain's top");
+    let plan: Vec<&str> = field(&answer, "plan")
+        .as_array()
+        .expect("the plan")
+        .iter()
+        .map(|entry| entry["name"].as_str().expect("a planned name"))
+        .collect();
+    assert_eq!(plan, CHAIN, "{answer:#}");
+    assert!(
+        field(&answer, "met_by_installed")
+            .as_array()
+            .expect("met_by_installed")
+            .is_empty(),
+        "{answer:#}"
+    );
+    let stages = field(&answer, "stages").as_array().expect("the stages");
+    assert_eq!(stages.len(), CHAIN.len(), "{answer:#}");
+    let mut stage_flags = Vec::new();
+    for (stage, (name, shared)) in stages.iter().zip(CHAIN.iter().zip(&published)) {
+        assert_eq!(stage["bundle_name"], *name, "{answer:#}");
+        assert_eq!(stage["status"], "staged", "{answer:#}");
+        assert_eq!(stage["record_hash"], shared.expect.as_str(), "{answer:#}");
+        let digest = stage["tree_digest"].as_str().expect("a tree digest");
+        stage_flags.push(format!("{name}:{digest}:{}", shared.expect));
+    }
+    for name in CHAIN {
+        assert!(
+            !b.state_path.join(".ryeos/bundles").join(name).exists(),
+            "a staged pull put `{name}` in the bundle root"
+        );
+    }
+    (a, b, stage_flags)
+}
+
+/// `ryeos node bundle-staging apply-plan` queues the signed plan, and the
+/// next start installs the three in that order.
+#[tokio::test(flavor = "multi_thread")]
+async fn ryeos_pull_by_name_stages_a_chain_and_apply_plan_installs_it_in_order() {
+    let (_a, mut b, stage_flags) = a_chain_pulled_by_name().await;
+    let mut args = vec!["node", "bundle-staging", "apply-plan"];
+    for flag in &stage_flags {
+        args.push("--stage");
+        args.push(flag);
+    }
+    let queued = succeeded(&ryeos(&b, &args), "ryeos node bundle-staging apply-plan");
+    assert_eq!(field(&queued, "status"), "queued", "{queued:#}");
+    assert_eq!(
+        field(&queued, "operation"),
+        "node.bundle.apply-staged-plan",
+        "{queued:#}"
+    );
+    b.stop_gracefully().await.expect("stop the pulling node");
+    b.respawn_with(|_| {})
+        .await
+        .expect("the pulling node boots and applies the plan");
+
+    let (status, listed) = b
+        .post_execute("service:bundle/list", ".", json!({}))
+        .await
+        .expect("post /execute");
+    assert_eq!(status.as_u16(), 200, "{listed:#}");
+    let installed = listed["result"]["bundles"].as_array().expect("bundles");
+    let staged = listed["result"]["staged"].as_array().expect("staged");
+    for name in CHAIN {
+        assert!(
+            installed.iter().any(|entry| entry["name"] == name),
+            "`{name}` is not installed: {listed:#}"
+        );
+        assert!(
+            !staged.iter().any(|entry| entry["name"] == name),
+            "`{name}` is still staged: {listed:#}"
+        );
+    }
+}
+
+/// The top stage applied alone, without the stages its plan put before it, is
+/// refused at the start: its required bundle is not installed, and nothing
+/// is installed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_top_of_a_chain_applied_alone_is_refused_and_installs_nothing() {
+    let (_a, mut b, stage_flags) = a_chain_pulled_by_name().await;
+    let digest = stage_flags[2].split(':').nth(1).expect("the top's digest");
+    let queued = succeeded(
+        &ryeos(
+            &b,
+            &[
+                "node",
+                "bundle-staging",
+                "apply",
+                "--name",
+                CHAIN[2],
+                "--digest",
+                digest,
+            ],
+        ),
+        "ryeos node bundle-staging apply",
+    );
+    let request = field(&queued, "request_digest")
+        .as_str()
+        .expect("the request digest")
+        .to_owned();
+    b.stop_gracefully().await.expect("stop the pulling node");
+    b.respawn_with(|_| {})
+        .await
+        .expect("the pulling node boots without the bundle");
+
+    let status = succeeded(
+        &ryeos(&b, &["node", "offline-operation", "list"]),
+        "ryeos node offline-operation list",
+    );
+    let receipt = field(&status, "receipts")
+        .as_array()
+        .expect("receipts")
+        .iter()
+        .find(|receipt| receipt["request_digest"] == request.as_str())
+        .unwrap_or_else(|| panic!("no receipt for {request}: {status:#}"))
+        .clone();
+    assert_eq!(receipt["outcome"], "refused", "{receipt:#}");
+    assert_eq!(receipt["code"], "lane_refused", "{receipt:#}");
+
+    let (status, listed) = b
+        .post_execute("service:bundle/list", ".", json!({}))
+        .await
+        .expect("post /execute");
+    assert_eq!(status.as_u16(), 200, "{listed:#}");
+    let installed = listed["result"]["bundles"].as_array().expect("bundles");
+    for name in CHAIN {
+        assert!(
+            !installed.iter().any(|entry| entry["name"] == name),
+            "`{name}` was installed: {listed:#}"
+        );
+    }
+    assert!(
+        !b.state_path
+            .join(".ryeos/node/bundles/chain-top.yaml")
+            .exists(),
+        "the refused apply registered the bundle"
+    );
 }

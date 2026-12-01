@@ -822,6 +822,154 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn placeholder_chain_beside_an_output_root_keeps_root_entries_after_fold_back() {
+        use ryeos_isolation_protocol::{WorkspaceMutation, WorkspaceMutationKind as Mutation};
+        use std::os::fd::AsRawFd as _;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let state = ryeos_app::test_support::TestState::open(
+            temporary.path(),
+            std::sync::Arc::new(ryeos_state::TrustStore::new()),
+        )
+        .unwrap();
+        let authority = state.pinned_authority().unwrap();
+        let guard = authority.acquire_shared_guard().unwrap();
+        let mut stage = authority
+            .require_recovery()
+            .unwrap()
+            .begin_staged_cas_roots_admitted(&guard, "placeholder-delta-test")
+            .unwrap();
+        // The lower project already holds one output entry.
+        let lower_dir = tempfile::tempdir().unwrap();
+        let lower = lillux::PinnedDirectory::open(lower_dir.path())
+            .unwrap()
+            .unwrap();
+        lower
+            .create_child(OsStr::new("products"), 0o755)
+            .unwrap()
+            .create_child(OsStr::new("runtime"), 0o755)
+            .unwrap()
+            .open_regular_create(OsStr::new("keep"), true, false, 0o644)
+            .unwrap()
+            .write_all(b"lower bytes")
+            .unwrap();
+        let policy = policy(Vec::new());
+        let partition = partition(ProductStorage::Content, &policy);
+        let isolation = ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring();
+        let outputs = capture_native_workspace_outputs(
+            &authority, &guard, &mut stage, &lower, &partition, &policy, &isolation,
+        )
+        .unwrap();
+        let base = WorkspaceOutputCapture {
+            schema: WORKSPACE_OUTPUT_CAPTURE_SCHEMA.to_owned(),
+            kind: WORKSPACE_OUTPUT_CAPTURE_KIND.to_owned(),
+            producer_chain_root_id: "T-placeholder-root".to_owned(),
+            producer_thread_id: "T-placeholder-base".to_owned(),
+            admitted_launch_capsule_hash: "c".repeat(64),
+            base_project_snapshot_hash: "d".repeat(64),
+            result_project_snapshot_hash: "e".repeat(64),
+            partition: partition.clone(),
+            outputs,
+        };
+        base.validate().unwrap();
+        // The upper holds the copied-up shared ancestor, the declared
+        // placeholder chain beside the output root, and one real output.
+        let declared = "products/tools/core/evaluate";
+        let state_dir = tempfile::tempdir().unwrap();
+        let upper_path = state_dir.path().join("upper");
+        std::fs::create_dir_all(upper_path.join(declared)).unwrap();
+        std::fs::create_dir_all(upper_path.join("products/runtime")).unwrap();
+        std::fs::write(upper_path.join("products/runtime/new"), b"new bytes").unwrap();
+        std::fs::create_dir_all(state_dir.path().join("work")).unwrap();
+        let backend_state = lillux::PinnedDirectory::open(state_dir.path())
+            .unwrap()
+            .unwrap();
+        let project_fd = lower.try_clone_descriptor().unwrap();
+        let state_fd = backend_state.try_clone_descriptor().unwrap();
+        let observation = lillux::operate_linux_overlay_workspace(
+            project_fd.as_raw_fd() as u32,
+            state_fd.as_raw_fd() as u32,
+            lillux::LinuxOverlayWorkspaceOperation::Observe,
+            16,
+            &[declared.to_owned()],
+        )
+        .unwrap();
+        let mutations = observation
+            .mutations
+            .into_iter()
+            .map(|mutation| {
+                let (kind, normalized_mode, size, content_hash) = match mutation.kind {
+                    lillux::LinuxOverlayMutationKind::EnsureDirectory => {
+                        (Mutation::EnsureDirectory, None, None, None)
+                    }
+                    lillux::LinuxOverlayMutationKind::UpsertRegular {
+                        normalized_mode,
+                        size,
+                        sha256,
+                    } => (
+                        Mutation::UpsertRegular,
+                        Some(normalized_mode),
+                        Some(size),
+                        Some(sha256),
+                    ),
+                    other => panic!("unexpected placeholder-test mutation {other:?}"),
+                };
+                WorkspaceMutation {
+                    path: mutation.path,
+                    kind,
+                    normalized_mode,
+                    size,
+                    content_hash,
+                    target: None,
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            mutations
+                .iter()
+                .map(|mutation| (mutation.path.as_str(), mutation.kind))
+                .collect::<Vec<_>>(),
+            vec![
+                ("products", Mutation::EnsureDirectory),
+                ("products/runtime", Mutation::EnsureDirectory),
+                ("products/runtime/new", Mutation::UpsertRegular),
+            ]
+        );
+        let upper = lillux::PinnedDirectory::open(&upper_path).unwrap().unwrap();
+        let folded = apply_output_delta(
+            &authority,
+            &guard,
+            &mut stage,
+            &upper,
+            &partition,
+            &policy,
+            Some(&base),
+            &mutations,
+        )
+        .unwrap();
+        let WorkspaceOutputCaptureState::Captured { manifest_hash, .. } = &folded["runtime"] else {
+            panic!("runtime capture missing")
+        };
+        let value = authority
+            .cas_store()
+            .unwrap()
+            .get_object(manifest_hash)
+            .unwrap()
+            .unwrap();
+        let entries = value["entries"].as_array().unwrap();
+        let entry = |path: &str| entries.iter().find(|entry| entry["path"] == path);
+        assert_eq!(
+            entry("keep").unwrap()["blob_hash"],
+            lillux::cas::sha256_hex(b"lower bytes")
+        );
+        assert!(entry("new").is_some());
+        assert_eq!(entries.len(), 2);
+        assert_eq!(folded["absent"], base.outputs["absent"]);
+        assert_eq!(folded["empty"], base.outputs["empty"]);
+    }
+
     #[test]
     fn policy_replacement_and_excluded_optional_ancestors_fail_closed() {
         let initial = policy(Vec::new());

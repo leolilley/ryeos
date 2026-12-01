@@ -117,6 +117,17 @@ pub fn refuse_unmet_requirements(
     installed: &BTreeMap<String, Installed>,
     node_kind: &dyn Fn(&str) -> NodeKind,
 ) -> Result<(), UnmetRequirement> {
+    refuse_unmet_bundle_requirements(manifest, installed)?;
+    refuse_unmet_kinds(manifest, node_kind)
+}
+
+/// The bundle half of [`refuse_unmet_requirements`]: each bundle `manifest`
+/// requires is installed and admitted at a satisfying version, in the
+/// manifest's order. Kinds are not judged.
+pub fn refuse_unmet_bundle_requirements(
+    manifest: &BundleManifest,
+    installed: &BTreeMap<String, Installed>,
+) -> Result<(), UnmetRequirement> {
     for requirement in &manifest.requires_bundles {
         match installed.get(&requirement.name) {
             None => {
@@ -145,6 +156,16 @@ pub fn refuse_unmet_requirements(
             Some(Installed::Admitted { .. }) => {}
         }
     }
+    Ok(())
+}
+
+/// The kind half of [`refuse_unmet_requirements`]: each kind `manifest`
+/// requires or uses, other than one it provides itself, is one `node_kind`
+/// knows, at a version its `kind@<requirement>` admits.
+pub fn refuse_unmet_kinds(
+    manifest: &BundleManifest,
+    node_kind: &dyn Fn(&str) -> NodeKind,
+) -> Result<(), UnmetRequirement> {
     for entry in manifest
         .requires_kinds
         .iter()
