@@ -563,6 +563,11 @@ class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["admit_handler_live_path("]
 
+[services."items/list"]
+class = "owner_filtered"
+handler_fns = ["handle", "project_scope", "admit_project"]
+filter = ["ctx.thread_reader()", "admit_handler_live_path(", "admit_live_project_path("]
+
 [services."items/revised"]
 class = "owner_filtered"
 handler_fns = ["handle", "endorsed_changes", "endorsed_project"]

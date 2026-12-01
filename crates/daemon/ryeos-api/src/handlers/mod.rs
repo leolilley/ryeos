@@ -72,6 +72,7 @@ pub mod health_status;
 pub mod identity_public_key;
 pub mod ingest_ignore;
 pub mod items_effective;
+pub mod items_list;
 pub mod items_revised;
 pub mod launch_cancel;
 pub mod launch_status;
@@ -223,6 +224,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     launch_cancel::DESCRIPTOR,
     launch_status::DESCRIPTOR,
     threads_list::DESCRIPTOR,
+    items_list::DESCRIPTOR,
     threads_get::DESCRIPTOR,
     threads_result::DESCRIPTOR,
     threads_receipts::DESCRIPTOR,
