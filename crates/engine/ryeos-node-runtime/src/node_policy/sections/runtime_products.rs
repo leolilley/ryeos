@@ -346,6 +346,7 @@ mod tests {
         let found = compiled
             .entry_for("tool:ryeos/core/runtimes/python/function", "python")
             .unwrap();
+        assert_eq!(found.product.relationship, "runtime_to_qualified_runtime");
         assert!(
             compiled
                 .entry_for("tool:ryeos/core/runtimes/python/function", "other")
