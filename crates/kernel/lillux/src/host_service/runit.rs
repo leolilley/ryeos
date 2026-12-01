@@ -2121,6 +2121,7 @@ mod tests {
     #[test]
     fn list_without_a_service_directory_is_unavailable() {
         let fixture = Fixture::new();
+        std::fs::remove_file(fixture.layout.services.join(HOST_LOG_ROOT_RECORD)).unwrap();
         std::fs::remove_dir(&fixture.layout.services).unwrap();
         assert!(list_in(&fixture.layout, "ryeos-").unwrap().is_none());
     }
