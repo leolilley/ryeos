@@ -1,3 +1,8 @@
 public_key = "ed25519:sDKyQ9rFxIduNjGtXq6aTrLlAg39177NzCT1+YYqpRk="
 fingerprint = "741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"
 owner = "RyeOS Development"
+namespaces = ["browser", "bundle-release", "bundle-source", "central-auth", "claude-code", "codex", "core", "directive", "environment-qualification", "graph", "knowledge", "local-inference", "modal-sandbox", "opencode", "render-sandbox", "ryeos-docs", "ryeos-public", "ryeos-ui", "scheduling", "web"]
+
+[runtime_authority]
+"central-auth" = ["state_home"]
+"core" = ["project_snapshots"]
