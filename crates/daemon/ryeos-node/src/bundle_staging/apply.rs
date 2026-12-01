@@ -70,11 +70,14 @@ pub enum ApplyRefusalCode {
     /// The name may not be taken by a publication stage: it is `core`, it is
     /// held by a native install, or it is held by a laned bundle.
     LaneNameRefused,
+    /// The publication's signed offer window has closed: the record's
+    /// `not_after` has passed at apply. The bundle is pulled again.
+    PublicationOfferExpired,
 }
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
@@ -90,6 +93,7 @@ impl ApplyRefusalCode {
         Self::LaneEvidenceInvalid,
         Self::LanePolicyUnavailable,
         Self::LaneNameRefused,
+        Self::PublicationOfferExpired,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -109,6 +113,7 @@ impl ApplyRefusalCode {
             Self::LaneEvidenceInvalid => "lane_evidence_invalid",
             Self::LanePolicyUnavailable => "lane_policy_unavailable",
             Self::LaneNameRefused => "lane_name_refused",
+            Self::PublicationOfferExpired => "publication_offer_expired",
         }
     }
 

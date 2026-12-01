@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-01T05:04:36Z:b1dfc6e7e7ca195f362b8e2d592b1a8aa36d531ab4a3f0c9e232ba640020c3a1:+1CbR5Xc2Jq7GPJStRxvANVO1wX7Tm4EhdZpQqQnJIMpgR74q6QKLFNSFhswVOgD7EqwEkci6tono1VrI8V8Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [worker, session, integrate]
+description: "Integrate a publish-ready candidate by accepting its tree unchanged as the integrated generation"
+help:
+  usage: "ryeos worker session integrate <chain-root-id> <candidate-snapshot-hash> <candidate-validation-hash> <accepted-evaluation-hash> --launch-id L-<32 hex>; integration runs only on the session's own publish_ready candidate and the accepted evaluation it names, and the launch id must be the one reserved when that evaluation was qualified; the daemon refuses the whole integration if any path the candidate changed is in the node's control floor or under .ryeos/; the wrapper, tool:ryeos/core/integrate/accept-candidate-tree, writes nothing, and the integrated generation must equal the candidate; next steps: evaluate the integration (ryeos worker session evaluate with integration in --input naming the integration thread and capsule), qualify it (ryeos worker session qualify with integration in --input), then publish"
+  examples:
+    - "ryeos worker session integrate T-1 <candidate> <validation> <evaluation> --launch-id L-<32 hex>"
+defaults:
+  authoring_wrapper_item_ref: tool:ryeos/core/integrate/accept-candidate-tree
+forms:
+  - slots:
+      - field: chain_root_id
+      - field: candidate_snapshot_hash
+      - field: candidate_validation_hash
+      - field: accepted_evaluation_hash
+dispatch:
+  kind: execute_ref
+  execute: service:worker-executions/start-candidate-integration
+  availability: daemon
