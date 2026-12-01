@@ -5763,7 +5763,7 @@ data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
     #[test]
     fn retained_local_observation_reconstructs_the_complete_terminal_without_delta_replay() {
         let provider_value: Value = serde_yaml::from_str(include_str!(
-            "../../../../../bundles/local-inference/.ai/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-4096.yaml"
+            "../../../../../bundles/local-inference/.ryeos/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-4096.yaml"
         ))
         .expect("shipped local worker provider YAML");
         let provider: ProviderConfig =

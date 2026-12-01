@@ -71,7 +71,7 @@ fn dev_key() -> lillux::crypto::SigningKey {
 }
 
 fn ai_dir(state: &AppState) -> std::path::PathBuf {
-    test_support::fixture_bundle_root(state).join(".ai")
+    test_support::fixture_bundle_root(state).join(".ryeos")
 }
 
 fn blob_path(state: &AppState, picture: &Picture) -> std::path::PathBuf {
@@ -681,8 +681,8 @@ fn a_corrupt_copy_in_one_bundle_falls_through_to_a_good_copy_in_another() {
     let tmp = tempfile::tempdir().unwrap();
     let (first, second) = (tmp.path().join("a"), tmp.path().join("b"));
     for root in [&first, &second] {
-        std::fs::create_dir_all(root.join(".ai/pictures/blobs")).unwrap();
-        install_at(&root.join(".ai"), std::slice::from_ref(&webp));
+        std::fs::create_dir_all(root.join(".ryeos/pictures/blobs")).unwrap();
+        install_at(&root.join(".ryeos"), std::slice::from_ref(&webp));
     }
     let trust = ryeos_engine::test_support::live_trust_store();
     let roots = [first.clone(), second.clone()];
@@ -690,7 +690,7 @@ fn a_corrupt_copy_in_one_bundle_falls_through_to_a_good_copy_in_another() {
     assert_eq!(index.candidates(&sha).len(), 2);
 
     // Same length, one byte changed, in the earlier bundle.
-    let corrupt = first.join(format!(".ai/pictures/blobs/{sha}.webp"));
+    let corrupt = first.join(format!(".ryeos/pictures/blobs/{sha}.webp"));
     let mut bytes = WEBP_16X10.to_vec();
     bytes[30] ^= 1;
     std::fs::write(&corrupt, bytes).unwrap();
@@ -699,7 +699,7 @@ fn a_corrupt_copy_in_one_bundle_falls_through_to_a_good_copy_in_another() {
 
     // With no good copy anywhere the integrity failure is returned.
     std::fs::write(
-        second.join(format!(".ai/pictures/blobs/{sha}.webp")),
+        second.join(format!(".ryeos/pictures/blobs/{sha}.webp")),
         [0u8; 52],
     )
     .unwrap();

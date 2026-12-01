@@ -436,6 +436,15 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
                 .callback_tokens
                 .validate_token_and_thread(token, thread_id)?,
         )
+    } else if method == "runtime.get_delegate" {
+        // The caller is the thread the token was minted for. The child it asks
+        // about is authorized by the daemon's own record of who started it, in
+        // the handler, never by anything the request asserts.
+        let token = params
+            .get("callback_token")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("missing callback_token"))?;
+        Some(state.callback_tokens.validate_token_only(token)?)
     } else if is_chain_read_method(method) {
         let token = params
             .get("callback_token")
@@ -694,6 +703,7 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
         }
         "runtime.get_facets" => handle_get_facets(&clean_params, state),
         "runtime.get_thread" => handle_get(&clean_params, state),
+        "runtime.get_delegate" => handle_get_delegate(&clean_params, state, callback_cap.as_ref()),
         "runtime.submit_command" => handle_submit_command(&clean_params, state).await,
         "runtime.claim_commands" => handle_claim_commands(&clean_params, state),
         "runtime.complete_command" => handle_complete_command(&clean_params, state),
@@ -1019,6 +1029,7 @@ fn is_stop_completion_method(method: &str) -> bool {
 
 fn is_unrestricted_runtime_read_method(method: &str) -> bool {
     is_chain_read_method(method)
+        || method == "runtime.get_delegate"
         || method == "runtime.get_facets"
         || method == "runtime.provider_attempt_get"
 }
@@ -1473,6 +1484,98 @@ fn handle_get(params: &serde_json::Value, state: &AppState) -> Result<serde_json
         .context("failed to encode runtime.get_thread result"),
         None => Ok(serde_json::Value::Null),
     }
+}
+
+/// The most result text `runtime.get_delegate` returns, in bytes.
+const DELEGATE_RESULT_MAX_BYTES: usize = 4 * 1024;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DelegateGetParams {
+    child_thread_id: String,
+}
+
+/// Cut `text` to at most `max` bytes on a UTF-8 boundary; the flag says whether
+/// anything was cut.
+fn bounded_text(text: String, max: usize) -> (String, bool) {
+    if text.len() <= max {
+        return (text, false);
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (text[..end].to_string(), true)
+}
+
+/// `runtime.get_delegate`: the terminal state of a child the caller started
+/// detached. The caller is the thread its token was minted for; the daemon's
+/// own record of the child's launching action (its first caller's chain and
+/// mode) decides, so a resumed or successor parent in the same chain can read
+/// its delegate and another chain, even of the same owner, cannot. `status`
+/// and `outcome_code` come from the daemon's terminal record, never from the
+/// child's text; `result_text` is that record's result or error, bounded.
+fn handle_get_delegate(
+    params: &serde_json::Value,
+    state: &AppState,
+    cap: Option<&ryeos_app::callback_token::CallbackCapability>,
+) -> Result<serde_json::Value> {
+    let cap = cap.ok_or_else(|| anyhow!("runtime.get_delegate requires a callback capability"))?;
+    let params: DelegateGetParams =
+        serde_json::from_value(params.clone()).context("invalid runtime.get_delegate params")?;
+    let not_your_child = || json!({"error": {"code": "not_your_child"}});
+    let caller_chain = state
+        .state_store
+        .get_thread(&cap.thread_id)?
+        .map(|detail| detail.chain_root_id)
+        .ok_or_else(|| anyhow!("callback capability thread not found: {}", cap.thread_id))?;
+    let Some(intent) = state
+        .state_store
+        .get_runtime_action_intent_by_child(&params.child_thread_id)?
+    else {
+        return Ok(not_your_child());
+    };
+    if intent.chain_root_id != caller_chain
+        || intent.mode != ryeos_app::runtime_db::RuntimeActionMode::Detached
+    {
+        return Ok(not_your_child());
+    }
+    let Some(thread) = state.threads.get_thread(&params.child_thread_id)? else {
+        return Ok(not_your_child());
+    };
+    // `continued` is a handoff to a successor, not an end.
+    let settled =
+        ryeos_state::objects::ThreadStatus::from_str_lossy(&thread.status).is_some_and(|status| {
+            status.is_terminal() && status != ryeos_state::objects::ThreadStatus::Continued
+        });
+    let record = if settled {
+        state.threads.get_thread_result(&params.child_thread_id)?
+    } else {
+        None
+    };
+    let (outcome_code, text) = match record {
+        Some(record) => {
+            let text = record
+                .result
+                .or(record.error)
+                .map(|value| match value {
+                    serde_json::Value::String(text) => text,
+                    other => other.to_string(),
+                })
+                .unwrap_or_default();
+            (record.outcome_code, text)
+        }
+        None => (None, String::new()),
+    };
+    let (result_text, truncated) = bounded_text(text, DELEGATE_RESULT_MAX_BYTES);
+    Ok(json!({
+        "child_thread_id": params.child_thread_id,
+        "status": thread.status,
+        "settled": settled,
+        "outcome_code": outcome_code,
+        "result_text": result_text,
+        "truncated": truncated,
+    }))
 }
 
 /// Auto-launch a machine continuation successor after a limit cut-off handoff.
@@ -2237,6 +2340,29 @@ fn handle_get_facets(params: &serde_json::Value, state: &AppState) -> Result<ser
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_delegate_read_is_unrestricted_and_not_a_chain_read() {
+        assert!(is_unrestricted_runtime_read_method("runtime.get_delegate"));
+        // It is not authorized by the chain-read rule: a delegate is its own chain.
+        assert!(!is_chain_read_method("runtime.get_delegate"));
+    }
+
+    #[test]
+    fn delegate_result_text_is_cut_on_a_utf8_boundary_and_says_so() {
+        let (kept, truncated) = bounded_text("short".to_string(), 16);
+        assert_eq!((kept.as_str(), truncated), ("short", false));
+        let text = "é".repeat(10);
+        let (kept, truncated) = bounded_text(text, 5);
+        assert!(truncated);
+        assert_eq!(kept, "éé");
+        assert!(kept.len() <= 5);
+        let exact = "a".repeat(DELEGATE_RESULT_MAX_BYTES);
+        assert!(!bounded_text(exact, DELEGATE_RESULT_MAX_BYTES).1);
+        let over = "a".repeat(DELEGATE_RESULT_MAX_BYTES + 1);
+        let (kept, truncated) = bounded_text(over, DELEGATE_RESULT_MAX_BYTES);
+        assert!(truncated && kept.len() == DELEGATE_RESULT_MAX_BYTES);
+    }
+
     #[test]
     fn continuation_preparation_refusal_keeps_its_typed_code_as_error_root() {
         use ryeos_executor::dispatch_error::DispatchError;

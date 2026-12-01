@@ -2,7 +2,7 @@
 //! machine.
 //!
 //! Each declaration is one node-signed record,
-//! `<app_root>/.ai/node/machines/<label>.yaml` (schema
+//! `<app_root>/.ryeos/node/machines/<label>.yaml` (schema
 //! `ryeos/machine-declaration/v1`), written and verified the way remote pins
 //! are: the node key signs the record when the local configured operator
 //! declares the machine, and the loader verifies that signature on every read,

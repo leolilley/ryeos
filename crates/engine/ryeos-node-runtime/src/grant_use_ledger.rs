@@ -278,7 +278,6 @@ pub fn uses_spent(ledger_root: &Path, grant_digest: &str, node: &NodeIdentity) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt as _;
 
     fn node(dir: &Path, file: &str) -> NodeIdentity {
         NodeIdentity::create(&dir.join(file)).unwrap()
@@ -291,8 +290,8 @@ mod tests {
     #[test]
     fn ledger_is_the_grant_uses_sibling_of_the_grant_directory() {
         assert_eq!(
-            grant_uses_dir(Path::new("/n/.ai/node/auth/authorized_keys")),
-            Path::new("/n/.ai/node/auth/grant-uses")
+            grant_uses_dir(Path::new("/n/.ryeos/node/auth/authorized_keys")),
+            Path::new("/n/.ryeos/node/auth/grant-uses")
         );
     }
 
@@ -427,11 +426,23 @@ mod tests {
         let root = tmp.path().join("grant-uses");
         let grant = d('a');
         claim_use(&root, &grant, &d('1'), "s", 1, &node).unwrap();
-        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&root), 0o700);
-        assert_eq!(mode(&root.join(&grant)), 0o700);
+        let directory_mode = |p: &Path| {
+            lillux::PinnedDirectory::open(p)
+                .unwrap()
+                .unwrap()
+                .permission_mode()
+                .unwrap()
+        };
+        let file_mode = |p: &Path| {
+            lillux::open_pinned_regular_file_no_follow(p)
+                .unwrap()
+                .permission_mode()
+                .unwrap()
+        };
+        assert_eq!(directory_mode(&root), 0o700);
+        assert_eq!(directory_mode(&root.join(&grant)), 0o700);
         assert_eq!(
-            mode(&root.join(&grant).join(format!("{}.toml", d('1')))),
+            file_mode(&root.join(&grant).join(format!("{}.toml", d('1')))),
             0o600
         );
     }

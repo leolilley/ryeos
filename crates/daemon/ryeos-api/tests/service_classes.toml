@@ -296,6 +296,10 @@ filter = ["authenticate_push_origin("]
 class = "operator_only"
 handler_fns = ["handle"]
 
+[services."external-content/activation"]
+class = "operator_only"
+handler_fns = ["handle"]
+
 [services."external-content/bind"]
 class = "operator_only"
 handler_fns = ["handle", "prepare_consumer"]

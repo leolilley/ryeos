@@ -71,8 +71,8 @@ fn write_operator_authorized(
 // See docs/operations/signing-bundles.md.
 
 fn create_directory_layout(config: &Config) -> Result<()> {
-    // Model B layout: bundles live under .ai/bundles/{name}/, node state under .ai/node/,
-    // runtime state under .ai/state/.
+    // Model B layout: bundles live under .ryeos/bundles/{name}/, node state under .ryeos/node/,
+    // runtime state under .ryeos/state/.
     let dirs = [
         // Node identity
         config.app_root.join(AI_DIR).join("node").join("identity"),
@@ -128,7 +128,7 @@ fn create_directory_layout(config: &Config) -> Result<()> {
 ///
 /// Verifies:
 /// - app_root exists
-/// - at least one bundle registration exists at `.ai/node/bundles/*.yaml`
+/// - at least one bundle registration exists at `.ryeos/node/bundles/*.yaml`
 ///
 /// No bundle names are checked — the engine is agnostic about what's
 /// installed. Any registered bundle contributes its kinds and items.
@@ -242,7 +242,7 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
 
     // ── 6. Node-signed authorized-key entry for the user key
     //    (daemon-local — the file lives under
-    //    `<app_root>/.ai/node/auth/authorized_keys/`). ──
+    //    `<app_root>/.ryeos/node/auth/authorized_keys/`). ──
     fs::create_dir_all(&config.authorized_keys_dir).with_context(|| {
         format!(
             "create authorized_keys dir {}",

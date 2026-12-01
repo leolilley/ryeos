@@ -6,6 +6,9 @@
 //! Each refusal exits non-zero, names its typed code, and stages nothing:
 //! a retired publication, an expired one, a publisher whose daily read cap is
 //! spent, a manifest in a format this node does not read, and a non-https URL.
+//! The pull by name pins the publisher as a registry with `ryeos registry
+//! add`, restarts to apply it, and stages `<bundle>@<version>` through the
+//! registry's index.
 //!
 //! The publisher's own refusals (retired, expired, quota) reach the puller as
 //! `publication_fetch_failed` carrying the publisher's code, because the pull
@@ -93,7 +96,7 @@ fn assert_nothing_staged(b: &DaemonHarness) {
 }
 
 fn assert_nothing_staged_named(b: &DaemonHarness, bundle: &str) {
-    let staging = b.state_path.join(".ai/state/bundle-staging");
+    let staging = b.state_path.join(".ryeos/state/bundle-staging");
     let stages: Vec<String> = std::fs::read_dir(&staging)
         .map(|read| {
             read.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -102,12 +105,12 @@ fn assert_nothing_staged_named(b: &DaemonHarness, bundle: &str) {
         .unwrap_or_default();
     assert!(stages.is_empty(), "a refused pull left a stage: {stages:?}");
     assert!(
-        !b.state_path.join(".ai/bundles").join(bundle).exists(),
+        !b.state_path.join(".ryeos/bundles").join(bundle).exists(),
         "a refused pull left a bundle behind"
     );
     assert!(
         !b.state_path
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{bundle}.yaml"))
             .exists(),
         "a refused pull registered a bundle"
@@ -150,6 +153,7 @@ struct Shared {
     url: String,
     node: String,
     expect: String,
+    version: String,
 }
 
 fn publish(a: &DaemonHarness, not_after: &str) -> Shared {
@@ -176,6 +180,10 @@ fn publish_named(a: &DaemonHarness, bundle: &str, not_after: &str) -> Shared {
         url: format!("http://{}{}", a.bind, text(share, "path")),
         node: text(share, "node"),
         expect: text(share, "expect"),
+        version: field(&published, "version")
+            .as_str()
+            .unwrap_or_else(|| panic!("publish printed no version: {published:#}"))
+            .to_owned(),
     }
 }
 
@@ -221,7 +229,7 @@ async fn ryeos_pull_stages_what_ryeos_publish_shared() {
         .to_owned();
     assert!(
         b.state_path
-            .join(".ai/state/bundle-staging")
+            .join(".ryeos/state/bundle-staging")
             .join(&digest)
             .join("stage.record")
             .is_file(),
@@ -288,7 +296,7 @@ async fn ryeos_pull_of_an_expired_publication_is_refused_and_stages_nothing() {
 /// Rewrite the node-signed publication policy so the day's read cap is
 /// `bytes`, before the init completion seals the generation.
 fn set_daily_cap(state_path: &Path, node: &SigningKey, bytes: u64) -> anyhow::Result<()> {
-    let path = state_path.join(".ai/node/policies/publication.yaml");
+    let path = state_path.join(".ryeos/node/policies/publication.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
     let mut policy: serde_yaml::Value = serde_yaml::from_str(&body)?;
@@ -409,6 +417,7 @@ async fn ryeos_pull_of_a_manifest_in_an_unread_format_is_refused_and_stages_noth
         url: format!("http://{stub}/published/{}", shared.id),
         node: shared.node.clone(),
         expect,
+        version: shared.version.clone(),
     };
 
     let output = pull(&b, &rewritten.url, &rewritten);
@@ -449,10 +458,10 @@ fn plant_bundle(
     name: &str,
     manifest_body: &str,
 ) -> anyhow::Result<()> {
-    let root = state_path.join(".ai/bundles").join(name);
-    std::fs::create_dir_all(root.join(".ai"))?;
+    let root = state_path.join(".ryeos/bundles").join(name);
+    std::fs::create_dir_all(root.join(".ryeos"))?;
     std::fs::write(
-        root.join(".ai/manifest.yaml"),
+        root.join(".ryeos/manifest.yaml"),
         lillux::signature::sign_content_at(
             manifest_body,
             &fixture.publisher,
@@ -462,7 +471,7 @@ fn plant_bundle(
         ),
     )?;
     set_fixture_bundle_modes(&root)?;
-    let registrations = state_path.join(".ai/node/bundles");
+    let registrations = state_path.join(".ryeos/node/bundles");
     std::fs::create_dir_all(&registrations)?;
     std::fs::write(
         registrations.join(format!("{name}.yaml")),
@@ -524,4 +533,71 @@ async fn ryeos_pull_of_a_bundle_whose_required_version_is_not_installed_is_refus
         &["dependency_unsatisfiable", "`knowledge` ^99", "0.5.0"],
     );
     assert_nothing_staged_named(&b, NEEDY);
+}
+
+/// An operator pins the publisher as a registry with `ryeos registry add`,
+/// which queues the signed request; the next start applies it; then
+/// `ryeos pull <bundle>@<version>` stages the bundle the registry's signed
+/// index names, through the same pull a link takes.
+#[tokio::test(flavor = "multi_thread")]
+async fn ryeos_pull_by_name_through_a_registry_stages_the_bundle() {
+    const REGISTRY: &str = "pull-pub";
+    let (a, _a_fixture) = start_publisher().await;
+    let (mut b, _b_fixture) = start_puller().await;
+    let shared = publish(&a, &an_hour_from_now());
+    let by_name = format!("{BUNDLE}@{}", shared.version);
+    let pin = b
+        .state_path
+        .join(".ryeos/node/registries")
+        .join(format!("{REGISTRY}.yaml"));
+
+    let queued = succeeded(
+        &ryeos(
+            &b,
+            &[
+                "registry",
+                "add",
+                REGISTRY,
+                &format!("http://{}", a.bind),
+                "--node",
+                &shared.node,
+            ],
+        ),
+        "ryeos registry add",
+    );
+    assert_eq!(field(&queued, "status"), "queued", "{queued:#}");
+    assert_eq!(
+        field(&queued, "operation"),
+        "node.registry.pin",
+        "{queued:#}"
+    );
+    // Nothing is pinned until the node's next start applies the request.
+    assert!(!pin.exists(), "the pin was written before the start");
+    assert_refused(
+        &ryeos(&b, &["pull", &by_name, "--from", REGISTRY]),
+        &["registry_not_pinned"],
+    );
+    assert_nothing_staged(&b);
+
+    b.stop_gracefully().await.expect("stop the pulling node");
+    b.respawn_with(|_| {})
+        .await
+        .expect("the pulling node boots");
+    assert!(pin.is_file(), "the start did not apply the registry pin");
+
+    // A bare name is refused: a version is always required.
+    assert_refused(
+        &ryeos(&b, &["pull", BUNDLE]),
+        &["publication_request_form_invalid"],
+    );
+    assert_nothing_staged(&b);
+
+    // `--from` may be left out: this node pins exactly one registry.
+    let staged = succeeded(&ryeos(&b, &["pull", &by_name]), "ryeos pull by name");
+    assert_eq!(field(&staged, "status"), "staged", "{staged:#}");
+    assert_eq!(field(&staged, "installed"), false, "{staged:#}");
+    assert_eq!(field(&staged, "registry"), REGISTRY, "{staged:#}");
+    assert_eq!(field(&staged, "record_hash"), shared.expect.as_str());
+    assert_eq!(field(&staged, "index_entry_id"), shared.id.as_str());
+    assert!(field(&staged, "index_sequence").is_u64(), "{staged:#}");
 }

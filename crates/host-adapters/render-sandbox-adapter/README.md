@@ -381,7 +381,7 @@ The signed Tool now declares `bundle_binary: bin:ryeos-external-guest-occurrence
 under the narrow `bundle_binary:own` kind grant. Admission captures the
 declaring Bundle's signature-verified executable into a sealed descriptor and
 then into an exact retained file realization; the producer never opens the
-installed `.ai/bin` path. No credential or submission authority enters that
+installed `.ryeos/bin` path. No credential or submission authority enters that
 workspace. Because the product is independent of any controller, an
 enforced-isolation authoring node can produce and qualify the exact bytes a
 distinct Render controller later runs, without pretending that the Render
@@ -758,7 +758,7 @@ compares route and operation values against one reviewed Render protocol.
 The request and response path consumes the signed profile, but changing that
 protocol still requires Rust review and a rebuild. It is not the shared
 data-driven interpreter proposed in
-`.ai/knowledge/ryeos/future/data-driven-provider-lifecycle.md`.
+`.ryeos/knowledge/ryeos/future/data-driven-provider-lifecycle.md`.
 The Sandbox proxy stays disabled until its observed URL shape, token handling,
 bounded transfer, and RyeOS bootstrap mapping are qualified.
 

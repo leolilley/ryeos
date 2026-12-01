@@ -3,7 +3,7 @@
 //! Exercises the full chain that turns a YAML model-provider config into
 //! a live HTTP request with the operator's secret in the auth header:
 //!
-//! 1. Daemon loads `.ai/config/ryeos-runtime/model-providers/<id>.yaml`
+//! 1. Daemon loads `.ryeos/config/ryeos-runtime/model-providers/<id>.yaml`
 //!    via the verified-loader (signature + trust-class checked at boot).
 //! 2. Directive declares `model.tier: general`; `model_routing.yaml`
 //!    maps that tier to provider `mock`.
@@ -62,7 +62,7 @@ fn plant_mock_provider_with_auth(
     prefix: Option<&str>,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let mut auth_lines = format!("  env_var: \"{env_var}\"\n");
     auth_lines.push_str(&format!(
@@ -124,7 +124,7 @@ fn register_mock_provider_bundle(
 }
 
 fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -150,7 +150,7 @@ fn plant_directive_with_secrets(
     required_secrets: &[&str],
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = root.join(format!(".ai/directives/{rel_path}.md"));
+    let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
         .parent()
         .and_then(|p| p.to_str())
@@ -198,7 +198,7 @@ model:
 /// runtime subprocess no longer inherits the daemon process's env.
 /// Secrets MUST be declared in the directive's `required_secrets`
 /// AND present in the operator's sealed vault store at
-/// `<state>/.ai/state/secrets/store.enc`. The dispatcher reads the
+/// `<state>/.ryeos/state/secrets/store.enc`. The dispatcher reads the
 /// declared secrets out of the vault after the launch's admission is
 /// verified, delivers them as named environment entries, and the
 /// directive-runtime subprocess sees them as `std::env::var(env_var)`.
@@ -360,7 +360,7 @@ async fn secret_injection_with_default_authorization_bearer() {
 //
 // All secret-injection tests in this file go through the sealed
 // vault. Operators put their API keys in the sealed-envelope store
-// at `<state>/.ai/state/secrets/store.enc`, the daemon's
+// at `<state>/.ryeos/state/secrets/store.enc`, the daemon's
 // `SealedEnvelopeVault` decrypts them after the launch's admission is
 // verified, and the authorized declared secrets are delivered as named
 // entries of the spawned subprocess's `spec.env`. After lillux's `env_clear()` contract
@@ -375,7 +375,7 @@ async fn secret_injection_with_default_authorization_bearer() {
 // existing private key on boot and decrypts the planted store.
 
 /// Pre-generate the daemon's vault X25519 keypair and seal `secrets`
-/// into `<state>/.ai/state/secrets/store.enc`.
+/// into `<state>/.ryeos/state/secrets/store.enc`.
 ///
 /// `pre_init` runs before daemon start, so writing the secret key
 /// here means the daemon's `bootstrap::init` will see the existing
@@ -496,7 +496,7 @@ async fn run_directive_with_vault_secret(
 #[tokio::test(flavor = "multi_thread")]
 async fn vault_secret_reaches_provider_with_default_bearer() {
     // End-to-end: secret only exists in the sealed vault store at
-    // `<state>/.ai/state/secrets/store.enc`. Nothing on the daemon's
+    // `<state>/.ryeos/state/secrets/store.enc`. Nothing on the daemon's
     // command line, nothing in `cmd.env()`. If the header arrives at
     // the mock provider with the expected value, the full pipe works:
     //   store.enc → SealedEnvelopeVault → admitted secret delivery →
@@ -519,7 +519,7 @@ async fn vault_secret_reaches_provider_with_default_bearer() {
     assert_eq!(
         actual, &expected,
         "vault → subprocess env → auth header mismatch — sealed vault store at \
-         `<state>/.ai/state/secrets/store.enc` must reach the provider HTTP \
+         `<state>/.ryeos/state/secrets/store.enc` must reach the provider HTTP \
          request via admitted secret delivery",
     );
 }
@@ -764,7 +764,7 @@ async fn validate_only_preview_reports_node_overridden_endpoint() {
         register_workflow_bundles(state_path, fixture)?;
         register_mock_provider_bundle(state_path, &mock_url, env_var, None, None, fixture)?;
         // Operator-signed node-space override carrying only the changed keys.
-        let dir = state_path.join(".ai/config/ryeos-runtime/model-providers");
+        let dir = state_path.join(".ryeos/config/ryeos-runtime/model-providers");
         std::fs::create_dir_all(&dir)?;
         let body = "category: \"ryeos-runtime/model-providers\"\n\
                     transport:\n  kind: remote_http\n  base_url: \"https://override.example.test/v9/\"\n";

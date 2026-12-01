@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-16T09:33:55Z:8a0d2cd99b78b450f69e4a7f4630e54addb9953a246f3ae1f374f1052e81e02e:FkQHTjiY58YHPLfJKeQ1VMhCIsK+iqi3nwPDL6zql7yLLvWKWnUMZiIbYJPWSiLqYN6cE5+/fmKInao2HX+DAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:a9dfe6a8c06448bcc4bc1fa1b85bf2c2e9e1ce5417e10f3aa59fb525940ac3e0:f5VVLxdKxgy5NqjWhO62j5jQa7BoXmPwkS4KmLI7L46NuVz0qdszlkGo28hkQG2FKKScZXQrVzEbLjU2MUDRAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Independent static input closure verification, including fail-closed metadata."""
 import hashlib
 import copy
@@ -14,11 +14,11 @@ import yaml
 
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parents[4]
-TOOL = REPO / "bundles/environment-qualification/.ai/tools/ryeos/environments/qualification/static-link-inputs.py"
+TOOL = REPO / "bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification/static-link-inputs.py"
 SPEC = importlib.util.spec_from_file_location("static_qualification", TOOL)
 Q = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(Q)
-POLICY = yaml.safe_load((REPO / "bundles/environment-qualification/.ai/config/ryeos/environments/qualification/static-link-inputs.yaml").read_text())["product_qualification_policy"]
+POLICY = yaml.safe_load((REPO / "bundles/environment-qualification/.ryeos/config/ryeos/environments/qualification/static-link-inputs.yaml").read_text())["product_qualification_policy"]
 PROFILE = POLICY["verifier_parameters"]
 FILES = Q.expected_files(PROFILE)
 DIRECTORIES = {str(parent) for name in FILES for parent in Path(name).parents if str(parent) != "."}
@@ -35,7 +35,7 @@ class StaticQualificationTests(unittest.TestCase):
                          sum(size for size, _ in FILES.values()))]
 
     def test_independent_pins_match_signed_input_contract(self):
-        config = REPO / ".ai/config/development/ryeos/static-link-inputs.yaml"
+        config = REPO / ".ryeos/config/development/ryeos/static-link-inputs.yaml"
         data = json.loads("\n".join(line for line in config.read_text().splitlines() if not line.startswith("#")))
         self.assertEqual(FILES, {name: (entry["bytes"], entry["sha256"]) for name, entry in data["inputs"].items()})
         self.assertEqual(sum(size for size, _ in FILES.values()), 9989612)
@@ -244,9 +244,9 @@ class StaticQualificationTests(unittest.TestCase):
         expected = {"policy_ref": "config:ryeos/environments/qualification/static-link-inputs",
                     "required_claims": ["static_link_inputs_profile_x86_64_linux_gnu_v2"]}
         paths = (
-            REPO / ".ai/config/development/ryeos/static-link-input-products.yaml",
-            REPO / "bundles/bundle-release/.ai/config/bundle-release/execution-tool-products.yaml",
-            REPO / "bundles/bundle-release/.ai/config/bundle-release/execution-environment-products.yaml",
+            REPO / ".ryeos/config/development/ryeos/static-link-input-products.yaml",
+            REPO / "bundles/bundle-release/.ryeos/config/bundle-release/execution-tool-products.yaml",
+            REPO / "bundles/bundle-release/.ryeos/config/bundle-release/execution-environment-products.yaml",
         )
         found = set()
         for path in paths:

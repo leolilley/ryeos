@@ -3001,6 +3001,52 @@ impl std::io::Seek for PinnedRegularFile {
     }
 }
 
+/// One entry of a bounded, no-follow tree inventory: what a later
+/// inventory must match exactly for the tree to count as unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeInventoryEntry {
+    Directory {
+        mode: u32,
+    },
+    Regular {
+        mode: u32,
+        size: u64,
+        sha256: String,
+    },
+    Symlink {
+        target: Vec<u8>,
+    },
+}
+
+/// A tree's inventory, keyed by `/`-joined relative path.
+pub type TreeInventory = std::collections::BTreeMap<String, TreeInventoryEntry>;
+
+/// The relative path that best names how two inventories differ, or `None`
+/// when they are equal. A differing entry is present in one only, or
+/// different. The first differing file or symlink, in path order, is named,
+/// so a write names the file written rather than a directory it created on
+/// the way; a directory is named only when no file or symlink differs.
+pub fn first_inventory_difference(before: &TreeInventory, after: &TreeInventory) -> Option<String> {
+    let mut paths: Vec<&String> = before.keys().chain(after.keys()).collect();
+    paths.sort();
+    paths.dedup();
+    let differing: Vec<&String> = paths
+        .into_iter()
+        .filter(|path| before.get(*path) != after.get(*path))
+        .collect();
+    let is_directory = |path: &&String| {
+        [before.get(*path), after.get(*path)]
+            .into_iter()
+            .flatten()
+            .all(|entry| matches!(entry, TreeInventoryEntry::Directory { .. }))
+    };
+    differing
+        .iter()
+        .find(|path| !is_directory(path))
+        .or_else(|| differing.first())
+        .map(|path| (*path).clone())
+}
+
 /// Hard limits for one descriptor-relative directory traversal.
 ///
 /// `max_entries` counts every observed child name, including directories and
@@ -4330,6 +4376,86 @@ impl PinnedDirectory {
         self.entries_no_follow_with_limit(None)
     }
 
+    /// Inventory this tree without following any link: each entry's kind and
+    /// permission bits, a regular file's size and SHA-256, a symlink's target.
+    /// It fails closed: an entry other than a directory, regular file or
+    /// symlink, a non-UTF-8 name, or exceeding `budget` or `max_total_bytes`
+    /// is an error, never a partial inventory.
+    #[cfg(unix)]
+    pub fn inventory_tree_bounded(
+        &self,
+        budget: DirectoryTraversalBudget,
+        max_total_bytes: u64,
+    ) -> Result<TreeInventory> {
+        let mut inventory = TreeInventory::new();
+        let mut total_bytes = 0_u64;
+        let mut pending = vec![(self.try_clone()?, String::new(), 0_usize)];
+        while let Some((directory, prefix, depth)) = pending.pop() {
+            let remaining = budget.max_entries.saturating_sub(inventory.len());
+            for entry in directory.entries_no_follow_bounded(remaining.saturating_add(1))? {
+                if inventory.len() >= budget.max_entries {
+                    anyhow::bail!("tree inventory exceeds {} entries", budget.max_entries);
+                }
+                let name = entry
+                    .name
+                    .to_str()
+                    .ok_or_else(|| anyhow::anyhow!("tree inventory found a non-UTF-8 name"))?
+                    .to_owned();
+                let relative = if prefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                let mode = entry.mode & 0o7777;
+                let recorded = match entry.entry_type {
+                    PinnedEntryType::Directory => {
+                        if depth + 1 > budget.max_depth {
+                            anyhow::bail!("tree inventory exceeds depth {}", budget.max_depth);
+                        }
+                        let child =
+                            directory
+                                .open_child_directory(&entry.name)?
+                                .ok_or_else(|| {
+                                    anyhow::anyhow!("inventoried directory disappeared: {relative}")
+                                })?;
+                        pending.push((child, relative.clone(), depth + 1));
+                        TreeInventoryEntry::Directory { mode }
+                    }
+                    PinnedEntryType::Regular => {
+                        let file = directory
+                            .open_pinned_regular(&entry.name, false)?
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("inventoried file disappeared: {relative}")
+                            })?;
+                        let observation = file.observation()?;
+                        let size = observation.size();
+                        total_bytes = total_bytes.saturating_add(size);
+                        if total_bytes > max_total_bytes {
+                            anyhow::bail!("tree inventory exceeds {max_total_bytes} bytes");
+                        }
+                        TreeInventoryEntry::Regular {
+                            mode,
+                            size,
+                            sha256: file.digest_stable_exact(&observation)?,
+                        }
+                    }
+                    PinnedEntryType::Symlink => TreeInventoryEntry::Symlink {
+                        target: directory
+                            .read_symlink_target(&entry.name, 4096)?
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("inventoried symlink disappeared: {relative}")
+                            })?,
+                    },
+                    other => anyhow::bail!(
+                        "tree inventory found an unclassifiable entry ({other:?}): {relative}"
+                    ),
+                };
+                inventory.insert(relative, recorded);
+            }
+        }
+        Ok(inventory)
+    }
+
     /// Bounded immediate-child enumeration. The limit is enforced while
     /// directory entries are read, before a caller can allocate or filter an
     /// unbounded namespace.
@@ -5004,6 +5130,23 @@ impl PinnedDirectory {
         }
         value.truncate(usize::try_from(read).context("extended attribute length overflow")?);
         Ok(Some(value))
+    }
+
+    /// The ordinary permission bits of this exact open directory inode.
+    pub fn permission_mode(&self) -> Result<u32> {
+        #[cfg(not(unix))]
+        anyhow::bail!("pinned directory permissions are unavailable on this platform");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            Ok(self
+                .directory
+                .metadata()
+                .with_context(|| format!("inspect pinned directory {}", self.path.display()))?
+                .permissions()
+                .mode()
+                & 0o777)
+        }
     }
 
     /// Set permissions on this exact open directory inode.
@@ -10028,6 +10171,160 @@ fn restore_quarantined_regular(
 
 #[cfg(test)]
 mod tests {
+
+    #[cfg(unix)]
+    mod tree_inventory {
+        use super::super::*;
+
+        const BUDGET: DirectoryTraversalBudget = DirectoryTraversalBudget {
+            max_entries: 64,
+            max_depth: 8,
+        };
+
+        fn inventory(root: &Path) -> Result<TreeInventory> {
+            PinnedDirectory::open(root)?
+                .ok_or_else(|| anyhow::anyhow!("root missing"))?
+                .inventory_tree_bounded(BUDGET, 1 << 20)
+        }
+
+        fn tree() -> tempfile::TempDir {
+            let temporary = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(temporary.path().join(".ryeos/tools/core")).unwrap();
+            std::fs::write(temporary.path().join("README.md"), b"candidate").unwrap();
+            std::fs::write(
+                temporary.path().join(".ryeos/tools/core/run.py"),
+                b"print(1)",
+            )
+            .unwrap();
+            std::os::unix::fs::symlink("README.md", temporary.path().join("link")).unwrap();
+            temporary
+        }
+
+        #[test]
+        fn an_unchanged_tree_matches_and_each_change_names_its_path() {
+            let temporary = tree();
+            let root = temporary.path();
+            let before = inventory(root).unwrap();
+            assert_eq!(
+                first_inventory_difference(&before, &inventory(root).unwrap()),
+                None
+            );
+
+            // A write outside the inventoried root changes nothing.
+            let outside = tempfile::tempdir().unwrap();
+            std::fs::write(outside.path().join("tmp.txt"), b"scratch").unwrap();
+            assert_eq!(
+                first_inventory_difference(&before, &inventory(root).unwrap()),
+                None
+            );
+
+            let changed = |mutate: &dyn Fn(&Path), expected: &str| {
+                let temporary = tree();
+                let root = temporary.path();
+                let before = inventory(root).unwrap();
+                mutate(root);
+                assert_eq!(
+                    first_inventory_difference(&before, &inventory(root).unwrap()).as_deref(),
+                    Some(expected)
+                );
+            };
+            changed(
+                &|root| std::fs::write(root.join("README.md"), b"Candidate").unwrap(),
+                "README.md",
+            );
+            changed(
+                &|root| std::fs::write(root.join("new.txt"), b"x").unwrap(),
+                "new.txt",
+            );
+            changed(
+                &|root| std::fs::remove_file(root.join(".ryeos/tools/core/run.py")).unwrap(),
+                ".ryeos/tools/core/run.py",
+            );
+            changed(
+                &|root| {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    std::fs::set_permissions(
+                        root.join("README.md"),
+                        std::fs::Permissions::from_mode(0o600),
+                    )
+                    .unwrap()
+                },
+                "README.md",
+            );
+            changed(
+                &|root| {
+                    std::fs::remove_file(root.join("link")).unwrap();
+                    std::os::unix::fs::symlink(".ryeos", root.join("link")).unwrap();
+                },
+                "link",
+            );
+            // A write that creates its directory names the file written, not
+            // the new directory that sorts before it.
+            changed(
+                &|root| {
+                    std::fs::create_dir(root.join("src")).unwrap();
+                    std::fs::write(root.join("src/wrote.txt"), b"x").unwrap();
+                },
+                "src/wrote.txt",
+            );
+            changed(
+                &|root| std::fs::write(root.join(".ryeos/tools/core/new.py"), b"x").unwrap(),
+                ".ryeos/tools/core/new.py",
+            );
+            // With no file or symlink changed, the directory is named.
+            changed(
+                &|root| std::fs::create_dir(root.join("empty")).unwrap(),
+                "empty",
+            );
+            changed(
+                &|root| {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    std::fs::set_permissions(
+                        root.join(".ryeos/tools"),
+                        std::fs::Permissions::from_mode(0o700),
+                    )
+                    .unwrap()
+                },
+                ".ryeos/tools",
+            );
+        }
+
+        #[test]
+        fn the_inventory_fails_closed() {
+            let temporary = tree();
+            let root = temporary.path();
+            let fifo =
+                std::ffi::CString::new(root.join("pipe").as_os_str().as_encoded_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+            assert!(inventory(root).is_err(), "an unclassifiable entry refuses");
+            std::fs::remove_file(root.join("pipe")).unwrap();
+
+            let directory = PinnedDirectory::open(root).unwrap().unwrap();
+            assert!(
+                directory
+                    .inventory_tree_bounded(
+                        DirectoryTraversalBudget {
+                            max_entries: 2,
+                            max_depth: 8
+                        },
+                        1 << 20
+                    )
+                    .is_err()
+            );
+            assert!(
+                directory
+                    .inventory_tree_bounded(
+                        DirectoryTraversalBudget {
+                            max_entries: 64,
+                            max_depth: 1
+                        },
+                        1 << 20
+                    )
+                    .is_err()
+            );
+            assert!(directory.inventory_tree_bounded(BUDGET, 4).is_err());
+        }
+    }
     #[test]
     fn declared_modes_normalize_like_observed_ones() {
         assert_eq!(super::normalized_portable_mode(0o500), 0o755);

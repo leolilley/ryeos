@@ -478,8 +478,11 @@ fn links_product_build_accepted_result(value: &Value) -> Result<ContractLinks, S
     Ok(links)
 }
 
+/// Closure walks history: a kept head of the superseded layout is valid here,
+/// read for its links only, while every launch, apply, transfer and capture
+/// reader still refuses it.
 fn validate_project_snapshot(value: &Value) -> anyhow::Result<()> {
-    crate::objects::ProjectSnapshot::from_value(value).map(|_| ())
+    crate::objects::ProjectSnapshotHistory::from_value(value).map(|_| ())
 }
 
 fn validate_project_snapshot_policy(value: &Value) -> anyhow::Result<()> {

@@ -503,7 +503,7 @@ fn plant_portable_worker_with_protocol(
         "portable fixture selected an unknown session protocol"
     );
     common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
-    let bundle_root = state_path.join(".ai/bundles/handoff-portable-fixture");
+    let bundle_root = state_path.join(".ryeos/bundles/handoff-portable-fixture");
     common::fast_fixture::install_signed_bundle_binary(
         &bundle_root,
         "handoff-portable-worker",
@@ -511,7 +511,7 @@ fn plant_portable_worker_with_protocol(
         &fixture.publisher,
     )?;
     let source = portable_worker_source()?;
-    let source_root = bundle_root.join(".ai/workers/handoff-fixture/lib/portable");
+    let source_root = bundle_root.join(".ryeos/workers/handoff-fixture/lib/portable");
     for (path, bytes) in &source {
         let destination = source_root.join(path);
         std::fs::create_dir_all(destination.parent().context("source path has no parent")?)?;
@@ -543,7 +543,7 @@ config:
 "#,
         source_directory_digest(&source)?,
     );
-    let worker_path = bundle_root.join(".ai/workers/handoff-fixture/portable.yaml");
+    let worker_path = bundle_root.join(".ryeos/workers/handoff-fixture/portable.yaml");
     std::fs::create_dir_all(worker_path.parent().context("worker path has no parent")?)?;
     std::fs::write(
         worker_path,
@@ -586,7 +586,7 @@ requires:
       - ryeos.runtime.dedicated_session.terminate
 "#
     );
-    let execution_path = bundle_root.join(".ai/worker-executions/handoff-fixture/session.yaml");
+    let execution_path = bundle_root.join(".ryeos/worker-executions/handoff-fixture/session.yaml");
     std::fs::create_dir_all(
         execution_path
             .parent()
@@ -670,7 +670,7 @@ fn portable_worker_script_with_contact_marker() -> Result<Vec<u8>> {
 /// mutation of the node policy used by the other portable handoff tests.
 #[cfg(feature = "crash-qualification-test-support")]
 fn opt_in_trusted_portable_session(state_path: &Path, node: &SigningKey) -> Result<()> {
-    let policy_path = state_path.join(".ai/node/policies/isolation.yaml");
+    let policy_path = state_path.join(".ryeos/node/policies/isolation.yaml");
     let signed = std::fs::read_to_string(&policy_path)?;
     let header = signed
         .lines()
@@ -4344,9 +4344,9 @@ async fn start_real_portable_handoff_with(
     source_environment: &[(&str, &str)],
 ) -> Result<(RealPortableHandoff, Option<HandoffCrashGate>)> {
     let project = common::process_scopes::tempdir()?;
-    std::fs::create_dir_all(project.path().join(".ai"))?;
+    std::fs::create_dir_all(project.path().join(".ryeos"))?;
     std::fs::write(
-        project.path().join(".ai/manifest.yaml"),
+        project.path().join(".ryeos/manifest.yaml"),
         b"name: portable-handoff\n",
     )?;
     std::fs::write(
@@ -7439,7 +7439,7 @@ async fn portable_worker_fixture_launches_and_binds_a_real_hosted_session() -> R
 async fn portable_worker_fixture_launches_and_binds_a_real_hosted_session_on_qualified_host()
 -> Result<()> {
     let project = common::process_scopes::tempdir()?;
-    std::fs::create_dir_all(project.path().join(".ai"))?;
+    std::fs::create_dir_all(project.path().join(".ryeos"))?;
     std::fs::write(
         project.path().join("fixture.txt"),
         b"portable handoff fixture\n",
@@ -7610,7 +7610,7 @@ async fn settled_portable_command_lost_ack_replays_after_real_daemon_restart_on_
     const COMMAND_KEY: &str = "portable-lost-ack-session-start";
 
     let project = common::process_scopes::tempdir()?;
-    std::fs::create_dir_all(project.path().join(".ai"))?;
+    std::fs::create_dir_all(project.path().join(".ryeos"))?;
     std::fs::write(project.path().join("fixture.txt"), b"lost-ack fixture\n")?;
     let (mut cut_gate, mut cut_child) = DedicatedCommandCutGate::pair(COMMAND_KEY)?;
     let contact_marked_worker = portable_worker_script_with_contact_marker()?;

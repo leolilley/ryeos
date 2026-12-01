@@ -60,7 +60,7 @@ class ProbeRefused(RuntimeError):
 
 def verify_artifact(path, member_path):
     pin = yaml.safe_load((REPOSITORY /
-        "bundles/codex/.ai/config/codex/activation.yaml").read_text())
+        "bundles/codex/.ryeos/config/codex/activation.yaml").read_text())
     expected = next(member["sha256"] for source in pin["sources"]
                     for member in source["members"] if member["path"] == member_path)
     with path.open("rb") as stream:
@@ -362,7 +362,7 @@ stream_max_retries = 0
 def controller_arguments():
     """Use the actual authored immutable closure gates, not a fixture copy."""
     profile = json.loads((REPOSITORY /
-        "bundles/codex/.ai/workers/codex/lib/hosted/authoring.profile.json").read_text())
+        "bundles/codex/.ryeos/workers/codex/lib/hosted/authoring.profile.json").read_text())
     selected = {}
     arguments = profile["workload_args"]
     for offset, argument in enumerate(arguments):

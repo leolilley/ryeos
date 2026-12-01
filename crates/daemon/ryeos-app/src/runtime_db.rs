@@ -3058,10 +3058,23 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // under), so an epoch-148 store holds launch rows without them, which the
 // strict launch decode refuses. The same
 // cut gives `runtime_action_intent` the `birth_refusal` column, written once
-// by startup reconcile when a detached child cannot be born. An epoch-148
-// store is a predecessor and is reset without decoding:
+// by startup reconcile when a detached child cannot be born. The same cut
+// carries directive delegation: a directive whose signed header declares
+// `delegates` records each settled delegate as the harness-input kind
+// `delegate_done_turn_<t>_seq_<n>` (origin `delegate`), which a resumed run
+// replays exactly once from the chain's record; no column changes for it. An
+// epoch-148 store is a predecessor and is reset without decoding:
 // `--schema-cut-from 148 --schema-cut-to 149`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 149;
+//
+// Epoch 150: the project control directory is `.ryeos` (decision 65). Stored
+// rows hold absolute paths under `<app_root>/.ryeos`, and the stored launch
+// authority (`ExecutionProjectAuthority`, embedded in the admitted launch
+// capsule, now schema 42, the thread snapshot, now schema 14, and the worker
+// session restore, now schema 2) denies `.ryeos` control paths only. An
+// epoch-149 store holds paths and authorities under the superseded control
+// directory, so it is a predecessor and is reset without decoding:
+// `--schema-cut-from 149 --schema-cut-to 150`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 150;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
@@ -25529,7 +25542,7 @@ mod tests {
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
         );
-        let ledger = tmp.path().join(".ai/node/offline-reset-quota");
+        let ledger = tmp.path().join(".ryeos/node/offline-reset-quota");
         let record = fs::read_dir(&ledger)
             .unwrap()
             .next()
@@ -25543,7 +25556,7 @@ mod tests {
         let name = value["destinations"][1]["directory_name"].as_str().unwrap();
         let expected = tmp
             .path()
-            .join(".ai/node/offline-reset-inspections")
+            .join(".ryeos/node/offline-reset-inspections")
             .join(name);
         assert!(
             !expected.exists(),
@@ -31180,7 +31193,7 @@ mod tests {
                 "access": "read_write",
                 "authorized_write_namespaces": ["project"],
                 "confinement": {
-                    "denied_control_paths": [".ai"],
+                    "denied_control_paths": [".ryeos"],
                     "symlink_policy": "descriptor_rooted_no_escape"
                 }
             }
@@ -31278,7 +31291,7 @@ mod tests {
                     "live_access": {
                         "access": "read_write",
                         "authorized_write_namespaces": ["project"],
-                        "denied_control_paths": [".ai"],
+                        "denied_control_paths": [".ryeos"],
                         "symlink_policy": "descriptor_rooted_no_escape"
                     }
                 }
@@ -35609,7 +35622,7 @@ mod tests {
             "live_access": {
                 "access": "read_write",
                 "authorized_write_namespaces": ["project"],
-                "denied_control_paths": [".ai"],
+                "denied_control_paths": [".ryeos"],
                 "symlink_policy": "descriptor_rooted_no_escape"
             },
             "environment": { "kind": "none" },
@@ -35672,7 +35685,7 @@ mod tests {
                         "item_authored": {
                             "node_policy": {
                                 "signed_config": {
-                                    "path": ".ai/node/policies/thread_history.yaml",
+                                    "path": ".ryeos/node/policies/thread_history.yaml",
                                     "space": "node"
                                 }
                             }

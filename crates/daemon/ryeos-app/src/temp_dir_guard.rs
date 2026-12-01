@@ -93,9 +93,30 @@ pub struct TempDirGuard {
     /// installed at most once, before the guard is shared with a launch, and
     /// is removed when the last holder of this guard drops.
     runtime_state_scratch: std::sync::OnceLock<Arc<TempDirGuard>>,
+    /// The inventory of this admitted-input root as the executor prepared it
+    /// (its generation plus the exact mount targets), taken before the
+    /// process existed. A candidate integration's root is compared with it
+    /// once the process tree has settled. Installed at most once.
+    prepared_view_baseline: std::sync::OnceLock<lillux::TreeInventory>,
 }
 
 impl TempDirGuard {
+    /// Record the prepared view's baseline inventory, once, before the guard
+    /// is shared with a launch.
+    pub fn install_prepared_view_baseline(
+        &self,
+        baseline: lillux::TreeInventory,
+    ) -> anyhow::Result<()> {
+        self.prepared_view_baseline
+            .set(baseline)
+            .map_err(|_| anyhow::anyhow!("prepared view baseline was already installed"))
+    }
+
+    /// The prepared view's baseline inventory, when one was installed.
+    pub fn prepared_view_baseline(&self) -> Option<&lillux::TreeInventory> {
+        self.prepared_view_baseline.get()
+    }
+
     pub fn new(path: PathBuf) -> Self {
         Self {
             inner: Mutex::new(Some(path.clone())),
@@ -112,6 +133,7 @@ impl TempDirGuard {
             workspace_view: Mutex::new(None),
             owned_workspace_lifeline: Mutex::new(None),
             runtime_state_scratch: std::sync::OnceLock::new(),
+            prepared_view_baseline: std::sync::OnceLock::new(),
         }
     }
 
@@ -140,6 +162,7 @@ impl TempDirGuard {
             workspace_view: Mutex::new(Some(WorkspaceViewSlot::Uncreated)),
             owned_workspace_lifeline: Mutex::new(None),
             runtime_state_scratch: std::sync::OnceLock::new(),
+            prepared_view_baseline: std::sync::OnceLock::new(),
         })
     }
 
@@ -162,6 +185,7 @@ impl TempDirGuard {
             workspace_view: Mutex::new(None),
             owned_workspace_lifeline: Mutex::new(None),
             runtime_state_scratch: std::sync::OnceLock::new(),
+            prepared_view_baseline: std::sync::OnceLock::new(),
         }
     }
 
@@ -186,6 +210,7 @@ impl TempDirGuard {
             workspace_view: Mutex::new(None),
             owned_workspace_lifeline: Mutex::new(None),
             runtime_state_scratch: std::sync::OnceLock::new(),
+            prepared_view_baseline: std::sync::OnceLock::new(),
         }
     }
 
@@ -1029,7 +1054,7 @@ pub fn admitted_input_workspace_thread_ids(
 }
 
 /// Create one durable runtime-workspace root through the same pinned
-/// `.ai/state/cache/executions` authority consumed by the isolation runtime.
+/// `.ryeos/state/cache/executions` authority consumed by the isolation runtime.
 /// The caller retains this original view slot through its execution owner and
 /// pool borrowers. Before durable reservation it rolls back; after reservation
 /// preserve it for explicit cleanup. Never disarm it merely because Create

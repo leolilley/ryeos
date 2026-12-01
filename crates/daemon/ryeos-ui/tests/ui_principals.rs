@@ -109,9 +109,9 @@ async fn ryeos_config_is_isolated_by_durable_user_principal() {
     let principal_a_key = "aa".repeat(32);
     assert!(
         tmp.path()
-            .join(".ai/principals")
+            .join(".ryeos/principals")
             .join(principal_a_key)
-            .join("space/.ai/config/ryeos-ui.yaml")
+            .join("space/.ryeos/config/ryeos-ui.yaml")
             .is_file()
     );
 }
@@ -144,9 +144,9 @@ async fn a_stored_light_or_dark_theme_reads_as_system_and_can_be_replaced() {
         .expect("writes the config file");
     let file = tmp
         .path()
-        .join(".ai/principals")
+        .join(".ryeos/principals")
         .join("dd".repeat(32))
-        .join("space/.ai/config/ryeos-ui.yaml");
+        .join("space/.ryeos/config/ryeos-ui.yaml");
     let text = std::fs::read_to_string(&file).expect("config file");
     std::fs::write(
         &file,
@@ -198,9 +198,9 @@ async fn a_theme_that_is_not_installed_is_refused_and_a_stored_one_reads_as_syst
     // A well-formed ref to a theme that is later uninstalled reads as system.
     let file = tmp
         .path()
-        .join(".ai/principals")
+        .join(".ryeos/principals")
         .join("ee".repeat(32))
-        .join("space/.ai/config/ryeos-ui.yaml");
+        .join("space/.ryeos/config/ryeos-ui.yaml");
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(
         &file,
@@ -249,6 +249,61 @@ async fn config_get_grants_the_session_the_ground_pictures_of_its_active_themes(
         ]
     );
     assert_eq!(catalogue["system"]["dark"], "theme:ryeos/night");
+
+    // What a seat, or any other principal, receives: the service item's own
+    // principal tier (a seat read is principal-tier even for the operator),
+    // then the node's seat-read entry, which keeps the item's tier whole.
+    let root = ryeos_engine::test_support::workspace_root();
+    let item: serde_json::Value = serde_yaml::from_str(
+        &std::fs::read_to_string(
+            root.join("bundles/ryeos-ui/.ryeos/services/ui/ryeos-ui/config/get.yaml"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let tier = ryeos_node_runtime::disclosure::ServiceDisclosure::parse(&item["disclosure"])
+        .expect("config/get declares its disclosure");
+    let shaped = ryeos_node_runtime::disclosure::shape_result(
+        ryeos_node_runtime::disclosure::DisclosureClass::Principal,
+        Some(&tier),
+        loaded.clone(),
+        tier.bounds(),
+    )
+    .expect("a principal reads its config");
+    assert_eq!(
+        shaped["theme_catalogue"], loaded["theme_catalogue"],
+        "the shaped read keeps the theme catalogue"
+    );
+    // Every profile that lists config/get as a seat read keeps the item's
+    // tier whole, so no profile can drop the catalogue unseen.
+    let mut profiles: Vec<_> = std::fs::read_dir(root.join("bundles/.ryeos/node/init/profiles"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "yaml"))
+        .collect();
+    profiles.sort();
+    let mut listing = 0;
+    for path in &profiles {
+        let body: serde_json::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let Some(entry) = body["policies"]["read_disclosure"]["reads"]
+            .as_array()
+            .and_then(|reads| {
+                reads
+                    .iter()
+                    .find(|entry| entry["target"] == "service:ui/ryeos-ui/config/get")
+            })
+        else {
+            continue;
+        };
+        listing += 1;
+        assert!(
+            entry.get("keep").is_none(),
+            "{}'s seat-read entry for config/get keeps the item's tier whole: {entry}",
+            path.display()
+        );
+    }
+    assert!(listing > 0, "some profile lists config/get as a seat read");
     let session = get_ui_state(&state)
         .unwrap()
         .browser_sessions

@@ -432,13 +432,80 @@ impl RemotePinArguments {
     }
 }
 
+/// Longest registry name, in bytes.
+pub const MAX_REGISTRY_NAME_BYTES: usize = 64;
+
+/// The closed grammar of a registry name, checked before the name forms any
+/// path: 1 to 64 bytes of ASCII letters, digits, `-`, `_` and `.`, not
+/// starting with `.`. The registry pin record and both registry operations
+/// use this one check.
+pub fn is_registry_name(name: &str) -> bool {
+    (1..=MAX_REGISTRY_NAME_BYTES).contains(&name.len())
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// Pin a registry: the node whose signed index names resolve through, at
+/// `url`, anchored by its node key fingerprint. It grants nothing; every
+/// pulled byte is still bound by the publisher pin and the node key.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryPinArguments {
+    pub name: String,
+    /// The registry node's base URL: scheme and host, no path.
+    pub url: String,
+    /// The registry node key fingerprint, `fp:` and 64 lowercase hex digits,
+    /// or the 64 digits alone.
+    pub node_fingerprint: String,
+}
+
+impl RegistryPinArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            is_registry_name(&self.name),
+            "registry name `{}` is not a plain name",
+            self.name
+        );
+        let fingerprint = self
+            .node_fingerprint
+            .strip_prefix("fp:")
+            .unwrap_or(&self.node_fingerprint);
+        ensure!(
+            lillux::valid_hash(fingerprint),
+            "node_fingerprint must be 64 lowercase hex digits"
+        );
+        ensure!(!self.url.is_empty(), "the registry url is empty");
+        Ok(())
+    }
+}
+
+/// Remove a registry pin.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryUnpinArguments {
+    pub name: String,
+}
+
+impl RegistryUnpinArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            is_registry_name(&self.name),
+            "registry name `{}` is not a plain name",
+            self.name
+        );
+        Ok(())
+    }
+}
+
 /// Install a bundle from an archive (the `archive` input), replacing the
 /// installed bundle of that name when there is one.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BundleReplaceArguments {
     pub name: String,
-    /// Keep the installed `.ai/bin`, `.ai/objects` and `.ai/refs` when the
+    /// Keep the installed `.ryeos/bin`, `.ryeos/objects` and `.ryeos/refs` when the
     /// archive omits them.
     #[serde(default)]
     pub preserve_runtime_artifacts: bool,
@@ -1595,7 +1662,7 @@ pub struct ProjectRegistrationArguments {
     /// Absolute checkout path; the node canonicalizes it.
     pub path: String,
     /// The project name. Register defaults it to the name the checkout's
-    /// `.ai/manifest.yaml` declares and requires the two to agree.
+    /// `.ryeos/manifest.yaml` declares and requires the two to agree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The owner principal, `pid:v1:<64 lowercase hex>`; defaults to the
@@ -1849,6 +1916,29 @@ pub(super) fn remote_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
         node: ctx.node,
         name: &arguments.name,
         descriptor: ctx.inputs.require("descriptor")?,
+    })
+}
+
+pub(super) fn registry_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: RegistryPinArguments = ctx.arguments()?;
+    arguments.validate()?;
+    ctx.host.pin_registry(super::host::RegistryPinWrite {
+        app_root: ctx.app_root,
+        state_lock: ctx.state_lock,
+        node: ctx.node,
+        name: &arguments.name,
+        url: &arguments.url,
+        node_fingerprint: &arguments.node_fingerprint,
+    })
+}
+
+pub(super) fn registry_unpin(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: RegistryUnpinArguments = ctx.arguments()?;
+    arguments.validate()?;
+    ctx.host.unpin_registry(super::host::RegistryUnpin {
+        app_root: ctx.app_root,
+        state_lock: ctx.state_lock,
+        name: &arguments.name,
     })
 }
 
