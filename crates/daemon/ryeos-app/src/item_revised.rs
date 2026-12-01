@@ -408,7 +408,7 @@ mod tests {
     fn checkout_with_one_revision() -> tempfile::TempDir {
         use ryeos_node_runtime::item_revision::{ActorRole, Change, append};
         let project = tempfile::tempdir().unwrap();
-        let directory = project.path().join(".ai/directives");
+        let directory = project.path().join(".ryeos/directives");
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("greet.yaml"), "value: 1\n").unwrap();
         let item = ChainItem::parse("directive:greet").unwrap();

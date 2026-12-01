@@ -6182,12 +6182,12 @@ mod tests {
         let command: ryeos_runtime::command::CommandDef =
             serde_yaml::from_str(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/node/commands/external-content-qualify-product.yaml"
+                "/../../../bundles/core/.ryeos/node/commands/external-content-qualify-product.yaml"
             )))
             .unwrap();
         let service: serde_json::Value = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/services/external-content/qualify-product.yaml"
+            "/../../../bundles/core/.ryeos/services/external-content/qualify-product.yaml"
         )))
         .unwrap();
         let contract =

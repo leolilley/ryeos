@@ -3841,7 +3841,8 @@ mod tests {
         use ryeos_app::runtime_db::process_resource_custody::ProcessMaterializationCache;
         let (dir, cas) = temp_cas();
         let app = dir.path().join("app");
-        let cache = ExternalMaterializationCache::from_runtime_state_root(&app.join(".ai/state"));
+        let cache =
+            ExternalMaterializationCache::from_runtime_state_root(&app.join(".ryeos/state"));
         let closure = store_tree_closure(&cas, &[("runtime", b"retained runtime")]);
         let generation = cache
             .materialize(&cas, &closure, ExternalContentKind::Tree)
@@ -3971,8 +3972,9 @@ mod tests {
             store.close().unwrap();
             let other_app = dir.path().join("other-app");
             let other = open_custody_store(&other_app);
-            let other_cache =
-                ExternalMaterializationCache::from_runtime_state_root(&other_app.join(".ai/state"));
+            let other_cache = ExternalMaterializationCache::from_runtime_state_root(
+                &other_app.join(".ryeos/state"),
+            );
             lillux::PinnedDirectory::open_or_create(&other_cache.root).unwrap();
             assert!(bind(&other).is_err());
             assert!(cache.sweep_to_budget_protected(0, &other).is_err());
@@ -3995,8 +3997,9 @@ mod tests {
             let owner = open_custody_store(&app);
             let authority = owner.pinned_state_authority().unwrap();
             let other_app = dir.path().join("other-app");
-            let other_cache =
-                ExternalMaterializationCache::from_runtime_state_root(&other_app.join(".ai/state"));
+            let other_cache = ExternalMaterializationCache::from_runtime_state_root(
+                &other_app.join(".ryeos/state"),
+            );
             lillux::PinnedDirectory::open_or_create(&other_cache.root).unwrap();
             let guard = authority.acquire_shared_guard().unwrap();
             let cas = authority.cas_store().unwrap();

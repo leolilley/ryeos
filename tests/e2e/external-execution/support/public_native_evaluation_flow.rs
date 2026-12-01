@@ -181,7 +181,7 @@ pub async fn prepare(
     // The snapshot is the caller's current head for the project the checkout
     // names; the binding names that project (owner and name).
     let name = ryeos_state::project_identity::ProjectDeclaration::declared_name(project)?
-        .context("the evaluator checkout's .ai/manifest.yaml names no project")?;
+        .context("the evaluator checkout's .ryeos/manifest.yaml names no project")?;
     let owner = production_service(harness, "service:project/owner", json!({})).await?;
     let project_identity = format!(
         "{}/{name}",

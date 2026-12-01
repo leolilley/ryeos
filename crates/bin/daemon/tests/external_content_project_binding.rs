@@ -49,7 +49,7 @@ fn admit_import_root(state: &Path, fixture: &FastFixture, input_root: &Path) -> 
         ExternalContentImportPolicyRecord, ExternalContentImportRoot,
     };
     let root = lillux::PinnedDirectory::open(input_root)?.context("import root is absent")?;
-    let path = state.join(".ai/node/policies/external_content.yaml");
+    let path = state.join(".ryeos/node/policies/external_content.yaml");
     let mut policy: ExternalContentImportPolicyRecord = serde_yaml::from_str(
         &lillux::signature::strip_signature_lines(&std::fs::read_to_string(&path)?),
     )?;
@@ -120,7 +120,7 @@ if os.path.isfile(path):
 print(json.dumps({{"sha256": digest, "revision": REVISION}}))
 "#
     );
-    let path = project.join(".ai/tools/test/product-reader.py");
+    let path = project.join(".ryeos/tools/test/product-reader.py");
     std::fs::create_dir_all(path.parent().context("tool parent")?)?;
     std::fs::write(
         path,
@@ -265,12 +265,12 @@ impl Scenario {
 
         let manifest = format!("name: {PROJECT_NAME}\n");
         let source = tempfile::tempdir()?;
-        std::fs::create_dir_all(source.path().join(".ai"))?;
-        std::fs::write(source.path().join(".ai/manifest.yaml"), &manifest)?;
+        std::fs::create_dir_all(source.path().join(".ryeos"))?;
+        std::fs::write(source.path().join(".ryeos/manifest.yaml"), &manifest)?;
         write_consumer_tool(source.path(), &fixture.publisher, &manifest_hash, 1)?;
         let live = tempfile::tempdir()?;
-        std::fs::create_dir_all(live.path().join(".ai"))?;
-        std::fs::write(live.path().join(".ai/manifest.yaml"), &manifest)?;
+        std::fs::create_dir_all(live.path().join(".ryeos"))?;
+        std::fs::write(live.path().join(".ryeos/manifest.yaml"), &manifest)?;
         let live_path = live
             .path()
             .canonicalize()?
@@ -558,17 +558,17 @@ async fn a_key_with_no_claim_on_the_checkout_never_reaches_the_binding() -> Resu
     .await?;
     // A checkout of the current head, captured live by the narrow key.
     let checkout = tempfile::tempdir()?;
-    std::fs::create_dir_all(checkout.path().join(".ai/tools/test"))?;
+    std::fs::create_dir_all(checkout.path().join(".ryeos/tools/test"))?;
     std::fs::copy(
-        scenario.source.path().join(".ai/manifest.yaml"),
-        checkout.path().join(".ai/manifest.yaml"),
+        scenario.source.path().join(".ryeos/manifest.yaml"),
+        checkout.path().join(".ryeos/manifest.yaml"),
     )?;
     std::fs::copy(
         scenario
             .source
             .path()
-            .join(".ai/tools/test/product-reader.py"),
-        checkout.path().join(".ai/tools/test/product-reader.py"),
+            .join(".ryeos/tools/test/product-reader.py"),
+        checkout.path().join(".ryeos/tools/test/product-reader.py"),
     )?;
     let mut policy = ExecutionPolicy::local_pinned_capture(ExecutionResponse::Wait);
     policy.environment = ExecutionEnvironmentPolicy::None;

@@ -60,7 +60,7 @@ def load(repository_root: Path, config_path=None):
 
 def load_ownership(repository_root: Path, config_path=None):
     """Return (payload records, identity, validated ownership document)."""
-    path = config_path or repository_root / "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml"
+    path = config_path or repository_root / "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml"
     raw = path.read_bytes()
     lines = raw.splitlines(keepends=True)
     if not lines:
@@ -73,7 +73,7 @@ def load_ownership(repository_root: Path, config_path=None):
     body = b"".join(lines[1:])
     if hashlib.sha256(body).hexdigest() != claimed_hash:
         raise ValueError("ownership config body hash does not match its signature envelope")
-    trust = tomllib.loads((repository_root / "bundles/.ai/PUBLISHER_TRUST.toml").read_text())
+    trust = tomllib.loads((repository_root / "bundles/.ryeos/PUBLISHER_TRUST.toml").read_text())
     exact(trust, {"public_key", "fingerprint", "owner"}, "publisher trust")
     if trust["fingerprint"] != fingerprint:
         raise ValueError("ownership signer is not the pinned bundle publisher")

@@ -1876,7 +1876,7 @@ mod consumer_authority_tests {
             root: ResolvedAncestor {
                 requested_id: "project/build".into(),
                 resolved_ref: "tool:project/build".into(),
-                source_path: "/fixture/.ai/tools/project/build.yaml".into(),
+                source_path: "/fixture/.ryeos/tools/project/build.yaml".into(),
                 source_space: ItemSpace::Project,
                 source_root: ItemSourceRoot::Project,
                 trust_class: TrustClass::TrustedProject,
@@ -2165,7 +2165,7 @@ mod consumer_authority_tests {
         let bundle = || ResolvedAncestor {
             requested_id: "fixture/recipe".into(),
             resolved_ref: "config:fixture/recipe".into(),
-            source_path: "/fixture/.ai/config/fixture/recipe.yaml".into(),
+            source_path: "/fixture/.ryeos/config/fixture/recipe.yaml".into(),
             source_space: ItemSpace::Bundle,
             source_root: ItemSourceRoot::Bundle {
                 name: "fixture".into(),

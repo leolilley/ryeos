@@ -26,7 +26,7 @@ fn signed_codex_consumer_definitions_share_one_checked_bundle_generation() -> Re
     let workflow = ryeos_engine::test_support::workflow_bundle_roots();
     let codex = ryeos_engine::test_support::workspace_root().join("bundles/codex");
     let test_bundle = root.path().join("test-bundle");
-    let policy_path = test_bundle.join(".ai/config/test/consumer-qualification.yaml");
+    let policy_path = test_bundle.join(".ryeos/config/test/consumer-qualification.yaml");
     fs::create_dir_all(policy_path.parent().unwrap())?;
     let signer = SigningKey::from_bytes(&[7u8; 32]);
     let policy = r#"category: test
@@ -58,11 +58,11 @@ product_qualification_policy:
         verifying_key: verifier,
         label: Some("consumer qualification fixture".into()),
     }]);
-    let mut kind_roots = vec![core.join(".ai/node/engine/kinds")];
+    let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         workflow
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
     let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_roots, &trust)?;
     let (parsers, _) = ryeos_engine::parsers::ParserRegistry::load_base(&roots, &trust, &kinds)?;
@@ -364,7 +364,7 @@ fn signed_consumer_environment_requires_its_exact_retained_binding() -> Result<(
     let codex = ryeos_engine::test_support::workspace_root().join("bundles/codex");
     let test_bundle = root.path().join("test-bundle");
     let signer = SigningKey::from_bytes(&[7u8; 32]);
-    let environment_path = test_bundle.join(".ai/config/test/external-authoring.yaml");
+    let environment_path = test_bundle.join(".ryeos/config/test/external-authoring.yaml");
     fs::create_dir_all(environment_path.parent().unwrap())?;
     let environment = format!(
         r#"category: test
@@ -397,7 +397,7 @@ workload_client: null
         &environment_path,
         lillux::signature::sign_content(&environment, &signer, "#", None),
     )?;
-    let policy_path = test_bundle.join(".ai/config/test/consumer-qualification.yaml");
+    let policy_path = test_bundle.join(".ryeos/config/test/consumer-qualification.yaml");
     let policy = r#"category: test
 version: "1.0.0"
 product_qualification_policy:
@@ -427,11 +427,11 @@ product_qualification_policy:
         verifying_key: verifier,
         label: Some("consumer environment fixture".into()),
     }]);
-    let mut kind_roots = vec![core.join(".ai/node/engine/kinds")];
+    let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         workflow
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
     let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_roots, &trust)?;
     let (parsers, _) = ryeos_engine::parsers::ParserRegistry::load_base(&roots, &trust, &kinds)?;

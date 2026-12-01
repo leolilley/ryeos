@@ -55,7 +55,7 @@ struct HostAccessGrantArgs {
     #[arg(long, value_parser = parse_containment, default_value = "scope_required")]
     containment: HostAccessContainment,
 
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -75,7 +75,7 @@ struct HostAccessRevokeArgs {
     /// Grant id.
     id: String,
 
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -96,7 +96,7 @@ struct HostAccessListArgs {
     #[arg(long)]
     project: Option<PathBuf>,
 
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 

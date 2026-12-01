@@ -57,6 +57,21 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     // 2. App root
     let app_root = discover_app_root();
 
+    // A node app root or project whose only control directory is the
+    // superseded one is refused before any command reads or writes it. The CLI
+    // never renames it.
+    ryeos_engine::control_directory::refuse_superseded_control_directory(&app_root).map_err(
+        |refused| CliError::Local {
+            detail: refused.to_string(),
+        },
+    )?;
+    let project_root = match &cli.project {
+        Some(path) => path.clone(),
+        None => std::env::current_dir()?,
+    };
+    ryeos_engine::control_directory::refuse_superseded_control_directory(&project_root)
+        .map_err(|refused| CliError::ProjectResolution(refused.to_string()))?;
+
     // Help is presentation, including for lifecycle commands. Intercept it
     // before Clap's local parsers so every command shares the semantic model.
     if let Some(help_idx) = cli.rest.iter().position(|t| t == "--help" || t == "-h") {
@@ -705,7 +720,7 @@ fn authorize_exact_core_client_handler(
             detail: "node has contradictory core bundle registrations".to_string(),
         });
     }
-    let expected = core.path.join(".ai/node/commands").join(source_name);
+    let expected = core.path.join(".ryeos/node/commands").join(source_name);
     if command.provenance.origin != ryeos_runtime::CommandOrigin::InstalledBundle
         || command.source_file != expected
     {
@@ -2164,7 +2179,7 @@ mod tests {
     /// A shipped core command item, read the way the CLI reads it.
     fn shipped_core_command(name: &str) -> CommandDef {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/core/.ai/node/commands")
+            .join("../../../bundles/core/.ryeos/node/commands")
             .join(format!("{name}.yaml"));
         let text = std::fs::read_to_string(&path).expect("a shipped command item");
         let mut command: CommandDef = serde_yaml::from_str(&text).expect("a command item");
@@ -2295,7 +2310,7 @@ mod tests {
     }
 
     /// The execute command's control flags, mirroring
-    /// `bundles/core/.ai/node/commands/execute.yaml`. Kept in sync with that
+    /// `bundles/core/.ryeos/node/commands/execute.yaml`. Kept in sync with that
     /// data file; both declare the same flag→binding routing.
     fn execute_control_flags() -> Vec<ryeos_runtime::CommandControlFlag> {
         use ryeos_runtime::{CommandControlFlag as F, ControlFlagBinding as B};
@@ -2572,7 +2587,7 @@ mod tests {
     fn local_artifact_handler_requires_exact_registered_core_command() {
         let root = tempfile::tempdir().unwrap();
         let core = root.path().join("core");
-        let expected = core.join(".ai/node/commands/artifact-export.yaml");
+        let expected = core.join(".ryeos/node/commands/artifact-export.yaml");
         let snapshot = ryeos_app::node_config::NodeConfigSnapshot {
             stale_bindings: Vec::new(),
             external_execution: Vec::new(),
@@ -2609,7 +2624,7 @@ mod tests {
     #[test]
     fn the_shipped_publication_commands_dispatch_to_the_handler_and_service_the_arms_name() {
         let commands = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/core/.ai/node/commands");
+            .join("../../../bundles/core/.ryeos/node/commands");
         let load = |file: &str| -> serde_yaml::Value {
             let text = std::fs::read_to_string(commands.join(file)).unwrap();
             serde_yaml::from_str(&text).unwrap()
@@ -2834,7 +2849,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let command: CommandDef = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/node/commands/external-content-bind.yaml"
+            "/../../../bundles/core/.ryeos/node/commands/external-content-bind.yaml"
         )))
         .unwrap();
         let mut project_args = s(&[
@@ -3010,8 +3025,8 @@ mod tests {
     #[test]
     fn direct_execute_current_head_is_typed_control_not_item_input() {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmp.path().join(".ai")).unwrap();
-        std::fs::write(tmp.path().join(".ai/manifest.yaml"), "name: fixture\n").unwrap();
+        std::fs::create_dir_all(tmp.path().join(".ryeos")).unwrap();
+        std::fs::write(tmp.path().join(".ryeos/manifest.yaml"), "name: fixture\n").unwrap();
         let commands = vec![direct_execute_command()];
         let resolved = resolve_command_for_daemon_with_commands(
             &s(&[
@@ -3136,15 +3151,19 @@ mod tests {
 
     #[test]
     fn signed_validate_command_uses_existing_pinned_admission_controls() {
-        let path =
-            ryeos_engine::test_support::core_bundle_root().join(".ai/node/commands/validate.yaml");
+        let path = ryeos_engine::test_support::core_bundle_root()
+            .join(".ryeos/node/commands/validate.yaml");
         let body = std::fs::read_to_string(path).expect("read signed validate command");
         let mut command: CommandDef =
             serde_yaml::from_str(&body).expect("parse signed validate command");
         command.name = "validate".to_string();
         let project = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(project.path().join(".ai")).unwrap();
-        std::fs::write(project.path().join(".ai/manifest.yaml"), "name: fixture\n").unwrap();
+        std::fs::create_dir_all(project.path().join(".ryeos")).unwrap();
+        std::fs::write(
+            project.path().join(".ryeos/manifest.yaml"),
+            "name: fixture\n",
+        )
+        .unwrap();
         let resolved = resolve_command_for_daemon_with_commands(
             &s(&[
                 "validate",
@@ -3553,7 +3572,7 @@ mod tests {
     fn signed_remote_execute_command_binds_qualification_objects() {
         let mut command: CommandDef = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/node/commands/remote-execute.yaml"
+            "/../../../bundles/core/.ryeos/node/commands/remote-execute.yaml"
         )))
         .expect("signed remote-execute command descriptor");
         command.name = "remote-execute".to_string();
@@ -3577,7 +3596,7 @@ mod tests {
         .unwrap();
         let service: Value = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/services/remote/execute.yaml"
+            "/../../../bundles/core/.ryeos/services/remote/execute.yaml"
         )))
         .expect("signed remote-execute service descriptor");
         let contract = InvocationInputContract::from_lightweight_schema_value(&service["schema"])
@@ -3620,7 +3639,7 @@ mod tests {
     fn signed_remote_worker_run_binds_both_forms_and_task_envelope() {
         let mut command: CommandDef = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/node/commands/remote-worker-run.yaml"
+            "/../../../bundles/core/.ryeos/node/commands/remote-worker-run.yaml"
         )))
         .expect("signed remote-worker run command descriptor");
         command.name = "remote-worker-run".to_string();
@@ -3689,7 +3708,7 @@ mod tests {
     fn signed_remote_worker_run_accepts_complete_yaml_file_input() {
         let source = std::fs::read_to_string(
             ryeos_engine::test_support::core_bundle_root()
-                .join(".ai/node/commands/remote-worker-run.yaml"),
+                .join(".ryeos/node/commands/remote-worker-run.yaml"),
         )
         .unwrap();
         let mut command: CommandDef = serde_yaml::from_str(&source).unwrap();
@@ -3764,7 +3783,7 @@ task:
         ] {
             let source = std::fs::read_to_string(
                 ryeos_engine::test_support::workspace_root()
-                    .join("bundles/core/.ai/node/commands")
+                    .join("bundles/core/.ryeos/node/commands")
                     .join(file),
             )
             .unwrap();
@@ -3869,7 +3888,7 @@ dispatch:
         let command: CommandDef = serde_yaml::from_str(
             &std::fs::read_to_string(
                 ryeos_engine::test_support::workspace_root()
-                    .join("bundles/core/.ai/node/commands/remote-execute.yaml"),
+                    .join("bundles/core/.ryeos/node/commands/remote-execute.yaml"),
             )
             .unwrap(),
         )

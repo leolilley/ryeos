@@ -252,7 +252,7 @@ pub fn write_consumer(
     let project = PinnedDirectory::open(project)?.context("fixture project absent")?;
     write_json_source(
         &project,
-        &[".ai", "config", "execution", "execution.yaml"],
+        &[".ryeos", "config", "execution", "execution.yaml"],
         &json!({
             "category":"execution","version":"2.1.0","schema_version":"2.1.0",
             "items":{"tool":{"fixtures/native-evaluation/check":{"timeout":30}}}
@@ -262,7 +262,7 @@ pub fn write_consumer(
     write_json_source(
         &project,
         &[
-            ".ai",
+            ".ryeos",
             "tools",
             "fixtures",
             "native-evaluation",
@@ -274,7 +274,7 @@ pub fn write_consumer(
     write_json_source(
         &project,
         &[
-            ".ai",
+            ".ryeos",
             "tools",
             "fixtures",
             "native-evaluation",

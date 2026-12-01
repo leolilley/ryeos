@@ -25,7 +25,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &lillux::crypto::SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = project.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = project.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -54,7 +54,7 @@ pricing:
 }
 
 fn plant_model_routing(project: &Path, signer: &lillux::crypto::SigningKey) -> anyhow::Result<()> {
-    let dir = project.join(".ai/config/ryeos-runtime");
+    let dir = project.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -68,7 +68,7 @@ fn plant_model_routing(project: &Path, signer: &lillux::crypto::SigningKey) -> a
 }
 
 fn plant_directive(project: &Path, signer: &lillux::crypto::SigningKey) -> anyhow::Result<()> {
-    let path = project.join(".ai/directives/test/cli_stream.md");
+    let path = project.join(".ryeos/directives/test/cli_stream.md");
     std::fs::create_dir_all(path.parent().unwrap())?;
     let body = r#"---
 name: cli_stream

@@ -151,7 +151,7 @@ async fn a_covered_author_writes_a_machine_draft_item() {
         "{authored:#}"
     );
 
-    let path = project.join(".ai/graphs/authored/drafted.yaml");
+    let path = project.join(".ryeos/graphs/authored/drafted.yaml");
     let written = std::fs::read_to_string(&path).expect("the authored item must be written");
     assert!(
         written.contains("ryeos:authored:"),
@@ -217,7 +217,9 @@ async fn an_author_is_refused_a_capability_it_does_not_hold() {
         "the refusal must name the uncovered capability: {message}"
     );
     assert!(
-        !project.join(".ai/graphs/authored/too-wide.yaml").exists(),
+        !project
+            .join(".ryeos/graphs/authored/too-wide.yaml")
+            .exists(),
         "a refused item must not be written"
     );
 }
@@ -245,7 +247,7 @@ async fn an_alias_extends_parent_is_refused() {
         "the refusal must name the aliased parent: {message}"
     );
     assert!(
-        !project.join(".ai/graphs/authored/aliased.yaml").exists(),
+        !project.join(".ryeos/graphs/authored/aliased.yaml").exists(),
         "a refused item must not be written"
     );
 }

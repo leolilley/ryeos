@@ -68,7 +68,7 @@ fn admit_import_root(state: &Path, fixture: &FastFixture, input_root: &Path) -> 
         ExternalContentImportPolicyRecord, ExternalContentImportRoot,
     };
     let root = lillux::PinnedDirectory::open(input_root)?.context("import root is absent")?;
-    let path = state.join(".ai/node/policies/external_content.yaml");
+    let path = state.join(".ryeos/node/policies/external_content.yaml");
     let mut policy: ExternalContentImportPolicyRecord = serde_yaml::from_str(
         &lillux::signature::strip_signature_lines(&std::fs::read_to_string(&path)?),
     )?;
@@ -132,7 +132,7 @@ if os.path.isfile(path):
 print(json.dumps({{"sha256": digest}}))
 "#
     );
-    let path = project.join(".ai/tools/test/weights-reader.py");
+    let path = project.join(".ryeos/tools/test/weights-reader.py");
     std::fs::create_dir_all(path.parent().context("tool parent")?)?;
     std::fs::write(
         path,
@@ -378,9 +378,9 @@ async fn scrub_quarantines_rotten_object_launch_refuses_reimport_heals_and_purge
     .await?;
     let project = tempfile::tempdir()?;
     // A snapshot names its project by the checkout's manifest.
-    std::fs::create_dir_all(project.path().join(".ai"))?;
+    std::fs::create_dir_all(project.path().join(".ryeos"))?;
     std::fs::write(
-        project.path().join(".ai/manifest.yaml"),
+        project.path().join(".ryeos/manifest.yaml"),
         format!("name: {PROJECT_NAME}\n"),
     )?;
 

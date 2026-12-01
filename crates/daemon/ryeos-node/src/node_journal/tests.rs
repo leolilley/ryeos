@@ -9,8 +9,8 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let node =
-            NodeIdentity::create(&root.path().join(".ai/node/identity/private_key.pem")).unwrap();
+        let node = NodeIdentity::create(&root.path().join(".ryeos/node/identity/private_key.pem"))
+            .unwrap();
         Self { root, node }
     }
 

@@ -25,7 +25,7 @@ pub fn node_policy_snapshot(
         .nth(4)
         .unwrap();
     let profile =
-        std::fs::read_to_string(repository.join("bundles/.ai/node/init/profiles/core.yaml"))
+        std::fs::read_to_string(repository.join("bundles/.ryeos/node/init/profiles/core.yaml"))
             .unwrap();
     let profile: serde_json::Value = serde_yaml::from_str(&profile).unwrap();
     let fixed_names = fixed
@@ -41,7 +41,7 @@ pub fn node_policy_snapshot(
         }
         let context = ryeos_node_runtime::node_policy::NodePolicyContext {
             section: name.to_owned(),
-            source_file: app_root.join(format!(".ai/node/policy/{name}.yaml")),
+            source_file: app_root.join(format!(".ryeos/node/policy/{name}.yaml")),
             signer_fingerprint: signer_fingerprint.to_owned(),
         };
         // The profile supports several host classes; a node runs under the
@@ -257,11 +257,11 @@ fn live_bundle_engine(
     let trust = ryeos_engine::trust::TrustStore::from_signers(signers);
     let core = ryeos_engine::test_support::core_bundle_root();
     let workflow = ryeos_engine::test_support::workflow_bundle_roots();
-    let mut kind_roots = vec![core.join(".ai/node/engine/kinds")];
+    let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         workflow
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
     let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_roots, &trust).unwrap();
     let mut roots = vec![core];
@@ -405,11 +405,11 @@ fn install_bundle_engine(
     ));
     state.isolation = isolation;
     let mut kind_roots =
-        vec![ryeos_engine::test_support::core_bundle_root().join(".ai/node/engine/kinds")];
+        vec![ryeos_engine::test_support::core_bundle_root().join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         ryeos_engine::test_support::workflow_bundle_roots()
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
     let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_roots, &trust).unwrap();
     let kind_profiles = Arc::new(ryeos_app::kind_profiles::KindProfileRegistry::build(Some(

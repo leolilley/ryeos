@@ -11,8 +11,8 @@ fn bundled_qualification_policies_match_the_current_reader() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut policies = 0;
     for directory in [
-        "bundles/environment-qualification/.ai/config/ryeos/environments/qualification",
-        "bundles/bundle-release/.ai/config/bundle-release",
+        "bundles/environment-qualification/.ryeos/config/ryeos/environments/qualification",
+        "bundles/bundle-release/.ryeos/config/bundle-release",
     ] {
         for entry in std::fs::read_dir(root.join(directory)).unwrap() {
             let path = entry.unwrap().path();
@@ -53,7 +53,7 @@ fn bundled_qualification_policies_match_the_current_reader() {
 
 fn codex_config(name: &str, key: &str) -> Value {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let path = root.join("bundles/codex/.ai/config/codex").join(name);
+    let path = root.join("bundles/codex/.ryeos/config/codex").join(name);
     let source = std::fs::read_to_string(&path).unwrap();
     let document: Value = serde_yaml::from_str(&source).unwrap();
     document
@@ -173,14 +173,14 @@ fn shipped_codex_consumer_qualification_configs_agree_and_parse() {
 fn core_protocol(name: &str) -> Value {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let path = root
-        .join("bundles/core/.ai/protocols/ryeos/core")
+        .join("bundles/core/.ryeos/protocols/ryeos/core")
         .join(format!("{name}.yaml"));
     serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
 fn codex_item(relative: &str) -> Value {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let path = root.join("bundles/codex/.ai").join(relative);
+    let path = root.join("bundles/codex/.ryeos").join(relative);
     serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -256,7 +256,7 @@ fn shipped_worker_and_verifier_list_their_protocol_pairs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     assert!(
         !root
-            .join("bundles/codex/.ai/workers/codex/external-hosted-authoring-trusted-lane.yaml")
+            .join("bundles/codex/.ryeos/workers/codex/external-hosted-authoring-trusted-lane.yaml")
             .exists()
     );
 }
@@ -378,7 +378,7 @@ fn each_shipped_protocol_holding_agrees_with_its_session_block_and_its_peer() {
 fn shipped_verifier_contract_pins_one_worker_and_names_no_settlement() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let path =
-        root.join("bundles/codex/.ai/tools/codex/qualification/consumer-runtime-verifier.yaml");
+        root.join("bundles/codex/.ryeos/tools/codex/qualification/consumer-runtime-verifier.yaml");
     let document: Value = serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let contract: Value =
         serde_json::from_str(document["config"]["args"][2].as_str().unwrap()).unwrap();

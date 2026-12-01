@@ -79,7 +79,7 @@ for binary in ryeos ryeosd; do
     [[ -f "$work/node/$node_name/bin/$binary" && ! -L "$work/node/$node_name/bin/$binary" ]] \
         || fail "the node archive has no bin/$binary"
 done
-[[ -d "$work/bundles/$bundles_name/.ai" ]] || fail "the bundles archive has no .ai tree"
+[[ -d "$work/bundles/$bundles_name/.ryeos" ]] || fail "the bundles archive has no .ryeos tree"
 
 install -d -m 0755 "$prefix/bin" "$prefix/share"
 install -m 0755 "$work/node/$node_name/bin/ryeos" "$prefix/bin/ryeos"

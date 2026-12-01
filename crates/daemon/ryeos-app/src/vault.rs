@@ -34,10 +34,10 @@
 //!
 //! ## Backend (`SealedEnvelopeVault`)
 //!
-//! Encrypted store at `<state>/.ai/state/secrets/store.enc` (TOML
+//! Encrypted store at `<state>/.ryeos/state/secrets/store.enc` (TOML
 //! [`lillux::vault::SealedEnvelope`]); plaintext is a TOML map of
 //! `KEY = "VALUE"` after decryption. Vault X25519 secret key lives at
-//! `<state>/.ai/node/vault/private_key.pem` (0600).
+//! `<state>/.ryeos/node/vault/private_key.pem` (0600).
 //!
 //! - Store missing → empty vault, request proceeds. (Operator hasn't
 //!   provisioned secrets — legitimate state.)
@@ -959,9 +959,9 @@ impl NodeVault for CountingRefusingVault {
 /// V1: encrypted secret store backed by an X25519 sealed envelope.
 ///
 /// Storage layout:
-///   - Vault X25519 secret key: `<state>/.ai/node/vault/private_key.pem`
+///   - Vault X25519 secret key: `<state>/.ryeos/node/vault/private_key.pem`
 ///     (generated at `ryeos init` time, file mode 0600).
-///   - Encrypted store: `<state>/.ai/state/secrets/store.enc`. Single
+///   - Encrypted store: `<state>/.ryeos/state/secrets/store.enc`. Single
 ///     TOML file containing the [`lillux::vault::SealedEnvelope`].
 ///     The decrypted plaintext is a TOML map of `KEY = "VALUE"`.
 ///
@@ -1096,8 +1096,8 @@ impl SealedEnvelopeVault {
         }
     }
 
-    /// Load the vault secret key from `<app_root>/.ai/node/vault/private_key.pem`
-    /// and bind it to `<app_root>/.ai/state/secrets/store.enc`.
+    /// Load the vault secret key from `<app_root>/.ryeos/node/vault/private_key.pem`
+    /// and bind it to `<app_root>/.ryeos/state/secrets/store.enc`.
     pub fn load(app_root: &Path) -> Result<Self> {
         let secret_path = ryeos_vault::paths::default_vault_secret_key_path(app_root);
         let public_path = ryeos_vault::paths::default_vault_public_key_path(app_root);
