@@ -82,6 +82,13 @@ event_types! {
     /// tells the run's owner that the resume checked less than it does within
     /// one boot.
     LIVE_ROOT_IDENTITY_UNCHECKED = "live_root_identity_unchecked";
+    /// Daemon-authored, once on the root of a live worker session when the
+    /// session ends (normally or by reconcile after a crash or kill): the
+    /// honest record of a session that wrote the operator's own checkout. No
+    /// base, candidate or head; changes neither measured nor attributed by
+    /// RyeOS; whether `.ai/` was writable; the enclosure; and each signed
+    /// `.ai/` item that no longer verifies.
+    LIVE_SESSION_RECORDED = "live_session_recorded";
     THREAD_FACET_SET = "thread_facet_set";
 
     COGNITION_IN = "cognition_in";

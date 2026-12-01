@@ -189,6 +189,31 @@ impl TempDirGuard {
         }
     }
 
+    /// The lifeline of a live worker session's workspace: the operator's own
+    /// checkout. It names the checkout as its effective path and owns no
+    /// removal: `remove_now` refuses, Drop leaves the directory, and it never
+    /// carries a backend workspace view. The session holds it for its
+    /// lifetime; nothing RyeOS does through it can delete the checkout.
+    pub fn new_live_checkout(path: PathBuf) -> Self {
+        Self {
+            inner: Mutex::new(Some(path.clone())),
+            effective_path: path,
+            leases: Mutex::new(Vec::new()),
+            explicit_cleanup: AtomicBool::new(false),
+            remove_on_drop: AtomicBool::new(false),
+            owns_removal: false,
+            pinned_removal: None,
+            finite_removal: Mutex::new(FiniteScratchRemoval::default()),
+            finite_native_receipt: Mutex::new(None),
+            finite_native_pending: Mutex::new(None),
+            finite_cleanup_deadline: Mutex::new(None),
+            workspace_view: Mutex::new(None),
+            owned_workspace_lifeline: Mutex::new(None),
+            runtime_state_scratch: std::sync::OnceLock::new(),
+            prepared_view_baseline: std::sync::OnceLock::new(),
+        }
+    }
+
     pub(crate) fn new_pinned(
         parent: lillux::PinnedDirectory,
         name: std::ffi::OsString,

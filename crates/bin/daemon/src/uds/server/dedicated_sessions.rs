@@ -1101,105 +1101,59 @@ fn validate_project_mode_pairing(
     Ok(())
 }
 
-/// A live session's checkout, admitted for the session's key and held
-/// exclusive for the session's thread.
-struct AdmittedLiveSessionCheckout {
-    /// The directory admission opened and checked. It is the session's
-    /// workspace root, passed on as this value and never re-derived from a
-    /// path.
-    directory: lillux::PinnedDirectory,
-    canonical: PathBuf,
-}
-
 /// Admit the checkout of a live worker session, before any effect.
 ///
-/// 1. The session's key is the node's admitted operator, judged by the key
-///    against its current node-signed grant, never by item data.
-/// 2. The root's effective capabilities hold live write.
-/// 3. The root's live checkout is admitted again for that key by
-///    `admit_live_project_path`; the pinned directory it returns is the
-///    workspace root and must be the root the launch admitted.
-/// 4. The checkout is held exclusive for the session's thread: a second live
-///    session, or a live run that is not this session's own root, refuses it
-///    typed `live_checkout_held`.
+/// The root's live checkout is admitted again for the session's key by
+/// `admit_live_project_path`; the pinned directory it returns is handed, as
+/// that value, to `live_checkout::admit_live_session`, which requires the key
+/// to be the node's admitted operator (judged against its current
+/// node-signed grant, never item data), the root to hold live write, the
+/// directory to be exactly the root the launch admitted, and the session's
+/// thread to hold the checkout exclusive. The result is the only authority a
+/// worker spawn accepts for a live checkout workspace.
 fn admit_live_session_checkout(
     state: &AppState,
     cap: &CallbackCapability,
     owner: &str,
     origin_site_id: &str,
     thread_id: &str,
-) -> Result<AdmittedLiveSessionCheckout> {
+) -> Result<ryeos_app::live_checkout::LiveCheckoutAuthority> {
     let authority = ryeos_app::operator_authority::retained_admitted_operator_authority(
         state,
         owner,
         origin_site_id,
     )
     .context("a live worker session's key no longer has admitted authority")?;
-    ryeos_app::operator_authority::require_admitted_operator(state, &authority.handler_context())
-        .map_err(|_| {
-        anyhow!(
-            "live_session_requires_operator: a live worker session runs only for the node's \
-                 admitted operator key"
-        )
-    })?;
-    ryeos_app::execution_policy::authorize_live_project_access(
-        state.authorizer.as_ref(),
-        &cap.effective_caps,
-        ryeos_app::execution_policy::LiveAccess::ReadWrite,
-    )
-    .map_err(|_| {
-        anyhow!(
-            "live_session_requires_live_write: a live worker session requires capability `{}`",
-            ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
-        )
-    })?;
-    let launched_root = cap
-        .provenance
-        .project_authority()
+    let project_authority = cap.provenance.project_authority();
+    let launched_root = project_authority
         .project_root_projection()
         .ok_or_else(|| anyhow!("a live worker session root has no live checkout"))?
         .to_path_buf();
-    let admitted =
-        ryeos_app::live_project_path::admit_live_project_path(state, owner, true, &launched_root)
-            .map_err(|refusal| anyhow!("{refusal}"))?;
+    // Path admission judges the key as the run's resume does; the session
+    // admission below then requires the operator by the key's grant.
+    let operator = ryeos_app::operator_authority::is_admitted_operator_key(
+        &state.config.app_root,
+        &state.engine.trust_store,
+        owner,
+        lillux::time::unix_secs_now(),
+    );
+    let admitted = ryeos_app::live_project_path::admit_live_project_path(
+        state,
+        owner,
+        operator,
+        &launched_root,
+    )
+    .map_err(|refusal| anyhow!("{refusal}"))?;
     if admitted.canonical != launched_root {
         bail!("a live worker session's checkout differs from the root the launch admitted");
     }
-    ryeos_app::live_checkout::hold_for_thread(
+    ryeos_app::live_checkout::admit_live_session(
         state,
-        &ryeos_app::live_checkout::checkout_key(state, &admitted.canonical),
+        &authority.handler_context(),
+        &cap.effective_caps,
+        project_authority,
+        admitted.directory,
         thread_id,
-        ryeos_app::runtime_db::LiveCheckoutLockMode::Exclusive,
-    )?;
-    Ok(AdmittedLiveSessionCheckout {
-        directory: admitted.directory,
-        canonical: admitted.canonical,
-    })
-}
-
-/// Start a live worker session on its admitted checkout.
-///
-/// The exclusive worker launcher binds only a daemon-created runtime
-/// workspace (a journal-bound view, destroyed or captured when the session
-/// ends). A live checkout is neither: it must be bound through the
-/// descriptor-rooted live view and must survive the session untouched by any
-/// capture or removal. Until that binding exists, the admitted session is
-/// refused here, before any secret, claim, workspace or worker exists. The
-/// exclusive hold is kept by the root and released when the root ends.
-fn start_live_session(
-    _state: &AppState,
-    _request: &DedicatedSessionStartRequest,
-    admitted: AdmittedLiveSessionCheckout,
-) -> Result<Value> {
-    let AdmittedLiveSessionCheckout {
-        directory,
-        canonical,
-    } = admitted;
-    directory.ensure_path_binding()?;
-    bail!(
-        "live_session_workspace_unavailable: the checkout {} was admitted and is held for this \
-         session, but this node cannot yet bind a live checkout as a worker workspace",
-        canonical.display()
     )
 }
 
@@ -1435,18 +1389,19 @@ pub(super) async fn start(
         &thread.origin_site_id,
     )
     .context("dedicated-session root owner no longer has exact admitted authority")?;
-    if request.project_mode == WorkerProjectMode::Live {
-        // Every live check runs before any secret, claim, lock on a
-        // credential profile, workspace or worker exists.
-        let admitted = admit_live_session_checkout(
+    // Every live check runs before any secret, claim, credential-profile
+    // lock, workspace or worker exists.
+    let live_checkout = if request.project_mode == WorkerProjectMode::Live {
+        Some(admit_live_session_checkout(
             state,
             cap,
             owner,
             &thread.origin_site_id,
             &request.thread_id,
-        )?;
-        return start_live_session(state, &request, admitted);
-    }
+        )?)
+    } else {
+        None
+    };
     let profile = state
         .state_store
         .credential_profile(&request.credential_profile_id)?
@@ -1533,39 +1488,61 @@ pub(super) async fn start(
         &state.config.runtime_state_dir(),
         &profile.home_id,
     )?;
-    let controller_lifeline = cap
-        .provenance
-        .workspace_lifeline()
-        .ok_or_else(|| anyhow!("dedicated controller has no original workspace lifeline"))?;
-    let (workspace, workspace_lifeline) = match state
-        .state_store
-        .execution_workspace_for_thread(&request.thread_id)?
-    {
-        Some(workspace) => {
-            let lifeline = controller_lifeline
-                .owned_workspace_lifeline()?
-                .ok_or_else(|| anyhow!("dedicated workspace lost its original retained owner"))?;
-            (workspace, lifeline)
+    let (workspace, workspace_lifeline) = if let Some(live) = live_checkout.as_ref() {
+        // The workspace is the admitted checkout itself, recorded as a
+        // `live_checkout` row that no remover accepts, under a lifeline that
+        // owns no removal. A retry or recovery finds the same row.
+        let claim = state
+            .state_store
+            .get_launch_claim(&request.thread_id)?
+            .ok_or_else(|| anyhow!("live dedicated root has no launch owner"))?;
+        let workspace_id = live.reserve_workspace(state, &claim.claimed_by)?;
+        let record = state
+            .state_store
+            .execution_workspace(&workspace_id)?
+            .ok_or_else(|| anyhow!("live checkout workspace row disappeared"))?;
+        (record, live.lifeline())
+    } else {
+        let controller_lifeline = cap
+            .provenance
+            .workspace_lifeline()
+            .ok_or_else(|| anyhow!("dedicated controller has no original workspace lifeline"))?;
+        match state
+            .state_store
+            .execution_workspace_for_thread(&request.thread_id)?
+        {
+            Some(workspace) => {
+                let lifeline =
+                    controller_lifeline
+                        .owned_workspace_lifeline()?
+                        .ok_or_else(|| {
+                            anyhow!("dedicated workspace lost its original retained owner")
+                        })?;
+                (workspace, lifeline)
+            }
+            None if request.project_mode == WorkerProjectMode::Projectless => {
+                let claim = state
+                    .state_store
+                    .get_launch_claim(&request.thread_id)?
+                    .ok_or_else(|| anyhow!("projectless dedicated root has no launch owner"))?;
+                let home_id = scratch_home_id(&request.thread_id);
+                let workspace_id = format!("dedicated-{home_id}");
+                create_dedicated_runtime_workspace(
+                    state,
+                    &controller_lifeline,
+                    &workspace_id,
+                    &request.thread_id,
+                    &claim.claimed_by,
+                )?
+            }
+            None => bail!("dedicated-session root has no owned execution workspace"),
         }
-        None if request.project_mode == WorkerProjectMode::Projectless => {
-            let claim = state
-                .state_store
-                .get_launch_claim(&request.thread_id)?
-                .ok_or_else(|| anyhow!("projectless dedicated root has no launch owner"))?;
-            let home_id = scratch_home_id(&request.thread_id);
-            let workspace_id = format!("dedicated-{home_id}");
-            create_dedicated_runtime_workspace(
-                state,
-                &controller_lifeline,
-                &workspace_id,
-                &request.thread_id,
-                &claim.claimed_by,
-            )?
-        }
-        None => bail!("dedicated-session root has no owned execution workspace"),
     };
     match workspace.state {
         WorkspaceState::Ready => {}
+        WorkspaceState::Active
+            if request.project_mode == WorkerProjectMode::Live
+                && workspace.kind == ryeos_app::runtime_db::WorkspaceKind::LiveCheckout => {}
         WorkspaceState::Active if request.project_mode == WorkerProjectMode::PinnedCow => {
             let root_process_identity =
                 thread.runtime.process_identity.as_ref().ok_or_else(|| {
@@ -1580,22 +1557,35 @@ pub(super) async fn start(
         _ => bail!("dedicated-session workspace is not attachable by this worker root"),
     }
     let workspace_root = PathBuf::from(&workspace.root_path);
-    let workspace_path =
-        ryeos_executor::execution::workspace::WorkspaceLayout::from_root(workspace_root).project;
+    // A live session works in the checkout itself; a runtime workspace works
+    // in its `project` child.
+    let workspace_path = if live_checkout.is_some() {
+        workspace_root
+    } else {
+        ryeos_executor::execution::workspace::WorkspaceLayout::from_root(workspace_root).project
+    };
     if !workspace_path.is_absolute() {
         bail!("dedicated-session workspace path is not absolute");
     }
     if !workspace_lifeline.owns_effective_path(&workspace_path) {
         bail!("dedicated workspace differs from its original retained owner path");
     }
-    let view_identity = workspace
-        .mount_identity
-        .as_deref()
-        .ok_or_else(|| anyhow!("dedicated workspace has no bound view incarnation"))?;
-    if workspace_lifeline.workspace_view_identity()?.as_ref()
-        != Some(&(workspace.workspace_id.clone(), view_identity.to_owned()))
-    {
-        bail!("dedicated workspace differs from its original retained view incarnation");
+    if let Some(live) = live_checkout.as_ref() {
+        // No backend view exists for a live checkout; the spawn builds the
+        // live descriptor-rooted view from the admitted directory instead.
+        if live.checkout_path() != workspace_path.as_path() {
+            bail!("live checkout workspace differs from its admitted checkout");
+        }
+    } else {
+        let view_identity = workspace
+            .mount_identity
+            .as_deref()
+            .ok_or_else(|| anyhow!("dedicated workspace has no bound view incarnation"))?;
+        if workspace_lifeline.workspace_view_identity()?.as_ref()
+            != Some(&(workspace.workspace_id.clone(), view_identity.to_owned()))
+        {
+            bail!("dedicated workspace differs from its original retained view incarnation");
+        }
     }
     let worker_instance_id = ryeos_app::thread_lifecycle::new_thread_id();
     let credential_generation = profile.credential_generation;
@@ -1888,6 +1878,7 @@ pub(super) async fn start(
     let start_state = state.clone();
     let start_capsule = capsule_hash.clone();
     let start_workspace = workspace_path.clone();
+    let start_live_checkout = live_checkout;
     let start_state_root = state_root.clone();
     let start_identity = identity.clone();
     let extra_target_channels = workload_client_channel.into_iter().collect();
@@ -1918,6 +1909,7 @@ pub(super) async fn start(
                 extra_target_channels,
                 &start_identity,
                 observation_sink,
+                start_live_checkout.as_ref(),
             )
             .map_err(|error| {
                 // Failure settlement is part of worker contact, not delivery

@@ -63,6 +63,13 @@ impl StateStore {
         )
     }
 
+    pub fn mark_dedicated_session_ended_live(&self, placement_thread_id: &str) -> Result<()> {
+        let _permit = self.acquire_write_permit()?;
+        let g = self.lock()?;
+        g.runtime_db
+            .mark_dedicated_session_ended_live(placement_thread_id)
+    }
+
     pub fn dedicated_session(
         &self,
         placement_thread_id: &str,

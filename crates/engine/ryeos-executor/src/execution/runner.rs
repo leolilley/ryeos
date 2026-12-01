@@ -1644,6 +1644,11 @@ fn close_owned_workspace_from_states(
     if record.state == WorkspaceState::Closed {
         return Ok(());
     }
+    // The one remover's row and path checks run before any state change,
+    // backend destroy or deletion: a live checkout row, or any root outside
+    // the node's own workspace root, is refused here.
+    let runtime_cache = state.config.runtime_root().cache();
+    ryeos_app::workspace_removal::require_removable_node_workspace(&runtime_cache, &record)?;
     if !expected_states.contains(&record.state) {
         anyhow::bail!(
             "workspace close encountered unexpected state {}",
@@ -1683,7 +1688,11 @@ fn close_owned_workspace_from_states(
         lillux::time::MonotonicDeadline::after(lillux::time::Duration::from_secs(30)),
     )?;
     if record.state == WorkspaceState::Closing {
-        guard.remove_now()?;
+        ryeos_app::workspace_removal::remove_node_workspace_through_guard(
+            &runtime_cache,
+            &record,
+            guard,
+        )?;
         return state.state_store.transition_execution_workspace_owned(
             workspace_id,
             thread_id,
@@ -1720,7 +1729,11 @@ fn close_owned_workspace_from_states(
         WorkspaceState::Closing,
         None,
     )?;
-    guard.remove_now()?;
+    ryeos_app::workspace_removal::remove_node_workspace_through_guard(
+        &runtime_cache,
+        &record,
+        guard,
+    )?;
     state.state_store.transition_execution_workspace_owned(
         workspace_id,
         thread_id,
@@ -11780,6 +11793,8 @@ mod tests {
             process_identity: None,
             created_at_ms: 0,
             updated_at_ms: 0,
+            kind: ryeos_app::runtime_db::WorkspaceKind::Runtime,
+            removable: true,
         }
     }
 

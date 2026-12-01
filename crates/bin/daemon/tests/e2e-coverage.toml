@@ -605,6 +605,10 @@ paths = ["crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
 
+[tests.worker_live_session_e2e]
+covers = ["lillux", "ryeos-session-exec", "ryeos-structured-session"]
+paths = ["crates/daemon/ryeos-api/src/handlers/project_apply_published.rs", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/live_checkout.rs", "crates/daemon/ryeos-app/src/live_project_path.rs", "crates/daemon/ryeos-app/src/live_session_record.rs", "crates/daemon/ryeos-app/src/runtime_db/live_checkout_lock.rs", "crates/daemon/ryeos-app/src/workspace_removal.rs", "crates/engine/ryeos-executor/src/execution/persistent_session.rs"]
+
 [full_ci.crash]
 reason = "the crash qualification build compiles the crash-qualification cut points and runs the crash phases"
 paths = [
@@ -640,6 +644,7 @@ paths = [
     "crates/bin/daemon/tests/claude_code_worker_follow_e2e.rs",
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/session_secret_delivery_e2e.rs",
+    "crates/bin/daemon/tests/worker_live_session_e2e.rs",
     "crates/daemon/ryeos-app/src/dedicated_session_service.rs",
     "crates/daemon/ryeos-app/src/runtime_vault_service.rs",
     "crates/daemon/ryeos-app/src/state_store/worker_handoff.rs",

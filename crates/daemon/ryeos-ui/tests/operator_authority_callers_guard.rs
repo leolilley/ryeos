@@ -44,8 +44,14 @@ const CALLERS: &[Caller] = &[
     Caller {
         files: &["crates/bin/daemon/src/uds/server/dedicated_sessions.rs"],
         class: "DURABLE-OP / ACT",
-        unlocks: "the start of a dedicated session pins the retained operator digest; a live worker session (project_mode live) writes the person's checkout directly, so it opens only for the node's admitted operator key, judged by the key against its current node-signed grant (never by item data) before any secret, claim, workspace or worker exists",
-        test: "none yet: a_non_operator_key_cannot_open_a_live_session (crates/bin/daemon/tests/worker_live_session_e2e.rs) is the test that fails if the live call is removed, and it is not built",
+        unlocks: "the start of a dedicated session pins the retained operator digest; a live worker session (project_mode live) resolves the session key's current node-signed grant and hands its handler context to live_checkout::admit_live_session, which decides the operator",
+        test: "a_non_operator_key_cannot_open_a_live_session (crates/bin/daemon/tests/worker_live_session_e2e.rs)",
+    },
+    Caller {
+        files: &["crates/daemon/ryeos-app/src/live_checkout.rs"],
+        class: "ACT / DURABLE-OP",
+        unlocks: "a live worker session writes the person's own checkout directly; it opens only for the node's admitted operator key, judged by the key's grant (never item data) before the live-write check, the exclusive checkout hold, any mount, secret, claim or worker",
+        test: "a_non_operator_key_cannot_open_a_live_session (crates/bin/daemon/tests/worker_live_session_e2e.rs)",
     },
     Caller {
         files: &["crates/bin/daemon/src/uds/server/workload_client.rs"],

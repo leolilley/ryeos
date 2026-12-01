@@ -1956,6 +1956,43 @@ pub struct WorkspaceRecord {
     pub process_identity: Option<String>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+    /// What the row's root is; see [`WorkspaceKind`].
+    pub kind: WorkspaceKind,
+    /// Whether any RyeOS path may remove the root. False exactly for a live
+    /// checkout.
+    pub removable: bool,
+}
+
+/// What an `execution_workspace` row's root is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceKind {
+    /// A daemon-created directory under the node's own workspace root.
+    Runtime,
+    /// The operator's own checkout, written by a live worker session. Never
+    /// removed, frozen, captured or destroyed by RyeOS.
+    LiveCheckout,
+}
+
+impl WorkspaceKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Runtime => "runtime",
+            Self::LiveCheckout => "live_checkout",
+        }
+    }
+
+    fn parse(value: &str) -> rusqlite::Result<Self> {
+        match value {
+            "runtime" => Ok(Self::Runtime),
+            "live_checkout" => Ok(Self::LiveCheckout),
+            other => Err(rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                format!("invalid execution workspace kind `{other}`").into(),
+            )),
+        }
+    }
 }
 
 impl WorkspaceRecord {
@@ -2585,6 +2622,21 @@ CREATE TABLE IF NOT EXISTS execution_workspace (
     backend_version TEXT,
     pinned_root_identities TEXT,
     mount_identity TEXT,
+    -- What the row's root is. `runtime`: a daemon-created directory under the
+    -- node's own workspace root, removable at its end. `live_checkout`: the
+    -- operator's own checkout a live worker session writes; never removable,
+    -- never frozen, captured or destroyed.
+    kind TEXT NOT NULL DEFAULT 'runtime' CHECK (kind IN ('runtime', 'live_checkout')),
+    removable INTEGER NOT NULL DEFAULT 1 CHECK (removable IN (0, 1)),
+    CHECK (
+        (kind = 'runtime' AND removable = 1)
+        OR (kind = 'live_checkout' AND removable = 0
+            AND state IN ('active', 'closed')
+            AND workspace_output_partition_identity IS NULL
+            AND frozen_snapshot_hash IS NULL
+            AND backend_id IS NULL
+            AND mount_identity IS NULL)
+    ),
     CHECK (
         workspace_output_partition_identity IS NOT NULL
         OR (base_output_capture_hash IS NULL AND frozen_output_capture_hash IS NULL)
@@ -6034,6 +6086,18 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                         col_type: "TEXT",
                         pk: false,
                         not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "kind",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "removable",
+                        col_type: "INTEGER",
+                        pk: false,
+                        not_null: true,
                     },
                 ],
             },
@@ -15622,22 +15686,38 @@ impl RuntimeDb {
             if !credential_fenced {
                 bail!("dedicated worker attachment lost its credential generation/lock fence");
             }
-            let workspace: Option<(String, Option<String>, Option<String>)> = tx
+            let workspace: Option<(String, Option<String>, Option<String>, String)> = tx
                 .query_row(
                     "SELECT execution_workspace.state,
                         execution_workspace.process_identity,
-                        thread_runtime.process_identity
+                        thread_runtime.process_identity,
+                        execution_workspace.kind
                    FROM execution_workspace
                    LEFT JOIN thread_runtime ON thread_runtime.thread_id = ?2
                   WHERE execution_workspace.workspace_id = ?1 AND execution_workspace.thread_id = ?2",
                     params![workspace_id, record.placement_thread_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;
+            // A live checkout row stays `active` for its whole session and
+            // records no process: the worker attaches without touching it.
+            let mut live_checkout = false;
             let workspace_handoff_identity = match workspace {
-                Some((state, None, _)) if state == "ready" => None,
-                Some((state, Some(workspace_identity), Some(root_identity)))
-                    if state == "active" && workspace_identity == root_identity =>
+                Some((state, None, _, kind))
+                    if state == "active" && kind == WorkspaceKind::LiveCheckout.as_str() =>
+                {
+                    live_checkout = true;
+                    None
+                }
+                Some((state, None, _, kind))
+                    if state == "ready" && kind == WorkspaceKind::Runtime.as_str() =>
+                {
+                    None
+                }
+                Some((state, Some(workspace_identity), Some(root_identity), kind))
+                    if state == "active"
+                        && workspace_identity == root_identity
+                        && kind == WorkspaceKind::Runtime.as_str() =>
                 {
                     Some(workspace_identity)
                 }
@@ -15679,6 +15759,7 @@ impl RuntimeDb {
                 ],
             )?;
             let workspace_changed = match workspace_handoff_identity {
+                None if live_checkout => 1,
                 None => tx.execute(
                     "UPDATE execution_workspace
                     SET state = 'active', process_identity = ?2, updated_at_ms = ?3
@@ -16061,7 +16142,7 @@ impl RuntimeDb {
                 tx.execute(
                     "UPDATE execution_workspace SET state='ready', process_identity=NULL, updated_at_ms=?2
                   WHERE workspace_id=(SELECT workspace_id FROM dedicated_session WHERE placement_thread_id=?1)
-                    AND state='active'",
+                    AND state='active' AND kind='runtime'",
                     params![placement_thread_id, now],
                 )?;
                 tx.execute(
@@ -16242,6 +16323,33 @@ impl RuntimeDb {
                 }
             }
             tx.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Settle a terminal live session that published nothing: its
+    /// publication result becomes `ended_live`. Only a terminal session that
+    /// required no candidate and has no publication result yet is changed; a
+    /// repeat is a no-op.
+    pub fn mark_dedicated_session_ended_live(&self, placement_thread_id: &str) -> Result<()> {
+        self.conn.with_sql(|conn| {
+            validate_bounded_runtime_text("dedicated placement thread id", placement_thread_id, 256)?;
+            let now = lillux::time::timestamp_millis() as i64;
+            conn.execute(
+                "UPDATE dedicated_session SET publication_result=?2, updated_at_ms=?3
+                  WHERE placement_thread_id=?1 AND state='terminal' AND candidate_required=0
+                    AND publication_result IS NULL",
+                params![placement_thread_id, crate::live_checkout::ENDED_LIVE, now],
+            )?;
+            let settled: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM dedicated_session
+                  WHERE placement_thread_id=?1 AND publication_result=?2)",
+                params![placement_thread_id, crate::live_checkout::ENDED_LIVE],
+                |row| row.get(0),
+            )?;
+            if !settled {
+                bail!("live session {placement_thread_id} is not a terminal session without a publication");
+            }
             Ok(())
         })
     }
@@ -23279,6 +23387,73 @@ impl RuntimeDb {
         })
     }
 
+    /// Record the operator's own checkout as the workspace of the live worker
+    /// session rooted at `thread_id`: kind `live_checkout`, never removable,
+    /// active from the start (there is no backend construction, view or
+    /// freeze). A retry for the same thread and root is a no-op.
+    pub fn reserve_live_checkout_workspace(
+        &self,
+        workspace_id: &str,
+        thread_id: &str,
+        launch_owner: &str,
+        root_path: &str,
+    ) -> Result<()> {
+        validate_runtime_thread_id(thread_id)?;
+        validate_bounded_runtime_text("live checkout workspace id", workspace_id, 256)?;
+        validate_bounded_runtime_text("live checkout launch owner", launch_owner, 4096)?;
+        validate_bounded_runtime_text("live checkout root", root_path, 4096)?;
+        self.conn.with_sql(|conn| {
+            let now = lillux::time::timestamp_millis();
+            conn.execute(
+                "INSERT INTO execution_workspace
+                (workspace_id, thread_id, launch_owner, base_snapshot, root_path, state,
+                 created_at_ms, updated_at_ms, kind, removable)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, 0)
+             ON CONFLICT(workspace_id) DO NOTHING",
+                params![
+                    workspace_id,
+                    thread_id,
+                    launch_owner,
+                    lillux::cas::sha256_hex(&[]),
+                    root_path,
+                    WorkspaceState::Active.as_str(),
+                    now,
+                    WorkspaceKind::LiveCheckout.as_str(),
+                ],
+            )?;
+            Ok(())
+        })?;
+        let existing = self
+            .workspace(workspace_id)?
+            .ok_or_else(|| anyhow!("live checkout workspace reservation disappeared"))?;
+        if existing.kind != WorkspaceKind::LiveCheckout
+            || existing.removable
+            || existing.thread_id.as_deref() != Some(thread_id)
+            || existing.root_path != root_path
+        {
+            bail!("workspace {workspace_id} cannot adopt a conflicting live checkout row");
+        }
+        Ok(())
+    }
+
+    /// End a live checkout row: it becomes `closed`. Nothing on disk is
+    /// touched; the checkout stays exactly as the session left it.
+    pub fn close_live_checkout_workspace(&self, workspace_id: &str) -> Result<()> {
+        self.conn.with_sql(|conn| {
+            let now = lillux::time::timestamp_millis();
+            let changed = conn.execute(
+                "UPDATE execution_workspace SET state=?2, updated_at_ms=?3
+                  WHERE workspace_id=?1 AND kind='live_checkout' AND removable=0
+                    AND state IN ('active', 'closed')",
+                params![workspace_id, WorkspaceState::Closed.as_str(), now],
+            )?;
+            if changed != 1 {
+                bail!("workspace {workspace_id} is not a live checkout row");
+            }
+            Ok(())
+        })
+    }
+
     pub fn workspace(&self, workspace_id: &str) -> Result<Option<WorkspaceRecord>> {
         self.conn.with_sql(|conn| {
             let workspace = conn
@@ -23287,7 +23462,8 @@ impl RuntimeDb {
                         pinned_root_identities, mount_identity, base_snapshot,
                         workspace_output_partition_identity, base_output_capture_hash,
                         frozen_snapshot_hash, frozen_output_capture_hash,
-                        root_path, state, process_identity, created_at_ms, updated_at_ms
+                        root_path, state, process_identity, created_at_ms, updated_at_ms,
+                        kind, removable
                    FROM execution_workspace WHERE workspace_id=?1",
                     params![workspace_id],
                     |row| {
@@ -23309,6 +23485,8 @@ impl RuntimeDb {
                             process_identity: row.get(14)?,
                             created_at_ms: row.get(15)?,
                             updated_at_ms: row.get(16)?,
+                            kind: WorkspaceKind::parse(&row.get::<_, String>(17)?)?,
+                            removable: row.get::<_, i64>(18)? != 0,
                         })
                     },
                 )
@@ -23327,7 +23505,8 @@ impl RuntimeDb {
                     pinned_root_identities, mount_identity, base_snapshot,
                     workspace_output_partition_identity, base_output_capture_hash,
                     frozen_snapshot_hash, frozen_output_capture_hash,
-                    root_path, state, process_identity, created_at_ms, updated_at_ms
+                    root_path, state, process_identity, created_at_ms, updated_at_ms,
+                        kind, removable
                FROM execution_workspace WHERE state != ?1 ORDER BY created_at_ms",
             )?;
             let rows = statement.query_map(params![WorkspaceState::Closed.as_str()], |row| {
@@ -23349,6 +23528,8 @@ impl RuntimeDb {
                     process_identity: row.get(14)?,
                     created_at_ms: row.get(15)?,
                     updated_at_ms: row.get(16)?,
+                    kind: WorkspaceKind::parse(&row.get::<_, String>(17)?)?,
+                    removable: row.get::<_, i64>(18)? != 0,
                 })
             })?;
             let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;

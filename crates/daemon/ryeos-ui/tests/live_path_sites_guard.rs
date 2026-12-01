@@ -206,7 +206,7 @@ const DIRECT_ADMISSION_CALLERS: &[(&str, &str)] = &[
     ),
     (
         "crates/bin/daemon/src/uds/server/dedicated_sessions.rs",
-        "UDS dedicated_session.start (project_mode live) -> start -> admit_live_session_checkout: after require_admitted_operator by the session key and the live-write check, the root's admitted live checkout is admitted again for that key (operator); the returned pinned directory is carried in AdmittedLiveSessionCheckout to start_live_session as the session's workspace root, never re-derived from the path",
+        "UDS dedicated_session.start (project_mode live) -> start -> admit_live_session_checkout: the root's admitted live checkout is admitted again for the session key; the returned pinned directory is passed as a value to live_checkout::admit_live_session (operator by grant, live write, exclusive hold), which wraps it in the LiveCheckoutAuthority that start_exclusive_capsule mounts as the live descriptor-rooted view, re-checking its identity at mount; never re-derived from the path",
     ),
     (
         "crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs",

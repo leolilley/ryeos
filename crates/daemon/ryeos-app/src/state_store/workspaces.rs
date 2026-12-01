@@ -796,6 +796,29 @@ impl StateStore {
         g.runtime_db.open_workspaces()
     }
 
+    pub fn reserve_live_checkout_workspace(
+        &self,
+        workspace_id: &str,
+        thread_id: &str,
+        launch_owner: &str,
+        root_path: &str,
+    ) -> Result<()> {
+        let _permit = self.acquire_write_permit()?;
+        let g = self.lock()?;
+        g.runtime_db.reserve_live_checkout_workspace(
+            workspace_id,
+            thread_id,
+            launch_owner,
+            root_path,
+        )
+    }
+
+    pub fn close_live_checkout_workspace(&self, workspace_id: &str) -> Result<()> {
+        let _permit = self.acquire_write_permit()?;
+        let g = self.lock()?;
+        g.runtime_db.close_live_checkout_workspace(workspace_id)
+    }
+
     pub fn execution_workspace(
         &self,
         workspace_id: &str,

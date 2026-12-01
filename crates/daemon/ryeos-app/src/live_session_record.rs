@@ -16,6 +16,9 @@ use serde::Serialize;
 /// enclosed by an enforcing host class.
 pub const UNCONFINED_STATEMENT: &str = "this worker ran as the node's user against your checkout";
 
+/// The live write namespace that covers the whole project.
+pub const PROJECT_NAMESPACE: &str = "project";
+
 /// Most `.ai/` entries one end-of-session walk visits.
 pub const MAX_WALKED_AI_ENTRIES: usize = 20_000;
 
@@ -26,10 +29,10 @@ pub const MAX_RECORDED_UNSIGNED_ITEMS: usize = 1_000;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LiveSessionEnclosure {
-    /// The run's recorded host class enforces the enclosure.
-    Enforced { host_class: String },
-    /// The run's recorded host class does not enforce it.
-    NotEnforced { host_class: String },
+    /// The run's host class and isolation mode enforce the enclosure.
+    Enforced { host_class: String, mode: String },
+    /// The run's host class and isolation mode do not enforce it.
+    NotEnforced { host_class: String, mode: String },
     /// No host class was recorded for the run.
     Unmeasured,
 }
@@ -121,6 +124,8 @@ pub fn unsigned_ai_items(
     let mut walk = UnsignedAiWalk::default();
     let mut visited = 0usize;
     let ai = checkout.join(ryeos_engine::AI_DIR);
+    // `project` is the whole project namespace: every `.ai/` item is
+    // writable. Any other namespace is its own `.ai/<namespace>` subtree.
     let mut pending: Vec<PathBuf> = writable_namespaces
         .iter()
         .filter(|namespace| {
@@ -129,10 +134,19 @@ pub fn unsigned_ai_items(
                     .components()
                     .all(|component| matches!(component, std::path::Component::Normal(_)))
         })
-        .map(|namespace| ai.join(namespace))
+        .map(|namespace| {
+            if namespace == PROJECT_NAMESPACE {
+                ai.clone()
+            } else {
+                ai.join(namespace)
+            }
+        })
         .collect();
     pending.sort();
     pending.dedup();
+    if pending.contains(&ai) {
+        pending = vec![ai.clone()];
+    }
     while let Some(directory) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&directory) else {
             continue;
@@ -177,6 +191,28 @@ pub fn unsigned_ai_items(
     walk
 }
 
+/// Whether `text` is a signed item that still verifies: `Some(true)` when
+/// its signature line's content hash matches the content, `Some(false)` when
+/// it does not (the item was changed after signing), and `None` when it
+/// carries no signature line. Only the content hash is compared: an edited
+/// item is caught without the trust store, and an unedited one is not judged
+/// for its signer here.
+pub fn signed_item_verifies(text: &str) -> Option<bool> {
+    const ENVELOPES: [(&str, Option<&str>); 3] = [("#", None), ("//", None), ("<!--", Some("-->"))];
+    let head: Vec<&str> = text.lines().take(2).collect();
+    for (prefix, suffix) in ENVELOPES {
+        let Some(header) = head
+            .iter()
+            .find_map(|line| lillux::signature::parse_signature_line(line, prefix, suffix))
+        else {
+            continue;
+        };
+        let actual = lillux::signature::content_hash_after_signature(text, prefix, suffix, true)?;
+        return Some(actual == header.content_hash);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,17 +236,43 @@ mod tests {
         let enforced = LiveSessionRecord::new(
             false,
             LiveSessionEnclosure::Enforced {
-                host_class: "enforce".to_owned(),
+                host_class: "hosted".to_owned(),
+                mode: "enforce".to_owned(),
             },
         );
         assert_eq!(enforced.statement, None);
         let open = LiveSessionRecord::new(
             false,
             LiveSessionEnclosure::NotEnforced {
-                host_class: "trusted_disposable".to_owned(),
+                host_class: "local".to_owned(),
+                mode: "disabled".to_owned(),
             },
         );
         assert_eq!(open.statement, Some(UNCONFINED_STATEMENT));
+    }
+
+    #[test]
+    fn the_project_namespace_walks_every_ai_item_and_a_real_signature_is_checked() {
+        let checkout = tempfile::tempdir().unwrap();
+        let key = lillux::crypto::SigningKey::from_bytes(&[7_u8; 32]);
+        let signed = lillux::signature::sign_content("name: demo\n", &key, "#", None);
+        let config = checkout.path().join(".ai/config/demo");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("intact.yaml"), &signed).unwrap();
+        std::fs::write(config.join("edited.yaml"), format!("{signed}extra: true\n")).unwrap();
+        assert_eq!(signed_item_verifies(&signed), Some(true));
+        assert_eq!(signed_item_verifies("plain: true\n"), None);
+        let walk = unsigned_ai_items(
+            checkout.path(),
+            &[PROJECT_NAMESPACE.to_owned()],
+            signed_item_verifies,
+        );
+        assert_eq!(
+            walk.items,
+            vec![UnsignedAiItem {
+                path: PathBuf::from(".ai/config/demo/edited.yaml")
+            }]
+        );
     }
 
     #[test]

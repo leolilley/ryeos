@@ -4212,6 +4212,22 @@ fn reconcile_execution_workspaces(
 ) -> Result<BTreeSet<String>> {
     let mut blocked_freezes = BTreeSet::new();
     for workspace in state.state_store.open_execution_workspaces()? {
+        // A live checkout is the operator's own directory: it is never frozen,
+        // destroyed or removed. Once its session or root has ended (normally,
+        // or by a crash or kill), it ends here as a normal end would: the
+        // honest record, `ended_live`, the closed row and the released hold.
+        if workspace.kind == ryeos_app::runtime_db::WorkspaceKind::LiveCheckout {
+            if let Err(error) =
+                ryeos_app::live_checkout::reconcile_live_checkout_workspace(state, &workspace)
+            {
+                tracing::warn!(
+                    workspace_id = %workspace.workspace_id,
+                    error = %format!("{error:#}"),
+                    "live checkout session end could not be settled; retrying on the next pass"
+                );
+            }
+            continue;
+        }
         let recorded_identity = workspace
             .process_identity
             .as_deref()
@@ -4511,8 +4527,12 @@ fn cleanup_dead_execution_workspace(
     workspace: &ryeos_app::runtime_db::WorkspaceRecord,
 ) -> Result<()> {
     assert_abandoned_workspace_contacts_settled(state, workspace)?;
+    // The one remover's row and path checks, before any transition, backend
+    // destroy or deletion of this row's root.
+    let runtime_cache = state.config.runtime_root().cache();
+    ryeos_app::workspace_removal::require_removable_node_workspace(&runtime_cache, workspace)?;
     if workspace.state == WorkspaceState::Closing {
-        remove_exact_workspace_root_if_present(std::path::Path::new(&workspace.root_path))?;
+        ryeos_app::workspace_removal::remove_node_workspace_root(&runtime_cache, workspace)?;
         if let (Some(thread_id), Some(launch_owner)) = (
             workspace.thread_id.as_deref(),
             workspace.launch_owner.as_deref(),
@@ -4543,7 +4563,7 @@ fn cleanup_dead_execution_workspace(
             WorkspaceState::Closing,
             None,
         )?;
-        remove_exact_workspace_root_if_present(std::path::Path::new(&workspace.root_path))?;
+        ryeos_app::workspace_removal::remove_node_workspace_root(&runtime_cache, workspace)?;
         state.state_store.transition_execution_workspace(
             &workspace.workspace_id,
             &[WorkspaceState::Closing],
@@ -4567,7 +4587,7 @@ fn cleanup_dead_execution_workspace(
         anyhow::bail!("workspace launch owner is still active in this daemon");
     }
     let root = std::path::PathBuf::from(&workspace.root_path);
-    let layout = ryeos_executor::execution::workspace::WorkspaceLayout::from_root(root.clone());
+    let layout = ryeos_executor::execution::workspace::WorkspaceLayout::from_root(root);
     let (captured_backend_id, captured_backend_version) = state
         .isolation
         .workspace_backend_identity()
@@ -4622,7 +4642,7 @@ fn cleanup_dead_execution_workspace(
             &[WorkspaceState::Orphaned],
             WorkspaceState::Closing,
         )?;
-    remove_exact_workspace_root_if_present(&root)?;
+    ryeos_app::workspace_removal::remove_node_workspace_root(&runtime_cache, workspace)?;
     state
         .state_store
         .transition_abandoned_execution_workspace_owned(
@@ -4632,29 +4652,6 @@ fn cleanup_dead_execution_workspace(
             &[WorkspaceState::Closing],
             WorkspaceState::Closed,
         )?;
-    Ok(())
-}
-
-fn remove_exact_workspace_root_if_present(root_path: &std::path::Path) -> Result<()> {
-    let name = root_path
-        .file_name()
-        .ok_or_else(|| anyhow::anyhow!("workspace root has no final component"))?;
-    let parent_path = root_path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("workspace root has no parent"))?;
-    let Some(parent) = lillux::PinnedDirectory::open(parent_path)? else {
-        return Ok(());
-    };
-    let Some(root) = parent.open_child_directory(name)? else {
-        return Ok(());
-    };
-    root.remove_contents_recursive()?;
-    if !parent
-        .remove_empty_child_if_same(name, &root)
-        .map(|receipt| receipt.is_some())?
-    {
-        anyhow::bail!("workspace root remained non-empty");
-    }
     Ok(())
 }
 
@@ -6281,6 +6278,8 @@ mod tests {
             process_identity: None,
             created_at_ms: 0,
             updated_at_ms: 0,
+            kind: ryeos_app::runtime_db::WorkspaceKind::Runtime,
+            removable: true,
         }
     }
 

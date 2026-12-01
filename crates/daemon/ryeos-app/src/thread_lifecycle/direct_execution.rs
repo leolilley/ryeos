@@ -1932,6 +1932,11 @@ impl PreparedItemPlan {
         process_scope_allocation: Option<&lillux::ProcessScopeAllocation>,
         process_scope: Option<lillux::ProcessScope>,
         original_funded_owner: Option<&crate::persistent_session::PersistentSessionPooledStart>,
+        // The live filesystem authority of a live worker session, built only by
+        // `live_checkout::LiveCheckoutAuthority`: the session's workspace is the
+        // operator's own checkout, mounted as the same descriptor-rooted view
+        // a live run gets. `None` for every other session.
+        live_access: Option<ryeos_engine::isolation::IsolationLiveAccessAuthority>,
     ) -> Result<SpawnedPersistentSessionAwaitingAttachment> {
         if session_identity.is_empty() || session_identity.len() > 128 {
             bail!("persistent-session process identity is not canonical");
@@ -1945,13 +1950,23 @@ impl PreparedItemPlan {
             state.isolation.is_enforced(),
         )?;
         use ryeos_engine::protocols::descriptor::PersistentSessionWorkspaceAuthority;
-        let project_authority = match workspace_authority {
-            PersistentSessionWorkspaceAuthority::EphemeralScratch => {
+        let project_authority = match (workspace_authority, live_access.is_some()) {
+            (PersistentSessionWorkspaceAuthority::EphemeralScratch, false) => {
                 ryeos_engine::isolation::IsolationProjectAuthority::EphemeralScratch
             }
-            PersistentSessionWorkspaceAuthority::RuntimeWorkspace => {
+            (PersistentSessionWorkspaceAuthority::RuntimeWorkspace, false) => {
                 ryeos_engine::isolation::IsolationProjectAuthority::RuntimeWorkspace
             }
+            // A protocol that admits a writable runtime workspace may instead
+            // be given the live checkout, never a borrowed backend view.
+            (PersistentSessionWorkspaceAuthority::RuntimeWorkspace, true)
+                if workspace_view.is_none() =>
+            {
+                ryeos_engine::isolation::IsolationProjectAuthority::External
+            }
+            (_, true) => bail!(
+                "a live checkout workspace requires a runtime-workspace protocol and no backend view"
+            ),
         };
         if !persistent_session_state_root_admitted(
             state_root.is_some(),
@@ -2055,7 +2070,7 @@ impl PreparedItemPlan {
             isolation_workspace_view: workspace_view.cloned(),
             isolation_filesystem_authority_ceiling: filesystem_authority_ceiling,
             isolation_network_authority_ceiling: network_authority_ceiling,
-            isolation_live_access_authority: None,
+            isolation_live_access_authority: live_access,
             isolation_state_root: state_root.map(Path::to_path_buf),
             isolation_bundle_state_home: None,
             isolation_checkpoint_dir: None,

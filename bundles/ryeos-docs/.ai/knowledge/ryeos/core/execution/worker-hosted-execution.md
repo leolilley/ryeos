@@ -1,11 +1,11 @@
-<!-- ryeos:signed:2026-12-01T04:50:28Z:ed67211b9e4fd6cb43305fbed4016bea7a5bf464d1f912b98f94bd4aa4929430:TLd2WmaXZYtuqdPB0nol6TozSPqNoac9hkBcj4iCwDXG5/eHIkWCUF7T3zbKVc+JTDMM6G3S20OcRgYGPCi6Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:08:04Z:5dc728ae10006982930f6a05e547c1c50169518fd14e3ffc4b7763565d32705b:OJcV2lzVVuqpaicn2UpAtYJU7avFrQZxRwn3Kd5Rk8VZI+NZpK771IfQ/ezCbq305FJfstl7cJN0+utkNYYODw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/core/execution"
 name: "worker-hosted-execution"
 title: "Worker-Hosted Execution"
 description: "Implemented authority, protocol, lifecycle, recovery, and publication contracts for session-bound hosted workers"
 entry_type: reference
-version: "1.9.0"
+version: "1.10.0"
 ```
 
 # Worker-Hosted Execution
@@ -1026,17 +1026,43 @@ writes nothing. Finalizing the holding thread releases its hold; after a crash
 or kill, startup reconcile releases the hold of a thread that is terminal or
 gone and keeps the hold of a session still waiting to recover.
 
-This node admits a live session and holds its checkout, then refuses the start
-with `live_session_workspace_unavailable`: the exclusive worker launcher binds
-only daemon-created runtime workspaces, and binding a live checkout (through
-the descriptor-rooted live view, never captured or removed at session end) is
-not yet built. No live session runs, so none has a record yet. The record's
-shape is fixed: no base, candidate or head; changes neither measured nor
-attributed by RyeOS; whether `.ai/` was writable; the enclosure (enforced with
-the run's host class, not enforced, or unmeasured); on any enclosure that is
-not enforced, the statement "this worker ran as the node's user against your
-checkout" in the record itself; and one entry for each signed `.ai/` item
-under the writable namespaces whose signature no longer verifies.
+The workspace is the admitted checkout itself. Admission wraps the pinned
+directory in a live checkout authority, the only way a worker spawn accepts a
+checkout as its workspace: the spawn mounts the same descriptor-rooted live
+view a live run gets, re-checks the directory's identity at mount, requires
+the `.ai` control directory, keeps control paths denied and makes only the
+authorized write namespaces writable. The session holds a lifeline that owns no
+removal. Its `execution_workspace` row has `kind: live_checkout` and
+`removable: false` (a runtime workspace row is `kind: runtime`,
+`removable: true`).
+
+Every remover of an execution workspace (the root runner's close, reconcile of
+closing and abandoned workspaces) goes through one guarded remover. It refuses
+any row that is not a removable runtime row, and any root that is not a direct
+child of the node's own workspace root, opened from that root by descriptor
+without following a link, so a live checkout can never be removed, discarded,
+frozen or destroyed even by a row with the wrong flags. The
+execution-history reset deletes journal rows and never a row's root.
+
+A live session ends without a freeze, capture or candidate: the session is
+settled `ended_live` with no publication, its row is closed with nothing on
+disk touched, its hold is released, and its root carries one
+`live_session_recorded` fact. A crash or kill ends it the same way through
+reconcile once its session or root has ended; a session waiting to recover
+keeps its row and its hold.
+
+The record: no base, candidate or head; changes neither measured nor
+attributed by RyeOS; whether `.ai/` was writable; the enclosure (enforced or
+not enforced, with the node's host class and isolation mode, or unmeasured);
+on any enclosure that is not enforced, the statement "this worker ran as the
+node's user against your checkout" in the record itself; and one entry for
+each signed `.ai/` item under the writable namespaces whose content no longer
+matches its signature.
+
+On a node with isolation disabled the worker's realizations are placed under
+the checkout's `.ai/cache/ryeos-runtime`, as for any disabled-isolation
+session workspace. A worker environment that declares runtime-view directories
+is refused for a live session under enforced isolation.
 
 ### Pinned project sessions
 

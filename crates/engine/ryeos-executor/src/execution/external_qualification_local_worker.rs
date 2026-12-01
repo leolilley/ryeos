@@ -914,6 +914,7 @@ pub(crate) fn start_external_qualification_local_worker_for_signed_request(
                         allocation.as_ref(),
                         scope,
                         None,
+                        None,
                     );
                     let held = match spawned {
                         Ok(held) => held,

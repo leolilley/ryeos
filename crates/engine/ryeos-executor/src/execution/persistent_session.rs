@@ -3051,6 +3051,7 @@ fn start_capsule_process(
         None,
         &|stage| original_start.note_stage(stage),
         Some((original_start, Arc::clone(&workspace_lifeline), cancelled)),
+        None,
     )?;
     let pooled_owner_coordinate = workspace_name;
     let cleanup_observer = resource_cleanup_observer(
@@ -3987,6 +3988,7 @@ fn spawn_capsule_process_held(
         Arc<ryeos_app::temp_dir_guard::TempDirGuard>,
         &dyn Fn() -> bool,
     )>,
+    live_access: Option<ryeos_engine::isolation::IsolationLiveAccessAuthority>,
 ) -> Result<HeldPersistentSession> {
     let resolution = exact.resolution_output.restore();
     // A typed source-entry consumer does not require a project-code shadow.
@@ -4440,6 +4442,7 @@ fn spawn_capsule_process_held(
                     == PersistentSessionCleanupAuthority::TrustedProcessGroup)
                     .then_some(*original)
             }),
+            live_access,
         )
     })()
     .map_err(|error: anyhow::Error| {
@@ -4480,6 +4483,7 @@ pub fn start_exclusive_capsule(
     extra_target_channels: Vec<ryeos_engine::isolation::IsolationTargetChannelAuthority>,
     identity: &ExclusivePersistentSessionIdentity,
     observation_sink: ryeos_app::persistent_session::PersistentSessionObservationSink,
+    live_checkout: Option<&ryeos_app::live_checkout::LiveCheckoutAuthority>,
 ) -> Result<()> {
     let capsule = load_capsule(state, capsule_hash)?;
     validate_capsule_current_trust(&state.engine, &capsule)?;
@@ -4507,14 +4511,34 @@ pub fn start_exclusive_capsule(
     if !workspace_lifeline.owns_effective_path(workspace) {
         bail!("exclusive session workspace differs from its original owner lifeline");
     }
+    // A live session's workspace is the operator's own checkout, admitted as
+    // a LiveCheckoutAuthority. Its view is the live descriptor-rooted one,
+    // built (and its directory identity checked again) here at mount; there is
+    // no journal-bound backend view to borrow.
+    let live_access = match live_checkout {
+        Some(live) => {
+            if live.checkout_path() != workspace
+                || live.thread_id() != identity.placement_thread_id
+                || capsule.external_candidate.is_some()
+            {
+                bail!("a live checkout authority does not match this exclusive session");
+            }
+            Some(live.isolation_live_access()?)
+        }
+        None => None,
+    };
     // Reuse root admission, not a synthetic worker thread or another registry.
     // Both current LaunchOwner and exact mount incarnation are checked before
     // any realization preparation or subprocess contact can use this view.
-    let workspace_view = super::runner::borrow_bound_workspace_view(
-        state,
-        Some(&workspace_lifeline),
-        &identity.placement_thread_id,
-    )?;
+    let workspace_view = if live_access.is_some() {
+        None
+    } else {
+        super::runner::borrow_bound_workspace_view(
+            state,
+            Some(&workspace_lifeline),
+            &identity.placement_thread_id,
+        )?
+    };
     let owned_external_workspace = (capsule.external_candidate.is_some()
         && workspace_view.is_none())
     .then(|| workspace_lifeline.borrow_owned_effective_directory())
@@ -4647,6 +4671,7 @@ pub fn start_exclusive_capsule(
                 reservation.note_stage(stage)
             },
             None,
+            live_access,
         )
         .map_err(|error| {
             // Preparation itself can fail after reservation but before spawn.

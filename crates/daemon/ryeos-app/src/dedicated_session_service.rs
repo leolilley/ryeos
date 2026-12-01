@@ -6692,6 +6692,7 @@ pub async fn terminate_session_with_bounded_outcome(
         state
             .state_store
             .terminalize_unattached_dedicated_session(placement_thread_id, reason)?;
+        crate::live_checkout::settle_live_session_end(state, placement_thread_id)?;
         notify_projection_change(placement_thread_id);
         if bounded_outcome.is_some() {
             return canonical_terminal_session_projection(state, placement_thread_id);
@@ -6924,6 +6925,9 @@ pub fn finish_terminal_credential_cleanup(
     state: &AppState,
     session: &DedicatedSessionRecord,
 ) -> Result<()> {
+    // A terminal live session ends here: its record, `ended_live`, the closed
+    // checkout row and the released hold. Nothing is frozen or captured.
+    crate::live_checkout::settle_live_session_end(state, &session.placement_thread_id)?;
     let Some(worker_instance_id) = session.worker_instance_id.as_deref() else {
         return Ok(());
     };
@@ -7382,6 +7386,7 @@ pub fn settle_session_without_worker(
             state
                 .state_store
                 .terminalize_unattached_dedicated_session(placement_thread_id, reason)?;
+            crate::live_checkout::settle_live_session_end(state, placement_thread_id)?;
         }
         _ => return Ok(SessionLocalSettle::Skipped("partial_worker_identity")),
     }
@@ -7517,6 +7522,7 @@ pub fn abort_session_for_root_stop(state: &AppState, placement_thread_id: &str) 
                 &session.placement_thread_id,
                 "cancelled",
             )?;
+            crate::live_checkout::settle_live_session_end(state, &session.placement_thread_id)?;
         }
         (None, None) => bail!("root-owned session has no worker and is not recoverable"),
         _ => bail!("root-owned session has a partial worker identity"),
