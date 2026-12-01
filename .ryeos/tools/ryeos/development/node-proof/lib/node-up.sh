@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T10:07:29Z:fb3db4af53b2775f04e43408a118e17fdc7975a6faa566a40aff517fb4b207fc:K4c1ATysuyRCU3IpFyhkhfQGJlX3yIhlW6pseM5agK7fvKTzXyC4hlD6/1MCkZQk+19VUJoKAnn83y5RQDVNBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T17:18:54Z:ea972034e7b4fb6d2e8472793accf673f503f9d6688a4654c745ec23f909a744:VLVBTstaUFfvr6E3kidKlgSZYX4il4Yh/JOe0Tw0h9SM7GO8Y/tJLdEobkPJUNrqU/2yZLs+HEe7OlcqPKflAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -100,6 +100,24 @@ is_loopback_bind() {
     printf 'node-up: refused: the bind %q is not a loopback address (127.0.0.0/8 or [::1], with a port)\n' "$bind" >&2
     exit 2
 }
+
+# A bind something already listens on is refused here, before anything is
+# installed, rather than surfacing later as a daemon that never becomes ready.
+bind_in_use() {
+    python3 -I -c '
+import socket, sys
+host, port = sys.argv[1].rsplit(":", 1)
+host = host.strip("[]")
+family = socket.AF_INET6 if ":" in host else socket.AF_INET
+with socket.socket(family, socket.SOCK_STREAM) as s:
+    s.settimeout(2)
+    sys.exit(0 if s.connect_ex((host, int(port))) == 0 else 1)
+' "$1"
+}
+if bind_in_use "$bind"; then
+    printf 'node-up: refused: the bind %q is already in use by another listener\n' "$bind" >&2
+    exit 2
+fi
 
 [[ "$name" =~ ^[a-z0-9-]+$ ]] || { printf 'node-up: --name must match ^[a-z0-9-]+$\n' >&2; exit 2; }
 [[ -n "$profile" && -n "$host_class" ]] || usage
