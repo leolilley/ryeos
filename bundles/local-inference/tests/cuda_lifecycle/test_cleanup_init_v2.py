@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 import unittest
 
-SOURCE = Path(__file__).resolve().parents[2] / '.ai/workers/local-inference/lib/local-tinygrad-gnu'
+SOURCE = Path(__file__).resolve().parents[2] / '.ryeos/workers/local-inference/lib/local-tinygrad-gnu'
 sys.path.insert(0, str(SOURCE))
 import cleanup_channel as wire
 

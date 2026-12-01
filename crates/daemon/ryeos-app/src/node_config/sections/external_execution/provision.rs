@@ -191,7 +191,7 @@ mod tests {
     fn node() -> Node {
         let root = tempfile::tempdir().unwrap();
         let identity = ryeos_node_runtime::identity::NodeIdentity::create(
-            &root.path().join(".ai/node/identity/private_key.pem"),
+            &root.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let key = lillux::vault::VaultSecretKey::generate();
@@ -220,7 +220,7 @@ mod tests {
             None,
             "2026-09-23T00:00:00Z",
         );
-        let dir = node.root.path().join(".ai/node/external_execution");
+        let dir = node.root.path().join(".ryeos/node/external_execution");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(format!("{ID}.yaml")), signed).unwrap();
     }
@@ -427,7 +427,7 @@ mod tests {
         std::fs::remove_dir_all(
             node.root
                 .path()
-                .join(".ai/node/runtime_snapshot_production"),
+                .join(".ryeos/node/runtime_snapshot_production"),
         )
         .unwrap();
         let error = provision_installed_credential(

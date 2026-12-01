@@ -1,7 +1,7 @@
 //! Refusal of a node whose operator key material is still where an older
 //! layout kept it.
 //!
-//! The operator key and genesis live under `.ai/node/operator/`. A node that
+//! The operator key and genesis live under `.ryeos/node/operator/`. A node that
 //! still holds them elsewhere must be moved by hand: nothing reads the old
 //! files, and initialization must not mint a second operator identity beside
 //! them. This is a refusal, never a reader.

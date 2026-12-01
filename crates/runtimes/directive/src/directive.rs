@@ -30,7 +30,7 @@ pub(crate) const DELEGATE_STATUS_TOOL: &str = "delegate_status";
 /// and resume, so they live where the runtime loads its own config, NOT in the
 /// executor's hard-limit resolution (which would force threading them back
 /// through the launch envelope). Defaults are the one canonical place for these
-/// values; `.ai/config/ryeos-runtime/continuation` overrides them.
+/// values; `.ryeos/config/ryeos-runtime/continuation` overrides them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContinuationRuntimeConfig {

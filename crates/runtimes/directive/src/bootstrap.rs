@@ -718,7 +718,7 @@ mod tests {
         }
 
         fn write(project: &std::path::Path, config_id: &str, document: &str) {
-            let path = project.join(format!(".ai/config/{config_id}.yaml"));
+            let path = project.join(format!(".ryeos/config/{config_id}.yaml"));
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, document).unwrap();
         }
@@ -886,7 +886,7 @@ mod fired_hook_events_tests {
     #[test]
     fn the_runtimes_fired_events_equal_the_kind_schemas_events() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../../../bundles/directive/.ai/node/engine/kinds/directive/directive.kind-schema.yaml",
+            "../../../bundles/directive/.ryeos/node/engine/kinds/directive/directive.kind-schema.yaml",
         );
         let text = std::fs::read_to_string(&path).unwrap();
         let body: String = text

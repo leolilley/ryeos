@@ -5908,7 +5908,7 @@ mod tests {
         // conversation a successor starts from, so the signed number and this
         // budget must be the same number.
         let descriptor =
-            include_str!("../../../../bundles/directive/.ai/runtimes/directive-runtime.yaml");
+            include_str!("../../../../bundles/directive/.ryeos/runtimes/directive-runtime.yaml");
         let runtime: ryeos_engine::runtime_registry::RuntimeYaml =
             serde_yaml::from_str(&lillux::signature::strip_signature_lines(descriptor))
                 .expect("shipped directive runtime descriptor");

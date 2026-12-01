@@ -49,7 +49,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -82,7 +82,7 @@ pricing:
 }
 
 fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -115,12 +115,12 @@ fn verdict(pass: bool, failed: &[&str]) -> MockResponse {
 /// state replaced, planted as `graph:variant` and signed by the test publisher.
 fn plant_variant(project: &Path, signer: &SigningKey, from: &str, to: &str) {
     let source =
-        repo_root().join("bundles/directive/.ai/graphs/ryeos/standard/examples/goal-judge.yaml");
+        repo_root().join("bundles/directive/.ryeos/graphs/ryeos/standard/examples/goal-judge.yaml");
     let raw = std::fs::read_to_string(source).expect("shipped example graph");
     let body = lillux::signature::strip_signature_lines(&raw);
     assert!(body.contains(from), "the example holds `{from}`");
     let body = body.replacen(from, to, 1);
-    let dir = project.join(".ai/graphs");
+    let dir = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir).expect("graphs dir");
     let signed = lillux::signature::sign_content(&body, signer, "#", None);
     std::fs::write(dir.join("variant.yaml"), signed).expect("write variant");
@@ -480,8 +480,8 @@ fn repo_root() -> PathBuf {
 /// The judge holds no tool and no capability: its header declares neither.
 #[test]
 fn the_shipped_judge_directive_declares_no_tool_and_no_capability() {
-    let path =
-        repo_root().join("bundles/directive/.ai/directives/ryeos/standard/examples/goal-judge.md");
+    let path = repo_root()
+        .join("bundles/directive/.ryeos/directives/ryeos/standard/examples/goal-judge.md");
     let raw = std::fs::read_to_string(path).expect("judge directive");
     let header = raw
         .split("---")
@@ -525,10 +525,10 @@ fn no_default_graph_directive_or_allowlist_refers_to_the_example() {
     let mut found = Vec::new();
     for bundle in std::fs::read_dir(&bundles).expect("bundles").flatten() {
         for sub in ["graphs", "directives", "config", "node", "tools"] {
-            walk(&bundle.path().join(".ai").join(sub), &mut found);
+            walk(&bundle.path().join(".ryeos").join(sub), &mut found);
         }
     }
-    let allowed = "bundles/directive/.ai";
+    let allowed = "bundles/directive/.ryeos";
     let offenders: Vec<_> = found
         .iter()
         .filter(|path| {

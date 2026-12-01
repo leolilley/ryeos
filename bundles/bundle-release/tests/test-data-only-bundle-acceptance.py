@@ -19,10 +19,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = ROOT / "tests/fixtures/native-bundle-publication/central-auth-data-only-release.json"
 INSPECTOR = ROOT / "scripts/release/inspect-native-bundle-input.py"
-BUILD = ROOT / "bundles/bundle-release/.ai/tools/ryeos/bundle-release/lib/native-build.py"
-OWNERSHIP_CONFIG = ROOT / "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml"
-QUALIFY = ROOT / "bundles/bundle-release/.ai/tools/ryeos/bundle-release/lib/portable-qualify.py"
-GRAPH = ROOT / "bundles/bundle-release/.ai/graphs/ryeos/bundle-release/publish.yaml"
+BUILD = ROOT / "bundles/bundle-release/.ryeos/tools/ryeos/bundle-release/lib/native-build.py"
+OWNERSHIP_CONFIG = ROOT / "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml"
+QUALIFY = ROOT / "bundles/bundle-release/.ryeos/tools/ryeos/bundle-release/lib/portable-qualify.py"
+GRAPH = ROOT / "bundles/bundle-release/.ryeos/graphs/ryeos/bundle-release/publish.yaml"
 
 
 def materialize_execution_source(work: Path) -> None:
@@ -57,7 +57,7 @@ def verified_ownership_fixture():
         "value": yaml.safe_load(signed),
         "source": {
             "bundle_name": "bundle-release",
-            "config_path": "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml",
+            "config_path": "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml",
             "signer_fingerprint": signed.splitlines()[0].rsplit(":", 1)[1],
         },
     }
@@ -130,7 +130,7 @@ class DataOnlyBundleAcceptance(unittest.TestCase):
 
             source = ROOT / "bundles/central-auth"
             product = work / "products/native-bundle/tree"
-            self.assertTrue((product / ".ai/manifest.yaml").is_file())
+            self.assertTrue((product / ".ryeos/manifest.yaml").is_file())
             source_files = sorted(
                 path.relative_to(source) for path in source.rglob("*") if path.is_file()
             )
@@ -139,7 +139,7 @@ class DataOnlyBundleAcceptance(unittest.TestCase):
             )
             self.assertEqual(product_files, source_files)
             for relative in source_files:
-                if relative == Path(".ai/manifest.yaml"):
+                if relative == Path(".ryeos/manifest.yaml"):
                     self.assertEqual(yaml.safe_load((product / relative).read_text()), plan["authored_manifest"])
                 else:
                     self.assertEqual((product / relative).read_bytes(), (source / relative).read_bytes())
@@ -147,7 +147,7 @@ class DataOnlyBundleAcceptance(unittest.TestCase):
                 self.assertIn(mode, {0o644, 0o755})
             self.assertEqual(sorted(path.name for path in product.parent.iterdir()), ["tree"])
             subprocess.run(
-                [str(ROOT / ".ai/tools/ryeos/development/maintainer/lib/sign-dev.sh"), str(product / ".ai/manifest.yaml")],
+                [str(ROOT / ".ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh"), str(product / ".ryeos/manifest.yaml")],
                 check=True,
                 capture_output=True,
                 text=True,
@@ -173,7 +173,7 @@ class DataOnlyBundleAcceptance(unittest.TestCase):
 
     def test_finalize_metadata_expressions_resolve_from_inspection_envelope(self):
         plan = inspect_central_auth()
-        manifest = yaml.safe_load((ROOT / "bundles/central-auth/.ai/manifest.yaml").read_text())
+        manifest = yaml.safe_load((ROOT / "bundles/central-auth/.ryeos/manifest.yaml").read_text())
         metadata = {
             "release_input": plan,
             "bundle_publication_policy_section_digest": "a" * 64,
@@ -205,7 +205,7 @@ class DataOnlyBundleAcceptance(unittest.TestCase):
             materialize_execution_source(work)
             # Local population may legitimately create the repository manifest.
             # Establish source-only state solely in our disposable fixture.
-            manifest = work / "bundles/bundle-release/.ai/manifest.yaml"
+            manifest = work / "bundles/bundle-release/.ryeos/manifest.yaml"
             manifest.unlink(missing_ok=True)
             self.assertFalse(manifest.exists())
             plan = inspect_central_auth("bundle-release", repository_root=work)
@@ -215,7 +215,7 @@ class DataOnlyBundleAcceptance(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            generated = Path(directory) / "products/native-bundle/tree/.ai/manifest.yaml"
+            generated = Path(directory) / "products/native-bundle/tree/.ryeos/manifest.yaml"
             self.assertEqual(yaml.safe_load(generated.read_text()), plan["authored_manifest"])
 
     def test_build_rejects_authority_fields_in_closed_input(self):

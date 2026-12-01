@@ -24,7 +24,7 @@
 //! that is not connected, and `pin:<name>` for a pin that failed verification.
 //!
 //! Machine declarations are the node-signed records under
-//! `.ai/node/machines/` ([`crate::machine_declaration`]). A record that does
+//! `.ryeos/node/machines/` ([`crate::machine_declaration`]). A record that does
 //! not verify, and every record that shares a node with another, is reported in
 //! the groups' `invalid_declarations` and left out of the comparison; it never
 //! fails the view. Declarations name site ids only, so an installed-not-

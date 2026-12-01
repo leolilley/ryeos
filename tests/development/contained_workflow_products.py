@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOL = ROOT / ".ai/tools/ryeos/development/hosted-oci-runtime/validate-products.py"
+TOOL = ROOT / ".ryeos/tools/ryeos/development/hosted-oci-runtime/validate-products.py"
 SPEC = importlib.util.spec_from_file_location("contained_products", TOOL)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
@@ -47,11 +47,11 @@ class ProductEvidenceTests(unittest.TestCase):
             MODULE.evaluate(request)
 
     def test_all_declared_source_inputs_exist(self):
-        body = (ROOT / ".ai/config/development/ryeos/contained-workflow-products.yaml").read_text()
+        body = (ROOT / ".ryeos/config/development/ryeos/contained-workflow-products.yaml").read_text()
         for relative in (
             "Dockerfile.release",
             "docker-bake.release.hcl",
-            "bundles/.ai/node/init/profiles/contained-workflow.yaml",
+            "bundles/.ryeos/node/init/profiles/contained-workflow.yaml",
             "images/contained-workflow/entrypoint.sh",
             "crates/host-adapters/lillux-oci-hook",
         ):
