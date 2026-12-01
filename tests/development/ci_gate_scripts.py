@@ -1140,17 +1140,18 @@ class UnsignedItems(unittest.TestCase):
 
 
 class NodeHelpers(unittest.TestCase):
-    """The roadmap node helpers' offline test (the G-4 cell reader, the down
-    helper's table refusals, and every helper's refusal of a missing or
-    relative node root) runs here, so CI runs it. It needs no node: each case
-    it runs is refused before anything is read or touched."""
+    """The roadmap node helpers' offline test runs here, so CI runs it: the
+    node table reader, rm-node-down's table refusals, and every helper's
+    refusal of a missing or unusable node root, node table or fetch override.
+    It needs no node: each helper case is refused before anything is read or
+    touched."""
 
-    SCRIPT = TOP / ".ryeos/tools/ryeos/development/dev-host/lib/test-rm-node-g4.sh"
+    SCRIPT = TOP / ".ryeos/tools/ryeos/development/dev-host/lib/test-rm-node-table.sh"
 
     def test_node_helpers_offline_checks_pass(self) -> None:
         result = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("test-rm-node-g4: ok", result.stdout)
+        self.assertIn("test-rm-node-table: ok", result.stdout)
 
 
 if __name__ == "__main__":

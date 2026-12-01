@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T05:40:14Z:8fb522ba2baf240370d1597f82274ce682e541ba7ee351d98fa6760a19d2a6ae:YkGuZi1MzHjkhdd+iIZ3PgdUHczgcL2ACaiCNeaH2+nO/gZQEfxEna56UlKSg/cSQNRFQTHd5nZqgCs5eKeGCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:42:35Z:b42b66304bfd8593e9996104c98647e3fd3bd32331da97c43e0370f8bca590ec:keHYnI9jZ/EfXfnDI4nxFylqFwMFnsLgSW7YrCO/5rBecXm7bIlnwSE0fK16S/A1YSRQ0R+zfuRcNJGR8ZvbAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
 #
 # rm-node-capacity.sh: keep a roadmap node's native capacity topped up through
-# the node's own operator commands only (G-13).
+# the node's own operator commands only.
 #
 #   rm-node-capacity.sh <track> --node-root DIR [--below N] [--reason TEXT] [--stop] [--start]
 #     --node-root DIR  the directory that holds each track's folder (required)
