@@ -241,7 +241,7 @@ fn the_signers_table_names_exactly_the_given_keys_with_fresh_standing() {
             kinds: vec!["*".to_owned()],
             projects: Vec::new(),
             namespaces: Vec::new(),
-            runtime_authority: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         },
         status,
         event: "e".to_owned(),

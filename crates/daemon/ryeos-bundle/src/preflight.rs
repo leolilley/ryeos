@@ -1622,20 +1622,23 @@ mod tests {
             Self::pinned(
                 name,
                 &[name],
-                &[
-                    ryeos_engine::trust::RuntimeAuthorityKind::RuntimeVault,
-                    ryeos_engine::trust::RuntimeAuthorityKind::BundleEvents,
-                    ryeos_engine::trust::RuntimeAuthorityKind::StateHome,
-                ],
+                &[(
+                    name,
+                    &[
+                        ryeos_engine::trust::RuntimeAuthorityKind::RuntimeVault,
+                        ryeos_engine::trust::RuntimeAuthorityKind::BundleEvents,
+                        ryeos_engine::trust::RuntimeAuthorityKind::StateHome,
+                    ],
+                )],
             )
         }
 
-        /// A layout whose publisher pin claims exactly `namespaces` and
-        /// `runtime_authority`.
+        /// A layout whose publisher pin claims exactly `namespaces` and the
+        /// per-namespace `runtime_authority` grants.
         fn pinned(
             name: &str,
             namespaces: &[&str],
-            runtime_authority: &[ryeos_engine::trust::RuntimeAuthorityKind],
+            runtime_authority: &[(&str, &[ryeos_engine::trust::RuntimeAuthorityKind])],
         ) -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let source = tmp.path().join(name);
@@ -1701,7 +1704,7 @@ mod tests {
                 fingerprint: ryeos_engine::trust::compute_fingerprint(&vk),
                 owner: owner.to_string(),
                 namespaces: Vec::new(),
-                runtime_authority: Vec::new(),
+                runtime_authority: std::collections::BTreeMap::new(),
             };
             fs::write(self.source.join("PUBLISHER_TRUST.toml"), doc.to_toml()).unwrap();
         }
@@ -1933,7 +1936,10 @@ description: "fixed parser handler for preflight tests"
         let layout = BundleLayout::pinned(
             "test-bundle",
             &["test-bundle"],
-            &[ryeos_engine::trust::RuntimeAuthorityKind::StateHome],
+            &[(
+                "test-bundle",
+                &[ryeos_engine::trust::RuntimeAuthorityKind::StateHome],
+            )],
         );
         layout.add_kind_schema("mykind");
         layout.write_signed_manifest(
@@ -1955,7 +1961,10 @@ description: "fixed parser handler for preflight tests"
         let layout = BundleLayout::pinned(
             "test-bundle",
             &["test-bundle"],
-            &[ryeos_engine::trust::RuntimeAuthorityKind::BundleEvents],
+            &[(
+                "test-bundle",
+                &[ryeos_engine::trust::RuntimeAuthorityKind::BundleEvents],
+            )],
         );
         layout.add_kind_schema("mykind");
         layout.write_signed_manifest(
@@ -3015,11 +3024,10 @@ strict_fields: warn
             ryeos_engine::trust::SignerRole::Publisher,
             ryeos_engine::trust::SignerScope::publisher_default().with_publisher_claims(
                 &["core"],
-                &[
-                    ryeos_engine::trust::RuntimeAuthorityKind::RuntimeVault,
-                    ryeos_engine::trust::RuntimeAuthorityKind::BundleEvents,
-                    ryeos_engine::trust::RuntimeAuthorityKind::StateHome,
-                ],
+                &[(
+                    "core",
+                    &[ryeos_engine::trust::RuntimeAuthorityKind::ProjectSnapshots],
+                )],
             ),
         );
         let report = preflight_verify_bundle_report_in_context(

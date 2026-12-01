@@ -26,7 +26,7 @@ const DOCUMENT_MAX_BYTES: u64 = 16 * 1024;
 #[command(
     name = "ryeos trust pin",
     about = "Pin a signer key, naming the fingerprint you expect it to have",
-    long_about = "Pins one signer key. You give the key (--from a PUBLISHER_TRUST.toml, or --key as base64) and the fingerprint you expect it to have (--publisher fp:<64 hex>), which you must obtain from the signer out of band: a fingerprint a publication or pull refusal delivered proves nothing about who the signer is. The pin is refused, and nothing is signed, unless the key hashes to that fingerprint. On a stopped node the pin applies now. On a running node it is signed with the node's operator key and queued; it applies at the next restart, and --restart also queues the clearing of a restart inhibition. A publisher is pinned for bundle space and every kind, and for exactly the bundle-id first segments you give with --namespace (required, repeatable, no wildcard) and the runtime authority you give with --runtime-authority (none unless named); a bundle outside that is refused at install. A claims list in the signer document is shown as data and never applied. A project author defaults to project space, limited to the --project identities given (pid:v1:<owner>/<name>, or own:<name> for the signer's own key).",
+    long_about = "Pins one signer key. You give the key (--from a PUBLISHER_TRUST.toml, or --key as base64) and the fingerprint you expect it to have (--publisher fp:<64 hex>), which you must obtain from the signer out of band: a fingerprint a publication or pull refusal delivered proves nothing about who the signer is. The pin is refused, and nothing is signed, unless the key hashes to that fingerprint. On a stopped node the pin applies now. On a running node it is signed with the node's operator key and queued; it applies at the next restart, and --restart also queues the clearing of a restart inhibition. A publisher is pinned for bundle space and every kind, and for exactly the bundle-id first segments you give with --namespace (required, repeatable, no wildcard) and the runtime authority you grant per namespace with --runtime-authority <namespace>:<kind> (none unless named; kinds: runtime_vault, bundle_events, state_home, item_authoring, project_snapshots, route_capabilities, operator_vault); a bundle outside that is refused at install. A claims list in the signer document is shown as data and never applied. A project author defaults to project space, limited to the --project identities given (pid:v1:<owner>/<name>, or own:<name> for the signer's own key).",
     no_binary_name = true,
     group(clap::ArgGroup::new("key_source").required(true).multiple(false).args(["from", "key"]))
 )]
@@ -73,8 +73,11 @@ struct PinArgs {
     #[arg(long = "namespace", action = clap::ArgAction::Append)]
     namespaces: Vec<String>,
 
-    /// Runtime authority a publisher's bundles may declare (repeatable):
-    /// runtime_vault, bundle_events or state_home. None by default.
+    /// Runtime authority a publisher's bundles may declare, granted per
+    /// namespace and written `<namespace>:<kind>` (repeatable). The
+    /// namespace must be one given with --namespace. Kinds: runtime_vault,
+    /// bundle_events, state_home, item_authoring, project_snapshots,
+    /// route_capabilities, operator_vault. None by default.
     #[arg(long = "runtime-authority", action = clap::ArgAction::Append)]
     runtime_authority: Vec<String>,
 
@@ -120,8 +123,9 @@ struct ScopeArgs {
     #[arg(long = "namespace", action = clap::ArgAction::Append)]
     namespaces: Vec<String>,
 
-    /// Replace the publisher's admitted runtime authority (repeatable);
-    /// give every kind it should keep. Left out keeps the current list.
+    /// Replace the publisher's runtime authority grants, each written
+    /// `<namespace>:<kind>` (repeatable); give every grant it should keep.
+    /// Left out keeps the current grants.
     #[arg(long = "runtime-authority", action = clap::ArgAction::Append)]
     runtime_authority: Vec<String>,
 
@@ -265,11 +269,9 @@ impl DeliveredRequest {
     fn from_document(doc: &ryeos_engine::trust::PublisherTrustDoc) -> Self {
         Self {
             namespaces: doc.namespaces.clone(),
-            runtime_authority: doc
-                .runtime_authority
-                .iter()
-                .map(|kind| kind.as_str().to_owned())
-                .collect(),
+            runtime_authority: ryeos_engine::trust::runtime_authority_grants(
+                &doc.runtime_authority,
+            ),
         }
     }
 
@@ -326,7 +328,7 @@ fn pin_signer_document(args: &PinArgs) -> Result<(Vec<u8>, String, DeliveredRequ
         fingerprint: fingerprint.clone(),
         owner: args.label.clone(),
         namespaces: Vec::new(),
-        runtime_authority: Vec::new(),
+        runtime_authority: std::collections::BTreeMap::new(),
     };
     Ok((
         document.to_toml().into_bytes(),
@@ -582,12 +584,7 @@ fn run_scope(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         args.namespaces.clone()
     };
     let runtime_authority = if args.runtime_authority.is_empty() {
-        current
-            .scope
-            .runtime_authority
-            .iter()
-            .map(|kind| kind.as_str().to_owned())
-            .collect()
+        ryeos_engine::trust::runtime_authority_grants(&current.scope.runtime_authority)
     } else {
         args.runtime_authority.clone()
     };
@@ -810,13 +807,13 @@ mod tests {
             "--namespace",
             "demo",
             "--runtime-authority",
-            "state_home",
+            "demo:state_home",
         ])
         .unwrap();
         let (arguments, document, _) = prepare_pin(&args).unwrap();
         assert_eq!(arguments.expected_fingerprint, fingerprint);
         assert_eq!(arguments.namespaces, vec!["demo"]);
-        assert_eq!(arguments.runtime_authority, vec!["state_home"]);
+        assert_eq!(arguments.runtime_authority, vec!["demo:state_home"]);
         let doc =
             ryeos_engine::trust::PublisherTrustDoc::parse(std::str::from_utf8(&document).unwrap())
                 .unwrap();
@@ -830,7 +827,7 @@ mod tests {
     fn the_command_a_pull_refusal_prints_does_not_run_as_printed() {
         let (key, _) = key_text(5);
         let printed = format!(
-            "--role publisher --key {key} --publisher <fingerprint you obtained from the publisher, out of band> --namespace <segment> [--runtime-authority <kind>]"
+            "--role publisher --key {key} --publisher <fingerprint you obtained from the publisher, out of band> --namespace <segment> [--runtime-authority <namespace>:<kind>]"
         );
         // As a shell would split it, the placeholder is several words and the
         // parser refuses the extra ones; as one word it is not a fingerprint.
@@ -883,7 +880,10 @@ mod tests {
             fingerprint: fingerprint.clone(),
             owner: "delivered".to_owned(),
             namespaces: vec!["grabbed".to_owned()],
-            runtime_authority: vec![RuntimeAuthorityKind::StateHome],
+            runtime_authority: std::collections::BTreeMap::from([(
+                "grabbed".to_owned(),
+                std::collections::BTreeSet::from([RuntimeAuthorityKind::StateHome]),
+            )]),
         };
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("PUBLISHER_TRUST.toml");
@@ -921,7 +921,7 @@ mod tests {
         assert_eq!(arguments.namespaces, vec!["mine"]);
         assert!(arguments.runtime_authority.is_empty());
         assert_eq!(delivered.namespaces, vec!["grabbed"]);
-        assert_eq!(delivered.runtime_authority, vec!["state_home"]);
+        assert_eq!(delivered.runtime_authority, vec!["grabbed:state_home"]);
         let note = delivered.note().expect("a note shows the request");
         assert!(note.contains("nothing of it is pinned"), "{note}");
     }

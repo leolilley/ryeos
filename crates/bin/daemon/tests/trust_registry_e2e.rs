@@ -166,6 +166,8 @@ fn trust_document(key: &SigningKey) -> String {
         ),
         fingerprint: fingerprint(key),
         owner: "e2e-signer".to_owned(),
+        namespaces: Vec::new(),
+        runtime_authority: std::collections::BTreeMap::new(),
     }
     .to_toml()
 }

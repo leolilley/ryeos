@@ -604,7 +604,8 @@ pub struct TrustPinArguments {
     /// signer document.
     #[serde(default)]
     pub namespaces: Vec<String>,
-    /// Runtime-authority mechanisms a publisher pin may admit.
+    /// Runtime-authority grants of a publisher pin, each written
+    /// `<namespace>:<kind>`; the namespace must be one of `namespaces`.
     #[serde(default)]
     pub runtime_authority: Vec<String>,
 }
@@ -653,7 +654,7 @@ fn trust_scope(
             kinds: vec![ryeos_engine::trust::ALL_KINDS.to_string()],
             projects: Vec::new(),
             namespaces: Vec::new(),
-            runtime_authority: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         },
     };
     if !spaces.is_empty() {
@@ -683,22 +684,18 @@ fn trust_scope(
     Ok(scope)
 }
 
-/// Parse runtime-authority kinds from the closed set; anything else is
-/// refused by name.
+/// Parse `<namespace>:<kind>` runtime-authority grants against the closed
+/// kind set; anything else is refused by name.
 fn trust_scope_runtime_authority(
-    kinds: &[String],
-) -> Result<Vec<ryeos_engine::trust::RuntimeAuthorityKind>> {
-    kinds
-        .iter()
-        .map(|kind| {
-            ryeos_engine::trust::RuntimeAuthorityKind::parse(kind).with_context(|| {
-                format!(
-                    "trust_scope_invalid: `{kind}` is not a runtime authority kind \
-                     (runtime_vault, bundle_events, state_home)"
-                )
-            })
-        })
-        .collect()
+    grants: &[String],
+) -> Result<
+    std::collections::BTreeMap<
+        String,
+        std::collections::BTreeSet<ryeos_engine::trust::RuntimeAuthorityKind>,
+    >,
+> {
+    ryeos_engine::trust::runtime_authority_from_grants(grants)
+        .map_err(|reason| anyhow::anyhow!("trust_scope_invalid: {reason}"))
 }
 
 /// Parse project scope entries: `pid:v1:<owner>/<name>` or `own:<name>`. A path
@@ -728,7 +725,7 @@ fn validate_trust_scope_lists(
             && kinds.len() <= 64
             && projects.len() <= 256
             && namespaces.len() <= 256
-            && runtime_authority.len() <= 8,
+            && runtime_authority.len() <= 256,
         "scope lists are too long"
     );
     Ok(())

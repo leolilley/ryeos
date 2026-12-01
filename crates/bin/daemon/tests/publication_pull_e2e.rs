@@ -289,7 +289,8 @@ async fn start_publisher_with_stranger_bundle() -> (DaemonHarness, FastFixture) 
                 state_path,
                 &stranger.verifying_key(),
                 ryeos_engine::trust::SignerRole::Publisher,
-                ryeos_engine::trust::SignerScope::everywhere(),
+                ryeos_engine::trust::SignerScope::publisher_default()
+                    .with_publisher_claims(&[UNPINNED_BUNDLE], &[]),
             );
             register_config_fixture_bundle(state_path, UNPINNED_BUNDLE, fixture, |_| Ok(()))?;
             // The fixture signs the manifest with the shared fixture publisher;
@@ -456,7 +457,7 @@ async fn queue_pin(b: &DaemonHarness, publisher: &SigningKey, expected: &str) ->
         fingerprint: expected.to_owned(),
         owner: "unpinned-demo publisher".to_owned(),
         namespaces: Vec::new(),
-        runtime_authority: Vec::new(),
+        runtime_authority: std::collections::BTreeMap::new(),
     }
     .to_toml()
     .into_bytes();

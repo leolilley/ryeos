@@ -253,6 +253,8 @@ fn the_node_key_and_the_authoring_key_own_no_project() {
         ),
         fingerprint: compute_fingerprint(&authoring.verifying_key()),
         owner: "e2e-authoring".to_owned(),
+        namespaces: Vec::new(),
+        runtime_authority: std::collections::BTreeMap::new(),
     }
     .to_toml();
     apply_local(

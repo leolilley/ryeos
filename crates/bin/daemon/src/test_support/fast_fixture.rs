@@ -583,11 +583,14 @@ pub fn populate_initialized_state_with_profile_and_identities(
     // ── Signer registry records (publisher + operator) ──
     //
     // The node key is the implicit root of the registry and needs no record.
+    // The publisher signs the profile's bundles: it is pinned for exactly
+    // their namespaces and the runtime authority their manifests declare.
+    let profile_bundles = profile.exact_bundles()?;
     super::pin_signer(
         state_path,
         &publisher.verifying_key(),
         ryeos_engine::trust::SignerRole::Publisher,
-        ryeos_engine::trust::SignerScope::everywhere(),
+        super::publisher_scope_for_bundles(&profile_bundles),
     );
     super::pin_signer(
         state_path,
@@ -608,7 +611,7 @@ pub fn populate_initialized_state_with_profile_and_identities(
     // the core bundle and bootstrap aborts with `untrusted signer` for
     // every `node:engine/kinds/...` item. Mirrors what the existing
     // `populate_trusted_keys()` helper does on the slow path.
-    super::populate_trusted_keys(state_path);
+    super::populate_trusted_keys(state_path, &profile_bundles);
 
     Ok(FastFixture {
         publisher,

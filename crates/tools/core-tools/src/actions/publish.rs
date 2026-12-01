@@ -922,7 +922,7 @@ fn write_publisher_trust_doc(
         fingerprint: fp,
         owner: owner.to_string(),
         namespaces: Vec::new(),
-        runtime_authority: Vec::new(),
+        runtime_authority: std::collections::BTreeMap::new(),
     };
 
     let body = format!(

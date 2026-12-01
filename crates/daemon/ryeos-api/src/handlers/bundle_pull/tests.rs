@@ -461,7 +461,10 @@ fn the_pull_refusal_prints_the_claim_flags_as_placeholders_only() {
         .unwrap_err()
         .to_string();
     assert!(text.contains("--namespace <segment>"), "{text}");
-    assert!(text.contains("--runtime-authority <kind>"), "{text}");
+    assert!(
+        text.contains("--runtime-authority <namespace>:<kind>"),
+        "{text}"
+    );
     // The bundle's own name is data the publication delivered; it never
     // fills a flag.
     assert!(!text.contains("--namespace demo"), "{text}");

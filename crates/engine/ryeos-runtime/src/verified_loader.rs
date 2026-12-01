@@ -1553,7 +1553,7 @@ mod tests {
                 kinds: vec!["*".to_string()],
                 projects: Vec::new(),
                 namespaces: Vec::new(),
-                runtime_authority: Vec::new(),
+                runtime_authority: std::collections::BTreeMap::new(),
             },
         )];
         let loader = VerifiedLoader::new_with_node_config(
@@ -1608,7 +1608,7 @@ mod tests {
                 kinds: vec!["*".to_string()],
                 projects: vec![format!("{owner}/demo").parse().unwrap()],
                 namespaces: Vec::new(),
-                runtime_authority: Vec::new(),
+                runtime_authority: std::collections::BTreeMap::new(),
             },
         )];
 

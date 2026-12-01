@@ -773,10 +773,78 @@ pub fn pin_signer(
     )
 }
 
+/// The runtime-authority kinds the workspace bundle `name` declares in its
+/// manifest, read from its signed manifest or, in an unpopulated checkout,
+/// from its manifest source. A name with no workspace bundle declares none.
+fn workspace_bundle_declared_kinds(name: &str) -> Vec<ryeos_engine::trust::RuntimeAuthorityKind> {
+    let ai_dir = workspace_root().join("bundles").join(name).join(".ai");
+    for file in ["manifest.yaml", "manifest.source.yaml"] {
+        let Ok(text) = std::fs::read_to_string(ai_dir.join(file)) else {
+            continue;
+        };
+        let manifest: serde_yaml::Value = serde_yaml::from_str(&text)
+            .unwrap_or_else(|error| panic!("parse {}: {error}", ai_dir.join(file).display()));
+        let Some(declared) = manifest.get("runtime_authority") else {
+            return Vec::new();
+        };
+        return serde_yaml::from_value::<ryeos_bundle::manifest::RuntimeAuthorityDecls>(
+            declared.clone(),
+        )
+        .unwrap_or_else(|error| panic!("parse runtime_authority of `{name}`: {error}"))
+        .declared_pin_kinds();
+    }
+    Vec::new()
+}
+
+/// The pin scope a fixture gives the key that signs the bundles `bundle_names`:
+/// bundle space, exactly the first id segment of each name as a namespace, and
+/// per namespace exactly the runtime-authority kinds the workspace bundles of
+/// that namespace declare. Never a wildcard: a bundle id outside `bundle_names`
+/// is refused at install like any other.
+pub fn publisher_scope_for_bundles(bundle_names: &[String]) -> ryeos_engine::trust::SignerScope {
+    let mut namespaces = std::collections::BTreeSet::new();
+    let mut grants: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeSet<ryeos_engine::trust::RuntimeAuthorityKind>,
+    > = std::collections::BTreeMap::new();
+    for name in bundle_names {
+        let segment = ryeos_engine::trust::bundle_first_segment(name).to_owned();
+        namespaces.insert(segment.clone());
+        grants
+            .entry(segment)
+            .or_default()
+            .extend(workspace_bundle_declared_kinds(name));
+    }
+    let mut scope = ryeos_engine::trust::SignerScope::publisher_default();
+    scope.namespaces = namespaces.into_iter().collect();
+    scope.runtime_authority = grants
+        .into_iter()
+        .filter(|(_, kinds)| !kinds.is_empty())
+        .collect();
+    scope
+}
+
+/// Names of the bundles in the workspace `bundles/` tree, one per directory
+/// holding a manifest or manifest source.
+fn workspace_bundle_names() -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(workspace_root().join("bundles"))
+        .expect("read workspace bundles")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let ai = entry.path().join(".ai");
+            ai.join("manifest.yaml").is_file() || ai.join("manifest.source.yaml").is_file()
+        })
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+}
+
 /// Pin the fixture bundle signers (the keys in `tests/fixtures/trusted_signers`)
 /// into the app root's signer registry so the core bundle's items verify
-/// under the daemon's trust store.
-pub fn populate_trusted_keys(app_root: &Path) {
+/// under the daemon's trust store. Each is pinned for exactly the namespaces
+/// (and their declared runtime authority) of the bundles in `bundle_names`.
+pub fn populate_trusted_keys(app_root: &Path, bundle_names: &[String]) {
     use lillux::crypto::DecodePublicKey as _;
     for entry in
         std::fs::read_dir(fixture_trusted_signer_dir()).expect("read fixture trusted_signers")
@@ -793,7 +861,7 @@ pub fn populate_trusted_keys(app_root: &Path) {
             app_root,
             &vk,
             ryeos_engine::trust::SignerRole::Publisher,
-            ryeos_engine::trust::SignerScope::everywhere(),
+            publisher_scope_for_bundles(bundle_names),
         );
     }
 }
@@ -802,7 +870,7 @@ pub fn populate_trusted_keys(app_root: &Path) {
 /// node signer registry in a leaked temporary app root.
 pub fn fixture_trust_store() -> ryeos_engine::trust::TrustStore {
     let app_root = tempfile::tempdir().expect("fixture app root").keep();
-    populate_trusted_keys(&app_root);
+    populate_trusted_keys(&app_root, &workspace_bundle_names());
     ryeos_engine::trust::TrustStore::load_node_registry(&app_root)
         .expect("load fixture signer registry")
 }

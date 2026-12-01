@@ -242,6 +242,8 @@ fn plant_project_pin(project: &Path, key: &SigningKey, signer: &SigningKey) {
         ),
         fingerprint: fingerprint.clone(),
         owner: "planted".to_owned(),
+        namespaces: Vec::new(),
+        runtime_authority: std::collections::BTreeMap::new(),
     }
     .to_toml();
     let dir = project.join(".ai/config/keys/trusted");

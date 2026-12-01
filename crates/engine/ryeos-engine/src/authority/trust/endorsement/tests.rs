@@ -49,7 +49,7 @@ fn record(key: &SigningKey, role: SignerRole, status: SignerStatus) -> SignerRec
             kinds: vec!["*".to_owned()],
             projects: Vec::new(),
             namespaces: Vec::new(),
-            runtime_authority: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         },
         SignerRole::Publisher => SignerScope::publisher_default(),
     };

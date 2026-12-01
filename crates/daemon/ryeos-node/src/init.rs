@@ -199,6 +199,8 @@ pub struct InitReport {
     pub vault_pubkey_fingerprint: String,
     /// Names of bundles discovered and installed from `source_dir`.
     pub bundles_installed: Vec<String>,
+    /// What each publisher was pinned for and where those claims came from.
+    pub publisher_claims: Vec<PublisherClaimsReceipt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_profile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -891,17 +893,21 @@ fn run_init_under_lock_on_storage(
     // in the node-signed registry until the node key is created below. They
     // verify the selected profile from memory until then.
     let official_publisher_vk = decode_official_publisher_pubkey()?;
-    // What the official publisher may supply comes from the seed document in
-    // the source root, never from this binary; a trust file an operator hands
-    // init carries its own claims in the same format.
-    let official_scope = read_official_publisher_scope(&opts.source_dir)?;
+    // What the official publisher may supply comes only from the claims
+    // document in the source root once it verifies under the official key
+    // above, never from this binary or from unverified text. A trust file an
+    // operator names carries its own claims in the trust file format.
+    let (official_scope, official_receipt) =
+        read_official_publisher_claims(&opts.source_dir, &official_publisher_vk)?;
     let mut publisher_pins = vec![(official_publisher_vk, "ryeos-official".to_owned())];
     let mut publisher_scopes = vec![official_scope];
+    let mut claims_receipts = vec![official_receipt];
     for trust_file in &opts.trust_files {
-        let (key, owner, scope) = read_trust_file(trust_file)
+        let (key, owner, scope, receipt) = read_trust_file(trust_file)
             .with_context(|| format!("read trust file {}", trust_file.display()))?;
         publisher_pins.push((key, owner));
         publisher_scopes.push(scope);
+        claims_receipts.push(receipt);
     }
     let existing_registry = load_existing_registry(&opts.app_root)?;
     if let Some(registry) = existing_registry.as_ref() {
@@ -1727,6 +1733,7 @@ fn run_init_under_lock_on_storage(
         official_publisher_pinned: OFFICIAL_PUBLISHER_FP.to_string(),
         vault_pubkey_fingerprint,
         bundles_installed,
+        publisher_claims: claims_receipts,
         node_profile: opts.node_profile.clone(),
         host_class: opts.host_class.clone(),
         substrate_identity: load_substrate_identity_record(&opts.app_root)?,
@@ -2847,44 +2854,111 @@ fn decode_official_publisher_pubkey() -> Result<VerifyingKey> {
     Ok(vk)
 }
 
-/// File name, below `<source>/.ai/`, of the seed trust document for the
-/// official publisher: a `PUBLISHER_TRUST.toml`-format document whose
-/// `namespaces` and `runtime_authority` are the official publisher's pin.
-pub const OFFICIAL_PUBLISHER_SEED_FILE: &str = "OFFICIAL_PUBLISHER_TRUST.toml";
+/// Path of the official publisher's signed claims document below the source
+/// root: `<source>/.ai/node/init/publisher-claims/official.yaml`, beside the
+/// init profiles. The document is YAML signed in the ordinary item envelope by
+/// the official key; see [`ryeos_engine::trust::PublisherClaimsDoc`].
+const OFFICIAL_CLAIMS_DIR: &str = "publisher-claims";
+const OFFICIAL_CLAIMS_FILE: &str = "official.yaml";
 
-/// The official publisher's pin scope, read from the seed document in the
-/// source root. The document must name the official key's fingerprint and at
-/// least one namespace; nothing is defaulted when it is missing.
-fn read_official_publisher_scope(source_dir: &Path) -> Result<ryeos_engine::trust::SignerScope> {
-    let path = source_dir
-        .join(ryeos_engine::AI_DIR)
-        .join(OFFICIAL_PUBLISHER_SEED_FILE);
-    let content = fs::read_to_string(&path).with_context(|| {
-        format!(
-            "official_publisher_seed_missing: read the seed trust document {}; it states which \
-             namespaces and runtime authority the official publisher may supply on this node",
+/// The statement a receipt carries when the official publisher is pinned with
+/// no claims because no verified document named any.
+pub const OFFICIAL_UNCLAIMED_STATEMENT: &str = "no verified official claims document: the official \
+     publisher is pinned with no namespaces";
+
+/// What init pinned one publisher for, and where the claims came from, shown
+/// in the receipt as data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PublisherClaimsReceipt {
+    /// Fingerprint of the pinned publisher key.
+    pub publisher: String,
+    pub owner: String,
+    /// The claims the publisher is pinned with.
+    pub claims: ryeos_engine::trust::ClaimsStatement,
+    /// Where the claims came from, in words.
+    pub statement: String,
+}
+
+fn source_official_claims_path(source_dir: &Path) -> PathBuf {
+    source_node_init_dir(source_dir)
+        .join(OFFICIAL_CLAIMS_DIR)
+        .join(OFFICIAL_CLAIMS_FILE)
+}
+
+/// The official publisher's pin scope. The claims come only from the signed
+/// document at [`source_official_claims_path`], verified against `official`
+/// (the compiled-in official key): plain or unverified text is never read.
+///
+/// - No document: the official key is pinned with no namespaces and no
+///   runtime authority, and the receipt says so. Any seed bundle that then
+///   needs a claim aborts the whole init (see
+///   [`admit_source_bundles_under_pins`]).
+/// - A document that is unsigned, signed by another key, edited, or invalid:
+///   refused here, before anything is written.
+fn read_official_publisher_claims(
+    source_dir: &Path,
+    official: &VerifyingKey,
+) -> Result<(ryeos_engine::trust::SignerScope, PublisherClaimsReceipt)> {
+    let fingerprint = compute_fingerprint(official);
+    let path = source_official_claims_path(source_dir);
+    let receipt =
+        |scope: &ryeos_engine::trust::SignerScope, statement: String| PublisherClaimsReceipt {
+            publisher: fingerprint.clone(),
+            owner: "ryeos-official".to_owned(),
+            claims: ryeos_engine::trust::ClaimsStatement::of(scope),
+            statement,
+        };
+    let Some(parent) = path.parent() else {
+        bail!("official claims path has no parent: {}", path.display());
+    };
+    let name = path
+        .file_name()
+        .with_context(|| format!("official claims path has no file name: {}", path.display()))?;
+    let content = match lillux::PinnedDirectory::open(parent)? {
+        None => None,
+        Some(directory) => match directory.open_pinned_regular(name, false)? {
+            None => None,
+            Some(file) => Some(file.read_bounded(INIT_SEED_MAX_BYTES)?),
+        },
+    };
+    let Some(content) = content else {
+        let scope = ryeos_engine::trust::SignerScope::publisher_default();
+        let statement = OFFICIAL_UNCLAIMED_STATEMENT.to_owned();
+        return Ok((scope.clone(), receipt(&scope, statement)));
+    };
+    let text = String::from_utf8(content)
+        .with_context(|| format!("official claims document {} is not UTF-8", path.display()))?;
+    let document = ryeos_engine::trust::PublisherClaimsDoc::parse_verified(&text, official)
+        .map_err(|reason| {
+            anyhow!(
+                "official_claims_refused: the official claims document {} is not accepted: \
+                 {reason}. Nothing was changed",
+                path.display()
+            )
+        })?;
+    let scope = document.publisher_scope().map_err(|reason| {
+        anyhow!(
+            "official_claims_refused: the official claims document {} is not a valid pin: \
+             {reason}. Nothing was changed",
             path.display()
         )
     })?;
-    let doc = ryeos_engine::trust::PublisherTrustDoc::parse(&content)
-        .map_err(|e| anyhow!("official publisher seed {}: {e}", path.display()))?;
-    ensure!(
-        doc.fingerprint == OFFICIAL_PUBLISHER_FP,
-        "official publisher seed {} names fingerprint {}, not the official publisher {}",
-        path.display(),
-        doc.fingerprint,
-        OFFICIAL_PUBLISHER_FP
+    let statement = format!(
+        "official claims document {} verified under the official key",
+        path.display()
     );
-    doc.requested_publisher_scope()
-        .map_err(|reason| anyhow!("official publisher seed {}: {reason}", path.display()))
+    Ok((scope.clone(), receipt(&scope, statement)))
 }
 
-/// Refuse the seed install when a source bundle's signed manifest is not
-/// admitted by the pin of the publisher that signed it.
+/// Refuse the seed install when any source bundle's signed manifest is not
+/// admitted by the pin of the publisher that signed it. Every bundle of the
+/// seed set is judged before the first install, and every refusal is named,
+/// so a seed set is installed whole or not at all.
 fn admit_source_bundles_under_pins(
     discovered: &[(String, PathBuf)],
     trust: &TrustStore,
 ) -> Result<()> {
+    let mut refusals = Vec::new();
     for (name, source_path) in discovered {
         let verified = ryeos_bundle::manifest::load_verified_manifest(
             &source_path.join(ryeos_engine::AI_DIR),
@@ -2892,32 +2966,66 @@ fn admit_source_bundles_under_pins(
             trust,
         )
         .with_context(|| format!("verify the signed manifest of seed bundle `{name}`"))?;
-        ryeos_bundle::manifest::admit_manifest_under_pin(
+        if let Err(refusal) = ryeos_bundle::manifest::admit_manifest_under_pin(
             trust,
             &verified.signer_fingerprint,
             &verified.manifest,
-        )?;
+        ) {
+            refusals.push(format!("{refusal:#}"));
+        }
     }
-    Ok(())
+    if refusals.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "{} of {} seed bundles are not admitted by their publisher's pin; none was installed. \
+         {}",
+        refusals.len(),
+        discovered.len(),
+        refusals.join(" | ")
+    )
 }
 
-/// Parse a `PUBLISHER_TRUST.toml` into its key, owner label and the publisher
-/// pin scope its claims describe.
+/// Parse a `PUBLISHER_TRUST.toml` the operator named with `--trust-file`:
+/// its key, owner label, the pin scope its claims describe, and the receipt
+/// entry that shows those claims as data. The operator naming the file is the
+/// decision to pin it; a self-signature, when the file carries one, must hold.
 fn read_trust_file(
     trust_file: &Path,
-) -> Result<(VerifyingKey, String, ryeos_engine::trust::SignerScope)> {
+) -> Result<(
+    VerifyingKey,
+    String,
+    ryeos_engine::trust::SignerScope,
+    PublisherClaimsReceipt,
+)> {
     let content = fs::read_to_string(trust_file)
         .with_context(|| format!("read trust file {}", trust_file.display()))?;
     let doc =
         ryeos_engine::trust::PublisherTrustDoc::parse(&content).map_err(|e| anyhow!("{e}"))?;
     let vk = doc.decode_verifying_key().map_err(|e| anyhow!("{e}"))?;
+    let signature = doc
+        .check_self_signature(&content)
+        .map_err(|reason| anyhow!("trust file {}: {reason}", trust_file.display()))?;
     let scope = doc.requested_publisher_scope().map_err(|reason| {
         anyhow!(
             "trust file {}: {reason}; list the namespaces the publisher may supply",
             trust_file.display()
         )
     })?;
-    Ok((vk, doc.owner, scope))
+    let signature = match signature {
+        ryeos_engine::trust::SelfSignature::Verified => "its self-signature verified",
+        ryeos_engine::trust::SelfSignature::Absent => "it carries no self-signature",
+    };
+    let receipt = PublisherClaimsReceipt {
+        publisher: compute_fingerprint(&vk),
+        owner: doc.owner.clone(),
+        claims: ryeos_engine::trust::ClaimsStatement::of(&scope),
+        statement: format!(
+            "claims from the trust file you named, {} ({signature}); pinned as written",
+            trust_file.display()
+        ),
+    };
+    Ok((vk, doc.owner, scope, receipt))
 }
 
 /// The registry of an already-initialized node, or `None` for a fresh one
@@ -3480,126 +3588,278 @@ mod tests {
         assert_eq!(original, fs::read(&first_path).expect("read preserved key"));
     }
 
-    fn seed_source(document: Option<&str>) -> tempfile::TempDir {
+    /// A stand-in for the official key: its private half is not in this
+    /// repository, so claims-document tests sign with a key of their own and
+    /// hand it to the reader where init hands the compiled-in official key.
+    fn stand_in_official() -> SigningKey {
+        SigningKey::from_bytes(&[41u8; 32])
+    }
+
+    fn claims_body(key: &SigningKey, claims: &str) -> String {
+        format!(
+            "fingerprint: {}\n{claims}",
+            compute_fingerprint(&key.verifying_key())
+        )
+    }
+
+    fn signed_claims(key: &SigningKey, claims: &str) -> String {
+        lillux::signature::sign_content(&claims_body(key, claims), key, "#", None)
+    }
+
+    /// A source root holding, optionally, the official claims document.
+    fn source_with_claims(document: Option<&str>) -> tempfile::TempDir {
         let source = tempfile::tempdir().unwrap();
-        let ai = source.path().join(ryeos_engine::AI_DIR);
-        fs::create_dir_all(&ai).unwrap();
         if let Some(text) = document {
-            fs::write(ai.join(OFFICIAL_PUBLISHER_SEED_FILE), text).unwrap();
+            let path = source_official_claims_path(source.path());
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
         }
         source
     }
 
-    fn official_seed_text(extra: &str) -> String {
-        format!(
-            "public_key = \"ed25519:{}\"\nfingerprint = \"{OFFICIAL_PUBLISHER_FP}\"\nowner = \"ryeos-official\"\n{extra}",
-            official_publisher_pubkey_b64()
-        )
-    }
+    const ALPHA_BETA_CLAIMS: &str =
+        "namespaces: [alpha, beta]\nruntime_authority:\n  alpha: [state_home]\n";
 
     #[test]
-    fn the_official_publishers_pin_comes_from_the_seed_document() {
-        let source = seed_source(Some(&official_seed_text(
-            "namespaces = [\"seed-one\", \"seed-two\"]\nruntime_authority = [\"state_home\"]\n",
-        )));
-        let scope = read_official_publisher_scope(source.path()).unwrap();
-        assert_eq!(scope.namespaces, vec!["seed-one", "seed-two"]);
+    fn the_claims_document_sits_beside_the_init_profiles() {
+        let path = source_official_claims_path(Path::new("/src"));
         assert_eq!(
-            scope.runtime_authority,
-            vec![ryeos_engine::trust::RuntimeAuthorityKind::StateHome]
+            path,
+            Path::new("/src/.ai/node/init/publisher-claims/official.yaml")
         );
+    }
+
+    #[test]
+    fn a_verified_official_document_pins_exactly_its_claims() {
+        let official = stand_in_official();
+        let source = source_with_claims(Some(&signed_claims(&official, ALPHA_BETA_CLAIMS)));
+        let (scope, receipt) =
+            read_official_publisher_claims(source.path(), &official.verifying_key()).unwrap();
+        assert_eq!(scope.namespaces, vec!["alpha", "beta"]);
+        assert_eq!(
+            scope.runtime_authority["alpha"],
+            std::collections::BTreeSet::from([
+                ryeos_engine::trust::RuntimeAuthorityKind::StateHome
+            ])
+        );
+        assert!(!scope.runtime_authority.contains_key("beta"));
         assert_eq!(scope.spaces, vec![ryeos_engine::trust::SignerSpace::Bundle]);
+        assert_eq!(receipt.claims.namespaces, vec!["alpha", "beta"]);
+        assert_eq!(receipt.claims.runtime_authority, vec!["alpha:state_home"]);
+        assert!(
+            receipt
+                .statement
+                .contains("verified under the official key")
+        );
     }
 
     #[test]
-    fn a_seed_without_namespaces_or_with_the_wrong_key_pins_nothing() {
-        let missing = seed_source(None);
-        let error = format!(
-            "{:#}",
-            read_official_publisher_scope(missing.path()).unwrap_err()
-        );
-        assert!(error.contains("official_publisher_seed_missing"), "{error}");
-
-        let empty = seed_source(Some(&official_seed_text("")));
-        let error = format!(
-            "{:#}",
-            read_official_publisher_scope(empty.path()).unwrap_err()
-        );
-        assert!(error.contains("namespace"), "{error}");
-
-        let other = SigningKey::from_bytes(&[5u8; 32]).verifying_key();
-        let wrong = seed_source(Some(&format!(
-            "public_key = \"ed25519:{}\"\nfingerprint = \"{}\"\nowner = \"x\"\nnamespaces = [\"a\"]\n",
-            base64::engine::general_purpose::STANDARD.encode(other.as_bytes()),
-            compute_fingerprint(&other)
-        )));
-        let error = format!(
-            "{:#}",
-            read_official_publisher_scope(wrong.path()).unwrap_err()
-        );
-        assert!(error.contains("not the official publisher"), "{error}");
+    fn with_no_document_the_official_publisher_is_pinned_empty_and_the_receipt_says_so() {
+        let official = stand_in_official();
+        for source in [source_with_claims(None), tempfile::tempdir().unwrap()] {
+            let (scope, receipt) =
+                read_official_publisher_claims(source.path(), &official.verifying_key()).unwrap();
+            assert!(scope.namespaces.is_empty());
+            assert!(scope.runtime_authority.is_empty());
+            assert!(receipt.claims.namespaces.is_empty());
+            assert_eq!(
+                receipt.statement,
+                "no verified official claims document: the official publisher is pinned with no namespaces"
+            );
+        }
     }
 
     #[test]
-    fn a_trust_file_pins_the_claims_it_carries_and_none_when_it_carries_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let key = SigningKey::from_bytes(&[6u8; 32]).verifying_key();
-        let mut doc = ryeos_engine::trust::PublisherTrustDoc {
+    fn an_unsigned_wrongly_signed_or_edited_document_is_refused() {
+        let official = stand_in_official();
+        let other = SigningKey::from_bytes(&[42u8; 32]);
+        let good = signed_claims(&official, ALPHA_BETA_CLAIMS);
+        let cases = [
+            ("unsigned", claims_body(&official, ALPHA_BETA_CLAIMS)),
+            ("wrongly signed", signed_claims(&other, ALPHA_BETA_CLAIMS)),
+            (
+                "edited",
+                good.replace("alpha: [state_home]", "alpha: [operator_vault]"),
+            ),
+            (
+                "widened",
+                good.replace("[alpha, beta]", "[alpha, beta, gamma]"),
+            ),
+        ];
+        for (what, text) in cases {
+            let source = source_with_claims(Some(&text));
+            let error = read_official_publisher_claims(source.path(), &official.verifying_key())
+                .expect_err(what);
+            let error = format!("{error:#}");
+            assert!(error.contains("official_claims_refused"), "{what}: {error}");
+        }
+        // The compiled-in key is the one init uses: a document signed by a
+        // stand-in is refused under it.
+        let source = source_with_claims(Some(&good));
+        let compiled = decode_official_publisher_pubkey().unwrap();
+        assert!(read_official_publisher_claims(source.path(), &compiled).is_err());
+    }
+
+    #[test]
+    fn init_refuses_an_unverified_official_document_before_anything_is_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let user = tmp.path().join("home");
+        let unsigned = format!("fingerprint: {OFFICIAL_PUBLISHER_FP}\nnamespaces: [core]\n");
+        let source = source_with_claims(Some(&unsigned));
+        let mut opts = make_opts(&state, &user);
+        opts.source_dir = source.path().to_path_buf();
+        let error = format!("{:#}", run_init(&opts).expect_err("an unsigned document"));
+        assert!(error.contains("official_claims_refused"), "{error}");
+        assert!(
+            installed_bundle_names(&state)
+                .unwrap_or_default()
+                .is_empty(),
+            "no bundle may be installed"
+        );
+        assert!(!ryeos_engine::trust::signers_dir(&state).exists());
+    }
+
+    fn trust_file_doc(
+        key: &SigningKey,
+        namespaces: &[&str],
+    ) -> ryeos_engine::trust::PublisherTrustDoc {
+        ryeos_engine::trust::PublisherTrustDoc {
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
             ),
-            fingerprint: compute_fingerprint(&key),
+            fingerprint: compute_fingerprint(&key.verifying_key()),
             owner: "file-publisher".into(),
-            namespaces: vec!["file-ns".into()],
-            runtime_authority: Vec::new(),
-        };
+            namespaces: namespaces.iter().map(|n| (*n).to_owned()).collect(),
+            runtime_authority: std::collections::BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_trust_file_pins_the_claims_it_carries_and_shows_them_as_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = SigningKey::from_bytes(&[6u8; 32]);
+        let mut doc = trust_file_doc(&key, &["file-ns"]);
+        doc.runtime_authority.insert(
+            "file-ns".into(),
+            std::collections::BTreeSet::from([
+                ryeos_engine::trust::RuntimeAuthorityKind::OperatorVault,
+            ]),
+        );
         let path = dir.path().join("trust.toml");
         fs::write(&path, doc.to_toml()).unwrap();
-        let (_, owner, scope) = read_trust_file(&path).unwrap();
+        let (_, owner, scope, receipt) = read_trust_file(&path).unwrap();
         assert_eq!(owner, "file-publisher");
         assert_eq!(scope.namespaces, vec!["file-ns"]);
-        doc.namespaces.clear();
-        fs::write(&path, doc.to_toml()).unwrap();
+        assert_eq!(
+            receipt.claims.runtime_authority,
+            vec!["file-ns:operator_vault"]
+        );
+        assert!(receipt.statement.contains("no self-signature"));
+
+        // A file that carries a self-signature must verify.
+        let signed = lillux::signature::sign_content(&doc.to_toml(), &key, "#", None);
+        fs::write(&path, &signed).unwrap();
+        let (_, _, _, receipt) = read_trust_file(&path).unwrap();
+        assert!(receipt.statement.contains("self-signature verified"));
+        fs::write(&path, signed.replace("file-ns", "file-nx")).unwrap();
+        assert!(read_trust_file(&path).is_err());
+
+        // A file with no namespace pins nothing.
+        fs::write(&path, trust_file_doc(&key, &[]).to_toml()).unwrap();
         assert!(read_trust_file(&path).is_err());
     }
 
-    #[test]
-    fn the_seed_install_refuses_a_bundle_outside_its_publishers_pin() {
-        let tmp = tempfile::tempdir().unwrap();
-        let app_root = tmp.path().join("app");
-        fs::create_dir_all(&app_root).unwrap();
-        let publisher = SigningKey::from_bytes(&[8u8; 32]);
+    /// A seed bundle named `name` whose signed manifest is signed by `key`.
+    fn seed_bundle(root: &Path, key: &SigningKey, name: &str) -> (String, PathBuf) {
+        let bundle = root.join(name);
+        fs::create_dir_all(bundle.join(ryeos_engine::AI_DIR)).unwrap();
+        let body = format!(
+            "name: {name}\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n"
+        );
+        fs::write(
+            bundle.join(ryeos_engine::AI_DIR).join("manifest.yaml"),
+            lillux::signature::sign_content(&body, key, "#", None),
+        )
+        .unwrap();
+        (name.to_owned(), bundle)
+    }
+
+    fn pinned_trust(
+        app_root: &Path,
+        key: &SigningKey,
+        scope: ryeos_engine::trust::SignerScope,
+    ) -> TrustStore {
         ryeos_engine::test_support::pin_signer(
-            &app_root,
-            &publisher.verifying_key(),
+            app_root,
+            &key.verifying_key(),
             "seed-publisher",
             ryeos_engine::trust::SignerRole::Publisher,
-            ryeos_engine::trust::SignerScope::publisher_default()
-                .with_publisher_claims(&["claimed"], &[]),
+            scope,
         );
-        let bundle = |name: &str| {
-            let root = tmp.path().join("source").join(name);
-            fs::create_dir_all(root.join(".ai")).unwrap();
-            let body = format!(
-                "name: {name}\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n"
-            );
-            fs::write(
-                root.join(".ai/manifest.yaml"),
-                lillux::signature::sign_content(&body, &publisher, "#", None),
-            )
-            .unwrap();
-            (name.to_owned(), root)
-        };
-        let trust = TrustStore::load_node_registry(&app_root).unwrap();
-        admit_source_bundles_under_pins(&[bundle("claimed")], &trust).unwrap();
+        TrustStore::load_node_registry(app_root).unwrap()
+    }
+
+    #[test]
+    fn a_release_shaped_tree_with_a_valid_document_admits_the_official_set() {
+        let tmp = tempfile::tempdir().unwrap();
+        let official = stand_in_official();
+        let source = tmp.path().join("source");
+        let document = signed_claims(&official, ALPHA_BETA_CLAIMS);
+        fs::create_dir_all(source_official_claims_path(&source).parent().unwrap()).unwrap();
+        fs::write(source_official_claims_path(&source), document).unwrap();
+        let set = vec![
+            seed_bundle(&source, &official, "alpha"),
+            seed_bundle(&source, &official, "beta"),
+        ];
+        let (scope, _) =
+            read_official_publisher_claims(&source, &official.verifying_key()).unwrap();
+        let trust = pinned_trust(&tmp.path().join("app"), &official, scope);
+        admit_source_bundles_under_pins(&set, &trust).unwrap();
+    }
+
+    #[test]
+    fn an_unclaimed_seed_bundle_aborts_the_whole_set_and_names_every_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let official = stand_in_official();
+        let source = tmp.path().join("source");
+        let set = vec![
+            seed_bundle(&source, &official, "alpha"),
+            seed_bundle(&source, &official, "beta"),
+            seed_bundle(&source, &official, "gamma"),
+        ];
+        // The official key pinned with no namespaces, as when no verified
+        // document exists: every bundle of the set is refused, none admitted.
+        let empty = pinned_trust(
+            &tmp.path().join("empty"),
+            &official,
+            ryeos_engine::trust::SignerScope::publisher_default(),
+        );
         let error = format!(
             "{:#}",
-            admit_source_bundles_under_pins(&[bundle("claimed"), bundle("unclaimed")], &trust)
-                .unwrap_err()
+            admit_source_bundles_under_pins(&set, &empty).unwrap_err()
         );
         assert!(error.contains("bundle_namespace_not_claimed"), "{error}");
-        assert!(error.contains("`unclaimed`"), "{error}");
+        assert!(error.contains("3 of 3"), "{error}");
+        for name in ["alpha", "beta", "gamma"] {
+            assert!(error.contains(&format!("`{name}`")), "{error}");
+        }
+        // One bundle outside an otherwise sufficient claim refuses the set.
+        let partial = pinned_trust(
+            &tmp.path().join("partial"),
+            &official,
+            ryeos_engine::trust::SignerScope::publisher_default()
+                .with_publisher_claims(&["alpha", "beta"], &[]),
+        );
+        let error = format!(
+            "{:#}",
+            admit_source_bundles_under_pins(&set, &partial).unwrap_err()
+        );
+        assert!(
+            error.contains("1 of 3") && error.contains("`gamma`"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -3672,6 +3932,19 @@ mod tests {
         let user = tmp.path().join("home");
         let report = run_init(&make_opts(&state, &user)).expect("init");
         assert_eq!(report.official_publisher_pinned, OFFICIAL_PUBLISHER_FP);
+        // A dev tree: the official key is pinned empty and the dev set
+        // installs under the claims of the trust file the operator named.
+        assert_eq!(
+            report.publisher_claims[0].statement,
+            OFFICIAL_UNCLAIMED_STATEMENT
+        );
+        for name in &report.bundles_installed {
+            assert!(
+                report.publisher_claims[1].claims.namespaces.contains(name),
+                "the trust file must claim `{name}`: {:?}",
+                report.publisher_claims[1].claims
+            );
+        }
 
         // Both bundles discovered and installed
         assert!(
@@ -4293,9 +4566,26 @@ mod tests {
             .signer(OFFICIAL_PUBLISHER_FP)
             .expect("official publisher record");
         assert_eq!(official.role, ryeos_engine::trust::SignerRole::Publisher);
+        // The repository tree carries no official claims document (only the
+        // official key can sign one), so the official publisher is pinned
+        // with no namespaces and no runtime authority, and the receipt says
+        // so; the dev publisher's claims came from its trust file.
         assert_eq!(
             official.scope,
-            read_official_publisher_scope(&workspace_root().join("bundles")).unwrap()
+            ryeos_engine::trust::SignerScope::publisher_default()
+        );
+        assert_eq!(report.publisher_claims.len(), 2);
+        assert_eq!(report.publisher_claims[0].publisher, OFFICIAL_PUBLISHER_FP);
+        assert_eq!(
+            report.publisher_claims[0].statement,
+            OFFICIAL_UNCLAIMED_STATEMENT
+        );
+        assert!(report.publisher_claims[0].claims.namespaces.is_empty());
+        assert!(!report.publisher_claims[1].claims.namespaces.is_empty());
+        assert!(
+            report.publisher_claims[1]
+                .statement
+                .contains("trust file you named")
         );
         let node_fp = registry.node_fingerprint().expect("node root");
         assert!(

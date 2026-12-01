@@ -889,7 +889,7 @@ fn trust_pin_body(fx: &Fixture, key: &SigningKey) -> (RequestBody, Vec<u8>) {
         fingerprint: fingerprint(key),
         owner: "stale-registry-test".to_owned(),
         namespaces: Vec::new(),
-        runtime_authority: Vec::new(),
+        runtime_authority: std::collections::BTreeMap::new(),
     }
     .to_toml()
     .into_bytes();

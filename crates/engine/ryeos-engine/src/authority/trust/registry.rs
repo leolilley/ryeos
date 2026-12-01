@@ -16,6 +16,7 @@
 //!
 //! [`TrustStore`]: super::TrustStore
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
@@ -325,10 +326,13 @@ pub struct SignerScope {
     /// no bundle.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub namespaces: Vec<String>,
-    /// Runtime-authority mechanisms a bundle this signer supplies may
-    /// declare. Empty admits none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub runtime_authority: Vec<RuntimeAuthorityKind>,
+    /// Runtime-authority kinds a bundle this signer supplies may declare,
+    /// granted per namespace: each key is one of `namespaces`, each value the
+    /// non-empty set of kinds that namespace's bundles may declare. A
+    /// namespace with no entry admits none, and a kind granted for one
+    /// namespace is not granted for another.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub runtime_authority: BTreeMap<String, BTreeSet<RuntimeAuthorityKind>>,
 }
 
 /// A runtime-authority mechanism a bundle manifest may declare and a
@@ -340,25 +344,94 @@ pub enum RuntimeAuthorityKind {
     RuntimeVault,
     BundleEvents,
     StateHome,
+    ItemAuthoring,
+    ProjectSnapshots,
+    RouteCapabilities,
+    OperatorVault,
 }
 
 impl RuntimeAuthorityKind {
+    /// Every kind, in the order the names are listed to an operator.
+    pub const ALL: [RuntimeAuthorityKind; 7] = [
+        RuntimeAuthorityKind::RuntimeVault,
+        RuntimeAuthorityKind::BundleEvents,
+        RuntimeAuthorityKind::StateHome,
+        RuntimeAuthorityKind::ItemAuthoring,
+        RuntimeAuthorityKind::ProjectSnapshots,
+        RuntimeAuthorityKind::RouteCapabilities,
+        RuntimeAuthorityKind::OperatorVault,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             RuntimeAuthorityKind::RuntimeVault => "runtime_vault",
             RuntimeAuthorityKind::BundleEvents => "bundle_events",
             RuntimeAuthorityKind::StateHome => "state_home",
+            RuntimeAuthorityKind::ItemAuthoring => "item_authoring",
+            RuntimeAuthorityKind::ProjectSnapshots => "project_snapshots",
+            RuntimeAuthorityKind::RouteCapabilities => "route_capabilities",
+            RuntimeAuthorityKind::OperatorVault => "operator_vault",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "runtime_vault" => Some(RuntimeAuthorityKind::RuntimeVault),
-            "bundle_events" => Some(RuntimeAuthorityKind::BundleEvents),
-            "state_home" => Some(RuntimeAuthorityKind::StateHome),
-            _ => None,
+        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
+    }
+
+    /// The kind names joined for a refusal or a help text.
+    pub fn names() -> String {
+        Self::ALL
+            .iter()
+            .map(|kind| kind.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Parse one `<namespace>:<kind>` runtime-authority grant, as the
+/// `--runtime-authority` flag and the pin arguments carry it.
+pub fn parse_runtime_authority_grant(
+    grant: &str,
+) -> Result<(String, RuntimeAuthorityKind), String> {
+    let (namespace, kind) = grant
+        .split_once(':')
+        .ok_or_else(|| format!("runtime authority `{grant}` must be written <namespace>:<kind>"))?;
+    let parsed = RuntimeAuthorityKind::parse(kind).ok_or_else(|| {
+        format!(
+            "`{kind}` is not a runtime authority kind ({})",
+            RuntimeAuthorityKind::names()
+        )
+    })?;
+    Ok((namespace.to_owned(), parsed))
+}
+
+/// Fold `<namespace>:<kind>` grants into the per-namespace map a pin carries.
+/// A grant repeated verbatim is refused rather than merged silently.
+pub fn runtime_authority_from_grants(
+    grants: &[String],
+) -> Result<BTreeMap<String, BTreeSet<RuntimeAuthorityKind>>, String> {
+    let mut map: BTreeMap<String, BTreeSet<RuntimeAuthorityKind>> = BTreeMap::new();
+    for grant in grants {
+        let (namespace, kind) = parse_runtime_authority_grant(grant)?;
+        if !map.entry(namespace.clone()).or_default().insert(kind) {
+            return Err(format!("runtime authority `{grant}` is given twice"));
         }
     }
+    Ok(map)
+}
+
+/// The per-namespace map rendered back as `<namespace>:<kind>` grants, in
+/// namespace then kind order.
+pub fn runtime_authority_grants(
+    map: &BTreeMap<String, BTreeSet<RuntimeAuthorityKind>>,
+) -> Vec<String> {
+    map.iter()
+        .flat_map(|(namespace, kinds)| {
+            kinds
+                .iter()
+                .map(move |kind| format!("{namespace}:{}", kind.as_str()))
+        })
+        .collect()
 }
 
 /// Whether `segment` is a valid bundle-id segment: 1 to 64 characters of
@@ -389,8 +462,12 @@ pub fn bundle_first_segment(bundle_id: &str) -> &str {
 pub enum BundleAdmissionRefusal {
     /// The bundle id's first segment is not among the pin's namespaces.
     NamespaceNotClaimed { segment: String },
-    /// The manifest declares runtime-authority kinds the pin does not admit.
-    RuntimeAuthorityNotAdmitted { kinds: Vec<RuntimeAuthorityKind> },
+    /// The manifest declares runtime-authority kinds the pin does not admit
+    /// for the bundle's namespace.
+    RuntimeAuthorityNotAdmitted {
+        segment: String,
+        kinds: Vec<RuntimeAuthorityKind>,
+    },
 }
 
 impl BundleAdmissionRefusal {
@@ -408,16 +485,25 @@ impl BundleAdmissionRefusal {
     pub fn message(&self, bundle_id: &str, publisher: &str) -> String {
         match self {
             Self::NamespaceNotClaimed { segment } => format!(
-                "bundle_namespace_not_claimed: bundle `{bundle_id}` names the first segment                  `{segment}`, which publisher {publisher} has not been pinned to supply on this                  node. Nothing was installed. If you trust that publisher with a segment you                  have chosen, widen its pin with `ryeos trust scope {publisher}                  --namespace <segment>` (give every segment it should keep)"
+                "bundle_namespace_not_claimed: bundle `{bundle_id}` names the first segment \
+                 `{segment}`, which publisher {publisher} has not been pinned to supply on this \
+                 node. Nothing was installed. If you trust that publisher with a segment you \
+                 have chosen, widen its pin with `ryeos trust scope {publisher} \
+                 --namespace <segment>` (give every segment it should keep)"
             ),
-            Self::RuntimeAuthorityNotAdmitted { kinds } => {
+            Self::RuntimeAuthorityNotAdmitted { segment, kinds } => {
                 let named = kinds
                     .iter()
                     .map(|kind| kind.as_str())
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!(
-                    "bundle_runtime_authority_not_admitted: bundle `{bundle_id}` declares runtime                      authority [{named}], which publisher {publisher} is not pinned to supply on                      this node. Nothing was installed. If you trust that publisher with it, widen                      its pin with `ryeos trust scope {publisher} --runtime-authority <kind>`                      (give every kind it should keep)"
+                    "bundle_runtime_authority_not_admitted: bundle `{bundle_id}` declares \
+                     runtime authority [{named}], which publisher {publisher} is not pinned to \
+                     supply under namespace `{segment}` on this node. Nothing was installed. If \
+                     you trust that publisher with it, widen its pin with `ryeos trust scope \
+                     {publisher} --runtime-authority <namespace>:<kind>` (give every grant it \
+                     should keep)"
                 )
             }
         }
@@ -429,11 +515,13 @@ impl std::fmt::Display for BundleAdmissionRefusal {
         match self {
             Self::NamespaceNotClaimed { segment } => write!(
                 f,
-                "bundle_namespace_not_claimed: the first segment `{segment}` is not in the                  publisher's pinned namespaces"
+                "bundle_namespace_not_claimed: the first segment `{segment}` is not in the \
+                 publisher's pinned namespaces"
             ),
-            Self::RuntimeAuthorityNotAdmitted { kinds } => write!(
+            Self::RuntimeAuthorityNotAdmitted { segment, kinds } => write!(
                 f,
-                "bundle_runtime_authority_not_admitted: [{}] is not in the publisher's pinned                  runtime authority",
+                "bundle_runtime_authority_not_admitted: [{}] is not in the publisher's pinned \
+                 runtime authority for namespace `{segment}`",
                 kinds
                     .iter()
                     .map(|kind| kind.as_str())
@@ -449,7 +537,8 @@ impl std::error::Error for BundleAdmissionRefusal {}
 /// The one decision every bundle install path takes: whether a bundle whose
 /// signing publisher holds `scope` may be installed. The bundle's first id
 /// segment must be one of the pin's `namespaces`, and every runtime-authority
-/// kind its signed manifest declares must be in the pin's `runtime_authority`.
+/// kind its signed manifest declares must be in the set the pin's
+/// `runtime_authority` grants that same segment (an absent entry grants none).
 /// An empty pin admits nothing.
 pub fn admit_bundle_under_pin(
     scope: &SignerScope,
@@ -462,15 +551,19 @@ pub fn admit_bundle_under_pin(
             segment: segment.to_owned(),
         });
     }
+    let granted = scope.runtime_authority.get(segment);
     let mut missing: Vec<RuntimeAuthorityKind> = declared_kinds
         .iter()
         .copied()
-        .filter(|kind| !scope.runtime_authority.contains(kind))
+        .filter(|kind| !granted.is_some_and(|set| set.contains(kind)))
         .collect();
     missing.sort();
     missing.dedup();
     if !missing.is_empty() {
-        return Err(BundleAdmissionRefusal::RuntimeAuthorityNotAdmitted { kinds: missing });
+        return Err(BundleAdmissionRefusal::RuntimeAuthorityNotAdmitted {
+            segment: segment.to_owned(),
+            kinds: missing,
+        });
     }
     Ok(())
 }
@@ -557,22 +650,25 @@ impl SignerScope {
             kinds: vec![ALL_KINDS.to_string()],
             projects: Vec::new(),
             namespaces: Vec::new(),
-            runtime_authority: Vec::new(),
+            runtime_authority: BTreeMap::new(),
         }
     }
 
-    /// This scope with the publisher claims `namespaces` and
-    /// `runtime_authority`.
+    /// This scope with the publisher claims `namespaces` and the per-namespace
+    /// `runtime_authority` grants, each a namespace and the kinds granted it.
     pub fn with_publisher_claims(
         mut self,
         namespaces: &[&str],
-        runtime_authority: &[RuntimeAuthorityKind],
+        runtime_authority: &[(&str, &[RuntimeAuthorityKind])],
     ) -> Self {
         self.namespaces = namespaces
             .iter()
             .map(|segment| (*segment).to_owned())
             .collect();
-        self.runtime_authority = runtime_authority.to_vec();
+        self.runtime_authority = runtime_authority
+            .iter()
+            .map(|(namespace, kinds)| ((*namespace).to_owned(), kinds.iter().copied().collect()))
+            .collect();
         self
     }
 
@@ -583,7 +679,7 @@ impl SignerScope {
             kinds: vec![ALL_KINDS.to_string()],
             projects: Vec::new(),
             namespaces: Vec::new(),
-            runtime_authority: Vec::new(),
+            runtime_authority: BTreeMap::new(),
         }
     }
 
@@ -596,7 +692,7 @@ impl SignerScope {
             kinds: Vec::new(),
             projects: Vec::new(),
             namespaces: Vec::new(),
-            runtime_authority: Vec::new(),
+            runtime_authority: BTreeMap::new(),
         }
     }
 
@@ -608,7 +704,7 @@ impl SignerScope {
             kinds: vec![ALL_KINDS.to_string()],
             projects: Vec::new(),
             namespaces: Vec::new(),
-            runtime_authority: Vec::new(),
+            runtime_authority: BTreeMap::new(),
         }
     }
 
@@ -663,13 +759,10 @@ impl SignerScope {
             out.push_str(&format!(", namespaces: [{}]", self.namespaces.join(",")));
         }
         if !self.runtime_authority.is_empty() {
-            let kinds = self
-                .runtime_authority
-                .iter()
-                .map(|kind| kind.as_str())
-                .collect::<Vec<_>>()
-                .join(",");
-            out.push_str(&format!(", runtime_authority: [{kinds}]"));
+            out.push_str(&format!(
+                ", runtime_authority: [{}]",
+                runtime_authority_grants(&self.runtime_authority).join(",")
+            ));
         }
         out.push('}');
         out
@@ -708,12 +801,17 @@ impl SignerScope {
                 return Err(format!("scope.namespaces lists `{namespace}` twice"));
             }
         }
-        let mut seen_kinds = std::collections::BTreeSet::new();
-        for kind in &self.runtime_authority {
-            if !seen_kinds.insert(*kind) {
+        for (namespace, kinds) in &self.runtime_authority {
+            if !self.namespaces.contains(namespace) {
                 return Err(format!(
-                    "scope.runtime_authority lists `{}` twice",
-                    kind.as_str()
+                    "scope.runtime_authority grants kinds to `{namespace}`, which is not one \
+                     of the pin's namespaces"
+                ));
+            }
+            if kinds.is_empty() {
+                return Err(format!(
+                    "scope.runtime_authority lists no kind for `{namespace}`; leave the \
+                     namespace out to grant none"
                 ));
             }
         }

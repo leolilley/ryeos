@@ -1928,7 +1928,7 @@ composer: handler:ryeos/core/identity
                 kinds: vec!["*".to_string()],
                 projects: vec![project.parse().unwrap()],
                 namespaces: Vec::new(),
-                runtime_authority: Vec::new(),
+                runtime_authority: std::collections::BTreeMap::new(),
             },
             SignerStatus::Active,
         );

@@ -310,9 +310,19 @@ fn require_valid_scope(scope: &SignerScope) -> Result<(), TrustChangeError> {
 }
 
 /// A publisher pin names namespaces; no other role carries bundle claims.
-fn require_role_claims(role: SignerRole, scope: &SignerScope) -> Result<(), TrustChangeError> {
-    let checked = if role == SignerRole::Publisher {
+/// `claims_required` is true for every operator-made change. Only the signers
+/// `ryeos init` records may be pinned with no namespace at all: the official
+/// publisher, when no verified claims document names any, is pinned empty and
+/// admits no bundle.
+fn require_role_claims(
+    role: SignerRole,
+    scope: &SignerScope,
+    claims_required: bool,
+) -> Result<(), TrustChangeError> {
+    let checked = if role == SignerRole::Publisher && claims_required {
         scope.validate_publisher()
+    } else if role == SignerRole::Publisher {
+        scope.validate()
     } else if scope.namespaces.is_empty() && scope.runtime_authority.is_empty() {
         Ok(())
     } else {
@@ -412,6 +422,17 @@ fn plan(
     node_fingerprint: &str,
     installed: &dyn Fn() -> Result<Vec<InstalledBundleClaim>>,
 ) -> Result<Vec<Step>, anyhow::Error> {
+    plan_claims(change, records, node_fingerprint, installed, true)
+}
+
+/// [`plan`] with the choice of whether a publisher pin must name a namespace.
+fn plan_claims(
+    change: &Change,
+    records: &[SignerRecord],
+    node_fingerprint: &str,
+    installed: &dyn Fn() -> Result<Vec<InstalledBundleClaim>>,
+    claims_required: bool,
+) -> Result<Vec<Step>, anyhow::Error> {
     let revoked = |r: &SignerRecord| {
         anyhow!(ryeos_engine::trust::TrustError::SignerRevoked {
             fingerprint: r.fingerprint.clone(),
@@ -426,7 +447,7 @@ fn plan(
             scope,
         } => {
             require_valid_scope(scope)?;
-            require_role_claims(*role, scope)?;
+            require_role_claims(*role, scope, claims_required)?;
             require_authoring_scope(*role, scope, &candidate_fingerprint(key))?;
             if *role == SignerRole::Publisher {
                 require_namespaces_unclaimed(records, &candidate_fingerprint(key), scope)?;
@@ -473,7 +494,7 @@ fn plan(
                 return Err(revoked(existing));
             }
             require_authoring_scope(existing.role, scope, &existing.fingerprint)?;
-            require_role_claims(existing.role, scope)?;
+            require_role_claims(existing.role, scope, claims_required)?;
             if existing.scope == *scope {
                 return Ok(vec![]);
             }
@@ -666,7 +687,7 @@ pub fn record_init_signers(
         }
         let node_key = load_node_verifying_key(app_root)?;
         let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
-        let steps = plan(
+        let steps = plan_claims(
             &Change::Pin {
                 key: *key,
                 label: label.clone(),
@@ -676,6 +697,7 @@ pub fn record_init_signers(
             &view.records,
             &node_fingerprint,
             &|| Ok(Vec::new()),
+            false,
         )?;
         let _ = lock;
         let outcome = write_steps(app_root, actor_for_init(actor), view, steps)?;
@@ -808,7 +830,7 @@ mod tests {
             kinds: vec!["*".into()],
             projects: vec![p.parse().unwrap()],
             namespaces: Vec::new(),
-            runtime_authority: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         }
     }
 
@@ -847,7 +869,7 @@ mod tests {
             kinds: vec!["knowledge".into()],
             projects: Vec::new(),
             namespaces: Vec::new(),
-            runtime_authority: Vec::new(),
+            runtime_authority: std::collections::BTreeMap::new(),
         };
         let error = apply_change(
             root.path(),
@@ -1074,12 +1096,16 @@ mod tests {
         assert_eq!(view.pinned_at(&first), Some(view.signed_at[0].clone()));
     }
 
-    fn publisher_change(seed: u8, namespaces: &[&str], kinds: &[RuntimeAuthorityKind]) -> Change {
+    fn publisher_change(
+        seed: u8,
+        namespaces: &[&str],
+        grants: &[(&str, &[RuntimeAuthorityKind])],
+    ) -> Change {
         Change::Pin {
             key: SigningKey::from_bytes(&[seed; 32]).verifying_key(),
             label: "publisher".into(),
             role: SignerRole::Publisher,
-            scope: SignerScope::publisher_default().with_publisher_claims(namespaces, kinds),
+            scope: SignerScope::publisher_default().with_publisher_claims(namespaces, grants),
         }
     }
 
@@ -1172,7 +1198,11 @@ mod tests {
 
     #[test]
     fn a_narrowing_scope_change_is_refused_and_lists_the_installed_bundles() {
-        let wide = publisher_change(21, &["alpha", "beta"], &[RuntimeAuthorityKind::StateHome]);
+        let wide = publisher_change(
+            21,
+            &["alpha", "beta"],
+            &[("alpha", &[RuntimeAuthorityKind::StateHome])],
+        );
         let Change::Pin {
             key,
             label,
@@ -1201,10 +1231,11 @@ mod tests {
                 runtime_authority: Vec::new(),
             },
         ];
-        let narrow = |namespaces: &[&str], kinds: &[RuntimeAuthorityKind]| Change::Scope {
-            fingerprint: fingerprint.clone(),
-            scope: SignerScope::publisher_default().with_publisher_claims(namespaces, kinds),
-        };
+        let narrow =
+            |namespaces: &[&str], grants: &[(&str, &[RuntimeAuthorityKind])]| Change::Scope {
+                fingerprint: fingerprint.clone(),
+                scope: SignerScope::publisher_default().with_publisher_claims(namespaces, grants),
+            };
         let run = |change: &Change| {
             plan(change, std::slice::from_ref(&record), "x", &|| {
                 Ok(installed.clone())
@@ -1223,15 +1254,21 @@ mod tests {
         // Keeping everything installed bundles use is not a narrowing.
         run(&narrow(
             &["alpha", "beta"],
-            &[RuntimeAuthorityKind::StateHome],
+            &[("alpha", &[RuntimeAuthorityKind::StateHome])],
         ))
         .unwrap();
         // Widening is not either.
         run(&narrow(
             &["alpha", "beta", "gamma"],
             &[
-                RuntimeAuthorityKind::StateHome,
-                RuntimeAuthorityKind::BundleEvents,
+                (
+                    "alpha",
+                    &[
+                        RuntimeAuthorityKind::StateHome,
+                        RuntimeAuthorityKind::BundleEvents,
+                    ],
+                ),
+                ("beta", &[RuntimeAuthorityKind::OperatorVault]),
             ],
         ))
         .unwrap();
@@ -1262,6 +1299,87 @@ mod tests {
             "x",
             &|| Ok(installed.clone()),
         )
+        .unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<TrustChangeError>()
+                .map(TrustChangeError::code),
+            Some("trust_pin_narrows_installed")
+        );
+    }
+
+    #[test]
+    fn init_pins_a_publisher_with_no_namespace_and_an_operator_pin_may_not() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let key = SigningKey::from_bytes(&[31; 32]).verifying_key();
+        let outcome = record_init_signers(
+            root.path(),
+            &l,
+            &actor(&node, "r1"),
+            &[(
+                key,
+                "official".into(),
+                SignerRole::Publisher,
+                SignerScope::publisher_default(),
+            )],
+        )
+        .unwrap();
+        let record = &outcome.records[0];
+        assert!(record.scope.namespaces.is_empty());
+        assert!(record.scope.runtime_authority.is_empty());
+        // The same empty claim through an operator-made change is refused.
+        let error = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r2"),
+            &publisher_change(32, &[], &[]),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<TrustChangeError>()
+                .map(TrustChangeError::code),
+            Some("trust_scope_invalid")
+        );
+    }
+
+    #[test]
+    fn a_kind_removed_from_one_namespace_narrows_even_when_another_keeps_it() {
+        let wide = publisher_change(
+            21,
+            &["alpha", "beta"],
+            &[
+                ("alpha", &[RuntimeAuthorityKind::OperatorVault]),
+                ("beta", &[RuntimeAuthorityKind::OperatorVault]),
+            ],
+        );
+        let Change::Pin {
+            key,
+            label,
+            role,
+            scope,
+        } = wide
+        else {
+            unreachable!()
+        };
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&key);
+        let record = SignerRecord::new(&key, &label, role, scope, SignerStatus::Active);
+        let installed = vec![InstalledBundleClaim {
+            bundle_id: "alpha".into(),
+            signer: fingerprint.clone(),
+            runtime_authority: vec![RuntimeAuthorityKind::OperatorVault],
+        }];
+        let change = Change::Scope {
+            fingerprint,
+            scope: SignerScope::publisher_default().with_publisher_claims(
+                &["alpha", "beta"],
+                &[("beta", &[RuntimeAuthorityKind::OperatorVault])],
+            ),
+        };
+        let error = plan(&change, std::slice::from_ref(&record), "x", &|| {
+            Ok(installed.clone())
+        })
         .unwrap_err();
         assert_eq!(
             error

@@ -2652,7 +2652,7 @@ config:
                 kinds: vec!["*".to_string()],
                 projects: vec![logical.to_string().parse().unwrap()],
                 namespaces: Vec::new(),
-                runtime_authority: Vec::new(),
+                runtime_authority: std::collections::BTreeMap::new(),
             },
             SignerStatus::Active,
         );

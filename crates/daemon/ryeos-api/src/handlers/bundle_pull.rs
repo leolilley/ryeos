@@ -152,7 +152,7 @@ pub enum PullRefusal {
          Neither proves who the publisher is. Obtain the publisher's fingerprint from the \
          publisher, out of band, then run `ryeos trust pin --role publisher --key {public_key} \
          --publisher <fingerprint you obtained from the publisher, out of band> --namespace \
-         <segment> [--runtime-authority <kind>]`, giving the bundle-id first segments you decide \
+         <segment> [--runtime-authority <namespace>:<kind>]`, giving the bundle-id first segments you decide \
          this publisher may supply on this node and, only if you decide so, the runtime \
          authority it may declare. Nothing in the publication fills those flags. The pin is \
          refused unless that fingerprint is the key's. On a running node the pin is queued and \

@@ -415,23 +415,53 @@ impl ItemAuthorDecl {
 }
 
 impl RuntimeAuthorityDecls {
-    /// The runtime-authority mechanisms this manifest declares that a
-    /// publisher pin must admit: runtime vault, bundle events and state home.
-    /// The other families are bounded by their own flags and caps and are not
-    /// part of the pin's closed set.
+    /// The runtime-authority kinds this manifest declares, which a publisher
+    /// pin must admit for the bundle's namespace: one kind per non-empty
+    /// family.
+    ///
+    /// The struct is destructured with every field named and no `..` on
+    /// purpose: a family added to [`RuntimeAuthorityDecls`] stops this
+    /// function compiling until it is mapped to a kind here, so a new family
+    /// can never be declared by a bundle without a pin having to admit it.
     pub fn declared_pin_kinds(&self) -> Vec<ryeos_engine::trust::RuntimeAuthorityKind> {
         use ryeos_engine::trust::RuntimeAuthorityKind;
-        let mut kinds = Vec::new();
-        if !self.runtime_vault.is_empty() {
-            kinds.push(RuntimeAuthorityKind::RuntimeVault);
-        }
-        if !self.bundle_events.is_empty() {
-            kinds.push(RuntimeAuthorityKind::BundleEvents);
-        }
-        if self.state_home.is_some() {
-            kinds.push(RuntimeAuthorityKind::StateHome);
-        }
-        kinds
+        let RuntimeAuthorityDecls {
+            bundle_events,
+            runtime_vault,
+            item_authoring,
+            project_snapshots,
+            state_home,
+            operator_vault,
+            route_capabilities,
+        } = self;
+        let declared = [
+            (
+                !bundle_events.is_empty(),
+                RuntimeAuthorityKind::BundleEvents,
+            ),
+            (
+                !runtime_vault.is_empty(),
+                RuntimeAuthorityKind::RuntimeVault,
+            ),
+            (
+                !item_authoring.is_empty(),
+                RuntimeAuthorityKind::ItemAuthoring,
+            ),
+            (
+                !project_snapshots.is_empty(),
+                RuntimeAuthorityKind::ProjectSnapshots,
+            ),
+            (state_home.is_some(), RuntimeAuthorityKind::StateHome),
+            (*operator_vault, RuntimeAuthorityKind::OperatorVault),
+            (
+                !route_capabilities.is_empty(),
+                RuntimeAuthorityKind::RouteCapabilities,
+            ),
+        ];
+        declared
+            .into_iter()
+            .filter_map(|(present, kind)| present.then_some(kind))
+            .collect()
     }
 
     /// True when the manifest declares no runtime authority in any family.
@@ -1976,5 +2006,91 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// One manifest declaring exactly one family, per kind a pin can admit.
+    fn declaring(kind: ryeos_engine::trust::RuntimeAuthorityKind) -> RuntimeAuthorityDecls {
+        use ryeos_engine::trust::RuntimeAuthorityKind as Kind;
+        let yaml = match kind {
+            Kind::BundleEvents => "bundle_events:\n  - event_kind: ev\n    operations: [append]\n",
+            Kind::RuntimeVault => "runtime_vault:\n  - namespace: ns\n    operations: [get]\n",
+            Kind::ItemAuthoring => "item_authoring:\n  - kind: knowledge\n    namespace: ns/*\n",
+            Kind::ProjectSnapshots => "project_snapshots: [status]\n",
+            Kind::StateHome => "state_home:\n  namespaces:\n    kind: fixed\n    names: [ns]\n",
+            Kind::OperatorVault => "operator_vault: true\n",
+            Kind::RouteCapabilities => "route_capabilities: [ryeos.read.project.live]\n",
+        };
+        serde_yaml::from_str(yaml).expect("a one-family declaration parses")
+    }
+
+    #[test]
+    fn each_declared_family_maps_to_exactly_its_pin_kind() {
+        use ryeos_engine::trust::RuntimeAuthorityKind;
+        assert!(
+            RuntimeAuthorityDecls::default()
+                .declared_pin_kinds()
+                .is_empty()
+        );
+        for kind in RuntimeAuthorityKind::ALL {
+            assert_eq!(
+                declaring(kind).declared_pin_kinds(),
+                vec![kind],
+                "{}",
+                kind.as_str()
+            );
+        }
+    }
+
+    /// A manifest declaring only `kind` is refused under a pin that claims
+    /// its namespace and admits every other kind, and under a pin that grants
+    /// `kind` to a different namespace; it is admitted once its own namespace
+    /// is granted `kind`.
+    fn assert_kind_refused_unless_admitted(kind: ryeos_engine::trust::RuntimeAuthorityKind) {
+        use ryeos_engine::trust::{
+            BundleAdmissionRefusal, RuntimeAuthorityKind, SignerScope, admit_bundle_under_pin,
+        };
+        let declared = declaring(kind).declared_pin_kinds();
+        let others: Vec<RuntimeAuthorityKind> = RuntimeAuthorityKind::ALL
+            .into_iter()
+            .filter(|other| *other != kind)
+            .collect();
+        let pin =
+            SignerScope::publisher_default().with_publisher_claims(&["demo"], &[("demo", &others)]);
+        assert_eq!(
+            admit_bundle_under_pin(&pin, "demo", &declared),
+            Err(BundleAdmissionRefusal::RuntimeAuthorityNotAdmitted {
+                segment: "demo".to_owned(),
+                kinds: vec![kind],
+            }),
+            "{} must be refused under a pin that does not admit it",
+            kind.as_str()
+        );
+        let elsewhere = SignerScope::publisher_default()
+            .with_publisher_claims(&["demo", "other"], &[("other", &[kind])]);
+        assert!(admit_bundle_under_pin(&elsewhere, "demo", &declared).is_err());
+        let admitting =
+            SignerScope::publisher_default().with_publisher_claims(&["demo"], &[("demo", &[kind])]);
+        assert!(admit_bundle_under_pin(&admitting, "demo", &declared).is_ok());
+    }
+
+    macro_rules! refusal_per_kind {
+        ($($test:ident => $kind:ident),* $(,)?) => {$(
+            #[test]
+            fn $test() {
+                assert_kind_refused_unless_admitted(
+                    ryeos_engine::trust::RuntimeAuthorityKind::$kind,
+                );
+            }
+        )*};
+    }
+
+    refusal_per_kind! {
+        runtime_vault_is_refused_under_a_pin_that_does_not_admit_it => RuntimeVault,
+        bundle_events_is_refused_under_a_pin_that_does_not_admit_it => BundleEvents,
+        state_home_is_refused_under_a_pin_that_does_not_admit_it => StateHome,
+        item_authoring_is_refused_under_a_pin_that_does_not_admit_it => ItemAuthoring,
+        project_snapshots_is_refused_under_a_pin_that_does_not_admit_it => ProjectSnapshots,
+        route_capabilities_is_refused_under_a_pin_that_does_not_admit_it => RouteCapabilities,
+        operator_vault_is_refused_under_a_pin_that_does_not_admit_it => OperatorVault,
     }
 }
