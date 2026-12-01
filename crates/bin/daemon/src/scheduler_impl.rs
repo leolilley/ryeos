@@ -432,7 +432,23 @@ impl SchedulerContext for AppSchedulerContext {
                 // HEAD moves before the asynchronous fire journal binding.
                 // This does not reserve the operational COW workspace; the
                 // signed realization is still applied exactly once at dispatch.
+                let root_kind = CanonicalRef::parse(&spec.item_ref)
+                    .with_context(|| format!("invalid scheduled item ref `{}`", spec.item_ref))?
+                    .kind;
                 ryeos_executor::execution::run_bounded_project_capture(move || {
+                    // A scheduled worker execution root is held to the same
+                    // own-head-history rule as a direct launch, before any
+                    // checkout.
+                    if let Some(refusal) =
+                        ryeos_api::routes::response_modes::execute_mode::worker_execution_snapshot_refusal(
+                            &state,
+                            &root_kind,
+                            &execution.policy.project,
+                            execution.principal_id(),
+                        )
+                    {
+                        bail!("{}: {refusal}", refusal.code());
+                    }
                     let state_authority = state.state_store.pinned_state_authority()?;
                     let guard = state_authority.acquire_shared_guard()?;
                     state_authority.ensure_guard(&guard)?;
