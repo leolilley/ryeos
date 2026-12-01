@@ -2694,6 +2694,46 @@ mod principal_pins {
         assert_eq!(state_of(&k4), Some(json!("active")));
     }
 
+    fn pinned_stop_receipt(stop: PrincipalEventKind) -> (Fixture, Value, String) {
+        let fx = fixture();
+        let (root, k2) = (key(1), key(2));
+        let grant = fx.write_grant(&k2, &[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+        let first = record_adding(&[2]);
+        assert_eq!(pin(&fx, &first).1.applied.len(), 1);
+        assert!(
+            !tombstoned(&fx, &grant),
+            "an active key keeps its grant when pinned"
+        );
+        let extended = principal_record_for_tests(
+            &root,
+            &[(PrincipalEventKind::AddKey, &root, &k2), (stop, &root, &k2)],
+        );
+        let (request, report) = pin(&fx, &extended);
+        assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+        let result = receipt_result(&fx, &request);
+        (fx, result, grant)
+    }
+
+    #[test]
+    fn pinning_a_revoke_ends_the_keys_grants() {
+        let (fx, result, grant) = pinned_stop_receipt(PrincipalEventKind::RevokeKey);
+        assert!(tombstoned(&fx, &grant), "the revoked key's grant is ended");
+        assert!(grant_state(&fx, &fingerprint(&key(2))).is_none());
+        let ended = result["grants_revoked"].as_array().unwrap();
+        assert_eq!(ended.len(), 1, "{result}");
+        assert_eq!(ended[0]["grant_digest"], grant);
+        assert_eq!(ended[0]["fingerprint"], fingerprint(&key(2)));
+    }
+
+    #[test]
+    fn pinning_a_retire_ends_the_keys_grants() {
+        let (fx, result, grant) = pinned_stop_receipt(PrincipalEventKind::RetireKey);
+        assert!(tombstoned(&fx, &grant), "the retired key's grant is ended");
+        let ended = result["grants_revoked"].as_array().unwrap();
+        assert_eq!(ended.len(), 1, "{result}");
+        assert_eq!(ended[0]["grant_digest"], grant);
+    }
+
     #[test]
     fn principal_pin_survives_restart() {
         let fx = fixture();

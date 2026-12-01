@@ -6,6 +6,12 @@
 //! principal and in what state. The pin is the node's own statement of which
 //! head it accepted; the record file is verified again on every load.
 //!
+//! Each record file is named by the head it holds, so writing the record of a
+//! new head never overwrites the record the pin in force names. A re-pin
+//! writes the new record file first and the node-signed pin last: a stop
+//! between the two leaves the old pin and its record untouched, and the rerun
+//! completes.
+//!
 //! Rules:
 //! * a re-pin must extend the pinned record or repeat it; an older record is
 //!   `principal_pin_behind` and a different history is `principal_record_fork`,
@@ -13,13 +19,19 @@
 //! * unpinning writes a node-signed tombstone named by the pin id, in force
 //!   even if the pin file is put back;
 //! * loading fails closed: a pin or tombstone that is unsigned, signed by
-//!   another key, edited or misnamed, a record file that no longer verifies,
-//!   and a record whose head differs from its pin are all refused.
+//!   another key, edited or misnamed, a pin whose record file is missing, a
+//!   record file that no longer verifies, a record whose head differs from its
+//!   pin, and a record file with a malformed name are all refused;
+//! * a well-named record file that no pin in force names (left by an
+//!   interrupted re-pin, or by a head since replaced) is ignored by load and
+//!   removed, best effort, by the next successful pin of its principal.
 //!
 //! Layout below `<app_root>/.ryeos/node/trust/principals/`:
 //!
 //! ```text
-//! <pid hex>.record.json     the full record, exactly as pinned (not node-signed)
+//! <pid hex>.<head digest>.record.json
+//!                           the full record at that head, exactly as pinned
+//!                           (not node-signed)
 //! <pid hex>.pin.json        node-signed pin of the head the node accepted
 //! revoked/<pin id>.json     node-signed tombstone of one pin
 //! ```
@@ -173,6 +185,12 @@ pub struct PrincipalPinEntry {
 
 // ── Reading the store ───────────────────────────────────────────────
 
+/// Split `<pid hex>.<head digest>.record.json` into its two digests.
+fn record_file_name(name: &str) -> Option<(&str, &str)> {
+    let (hex, head) = name.strip_suffix(RECORD_SUFFIX)?.split_once('.')?;
+    (is_digest(hex) && is_digest(head)).then_some((hex, head))
+}
+
 fn hex_of_principal(principal: &str) -> Option<&str> {
     principal
         .strip_prefix(PRINCIPAL_ID_V1_PREFIX)
@@ -181,7 +199,8 @@ fn hex_of_principal(principal: &str) -> Option<&str> {
 
 struct RawStore {
     pins: Vec<(PathBuf, PrincipalPinBody, String)>,
-    records: BTreeMap<String, (PathBuf, PrincipalRecord)>,
+    /// Keyed by (principal hex, head digest named by the file).
+    records: BTreeMap<(String, String), (PathBuf, PrincipalRecord)>,
     tombstoned: BTreeSet<String>,
 }
 
@@ -251,13 +270,14 @@ fn read_raw(app_root: &Path, node_key: &VerifyingKey) -> Result<RawStore, Princi
             raw.tombstoned.insert(tombstone.pin_id);
         } else if parent != PRINCIPAL_PINS_DIR {
             return Err(invalid(&path, "is filed in an unknown directory".into()));
-        } else if let Some(hex) = name.strip_suffix(RECORD_SUFFIX).filter(|h| is_digest(h)) {
+        } else if let Some((hex, head)) = record_file_name(&name) {
             let record: PrincipalRecord = serde_json::from_slice(&bytes)
                 .map_err(|e| invalid(&path, format!("is not a principal record: {e}")))?;
             if hex_of_principal(&record.principal) != Some(hex) {
                 return Err(invalid(&path, "names a different principal".into()));
             }
-            raw.records.insert(hex.to_owned(), (path, record));
+            raw.records
+                .insert((hex.to_owned(), head.to_owned()), (path, record));
         } else if let Some(hex) = name.strip_suffix(PIN_SUFFIX).filter(|h| is_digest(h)) {
             let body: PrincipalPinBody = serde_json::from_str(&signed_body(&path)?)
                 .map_err(|e| invalid(&path, format!("is not a principal pin: {e}")))?;
@@ -280,7 +300,8 @@ fn read_raw(app_root: &Path, node_key: &VerifyingKey) -> Result<RawStore, Princi
         } else {
             return Err(invalid(
                 &path,
-                "is not a `<pid>.record.json`, `<pid>.pin.json` or tombstone document".into(),
+                "is not a `<pid>.<head>.record.json`, `<pid>.pin.json` or tombstone document"
+                    .into(),
             ));
         }
     }
@@ -298,8 +319,13 @@ fn assemble(raw: &RawStore) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusa
             reason,
         };
         let hex = hex_of_principal(&body.principal).unwrap_or_default();
-        let Some((record_path, record)) = raw.records.get(hex) else {
-            return Err(invalid("has no record file beside it".into()));
+        let Some((record_path, record)) =
+            raw.records.get(&(hex.to_owned(), body.head_digest.clone()))
+        else {
+            return Err(invalid(format!(
+                "has no record file for its head {}",
+                body.head_digest
+            )));
         };
         let verified = record
             .verify()
@@ -378,8 +404,9 @@ fn write_node_signed(
 
 /// Pin `record`: verify it, compare it with the record already pinned for the
 /// principal, then write the record file and the node-signed pin, in that
-/// order. A pinned record may be extended or repeated, never replaced by an
-/// older one or a different history.
+/// order, then remove the principal's record files the new pin does not name.
+/// A pinned record may be extended or repeated, never replaced by an older one
+/// or a different history.
 pub fn write_principal_pin(
     app_root: &Path,
     node_key: &SigningKey,
@@ -431,9 +458,12 @@ pub fn write_principal_pin(
     let pin_text = serde_json::to_string(&body).map_err(store_error)?;
     let directory = lillux::PinnedDirectory::open_or_create(&principal_pins_dir(app_root))
         .map_err(store_error)?;
+    let head = verified.head_digest().to_owned();
+    // The record of the new head goes under its own name first, so the pin in
+    // force keeps the record it names until the new pin replaces it.
     write_bytes(
         &directory,
-        &format!("{hex}{RECORD_SUFFIX}"),
+        &format!("{hex}.{head}{RECORD_SUFFIX}"),
         record_text.as_bytes(),
     )?;
     write_node_signed(
@@ -442,6 +472,15 @@ pub fn write_principal_pin(
         &pin_text,
         node_key,
     )?;
+    // Load ignores record files no pin names, so a failed removal is harmless.
+    for (record_hex, record_head) in raw.records.keys() {
+        if *record_hex == hex && *record_head != head {
+            let name = format!("{record_hex}.{record_head}{RECORD_SUFFIX}");
+            if let Ok(Some(stale)) = directory.open_pinned_regular(OsStr::new(&name), false) {
+                let _ = directory.remove_pinned_regular_if_same(&stale);
+            }
+        }
+    }
     Ok(PrincipalPinEntry {
         principal: verified.principal().clone(),
         pin_id,
@@ -583,6 +622,14 @@ mod tests {
         principal_pins_dir(app_root).join(name)
     }
 
+    fn record_name(record: &PrincipalRecord) -> String {
+        format!(
+            "{}.{}{RECORD_SUFFIX}",
+            hex_of(record),
+            record.verify().unwrap().head_digest()
+        )
+    }
+
     #[test]
     fn a_pinned_record_loads_and_a_missing_directory_means_no_pins() {
         let app_root = tempfile::TempDir::new().unwrap();
@@ -662,10 +709,7 @@ mod tests {
         // matches the pin.
         let longer = root_with(&[(ADD, &root, &a), (ADD, &a, &b)]);
         std::fs::write(
-            file(
-                app_root.path(),
-                &format!("{}{RECORD_SUFFIX}", hex_of(&record)),
-            ),
+            file(app_root.path(), &record_name(&record)),
             serde_json::to_string(&longer).unwrap(),
         )
         .unwrap();
@@ -677,10 +721,7 @@ mod tests {
         let mut edited = record.clone();
         edited.events[0].body.subject = format!("fp:{}", "ab".repeat(32));
         std::fs::write(
-            file(
-                app_root.path(),
-                &format!("{}{RECORD_SUFFIX}", hex_of(&record)),
-            ),
+            file(app_root.path(), &record_name(&record)),
             serde_json::to_string(&edited).unwrap(),
         )
         .unwrap();
@@ -720,7 +761,8 @@ mod tests {
         let short = root_with(&[(ADD, &root, &a)]);
         let longer = root_with(&[(ADD, &root, &a), (ADD, &a, &b)]);
         write_principal_pin(app_root.path(), &node(), &longer, &digest(1)).unwrap();
-        // The pin file of the short record, node-signed, put over it.
+        // The pin file of the short record, node-signed, put over it: the
+        // record file at its head is missing.
         let other = tempfile::TempDir::new().unwrap();
         write_principal_pin(other.path(), &node(), &short, &digest(1)).unwrap();
         let name = format!("{}{PIN_SUFFIX}", hex_of(&short));
@@ -729,6 +771,67 @@ mod tests {
             load(app_root.path()).unwrap_err().code(),
             "principal_pin_invalid"
         );
+        // The file at the short head's name holds another head: refused too.
+        std::fs::write(
+            file(app_root.path(), &record_name(&short)),
+            serde_json::to_string(&longer).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            load(app_root.path()).unwrap_err().code(),
+            "principal_pin_invalid"
+        );
+    }
+
+    #[test]
+    fn a_record_no_pin_names_is_ignored_by_load() {
+        let app_root = tempfile::TempDir::new().unwrap();
+        let (root, a, b) = (key(1), key(2), key(3));
+        let short = root_with(&[(ADD, &root, &a)]);
+        let longer = root_with(&[(ADD, &root, &a), (ADD, &a, &b)]);
+        let pinned = write_principal_pin(app_root.path(), &node(), &short, &digest(1)).unwrap();
+        std::fs::write(
+            file(app_root.path(), &record_name(&longer)),
+            serde_json::to_string(&longer).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(load(app_root.path()).unwrap(), [pinned]);
+        // A malformed record file name is still refused.
+        std::fs::write(
+            file(app_root.path(), &format!("{}.record.json", hex_of(&short))),
+            "{}",
+        )
+        .unwrap();
+        assert_eq!(
+            load(app_root.path()).unwrap_err().code(),
+            "principal_pin_invalid"
+        );
+    }
+
+    #[test]
+    fn an_interrupted_repin_leaves_the_old_pin_loading_and_the_rerun_completes() {
+        let app_root = tempfile::TempDir::new().unwrap();
+        let (root, a, b) = (key(1), key(2), key(3));
+        let short = root_with(&[(ADD, &root, &a)]);
+        let longer = root_with(&[(ADD, &root, &a), (ADD, &a, &b)]);
+        write_principal_pin(app_root.path(), &node(), &short, &digest(1)).unwrap();
+        // The crash: only the new head's record file was written.
+        std::fs::write(
+            file(app_root.path(), &record_name(&longer)),
+            serde_json::to_string(&longer).unwrap(),
+        )
+        .unwrap();
+        let loaded = load(app_root.path()).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].record.head_seq(), 1);
+
+        let done = write_principal_pin(app_root.path(), &node(), &longer, &digest(2)).unwrap();
+        assert_eq!(done.record.head_seq(), 2);
+        let loaded = load(app_root.path()).unwrap();
+        assert_eq!(loaded, [done]);
+        // The replaced head's record file is gone.
+        assert!(!file(app_root.path(), &record_name(&short)).exists());
+        assert!(file(app_root.path(), &record_name(&longer)).exists());
     }
 
     #[test]

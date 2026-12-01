@@ -2097,6 +2097,12 @@ pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
         arguments.expected_head_digest
     );
     let report = principal_pin_plan(ctx.app_root, &verified)?;
+    let node_key = ryeos_engine::trust::load_node_verifying_key(ctx.app_root)
+        .map_err(|error| anyhow::anyhow!("load the node key: {error}"))?;
+    let previous = ryeos_engine::trust::load_principal_pins(ctx.app_root, &node_key)?
+        .into_iter()
+        .find(|entry| entry.principal == *verified.principal())
+        .map(|entry| entry.record);
     ryeos_engine::trust::write_principal_pin(
         ctx.app_root,
         ctx.node.signing_key(),
@@ -2119,13 +2125,63 @@ pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
         .iter()
         .map(|(fp, state)| json!({ "fp": fp, "state": principal_key_state_name(*state) }))
         .collect();
-    Ok(json!({
+    let ended = end_pinned_stops(ctx, previous.as_ref(), &verified)?;
+    let mut receipt = json!({
         "principal": verified.principal().to_string(),
         "head_seq": verified.head_seq(),
         "head_digest": verified.head_digest(),
         "added_events": added,
         "keys": keys,
-    }))
+    });
+    if let (Some(receipt), Value::Object(grants)) = (receipt.as_object_mut(), ended.to_receipt()) {
+        receipt.extend(grants);
+    }
+    Ok(receipt)
+}
+
+/// End the authorized-key grants of every key a freshly pinned record stops:
+/// revoked keys as revoked, retired keys as retired. A key counts when the
+/// previously pinned record did not already stop it the same way; a repeat of
+/// the pinned head compares against nothing, so a rerun after an interrupted
+/// pin ends any grant left standing. Grants already ended are skipped.
+fn end_pinned_stops(
+    ctx: &HandlerContext<'_>,
+    previous: Option<&ryeos_engine::trust::VerifiedPrincipalRecord>,
+    pinned: &ryeos_engine::trust::VerifiedPrincipalRecord,
+) -> Result<crate::signer_grants::SignerGrantsEnded> {
+    use ryeos_engine::trust::PrincipalKeyState;
+    let previous = previous.filter(|old| old.head_digest() != pinned.head_digest());
+    let state_before = |fp: &str| {
+        previous.and_then(|old| old.keys().find(|(old_fp, _)| *old_fp == fp).map(|(_, s)| s))
+    };
+    let operator_fp = operator_public(ctx)?.fingerprint().to_owned();
+    let auth_dir = super::authorized_keys_dir(ctx.app_root);
+    let mut combined = crate::signer_grants::SignerGrantsEnded {
+        revoked: Vec::new(),
+        operator_grant_ended: false,
+    };
+    for (fp, state) in pinned.keys() {
+        let stop = match state {
+            PrincipalKeyState::Active => continue,
+            PrincipalKeyState::Retired => crate::signer_grants::SignerStop::Retired,
+            PrincipalKeyState::Revoked => crate::signer_grants::SignerStop::Revoked,
+        };
+        if state_before(fp) == Some(state) {
+            continue;
+        }
+        let fingerprint = fp.strip_prefix("fp:").unwrap_or(fp);
+        let ended = crate::signer_grants::end_signer_grants(
+            &auth_dir,
+            ctx.node,
+            fingerprint,
+            stop,
+            &operator_fp,
+            ctx.request_digest,
+        )?;
+        combined.revoked.extend(ended.revoked);
+        combined.operator_grant_ended |= ended.operator_grant_ended;
+    }
+    Ok(combined)
 }
 
 pub(super) fn principal_unpin(ctx: &HandlerContext<'_>) -> Result<Value> {
