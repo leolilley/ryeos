@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T01:07:40Z:00e82749ca32f5a416741bf9fea052c00590631bf3f3b33d4244ed9d0e39bf21:kLBqZkWNzvPibVbNTRBLw3FjmlhctAQ+rKErJdyu2owK5S4v+0mFXPpV636/zqMhMENY8Rfv5ydtNe3Wg4ZjAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T02:54:30Z:aaf6649ad35ee6e47f326bbcff95b763c8709e33bc1f93aa77cf725a554578dd:A9YeKNFeXPI8zTfmGhhSw+sRIpTF/8UfeHRVFPD4be6P7cmAMoItA2aOJROTHBE6rtf6v4/XNmclS63ihYxVCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: codex
 tags: [codex, hosted-execution, structured-session, credentials, acceptance]
@@ -380,9 +380,14 @@ configured-operator forwarding route to inspect profiles on a remote node.
    authoritative, so restart cannot expose private state against a substituted
    project generation.
 7. Resolve digest-fenced pending approvals. This release exposes bounded
-   command/cwd for review but makes command-execution, file, and permission
-   requests deny-only. Accepting an upstream sandbox-escalation request could
-   widen the immutable permission ceiling and is therefore not admitted.
+   command/cwd for review. Command-execution and file-change requests may be
+   accepted, once each, only when the request carries no permission delta
+   (network context, exec-policy or network-policy amendment, grant root) and
+   carries its reviewable fields, and only on a node whose approval ceiling
+   allows the class for the run's recorded host class, with that run's
+   recorded isolation `enforce`. Permission requests stay deny-only. Accepting
+   an upstream sandbox-escalation request could widen the immutable permission
+   ceiling and is therefore never admitted.
 8. Complete work, validate the frozen candidate, then publish or discard.
    `terminate` accepts only `reason: completed` or `reason: cancelled`.
    `completed` freezes a project session and exposes its candidate;
@@ -513,10 +518,13 @@ credential-bearing process generation is released.
 
 For pinned Codex 0.147 the minimal hosted profile inherits immutable
 `on-request` and the granular `ryeos-workspace-only` permission profile.
-Supported approval requests can become durable RyeOS approval requests, but
-every retained class remains `deny_only`: RyeOS records only accept or decline
-(it refuses any other decision, such as cancel), can deliver decline, and
-refuses accept before upstream contact. The authoring profile instead pins
+Supported approval requests can become durable RyeOS approval requests. RyeOS
+records only accept or decline (it refuses any other decision, such as cancel)
+and can always deliver decline. The command-execution and file-change rules are
+not `deny_only`: accept is delivered only for a request with no permission
+delta and every reviewable field, on a run recorded under an enforced host
+class the node's approval ceiling allows; any other accept is refused before
+upstream contact. The permissions rule remains `deny_only`. The authoring profile instead pins
 `approval_policy=never` and `danger-full-access`; request-level
 `approvalPolicy` remains forbidden, so callers cannot weaken or replace either
 baseline. Its signed `experimentalApi` capability enables dynamic tools only.

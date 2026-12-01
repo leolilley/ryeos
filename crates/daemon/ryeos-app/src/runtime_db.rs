@@ -3078,6 +3078,9 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // worker event shape: every turn id is minted by the structured-session bridge
 // and the worker's own id, where it has one, rides beside it as
 // `upstream_turn_id`, so a stored turn keyed by a worker's id is not carried.
+// The same epoch carries launch metadata schema 43: a run's recorded
+// isolation provenance names the host class it ran under, which the worker
+// approval accept check reads for that run.
 const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 152;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
@@ -35630,6 +35633,7 @@ mod tests {
         let mut metadata = serde_json::to_value(RuntimeLaunchMetadata::default()).unwrap();
         metadata["isolation"] = serde_json::json!({
             "policy_digest": null,
+            "host_class": "local",
             "mode": "enforce",
             "backend": null,
             "backend_status": "available",

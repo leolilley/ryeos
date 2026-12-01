@@ -2577,27 +2577,54 @@ fn a_worker_claiming_accept_for_a_deny_only_method_or_the_wrong_class_is_refused
 
     // The worker says accept is fine for a deny-only method: refused.
     assert_eq!(
-        check_accept(&state, &capsule, "command_execution", &claims(exec, true)).unwrap(),
+        check_accept(
+            &state,
+            "T-no-run-record",
+            &capsule,
+            "command_execution",
+            &claims(exec, true)
+        )
+        .unwrap(),
         Some(AcceptRefusal::RefusedByProfile {
             operation_class: "command_execution".to_owned()
         })
     );
-    // A method the profile names without deny_only passes the profile, but the
-    // shipped node policy lists no class `allow`, so the node refuses it.
+    // A method the profile names without deny_only passes the profile, but a
+    // run with no launch record of its own records no host class, so the node
+    // refuses it.
     assert_eq!(
-        check_accept(&state, &capsule, "file_change", &claims(file, true)).unwrap(),
-        Some(AcceptRefusal::RefusedByNodePolicy {
-            operation_class: "file_change".to_owned()
-        })
+        check_accept(
+            &state,
+            "T-no-run-record",
+            &capsule,
+            "file_change",
+            &claims(file, true)
+        )
+        .unwrap(),
+        Some(AcceptRefusal::UnmeasuredPlacement)
     );
     assert_eq!(
-        check_accept(&state, &capsule, "file_change", &claims(file, false)).unwrap(),
+        check_accept(
+            &state,
+            "T-no-run-record",
+            &capsule,
+            "file_change",
+            &claims(file, false)
+        )
+        .unwrap(),
         Some(AcceptRefusal::NotOffered)
     );
     // The class is the method's rule's: a worker cannot move a deny-only
     // method into an acceptable class by reporting another class.
     assert_eq!(
-        check_accept(&state, &capsule, "file_change", &claims(exec, true)).unwrap(),
+        check_accept(
+            &state,
+            "T-no-run-record",
+            &capsule,
+            "file_change",
+            &claims(exec, true)
+        )
+        .unwrap(),
         Some(AcceptRefusal::ClassMismatch {
             profile_class: "command_execution".to_owned()
         })
@@ -2606,6 +2633,7 @@ fn a_worker_claiming_accept_for_a_deny_only_method_or_the_wrong_class_is_refused
     assert_eq!(
         check_accept(
             &state,
+            "T-no-run-record",
             &capsule,
             "file_change",
             &claims("invented/method", true)
@@ -2616,6 +2644,7 @@ fn a_worker_claiming_accept_for_a_deny_only_method_or_the_wrong_class_is_refused
     assert_eq!(
         check_accept(
             &state,
+            "T-no-run-record",
             &capsule,
             "file_change",
             &json!({"request_id": "r", "accept_allowed": true})
@@ -3036,6 +3065,7 @@ fn a_decision_for_an_approval_not_offered_is_refused_typed() {
     );
     let refusal = check_accept(
         &state,
+        "T-no-run-record",
         &capsule,
         "file_change",
         &json!({
@@ -3049,4 +3079,124 @@ fn a_decision_for_an_approval_not_offered_is_refused_typed() {
     assert_eq!(refusal, AcceptRefusal::NotOffered);
     let error = ryeos_api::handlers::dedicated_sessions::accept_refusal_error(refusal);
     assert_eq!(structured_refusal(&error), ("approval_not_offered", 403));
+}
+
+/// The isolation a launch records for a run, as its launch record stores it.
+fn recorded_isolation(
+    host_class: &str,
+    mode: &str,
+) -> ryeos_engine::isolation::IsolationLaunchProvenance {
+    serde_json::from_value(json!({
+        "policy_digest": null,
+        "host_class": host_class,
+        "mode": mode,
+        "backend": null,
+        "backend_status": "available",
+        "bundle_manifest_digest": null,
+        "signer_fingerprint": null,
+        "adapter_digest": null,
+        "adapter_protocol": null,
+        "payloads": {},
+        "effective_capabilities": [],
+        "process_scope_capabilities": [],
+        "network_runtime_files": {},
+        "plan_digest": null,
+    }))
+    .unwrap()
+}
+
+/// Accept is decided by the host class and isolation the run itself recorded,
+/// read by its thread id from its latest launch record: a file change is
+/// accepted while the run's record says an enforced local class the node
+/// allows, and refused, typed, once a later record of the same run says it ran
+/// unconfined, or under a host class the node does not list. The daemon's own
+/// isolation is a different class and never consulted.
+#[test]
+fn a_file_change_is_accepted_on_an_enforced_local_class_and_refused_on_an_unconfined_one() {
+    use ryeos_app::dedicated_session_service::{AcceptRefusal, check_accept};
+    use ryeos_node_runtime::node_policy::sections::approval_ceiling::ApprovalCeilingPolicy;
+    let (_tmp, _state_owner, mut state) = test_state::build_test_state();
+    let ceiling: ApprovalCeilingPolicy = serde_json::from_value(json!({
+        "schema": 2,
+        "host_classes": {"local": {"file_change": "allow", "command_execution": "allow"}},
+    }))
+    .unwrap();
+    state.node_policy = std::sync::Arc::new(
+        (*state.node_policy)
+            .clone()
+            .with_test_record(std::sync::Arc::new(ceiling)),
+    );
+    assert_ne!(
+        state.isolation.inspection().host_class,
+        "local",
+        "the daemon's own class must differ from the run's for this test to show which is read"
+    );
+    let root = "T-accept-recorded-host-class";
+    let _pending = seed_pending_turn_fixture(&state, root, false);
+    let (capsule, _profile, _schemas) = store_capsule_with_contract(
+        &state,
+        json!(ryeos_state::objects::PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION),
+        json!({"server_requests": [
+            {"method": "item/fileChange/requestApproval",
+             "operation_class": "file_change"},
+        ]}),
+    );
+    let offered = json!({
+        "request_id": "r",
+        "method": "item/fileChange/requestApproval",
+        "accept_allowed": true,
+    });
+    let record = |host_class: &str, mode: &str| {
+        state
+            .state_store
+            .seed_isolation_provenance(
+                root,
+                recorded_isolation(host_class, mode),
+                "test-only-node-policy-snapshot",
+            )
+            .unwrap();
+    };
+
+    record("local", "enforce");
+    assert_eq!(
+        check_accept(&state, root, &capsule, "file_change", &offered).unwrap(),
+        None
+    );
+
+    // A later launch of the same run recorded it unconfined: its latest
+    // record is what counts.
+    record("local", "disabled");
+    let refusal = check_accept(&state, root, &capsule, "file_change", &offered)
+        .unwrap()
+        .expect("an unconfined run accepts nothing");
+    assert_eq!(
+        refusal,
+        AcceptRefusal::NotEnforced {
+            host_class: "local".to_owned(),
+            isolation_mode: "disabled".to_owned(),
+        }
+    );
+    let error = ryeos_api::handlers::dedicated_sessions::accept_refusal_error(refusal);
+    assert_eq!(
+        structured_refusal(&error),
+        ("approval_accept_refused_unenforced_run", 403)
+    );
+
+    // Enforced, but under a host class the node does not list.
+    record("hosted_enforced", "enforce");
+    let refusal = check_accept(&state, root, &capsule, "file_change", &offered)
+        .unwrap()
+        .expect("an unlisted host class accepts nothing");
+    assert_eq!(
+        refusal,
+        AcceptRefusal::RefusedByNodePolicy {
+            operation_class: "file_change".to_owned(),
+            host_class: "hosted_enforced".to_owned(),
+        }
+    );
+    let error = ryeos_api::handlers::dedicated_sessions::accept_refusal_error(refusal);
+    assert_eq!(
+        structured_refusal(&error),
+        ("approval_accept_refused_by_node_policy", 403)
+    );
 }

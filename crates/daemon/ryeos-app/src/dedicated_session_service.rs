@@ -2753,16 +2753,86 @@ pub enum AcceptRefusal {
     UnnamedMethod,
     /// The worker's class is not the class of the profile's rule.
     ClassMismatch { profile_class: String },
-    /// The node's approval ceiling does not list this class `allow`: every
-    /// placement is unmeasured today, so an unlisted class is refused.
-    RefusedByNodePolicy { operation_class: String },
+    /// The run records no host class of its own: it was placed on an external
+    /// allocation, or its launch recorded no isolation. Nothing measured it,
+    /// so nothing is accepted.
+    UnmeasuredPlacement,
+    /// The run's latest launch record says it did not run enclosed: its
+    /// isolation mode is not `enforce`, or it ran host-direct.
+    NotEnforced {
+        host_class: String,
+        isolation_mode: String,
+    },
+    /// The node's approval ceiling does not list this class `allow` under the
+    /// host class the run recorded.
+    RefusedByNodePolicy {
+        operation_class: String,
+        host_class: String,
+    },
+}
+
+/// The host class and isolation one run recorded at its own launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordedRunEnclosure {
+    /// No host class was recorded for the run.
+    Unmeasured,
+    /// The run's latest launch record: the host class the node ran it under,
+    /// the isolation mode of that launch, and whether it ran host-direct
+    /// (outside the isolation lane, whatever the lane's mode).
+    Recorded {
+        host_class: String,
+        isolation_mode: ryeos_engine::isolation::IsolationMode,
+        host_direct: bool,
+    },
+}
+
+impl RecordedRunEnclosure {
+    /// The enclosure a launch record states. A run with no recorded isolation
+    /// is unmeasured.
+    pub fn from_launch_isolation(
+        isolation: Option<&ryeos_engine::isolation::IsolationLaunchProvenance>,
+    ) -> Self {
+        match isolation {
+            None => Self::Unmeasured,
+            Some(provenance) => Self::Recorded {
+                host_class: provenance.host_class.clone(),
+                isolation_mode: provenance.mode,
+                host_direct: provenance.execution_posture.is_some(),
+            },
+        }
+    }
+}
+
+/// Read the host class and isolation recorded for the run with this thread
+/// id, from that run's own launch record. The record is the run's latest: a
+/// new launch attempt of the same run replaces it, and a continuation is a
+/// different run with its own thread id and record. A run placed on an
+/// external allocation is unmeasured whatever else it records, since the
+/// worker does not run in this node's enclosure.
+pub fn recorded_run_enclosure(
+    state: &AppState,
+    run_thread_id: &str,
+) -> Result<RecordedRunEnclosure> {
+    if state
+        .state_store
+        .external_allocation(run_thread_id)?
+        .is_some()
+    {
+        return Ok(RecordedRunEnclosure::Unmeasured);
+    }
+    let launch = state.state_store.get_launch_metadata(run_thread_id)?;
+    Ok(RecordedRunEnclosure::from_launch_isolation(
+        launch.as_ref().and_then(|launch| launch.isolation.as_ref()),
+    ))
 }
 
 /// Whether an owner's accept of a pending approval may be taken: the worker's
-/// report must allow it AND the admitted profile's rule for the request's
-/// method must. `None` means it may.
+/// report must allow it, the admitted profile's rule for the request's method
+/// must, and the node's ceiling must for the host class and isolation recorded
+/// for the run `run_thread_id`. `None` means it may.
 pub fn check_accept(
     state: &AppState,
+    run_thread_id: &str,
     capsule_hash: &str,
     operation_class: &str,
     requested_authority: &Value,
@@ -2771,21 +2841,25 @@ pub fn check_accept(
     // Read at accept time, so tightening the policy takes effect on approvals
     // that are already pending.
     let ceiling = state.node_policy.require::<ApprovalCeilingPolicy>()?;
+    let run = recorded_run_enclosure(state, run_thread_id)?;
     Ok(decide_accept(
         &profile.contract,
         ceiling,
+        &run,
         operation_class,
         requested_authority,
     ))
 }
 
-/// The accept decision over the frozen profile contract and the node's
-/// approval ceiling: the worker's report, then the profile's rule for the
-/// request's method, then the node's ceiling for its class. Each can only
-/// narrow what the one before allowed.
+/// The accept decision over the frozen profile contract, the run's recorded
+/// enclosure and the node's approval ceiling: the worker's report, then the
+/// profile's rule for the request's method, then the run's recorded host
+/// class and isolation, then the node's ceiling for that host class and the
+/// request's class. Each can only narrow what the one before allowed.
 fn decide_accept(
     contract: &Value,
     ceiling: &ApprovalCeilingPolicy,
+    run: &RecordedRunEnclosure,
     operation_class: &str,
     requested_authority: &Value,
 ) -> Option<AcceptRefusal> {
@@ -2812,14 +2886,36 @@ fn decide_accept(
             return Some(AcceptRefusal::ClassMismatch { profile_class });
         }
     }
-    (!ceiling.allows(operation_class)).then(|| AcceptRefusal::RefusedByNodePolicy {
-        operation_class: operation_class.to_owned(),
+    let RecordedRunEnclosure::Recorded {
+        host_class,
+        isolation_mode,
+        host_direct,
+    } = run
+    else {
+        return Some(AcceptRefusal::UnmeasuredPlacement);
+    };
+    if *host_direct || *isolation_mode != ryeos_engine::isolation::IsolationMode::Enforce {
+        let isolation_mode = match (*host_direct, isolation_mode) {
+            (true, _) => "host_direct",
+            (false, ryeos_engine::isolation::IsolationMode::Enforce) => "enforce",
+            (false, ryeos_engine::isolation::IsolationMode::Disabled) => "disabled",
+        };
+        return Some(AcceptRefusal::NotEnforced {
+            host_class: host_class.clone(),
+            isolation_mode: isolation_mode.to_owned(),
+        });
+    }
+    (!ceiling.allows(host_class, *isolation_mode, operation_class)).then(|| {
+        AcceptRefusal::RefusedByNodePolicy {
+            operation_class: operation_class.to_owned(),
+            host_class: host_class.clone(),
+        }
     })
 }
 
 /// Whether surfaces may offer accept for this request in this session: the
-/// admitted profile's rule, failing closed when the session or its profile
-/// cannot be read.
+/// admitted profile's rule, the run's recorded enclosure and the node's
+/// ceiling, failing closed when the session or its profile cannot be read.
 pub fn approval_accept_ceiling(
     state: &AppState,
     placement_thread_id: &str,
@@ -2834,6 +2930,7 @@ pub fn approval_accept_ceiling(
         .and_then(|session| {
             check_accept(
                 state,
+                &session.placement_thread_id,
                 &session.admitted_capsule_hash,
                 operation_class,
                 requested_authority,
@@ -7798,8 +7895,48 @@ pub fn abort_session_for_root_stop(state: &AppState, placement_thread_id: &str) 
 mod tests {
     use super::*;
 
-    fn ceiling(classes: serde_json::Value) -> ApprovalCeilingPolicy {
-        serde_json::from_value(json!({"schema": 1, "classes": classes})).unwrap()
+    fn ceiling(host_classes: serde_json::Value) -> ApprovalCeilingPolicy {
+        serde_json::from_value(json!({"schema": 2, "host_classes": host_classes})).unwrap()
+    }
+
+    /// The isolation a launch records, as the launch record stores it.
+    fn recorded_isolation(
+        host_class: &str,
+        mode: &str,
+    ) -> ryeos_engine::isolation::IsolationLaunchProvenance {
+        serde_json::from_value(json!({
+            "policy_digest": null,
+            "host_class": host_class,
+            "mode": mode,
+            "backend": null,
+            "backend_status": "available",
+            "bundle_manifest_digest": null,
+            "signer_fingerprint": null,
+            "adapter_digest": null,
+            "adapter_protocol": null,
+            "payloads": {},
+            "effective_capabilities": [],
+            "process_scope_capabilities": [],
+            "network_runtime_files": {},
+            "plan_digest": null,
+        }))
+        .unwrap()
+    }
+
+    fn run(host_class: &str, mode: &str) -> RecordedRunEnclosure {
+        RecordedRunEnclosure::from_launch_isolation(Some(&recorded_isolation(host_class, mode)))
+    }
+
+    fn accept_contract() -> serde_json::Value {
+        json!({"server_requests": [
+            {"method": "m/exec", "operation_class": "command_execution"},
+            {"method": "m/file", "operation_class": "file_change"},
+            {"method": "m/perm", "operation_class": "additional_permissions", "deny_only": true},
+        ]})
+    }
+
+    fn offered(method: &str) -> serde_json::Value {
+        json!({"accept_allowed": true, "method": method})
     }
 
     #[test]
@@ -7808,31 +7945,41 @@ mod tests {
             {"method": "m/exec", "operation_class": "command_execution", "deny_only": true},
             {"method": "m/file", "operation_class": "file_change"},
         ]});
-        let offered = |method: &str| json!({"accept_allowed": true, "method": method});
-        // Shipped policy lists nothing: an acceptable-by-profile request is
-        // still refused, by the node.
+        let local = run("local", "enforce");
+        // A policy that lists nothing: an acceptable-by-profile request is
+        // still refused, by the node, naming the run's host class.
         assert_eq!(
             decide_accept(
                 &contract,
                 &ceiling(json!({})),
+                &local,
                 "file_change",
                 &offered("m/file")
             ),
             Some(AcceptRefusal::RefusedByNodePolicy {
-                operation_class: "file_change".to_owned()
+                operation_class: "file_change".to_owned(),
+                host_class: "local".to_owned(),
             })
         );
-        // Listed allow, and the profile allows: accepted.
-        let allowing = ceiling(json!({"file_change": "allow"}));
+        // Listed allow under the run's host class, and the profile allows:
+        // accepted.
+        let allowing = ceiling(json!({"local": {"file_change": "allow"}}));
         assert_eq!(
-            decide_accept(&contract, &allowing, "file_change", &offered("m/file")),
+            decide_accept(
+                &contract,
+                &allowing,
+                &local,
+                "file_change",
+                &offered("m/file")
+            ),
             None
         );
         // Listed refuse is final.
         assert!(matches!(
             decide_accept(
                 &contract,
-                &ceiling(json!({"file_change": "refuse"})),
+                &ceiling(json!({"local": {"file_change": "refuse"}})),
+                &local,
                 "file_change",
                 &offered("m/file")
             ),
@@ -7842,7 +7989,8 @@ mod tests {
         assert_eq!(
             decide_accept(
                 &contract,
-                &ceiling(json!({"command_execution": "allow"})),
+                &ceiling(json!({"local": {"command_execution": "allow"}})),
+                &local,
                 "command_execution",
                 &offered("m/exec")
             ),
@@ -7852,11 +8000,21 @@ mod tests {
         );
         // The same request under a tightened policy is refused: the policy is
         // an input to every decision, so a pending approval follows it.
-        assert!(decide_accept(&contract, &allowing, "file_change", &offered("m/file")).is_none());
+        assert!(
+            decide_accept(
+                &contract,
+                &allowing,
+                &local,
+                "file_change",
+                &offered("m/file")
+            )
+            .is_none()
+        );
         assert!(
             decide_accept(
                 &contract,
                 &ceiling(json!({})),
+                &local,
                 "file_change",
                 &offered("m/file")
             )
@@ -7867,11 +8025,109 @@ mod tests {
             decide_accept(
                 &contract,
                 &allowing,
+                &local,
                 "file_change",
                 &json!({"accept_allowed": false, "method": "m/file"})
             ),
             Some(AcceptRefusal::NotOffered)
         );
+    }
+
+    /// The ceiling is read for the host class the run's own launch record
+    /// names. The decision takes no daemon state at all: the same policy
+    /// accepts for a run recorded under an allowed class and refuses, naming
+    /// the class, for a run recorded under another.
+    #[test]
+    fn accept_reads_the_runs_recorded_host_class_not_the_daemons() {
+        let contract = accept_contract();
+        let policy = ceiling(json!({
+            "local": {"file_change": "allow", "command_execution": "allow"},
+        }));
+        for (method, class) in [("m/file", "file_change"), ("m/exec", "command_execution")] {
+            assert_eq!(
+                decide_accept(
+                    &contract,
+                    &policy,
+                    &run("local", "enforce"),
+                    class,
+                    &offered(method)
+                ),
+                None
+            );
+            assert_eq!(
+                decide_accept(
+                    &contract,
+                    &policy,
+                    &run("hosted_enforced", "enforce"),
+                    class,
+                    &offered(method)
+                ),
+                Some(AcceptRefusal::RefusedByNodePolicy {
+                    operation_class: class.to_owned(),
+                    host_class: "hosted_enforced".to_owned(),
+                })
+            );
+        }
+        // A class the policy does not list under the run's host class stays
+        // refused, and a deny-only profile rule is refused before the node.
+        assert_eq!(
+            decide_accept(
+                &contract,
+                &policy,
+                &run("local", "enforce"),
+                "additional_permissions",
+                &offered("m/perm")
+            ),
+            Some(AcceptRefusal::RefusedByProfile {
+                operation_class: "additional_permissions".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn a_remote_placement_accepts_nothing() {
+        let contract = accept_contract();
+        let policy = ceiling(json!({
+            "local": {"file_change": "allow", "command_execution": "allow"},
+        }));
+        assert_eq!(
+            RecordedRunEnclosure::from_launch_isolation(None),
+            RecordedRunEnclosure::Unmeasured
+        );
+        for (method, class) in [("m/file", "file_change"), ("m/exec", "command_execution")] {
+            assert_eq!(
+                decide_accept(
+                    &contract,
+                    &policy,
+                    &RecordedRunEnclosure::Unmeasured,
+                    class,
+                    &offered(method)
+                ),
+                Some(AcceptRefusal::UnmeasuredPlacement)
+            );
+        }
+    }
+
+    #[test]
+    fn a_run_whose_latest_recorded_isolation_is_not_enforce_is_refused_for_both_classes() {
+        let contract = accept_contract();
+        // The policy allows both classes even for the unconfined class, so the
+        // refusal comes from the recorded isolation, not from the policy.
+        let policy = ceiling(json!({
+            "local": {"file_change": "allow", "command_execution": "allow"},
+        }));
+        // What the run's latest launch record says is what counts: here it
+        // ran with isolation disabled under an otherwise allowed host class.
+        let latest = run("local", "disabled");
+        for (method, class) in [("m/file", "file_change"), ("m/exec", "command_execution")] {
+            assert_eq!(
+                decide_accept(&contract, &policy, &latest, class, &offered(method)),
+                Some(AcceptRefusal::NotEnforced {
+                    host_class: "local".to_owned(),
+                    isolation_mode: "disabled".to_owned(),
+                })
+            );
+        }
     }
 
     #[test]

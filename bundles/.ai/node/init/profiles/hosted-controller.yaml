@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T11:34:13Z:054490bbe687f59a93e3666041ec78f281390a8a5edd3269e74aeb9bb8c6e4bb:JN3S1RpzAT4TjjmoLVNYWNcEjEefmPxZLucJ/Pkvb/COMNdCPdxNxh20EJZEDW7MBTvvfjgQ0B91C0VkRHf4Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T02:54:30Z:ba4ae4a1cf1caf31578aae8905f9229d864b65d58ae963ac3e429bfdf2e72678:Cg+PXMtCcgwW77RjzgDDfs+QRk2vmgrc1wR1zX7gymD4YosUvgHFTi2GJudEwJT6/pIyYsN/LhwhxSiuVbrrCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -190,12 +190,14 @@ policies:
     item_authored_retention: allow
     minimum_terminal_for: null
   approval_ceiling:
-    schema: 1
-    # Which classes of worker approval request an owner may accept on this node.
-    # Narrow-only: `allow` still needs the admitted profile to allow it, and
-    # `refuse` is final. A class not listed is refused, so no class is accepted
-    # until it is listed `allow` here.
-    classes: {}
+    schema: 2
+    # Which classes of worker approval request an owner may accept, per host
+    # class: read for the host class and isolation mode a run recorded at its
+    # own launch. Narrow-only: `allow` still needs the admitted profile to allow
+    # it, `refuse` is final, and a run whose recorded isolation is not `enforce`
+    # is refused whatever is listed. A host class not listed accepts nothing,
+    # and a class not listed under its host class is refused.
+    host_classes: {}
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,

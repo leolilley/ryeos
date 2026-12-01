@@ -7697,6 +7697,81 @@ mod tests {
         validate_turn_scope(&once).unwrap();
     }
 
+    /// A rule whose options answer once may drop deny-only, but one that
+    /// offers a `turn` option may not, whatever else it declares.
+    #[test]
+    fn turn_scope_is_refused_on_a_rule_that_is_not_deny_only() {
+        let mut rule = turn_scope_rule();
+        rule.deny_only = false;
+        let error = validate_turn_scope(&rule).unwrap_err();
+        assert!(format!("{error:#}").contains("deny-only"), "{error:#}");
+        let mut profile = gating_approval_profile();
+        profile.server_requests = vec![rule.clone()];
+        assert!(validate_structured_session_profile(&profile).is_err());
+        // One `turn` option among `once` options is enough to refuse it.
+        rule.responses.accept.worker_option_scope = WorkerOptionScope::Once;
+        rule.responses.expire.worker_option_scope = WorkerOptionScope::Once;
+        assert!(validate_turn_scope(&rule).is_err());
+    }
+
+    /// Every shipped rule a person can accept names the permission deltas
+    /// that make a request unacceptable and the fields a person reviews, so
+    /// accept is only ever possible for a reviewable request that widens
+    /// nothing.
+    #[test]
+    fn every_shipped_acceptable_rule_names_its_deltas_and_review_fields() {
+        let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+        let mut acceptable = 0usize;
+        for bundle in std::fs::read_dir(&bundles).unwrap() {
+            let workers = bundle.unwrap().path().join(".ai/workers");
+            let Ok(workers) = std::fs::read_dir(&workers) else {
+                continue;
+            };
+            for worker in workers {
+                let hosted = worker.unwrap().path().join("lib/hosted");
+                let Ok(profiles) = std::fs::read_dir(&hosted) else {
+                    continue;
+                };
+                for profile in profiles {
+                    let path = profile.unwrap().path();
+                    if !path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.ends_with(".profile.json"))
+                    {
+                        continue;
+                    }
+                    let document: Value =
+                        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                    let Some(requests) = document["server_requests"].as_array() else {
+                        continue;
+                    };
+                    for request in requests {
+                        let rule: ServerRequestRule = serde_json::from_value(request.clone())
+                            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                        if rule.deny_only {
+                            continue;
+                        }
+                        assert!(
+                            !rule.permission_delta_fields.is_empty()
+                                && !rule.required_review_fields.is_empty(),
+                            "{}: `{}` is acceptable but names no permission delta or no \
+                             reviewable field",
+                            path.display(),
+                            rule.method
+                        );
+                        acceptable += 1;
+                    }
+                }
+            }
+        }
+        // Three shipped Codex profiles carry two acceptable rules each.
+        assert!(
+            acceptable >= 6,
+            "only {acceptable} acceptable rules checked"
+        );
+    }
+
     #[test]
     fn every_shipped_approval_response_names_a_worker_label_and_an_admitted_scope() {
         let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");

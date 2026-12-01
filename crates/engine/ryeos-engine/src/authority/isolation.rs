@@ -5644,6 +5644,7 @@ impl IsolationRuntime {
         IsolationLaunchProvenance {
             process_scope_capabilities: self.inspection.process_scope_capabilities.clone(),
             policy_digest: self.inspection.digest.clone(),
+            host_class: self.inspection.host_class.clone(),
             mode: self.inspection.mode,
             backend: self.inspection.backend.selection.clone(),
             backend_status: self.inspection.backend.status,

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T11:34:13Z:acad8c50cb2434426ae17d9e3386252a6839c510483051488bbc8a074ca2d23c:vb6/3cWbQi/m2MhGE78R+eZ4kFOCub0Eth7ByFiHgKWLsJRzutTRD1o0fHbQM1a2OH8g8SX7WFDKx+iBkGd0AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T02:54:30Z:234749710dec580cf893a8899844d6e54fd9cc25e313e509ed502d51c082dd22:ODsaUl2MSMw6LEuA5Fp8qCOdfc+EW5Kg7Gmp334zTslqT72bbiefs6DERZ4MAXxIfzUknLgnTZ350ihKjerCAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -161,12 +161,14 @@ policies:
     item_authored_retention: allow
     minimum_terminal_for: null
   approval_ceiling:
-    schema: 1
-    # Which classes of worker approval request an owner may accept on this node.
-    # Narrow-only: `allow` still needs the admitted profile to allow it, and
-    # `refuse` is final. A class not listed is refused, so no class is accepted
-    # until it is listed `allow` here.
-    classes: {}
+    schema: 2
+    # Which classes of worker approval request an owner may accept, per host
+    # class: read for the host class and isolation mode a run recorded at its
+    # own launch. Narrow-only: `allow` still needs the admitted profile to allow
+    # it, `refuse` is final, and a run whose recorded isolation is not `enforce`
+    # is refused whatever is listed. A host class not listed accepts nothing,
+    # and a class not listed under its host class is refused.
+    host_classes: {}
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,

@@ -1651,7 +1651,7 @@
           "worker_option_scope": "once"
         }
       },
-      "deny_only": true,
+      "deny_only": false,
       "permission_delta_fields": [
         "/message/params/networkApprovalContext",
         "/message/params/proposedExecpolicyAmendment",
@@ -1746,9 +1746,12 @@
           "worker_option_scope": "once"
         }
       },
-      "deny_only": true,
+      "deny_only": false,
       "permission_delta_fields": [
         "/message/params/grantRoot"
+      ],
+      "required_review_fields": [
+        "/message/params/itemId"
       ],
       "display": {
         "op": "object",

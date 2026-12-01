@@ -6973,15 +6973,40 @@ pub fn accept_refusal_error(
         }
         ryeos_app::dedicated_session_service::AcceptRefusal::RefusedByNodePolicy {
             operation_class,
+            host_class,
         } => HandlerError::Structured {
             code: "approval_accept_refused_by_node_policy".to_owned(),
             status: 403,
             body: json!({
                 "code": "approval_accept_refused_by_node_policy",
-                "error": "this node's approval ceiling does not list this class of request `allow`; decline it, or have the node operator list the class",
+                "error": "this node does not let this class of request be accepted on this host class; decline it",
                 "operation_class": operation_class,
+                "host_class": host_class,
             }),
         },
+        ryeos_app::dedicated_session_service::AcceptRefusal::NotEnforced {
+            host_class,
+            isolation_mode,
+        } => HandlerError::Structured {
+            code: "approval_accept_refused_unenforced_run".to_owned(),
+            status: 403,
+            body: json!({
+                "code": "approval_accept_refused_unenforced_run",
+                "error": "this run did not run enclosed (its recorded isolation is not enforced), so nothing it asks can be accepted; decline it",
+                "host_class": host_class,
+                "isolation_mode": isolation_mode,
+            }),
+        },
+        ryeos_app::dedicated_session_service::AcceptRefusal::UnmeasuredPlacement => {
+            HandlerError::Structured {
+                code: "approval_accept_refused_unmeasured_placement".to_owned(),
+                status: 403,
+                body: json!({
+                    "code": "approval_accept_refused_unmeasured_placement",
+                    "error": "this run records no host class of this node (it was placed on an external allocation, or its launch recorded no isolation), so nothing it asks can be accepted; decline it",
+                }),
+            }
+        }
         ryeos_app::dedicated_session_service::AcceptRefusal::UnnamedMethod => {
             HandlerError::Structured {
                 code: "approval_method_unnamed".to_owned(),
@@ -7171,6 +7196,7 @@ async fn resolve_approval(
     if req.accept
         && let Some(refusal) = ryeos_app::dedicated_session_service::check_accept(
             &state,
+            &approval.placement_thread_id,
             &session.admitted_capsule_hash,
             &approval.operation_class,
             &approval.requested_authority,

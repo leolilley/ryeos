@@ -89,6 +89,10 @@ impl<'de> Deserialize<'de> for IsolationAdapterProtocolIdentity {
 #[serde(deny_unknown_fields)]
 pub struct IsolationLaunchProvenance {
     pub policy_digest: Option<String>,
+    /// The host class the node was initialized under, whose isolation lane
+    /// this launch ran in. Recorded per launch so a later decision about the
+    /// run reads the class the run actually had, not the node's current one.
+    pub host_class: String,
     pub mode: IsolationMode,
     pub backend: Option<IsolationBackendSelection>,
     pub backend_status: IsolationBackendStatus,
@@ -399,6 +403,7 @@ mod tests {
     fn provenance(protocol: &str) -> IsolationLaunchProvenance {
         IsolationLaunchProvenance {
             policy_digest: None,
+            host_class: "local".to_string(),
             mode: IsolationMode::Enforce,
             backend: None,
             backend_status: IsolationBackendStatus::Available,

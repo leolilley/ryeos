@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T01:37:29Z:5280259de5b4a5364172a2eaf145f2d563bab57a3c794c09efc07fcc68eb9079:GN/cyIcyFOppZaC0Cf2A0x5vvrX/VibFubTxST8mXNjbTONPl3DK+lcoz/DxUqnNjzFPqvy0FBO1aDFQm35fDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T02:54:31Z:a753719082a124ceaf45de1f53eb70dd32b3f1a1c9e7a3cae38717ed726375e2:NWzuZ7h+ja1ymVIPIInK2OJOzTbboUMYWXBGmSMc6uvOrTByogTF5irGBTEawtfGFftUBFIS+ely251RRAFCDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/core/execution"
 name: "worker-hosted-execution"
@@ -916,19 +916,28 @@ effect is proven to remain inside the identical frozen permission profile;
 displayable fields alone are not proof that consent preserves the ceiling.
 
 Whether an owner's accept is taken is decided by the daemon, never by the
-worker's report, in three narrowing steps: the worker must have offered accept;
+worker's report, in four narrowing steps: the worker must have offered accept;
 the admitted profile's rule for the request's upstream `method` must allow it (a
 method the profile does not name, or a reported class that is not that rule's
 class, is refused as `approval_method_unnamed` or `approval_class_mismatch`, and a
-`deny_only` rule as `approval_accept_refused_by_profile`); and the node's signed
+`deny_only` rule as `approval_accept_refused_by_profile`); the run must have
+recorded a host class of this node with isolation `enforce` in its own latest
+launch record, read by the run's thread id; and the node's signed
 `approval_ceiling` policy must list the request's `operation_class` as `allow`
-(`approval_accept_refused_by_node_policy` otherwise). The policy is narrow-only:
-`refuse` is final and `allow` still needs the profile to allow. A placement does
-not yet record a measured enclosure, so every placement counts as unmeasured and a
-class the policy does not list is refused: shipped profiles list none, so no
-accept is taken until the operator lists a class `allow`. The policy is read when
-the owner accepts, so tightening it applies to approvals already pending, and the
-approval lists and attention items offer accept only where all three allow it.
+under that host class. A run placed on an external allocation, or whose launch
+recorded no isolation, is unmeasured and refused as
+`approval_accept_refused_unmeasured_placement`. A run whose recorded isolation is
+not `enforce`, or that ran host-direct, is refused as
+`approval_accept_refused_unenforced_run`. A class the policy does not list under
+the run's host class, or a host class the policy does not list at all, is refused
+as `approval_accept_refused_by_node_policy`, naming the host class. The policy is
+narrow-only: `refuse` is final and `allow` still needs the profile to allow. The
+shipped `standard` and `development` profiles allow `file_change` and
+`command_execution` only under their host classes whose isolation mode is
+`enforce`; every other host class, hosted ones included, lists nothing, so online
+nodes take no accept. The policy is read when the owner accepts, so tightening it
+applies to approvals already pending, and the approval lists and attention items
+offer accept only where every step allows it.
 
 Worker facts are `worker_asserted` or `upstream_reported`, not proof of success.
 Reserved I/O boundaries are `daemon_reserved_io`; observed responses are

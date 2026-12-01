@@ -224,7 +224,7 @@ pub fn shipped_event_storage_record() -> Arc<dyn ErasedNodePolicy> {
     Arc::new(sections::event_storage::EventStoragePolicy::as_shipped())
 }
 
-/// The shipped `approval_ceiling` policy record: no class listed, so no accept
+/// An `approval_ceiling` policy record that lists no host class, so no accept
 /// is allowed. Test snapshots include it wherever an approval is judged.
 #[cfg(any(test, feature = "test-support"))]
 pub fn shipped_approval_ceiling_record() -> Arc<dyn ErasedNodePolicy> {

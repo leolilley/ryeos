@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T00:35:01Z:7661753f6abea2ec8c8e413238f3aa73fba2e71a65bc35ae074cc6261e2ba3ab:oHSZ/we5bJqNtYXkWr7itoTS+K/EcCs+w4Me8XIs97/+wBacanoEH8ju7g95en4xjnD6RJIGaJ+hiUhQ6tx0Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T02:54:31Z:9720257869da3443c8962fe4951155ec133f602ee961b3b7e61f6224b91f70f2:P+H7cQCS630zZpJ+Phy6szth9VPGu9LL/SuzekW9GECgiH8R4ujmSE58/GHbdmtCvwXjUpPxU9+nvZHJVbsmBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # RyeOS Codex
 
 First-class signed integration for hosting the pinned Codex App Server on a
@@ -393,9 +393,12 @@ operator-key possession alone does not prove source-node transit. No shared
 filesystem pathname is required after admission.
 
 Approval decisions require the exact pending request digest. The minimal
-hosted profile retains immutable `on-request` plus a deny-only RyeOS approval
-contract: RyeOS may display a bounded request and send decline/cancel, but
-cannot accept it. Authoring profiles instead use immutable `never`, so a
+hosted profile retains immutable `on-request`. RyeOS may display a bounded
+request and send decline; it may send accept for a command-execution or
+file-change request only when the request carries no permission delta and every
+reviewable field, and the node's approval ceiling allows that class for the
+run's recorded host class with isolation `enforce`. Permission requests stay
+deny-only. Authoring profiles instead use immutable `never`, so a
 bounded turn under that profile cannot pause for or obtain an approval. Termination is
 explicit and publication is a separate terminal CAS.
 Use the same projectless remote service envelope with the signed generic

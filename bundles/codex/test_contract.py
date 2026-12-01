@@ -1164,10 +1164,33 @@ class CodexContractTests(unittest.TestCase):
                 set(request["correlation"]),
                 {"upstream_session_pointer", "operation_pointer"},
             )
+            if request["deny_only"]:
+                continue
+            # An acceptable rule can only be accepted for a request that carries
+            # no permission delta and every reviewable field, and each of its
+            # replies answers this one request.
             self.assertTrue(
-                request["deny_only"],
-                f"{request['method']} must not widen the immutable permission ceiling",
+                request.get("permission_delta_fields"),
+                f"{request['method']} is acceptable but names no permission delta",
             )
+            self.assertTrue(
+                request.get("required_review_fields"),
+                f"{request['method']} is acceptable but names no reviewable field",
+            )
+            self.assertEqual(
+                {
+                    response["worker_option_scope"]
+                    for response in request["responses"].values()
+                },
+                {"once"},
+                request["method"],
+            )
+        acceptable = {
+            request["operation_class"]
+            for request in self.profile["server_requests"]
+            if not request["deny_only"]
+        }
+        self.assertEqual(acceptable, {"command_execution", "file_change"})
 
     def test_portable_state_classifies_rebuildable_global_state(self) -> None:
         selectors = {

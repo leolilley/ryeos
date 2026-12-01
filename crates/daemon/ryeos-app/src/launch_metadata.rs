@@ -58,7 +58,7 @@ fn validate_canonical_capabilities(label: &str, capabilities: &[String]) -> anyh
 /// authority shape bumps it; a stored record of any other version is refused
 /// before its nested authority is decoded, and the execution-history reset
 /// discards it.
-pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 42;
+pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 43;
 
 /// Per-thread daemon-owned state directory.
 ///
