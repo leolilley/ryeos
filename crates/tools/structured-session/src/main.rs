@@ -9377,6 +9377,9 @@ server.serve_forever()
             reply_http_path: None,
             grant_pointers: Vec::new(),
             review_content: None,
+            on_expiry: ExpiryAction::ExpireReply,
+            pause_lifetime_seconds: None,
+            match_exclude_pointers: Vec::new(),
             required_review_fields: vec!["/message/params/command".to_owned()],
             display: ValueTemplate::Literal { value: Value::Null },
         };
@@ -9409,6 +9412,9 @@ server.serve_forever()
             reply_http_path: None,
             grant_pointers: Vec::new(),
             review_content: None,
+            on_expiry: ExpiryAction::ExpireReply,
+            pause_lifetime_seconds: None,
+            match_exclude_pointers: Vec::new(),
             required_review_fields: Vec::new(),
             display: ValueTemplate::Literal { value: Value::Null },
         };
