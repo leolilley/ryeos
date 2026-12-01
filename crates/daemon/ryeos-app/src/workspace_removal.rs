@@ -64,8 +64,10 @@ fn removable_leaf<'a>(runtime_cache_root: &Path, record: &'a WorkspaceRecord) ->
     }
     if root.parent() != Some(node_workspace_root(runtime_cache_root).as_path()) {
         return Err(refused(format!(
-            "workspace {} root is not under the node's own workspace root",
-            record.workspace_id
+            "workspace {} root {} is not under the node's own workspace root {}",
+            record.workspace_id,
+            root.display(),
+            node_workspace_root(runtime_cache_root).display()
         )));
     }
     let leaf = root
