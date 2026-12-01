@@ -41,7 +41,7 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 fn services_with(wanted: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for bundle in std::fs::read_dir(repo().join("bundles")).unwrap().flatten() {
-        let root = bundle.path().join(".ai/services");
+        let root = bundle.path().join(".ryeos/services");
         let mut files = Vec::new();
         collect(&root, &mut files);
         for file in files {

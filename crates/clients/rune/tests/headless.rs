@@ -1244,3 +1244,92 @@ fn the_project_scenes_mount_the_project_surface_with_threads_in_view() {
         "the Review tab draws the pending ask"
     );
 }
+
+/// The project scene with the root seat stating `seat_project`, under `dress`.
+fn shell_stating(
+    seat_project: ryeos_client_base::ui::UiSeatProject,
+    dress: ryeos_client_rune::Dress,
+) -> Runtime<App> {
+    let mut rt = fixture_runtime(
+        presentation::core_with_seat_project("project", Some(seat_project)),
+        dress,
+        (1280.0, 800.0),
+    );
+    rt.frame(0.0);
+    for _ in 0..60 {
+        rt.frame(FRAME);
+    }
+    rt
+}
+
+/// The project chip draws, for each state the seat's project can be in, the
+/// name, the shipped signed sentence for the absence, or the "not known"
+/// line, and nothing for a seat bound to no project: first in the status
+/// island, or as a pill by the health dot when the status bar is hidden.
+#[test]
+fn the_project_chip_draws_each_seat_project_state_in_both_status_places() {
+    use ryeos_client_base::ui::seat_project::SEAT_PROJECT_UNKNOWN_LABEL;
+    use ryeos_client_base::ui::{UiSeatAbsence, UiSeatProject};
+    let shown: ryeos_client_rune::Dress = |vm| {
+        vm.presentation.chrome.status_bar.edge =
+            ryeos_client_base::ui::view_model::RyeOsEdgeVm::Bottom;
+    };
+    let hidden: ryeos_client_rune::Dress = |vm| {
+        vm.presentation.chrome.status_bar.edge =
+            ryeos_client_base::ui::view_model::RyeOsEdgeVm::Hidden;
+    };
+    let stated = UiSeatProject::Stated {
+        project: format!("pid:v1:{}/notes", "ab".repeat(32)),
+    };
+    let absent = |code: &str| UiSeatProject::Absent {
+        absence: UiSeatAbsence::from_code(code),
+    };
+    let cases = [
+        (stated, Some("notes".to_owned())),
+        (absent("unregistered"), None),
+        (absent("owner_key_not_active"), None),
+        (absent("no_project_name"), None),
+        (absent("checkout_name_changed"), None),
+        (
+            absent("key_was_eaten"),
+            Some(SEAT_PROJECT_UNKNOWN_LABEL.to_owned()),
+        ),
+    ];
+    for (place, dress) in [("shown", shown), ("hidden", hidden)] {
+        for (seat_project, expected) in &cases {
+            let rt = shell_stating(seat_project.clone(), dress);
+            let vm = model(&rt);
+            let chip = vm
+                .session
+                .project_chip
+                .as_ref()
+                .unwrap_or_else(|| panic!("{seat_project:?} has a chip"));
+            match expected {
+                Some(words) => assert_eq!(&chip.text, words, "{seat_project:?}"),
+                // A known absence draws its shipped signed sentence, never the
+                // "not known" line.
+                None => {
+                    assert_ne!(chip.text, SEAT_PROJECT_UNKNOWN_LABEL);
+                }
+            }
+            let [x, y, w, h] = keyed(&rt, "shell:project").unwrap_or_else(|| {
+                panic!("status bar {place}: no project chip for {seat_project:?}")
+            });
+            assert!(w > 0.0 && h > 0.0, "status bar {place}: the chip has room");
+            let drawn = drawn_texts(&rt).into_iter().any(|(text, [tx, ty, _, _])| {
+                text == chip.text && tx >= x && ty >= y && tx <= x + w && ty <= y + h
+            });
+            assert!(
+                drawn,
+                "status bar {place}: the chip draws {:?} for {seat_project:?}",
+                chip.text
+            );
+        }
+        let rt = shell_stating(UiSeatProject::Projectless, dress);
+        assert!(model(&rt).session.project_chip.is_none());
+        assert!(
+            keyed(&rt, "shell:project").is_none(),
+            "status bar {place}: a projectless seat draws no chip"
+        );
+    }
+}

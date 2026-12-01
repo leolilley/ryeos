@@ -3021,16 +3021,30 @@ pub enum TreeInventoryEntry {
 /// A tree's inventory, keyed by `/`-joined relative path.
 pub type TreeInventory = std::collections::BTreeMap<String, TreeInventoryEntry>;
 
-/// The first relative path, in order, whose entry differs between two
-/// inventories (present in one only, or different), or `None` when equal.
+/// The relative path that best names how two inventories differ, or `None`
+/// when they are equal. A differing entry is present in one only, or
+/// different. The first differing file or symlink, in path order, is named,
+/// so a write names the file written rather than a directory it created on
+/// the way; a directory is named only when no file or symlink differs.
 pub fn first_inventory_difference(before: &TreeInventory, after: &TreeInventory) -> Option<String> {
     let mut paths: Vec<&String> = before.keys().chain(after.keys()).collect();
     paths.sort();
     paths.dedup();
-    paths
+    let differing: Vec<&String> = paths
         .into_iter()
-        .find(|path| before.get(*path) != after.get(*path))
-        .cloned()
+        .filter(|path| before.get(*path) != after.get(*path))
+        .collect();
+    let is_directory = |path: &&String| {
+        [before.get(*path), after.get(*path)]
+            .into_iter()
+            .flatten()
+            .all(|entry| matches!(entry, TreeInventoryEntry::Directory { .. }))
+    };
+    differing
+        .iter()
+        .find(|path| !is_directory(path))
+        .or_else(|| differing.first())
+        .map(|path| (*path).clone())
 }
 
 /// Hard limits for one descriptor-relative directory traversal.
@@ -10175,9 +10189,13 @@ mod tests {
 
         fn tree() -> tempfile::TempDir {
             let temporary = tempfile::tempdir().unwrap();
-            std::fs::create_dir_all(temporary.path().join(".ai/tools/core")).unwrap();
+            std::fs::create_dir_all(temporary.path().join(".ryeos/tools/core")).unwrap();
             std::fs::write(temporary.path().join("README.md"), b"candidate").unwrap();
-            std::fs::write(temporary.path().join(".ai/tools/core/run.py"), b"print(1)").unwrap();
+            std::fs::write(
+                temporary.path().join(".ryeos/tools/core/run.py"),
+                b"print(1)",
+            )
+            .unwrap();
             std::os::unix::fs::symlink("README.md", temporary.path().join("link")).unwrap();
             temporary
         }
@@ -10219,8 +10237,8 @@ mod tests {
                 "new.txt",
             );
             changed(
-                &|root| std::fs::remove_file(root.join(".ai/tools/core/run.py")).unwrap(),
-                ".ai/tools/core/run.py",
+                &|root| std::fs::remove_file(root.join(".ryeos/tools/core/run.py")).unwrap(),
+                ".ryeos/tools/core/run.py",
             );
             changed(
                 &|root| {
@@ -10236,9 +10254,38 @@ mod tests {
             changed(
                 &|root| {
                     std::fs::remove_file(root.join("link")).unwrap();
-                    std::os::unix::fs::symlink(".ai", root.join("link")).unwrap();
+                    std::os::unix::fs::symlink(".ryeos", root.join("link")).unwrap();
                 },
                 "link",
+            );
+            // A write that creates its directory names the file written, not
+            // the new directory that sorts before it.
+            changed(
+                &|root| {
+                    std::fs::create_dir(root.join("src")).unwrap();
+                    std::fs::write(root.join("src/wrote.txt"), b"x").unwrap();
+                },
+                "src/wrote.txt",
+            );
+            changed(
+                &|root| std::fs::write(root.join(".ryeos/tools/core/new.py"), b"x").unwrap(),
+                ".ryeos/tools/core/new.py",
+            );
+            // With no file or symlink changed, the directory is named.
+            changed(
+                &|root| std::fs::create_dir(root.join("empty")).unwrap(),
+                "empty",
+            );
+            changed(
+                &|root| {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    std::fs::set_permissions(
+                        root.join(".ryeos/tools"),
+                        std::fs::Permissions::from_mode(0o700),
+                    )
+                    .unwrap()
+                },
+                ".ryeos/tools",
             );
         }
 

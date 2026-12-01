@@ -12,7 +12,7 @@ reference, it is only compared. An entry that cannot be recomputed is
 `unavailable`, which is never success.
 
 The `signer` recorded per item is the fingerprint claimed in that item's
-signature envelope; no signature is verified here. Files outside `.ai/bin`
+signature envelope; no signature is verified here. Files outside `.ryeos/bin`
 that carry no envelope are listed under `unsigned` with their content hash. A
 file whose first line mentions the signature marker but does not parse as an
 envelope is refused.
@@ -89,7 +89,7 @@ def tree_items(bundle_root):
     """
     items = {}
     unsigned = {}
-    bin_root = bundle_root / ".ai" / "bin"
+    bin_root = bundle_root / ".ryeos" / "bin"
     for current, dirnames, filenames in os.walk(bundle_root, followlinks=False):
         dirnames.sort()
         base = Path(current)
@@ -141,7 +141,7 @@ def compute(repository_root, tree, bundle, triple, source_commit, interpreter,
     if violations:
         fail("populated tree refused: " + "; ".join(sorted(violations)))
 
-    has_bin = os.path.lexists(bundle_root / ".ai" / "bin")
+    has_bin = os.path.lexists(bundle_root / ".ryeos" / "bin")
     native = _native.build_record(bundle_root, (), interpreter) if has_bin else None
     if native is None and interpreter is not None:
         fail("an interpreter was named for a bundle with no native set")
@@ -156,7 +156,7 @@ def compute(repository_root, tree, bundle, triple, source_commit, interpreter,
     for payload in plan["payloads"]:
         binary = payload["binary"]
         closure[f"native:{binary}"] = {
-            "digest": _native.sha256_file(bundle_root / ".ai" / "bin" / triple / binary),
+            "digest": _native.sha256_file(bundle_root / ".ryeos" / "bin" / triple / binary),
             "computed_from": ownership,
         }
     if native is not None and native["interpreter"] is not None:

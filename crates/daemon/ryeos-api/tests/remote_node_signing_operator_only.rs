@@ -215,7 +215,7 @@ fn granted_scopes(value: &serde_yaml::Value, under_scope_key: bool, out: &mut Ve
 #[test]
 fn no_shipped_profile_grants_a_node_signing_capability() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../bundles/.ai/node/init/profiles");
+        .join("../../../bundles/.ryeos/node/init/profiles");
     let mut read = 0;
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();

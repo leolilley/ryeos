@@ -3,7 +3,7 @@
 //! Accepts two intentional cross-consumer ref shapes — neither is a
 //! compatibility shim; they're the canonical forms used by different
 //! authoring surfaces and the resolver normalizes both to the same
-//! verified `<bundle>/.ai/bin/<host_triple>/<name>` path:
+//! verified `<bundle>/.ryeos/bin/<host_triple>/<name>` path:
 //!
 //!   - `bin:<name>` — the canonical short form used by tool YAMLs.
 //!     The triple is implicit (always the host triple), so authors
@@ -257,7 +257,7 @@ impl CapturedBundlePayload {
 
 /// Signed identity of one bundle's complete native-executor authorization
 /// manifest. A published declarative bundle has an identity for its signed
-/// empty executor set even though it has no `.ai/bin` directory.
+/// empty executor set even though it has no `.ryeos/bin` directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BundleExecutorManifestIdentity {
     pub manifest_hash: String,
@@ -762,7 +762,7 @@ fn resolve_runtime_binary_command_ref_verified(
 /// Resolve a binary reference relative to a bundle root.
 ///
 /// Accepted shapes:
-///   - `bin:<name>` — name resolved against `<bundle>/.ai/bin/<host_triple>/`
+///   - `bin:<name>` — name resolved against `<bundle>/.ryeos/bin/<host_triple>/`
 ///   - `bin/<triple>/<name>` — explicit triple path (must equal host triple)
 ///
 /// Verification:
@@ -1114,7 +1114,7 @@ fn resolve_bundle_binary_ref_for_target(
 
 /// Verify the complete node-installed executable set for a bundle.
 ///
-/// If a bundle ships `.ai/bin`, the only accepted authorization chain is the
+/// If a bundle ships `.ryeos/bin`, the only accepted authorization chain is the
 /// current signed executor-manifest ref format. Every manifest entry must name
 /// one regular on-disk executable and its regular signed ItemSource sidecar;
 /// every executable and sidecar on disk must be named by that manifest. The
@@ -1616,7 +1616,7 @@ fn read_executor_manifest_ref(path: &Path, bundle_root: &Path) -> Result<String,
     })
 }
 
-/// Require the entire bundle `.ai` control tree to remain inside the admitted
+/// Require the entire bundle `.ryeos` control tree to remain inside the admitted
 /// generation. In particular, CAS objects must not be reached through an
 /// ancestor symlink whose target can change independently after installation.
 fn require_regular_bundle_ai_tree(
@@ -2837,7 +2837,7 @@ mod tests {
         symlink(real_bundle.join(crate::AI_DIR), bundle.join(crate::AI_DIR)).unwrap();
 
         let error = verify_bundle_executor_manifest(&bundle, &trust_store_for(&fingerprint, &key))
-            .expect_err("an ancestor .ai symlink must be refused");
+            .expect_err("an ancestor .ryeos symlink must be refused");
         assert!(error.to_string().contains("control tree contains symlink"));
     }
 
@@ -2872,7 +2872,7 @@ mod tests {
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
 
         let error = verify_bundle_executor_manifest(&bundle, &trust_store_for(&fingerprint, &key))
-            .expect_err("special entries in .ai must be refused");
+            .expect_err("special entries in .ryeos must be refused");
         assert!(error.to_string().contains("non-regular entry"));
     }
 
@@ -3288,7 +3288,7 @@ mod tests {
 
     /// Like `write_signed_bundle_manifest` but includes `description` and a
     /// caller-supplied trailing block (e.g. `runtime_authority`), mirroring a
-    /// generated `.ai/manifest.yaml`.
+    /// generated `.ryeos/manifest.yaml`.
     fn write_full_signed_manifest(
         bundle_root: &Path,
         name: &str,
