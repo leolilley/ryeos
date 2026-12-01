@@ -631,6 +631,9 @@ pub enum RuntimeEventType {
     /// Daemon-authored record, once on a live worker session's root at
     /// session end, of what RyeOS did not measure or capture.
     LiveSessionRecorded,
+    /// Daemon-authored record naming the node-signed attestation of a
+    /// launched thread.
+    JobAttested,
     /// A `(key, value)` metadata tag stamped on a thread post-launch (cohort
     /// identity, e.g. `fleet`/`game`). Event-backed so it survives a projection
     /// rebuild, unlike a bare facet-table write.
@@ -726,6 +729,7 @@ impl RuntimeEventType {
             Self::LaunchBindingRebound => wire::LAUNCH_BINDING_REBOUND,
             Self::LiveRootIdentityUnchecked => wire::LIVE_ROOT_IDENTITY_UNCHECKED,
             Self::LiveSessionRecorded => wire::LIVE_SESSION_RECORDED,
+            Self::JobAttested => wire::JOB_ATTESTED,
             Self::ThreadFacetSet => wire::THREAD_FACET_SET,
             Self::CognitionIn => wire::COGNITION_IN,
             Self::CognitionOut => wire::COGNITION_OUT,
@@ -790,6 +794,7 @@ impl RuntimeEventType {
             wire::LAUNCH_BINDING_REBOUND => Ok(Self::LaunchBindingRebound),
             wire::LIVE_ROOT_IDENTITY_UNCHECKED => Ok(Self::LiveRootIdentityUnchecked),
             wire::LIVE_SESSION_RECORDED => Ok(Self::LiveSessionRecorded),
+            wire::JOB_ATTESTED => Ok(Self::JobAttested),
             wire::THREAD_FACET_SET => Ok(Self::ThreadFacetSet),
             wire::COGNITION_IN => Ok(Self::CognitionIn),
             wire::COGNITION_OUT => Ok(Self::CognitionOut),
@@ -902,6 +907,7 @@ impl RuntimeEventType {
             | Self::LaunchBindingRebound
             | Self::LiveRootIdentityUnchecked
             | Self::LiveSessionRecorded
+            | Self::JobAttested
             | Self::ThreadFacetSet
             | Self::CognitionIn
             | Self::CognitionOut
@@ -981,6 +987,7 @@ impl RuntimeEventType {
             | Self::LaunchBindingRebound
             | Self::LiveRootIdentityUnchecked
             | Self::LiveSessionRecorded
+            | Self::JobAttested
             | Self::ThreadFacetSet
             | Self::CognitionIn
             | Self::CognitionOut
@@ -1200,6 +1207,7 @@ mod tests {
             RuntimeEventType::LaunchBindingRebound,
             RuntimeEventType::LiveRootIdentityUnchecked,
             RuntimeEventType::LiveSessionRecorded,
+            RuntimeEventType::JobAttested,
             RuntimeEventType::ThreadFacetSet,
             RuntimeEventType::CognitionIn,
             RuntimeEventType::CognitionOut,

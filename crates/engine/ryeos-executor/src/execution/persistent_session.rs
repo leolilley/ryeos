@@ -4114,7 +4114,9 @@ fn spawn_capsule_process_held(
         leases.extend(evidence_leases);
     }
     let source = if state.isolation.is_enforced() {
-        super::source_closure::bind_source(state, &resolution, workspace, source_placement)?
+        // Enforced sessions place source in the execution runtime, which has
+        // no copy-on-write base and so declares no placeholder.
+        super::source_closure::bind_source(state, &resolution, workspace, source_placement, None)?
     } else {
         super::source_closure::bind_source_in_private_workspace_with_budget(
             state,
@@ -4604,6 +4606,9 @@ pub fn start_exclusive_capsule(
     // Reuse root admission, not a synthetic worker thread or another registry.
     // Both current LaunchOwner and exact mount incarnation are checked before
     // any realization preparation or subprocess contact can use this view.
+    // A live session runs in the operator's checkout and borrows no bound
+    // workspace. An enforced session binds its source in the execution
+    // runtime, never in the project, so it declares no overlay placeholders.
     let workspace_view = if live_access.is_some() {
         None
     } else {
@@ -4611,6 +4616,7 @@ pub fn start_exclusive_capsule(
             state,
             Some(&workspace_lifeline),
             &identity.placement_thread_id,
+            &[],
         )?
     };
     let owned_external_workspace = (capsule.external_candidate.is_some()

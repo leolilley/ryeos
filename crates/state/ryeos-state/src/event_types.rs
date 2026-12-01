@@ -89,6 +89,10 @@ event_types! {
     /// RyeOS; whether `.ryeos/` was writable; the enclosure; and each signed
     /// `.ryeos/` item that no longer verifies.
     LIVE_SESSION_RECORDED = "live_session_recorded";
+    /// Daemon-authored, once per launched thread, in the commit that attaches
+    /// its admitted launch capsule: `attestation_hash` names the node-signed
+    /// attestation of who launched it, on which backend, under which policy.
+    JOB_ATTESTED = "job_attested";
     THREAD_FACET_SET = "thread_facet_set";
 
     COGNITION_IN = "cognition_in";

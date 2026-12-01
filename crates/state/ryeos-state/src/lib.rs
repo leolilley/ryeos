@@ -24,6 +24,7 @@ pub mod head_advance;
 pub mod head_cache;
 pub mod ignore;
 pub mod immutable_testimony;
+pub mod job_attestation;
 pub mod large_object_store;
 pub mod locators;
 pub mod node_guarantees;

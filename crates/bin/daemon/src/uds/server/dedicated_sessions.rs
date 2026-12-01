@@ -895,6 +895,7 @@ fn create_dedicated_runtime_workspace(
                 base_snapshot: &base_snapshot,
                 project_path: &layout.project,
                 mount_identity: None,
+                declared_placeholders: &[],
             },
             &|held| {
                 let identity = ryeos_app::process::execution_process_identity_from_lillux(
