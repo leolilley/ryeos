@@ -1,18 +1,24 @@
 //! Accept one signed qualification testimony from an authenticated origin
 //! operator.
 //!
-//! The caller is authenticated exactly as a product push is. The submitting
-//! key is the only authentication: the testimony may have been carried here
-//! offline, so nothing in the body names the caller. The acceptance core runs
-//! under the authenticated operator as owner and the origin key pinned for the
-//! authenticated site. The call is idempotent.
+//! The caller is authenticated exactly as a product push is; that decides who
+//! may deliver. The testimony may have been carried here offline, so nothing
+//! in the body names the caller. When the applied node policy generation names
+//! the testimony exactly, it is accepted on that generation's word with the
+//! keys the generation pins, and the caller is only logged. Otherwise the
+//! acceptance core runs under the authenticated operator as owner and the
+//! origin key pinned for the authenticated site. A testimony the generation
+//! names but refuses is refused; it is never retried under the operator. The
+//! call is idempotent.
 
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::typed_refusal;
-use ryeos_app::operator_external_content::qualification_testimony::accept_testimony_for_owner;
+use ryeos_app::operator_external_content::qualification_testimony::{
+    ProfileTestimonyAcceptance, accept_testimony_for_owner, accept_testimony_under_profile,
+};
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_state::objects::Attestation;
@@ -53,13 +59,22 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     let authority = authenticate_push_origin(&state, &ctx)?;
     let testimony = req.attestation()?;
     tokio::task::spawn_blocking(move || {
-        let accepted = accept_testimony_for_owner(
+        let now = lillux::time::iso8601_now();
+        let accepted = match accept_testimony_under_profile(
             &state,
+            testimony.clone(),
             &authority.owner_principal,
-            &authority.origin_key,
-            testimony,
-            &lillux::time::iso8601_now(),
-        )?;
+            &now,
+        )? {
+            ProfileTestimonyAcceptance::Accepted(accepted) => accepted,
+            ProfileTestimonyAcceptance::NoProfileEntry => accept_testimony_for_owner(
+                &state,
+                &authority.owner_principal,
+                &authority.origin_key,
+                testimony,
+                &now,
+            )?,
+        };
         Ok(serde_json::json!({
             "testimony_hash": accepted.testimony_hash,
             "acceptance_hash": accepted.acceptance_hash,

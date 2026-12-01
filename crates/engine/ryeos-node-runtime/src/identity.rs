@@ -240,7 +240,7 @@ impl NodeIdentity {
     /// supervisor labels, so moving or renaming a host cannot silently change
     /// execution-chain authority.
     pub fn site_id(&self) -> String {
-        format!("site:{}", self.fingerprint)
+        site_id_for_key(&self.verifying_key)
     }
 
     pub fn verifying_key(&self) -> &VerifyingKey {
@@ -366,6 +366,13 @@ pub const FORWARDED_OPERATOR_ATTESTATION_SCOPE: &str = "ryeos.attest.request.for
 /// JSON, signatures, and remote admission claims.
 pub fn validate_canonical_site_id(site_id: &str) -> Result<()> {
     ryeos_engine::principal_contract::validate_canonical_site_id(site_id)
+}
+
+/// The federation site id of the node whose signing key is `node_key`:
+/// `site:` followed by the key's fingerprint. Every node names its own site
+/// this way, so the site a node exports under follows from its key.
+pub fn site_id_for_key(node_key: &VerifyingKey) -> String {
+    format!("site:{}", lillux::crypto::fingerprint(node_key))
 }
 
 /// How a principal is written when it is shown across nodes: its fingerprint

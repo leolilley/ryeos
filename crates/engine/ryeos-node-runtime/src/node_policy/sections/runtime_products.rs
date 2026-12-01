@@ -48,6 +48,13 @@ pub struct RuntimeProductEntry {
     /// The release node operator whose testimony is accepted, and the origin
     /// site that testimony must come from.
     pub attester: RemoteQualificationTrustedAttester,
+    /// The attester's ed25519 public key. It is the only key the testimony
+    /// signature is checked against; its fingerprint is the attester
+    /// principal.
+    pub attester_verifying_key: [u8; 32],
+    /// The origin node's ed25519 public key. It is the only key the embedded
+    /// qualification is checked against; the origin site is derived from it.
+    pub origin_node_verifying_key: [u8; 32],
     pub product: RuntimeProductIdentity,
     pub acceptance_policy_ref: String,
     pub acceptance_policy_digest: String,
@@ -55,14 +62,16 @@ pub struct RuntimeProductEntry {
     pub qualification_policy_digest: String,
 }
 
-/// The exact qualified product a testimony must carry.
+/// The exact qualified product a testimony must carry. The qualification
+/// policy it was judged under is pinned by the entry's
+/// `qualification_policy_ref` and digest; `relationship` is the product
+/// relationship the runtime's slot must declare to be filled by it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeProductIdentity {
     pub witness_hash: String,
     pub qualification_hash: String,
     pub relationship: String,
-    pub qualification_policy: String,
 }
 
 impl RuntimeProductsPolicy {
@@ -105,6 +114,16 @@ impl RuntimeProductsPolicy {
 }
 
 impl RuntimeProductEntry {
+    pub fn attester_key(&self) -> anyhow::Result<lillux::crypto::VerifyingKey> {
+        lillux::crypto::VerifyingKey::from_bytes(&self.attester_verifying_key)
+            .context("runtime product attester key is not an ed25519 public key")
+    }
+
+    pub fn origin_node_key(&self) -> anyhow::Result<lillux::crypto::VerifyingKey> {
+        lillux::crypto::VerifyingKey::from_bytes(&self.origin_node_verifying_key)
+            .context("runtime product origin node key is not an ed25519 public key")
+    }
+
     fn validate(&self) -> anyhow::Result<()> {
         validate_canonical_unsuffixed_ref("runtime product runtime", &self.runtime_item_ref)?;
         let runtime = CanonicalRef::parse(&self.runtime_item_ref)
@@ -122,16 +141,22 @@ impl RuntimeProductEntry {
             .strip_prefix("fp:")
             .context("runtime product attester must be an exact fingerprint principal")?;
         validate_hash(attester, "runtime product attester fingerprint")?;
+        let attester_key = self.attester_key()?;
+        if lillux::crypto::fingerprint(&attester_key) != attester {
+            bail!("runtime product attester key is not the attester principal's key");
+        }
         crate::identity::validate_canonical_site_id(&self.attester.origin_site_id)
             .context("runtime product attester origin site")?;
+        let origin_node_key = self.origin_node_key()?;
+        if crate::identity::site_id_for_key(&origin_node_key) != self.attester.origin_site_id {
+            bail!("runtime product origin node key is not the origin site's node key");
+        }
         validate_hash(&self.product.witness_hash, "runtime product witness hash")?;
         validate_hash(
             &self.product.qualification_hash,
             "runtime product qualification hash",
         )?;
         validate_name(&self.product.relationship).context("runtime product relationship")?;
-        validate_name(&self.product.qualification_policy)
-            .context("runtime product qualification policy")?;
         validate_config_ref(
             "runtime product acceptance policy",
             &self.acceptance_policy_ref,
@@ -201,19 +226,26 @@ mod tests {
             .clone())
     }
 
+    fn key(seed: u8) -> lillux::crypto::VerifyingKey {
+        lillux::crypto::SigningKey::from_bytes(&[seed; 32]).verifying_key()
+    }
+
     fn entry(slot_id: &str) -> Value {
+        let attester = key(7);
+        let origin_node = key(9);
         serde_json::json!({
             "runtime_item_ref": "tool:ryeos/core/runtimes/python/function",
             "slot_id": slot_id,
             "attester": {
-                "principal": format!("fp:{}", "a".repeat(64)),
-                "origin_site_id": "site:release",
+                "principal": format!("fp:{}", lillux::crypto::fingerprint(&attester)),
+                "origin_site_id": crate::identity::site_id_for_key(&origin_node),
             },
+            "attester_verifying_key": attester.to_bytes(),
+            "origin_node_verifying_key": origin_node.to_bytes(),
             "product": {
                 "witness_hash": "b".repeat(64),
                 "qualification_hash": "c".repeat(64),
                 "relationship": "runtime_to_qualified_runtime",
-                "qualification_policy": "gnu-python",
             },
             "acceptance_policy_ref": "config:ryeos/core/acceptance/python",
             "acceptance_policy_digest": "d".repeat(64),
@@ -232,7 +264,6 @@ mod tests {
         let found = compiled
             .entry_for("tool:ryeos/core/runtimes/python/function", "python")
             .unwrap();
-        assert_eq!(found.product.qualification_policy, "gnu-python");
         assert!(
             compiled
                 .entry_for("tool:ryeos/core/runtimes/python/function", "other")
@@ -247,6 +278,36 @@ mod tests {
         assert!(compiled.entries.is_empty());
         // There is no code default: the body must state its entries.
         assert!(parse(serde_json::json!({"schema": 1})).is_err());
+    }
+
+    #[test]
+    fn the_pinned_keys_must_be_the_attester_and_the_origin_site() {
+        let good = entry("python");
+        let compiled = parse(policy(vec![good.clone()])).unwrap();
+        let found = &compiled.entries[0];
+        assert_eq!(found.attester_key().unwrap(), key(7));
+        assert_eq!(found.origin_node_key().unwrap(), key(9));
+
+        // Another valid key for the attester or the origin node is refused.
+        let mut other_attester = good.clone();
+        other_attester["attester_verifying_key"] = serde_json::json!(key(8).to_bytes());
+        assert!(parse(policy(vec![other_attester])).is_err());
+        let mut other_origin = good.clone();
+        other_origin["origin_node_verifying_key"] = serde_json::json!(key(8).to_bytes());
+        assert!(parse(policy(vec![other_origin])).is_err());
+        // A site that is not derived from the origin node key is refused.
+        let mut named_site = good.clone();
+        named_site["attester"]["origin_site_id"] = Value::String("site:release".into());
+        assert!(parse(policy(vec![named_site])).is_err());
+        // Keys are exactly 32 bytes and required.
+        let mut short = good.clone();
+        short["attester_verifying_key"] = serde_json::json!([1u8; 31]);
+        assert!(parse(policy(vec![short])).is_err());
+        for field in ["attester_verifying_key", "origin_node_verifying_key"] {
+            let mut missing = good.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(parse(policy(vec![missing])).is_err(), "{field}");
+        }
     }
 
     #[test]
@@ -296,7 +357,6 @@ mod tests {
             ),
             ("/qualification_policy_ref", "config:"),
             ("/product/relationship", ""),
-            ("/product/qualification_policy", "GNU Python"),
             ("/slot_id", "Python"),
             ("/attester/origin_site_id", "release"),
         ] {

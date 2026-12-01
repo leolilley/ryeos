@@ -21,6 +21,9 @@
 use anyhow::{Context as _, bail, ensure};
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 use ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy;
+use ryeos_node_runtime::node_policy::sections::runtime_products::{
+    RuntimeProductEntry, RuntimeProductsPolicy,
+};
 use ryeos_node_runtime::operator_identity::OperatorPublicIdentity;
 use ryeos_state::external_content::products::composition::{
     AdmittedProductQualification, ProductRelationship, ProductRelationshipQualification,
@@ -36,9 +39,11 @@ use ryeos_state::external_content::products::qualification_testimony::{
     MAX_REMOTE_QUALIFICATION_ACCEPTANCE_EVIDENCE_BYTES,
     MAX_REMOTE_QUALIFICATION_TESTIMONY_AGE_SECONDS, QualificationLane,
     REMOTE_QUALIFICATION_ACCEPTANCE_CLAIM, REMOTE_QUALIFICATION_ACCEPTANCE_EVIDENCE_SCHEMA,
-    REMOTE_QUALIFICATION_ACCEPTANCE_POLICY, REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACE,
-    RemoteQualificationAcceptanceEvidence, RemoteQualificationAcceptanceIssuer,
-    RemoteQualificationAcceptancePolicy, RemoteQualificationAcceptanceSuperseded,
+    REMOTE_QUALIFICATION_ACCEPTANCE_POLICY,
+    REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_HEAD_NAMESPACE,
+    REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACE, RemoteQualificationAcceptanceEvidence,
+    RemoteQualificationAcceptanceIssuer, RemoteQualificationAcceptancePolicy,
+    RemoteQualificationAcceptanceSuperseded, RemoteQualificationAcceptanceTombstone,
     RemoteQualificationEvidence, RemoteQualificationTestimonyBody,
     VerifiedRemoteQualificationTestimony, admit, verify_remote_qualification_testimony,
 };
@@ -648,12 +653,333 @@ pub fn accept_testimony_for_owner(
         verified.evidence.owner_principal() == owner_principal,
         "remote qualification belongs to another owner"
     );
-    let policy = resolve_acceptance_policy(state, &verified.body.acceptance_policy_ref)?;
-    policy.require_lane(verified.lane())?;
-    let origin_policy =
-        resolve_current_bundle_qualification_policy(state, &policy.qualification_policy_ref)?;
-    require_origin_policy(&verified.evidence, &origin_policy, &policy.required_claims)?;
+    let policies = resolve_admitting_policies(state, &verified, None)?;
+    admit_and_publish_acceptance(
+        state,
+        AcceptanceAdmission {
+            verified,
+            policies,
+            owner_principal,
+            attester_key: &grant.key,
+            origin_node_key,
+            origin_site_id: &grant.origin_site_id,
+            release_tombstone_key: None,
+            issuer: RemoteQualificationAcceptanceIssuer::Operator {
+                principal: owner_principal.to_owned(),
+            },
+        },
+        now,
+    )
+}
 
+/// What [`accept_testimony_under_profile`] did with one testimony.
+#[derive(Debug, Clone)]
+pub enum ProfileTestimonyAcceptance {
+    /// The applied node policy generation named this testimony exactly and it
+    /// was accepted on that generation's word.
+    Accepted(TestimonyAcceptance),
+    /// No `runtime_products` entry of the applied generation names this
+    /// testimony exactly. Nothing was verified or written; the caller
+    /// decides whether another authority may accept it.
+    NoProfileEntry,
+}
+
+/// Controller side, blocking. Accept a testimony on the word of the applied
+/// node policy generation: one of its `runtime_products` entries must name
+/// the testimony's attester, origin site and product exactly. The entry is
+/// the pin. Its two keys are the only keys the testimony is verified with,
+/// and no remote grant or remote pin is read. A key the node's trust registry
+/// has revoked, or a release tombstone for the coordinate, attester and
+/// origin site, refuses it. The acceptance and qualification policies must
+/// still resolve to the digests the entry names, and then admission, the
+/// received-product join and publication are exactly the operator path's.
+///
+/// `deliverer` is the authenticated caller that carried the testimony here.
+/// It grants nothing and is only logged.
+pub fn accept_testimony_under_profile(
+    state: &AppState,
+    testimony: Attestation,
+    deliverer: &str,
+    now: &str,
+) -> anyhow::Result<ProfileTestimonyAcceptance> {
+    let runtime_products = state.node_policy.require::<RuntimeProductsPolicy>()?;
+    let Some(entry) = profile_entry_for_testimony(runtime_products, &testimony)? else {
+        return Ok(ProfileTestimonyAcceptance::NoProfileEntry);
+    };
+    let generation_digest = state.node_policy.generation_digest().to_owned();
+    require_unguarded_resolution("remote qualification testimony acceptance")?;
+    let attester_key = entry.attester_key()?;
+    let origin_node_key = entry.origin_node_key()?;
+    let verified =
+        verify_remote_qualification_testimony(&testimony, &attester_key, &origin_node_key)?;
+    require_profile_entry_match(entry, &verified)?;
+    require_unrevoked_profile_keys(&state.engine.trust_store, entry)?;
+    let tombstone_key = RemoteQualificationAcceptanceTombstone::key(
+        &verified.coordinate_id,
+        &entry.attester.principal,
+        &entry.attester.origin_site_id,
+    )?;
+    require_no_release_tombstone(state, &tombstone_key)?;
+    ensure!(
+        verified.evidence.owner_principal() == entry.attester.principal,
+        "remote qualification belongs to another owner"
+    );
+    let policies = resolve_admitting_policies(
+        state,
+        &verified,
+        Some(PinnedPolicyDigests {
+            acceptance: &entry.acceptance_policy_digest,
+            qualification: &entry.qualification_policy_digest,
+        }),
+    )?;
+    tracing::info!(
+        deliverer,
+        attester = %entry.attester.principal,
+        origin_site = %entry.attester.origin_site_id,
+        coordinate = %verified.coordinate_id,
+        generation = %generation_digest,
+        "accepting remote qualification testimony on the applied node policy generation"
+    );
+    let accepted = admit_and_publish_acceptance(
+        state,
+        AcceptanceAdmission {
+            verified,
+            policies,
+            owner_principal: &entry.attester.principal,
+            attester_key: &attester_key,
+            origin_node_key: &origin_node_key,
+            origin_site_id: &entry.attester.origin_site_id,
+            release_tombstone_key: Some(&tombstone_key),
+            issuer: RemoteQualificationAcceptanceIssuer::ProfileGeneration {
+                generation_digest,
+                attester_principal: entry.attester.principal.clone(),
+            },
+        },
+        now,
+    )?;
+    Ok(ProfileTestimonyAcceptance::Accepted(accepted))
+}
+
+/// The one `runtime_products` entry that names this testimony exactly, read
+/// from the testimony's own body before any signature is checked. A body that
+/// does not decode matches nothing. Entries for different slots may name the
+/// same product; they must then pin the same policies, or the profile is
+/// ambiguous and refused.
+fn profile_entry_for_testimony<'a>(
+    policy: &'a RuntimeProductsPolicy,
+    testimony: &Attestation,
+) -> anyhow::Result<Option<&'a RuntimeProductEntry>> {
+    if policy.entries.is_empty() {
+        return Ok(None);
+    }
+    let Ok(body) = RemoteQualificationTestimonyBody::from_value(&testimony.evidence) else {
+        return Ok(None);
+    };
+    if body.lane != QualificationLane::Product {
+        return Ok(None);
+    }
+    let Ok(evidence) =
+        ProductQualificationEvidence::from_attestation(&body.qualification_attestation)
+    else {
+        return Ok(None);
+    };
+    let mut matching = policy
+        .entries
+        .iter()
+        .filter(|entry| profile_entry_matches(entry, &testimony.issuer, &body, &evidence));
+    let Some(first) = matching.next() else {
+        return Ok(None);
+    };
+    for other in matching {
+        ensure!(
+            other.acceptance_policy_digest == first.acceptance_policy_digest
+                && other.qualification_policy_digest == first.qualification_policy_digest,
+            "node runtime_products entries for `{}` and `{}` name the same testimony under different policy digests",
+            first.slot_id,
+            other.slot_id
+        );
+    }
+    Ok(Some(first))
+}
+
+/// Exact match of one entry against a product-lane testimony: the attester
+/// and its origin site, the qualified witness and qualification, and the
+/// acceptance and qualification policy refs.
+fn profile_entry_matches(
+    entry: &RuntimeProductEntry,
+    testimony_issuer: &str,
+    body: &RemoteQualificationTestimonyBody,
+    evidence: &ProductQualificationEvidence,
+) -> bool {
+    body.lane == QualificationLane::Product
+        && entry.attester.principal == testimony_issuer
+        && entry.attester.origin_site_id == body.origin_site_id
+        && entry.product.witness_hash == evidence.product_witness_hash
+        && entry.product.qualification_hash == body.qualification_attestation_hash
+        && entry.acceptance_policy_ref == body.acceptance_policy_ref
+        && entry.qualification_policy_ref == evidence.policy_source.canonical_ref
+}
+
+/// The entry was chosen from the unverified body; the verified testimony must
+/// still be exactly what it names.
+fn require_profile_entry_match(
+    entry: &RuntimeProductEntry,
+    verified: &VerifiedRemoteQualificationTestimony,
+) -> anyhow::Result<()> {
+    ensure!(
+        profile_entry_matches(
+            entry,
+            &verified.testimony.issuer,
+            &verified.body,
+            verified.evidence.product()?,
+        ),
+        "verified remote qualification testimony differs from the node runtime_products entry"
+    );
+    Ok(())
+}
+
+/// Neither the attester key nor the origin node key the entry pins may be
+/// revoked in this node's trust registry. A key the registry does not hold
+/// is not revoked.
+fn require_unrevoked_profile_keys(
+    trust_store: &ryeos_engine::trust::TrustStore,
+    entry: &RuntimeProductEntry,
+) -> anyhow::Result<()> {
+    for (label, key) in [
+        ("attester", entry.attester_key()?),
+        ("origin node", entry.origin_node_key()?),
+    ] {
+        let fingerprint = lillux::crypto::fingerprint(&key);
+        if trust_store
+            .signer(&fingerprint)
+            .is_some_and(|record| record.status == ryeos_engine::trust::SignerStatus::Revoked)
+        {
+            bail!(
+                "remote qualification {label} key {fingerprint} is revoked in this node's trust registry"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// An operator released this coordinate from this attester and origin site;
+/// no profile generation may admit it again.
+fn require_no_release_tombstone(state: &AppState, tombstone_key: &str) -> anyhow::Result<()> {
+    let tombstone = state.state_store.with_state_db(|db| {
+        db.read_generic_head_ref(
+            REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_HEAD_NAMESPACE,
+            tombstone_key,
+        )
+    })?;
+    ensure!(
+        tombstone.is_none(),
+        "an operator released this remote qualification coordinate from this attester and origin site; only an operator acceptance can admit it again"
+    );
+    Ok(())
+}
+
+/// Digests a profile entry pins for the policies a testimony is judged under.
+struct PinnedPolicyDigests<'a> {
+    acceptance: &'a str,
+    qualification: &'a str,
+}
+
+struct AdmittingPolicies {
+    acceptance: RemoteQualificationAcceptancePolicy,
+    acceptance_digest: String,
+}
+
+/// Resolve the receiver's acceptance policy and the origin's qualification
+/// policy for a verified testimony and require the testimony to fit them.
+/// When `pinned` is given, each policy must resolve to exactly the pinned
+/// digest. Runs handler processes, so it must be called unguarded.
+fn resolve_admitting_policies(
+    state: &AppState,
+    verified: &VerifiedRemoteQualificationTestimony,
+    pinned: Option<PinnedPolicyDigests<'_>>,
+) -> anyhow::Result<AdmittingPolicies> {
+    let acceptance = resolve_acceptance_policy(state, &verified.body.acceptance_policy_ref)?;
+    let acceptance_digest = acceptance.digest()?;
+    if let Some(pinned) = &pinned {
+        require_pinned_policy_digest(
+            "remote qualification acceptance policy",
+            &acceptance_digest,
+            pinned.acceptance,
+        )?;
+    }
+    acceptance.require_lane(verified.lane())?;
+    let origin_policy =
+        resolve_current_bundle_qualification_policy(state, &acceptance.qualification_policy_ref)?;
+    if let Some(pinned) = &pinned {
+        require_pinned_policy_digest(
+            "remote qualification policy",
+            &qualification_policy_digest(&origin_policy)?,
+            pinned.qualification,
+        )?;
+    }
+    require_origin_policy(
+        &verified.evidence,
+        &origin_policy,
+        &acceptance.required_claims,
+    )?;
+    Ok(AdmittingPolicies {
+        acceptance,
+        acceptance_digest,
+    })
+}
+
+fn require_pinned_policy_digest(label: &str, resolved: &str, pinned: &str) -> anyhow::Result<()> {
+    ensure!(
+        resolved == pinned,
+        "{label} resolves to digest {resolved}, not the digest {pinned} the node runtime_products entry pins"
+    );
+    Ok(())
+}
+
+/// The digest a profile pins a qualification policy by: the canonical digest
+/// of the resolved policy source, as a qualification coordinate records it.
+fn qualification_policy_digest(
+    source: &ProductQualificationPolicySource,
+) -> anyhow::Result<String> {
+    canonical_value_digest(&serde_json::to_value(source)?)
+}
+
+/// One verified testimony, its resolved policies and the authority the
+/// acceptance is recorded under.
+struct AcceptanceAdmission<'a> {
+    verified: VerifiedRemoteQualificationTestimony,
+    policies: AdmittingPolicies,
+    /// The attester, as the owner of the received product and qualification.
+    owner_principal: &'a str,
+    attester_key: &'a lillux::crypto::VerifyingKey,
+    origin_node_key: &'a lillux::crypto::VerifyingKey,
+    /// The origin site the issuing authority binds the attester to.
+    origin_site_id: &'a str,
+    /// Checked again under the state guard, just before publication.
+    release_tombstone_key: Option<&'a str>,
+    issuer: RemoteQualificationAcceptanceIssuer,
+}
+
+/// Join the received product, admit the testimony under the resolved policy
+/// and publish the node-signed acceptance at its coordinate. The acceptance is
+/// idempotent per coordinate and a contradicting head is refused.
+fn admit_and_publish_acceptance(
+    state: &AppState,
+    admission: AcceptanceAdmission<'_>,
+    now: &str,
+) -> anyhow::Result<TestimonyAcceptance> {
+    let AcceptanceAdmission {
+        verified,
+        policies,
+        owner_principal,
+        attester_key,
+        origin_node_key,
+        origin_site_id,
+        release_tombstone_key,
+        issuer,
+    } = admission;
+    let policy = policies.acceptance;
+    let testimony = &verified.testimony;
     let limits = closure_limits(state)?;
     let authority = state.state_store.pinned_state_authority()?;
     let guard = authority.acquire_shared_guard()?;
@@ -691,7 +1017,7 @@ pub fn accept_testimony_for_owner(
         &policy,
         &verified.body.acceptance_policy_ref,
         &verified,
-        &grant.origin_site_id,
+        origin_site_id,
         &policy.qualification_policy_ref,
         &policy.required_claims,
         now,
@@ -703,15 +1029,13 @@ pub fn accept_testimony_for_owner(
         testimony: testimony.clone(),
         product_source,
         acceptance_policy_ref: verified.body.acceptance_policy_ref.clone(),
-        acceptance_policy_digest: policy.digest()?,
-        attester_verifying_key: grant.key.to_bytes(),
+        acceptance_policy_digest: policies.acceptance_digest,
+        attester_verifying_key: attester_key.to_bytes(),
         origin_node_verifying_key: origin_node_key.to_bytes(),
         accepted_claims: accepted.claims.clone(),
         rederived: verified.lane().rederived(),
         asserted: verified.lane().asserted(),
-        issuer: RemoteQualificationAcceptanceIssuer::Operator {
-            principal: owner_principal.to_owned(),
-        },
+        issuer,
     };
     evidence.validate()?;
     let signer = crate::state_store::NodeIdentitySigner::from_identity(&state.identity);
@@ -725,6 +1049,9 @@ pub fn accept_testimony_for_owner(
     )
     .sign(&signer)?;
 
+    if let Some(tombstone_key) = release_tombstone_key {
+        require_no_release_tombstone(state, tombstone_key)?;
+    }
     let node_key = *state.identity.verifying_key();
     // A coordinate is accepted once. A testimony signed again for it, or the
     // same testimony under an edited policy, is refused here with the
@@ -1675,6 +2002,11 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
+        fixture_at("origin-site")
+    }
+
+    /// The fixture testimony from the origin site `site`.
+    fn fixture_at(site: &str) -> Fixture {
         let attester = KeySigner::new(7);
         let origin_node = KeySigner::new(9);
         let receiver = KeySigner::new(11);
@@ -1701,7 +2033,7 @@ mod tests {
             .unwrap();
         let body = RemoteQualificationTestimonyBody::new_product(
             qualification,
-            "origin-site".into(),
+            site.into(),
             ACCEPTANCE_REF.into(),
         )
         .unwrap();
@@ -2199,6 +2531,255 @@ mod tests {
         let error =
             require_testimony_consumer_content(verified.evidence.product().unwrap()).unwrap_err();
         assert!(error.to_string().contains("no consumer content"));
+    }
+
+    /// The fixture testimony from the origin site its origin node key names,
+    /// and the one runtime_products entry that names it exactly.
+    fn profile_fixture() -> (Fixture, RuntimeProductEntry) {
+        let origin_site =
+            ryeos_node_runtime::identity::site_id_for_key(&KeySigner::new(9).verifying_key());
+        let f = fixture_at(&origin_site);
+        let verified = f.evidence.verify().unwrap();
+        let evidence = verified.evidence.product().unwrap();
+        let entry = RuntimeProductEntry {
+            runtime_item_ref: "tool:fixtures/runtimes/python".into(),
+            slot_id: "runtime".into(),
+            attester: ryeos_state::external_content::products::qualification_testimony::RemoteQualificationTrustedAttester {
+                principal: format!("fp:{}", f.attester.fingerprint()),
+                origin_site_id: origin_site,
+            },
+            attester_verifying_key: f.attester.verifying_key().to_bytes(),
+            origin_node_verifying_key: f.origin_node.verifying_key().to_bytes(),
+            product: ryeos_node_runtime::node_policy::sections::runtime_products::RuntimeProductIdentity {
+                witness_hash: evidence.product_witness_hash.clone(),
+                qualification_hash: verified.body.qualification_attestation_hash.clone(),
+                relationship: "runtime_to_worker".into(),
+            },
+            acceptance_policy_ref: ACCEPTANCE_REF.into(),
+            acceptance_policy_digest: "d".repeat(64),
+            qualification_policy_ref: evidence.policy_source.canonical_ref.clone(),
+            qualification_policy_digest: qualification_policy_digest(&evidence.policy_source)
+                .unwrap(),
+        };
+        profile_policy(vec![entry.clone()]).validate().unwrap();
+        (f, entry)
+    }
+
+    fn profile_policy(entries: Vec<RuntimeProductEntry>) -> RuntimeProductsPolicy {
+        RuntimeProductsPolicy { schema: 1, entries }
+    }
+
+    /// Apply a node policy generation whose runtime_products names `entries`.
+    fn apply_profile(state: &mut AppState, entries: Vec<RuntimeProductEntry>) {
+        state.node_policy = Arc::new(
+            ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![Arc::new(
+                profile_policy(entries),
+            )]),
+        );
+    }
+
+    #[test]
+    fn an_exact_profile_entry_is_found_and_accepts_under_its_generation() {
+        let (f, entry) = profile_fixture();
+        let policy = profile_policy(vec![entry.clone()]);
+        let found = profile_entry_for_testimony(&policy, &f.testimony)
+            .unwrap()
+            .expect("the entry names the testimony exactly");
+        assert_eq!(found, &entry);
+        // The entry's keys are the only keys the testimony is verified with.
+        let verified = verify_remote_qualification_testimony(
+            &f.testimony,
+            &found.attester_key().unwrap(),
+            &found.origin_node_key().unwrap(),
+        )
+        .unwrap();
+        require_profile_entry_match(found, &verified).unwrap();
+        require_unrevoked_profile_keys(&ryeos_engine::trust::TrustStore::empty(), found).unwrap();
+        require_pinned_policy_digest(
+            "remote qualification policy",
+            &qualification_policy_digest(verified.evidence.policy_source()).unwrap(),
+            &found.qualification_policy_digest,
+        )
+        .unwrap();
+        // The acceptance it records names the generation and the entry's keys.
+        let mut evidence = f.evidence.clone();
+        evidence.attester_verifying_key = found.attester_verifying_key;
+        evidence.origin_node_verifying_key = found.origin_node_verifying_key;
+        evidence.issuer = RemoteQualificationAcceptanceIssuer::ProfileGeneration {
+            generation_digest: "f".repeat(64),
+            attester_principal: found.attester.principal.clone(),
+        };
+        let attestation = Attestation::unsigned(
+            f.testimony.subject_hash.clone(),
+            REMOTE_QUALIFICATION_ACCEPTANCE_CLAIM.into(),
+            REMOTE_QUALIFICATION_ACCEPTANCE_POLICY.into(),
+            "2026-10-22T00:00:00Z".into(),
+            f.testimony.expires_at.clone(),
+            serde_json::to_value(&evidence).unwrap(),
+        )
+        .sign(&f.receiver)
+        .unwrap();
+        let loaded =
+            verify_acceptance_attestation(&attestation, &f.receiver.verifying_key()).unwrap();
+        assert_eq!(loaded.evidence.issuer.kind(), "profile_generation");
+        assert_eq!(loaded.verified.testimony, f.testimony);
+    }
+
+    #[test]
+    fn one_differing_field_is_no_profile_entry() {
+        let (f, entry) = profile_fixture();
+        let other_principal = format!("fp:{}", KeySigner::new(8).fingerprint());
+        let mutations: Vec<Box<dyn Fn(&mut RuntimeProductEntry)>> = vec![
+            Box::new(|entry: &mut RuntimeProductEntry| {
+                entry.product.qualification_hash = "1".repeat(64)
+            }),
+            Box::new(|entry: &mut RuntimeProductEntry| entry.product.witness_hash = "2".repeat(64)),
+            Box::new(|entry: &mut RuntimeProductEntry| {
+                entry.acceptance_policy_ref = "config:fixtures/other".into()
+            }),
+            Box::new(|entry: &mut RuntimeProductEntry| {
+                entry.qualification_policy_ref = "config:fixtures/other".into()
+            }),
+            Box::new(|entry: &mut RuntimeProductEntry| {
+                entry.attester.origin_site_id = "site:other".into()
+            }),
+            Box::new(move |entry: &mut RuntimeProductEntry| {
+                entry.attester.principal = other_principal.clone()
+            }),
+        ];
+        for (index, mutate) in mutations.iter().enumerate() {
+            let mut differing = entry.clone();
+            mutate(&mut differing);
+            let policy = profile_policy(vec![differing]);
+            assert!(
+                profile_entry_for_testimony(&policy, &f.testimony)
+                    .unwrap()
+                    .is_none(),
+                "mutation {index}"
+            );
+        }
+        assert!(
+            profile_entry_for_testimony(&profile_policy(Vec::new()), &f.testimony)
+                .unwrap()
+                .is_none()
+        );
+
+        // Through the acceptance itself: nothing is read or refused, so the
+        // caller may fall back to the operator path.
+        let mut differing = entry;
+        differing.product.qualification_hash = "1".repeat(64);
+        let root = tempfile::tempdir().unwrap();
+        let (_owner, mut state) = crate::state::test_support::build(root.path()).unwrap();
+        apply_profile(&mut state, vec![differing]);
+        let outcome = accept_testimony_under_profile(
+            &state,
+            f.testimony,
+            "fp:deliverer",
+            "2026-10-22T00:00:00Z",
+        )
+        .unwrap();
+        assert!(matches!(
+            outcome,
+            ProfileTestimonyAcceptance::NoProfileEntry
+        ));
+    }
+
+    #[test]
+    fn a_revoked_attester_or_origin_node_key_refuses() {
+        use ryeos_engine::trust::{
+            SignerRecord, SignerRole, SignerScope, SignerStatus, TrustStore,
+        };
+        let (_f, entry) = profile_fixture();
+        let node = KeySigner::new(11).verifying_key();
+        let record = |key: &lillux::crypto::VerifyingKey, status| {
+            SignerRecord::new(
+                key,
+                "profile-test",
+                SignerRole::ProjectAuthor,
+                SignerScope::authoring_default(),
+                status,
+            )
+        };
+        let attester = entry.attester_key().unwrap();
+        let origin_node = entry.origin_node_key().unwrap();
+        let active =
+            TrustStore::from_registry(node, vec![record(&attester, SignerStatus::Active)]).unwrap();
+        require_unrevoked_profile_keys(&active, &entry).unwrap();
+        let revoked_attester =
+            TrustStore::from_registry(node, vec![record(&attester, SignerStatus::Revoked)])
+                .unwrap();
+        let error = require_unrevoked_profile_keys(&revoked_attester, &entry).unwrap_err();
+        assert!(error.to_string().contains("attester key"), "{error}");
+        let revoked_origin =
+            TrustStore::from_registry(node, vec![record(&origin_node, SignerStatus::Revoked)])
+                .unwrap();
+        let error = require_unrevoked_profile_keys(&revoked_origin, &entry).unwrap_err();
+        assert!(error.to_string().contains("origin node key"), "{error}");
+    }
+
+    #[test]
+    fn a_release_tombstone_refuses_the_profile_path() {
+        let (f, entry) = profile_fixture();
+        let root = tempfile::tempdir().unwrap();
+        let (_owner, mut state) = crate::state::test_support::build(root.path()).unwrap();
+        apply_profile(&mut state, vec![entry.clone()]);
+        let coordinate = f.evidence.verify().unwrap().coordinate_id;
+        let key = RemoteQualificationAcceptanceTombstone::key(
+            &coordinate,
+            &entry.attester.principal,
+            &entry.attester.origin_site_id,
+        )
+        .unwrap();
+        require_no_release_tombstone(&state, &key).unwrap();
+        {
+            let authority = state.state_store.pinned_state_authority().unwrap();
+            let guard = authority.acquire_shared_guard().unwrap();
+            let signer = crate::state_store::NodeIdentitySigner::from_identity(&state.identity);
+            state
+                .state_store
+                .with_state_db(|db| {
+                    db.write_generic_head_ref(
+                        REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_HEAD_NAMESPACE,
+                        &key,
+                        &"a".repeat(64),
+                        &signer,
+                        &guard,
+                    )
+                })
+                .unwrap();
+        }
+        let error = accept_testimony_under_profile(
+            &state,
+            f.testimony,
+            "fp:deliverer",
+            "2026-10-22T00:00:00Z",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("released"), "{error:#}");
+    }
+
+    #[test]
+    fn a_policy_digest_other_than_the_pinned_one_refuses() {
+        let (f, entry) = profile_fixture();
+        let verified = f.evidence.verify().unwrap();
+        let resolved = qualification_policy_digest(verified.evidence.policy_source()).unwrap();
+        require_pinned_policy_digest("remote qualification policy", &resolved, &resolved).unwrap();
+        let error = require_pinned_policy_digest(
+            "remote qualification acceptance policy",
+            &resolved,
+            &entry.acceptance_policy_digest,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("pins"), "{error}");
+        let mut edited = verified.evidence.policy_source().clone();
+        edited.raw_content_digest = "0".repeat(64);
+        let error = require_pinned_policy_digest(
+            "remote qualification policy",
+            &qualification_policy_digest(&edited).unwrap(),
+            &entry.qualification_policy_digest,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("pins"), "{error}");
     }
 
     #[test]
