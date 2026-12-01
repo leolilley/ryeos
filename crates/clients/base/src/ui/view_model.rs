@@ -1012,6 +1012,9 @@ pub struct RyeOsConsentLabelsVm {
     pub bundle: String,
     pub signer_fingerprint: String,
     pub first_party: String,
+    /// The words for the first-party value itself.
+    pub first_party_yes: String,
+    pub first_party_no: String,
     pub manifest_digest: String,
     pub consent_digest: String,
     pub runtime_authority: String,
@@ -1202,6 +1205,8 @@ pub fn project_consent(response: &Value, withdraw: Option<RyeOsUiIntent>) -> Rye
             bundle: label("bundle"),
             signer_fingerprint: label("signer_fingerprint"),
             first_party: label("first_party"),
+            first_party_yes: label("first_party_yes"),
+            first_party_no: label("first_party_no"),
             manifest_digest: label("manifest_digest"),
             consent_digest: label("consent_digest"),
             runtime_authority: label("runtime_authority"),

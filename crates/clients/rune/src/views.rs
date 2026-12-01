@@ -1217,7 +1217,11 @@ fn consent_view(instance: &RyeOsViewInstanceKey, consent: &RyeOsConsentVm) -> El
                 .w_full(),
         );
     }
-    let first_party = if consent.first_party { "yes" } else { "no" };
+    let first_party = if consent.first_party {
+        &labels.first_party_yes
+    } else {
+        &labels.first_party_no
+    };
     body = body.child(pair_block(
         &[
             (labels.bundle.as_str(), quoted(&consent.bundle), None),
@@ -3611,7 +3615,7 @@ mod tests {
                 "first_party": false,
                 "consent": state,
                 "wording": {"labels": {"bundle": "Program", "withdraw": "Withdraw consent",
-                    "command": "To consent, run this"}},
+                    "command": "To consent, run this", "first_party_no": "Not listed"}},
             }),
             withdraw,
         );
@@ -3633,6 +3637,8 @@ mod tests {
         assert!(says(&rt, "\"demo-world\""), "{:?}", texts(&rt));
         assert!(says(&rt, "\"line\\nfake: field\""), "{:?}", texts(&rt));
         assert!(says(&rt, "\"cap.one\""), "{:?}", texts(&rt));
+        // The first-party value is the node's word for it.
+        assert!(says(&rt, "Not listed"), "{:?}", texts(&rt));
         assert!(says(&rt, &command()), "{:?}", texts(&rt));
         assert!(!texts(&rt).iter().any(|text| text == "Withdraw consent"));
     }

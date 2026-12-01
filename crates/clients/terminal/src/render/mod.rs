@@ -460,7 +460,11 @@ fn consent_lines(consent: &RyeOsConsentVm) -> Vec<String> {
     lines.push(format!(
         "{}: {}",
         labels.first_party,
-        if consent.first_party { "yes" } else { "no" }
+        if consent.first_party {
+            &labels.first_party_yes
+        } else {
+            &labels.first_party_no
+        }
     ));
     lines.push(format!(
         "{}: {}",
