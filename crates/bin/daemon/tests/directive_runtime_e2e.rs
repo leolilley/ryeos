@@ -817,6 +817,163 @@ async fn e2e_directive_operator_follow_up_successor_completes() {
         "successor result must surface the mock's second-turn text `turn two`: {detail:#}"
     );
 
+    // Each launch commit attests its thread once: the root's birth and the
+    // same-node continuation's.
+    assert_one_job_attestation(&h, &first.chain_root_id, &first_id).await;
+    assert_one_job_attestation(&h, &first.chain_root_id, &successor_id).await;
+    // Each attestation verifies against the node's pin, the continuation's
+    // included: its record carries the launch driver the attestation signs.
+    let operator = h.user_key.clone().expect("fast fixture operator key");
+    let node = fixture.node.verifying_key();
+    for thread_id in [&first_id, &successor_id] {
+        let (status, served) = attestation_as(&h, &operator, thread_id).await;
+        assert_eq!(status, reqwest::StatusCode::OK, "{served:#}");
+        let report = verify_served_attestation(&served, &node);
+        assert!(report.verified(), "{thread_id}: {report:#?}");
+    }
+
+    drop(project);
+    drop(mock);
+}
+
+/// The thread's own events carry exactly one `job_attested`, naming its
+/// attestation object.
+async fn assert_one_job_attestation(h: &DaemonHarness, chain_root_id: &str, thread_id: &str) {
+    let events = h
+        .chain_events(chain_root_id)
+        .await
+        .expect("events/chain_replay")
+        .expect("the chain is known");
+    let attested: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|(tid, ty, _)| tid == thread_id && ty == "job_attested")
+        .map(|(_, _, payload)| payload)
+        .collect();
+    assert_eq!(
+        attested.len(),
+        1,
+        "a launched thread carries exactly one job_attested event: {thread_id}: {events:#?}"
+    );
+    assert!(
+        attested[0]
+            .get("attestation_hash")
+            .and_then(|hash| hash.as_str())
+            .is_some_and(|hash| hash.len() == 64),
+        "job_attested names its attestation by hash: {:#}",
+        attested[0]
+    );
+}
+
+/// Runs `ryeos thread verify-attestation` against the harness node and
+/// returns (success, stdout and stderr).
+async fn verify_attestation_cli(
+    h: &DaemonHarness,
+    thread_id: &str,
+    pin: Option<&str>,
+) -> (bool, String) {
+    let mut command = tokio::process::Command::new(common::ryeos_binary());
+    command
+        .args(["thread", "verify-attestation", thread_id])
+        .env("RYEOS_APP_ROOT", &h.state_path)
+        .env("HOME", h.user_space.path())
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null());
+    if let Some(pin) = pin {
+        command.args(["--node", pin]);
+    }
+    let out = command
+        .output()
+        .await
+        .expect("run ryeos thread verify-attestation");
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+// ── Job attestation: a launched thread verifies through the CLI ─────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn e2e_a_launched_directive_verifies_its_job_attestation_against_a_pinned_node() {
+    let mock = MockProvider::start(vec![MockResponse::Text("attested".into())]).await;
+    let mock_url = mock.base_url.clone();
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_mock_provider_bundle(state_path, &mock_url, fixture)
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with mock provider + workflow bundles");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_directive(
+        project.path(),
+        "test/attest",
+        "Say ${inputs.name}.",
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+    let (status, body) = h
+        .post_execute(
+            "directive:test/attest",
+            project.path().to_str().unwrap(),
+            serde_json::json!({"name": "attested"}),
+        )
+        .await
+        .expect("post /execute");
+    assert_eq!(
+        status,
+        reqwest::StatusCode::OK,
+        "the directive runs: {body:#}"
+    );
+    let thread = poll_thread(&h, |t| t.item_ref == "directive:test/attest", true)
+        .await
+        .expect("the launched thread settles");
+    assert_eq!(thread.status, "completed", "{thread:#?}");
+    assert_one_job_attestation(&h, &thread.chain_root_id, &thread.thread_id).await;
+
+    let node_pin = format!(
+        "fp:{}",
+        lillux::crypto::fingerprint(&fixture.node.verifying_key())
+    );
+    let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, Some(&node_pin)).await;
+    assert!(
+        ok,
+        "the attestation verifies against the node's own pin: {text}"
+    );
+    assert!(
+        text.contains("\"verified\": true") || text.contains("\"verified\":true"),
+        "a pinned check reports the attestation verified: {text}"
+    );
+    assert!(
+        text.contains("checked against the pinned node fingerprint"),
+        "{text}"
+    );
+
+    let wrong_pin = format!("fp:{}", "0".repeat(64));
+    let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, Some(&wrong_pin)).await;
+    assert!(!ok, "a pin naming another node fails the command: {text}");
+    assert!(
+        !text.contains("\"verified\": true") && !text.contains("\"verified\":true"),
+        "a pin naming another node never reports the attestation verified (exit ok={ok}): {text}"
+    );
+
+    // With no --node, the pin is the served key only if this node's signer
+    // registry already trusts it; otherwise the report says it proved
+    // consistency only.
+    let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, None).await;
+    assert!(ok, "the statement and the record agree: {text}");
+    assert!(
+        text.contains("checked against the pinned node fingerprint")
+            || text.contains("no pin: this proves only that the statement and the record agree"),
+        "an unpinned check says what it proved: {text}"
+    );
+
     drop(project);
     drop(mock);
 }
@@ -3157,6 +3314,202 @@ async fn e2e_resolution_cache_transparent_across_hit_and_edit() {
     assert!(
         !bodies[2].to_string().contains("MARKER_ALPHA_ONE"),
         "launch 3 must NOT serve the stale v1 resolution"
+    );
+
+    drop(project);
+    drop(mock);
+}
+
+/// A signed `/execute` call as `key`, returning the status and JSON body.
+async fn execute_as(
+    h: &DaemonHarness,
+    key: &SigningKey,
+    body: serde_json::Value,
+) -> (reqwest::StatusCode, serde_json::Value) {
+    let bytes = serde_json::to_vec(&body).unwrap();
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(key, node_key, "POST", "/execute", &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = tokio::time::timeout(std::time::Duration::from_secs(60), request.send())
+        .await
+        .expect("/execute timed out")
+        .expect("/execute send failed");
+    let status = response.status();
+    let value = response.json().await.unwrap_or(serde_json::Value::Null);
+    (status, value)
+}
+
+/// `threads/attestation` for `thread_id`, called as `key`.
+async fn attestation_as(
+    h: &DaemonHarness,
+    key: &SigningKey,
+    thread_id: &str,
+) -> (reqwest::StatusCode, serde_json::Value) {
+    execute_as(
+        h,
+        key,
+        serde_json::json!({
+            "item_ref": "service:threads/attestation",
+            "ref_bindings": {},
+            "parameters": {"thread_id": thread_id},
+            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                ryeos_app::execution_policy::ExecutionResponse::Wait,
+            ),
+        }),
+    )
+    .await
+}
+
+/// The attestation a `threads/attestation` answer carries, checked against
+/// the record it carries and the node's pinned key.
+fn verify_served_attestation(
+    body: &serde_json::Value,
+    node: &lillux::crypto::VerifyingKey,
+) -> ryeos_state::job_attestation::JobAttestationReport {
+    let answer = body.get("result").unwrap_or(body);
+    assert_eq!(answer["attested"], serde_json::json!(true), "{body:#}");
+    let attestation: ryeos_state::objects::Attestation =
+        serde_json::from_value(answer["attestation"].clone())
+            .unwrap_or_else(|error| panic!("a served attestation parses ({error}): {body:#}"));
+    let record = &answer["record"];
+    let text = |name: &str| record[name].as_str().map(str::to_owned);
+    let facts = ryeos_state::job_attestation::JobRecordFacts {
+        thread_id: text("thread_id").expect("record thread_id"),
+        chain_root_id: text("chain_root_id").expect("record chain_root_id"),
+        item_ref: text("item_ref").expect("record item_ref"),
+        requested_by: text("requested_by"),
+        backend_kind: serde_json::from_value(record["backend_kind"].clone()).ok(),
+        admitted_launch_capsule_hash: text("admitted_launch_capsule_hash"),
+        node_policy_generation_digest: None,
+    };
+    let pin = lillux::crypto::fingerprint(node);
+    ryeos_state::job_attestation::verify_job_attestation(&attestation, node, Some(&pin), &facts)
+}
+
+// ── Job attestation: owner-filtered reads for members ──────────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
+    let member_a = SigningKey::from_bytes(&[0x3a_u8; 32]);
+    let member_b = SigningKey::from_bytes(&[0x3b_u8; 32]);
+    let (a_for_plant, b_for_plant) = (member_a.clone(), member_b.clone());
+    let mock = MockProvider::start(vec![MockResponse::Text("member run".into())]).await;
+    let mock_url = mock.base_url.clone();
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            register_mock_provider_bundle(state_path, &mock_url, fixture)?;
+            for key in [&a_for_plant, &b_for_plant] {
+                common::fast_fixture::write_authorized_key_with_scopes(
+                    state_path,
+                    key,
+                    &fixture.node,
+                    &[
+                        "ryeos.execute.*",
+                        ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
+                    ],
+                )?;
+            }
+            Ok(())
+        };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with two member keys");
+    let operator = h.user_key.clone().expect("fast fixture operator key");
+
+    // A launches on a checkout registered to its own owner.
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_directive(
+        project.path(),
+        "test/member_attest",
+        "Say ${inputs.name}.",
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+    h.register_checkout_for_key(&member_a, project.path(), "member-attest-project")
+        .expect("register A's checkout");
+    let (status, body) = execute_as(
+        &h,
+        &member_a,
+        serde_json::json!({
+            "item_ref": "directive:test/member_attest",
+            "ref_bindings": {},
+            "project_path": project.path().to_str().unwrap(),
+            "parameters": {"name": "member"},
+            // A member holds no operator vault capability, so its launch
+            // leaves the operator vault out of the environment.
+            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
+                ryeos_app::execution_policy::ExecutionResponse::Wait,
+            )
+            .exclude_operator_vault(),
+        }),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::OK, "A's launch runs: {body:#}");
+    let thread_id = body
+        .pointer("/thread/thread_id")
+        .and_then(|id| id.as_str())
+        .unwrap_or_else(|| panic!("A's launch names its thread: {body:#}"))
+        .to_owned();
+
+    // A reads its own thread's attestation and it verifies against the
+    // node's pin, as launched by A.
+    let node = fixture.node.verifying_key();
+    let (status, own) = attestation_as(&h, &member_a, &thread_id).await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{own:#}");
+    let report = verify_served_attestation(&own, &node);
+    assert!(report.verified(), "A's attestation verifies: {report:#?}");
+    let answer = own.get("result").unwrap_or(&own);
+    assert_eq!(
+        answer["attestation"]["evidence"]["requested_by"],
+        serde_json::json!(format!(
+            "fp:{}",
+            lillux::crypto::fingerprint(&member_a.verifying_key())
+        )),
+        "the attestation names A as the launcher: {own:#}"
+    );
+
+    // B asking for A's thread gets exactly what B gets for a thread that
+    // does not exist.
+    let (foreign_status, foreign) = attestation_as(&h, &member_b, &thread_id).await;
+    let missing_id = format!("T-{}", "0".repeat(32));
+    let (missing_status, missing) = attestation_as(&h, &member_b, &missing_id).await;
+    assert!(!foreign_status.is_success(), "{foreign:#}");
+    assert_eq!(foreign_status, missing_status, "{foreign:#} / {missing:#}");
+    assert_eq!(
+        foreign.to_string().replace(&thread_id, "<id>"),
+        missing.to_string().replace(&missing_id, "<id>"),
+        "a foreign thread answers as a missing one"
+    );
+    assert!(
+        !foreign.to_string().contains("attestation_hash"),
+        "B learns nothing of A's attestation: {foreign:#}"
+    );
+
+    // The operator reads A's thread's attestation, and it verifies.
+    let (status, by_operator) = attestation_as(&h, &operator, &thread_id).await;
+    assert_eq!(status, reqwest::StatusCode::OK, "{by_operator:#}");
+    assert!(
+        verify_served_attestation(&by_operator, &node).verified(),
+        "{by_operator:#}"
+    );
+    // The operator's read skips only the owner filter: a thread that does not
+    // exist is not found for the operator too.
+    let (status, operator_missing) = attestation_as(&h, &operator, &missing_id).await;
+    assert_eq!(status, missing_status, "{operator_missing:#}");
+    assert_eq!(
+        operator_missing.to_string().replace(&missing_id, "<id>"),
+        missing.to_string().replace(&missing_id, "<id>"),
+        "a missing thread answers the operator as it answers a member"
     );
 
     drop(project);
