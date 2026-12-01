@@ -454,6 +454,8 @@ jobs:
 
       - name: Check gate package selection
         run: python3 -B scripts/test-gate-package-selection.py
+      - name: Check the workspace test archive shard planner
+        run: python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-test-archive-shards.py
 
       - name: Check development registry bootstrap entry
         run: python3 -B scripts/release/test-development-registry.py
@@ -705,6 +707,11 @@ jobs:
       - name: Check Rune JS snippets match the declared list
         run: python3 -I .ryeos/tools/ryeos/development/browser-assets-production/lib/check-rune-snippets.py
 
+      # The packaged bridge sets link targets in the page's mirror: drive the real
+      # `syncA11y` with hostile targets and fail on any that is set or followed.
+      - name: Check the Rune bridge refuses hostile link targets
+        run: python3 -I .ryeos/tools/ryeos/development/browser-assets-production/lib/check-bridge-links.py
+
   secrets:
     name: Secret scan
     needs: [reuse]
@@ -922,6 +929,11 @@ jobs:
     timeout-minutes: 60
     needs: [reuse, classify]
     if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only') }}
+    outputs:
+      # The shard whose archive holds each consumer group's binaries
+      # (runner-host/lib/workspace-archive-groups.json).
+      ui_ignored_shard: ${{ steps.groups.outputs.ui-ignored }}
+      multicall_coreutils_shard: ${{ steps.groups.outputs.multicall-coreutils }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -969,13 +981,24 @@ jobs:
         # image's preinstalled SDKs take the space those binaries need.
         run: ./scripts/ci/prepare-runner.sh --no-scratch
 
-      - name: Build the workspace test archive
+      - name: Build the workspace test archives, one per shard
         # Compiles every test binary once, exactly as the single-runner gate
         # did (same workspace, features and profile), and runs the Core
-        # reporter unit tests that no cargo target covers.
+        # reporter unit tests that no cargo target covers. Shards are cut by
+        # test binary, balanced on measured seconds: each shard downloads only
+        # its own binaries, and the last shard takes every binary the others
+        # do not name, so a new test binary always runs somewhere.
         run: |
           mkdir -p "$RUNNER_TEMP/test-archive"
-          ./scripts/gate.sh --nextest-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst"
+          ./scripts/gate.sh --nextest-archive-shards "$RUNNER_TEMP/test-archive" --archive-shards 8
+          du -sh "$RUNNER_TEMP"/test-archive/shard-*/workspace.tar.zst
+
+      - name: Name the shard each consumer group's binaries are on
+        id: groups
+        run: |
+          python3 -I -c 'import json,sys
+          for name, shard in sorted(json.load(open(sys.argv[1])).items()):
+              print(f"{name}={shard}")' "$RUNNER_TEMP/test-archive/plan/groups.json" | tee -a "$GITHUB_OUTPUT"
 
       - name: Build the static guest executables and carry them with the archive
         # The remote-lease scenario runs the real guest owner in an enclosure
@@ -999,14 +1022,96 @@ jobs:
               ryeos-synthetic-external-candidate-connector; do
               test -f "x86_64-unknown-linux-gnu/debug/$guest"
               printf '%s\0' "x86_64-unknown-linux-gnu/debug/$guest"
-            done | tar --null --files-from=- -rf "$RUNNER_TEMP/test-archive/workspace.tar.zst.extras.tar"
+            done | tar --null --files-from=- -rf "$RUNNER_TEMP/test-archive/extras/workspace.tar.zst.extras.tar"
           )
+          zstd -q -T0 --rm -f "$RUNNER_TEMP/test-archive/extras/workspace.tar.zst.extras.tar"
+          du -sh "$RUNNER_TEMP/test-archive/extras/workspace.tar.zst.extras.tar.zst"
 
-      - name: Upload the workspace test archive
+      - name: Upload the shared executables
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: workspace-test-archive-${{ github.sha }}
-          path: ${{ runner.temp }}/test-archive
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive/extras
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard plan
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-plan-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive/plan
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload the shard 1 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-1
+          path: ${{ runner.temp }}/test-archive/shard-1
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 2 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-2
+          path: ${{ runner.temp }}/test-archive/shard-2
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 3 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-3
+          path: ${{ runner.temp }}/test-archive/shard-3
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 4 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-4
+          path: ${{ runner.temp }}/test-archive/shard-4
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 5 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-5
+          path: ${{ runner.temp }}/test-archive/shard-5
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 6 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-6
+          path: ${{ runner.temp }}/test-archive/shard-6
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 7 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-7
+          path: ${{ runner.temp }}/test-archive/shard-7
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Upload the shard 8 test archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-8
+          path: ${{ runner.temp }}/test-archive/shard-8
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -1046,16 +1151,57 @@ jobs:
         # also places TMPDIR on a loop-mounted volume.
         run: ./scripts/ci/prepare-runner.sh --free-more
 
+      # A slow transfer from the artifact store on one runner once took 35 min;
+      # each download gets 10 min and one fresh attempt.
       - name: Download the refreshed bundle state
+        id: download1
+        timeout-minutes: 10
+        continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
-      - name: Download the workspace test archive
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download1.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: workspace-test-archive-${{ github.sha }}
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download this shard's test archive
+        id: download2
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download this shard's test archive (second attempt)
+        if: ${{ steps.download2.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it
+        id: download3
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it (second attempt)
+        if: ${{ steps.download3.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Restore the refreshed bundles
@@ -1063,6 +1209,7 @@ jobs:
 
       - name: Run this shard of the workspace tests
         env:
+          GATE_REQUIRE_ARCHIVE_PLAN: "1"
           # The follow-child admission future retains several complete sealed
           # launch-authority maps across awaits. Libtest's default 2 MiB worker
           # stack aborts while polling its deep rejection-path tests in debug
@@ -1072,10 +1219,22 @@ jobs:
           # Each daemon a test starts writes its stderr here, so a failed shard can
           # upload the files the test's own failure message only quotes a tail of.
           RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
-        run: >-
-          ./scripts/gate.sh
-          --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst"
-          --partition "hash:${{ matrix.shard }}/8"
+        run: |
+          set -o pipefail
+          ./scripts/gate.sh --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
+            2>&1 | tee "$RUNNER_TEMP/shard.log"
+
+      - name: Report this shard's seconds per test binary
+        # Refresh runner-host/lib/workspace-test-binary-seconds.json from these
+        # tables when the shards drift out of balance.
+        if: ${{ always() }}
+        run: |
+          {
+            echo '### Shard ${{ matrix.shard }}: test seconds per binary'
+            echo '```yaml'
+            python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py seconds "$RUNNER_TEMP/shard.log" || true
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
 
       - name: Disk left at the end of the shard
         # Pass or fail: what the extracted archive and the tests' bundle
@@ -1137,10 +1296,16 @@ jobs:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
-      - name: Download the workspace test archive
+      - name: Download the test archive that holds the ryeos-ui binaries
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: workspace-test-archive-${{ github.sha }}
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.ui_ignored_shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Restore the refreshed bundles
@@ -1148,6 +1313,7 @@ jobs:
 
       - name: Run the ignored ryeos-ui tests and require the exact count
         env:
+          GATE_REQUIRE_ARCHIVE_PLAN: "1"
           RUST_MIN_STACK: 8388608
         run: |
           set -o pipefail
@@ -1158,9 +1324,12 @@ jobs:
             export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
           fi
           log="$(mktemp)"
+          # The filterset and mode are the ui-ignored consumer group's, the
+          # same the archive job used to place these binaries on one shard.
+          group="$(python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py group ui-ignored)"
           ./scripts/gate.sh \
             --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
-            -E 'package(ryeos-ui)' --run-ignored only 2>&1 | tee "$log"
+            -E "${group%%$'\t'*}" --run-ignored "${group##*$'\t'}" 2>&1 | tee "$log"
           summary="$(sed -E 's/\x1b\[[0-9;]*m//g' "$log" | grep -E 'Summary .* tests run:' | tail -n 1)"
           echo "summary: $summary"
           # nextest leaves a zero count out of its summary, so a clean run has
@@ -1211,10 +1380,16 @@ jobs:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
-      - name: Download the workspace test archive
+      - name: Download the test archive that holds the multi-call coreutils test binaries
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: workspace-test-archive-${{ github.sha }}
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ needs.workspace-archive.outputs.multicall_coreutils_shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Restore the refreshed bundles
@@ -1222,11 +1397,15 @@ jobs:
 
       - name: Run the multi-call coreutils tests
         env:
+          GATE_REQUIRE_ARCHIVE_PLAN: "1"
           RUST_MIN_STACK: 8388608
-        run: >-
-          ./scripts/gate.sh
-          --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst"
-          -E 'test(/authority::isolation::tests::disabled_/) | test(/unwritable/) | binary(launch_trust_floor_e2e) | binary(vault_provider_narrow_e2e) | binary(launch_trust_scheduler_e2e) | binary(launch_trust_hook_e2e) | test(/host_service::installation::tests::the_hosts_own_sudo/)'
+        # The filterset and mode are the multicall-coreutils consumer group's,
+        # the same the archive job used to place these binaries on one shard.
+        run: |
+          group="$(python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py group multicall-coreutils)"
+          ./scripts/gate.sh \
+            --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst" \
+            -E "${group%%$'\t'*}" --run-ignored "${group##*$'\t'}"
 
   scheduler-compositions:
     name: Scheduler composition checks
@@ -1669,6 +1848,7 @@ jobs:
               printf '%s\0' "x86_64-unknown-linux-gnu/debug/$guest"
             done | tar --null --files-from=- -rf "$RUNNER_TEMP/e2e-archive/e2e.tar.zst.extras.tar"
           )
+          zstd -q -T0 --rm -f "$RUNNER_TEMP/e2e-archive/e2e.tar.zst.extras.tar"
 
       - name: Upload the daemon e2e archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
