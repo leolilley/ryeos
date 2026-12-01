@@ -1,4 +1,4 @@
-//! Integration test: `run_publish` supports declarative bundles with no `.ai/bin`.
+//! Integration test: `run_publish` supports declarative bundles with no `.ryeos/bin`.
 
 use std::path::{Path, PathBuf};
 
@@ -386,7 +386,7 @@ fn direct_rebuild_without_bin_directory_is_an_empty_closed_manifest() {
     let bundle = create_declarative_bundle(tmp.path());
 
     let report = ryeos_core_tools::actions::build_bundle::rebuild_bundle_manifest(&bundle, &key)
-        .expect("a bundle without .ai/bin rebuilds to an empty source manifest");
+        .expect("a bundle without .ryeos/bin rebuilds to an empty source manifest");
 
     assert!(report.entries.is_empty());
     assert!(

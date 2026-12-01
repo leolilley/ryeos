@@ -29,9 +29,9 @@ done
     && -n "$reproduction_archive" && -n "$reproduction_checksum" ]] || usage
 
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
-inputs="$root/.ai/config/development/ryeos/stage0-platform-x86_64-linux.yaml"
-producer="$root/.ai/tools/ryeos/development/stage0-platform-production/lib/produce.sh"
-verifier="$root/.ai/tools/ryeos/development/stage0-platform-production/lib/verify-bootstrap-artifact.sh"
+inputs="$root/.ryeos/config/development/ryeos/stage0-platform-x86_64-linux.yaml"
+producer="$root/.ryeos/tools/ryeos/development/stage0-platform-production/lib/produce.sh"
+verifier="$root/.ryeos/tools/ryeos/development/stage0-platform-production/lib/verify-bootstrap-artifact.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 

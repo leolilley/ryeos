@@ -44,7 +44,7 @@ fn install(
     runtime_hash: &str,
 ) -> Result<()> {
     // Inspect, never widen, the preboot fixture's signed trusted/disabled lane.
-    let isolation = std::fs::read_to_string(state.join(".ai/node/policies/isolation.yaml"))?;
+    let isolation = std::fs::read_to_string(state.join(".ryeos/node/policies/isolation.yaml"))?;
     let policy: Value =
         serde_yaml::from_str(&lillux::signature::strip_signature_lines(&isolation))?;
     ensure!(
@@ -63,7 +63,7 @@ fn install(
         binary.ends_with("/runtime-input-probe"),
         "installed probe coordinate differs"
     );
-    let path = root.join(".ai/tools/fixtures/runtime-input/probe.yaml");
+    let path = root.join(".ryeos/tools/fixtures/runtime-input/probe.yaml");
     std::fs::create_dir_all(path.parent().context("probe source parent")?)?;
     std::fs::write(
         path,
@@ -77,7 +77,7 @@ fn install(
     )?;
     let manifest = "name: public-runtime-input-fixture\nversion: 1.0.0\ndescription: Trusted input admission fixture, not qualification\nprovides_kinds: []\nrequires_kinds: [tool]\nuses_kinds: []\n";
     std::fs::write(
-        root.join(".ai/manifest.yaml"),
+        root.join(".ryeos/manifest.yaml"),
         lillux::signature::sign_content_at(
             manifest,
             &keys.publisher,
@@ -100,7 +100,7 @@ fn verify_capsule(state: &Path, detail: &Value, probe_hash: &str, signer: &str) 
         .and_then(Value::as_str)
         .context("probe retained capsule coordinate")?;
     let capsule = ryeos_state::objects::AdmittedLaunchCapsule::from_current_value(
-        lillux::CasStore::new(state.join(".ai/state/objects"))
+        lillux::CasStore::new(state.join(".ryeos/state/objects"))
             .get_object(hash)?
             .context("probe retained capsule")?,
     )?;

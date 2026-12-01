@@ -191,7 +191,7 @@ mod tests {
             .ancestors()
             .nth(3)
             .unwrap();
-        let profile_dir = repository.join("bundles/.ai/node/init/profiles");
+        let profile_dir = repository.join("bundles/.ryeos/node/init/profiles");
         let mut profiles = std::fs::read_dir(&profile_dir)
             .unwrap()
             .map(|entry| entry.unwrap().path())

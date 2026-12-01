@@ -738,7 +738,7 @@ mod tests {
         fn new() -> Self {
             use base64::Engine as _;
             let root = tempfile::tempdir().unwrap();
-            let dir = root.path().join(".ai/node/identity");
+            let dir = root.path().join(".ryeos/node/identity");
             std::fs::create_dir_all(&dir).unwrap();
             let key = lillux::crypto::create_signing_key(&dir.join("private_key.pem")).unwrap();
             let vk = key.verifying_key();

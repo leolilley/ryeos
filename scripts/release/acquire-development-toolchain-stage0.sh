@@ -38,9 +38,9 @@ for command in awk bash chmod cp curl dirname install mkdir mktemp mv readlink \
 done
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
-contract_helper="$repo_root/.ai/tools/ryeos/development/stage0-platform-production/lib/contract.sh"
+contract_helper="$repo_root/.ryeos/tools/ryeos/development/stage0-platform-production/lib/contract.sh"
 [[ -f "$contract_helper" && ! -L "$contract_helper" ]]
-# shellcheck source=../../.ai/tools/ryeos/development/stage0-platform-production/lib/contract.sh
+# shellcheck source=../../.ryeos/tools/ryeos/development/stage0-platform-production/lib/contract.sh
 source "$contract_helper"
 stage0_contract_load
 

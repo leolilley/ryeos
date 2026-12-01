@@ -17,7 +17,7 @@ fn bundles_dir() -> PathBuf {
 }
 
 fn profiles_dir() -> PathBuf {
-    bundles_dir().join(".ai/node/init/profiles")
+    bundles_dir().join(".ryeos/node/init/profiles")
 }
 
 /// Operation classes some shipped worker profile has a rule for that is not
@@ -26,7 +26,7 @@ fn acceptable_worker_classes() -> BTreeSet<String> {
     let mut classes = BTreeSet::new();
     let mut profiles = 0usize;
     for bundle in std::fs::read_dir(bundles_dir()).unwrap() {
-        let workers = bundle.unwrap().path().join(".ai/workers");
+        let workers = bundle.unwrap().path().join(".ryeos/workers");
         let Ok(workers) = std::fs::read_dir(&workers) else {
             continue;
         };
@@ -147,7 +147,7 @@ const PAUSING_PROFILES: [&str; 2] = ["standard.yaml", "development.yaml"];
 fn shipped_profiles_cap_the_pause_lifetime_of_every_shipped_pausing_rule() {
     let mut longest = 0u64;
     for bundle in std::fs::read_dir(bundles_dir()).unwrap() {
-        let workers = bundle.unwrap().path().join(".ai/workers");
+        let workers = bundle.unwrap().path().join(".ryeos/workers");
         let Ok(workers) = std::fs::read_dir(&workers) else {
             continue;
         };

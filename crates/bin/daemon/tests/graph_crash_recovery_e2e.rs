@@ -69,7 +69,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 /// run produces an intermediate, resumable checkpoint at `b`. No action
 /// nodes ⇒ no tool/LLM dependency, fully deterministic.
 fn plant_chain_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     // A branch with no `when` is the default/fallback (always taken) —
     // the proven shape from the walker's gate fixtures.
@@ -410,7 +410,7 @@ async fn graph_resumes_from_checkpoint_after_daemon_crash() {
 /// the minimum 60 s cleanup occupancy and drain margin, so the planned
 /// rollover begins 180 s after the daemon starts.
 fn plant_planned_rollover_window(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
-    let path = state_path.join(".ai/node/policies/native_capacity.yaml");
+    let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
     let mut policy: serde_yaml::Value = serde_yaml::from_str(&body)?;

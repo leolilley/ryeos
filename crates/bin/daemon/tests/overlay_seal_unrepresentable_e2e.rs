@@ -79,7 +79,7 @@ else:
 
 print(json.dumps({"planted": mode}))
 "#;
-    let path = project.join(".ai/tools/test/plant-entries.py");
+    let path = project.join(".ryeos/tools/test/plant-entries.py");
     std::fs::create_dir_all(path.parent().expect("tool parent"))?;
     std::fs::write(
         path,

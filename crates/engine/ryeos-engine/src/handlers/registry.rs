@@ -559,7 +559,7 @@ mod tests {
     fn descriptor_with_abi(abi_version: &str) -> (PathBuf, HandlerDescriptor) {
         let name = "test-handler";
         (
-            PathBuf::from(format!("/bundle/.ai/handlers/test/{name}.yaml")),
+            PathBuf::from(format!("/bundle/.ryeos/handlers/test/{name}.yaml")),
             HandlerDescriptor {
                 kind: "handler".to_owned(),
                 name: name.to_owned(),
@@ -673,11 +673,11 @@ mod tests {
             },
             trust_class: TrustClass::TrustedBundle,
             bundle_root: PathBuf::from("/tmp/bundle"),
-            descriptor_path: PathBuf::from("/tmp/bundle/.ai/handlers/test/my_handler.yaml"),
+            descriptor_path: PathBuf::from("/tmp/bundle/.ryeos/handlers/test/my_handler.yaml"),
             descriptor_content_digest: "11".repeat(32),
             descriptor_signer_fingerprint: "22".repeat(32),
             resolved_binary_path: PathBuf::from(
-                "/tmp/bundle/.ai/bin/x86_64-unknown-linux-gnu/my_handler",
+                "/tmp/bundle/.ryeos/bin/x86_64-unknown-linux-gnu/my_handler",
             ),
             resolved_binary_hash: "00".repeat(32),
             resolved_binary_manifest_hash: "33".repeat(32),
@@ -718,7 +718,7 @@ mod tests {
             },
             trust_class: TrustClass::TrustedProject,
             bundle_root: PathBuf::from("/tmp/bundle"),
-            descriptor_path: PathBuf::from("/tmp/bundle/.ai/handlers/test/missing.yaml"),
+            descriptor_path: PathBuf::from("/tmp/bundle/.ryeos/handlers/test/missing.yaml"),
             descriptor_content_digest: "11".repeat(32),
             descriptor_signer_fingerprint: "22".repeat(32),
             reason: "binary not found".to_owned(),

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 fn definition() -> Definition {
     let text = std::fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/ryeos-ui/.ai/config/ryeos/ui/timeline/thread.yaml"),
+            .join("../../../bundles/ryeos-ui/.ryeos/config/ryeos/ui/timeline/thread.yaml"),
     )
     .unwrap();
     Definition::from_yaml(&text).unwrap()
@@ -304,7 +304,7 @@ fn shipped_presentation_blocks_are_well_formed_and_unknown_keys_are_reported() {
     let bundles = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
     let mut items = Vec::new();
     for bundle in std::fs::read_dir(&bundles).unwrap().flatten() {
-        tool_items(&bundle.path().join(".ai/tools"), &mut items);
+        tool_items(&bundle.path().join(".ryeos/tools"), &mut items);
     }
     let mut seen = 0;
     for item in items {

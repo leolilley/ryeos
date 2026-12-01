@@ -3078,13 +3078,21 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // epoch-148 store is a predecessor and is reset without decoding:
 // `--schema-cut-from 148 --schema-cut-to 149`.
 //
+// Epoch 150: the project control directory is `.ryeos` (decision 65). Stored
+// rows hold absolute paths under `<app_root>/.ryeos`, and the stored launch
+// authority (`ExecutionProjectAuthority`, embedded in the admitted launch
+// capsule, now schema 42, the thread snapshot, now schema 14, and the worker
+// session restore, now schema 2) denies `.ryeos` control paths only. An
+// epoch-149 store holds paths and authorities under the superseded control
+// directory, so it is a predecessor and is reset without decoding:
+// `--schema-cut-from 149 --schema-cut-to 150`.
 // Epoch 152: approval replies. `dedicated_session_approval` gains the required
 // `replies_json` (the worker's three fixed replies to one approval request,
 // as a reply digest, the worker's own option label and the option's scope per
 // choice, fixed when the request arrived) and `option_set_digest` (the digest over them, which
 // the owner's decision must name). A pre-152 store holds approval rows
 // without them, so it is a predecessor and is reset without decoding:
-// `--schema-cut-from 149 --schema-cut-to 152`. The same cut changes the
+// `--schema-cut-from 150 --schema-cut-to 152`. The same cut changes the
 // worker event shape: every turn id is minted by the structured-session bridge
 // and the worker's own id, where it has one, rides beside it as
 // `upstream_turn_id`, so a stored turn keyed by a worker's id is not carried.
@@ -26123,7 +26131,7 @@ mod tests {
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
         );
-        let ledger = tmp.path().join(".ai/node/offline-reset-quota");
+        let ledger = tmp.path().join(".ryeos/node/offline-reset-quota");
         let record = fs::read_dir(&ledger)
             .unwrap()
             .next()
@@ -26137,7 +26145,7 @@ mod tests {
         let name = value["destinations"][1]["directory_name"].as_str().unwrap();
         let expected = tmp
             .path()
-            .join(".ai/node/offline-reset-inspections")
+            .join(".ryeos/node/offline-reset-inspections")
             .join(name);
         assert!(
             !expected.exists(),
@@ -32068,7 +32076,7 @@ mod tests {
                 "access": "read_write",
                 "authorized_write_namespaces": ["project"],
                 "confinement": {
-                    "denied_control_paths": [".ai"],
+                    "denied_control_paths": [".ryeos"],
                     "symlink_policy": "descriptor_rooted_no_escape"
                 }
             }
@@ -32166,7 +32174,7 @@ mod tests {
                     "live_access": {
                         "access": "read_write",
                         "authorized_write_namespaces": ["project"],
-                        "denied_control_paths": [".ai"],
+                        "denied_control_paths": [".ryeos"],
                         "symlink_policy": "descriptor_rooted_no_escape"
                     }
                 }
@@ -36498,7 +36506,7 @@ mod tests {
             "live_access": {
                 "access": "read_write",
                 "authorized_write_namespaces": ["project"],
-                "denied_control_paths": [".ai"],
+                "denied_control_paths": [".ryeos"],
                 "symlink_policy": "descriptor_rooted_no_escape"
             },
             "environment": { "kind": "none" },
@@ -36561,7 +36569,7 @@ mod tests {
                         "item_authored": {
                             "node_policy": {
                                 "signed_config": {
-                                    "path": ".ai/node/policies/thread_history.yaml",
+                                    "path": ".ryeos/node/policies/thread_history.yaml",
                                     "space": "node"
                                 }
                             }

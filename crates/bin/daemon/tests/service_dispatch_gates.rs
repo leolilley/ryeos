@@ -91,11 +91,11 @@ fn build_test_engine() -> ryeos_engine::engine::Engine {
 
     // Kind schemas from every bundle (core has service/tool/parser/etc,
     // the workflow bundles have directive/graph/knowledge).
-    let mut kinds_dirs = vec![core_bundle.join(".ai/node/engine/kinds")];
+    let mut kinds_dirs = vec![core_bundle.join(".ryeos/node/engine/kinds")];
     kinds_dirs.extend(
         workflow_bundles
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
     let kinds = KindRegistry::load_base(&kinds_dirs, &trust_store).expect("load kind registry");
 
@@ -370,7 +370,7 @@ fn gate_cap_enforcement_logic() {
 fn gate_services_registry_has_an_admitted_kind() {
     let trust_store = ryeosd::test_support::fixture_trust_store();
 
-    let kinds_dir = workspace_root().join("bundles/core/.ai/node/engine/kinds");
+    let kinds_dir = workspace_root().join("bundles/core/.ryeos/node/engine/kinds");
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store).expect("load kinds");
 
     let selected = kinds

@@ -52,7 +52,7 @@ const SINGLE_OPERATOR_PROFILES: &[&str] = &[
 const PATH_LIKE_KEYS: &[&str] = &["project_path", "source", "registry_roots", "registry_root"];
 
 fn profile_dir() -> PathBuf {
-    ryeos_engine::test_support::workspace_root().join("bundles/.ai/node/init/profiles")
+    ryeos_engine::test_support::workspace_root().join("bundles/.ryeos/node/init/profiles")
 }
 
 fn yaml_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -232,7 +232,7 @@ fn no_shipped_binding_passes_a_free_path_parameter() {
     let bundles = ryeos_engine::test_support::workspace_root().join("bundles");
     let mut files = Vec::new();
     for bundle in std::fs::read_dir(&bundles).unwrap() {
-        let ai = bundle.unwrap().path().join(".ai");
+        let ai = bundle.unwrap().path().join(".ryeos");
         yaml_files(&ai.join("surfaces"), &mut files);
         yaml_files(&ai.join("views"), &mut files);
     }
