@@ -1104,7 +1104,7 @@ async fn a_streamed_run_pulls_only_after_the_attested_result_verifies() -> Resul
 
 /// The mock-provider config, pointing at `base_url`.
 fn plant_provider(root: &Path, base_url: &str, signer: &SigningKey) -> Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -1134,14 +1134,14 @@ pricing:
 
 /// A project whose directive asks the mock provider, with routing to it.
 fn plant_waiting_project(project: &Path, signer: &SigningKey) -> Result<()> {
-    let config = project.join(".ai/config/ryeos-runtime");
+    let config = project.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&config)?;
     let routing = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n";
     std::fs::write(
         config.join("model_routing.yaml"),
         lillux::signature::sign_content(routing, signer, "#", None),
     )?;
-    let directives = project.join(".ai/directives/test");
+    let directives = project.join(".ryeos/directives/test");
     std::fs::create_dir_all(&directives)?;
     let directive = "---\nname: waits\ncategory: \"test\"\ndescription: \"Waits on a provider that never answers\"\nmodel:\n  tier: general\n---\nSay hello.\n";
     std::fs::write(
