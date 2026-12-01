@@ -748,28 +748,42 @@ impl TrustStore {
             .flatten()
     }
 
-    /// Refuse a signer that a pinned principal record names when the record
-    /// disowns it for an item with content hash `content_hash`: a key the
-    /// record revoked and does not vouch that hash for is
-    /// `principal_key_revoked`, and a key the record names for a principal
-    /// other than its lineage or key links give it is `owner_record_conflict`.
-    /// A retired key verifies. A key no record names is not judged here.
-    fn check_principal_record(&self, key: &str, content_hash: &str) -> Result<(), TrustError> {
+    /// Whether `key` may stand behind the statement whose digest is
+    /// `statement_digest`. This is the one rule for a signer's standing:
+    /// a key the registry revoked is `signer_revoked`; a key a pinned
+    /// principal record revoked, with no vouch for this exact digest, is
+    /// `principal_key_revoked`; a key the record names for a principal other
+    /// than its lineage or key links give it is `owner_record_conflict`. A
+    /// retired key passes. A key no record names is not judged by records.
+    /// Judges standing only; the signature itself is checked elsewhere.
+    pub fn signer_standing(
+        &self,
+        key: &str,
+        statement_digest: &str,
+    ) -> Result<(), SignerStandingRefusal> {
+        let bare = key.strip_prefix("fp:").unwrap_or(key);
+        if let Some(record) = self.records.get(bare)
+            && record.status == SignerStatus::Revoked
+        {
+            return Err(SignerStandingRefusal::SignerRevoked {
+                fingerprint: bare.to_owned(),
+                label: record.label.clone(),
+            });
+        }
         let Some(graph) = self.succession.as_deref() else {
             return Ok(());
         };
-        let bare = key.strip_prefix("fp:").unwrap_or(key);
         let Some((principal, state)) = graph.record_state_of(bare) else {
             return Ok(());
         };
-        match graph.signing_principal_of(bare, Some(content_hash)) {
+        match graph.signing_principal_of(bare, Some(statement_digest)) {
             Err(refusal @ OwnerRefusal::RecordConflict { .. }) => {
-                Err(TrustError::OwnerRecordConflict {
+                Err(SignerStandingRefusal::OwnerRecordConflict {
                     reason: refusal.to_string(),
                 })
             }
             Ok(None) if state == PrincipalKeyState::Revoked => {
-                Err(TrustError::PrincipalKeyRevoked {
+                Err(SignerStandingRefusal::PrincipalKeyRevoked {
                     fingerprint: bare.to_owned(),
                     principal: principal.as_text(),
                 })
@@ -1195,20 +1209,11 @@ pub fn verify_item_signature_with_hash(
 
     let fingerprint = &header.signer_fingerprint;
 
-    // A revoked signer verifies nothing, whatever the item claims.
-    if let Some(record) = trust_store.signer(fingerprint)
-        && record.status == SignerStatus::Revoked
-    {
-        return Err(TrustError::SignerRevoked {
-            fingerprint: fingerprint.clone(),
-            label: record.label.clone(),
-        }
-        .into());
-    }
-
-    // A key the signer's own principal revoked verifies only items its
-    // record vouches for, whatever the registry holds for the key.
-    trust_store.check_principal_record(fingerprint, actual_hash)?;
+    // A revoked signer verifies nothing, and a key its principal revoked
+    // verifies only items its record vouches for: one rule, one verdict.
+    trust_store
+        .signer_standing(fingerprint, actual_hash)
+        .map_err(TrustError::from)?;
 
     // Look up signer in trust store
     match trust_store.get(fingerprint) {

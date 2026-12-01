@@ -210,6 +210,62 @@ pub enum TrustError {
     OwnerRecordConflict { reason: String },
 }
 
+/// Why a signer has no standing for one signed statement. The one verdict
+/// item verification, publication pulls and bundle loading all share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignerStandingRefusal {
+    /// The registry holds the key with status revoked.
+    SignerRevoked { fingerprint: String, label: String },
+    /// The key is revoked in a pinned principal record that does not vouch
+    /// for this statement's digest.
+    PrincipalKeyRevoked {
+        fingerprint: String,
+        principal: String,
+    },
+    /// A pinned principal record names the key for a principal other than
+    /// the one its lineage or key links give it.
+    OwnerRecordConflict { reason: String },
+}
+
+impl SignerStandingRefusal {
+    /// Stable machine code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            SignerStandingRefusal::SignerRevoked { .. } => "signer_revoked",
+            SignerStandingRefusal::PrincipalKeyRevoked { .. } => "principal_key_revoked",
+            SignerStandingRefusal::OwnerRecordConflict { .. } => "owner_record_conflict",
+        }
+    }
+}
+
+impl std::fmt::Display for SignerStandingRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", TrustError::from(self.clone()))
+    }
+}
+
+impl std::error::Error for SignerStandingRefusal {}
+
+impl From<SignerStandingRefusal> for TrustError {
+    fn from(refusal: SignerStandingRefusal) -> Self {
+        match refusal {
+            SignerStandingRefusal::SignerRevoked { fingerprint, label } => {
+                TrustError::SignerRevoked { fingerprint, label }
+            }
+            SignerStandingRefusal::PrincipalKeyRevoked {
+                fingerprint,
+                principal,
+            } => TrustError::PrincipalKeyRevoked {
+                fingerprint,
+                principal,
+            },
+            SignerStandingRefusal::OwnerRecordConflict { reason } => {
+                TrustError::OwnerRecordConflict { reason }
+            }
+        }
+    }
+}
+
 impl TrustError {
     /// Stable machine code.
     pub fn code(&self) -> &'static str {

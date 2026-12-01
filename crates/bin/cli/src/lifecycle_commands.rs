@@ -6172,6 +6172,18 @@ fn lane_marker_check(
 fn skipped_lane_check(
     bundle: &ryeos_node_runtime::bundle_bootstrap::SkippedLaneBundle,
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
+    if bundle.code == ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED {
+        return check(
+            ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED,
+            ryeos_core_tools::actions::doctor::FAIL,
+            serde_json::json!({
+                "bundle": bundle.name,
+                "code": bundle.code,
+                "error": bundle.message,
+                "note": "a signer of this bundle has lost standing, so the bundle is not loaded and contributes nothing; remove it with bundle remove, or install a build signed by a key that stands",
+            }),
+        );
+    }
     check(
         "bundle_lane_not_loaded",
         ryeos_core_tools::actions::doctor::FAIL,
@@ -7061,6 +7073,20 @@ mod tests {
             "{}",
             row.detail
         );
+    }
+
+    #[test]
+    fn a_bundle_left_out_for_a_signer_without_standing_is_a_failing_row_under_its_code() {
+        let skipped = ryeos_node_runtime::bundle_bootstrap::SkippedLaneBundle {
+            name: "native-demo".to_owned(),
+            code: ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED,
+            message: "signer_revoked: signer ab of .ai/manifest.yaml".to_owned(),
+        };
+        let row = skipped_lane_check(&skipped);
+        assert_eq!(row.name, "bundle_signer_revoked");
+        assert_eq!(row.status, ryeos_core_tools::actions::doctor::FAIL);
+        assert_eq!(row.detail["bundle"], "native-demo");
+        assert_eq!(row.detail["code"], "bundle_signer_revoked");
     }
 
     #[test]
