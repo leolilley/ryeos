@@ -25,9 +25,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use ryeos_engine::canonical_ref::CanonicalRef;
-use ryeos_engine::contracts::SubjectResolutionAuthority;
+use ryeos_engine::contracts::{ItemSourceRoot, SubjectResolutionAuthority};
 use ryeos_engine::engine::{CheckedEngineGeneration, EffectiveItem, EffectiveItemRequest, Engine};
-use ryeos_engine::resolution::{EffectiveDefinitionDigest, TrustClass};
+use ryeos_engine::resolution::{EffectiveDefinitionDigest, ResolutionProvenanceNode, TrustClass};
 
 /// Engine-owned effective identity retained beside one UI item's composed
 /// presentation. The digest commits the complete effective resolution; this
@@ -46,6 +46,29 @@ pub struct EffectiveUiItemIdentity {
     /// admission consumes this explicitly; it must not infer trust from the
     /// definition digest or the presentation payload.
     pub effective_trust_class: TrustClass,
+    /// Where the item came from: the item itself first, then each member of
+    /// its extends chain in the order of `chain`. A UI ceiling that depends
+    /// on who shipped an item reads every entry, since any member can
+    /// contribute presentation.
+    pub origins: Vec<UiItemOrigin>,
+}
+
+/// The root one member of a UI item's extends chain resolved from, and the
+/// signer whose signature verified it (`None` for an unsigned member).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiItemOrigin {
+    pub source_root: ItemSourceRoot,
+    pub signer_fingerprint: Option<String>,
+}
+
+impl UiItemOrigin {
+    fn of(node: &ResolutionProvenanceNode) -> Self {
+        Self {
+            source_root: node.source_root.clone(),
+            signer_fingerprint: node.signer_fingerprint.clone(),
+        }
+    }
 }
 
 impl EffectiveUiItemIdentity {
@@ -70,6 +93,10 @@ impl EffectiveUiItemIdentity {
                 .collect(),
             effective_definition_digest: item.effective_definition_digest.clone(),
             effective_trust_class: item.trust_class,
+            origins: std::iter::once(&item.provenance.root)
+                .chain(&item.provenance.ancestors)
+                .map(UiItemOrigin::of)
+                .collect(),
         }
     }
 }
@@ -790,6 +817,7 @@ mod tests {
         effective_trust_class: TrustClass,
     ) -> EffectiveUiItemIdentity {
         EffectiveUiItemIdentity {
+            origins: Vec::new(),
             chain: Vec::new(),
             canonical_ref: canonical_ref.to_string(),
             effective_definition_digest: EffectiveDefinitionDigest::parse(

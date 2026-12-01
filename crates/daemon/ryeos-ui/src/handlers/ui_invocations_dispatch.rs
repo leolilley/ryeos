@@ -2226,6 +2226,7 @@ mod tests {
 
         CompiledUiTarget {
             identity: EffectiveUiItemIdentity {
+                origins: Vec::new(),
                 chain: Vec::new(),
                 canonical_ref: "service:test/result".to_string(),
                 effective_definition_digest: EffectiveDefinitionDigest::parse("44".repeat(32))

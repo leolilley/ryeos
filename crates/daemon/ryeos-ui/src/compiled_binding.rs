@@ -1481,6 +1481,7 @@ mod tests {
 
     fn identity(item_ref: &str, byte: char) -> EffectiveUiItemIdentity {
         EffectiveUiItemIdentity {
+            origins: Vec::new(),
             chain: Vec::new(),
             canonical_ref: item_ref.to_string(),
             effective_definition_digest: EffectiveDefinitionDigest::parse(
@@ -1861,6 +1862,7 @@ mod tests {
 
     fn identity_of(item_ref: &str, byte: char, trust: TrustClass) -> EffectiveUiItemIdentity {
         EffectiveUiItemIdentity {
+            origins: Vec::new(),
             effective_trust_class: trust,
             ..identity(item_ref, byte)
         }

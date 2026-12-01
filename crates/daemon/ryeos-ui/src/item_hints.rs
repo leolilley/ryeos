@@ -219,6 +219,7 @@ mod tests {
 
     fn identity(item_ref: &str, chain: &[&str]) -> EffectiveUiItemIdentity {
         EffectiveUiItemIdentity {
+            origins: Vec::new(),
             canonical_ref: item_ref.to_owned(),
             chain: chain.iter().map(|member| (*member).to_owned()).collect(),
             effective_definition_digest: EffectiveDefinitionDigest::parse("44".repeat(32))
