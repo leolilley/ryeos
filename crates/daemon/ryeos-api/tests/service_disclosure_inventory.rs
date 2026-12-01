@@ -2193,6 +2193,13 @@ const AUTHORITY_WRITES: &[&str] = &[
     "apply_registry_unpin",
     "remove_registry_pin",
     "write_key_link",
+    // Delegations: write and revoke.
+    "store_delegation",
+    "write_tombstone",
+    "revoke_delegation",
+    // Standing-authority re-arm: re-pins a schedule to the owner's current
+    // grant generation.
+    "rewrite_schedule_authority",
     // Node-policy apply.
     "publish_policy_update",
     "apply_pending_offline_operations",
@@ -2694,6 +2701,61 @@ fn every_service_item_declares_a_known_class_and_a_boolean_issues_authority() {
             "{name}: issues_authority must be a boolean"
         );
     }
+}
+
+/// Whether a service has no daemon handler.
+fn is_handlerless(body: &Value) -> bool {
+    matches!(
+        body.get("availability").and_then(Value::as_str),
+        Some("local" | "stopped_node")
+    )
+}
+
+/// Handlerless services that are not declared `operator_only`.
+fn handlerless_not_operator_only(items: &[(String, Value)]) -> Vec<String> {
+    items
+        .iter()
+        .filter(|(_, body)| {
+            is_handlerless(body)
+                && body.get("class").and_then(Value::as_str) != Some("operator_only")
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+#[test]
+fn every_handlerless_service_is_operator_only() {
+    let offenders = handlerless_not_operator_only(&services());
+    assert!(
+        offenders.is_empty(),
+        "services with no daemon handler must be operator_only: {offenders:?}"
+    );
+}
+
+#[test]
+fn a_planted_handlerless_service_that_is_not_operator_only_is_caught() {
+    let planted = vec![
+        (
+            "planted/local".to_owned(),
+            serde_json::json!({"availability": "local", "class": "owner_filtered"}),
+        ),
+        (
+            "planted/stopped".to_owned(),
+            serde_json::json!({"availability": "stopped_node"}),
+        ),
+        (
+            "planted/ok".to_owned(),
+            serde_json::json!({"availability": "local", "class": "operator_only"}),
+        ),
+        (
+            "planted/served".to_owned(),
+            serde_json::json!({"class": "owner_filtered"}),
+        ),
+    ];
+    assert_eq!(
+        handlerless_not_operator_only(&planted),
+        vec!["planted/local".to_owned(), "planted/stopped".to_owned()]
+    );
 }
 
 #[test]

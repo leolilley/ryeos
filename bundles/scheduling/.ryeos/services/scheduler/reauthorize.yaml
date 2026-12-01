@@ -1,10 +1,10 @@
-# ryeos:signed:2026-12-01T23:40:13Z:cd0f7b9e101e5c639f491d69c5f7240b3f606804a1966218878e035ff86299a8:CSpbhXIGb0VPSTYCQpistAvgxT0pflZqs23TBIPaYn2egLQx7zILxqG8PDkmSLtk3NNHh9Zxk5k2I8bSoo00Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:43:21Z:16dc23ebd1a2bd5d95d679c1a2a6d4252028baf45d8e4e8ac448d69faab9d3c7:r7sOxrpgyy0QqoBMxPuvcQXlRBOvggy/RkMgcNr+qD461/Qdpncp7m73jaPQF7edVsLQl3dEKWtAdNlYdALbAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "reauthorize"
 kind: service
 endpoint: scheduler.reauthorize
 class: owner_filtered
-issues_authority: false
+issues_authority: true
 required_caps: ["ryeos.execute.service.scheduler/reauthorize"]
 description: "Re-pin a schedule to its owner's current grant generation"
 disclosure:

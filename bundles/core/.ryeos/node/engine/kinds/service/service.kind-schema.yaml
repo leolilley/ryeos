@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:10Z:9383a6b9c635436f083fd18be7ecc239ea0ab90418619f95e156835bfaa9f017:+jsAQ54LUZqE7kmGqlGF1naly7BDCJIKAdU7D7pGrK0v9IxEqQQaRFIqSIUFqtA3t9FwRJ9NlihRlTR9fmf6BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:43:21Z:aa8b3889697af977b1244944e0f50b884f0b1e35a62654413544be288b664e47:RTKObC3wMpq7ye3YHtGOHNeezxF6pl3NIJryubWzj5oMrH0OMbxd/wnO539yEQqtvLyW7iues7MolL0fc6orAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/service"
 inventory_policy:
   admission:
@@ -68,7 +68,10 @@ composed_value_contract:
     # that service admission and the startup catalog check raise; no default
     # exists anywhere. `class` is operator_only | owner_filtered | node_public;
     # `issues_authority` says whether the handler can write authority.
+    # The loader requires `class`: "optional" here is not a default. A missing
+    # value is refused and nothing is assumed in its place.
     class: { type: single, prim: string }
+    # The loader requires `issues_authority` too and has no default for it.
     issues_authority: { type: single, prim: boolean }
     result_retention:
       type: single
