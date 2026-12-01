@@ -607,7 +607,8 @@ fn member_hosted_class_matches_the_standard_hosted_class_and_follows_its_matrix(
 /// The member profile is the standard profile with only its intended
 /// differences: the host classes it declares (hosted only), the browser-session
 /// scopes (no live project access), sign-up and its membership classes, and
-/// an approval ceiling that accepts no class (deny-only). Any other section
+/// an approval ceiling that accepts no class and pauses nothing (deny-only).
+/// Any other section
 /// drifting from standard fails here.
 #[test]
 fn member_equals_standard_except_its_intended_differences() {
@@ -668,11 +669,15 @@ fn member_equals_standard_except_its_intended_differences() {
                     serde_yaml::Value::Mapping(Default::default()),
                     "a member node accepts no worker approval class"
                 );
+                assert_eq!(
+                    ours["max_pause_lifetime_seconds"],
+                    serde_yaml::Value::Number(0.into()),
+                    "a member node holds no approval paused"
+                );
                 for value in [&mut ours, &mut theirs] {
-                    value
-                        .as_mapping_mut()
-                        .expect("approval_ceiling section")
-                        .remove("host_classes");
+                    let section = value.as_mapping_mut().expect("approval_ceiling section");
+                    section.remove("host_classes");
+                    section.remove("max_pause_lifetime_seconds");
                 }
             }
             _ => {}
