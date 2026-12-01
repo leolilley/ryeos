@@ -1229,8 +1229,7 @@ admission_enabled: {admission_enabled}
                 .map(|id| format!("\n  {id}:{class}"))
                 .collect::<String>()
         };
-        let body = format!("schema: 2
-classes:{classes}");
+        let body = format!("schema: 2\nclasses:{classes}");
         let path = app_root.join(".ryeos/node/policies/membership.yaml");
         std::fs::write(path, lillux::signature::sign_content(&body, key, "#", None)).unwrap();
     }
