@@ -303,7 +303,7 @@ impl LiveCheckoutAuthority {
                 ..
             } => ryeos_engine::isolation::IsolationLiveAccessAuthority::DescriptorRootedFixedParents {
                 root: Arc::clone(&self.root),
-                root_identity: self.admitted_identity.clone(),
+                root_identity: self.admitted_identity,
                 denied_control_paths: denied_control_paths.iter().map(PathBuf::from).collect(),
                 authorized_write_namespaces: self.live_access.authorized_write_namespaces.clone(),
             },
@@ -354,7 +354,7 @@ fn live_session_record(
         .and_then(|resume| resume.project_authority.live_access().cloned());
     let inspection = state.isolation.inspection();
     let host_class = inspection.host_class.clone();
-    let mode = serde_json::to_value(&inspection.mode)
+    let mode = serde_json::to_value(inspection.mode)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
         .unwrap_or_else(|| "unknown".to_owned());
