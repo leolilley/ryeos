@@ -828,6 +828,70 @@ fn daemon_identity(state_path: &Path) -> Result<NodeIdentity> {
 /// Open a stopped daemon's node Store through the native test gate. The
 /// owner dereferences to the Store, closes it when dropped and stays on the
 /// opening thread.
+/// The adopted successor is attested once, by the node that runs it: its
+/// `job_attested` is signed by the target's node key and carries the target's
+/// own admitted policy generation, not the source's, and the completed
+/// handoff's retry adds no second attestation.
+fn assert_adopted_successor_attested_by_target(
+    handoff: &RealPortableHandoff,
+    target_store: &TestStateStore,
+    successor_id: &str,
+) -> Result<()> {
+    let attested = target_store
+        .latest_thread_events(successor_id, 256)?
+        .into_iter()
+        .filter(|event| event.event_type == ryeos_state::event_types::JOB_ATTESTED)
+        .count();
+    anyhow::ensure!(
+        attested == 1,
+        "the adopted successor carries {attested} job_attested events on the target, not one"
+    );
+    let record = target_store
+        .job_attestation_record(successor_id)?
+        .context("the adopted successor carries no attestation on the target")?;
+    let target_fingerprint =
+        lillux::signature::compute_fingerprint(&target_node_signing_key().verifying_key());
+    anyhow::ensure!(
+        record.attestation.issuer == format!("fp:{target_fingerprint}"),
+        "the adopted successor's attestation is issued by {}, not the target",
+        record.attestation.issuer
+    );
+    let target_policy = ryeos_node_runtime::node_policy::generation::load_policy_generation(
+        &handoff.target.state_path,
+        &ryeos_engine::trust::TrustStore::load_node_registry(&handoff.target.state_path)?,
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+    )?;
+    let evidence_generation = record.attestation.evidence["node_policy_generation_digest"]
+        .as_str()
+        .context("the attestation names no policy generation")?
+        .to_owned();
+    anyhow::ensure!(
+        evidence_generation == format!("sha256:{}", target_policy.digest()),
+        "the adopted successor's attestation carries policy generation {evidence_generation}, \
+         not the target's own sha256:{}",
+        target_policy.digest()
+    );
+    let report = ryeos_state::job_attestation::verify_job_attestation(
+        &record.attestation,
+        &target_node_signing_key().verifying_key(),
+        Some(&target_fingerprint),
+        &ryeos_state::job_attestation::JobRecordFacts {
+            thread_id: record.thread_id.clone(),
+            chain_root_id: record.chain_root_id.clone(),
+            item_ref: record.item_ref.clone(),
+            requested_by: record.requested_by.clone(),
+            backend_kind: record.backend_kind,
+            admitted_launch_capsule_hash: record.admitted_launch_capsule_hash.clone(),
+            node_policy_generation_digest: Some(evidence_generation),
+        },
+    );
+    anyhow::ensure!(
+        report.verified(),
+        "the adopted successor's attestation does not verify against the target: {report:?}"
+    );
+    Ok(())
+}
+
 fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
     open_daemon_state_with_trusted_nodes(state_path, &[])
 }
@@ -5388,6 +5452,7 @@ async fn real_portable_worker_completes_cross_site_handoff_on_qualified_host() -
     // later operator-grant revocation fences runnable recovery and private
     // credential state; it cannot erase historical terminal testimony.
     let target_store = open_daemon_state(&handoff.target.state_path)?;
+    assert_adopted_successor_attested_by_target(&handoff, &target_store, &successor_id)?;
     let receipt = target_store
         .worker_handoff_adoption_receipt(&operation_id)?
         .context("completed handoff retained no adoption receipt")?;
