@@ -2339,6 +2339,10 @@ fn handle_get_facets(params: &serde_json::Value, state: &AppState) -> Result<ser
 }
 
 #[cfg(test)]
+#[path = "../../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn a_delegate_read_is_unrestricted_and_not_a_chain_read() {
@@ -7341,14 +7345,12 @@ mod tests {
         use ryeos_app::callback_token::{
             THREAD_CEILING_ALLOWED_RUNTIME_METHODS, THREAD_CEILING_REFUSED_RUNTIME_METHODS,
         };
-        // Production half of this file: everything before the test module.
-        let source = include_str!("server.rs");
-        let production = source
-            .split("\nmod tests {")
-            .next()
-            .expect("split yields a first part");
+        // This file's production text: every `#[cfg(test)]` item blanked, by
+        // the shared helper every source guard uses.
+        let production =
+            super::rust_source_text::production_text("uds/server.rs", include_str!("server.rs"));
         let mut named = std::collections::BTreeSet::new();
-        let mut rest = production;
+        let mut rest = production.as_str();
         while let Some(start) = rest.find("\"runtime.") {
             let after = &rest[start + 1..];
             let end = after
