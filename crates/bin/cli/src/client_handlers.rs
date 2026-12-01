@@ -1501,6 +1501,42 @@ fn decode_ed25519_key(text: &str) -> Result<lillux::crypto::VerifyingKey, CliErr
 mod tests {
     use super::*;
 
+    /// The plain bundle name a release record carries and the one a consent
+    /// command may draw are one grammar, kept in two crates that cannot see
+    /// each other; this pins them together.
+    #[test]
+    fn the_release_bundle_name_rule_and_the_consent_command_rule_agree() {
+        let long_ok = "a".repeat(128);
+        let long_bad = "a".repeat(129);
+        for name in [
+            "ryeos-ui",
+            "demo",
+            "a1",
+            "9-lives",
+            "",
+            "-lead",
+            "Upper",
+            "with space",
+            "quote'",
+            "double\"",
+            "semi;colon",
+            "back`tick`",
+            "sub$(id)",
+            "new\nline",
+            "dots.and",
+            "slash/x",
+            "under_score",
+            long_ok.as_str(),
+            long_bad.as_str(),
+        ] {
+            assert_eq!(
+                ryeos_app::bundle_publication::admitted_build::validate_bundle_name(name).is_ok(),
+                ryeos_client_base::bundle_name::validate_bundle_name(name).is_ok(),
+                "{name:?}"
+            );
+        }
+    }
+
     #[test]
     fn endorse_flags_accept_one_value_or_a_list() {
         assert!(text_list(None, "item").unwrap().is_empty());

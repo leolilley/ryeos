@@ -31,7 +31,6 @@ rusqlite = { workspace = true }
 ryeos-accounting = { workspace = true }
 ryeos-bundle = { workspace = true }
 ryeos-bundle-publication-contract = { workspace = true }
-ryeos-client-base = { workspace = true }
 ryeos-engine = { workspace = true }
 ryeos-external-execution = { workspace = true }
 ryeos-external-execution-contract = { workspace = true }

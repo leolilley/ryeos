@@ -728,9 +728,20 @@ pub fn materialize_release_manifest(
     ryeos_bundle::manifest::materialize_manifest(source, &ai_dir, name)
 }
 
-pub(crate) fn validate_bundle_name(name: &str) -> anyhow::Result<()> {
-    ryeos_client_base::bundle_name::validate_bundle_name(name)
-        .map_err(|_| anyhow::anyhow!("invalid release bundle name"))
+/// The plain release bundle name: 1 to 128 of lowercase letters, digits and
+/// `-`, starting with a letter or digit. Public so a test in a crate that also
+/// holds the client base's identical rule can pin the two together.
+pub fn validate_bundle_name(name: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !name.is_empty()
+            && name.len() <= 128
+            && (name.as_bytes()[0].is_ascii_lowercase() || name.as_bytes()[0].is_ascii_digit())
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
+        "invalid release bundle name"
+    );
+    Ok(())
 }
 
 pub fn validate_build_receipt(

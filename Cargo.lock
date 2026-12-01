@@ -2733,7 +2733,6 @@ dependencies = [
  "ryeos-accounting",
  "ryeos-bundle",
  "ryeos-bundle-publication-contract",
- "ryeos-client-base",
  "ryeos-effect-contract",
  "ryeos-engine",
  "ryeos-external-execution",
