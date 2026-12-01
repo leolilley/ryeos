@@ -724,28 +724,31 @@ impl StateStore {
                 after,
             )?
         };
-        Ok(rows
-            .into_iter()
-            .map(|row| ThreadListItem {
-                thread_id: row.thread_id,
-                chain_root_id: row.chain_root_id,
-                kind: row.kind,
-                status: row.status,
-                item_ref: row.item_ref,
-                launch_mode: row.launch_mode,
-                current_site_id: row.current_site_id,
-                origin_site_id: row.origin_site_id,
-                upstream_thread_id: row.upstream_thread_id,
-                successor_thread_id: None,
-                requested_by: row.requested_by,
-                project_root: row.project_root,
-                project_authority: Some(row.project_authority),
-                lifecycle_authority: None,
-                admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
-                created_at: row.created_at,
-                updated_at: row.updated_at,
-            })
-            .collect())
+        Ok(rows.into_iter().map(Self::candidate_list_item).collect())
+    }
+
+    /// One projection row as a signed-first listing candidate: no projected
+    /// continuation facts, which the caller never displays unchecked.
+    pub(super) fn candidate_list_item(row: queries::ThreadRow) -> ThreadListItem {
+        ThreadListItem {
+            thread_id: row.thread_id,
+            chain_root_id: row.chain_root_id,
+            kind: row.kind,
+            status: row.status,
+            item_ref: row.item_ref,
+            launch_mode: row.launch_mode,
+            current_site_id: row.current_site_id,
+            origin_site_id: row.origin_site_id,
+            upstream_thread_id: row.upstream_thread_id,
+            successor_thread_id: None,
+            requested_by: row.requested_by,
+            project_root: row.project_root,
+            project_authority: Some(row.project_authority),
+            lifecycle_authority: None,
+            admitted_launch_capsule_hash: row.admitted_launch_capsule_hash,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
     }
 
     /// Bounded execution closure containing continuation and cross-chain spawn
