@@ -51,6 +51,12 @@ on:
         required: true
         default: false
         type: boolean
+      systemd_host_service:
+        description: "Run the installed restart/resume smoke with the node under systemd's host service on its own (green), or its red twin (red)"
+        required: true
+        default: none
+        type: choice
+        options: [none, green, red]
       release_rollover:
         description: "Run the release rollover gate on its own: one real two-hour service window of a node from the dev-signed tree (green), or its red twin (red)"
         required: true
@@ -2847,6 +2853,7 @@ jobs:
       - name: Exercise installed restart and resume
         env:
           RYEOS_SMOKE_HOST_SERVICE: "1"
+          RYEOS_SMOKE_SERVICE_MANAGER: runit
           # The manual smoke job populates bundles with the repository's dev
           # publisher. Trust that exact document explicitly; release artifacts
           # use the hardcoded official publisher and need no override.
@@ -2854,6 +2861,98 @@ jobs:
           RYEOS_SMOKE_BUNDLE_SOURCE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos
         run: |
           PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/installed-resume/smoke.sh
+
+  systemd-host-service:
+    name: Host service under systemd (installed restart/resume smoke)
+    needs: [reuse]
+    runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
+    # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
+    # there has shown the elevation path working end to end.
+    timeout-minutes: 120
+    if: ${{ needs.reuse.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.systemd_host_service != 'none' }}
+    env:
+      RYEOS_SMOKE_PREFIX: /ryeos-ci
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install system dependencies
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
+          sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+
+      - name: Set up sccache (plain rustc if it is down)
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+
+      - name: Build and install standard distribution
+        run: |
+          # The runner makes /usr/share and /opt world-writable (mode 777), so
+          # Lillux refuses them as a package namespace. Install under a prefix
+          # at the filesystem root, which stays root-owned and 0755.
+          mkdir -p "$RUNNER_TEMP/ryeos-node"
+          CARGO="$CARGO_HOME/bin/cargo" sudo --preserve-env=CARGO ./scripts/pkg/install-local-direct.sh \
+            --prefix "$RYEOS_SMOKE_PREFIX" --app-root "$RUNNER_TEMP/ryeos-node" \
+            --populate --all --bundle-set standard --no-init --no-daemon-restart
+
+      - name: Prepare the runner
+        # The durable-root probe refuses an app root on the VM's root disk, so
+        # this places TMPDIR on a loop-mounted volume. No runit: systemd is
+        # PID 1 here and is the service manager host setup must choose.
+        run: |
+          ./scripts/ci/prepare-runner.sh
+          systemctl --version | head -n 1
+          pkaction --version
+
+      - name: Exercise installed restart and resume
+        env:
+          RYEOS_SMOKE_HOST_SERVICE: "1"
+          RYEOS_SMOKE_SERVICE_MANAGER: systemd
+          # red inverts one control assertion (restart must be refused), so
+          # the check is seen failing for its own reason.
+          RYEOS_SMOKE_RED: ${{ inputs.systemd_host_service == 'red' && '1' || '0' }}
+          # The manual smoke job populates bundles with the repository's dev
+          # publisher. Trust that exact document explicitly; release artifacts
+          # use the hardcoded official publisher and need no override.
+          RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
+          RYEOS_SMOKE_BUNDLE_SOURCE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos
+        run: |
+          if [[ "$RYEOS_SMOKE_RED" != 1 ]]; then
+            PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/installed-resume/smoke.sh
+            exit 0
+          fi
+          # The red twin counts only when it reached the control checks and
+          # the inverted restart assertion is what failed it.
+          set +e
+          PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/installed-resume/smoke.sh 2>&1 | tee "$RUNNER_TEMP/systemd-red.log"
+          status="${PIPESTATUS[0]}"
+          set -e
+          if [[ "$status" == 0 ]]; then
+            echo "::error::the red twin passed: restart was not refused"
+            exit 1
+          fi
+          grep -qx 'SYSTEMD-CONTROL FAILED: red twin: restart is refused' "$RUNNER_TEMP/systemd-red.log" || {
+            echo "::error::the red twin failed before its assertion, or on another one: it proves nothing"
+            exit 1
+          }
+          echo "red twin: failed at the inverted restart assertion, as it must"
 
   browser-smoke:
     name: Installed browser client smoke

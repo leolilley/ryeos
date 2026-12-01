@@ -43,11 +43,109 @@ HOST_SERVICE="${RYEOS_SMOKE_HOST_SERVICE:-0}"
 HOST_NODE_MEMORY_BYTES="${RYEOS_SMOKE_NODE_MEMORY_BYTES:-8589934592}"
 HOST_NODE_PROCESSES="${RYEOS_SMOKE_NODE_PROCESSES:-8192}"
 
+# The service manager host setup must choose (runit or systemd); empty skips
+# the check. RED inverts one systemd control assertion so the check is seen
+# failing for its own reason.
+EXPECT_MANAGER="${RYEOS_SMOKE_SERVICE_MANAGER:-}"
+RED="${RYEOS_SMOKE_RED:-0}"
+
 host_service_setup() {
   [[ "$HOST_SERVICE" == "1" ]] || return 0
   ryeos_term_info "provisioning the host service association"
-  timeout 120 ryeos node host setup --confirm \
-    --node-memory-bytes "$HOST_NODE_MEMORY_BYTES" --node-processes "$HOST_NODE_PROCESSES"
+  local output
+  output="$(timeout 120 ryeos node host setup --confirm \
+    --node-memory-bytes "$HOST_NODE_MEMORY_BYTES" --node-processes "$HOST_NODE_PROCESSES" 2>&1)" || {
+    printf '%s\n' "$output" >&2
+    return 1
+  }
+  printf '%s\n' "$output"
+  if [[ -n "$EXPECT_MANAGER" ]] && ! grep -q "^service manager: $EXPECT_MANAGER (" <<<"$output"; then
+    ryeos_term_fail "host setup did not choose $EXPECT_MANAGER"
+    return 1
+  fi
+}
+
+# The node's delegated cgroup: Lillux's own namespace under runit, the unit's
+# delegated cgroup under systemd.
+node_delegation() {
+  local candidate
+  for candidate in /sys/fs/cgroup/lillux-host-services/ryeos-* /sys/fs/cgroup/system.slice/ryeos-*.service/ryeos-*; do
+    [[ -d "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
+  done
+  return 1
+}
+
+# Workload cgroups below the delegation that hold a process (not the daemon's
+# own controller leaf).
+populated_workloads() {
+  local delegation="$1" child
+  for child in "$delegation"/*/; do
+    child="${child%/}"
+    [[ "$(basename "$child")" == controller ]] && continue
+    grep -qx 'populated 1' "$child/cgroup.events" 2>/dev/null && basename "$child"
+  done
+  return 0
+}
+
+# Under systemd: the account runs exactly start, stop and kill on its own unit
+# and nothing else, and cannot raise the node's ceilings.
+systemd_control_checks() {
+  [[ "$EXPECT_MANAGER" == systemd ]] || return 0
+  local unit_path unit delegation enclosure
+  unit_path="$(ls /etc/systemd/system/ryeos-*.service)"
+  unit="$(basename "$unit_path")"
+  delegation="$(node_delegation)"
+  enclosure="$(dirname "$delegation")"
+  systemctl --no-ask-password kill --kill-whom=main --signal=SIGCONT "$unit" || {
+    ryeos_term_fail "the account could not run an allowed verb (kill) on $unit"
+    return 1
+  }
+  if [[ "$RED" == "1" ]]; then
+    systemctl --no-ask-password restart "$unit" || {
+      echo "SYSTEMD-CONTROL FAILED: red twin: restart is refused" >&2
+      return 1
+    }
+  elif systemctl --no-ask-password restart "$unit" 2>/dev/null; then
+    ryeos_term_fail "the account could restart $unit"
+    return 1
+  fi
+  if systemctl --no-ask-password set-property --runtime "$unit" TasksMax=1 2>/dev/null; then
+    ryeos_term_fail "the account could set a property on $unit"
+    return 1
+  fi
+  if systemctl --no-ask-password kill --signal=SIGCONT cron.service 2>/dev/null; then
+    ryeos_term_fail "the account could control another unit"
+    return 1
+  fi
+  local control
+  for control in "$enclosure/memory.max" "$enclosure/pids.max" "$delegation/memory.max" "$delegation/pids.max"; do
+    if ( printf 'max\n' >"$control" ) 2>/dev/null; then
+      ryeos_term_fail "the account could write $control"
+      return 1
+    fi
+  done
+  echo "systemd control: kill allowed; restart, set-property, another unit and the ceilings refused"
+}
+
+systemd_retire_checks() {
+  [[ "$EXPECT_MANAGER" == systemd ]] || return 0
+  local unit_path name
+  unit_path="$(ls /etc/systemd/system/ryeos-*.service)"
+  name="$(basename "$unit_path" .service)"
+  bounded ryeos stop
+  timeout 60 ryeos node host retire --confirm
+  local leftover
+  for leftover in "$unit_path" "/etc/polkit-1/rules.d/50-lillux-$name.rules" "/var/lib/lillux-host-service/$name"; do
+    if sudo -n test -e "$leftover"; then
+      ryeos_term_fail "retire left $leftover"
+      return 1
+    fi
+  done
+  sudo -n journalctl --no-pager -u "$name.service" | grep -q . || {
+    ryeos_term_fail "the service's journal lines did not remain after retire"
+    return 1
+  }
+  echo "systemd retire: unit, rule and records removed; journal lines remain"
 }
 
 host_service_retire() {
@@ -299,7 +397,26 @@ CHAIN_ROOT="$(printf '%s' "$BEFORE_JSON" | json_value chain_root_id:first)"
 wait_checkpoint_ready "$THREAD_ID"
 ryeos_term_update "restarting active thread" "$THREAD_ID"
 ryeos_term_suspend
+WORKLOADS=""
+if [[ "$HOST_SERVICE" == "1" ]]; then
+  DELEGATION="$(node_delegation)"
+  WORKLOADS="$(populated_workloads "$DELEGATION")"
+  [[ -n "$WORKLOADS" ]] || {
+    ryeos_term_fail "no populated workload cgroup below $DELEGATION before the stop"
+    exit 1
+  }
+fi
 bounded ryeos stop
+if [[ "$HOST_SERVICE" == "1" ]]; then
+  # Stopping signals the daemon only: the running job outlives it until the
+  # next start's recovery ends it, under either service manager.
+  for workload in $WORKLOADS; do
+    grep -qx 'populated 1' "$DELEGATION/$workload/cgroup.events" || {
+      ryeos_term_fail "workload $workload did not outlive the daemon stop"
+      exit 1
+    }
+  done
+fi
 bounded ryeos start
 wait_ready
 ryeos_term_end success VERIFY "daemon restarted"
@@ -323,6 +440,17 @@ if ! grep -Fq "$THREAD_ID" <<<"$PROOF_JSON" || ! grep -Fq "$CHAIN_ROOT" <<<"$PRO
   printf '%s\n' "$PROOF_JSON" >&2
   exit 1
 fi
+
+if [[ "$HOST_SERVICE" == "1" ]]; then
+  for workload in $WORKLOADS; do
+    if grep -qx 'populated 1' "$DELEGATION/$workload/cgroup.events" 2>/dev/null; then
+      ryeos_term_fail "workload $workload from before the stop still runs after the next start"
+      exit 1
+    fi
+  done
+fi
+systemd_control_checks
+systemd_retire_checks
 
 ryeos_term_end success "VERIFY COMPLETE" "thread $THREAD_ID resumed in chain $CHAIN_ROOT"
 printf '%s\n' "$PROOF_JSON"

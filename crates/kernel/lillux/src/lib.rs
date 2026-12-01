@@ -28,6 +28,7 @@ pub mod loopback;
 pub mod network;
 pub mod platform;
 pub mod process_control;
+mod procfs;
 pub mod progress;
 pub mod root_enclosure;
 pub mod sandbox;

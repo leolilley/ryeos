@@ -98,8 +98,13 @@ pub fn probe_host_service_manager(
 ) -> std::result::Result<HostServiceProbe, HostServiceManagerRefusal> {
     let systemd = is_real_directory(&root.join("run/systemd/system"));
     let runit_directories = is_real_directory(&root.join(RUNIT_SERVICES))
-        && is_real_directory(&root.join(RUNIT_ACTIVATION));
-    if runit_directories && let Some(pid) = supervising_runsvdir(root) {
+        && root.join(RUNIT_ACTIVATION).symlink_metadata().is_ok();
+    let scan = if runit_directories {
+        supervising_runsvdir(root)
+    } else {
+        RunsvdirScan::NotFound
+    };
+    if let RunsvdirScan::Supervising(pid) = scan {
         let under = if systemd { ", under systemd PID 1" } else { "" };
         return Ok(HostServiceProbe {
             manager: HostServiceManager::Runit,
@@ -107,20 +112,39 @@ pub fn probe_host_service_manager(
         });
     }
     if systemd {
+        let runit = match scan {
+            RunsvdirScan::ActivationUnresolved => {
+                "runit's activation directory /etc/runit/runsvdir/default does not resolve"
+            }
+            _ => "no root runsvdir supervises /etc/runit/runsvdir/default",
+        };
         return Ok(HostServiceProbe {
             manager: HostServiceManager::Systemd,
-            reason: "systemd is PID 1 and no root runsvdir supervises /etc/runit/runsvdir/default"
-                .to_owned(),
+            reason: format!("systemd is PID 1 and {runit}"),
         });
     }
     Err(HostServiceManagerRefusal::Unsupported)
 }
 
-/// The pid of a uid-0 runsvdir whose directory argument resolves to runit's
-/// activation directory below `root`.
-fn supervising_runsvdir(root: &Path) -> Option<u32> {
-    let activation = std::fs::canonicalize(root.join(RUNIT_ACTIVATION)).ok()?;
-    let entries = std::fs::read_dir(root.join("proc")).ok()?;
+/// What the process scan found for runit.
+enum RunsvdirScan {
+    Supervising(u32),
+    /// runit's activation directory does not resolve, so no runsvdir can be
+    /// shown to supervise it.
+    ActivationUnresolved,
+    NotFound,
+}
+
+/// Find a uid-0 runsvdir whose directory argument resolves to runit's
+/// activation directory below `root`. An argument that does not resolve
+/// never counts; there is no literal-string fallback.
+fn supervising_runsvdir(root: &Path) -> RunsvdirScan {
+    let Ok(activation) = std::fs::canonicalize(root.join(RUNIT_ACTIVATION)) else {
+        return RunsvdirScan::ActivationUnresolved;
+    };
+    let Ok(entries) = std::fs::read_dir(root.join("proc")) else {
+        return RunsvdirScan::NotFound;
+    };
     for entry in entries.take(MAX_SCANNED_PROCESSES).flatten() {
         let Some(pid) = entry
             .file_name()
@@ -129,38 +153,32 @@ fn supervising_runsvdir(root: &Path) -> Option<u32> {
         else {
             continue;
         };
-        let process = entry.path();
-        if read_bounded(&process.join("status")).and_then(|status| real_uid(&status)) != Some(0) {
-            continue;
-        }
-        let Some(cmdline) = read_bounded(&process.join("cmdline")) else {
+        // Both files are read through one descriptor of this process's
+        // directory, so they describe one process even if the pid is reused.
+        let Some(process) = crate::procfs::ProcessDirectory::open(&entry.path()) else {
             continue;
         };
+        let (Some(status), Some(cmdline)) = (
+            process.read_bounded("status", MAX_PROC_FILE_BYTES),
+            process.read_bounded("cmdline", MAX_PROC_FILE_BYTES),
+        ) else {
+            continue;
+        };
+        if real_uid(&status) != Some(0) {
+            continue;
+        }
         let Some(directory) = runsvdir_directory(&cmdline) else {
             continue;
         };
-        // runsvdir is often given a symlink to the activation directory
-        // (Artix: /run/runit/service); compare where it resolves.
-        let resolved = if directory.starts_with('/') {
-            root.join(directory.trim_start_matches('/'))
-        } else {
+        let Some(relative) = directory.strip_prefix('/') else {
             continue;
         };
-        if std::fs::canonicalize(resolved).ok().as_deref() == Some(activation.as_path()) {
-            return Some(pid);
+        if std::fs::canonicalize(root.join(relative)).ok().as_deref() == Some(activation.as_path())
+        {
+            return RunsvdirScan::Supervising(pid);
         }
     }
-    None
-}
-
-fn read_bounded(path: &Path) -> Option<String> {
-    use std::io::Read as _;
-    let file = std::fs::File::open(path).ok()?;
-    let mut bytes = Vec::new();
-    file.take(MAX_PROC_FILE_BYTES)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    String::from_utf8(bytes).ok()
+    RunsvdirScan::NotFound
 }
 
 /// The real uid on a `/proc/<pid>/status` `Uid:` line.
@@ -1290,6 +1308,46 @@ mod tests {
         assert_eq!(
             probe_host_service_manager(partial.path()),
             Err(HostServiceManagerRefusal::Unsupported)
+        );
+    }
+
+    #[test]
+    fn a_vanished_process_does_not_count() {
+        let root = planted(&["run/systemd/system", RUNIT_TREE[0], RUNIT_TREE[1]]);
+        plant_process(
+            root.path(),
+            51,
+            0,
+            &["runsvdir", "-P", "/etc/runit/runsvdir/default"],
+        );
+        // The process exits between the scan and the reads: its files are gone.
+        std::fs::remove_file(root.path().join("proc/51/status")).unwrap();
+        assert_eq!(
+            probe_host_service_manager(root.path()).unwrap().manager,
+            HostServiceManager::Systemd
+        );
+    }
+
+    #[test]
+    fn an_unresolvable_activation_directory_is_not_runit_and_says_so() {
+        let root = planted(&["run/systemd/system", RUNIT_TREE[0], "etc/runit/runsvdir"]);
+        std::os::unix::fs::symlink(
+            root.path().join("nowhere"),
+            root.path().join("etc/runit/runsvdir/default"),
+        )
+        .unwrap();
+        plant_process(
+            root.path(),
+            6,
+            0,
+            &["runsvdir", "-P", "/etc/runit/runsvdir/default"],
+        );
+        let probe = probe_host_service_manager(root.path()).unwrap();
+        assert_eq!(probe.manager, HostServiceManager::Systemd);
+        assert!(
+            probe.reason.contains("does not resolve"),
+            "{}",
+            probe.reason
         );
     }
 
