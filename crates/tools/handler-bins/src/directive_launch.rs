@@ -13,11 +13,12 @@ use ryeos_handler_protocol::{
     ConfigMergeModeWire, ContinuationRebindWire, ExternalEffectAuthorityDeclWire,
     ExternalEffectAuthorityResultWire, FinancialAuthorityDeclWire, FinancialAuthorityResultWire,
     HandlerResponse, ItemSpaceWire, LaunchConfigContributorWire, LaunchConfigInputDeclWire,
-    LaunchConfigSnapshotWire, LaunchDiagnosticScalarWire, LaunchExecutionDependencyRequestWire,
-    LaunchPrepareError, LaunchPrepareErrorClass, LaunchPrepareRequest, LaunchPrepareResponse,
-    LaunchPrepareSuccess, LaunchSecretOriginWire, LaunchSecretRequirement, RefBindingDeclWire,
-    RefBindingSourceWire, RuntimeFactKindWire, TrustClassWire, ValidateLaunchPreparerConfigRequest,
-    ValidateLaunchPreparerConfigResponse, ValidateLaunchPreparerConfigSuccess,
+    LaunchConfigOtherSpacesWire, LaunchConfigSnapshotWire, LaunchDiagnosticScalarWire,
+    LaunchExecutionDependencyRequestWire, LaunchPrepareError, LaunchPrepareErrorClass,
+    LaunchPrepareRequest, LaunchPrepareResponse, LaunchPrepareSuccess, LaunchSecretOriginWire,
+    LaunchSecretRequirement, RefBindingDeclWire, RefBindingSourceWire, RuntimeFactKindWire,
+    TrustClassWire, ValidateLaunchPreparerConfigRequest, ValidateLaunchPreparerConfigResponse,
+    ValidateLaunchPreparerConfigSuccess,
 };
 
 // A 64-byte lowercase SHA-256 hex string occupies 66 bytes as canonical JSON:
@@ -62,7 +63,8 @@ const NODE_OR_BUNDLE_TRUST: &[TrustClassWire] =
 
 /// The config item ids behind the item inputs, with the spaces each may come
 /// from. A project-merged input and its ceiling or floor name the same item;
-/// the ceiling or floor never reads project space.
+/// the ceiling or floor never reads project space, and skips a project
+/// contributor of the item, which its project-merged sibling admits.
 const ITEM_INPUTS: [(&str, &str, bool); 7] = [
     (MODEL_ROUTING_INPUT, "ryeos-runtime/model_routing", true),
     (EXECUTION_INPUT, "ryeos-runtime/execution", true),
@@ -693,10 +695,18 @@ fn validate_config_inputs(
         ));
     }
     for (name, expected_id, project) in ITEM_INPUTS {
-        let (spaces, trust) = if project {
-            (PROJECT_MERGED_SPACES, PROJECT_MERGED_TRUST)
+        let (spaces, trust, expected_other_spaces) = if project {
+            (
+                PROJECT_MERGED_SPACES,
+                PROJECT_MERGED_TRUST,
+                LaunchConfigOtherSpacesWire::Refuse,
+            )
         } else {
-            (NODE_OR_BUNDLE_SPACES, NODE_OR_BUNDLE_TRUST)
+            (
+                NODE_OR_BUNDLE_SPACES,
+                NODE_OR_BUNDLE_TRUST,
+                LaunchConfigOtherSpacesWire::Skip,
+            )
         };
         match inputs.get(name) {
             Some(LaunchConfigInputDeclWire::Item {
@@ -705,13 +715,18 @@ fn validate_config_inputs(
                 merge,
                 allowed_spaces,
                 allowed_trust,
-            }) if id == expected_id && !required && *merge == ConfigMergeModeWire::DeepMerge => {
+                other_spaces,
+            }) if id == expected_id
+                && !required
+                && *merge == ConfigMergeModeWire::DeepMerge
+                && *other_spaces == expected_other_spaces =>
+            {
                 exact_values(&format!("{name}.allowed_spaces"), allowed_spaces, spaces)?;
                 exact_trust_values(&format!("{name}.allowed_trust"), allowed_trust, trust)?;
             }
             _ => {
                 return Err(format!(
-                    "{name} must be the optional deep-merged {expected_id} item"
+                    "{name} must be the optional deep-merged {expected_id} item with other_spaces {expected_other_spaces:?}"
                 ));
             }
         }
@@ -1066,6 +1081,35 @@ mod tests {
                 allowed_trust.push(super::TrustClassWire::TrustedProject);
             }
             let error = super::validate_config_inputs(&widened).unwrap_err();
+            assert!(error.contains(name), "{error}");
+
+            // A ceiling or floor that refuses other spaces would refuse every
+            // launch of a project that sets its own value of the item.
+            let mut refusing = inputs.clone();
+            if let Some(super::LaunchConfigInputDeclWire::Item { other_spaces, .. }) =
+                refusing.get_mut(name)
+            {
+                *other_spaces = super::LaunchConfigOtherSpacesWire::Refuse;
+            }
+            let error = super::validate_config_inputs(&refusing).unwrap_err();
+            assert!(error.contains(name), "{error}");
+        }
+
+        // A project-merged input never skips: it is the one that admits the
+        // project contributor.
+        for name in [
+            super::EXECUTION_INPUT,
+            super::CONTINUATION_INPUT,
+            super::CAPABILITY_RISK_INPUT,
+            super::MODEL_ROUTING_INPUT,
+        ] {
+            let mut skipping = inputs.clone();
+            if let Some(super::LaunchConfigInputDeclWire::Item { other_spaces, .. }) =
+                skipping.get_mut(name)
+            {
+                *other_spaces = super::LaunchConfigOtherSpacesWire::Skip;
+            }
+            let error = super::validate_config_inputs(&skipping).unwrap_err();
             assert!(error.contains(name), "{error}");
         }
 

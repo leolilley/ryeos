@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:05:56Z:4e375bc6731d2d6140a477bc51aff5e6496a685c907a457937cc5be9fcfd9eea:BOkvYls1ETWqeSoGseHaf+Hv/T+zkOqUdf19mdrbGwlKmydOz+rSjtJjDi99vIpNJpUtQdcjEXmXBWvGzmiPCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T08:34:31Z:712bc7b248eada8539788deb13d15c903117fd0926eba34d20ed2504cee35e12:P8Ivoduj3p+9EEV++B9aFPv3/EmXvg3yybm9jjPQXiurlMQTXSDr+HUdEMkx19bo8EOIT3EvE5u/GUn18BOrCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: runtime
 serves: directive
 default: true
@@ -79,10 +79,11 @@ launch_contract:
         - trusted_project
         - trusted_node
     # Each ceiling or floor names the same item as the input above it, from
-    # bundle and node space only. Launch preparation clamps every ceiling field
-    # of the project-merged value under it, and the runtime takes the stricter
-    # of the two risk policies, so a project can tighten these but never relax
-    # them.
+    # bundle and node space only, and skips a project file of that item, which
+    # the input above it admits, verifies and merges. Launch preparation clamps
+    # every ceiling field of the project-merged value under it, and the runtime
+    # takes the stricter of the two risk policies, so a project can tighten
+    # these but never relax them.
     execution_ceiling:
       kind: item
       id: ryeos-runtime/execution
@@ -94,6 +95,7 @@ launch_contract:
       allowed_trust:
         - trusted_bundle
         - trusted_node
+      other_spaces: skip
     continuation:
       kind: item
       id: ryeos-runtime/continuation
@@ -118,6 +120,7 @@ launch_contract:
       allowed_trust:
         - trusted_bundle
         - trusted_node
+      other_spaces: skip
     capability_risk:
       kind: item
       id: ryeos-runtime/capability_risk
@@ -142,6 +145,7 @@ launch_contract:
       allowed_trust:
         - trusted_bundle
         - trusted_node
+      other_spaces: skip
   execution_dependencies:
     max_dependencies: 1
     allowed_kinds:
