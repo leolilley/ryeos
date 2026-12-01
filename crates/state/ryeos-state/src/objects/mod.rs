@@ -197,7 +197,9 @@ pub use portable_state_tree::{
     selector_matches as portable_state_selector_matches,
 };
 pub use project_file::ProjectFile;
-pub use project_snapshot::ProjectSnapshot;
+pub use project_snapshot::{
+    ProjectSnapshot, ProjectSnapshotHistory, ProjectSnapshotLayoutSuperseded,
+};
 pub use project_snapshot_policy::ProjectSnapshotPolicy;
 pub use project_tree::ProjectTree;
 pub use qualification_worker_transcript::{
@@ -375,7 +377,7 @@ mod tests {
 
     #[test]
     fn project_source_paths_are_kind_agnostic_but_structurally_strict() {
-        assert!(validate_canonical_project_relative_path(".ai/tools/run.sh").is_ok());
+        assert!(validate_canonical_project_relative_path(".ryeos/tools/run.sh").is_ok());
         assert!(validate_canonical_project_relative_path("src/lib.rs").is_ok());
         for invalid in [
             "",

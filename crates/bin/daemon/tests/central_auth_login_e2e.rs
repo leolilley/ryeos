@@ -9,7 +9,7 @@
 //!
 //!   * with the caller's `ryeos.use.bundle-state.central-auth/<realm>` cap, a
 //!     login succeeds and every byte of realm state lands under
-//!     `<app_root>/.ai/state/bundle-state/central-auth/<realm>/`, with nothing
+//!     `<app_root>/.ryeos/state/bundle-state/central-auth/<realm>/`, with nothing
 //!     under the earlier `central-auth/realms` location;
 //!   * a caller without that cap is refused with `bundle_state_namespace_denied`
 //!     naming the cap that cures it, and no realm directory is created;
@@ -92,7 +92,7 @@ async fn execute_as(
 
 fn realm_dir(h: &DaemonHarness, realm: &str) -> PathBuf {
     h.state_path
-        .join(".ai/state/bundle-state/central-auth")
+        .join(".ryeos/state/bundle-state/central-auth")
         .join(realm)
 }
 
@@ -186,7 +186,7 @@ async fn a_login_with_the_realm_cap_keeps_its_state_in_the_bundle_state_home() {
         "the home carries the node's signed record"
     );
     assert!(
-        !h.state_path.join(".ai/state/central-auth").exists(),
+        !h.state_path.join(".ryeos/state/central-auth").exists(),
         "nothing is written under the earlier central-auth/realms location"
     );
 }

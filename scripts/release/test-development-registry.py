@@ -17,7 +17,7 @@ SPEC.loader.exec_module(owner)
 
 class RegistryTransportTests(unittest.TestCase):
     def setUp(self):
-        self.config = yaml.safe_load((ROOT / ".ai/config/development/ryeos/registry-acquisition.yaml").read_text())
+        self.config = yaml.safe_load((ROOT / ".ryeos/config/development/ryeos/registry-acquisition.yaml").read_text())
 
     def test_fetch_has_independent_deadline_and_no_ambient_curl_configuration(self):
         with patch.object(owner.time, "monotonic", return_value=100):

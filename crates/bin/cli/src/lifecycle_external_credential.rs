@@ -35,7 +35,7 @@ struct ExternalProvisionCredentialArgs {
     #[arg(long, default_value = "external_execution")]
     section: String,
 
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 

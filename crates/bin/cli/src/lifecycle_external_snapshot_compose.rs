@@ -35,7 +35,7 @@ const MAX_INPUT_BYTES: u64 = 256 * 1024;
     no_binary_name = true
 )]
 struct SnapshotComposeArgs {
-    /// Production binding id (the file stem under `.ai/node/runtime_snapshot_production/`).
+    /// Production binding id (the file stem under `.ryeos/node/runtime_snapshot_production/`).
     #[arg(long)]
     id: String,
 
@@ -88,7 +88,7 @@ struct SnapshotComposeArgs {
     #[arg(long)]
     maximum_upload_bytes: Option<u64>,
 
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -106,7 +106,7 @@ struct SnapshotComposeArgs {
     no_binary_name = true
 )]
 struct SnapshotQualificationComposeArgs {
-    /// Qualification binding id (the file stem under `.ai/node/runtime_snapshot_qualification/`).
+    /// Qualification binding id (the file stem under `.ryeos/node/runtime_snapshot_qualification/`).
     #[arg(long)]
     id: String,
 
@@ -145,7 +145,7 @@ struct SnapshotQualificationComposeArgs {
     #[arg(long)]
     maximum_lifetime_seconds: Option<u32>,
 
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -666,13 +666,13 @@ mod tests {
         assert!(
             !root
                 .path()
-                .join(".ai/node/runtime_snapshot_production")
+                .join(".ryeos/node/runtime_snapshot_production")
                 .exists()
         );
         assert!(
             !root
                 .path()
-                .join(".ai/node/runtime_snapshot_qualification")
+                .join(".ryeos/node/runtime_snapshot_qualification")
                 .exists()
         );
         drop(held);
@@ -682,7 +682,7 @@ mod tests {
     fn banners_name_the_installed_document_and_carry_no_secret() {
         let report = ProductionComposeReport {
             id: "producer".into(),
-            path: PathBuf::from("/srv/node/.ai/node/runtime_snapshot_production/producer.yaml"),
+            path: PathBuf::from("/srv/node/.ryeos/node/runtime_snapshot_production/producer.yaml"),
             source: "standalone".into(),
             backend: "test-backend".into(),
             account: "acct".into(),

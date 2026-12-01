@@ -2571,7 +2571,7 @@ fn resolve_session_process_environment_with_delivery(
     }) {
         let mut view = lillux::PinnedDirectory::open(workspace)?
             .ok_or_else(|| anyhow!("worker runtime workspace is unavailable"))?;
-        for component in [".ai", "cache", "ryeos-runtime"] {
+        for component in [".ryeos", "cache", "ryeos-runtime"] {
             let name = std::ffi::OsStr::new(component);
             view = match &delivery {
                 ryeos_state::objects::SessionRuntimeViewDelivery::DescriptorWorkspace => {
@@ -5477,7 +5477,7 @@ mod tests {
     #[test]
     fn only_the_result_notification_event_carries_the_result_marker() {
         let profile: Value = serde_json::from_str(include_str!(
-            "../../../../bundles/claude-code/.ai/workers/claude-code/lib/hosted/structured-session.profile.json"
+            "../../../../bundles/claude-code/.ryeos/workers/claude-code/lib/hosted/structured-session.profile.json"
         ))
         .unwrap();
         let rules: Vec<NotificationRule> =
@@ -5498,7 +5498,7 @@ mod tests {
 
     fn external_request_contract(route_id: &str) -> (RouteRule, HashMap<String, Value>) {
         let profile: Value = serde_json::from_str(include_str!(
-            "../../../../bundles/codex/.ai/workers/codex/lib/hosted/external-authoring.profile.json"
+            "../../../../bundles/codex/.ryeos/workers/codex/lib/hosted/external-authoring.profile.json"
         ))
         .unwrap();
         let route = serde_json::from_value(
@@ -5514,19 +5514,19 @@ mod tests {
         let schemas = [
             (
                 "schema/ExternalThreadStartParams.json",
-                include_str!("../../../../bundles/codex/.ai/workers/codex/lib/hosted/schema/ExternalThreadStartParams.json"),
+                include_str!("../../../../bundles/codex/.ryeos/workers/codex/lib/hosted/schema/ExternalThreadStartParams.json"),
             ),
             (
                 "schema/ExternalThreadResumeParams.json",
-                include_str!("../../../../bundles/codex/.ai/workers/codex/lib/hosted/schema/ExternalThreadResumeParams.json"),
+                include_str!("../../../../bundles/codex/.ryeos/workers/codex/lib/hosted/schema/ExternalThreadResumeParams.json"),
             ),
             (
                 "schema/ExternalTurnStartParams.json",
-                include_str!("../../../../bundles/codex/.ai/workers/codex/lib/hosted/schema/ExternalTurnStartParams.json"),
+                include_str!("../../../../bundles/codex/.ryeos/workers/codex/lib/hosted/schema/ExternalTurnStartParams.json"),
             ),
             (
                 "schema/ExternalTurnSteerParams.json",
-                include_str!("../../../../bundles/codex/.ai/workers/codex/lib/hosted/schema/ExternalTurnSteerParams.json"),
+                include_str!("../../../../bundles/codex/.ryeos/workers/codex/lib/hosted/schema/ExternalTurnSteerParams.json"),
             ),
         ]
         .into_iter()
@@ -5785,13 +5785,13 @@ mod tests {
             (
                 "QNoManagedRequirements.json".to_owned(),
                 serde_json::from_str(include_str!(
-                    "../../../../bundles/codex/.ai/workers/codex/lib/hosted/schema/QNoManagedRequirements.json"
+                    "../../../../bundles/codex/.ryeos/workers/codex/lib/hosted/schema/QNoManagedRequirements.json"
                 )).unwrap(),
             ),
             (
                 "QOriginalConfigGate.json".to_owned(),
                 serde_json::from_str(include_str!(
-                    "../../../../bundles/codex/.ai/workers/codex/lib/hosted/schema/QOriginalConfigGate.json"
+                    "../../../../bundles/codex/.ryeos/workers/codex/lib/hosted/schema/QOriginalConfigGate.json"
                 )).unwrap(),
             ),
         ]);
@@ -7085,7 +7085,7 @@ mod tests {
         let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
         let mut checked = 0usize;
         for bundle in std::fs::read_dir(&bundles).unwrap() {
-            let workers = bundle.unwrap().path().join(".ai/workers");
+            let workers = bundle.unwrap().path().join(".ryeos/workers");
             let Ok(workers) = std::fs::read_dir(&workers) else {
                 continue;
             };
@@ -8774,7 +8774,7 @@ server.serve_forever()
         assert_eq!(handles.len(), 1);
         assert!(
             root.path()
-                .join(".ai/cache/ryeos-runtime/cargo/home")
+                .join(".ryeos/cache/ryeos-runtime/cargo/home")
                 .is_dir()
         );
     }
@@ -8798,7 +8798,7 @@ server.serve_forever()
             error.to_string().contains("prepared runtime-view"),
             "{error:#}"
         );
-        assert!(!root.path().join(".ai").exists());
+        assert!(!root.path().join(".ryeos").exists());
         assert!(
             resolve_session_process_environment(root.path(), root.path(), "[]", Some("{}"))
                 .is_err(),

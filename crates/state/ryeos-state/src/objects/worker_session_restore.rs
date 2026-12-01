@@ -9,7 +9,7 @@ use super::{ExecutionProjectAuthority, PortableSessionStateContract};
 
 pub const WORKER_SESSION_RESTORE_CONTRACT: &str = "ryeos.worker_session.restore.v1";
 pub const WORKER_SESSION_RESTORE_KIND: &str = "worker_session_restore";
-pub const WORKER_SESSION_RESTORE_SCHEMA: u32 = 1;
+pub const WORKER_SESSION_RESTORE_SCHEMA: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

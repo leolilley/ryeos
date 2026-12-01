@@ -225,7 +225,7 @@ jobs:
           fi
           if [[ "$CHECKSUM_EXISTS" == true && "$ARCHIVE_EXISTS" != true ]]; then
             echo "::error::Unsafe checksum-only bundle release state for $TAG; refusing regeneration"
-            echo "::error::Follow .ai/knowledge/ryeos/development/release-process.md#interrupted-release-recovery; never guess which archive an orphan checksum described."
+            echo "::error::Follow .ryeos/knowledge/ryeos/development/release-process.md#interrupted-release-recovery; never guess which archive an orphan checksum described."
             exit 1
           fi
           if [[ "$ARCHIVE_EXISTS" == true ]]; then
@@ -555,7 +555,7 @@ jobs:
         if: ${{ !inputs.dry_run }}
         id: staged
         run: |
-          digest="$(./.ai/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh stage "$RUNNER_TEMP/staged" \
+          digest="$(./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh stage "$RUNNER_TEMP/staged" \
             "$RUNNER_TEMP/ryeos-release-artifacts" \
             "$RUNNER_TEMP/ryeos-workload-client-artifacts" \
             "$RUNNER_TEMP/ryeos-node-binaries-artifacts")"
@@ -613,11 +613,11 @@ jobs:
       - name: Check the staged archives against the building job's digest
         env:
           STAGED_DIGEST: ${{ needs.publish.outputs.staged_digest }}
-        run: ./.ai/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
 
       - name: Prepare the runner
         # A separate loop-mounted volume for the node's durable root.
-        run: ./.ai/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
 
       - name: Run one service window of the staged node and its rollover
         run: |
@@ -631,7 +631,7 @@ jobs:
           tar -xzf "$node" -C "$input"
           source_root="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name 'ryeos-bundles-*')"
           bin_dir="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name 'ryeos-node-*')/bin"
-          ./.ai/tools/ryeos/development/release-rollover/lib/rollover-check.sh \
+          ./.ryeos/tools/ryeos/development/release-rollover/lib/rollover-check.sh \
             --ryeos "$bin_dir/ryeos" \
             --ryeosd "$bin_dir/ryeosd" \
             --source "$source_root" \
@@ -676,7 +676,7 @@ jobs:
       - name: Check the staged archives against the building job's digest
         env:
           STAGED_DIGEST: ${{ needs.publish.outputs.staged_digest }}
-        run: ./.ai/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
 
       - name: Restore the staged archive directories
         run: |
@@ -1246,7 +1246,7 @@ jobs:
       - name: Stage the rehearsal archives
         id: staged
         run: |
-          digest="$(./.ai/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh stage "$RUNNER_TEMP/staged" \
+          digest="$(./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh stage "$RUNNER_TEMP/staged" \
             "$RUNNER_TEMP/ryeos-release-artifacts" \
             "$RUNNER_TEMP/ryeos-node-binaries-artifacts")"
           echo "Staged rehearsal archives: $digest"
@@ -1299,11 +1299,11 @@ jobs:
       - name: Check the staged archives against the building job's digest
         env:
           STAGED_DIGEST: ${{ needs.rehearse.outputs.staged_digest }}
-        run: ./.ai/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
 
       - name: Prepare the runner
         # A separate loop-mounted volume for the node's durable root.
-        run: ./.ai/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
 
       - name: Run one service window of the staged node and its rollover
         run: |
@@ -1317,7 +1317,7 @@ jobs:
           tar -xzf "$node" -C "$input"
           source_root="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name 'ryeos-bundles-*')"
           bin_dir="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name 'ryeos-node-*')/bin"
-          ./.ai/tools/ryeos/development/release-rollover/lib/rollover-check.sh \
+          ./.ryeos/tools/ryeos/development/release-rollover/lib/rollover-check.sh \
             --ryeos "$bin_dir/ryeos" \
             --ryeosd "$bin_dir/ryeosd" \
             --source "$source_root" \
@@ -1361,7 +1361,7 @@ jobs:
       - name: Check the staged archives against the building job's digest
         env:
           STAGED_DIGEST: ${{ needs.rehearse.outputs.staged_digest }}
-        run: ./.ai/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/staged-artifacts.sh check "$RUNNER_TEMP/staged" "$STAGED_DIGEST"
 
       - name: Verify the rehearsal bundle archive
         env:
