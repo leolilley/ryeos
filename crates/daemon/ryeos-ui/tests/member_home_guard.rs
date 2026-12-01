@@ -12,7 +12,7 @@ use serde_json::Value as Json;
 const SERVICE_PREFIX: &str = "ryeos.execute.service.";
 
 fn bundle() -> PathBuf {
-    ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai")
+    ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos")
 }
 
 fn yaml(relative: &str) -> serde_yaml::Value {

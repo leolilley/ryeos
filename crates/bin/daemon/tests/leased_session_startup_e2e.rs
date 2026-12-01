@@ -443,7 +443,7 @@ mod real_adapter {
                 settings,
                 LEASE_SECONDS,
             )?;
-            let path = state.join(format!(".ai/node/external_execution/{BINDING_ID}.yaml"));
+            let path = state.join(format!(".ryeos/node/external_execution/{BINDING_ID}.yaml"));
             std::fs::create_dir_all(path.parent().context("binding parent")?)?;
             std::fs::write(
                 &path,

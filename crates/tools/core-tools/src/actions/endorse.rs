@@ -2,7 +2,7 @@
 //!
 //! `ryeos endorse` signs, in the operator's own process, a statement that
 //! names the exact items the node's authoring key signed and the operator
-//! reviewed. This module resolves the refs (or `.ai` file paths) the operator
+//! reviewed. This module resolves the refs (or `.ryeos` file paths) the operator
 //! typed to the facts that statement carries: the item's canonical ref, its
 //! kind and the digest of its signed bytes after the signature line, which is
 //! what the engine recomputes when it judges trust. That is the signature
@@ -35,7 +35,7 @@ pub struct DescribedItem {
 }
 
 /// Resolve `item_refs` (canonical refs, globs, or paths under the project's
-/// `.ai`) in `project` to the items an endorsement would name.
+/// `.ryeos`) in `project` to the items an endorsement would name.
 pub fn describe_project_items(
     app_root: &Path,
     item_refs: &[String],
@@ -243,7 +243,7 @@ mod tests {
     }
 
     fn plant(fx: &Fixture, id: &str, text: &str, signer: &SigningKey) -> PathBuf {
-        let path = fx.project.path().join(format!(".ai/knowledge/{id}.md"));
+        let path = fx.project.path().join(format!(".ryeos/knowledge/{id}.md"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let content = format!("```yaml\nname: note\ncategory: \"acme\"\n```\n\n{text}\n");
         std::fs::write(

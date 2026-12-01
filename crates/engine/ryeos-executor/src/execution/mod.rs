@@ -2877,7 +2877,7 @@ impl Drop for QuiescedExecutionGroup {
 
 /// Callback handoff resolves already-verified child requests through the
 /// parent's immutable launch engine. Runtime data mutations are allowed, but
-/// changing `.ai` definitions inside the same segment would make that engine
+/// changing `.ryeos` definitions inside the same segment would make that engine
 /// disagree with the frozen generation. Refuse that ambiguous handoff; the
 /// author can start a new root from the newly committed generation instead.
 pub(crate) fn ensure_control_tree_unchanged(
@@ -2906,16 +2906,16 @@ pub(crate) fn ensure_control_tree_unchanged(
     let before_control = before
         .files
         .iter()
-        .filter(|(path, _)| *path == ".ai" || path.starts_with(".ai/"))
+        .filter(|(path, _)| *path == ".ryeos" || path.starts_with(".ryeos/"))
         .collect::<std::collections::BTreeMap<_, _>>();
     let after_control = after
         .files
         .iter()
-        .filter(|(path, _)| *path == ".ai" || path.starts_with(".ai/"))
+        .filter(|(path, _)| *path == ".ryeos" || path.starts_with(".ryeos/"))
         .collect::<std::collections::BTreeMap<_, _>>();
     if before_control != after_control {
         anyhow::bail!(
-            "follow handoff changed .ai control files after launch; start the new item from the committed generation"
+            "follow handoff changed .ryeos control files after launch; start the new item from the committed generation"
         );
     }
     Ok(())
@@ -3572,7 +3572,7 @@ mod pinned_child_authority_tests {
         let base = store_test_snapshot(
             &authority,
             &[
-                (".ai/tools/x.yaml", "control v1\n"),
+                (".ryeos/tools/x.yaml", "control v1\n"),
                 ("data/a.txt", "data v1\n"),
             ],
         );
@@ -3582,7 +3582,7 @@ mod pinned_child_authority_tests {
         let data_changed = store_test_snapshot(
             &authority,
             &[
-                (".ai/tools/x.yaml", "control v1\n"),
+                (".ryeos/tools/x.yaml", "control v1\n"),
                 ("data/a.txt", "data v2\n"),
             ],
         );
@@ -3592,15 +3592,15 @@ mod pinned_child_authority_tests {
         let control_changed = store_test_snapshot(
             &authority,
             &[
-                (".ai/tools/x.yaml", "control v2\n"),
+                (".ryeos/tools/x.yaml", "control v2\n"),
                 ("data/a.txt", "data v1\n"),
             ],
         );
         let control_added = store_test_snapshot(
             &authority,
             &[
-                (".ai/tools/x.yaml", "control v1\n"),
-                (".ai/tools/y.yaml", "new control\n"),
+                (".ryeos/tools/x.yaml", "control v1\n"),
+                (".ryeos/tools/y.yaml", "new control\n"),
                 ("data/a.txt", "data v1\n"),
             ],
         );
@@ -3609,7 +3609,7 @@ mod pinned_child_authority_tests {
             let error = ensure_control_tree_unchanged(&state, &base, after)
                 .expect_err("a changed control tree must be refused");
             assert!(
-                format!("{error:#}").contains("changed .ai control files"),
+                format!("{error:#}").contains("changed .ryeos control files"),
                 "{error:#}"
             );
         }

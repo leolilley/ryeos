@@ -144,7 +144,7 @@ if awk 'substr($1, 1, 1) != "-" && substr($1, 1, 1) != "d" { bad = 1 }
     ryeos_term_fail "bundle archive contains a link or special file"
     exit 2
 fi
-grep -qx "$bundle_root/.ai/PUBLISHER_TRUST.toml" "$archive_entries" || {
+grep -qx "$bundle_root/.ryeos/PUBLISHER_TRUST.toml" "$archive_entries" || {
     ryeos_term_fail "bundle archive is missing source-root publisher metadata"
     exit 2
 }
@@ -156,13 +156,13 @@ while IFS= read -r bundle; do
         ryeos_term_fail "bundle archive is missing $bundle publisher metadata"
         exit 2
     }
-    grep -qx "$bundle_root/$bundle/.ai/" "$archive_entries" || {
-        ryeos_term_fail "bundle archive is missing $bundle/.ai/"
+    grep -qx "$bundle_root/$bundle/.ryeos/" "$archive_entries" || {
+        ryeos_term_fail "bundle archive is missing $bundle/.ryeos/"
         exit 2
     }
 done < <(ryeos_bundle_set_names standard)
 
-node_init_prefix="$bundle_root/.ai/node/init/"
+node_init_prefix="$bundle_root/.ryeos/node/init/"
 actual_node_init_children="$(awk -v prefix="$node_init_prefix" '
     index($0, prefix) == 1 {
         suffix = substr($0, length(prefix) + 1)
@@ -175,15 +175,15 @@ actual_node_init_children="$(awk -v prefix="$node_init_prefix" '
     ryeos_term_fail "bundle archive node init namespace contains unsupported authority inputs"
     exit 2
 }
-grep -qx "$bundle_root/.ai/node/init/profiles/" "$archive_entries" || {
+grep -qx "$bundle_root/.ryeos/node/init/profiles/" "$archive_entries" || {
     ryeos_term_fail "bundle archive is missing the node init-profile directory"
     exit 2
 }
-! grep -qx "$bundle_root/.ai/node/init/profiles" "$archive_entries" || {
+! grep -qx "$bundle_root/.ryeos/node/init/profiles" "$archive_entries" || {
     ryeos_term_fail "bundle archive node init-profile path is not a directory"
     exit 2
 }
-node_init_profile_prefix="$bundle_root/.ai/node/init/profiles/"
+node_init_profile_prefix="$bundle_root/.ryeos/node/init/profiles/"
 expected_node_init_profiles="$(ryeos_node_init_profile_file_names | sort)"
 actual_node_init_profiles="$(awk -v prefix="$node_init_profile_prefix" '
     index($0, prefix) == 1 {
@@ -210,7 +210,7 @@ while IFS= read -r node_init_profile_name; do
 done < <(ryeos_node_init_profile_names)
 
 official_fp="$("$root/scripts/release/official-publisher-fingerprint.sh")"
-root_trust_doc="$(tar -xOzf "$bundle_archive" "$bundle_root/.ai/PUBLISHER_TRUST.toml")"
+root_trust_doc="$(tar -xOzf "$bundle_archive" "$bundle_root/.ryeos/PUBLISHER_TRUST.toml")"
 artifact_fp="$(printf '%s\n' "$root_trust_doc" | sed -n 's/^[[:space:]]*fingerprint[[:space:]]*=[[:space:]]*"\([0-9A-Fa-f]\{64\}\)"[[:space:]]*$/\1/p')"
 artifact_owner="$(printf '%s\n' "$root_trust_doc" | sed -n 's/^[[:space:]]*owner[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p')"
 [[ "${artifact_fp,,}" == "$official_fp" && "$artifact_owner" == "ryeos-official" ]] || {

@@ -239,7 +239,7 @@ pub struct BundleManifestSource {
     /// bundle space supplies it. Signed data in the generated manifest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owns_namespaces: Vec<String>,
-    /// Project `.ai` roots this bundle makes AI-only project sync carry,
+    /// Project `.ryeos` roots this bundle makes AI-only project sync carry,
     /// as `{kind: <item kind>}` or `{root, shape}` declarations. Signed data
     /// in the generated manifest; the node unions every installed bundle's
     /// declarations into its `sync_include` table.
@@ -630,7 +630,7 @@ pub fn verified_owned_namespaces(
     bundle_root: &Path,
     trust_store: &TrustStore,
 ) -> Result<(String, Vec<String>)> {
-    let ai_dir = bundle_root.join(".ai");
+    let ai_dir = bundle_root.join(".ryeos");
     let manifest_path = ai_dir.join("manifest.yaml");
     let raw = fs::read_to_string(&manifest_path)
         .with_context(|| format!("read manifest {}", manifest_path.display()))?;
@@ -653,7 +653,7 @@ pub fn verified_sync_include(
     bundle_root: &Path,
     trust_store: &TrustStore,
 ) -> Result<(String, Vec<ryeos_state::project_sync::SyncIncludeDecl>)> {
-    let ai_dir = bundle_root.join(".ai");
+    let ai_dir = bundle_root.join(".ryeos");
     let manifest_path = ai_dir.join("manifest.yaml");
     let raw = fs::read_to_string(&manifest_path)
         .with_context(|| format!("read manifest {}", manifest_path.display()))?;
@@ -724,7 +724,7 @@ fn yaml_signature_envelope() -> SignatureEnvelope {
 /// operating at the init/publisher development boundary must use the explicit
 /// source-materialization helper instead.
 pub fn parse_manifest(source: &Path, expected_name: &str) -> Result<BundleManifest> {
-    let ai_dir = source.join(".ai");
+    let ai_dir = source.join(".ryeos");
     let manifest_path = ai_dir.join("manifest.yaml");
     let file_type = match fs::symlink_metadata(&manifest_path) {
         Ok(metadata) => metadata.file_type(),
@@ -827,7 +827,7 @@ pub(crate) fn materialize_manifest_source(
     source: &Path,
     expected_name: &str,
 ) -> Result<BundleManifest> {
-    let ai_dir = source.join(".ai");
+    let ai_dir = source.join(".ryeos");
     let source_path = ai_dir.join("manifest.source.yaml");
     let file_type = match fs::symlink_metadata(&source_path) {
         Ok(metadata) => metadata.file_type(),
@@ -1184,7 +1184,7 @@ mod tests {
         let manifest =
             materialize_manifest_source(bundle, name).expect("materialize test manifest");
         fs::write(
-            bundle.join(".ai/manifest.yaml"),
+            bundle.join(".ryeos/manifest.yaml"),
             serde_yaml::to_string(&manifest).unwrap(),
         )
         .unwrap();
@@ -1270,7 +1270,7 @@ mod tests {
     fn parse_manifest_fails_when_missing() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("no-manifest");
-        fs::create_dir_all(bundle.join(".ai")).unwrap();
+        fs::create_dir_all(bundle.join(".ryeos")).unwrap();
         let error = parse_manifest(&bundle, "no-manifest").unwrap_err();
         assert!(error.to_string().contains("required generated"));
     }
@@ -1279,8 +1279,8 @@ mod tests {
     fn parse_manifest_rejects_invalid_yaml() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bad-manifest");
-        fs::create_dir_all(bundle.join(".ai")).unwrap();
-        fs::write(bundle.join(".ai/manifest.yaml"), "not: [valid\nyaml").unwrap();
+        fs::create_dir_all(bundle.join(".ryeos")).unwrap();
+        fs::write(bundle.join(".ryeos/manifest.yaml"), "not: [valid\nyaml").unwrap();
         assert!(parse_manifest(&bundle, "bad-manifest").is_err());
     }
 
@@ -1302,9 +1302,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
 
         let needy = tmp.path().join("needy");
-        fs::create_dir_all(needy.join(".ai")).unwrap();
+        fs::create_dir_all(needy.join(".ryeos")).unwrap();
         fs::write(
-            needy.join(".ai/manifest.source.yaml"),
+            needy.join(".ryeos/manifest.source.yaml"),
             "name: needy\nversion: '1.0'\nrequires_kinds:\n  - magic\n",
         )
         .unwrap();
@@ -1327,7 +1327,7 @@ mod tests {
     fn validate_dependencies_rejects_bundles_without_manifest() {
         let tmp = tempfile::tempdir().unwrap();
         let bare = tmp.path().join("bare");
-        fs::create_dir_all(bare.join(".ai")).unwrap();
+        fs::create_dir_all(bare.join(".ryeos")).unwrap();
 
         let bundles = vec![("bare".to_string(), bare)];
         let error = validate_manifest_dependencies(&bundles).unwrap_err();
@@ -1338,14 +1338,14 @@ mod tests {
     fn validate_dependencies_self_provide_allowed() {
         let tmp = tempfile::tempdir().unwrap();
         let selfish = tmp.path().join("selfish");
-        fs::create_dir_all(selfish.join(".ai/node/engine/kinds/foo")).unwrap();
+        fs::create_dir_all(selfish.join(".ryeos/node/engine/kinds/foo")).unwrap();
         fs::write(
-            selfish.join(".ai/node/engine/kinds/foo/foo.kind-schema.yaml"),
+            selfish.join(".ryeos/node/engine/kinds/foo/foo.kind-schema.yaml"),
             "kind: config\ndirectory: foo\nextensions: []\n",
         )
         .unwrap();
         fs::write(
-            selfish.join(".ai/manifest.source.yaml"),
+            selfish.join(".ryeos/manifest.source.yaml"),
             "name: selfish\nversion: '1.0'\nrequires_kinds:\n  - foo\n",
         )
         .unwrap();
@@ -1363,23 +1363,23 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
 
         let provider = tmp.path().join("provider");
-        fs::create_dir_all(provider.join(".ai/node/engine/kinds/alpha")).unwrap();
+        fs::create_dir_all(provider.join(".ryeos/node/engine/kinds/alpha")).unwrap();
         fs::write(
-            provider.join(".ai/node/engine/kinds/alpha/alpha.kind-schema.yaml"),
+            provider.join(".ryeos/node/engine/kinds/alpha/alpha.kind-schema.yaml"),
             "kind: config\ndirectory: alpha\nextensions: []\n",
         )
         .unwrap();
         fs::write(
-            provider.join(".ai/manifest.source.yaml"),
+            provider.join(".ryeos/manifest.source.yaml"),
             "name: provider\nversion: '1.0'\nrequires_kinds: []\n",
         )
         .unwrap();
         materialize_test_manifest(&provider, "provider");
 
         let consumer = tmp.path().join("consumer");
-        fs::create_dir_all(consumer.join(".ai")).unwrap();
+        fs::create_dir_all(consumer.join(".ryeos")).unwrap();
         fs::write(
-            consumer.join(".ai/manifest.source.yaml"),
+            consumer.join(".ryeos/manifest.source.yaml"),
             "name: consumer\nversion: '1.0'\nrequires_kinds:\n  - alpha\n",
         )
         .unwrap();
@@ -1399,9 +1399,9 @@ mod tests {
     fn manifest_name_must_match_effective_bundle_identity() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("real-name");
-        fs::create_dir_all(bundle.join(".ai")).unwrap();
+        fs::create_dir_all(bundle.join(".ryeos")).unwrap();
         fs::write(
-            bundle.join(".ai/manifest.yaml"),
+            bundle.join(".ryeos/manifest.yaml"),
             "name: wrong-name\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\n",
         )
         .unwrap();
@@ -1479,7 +1479,7 @@ typo_field: oops
 
     #[test]
     fn derive_provides_kinds_scans_core_schemas() {
-        let ai_dir = workspace_root().join("bundles/core/.ai");
+        let ai_dir = workspace_root().join("bundles/core/.ryeos");
         let kinds = derive_provides_kinds(&ai_dir).expect("derive core provides_kinds");
         assert!(
             kinds.contains(&"config".to_string()),
@@ -1510,7 +1510,7 @@ typo_field: oops
             ("graph", "graph"),
             ("knowledge", "knowledge"),
         ] {
-            let ai_dir = workspace_root().join("bundles").join(bundle).join(".ai");
+            let ai_dir = workspace_root().join("bundles").join(bundle).join(".ryeos");
             let kinds = derive_provides_kinds(&ai_dir)
                 .unwrap_or_else(|error| panic!("derive {bundle} provides_kinds: {error}"));
             assert_eq!(
@@ -1532,7 +1532,7 @@ typo_field: oops
     fn materialize_manifest_derives_provides_from_schemas() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("test-bundle");
-        let ai_dir = bundle.join(".ai");
+        let ai_dir = bundle.join(".ryeos");
         fs::create_dir_all(ai_dir.join("node/engine/kinds/mykind")).unwrap();
         fs::write(
             ai_dir.join("node/engine/kinds/mykind/mykind.kind-schema.yaml"),
@@ -1595,7 +1595,7 @@ typo_field: oops
 
         // A manifest cannot declare wildcard or self-overlapping claims.
         let tmp = tempfile::tempdir().unwrap();
-        let ai_dir = tmp.path().join("claimant/.ai");
+        let ai_dir = tmp.path().join("claimant/.ryeos");
         fs::create_dir_all(&ai_dir).unwrap();
         for bad in [
             vec!["ryeos/*".to_string()],
@@ -1627,7 +1627,7 @@ typo_field: oops
         // Declaration validation is enforced on the materialize path, not only at
         // launch/mint — a wildcard `event_kind` never reaches signing.
         let tmp = tempfile::tempdir().unwrap();
-        let ai_dir = tmp.path().join("arc/.ai");
+        let ai_dir = tmp.path().join("arc/.ryeos");
         fs::create_dir_all(&ai_dir).unwrap();
         let source = BundleManifestSource {
             name: "arc".to_string(),
@@ -1659,7 +1659,7 @@ typo_field: oops
     fn materialize_manifest_source_supports_init_planning() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("dev-bundle");
-        let ai_dir = bundle.join(".ai");
+        let ai_dir = bundle.join(".ryeos");
         fs::create_dir_all(ai_dir.join("node/engine/kinds/custom")).unwrap();
         fs::write(
             ai_dir.join("node/engine/kinds/custom/custom.kind-schema.yaml"),
@@ -1683,7 +1683,7 @@ typo_field: oops
     fn parse_manifest_reads_generated_and_ignores_source() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("pub-bundle");
-        let ai_dir = bundle.join(".ai");
+        let ai_dir = bundle.join(".ryeos");
         fs::create_dir_all(&ai_dir).unwrap();
         fs::write(
             ai_dir.join("manifest.yaml"),
@@ -1799,7 +1799,7 @@ smoke:
     #[test]
     fn materialize_manifest_carries_and_validates_smoke() {
         let tmp = tempfile::tempdir().unwrap();
-        let ai_dir = tmp.path().join("probe/.ai");
+        let ai_dir = tmp.path().join("probe/.ryeos");
         fs::create_dir_all(&ai_dir).unwrap();
 
         let mut source = BundleManifestSource {
@@ -1844,7 +1844,7 @@ smoke:
     #[test]
     fn shadows_present_parses_and_materialize_carries_them() {
         let tmp = tempfile::tempdir().unwrap();
-        let ai_dir = tmp.path().join("downstream/.ai");
+        let ai_dir = tmp.path().join("downstream/.ryeos");
         fs::create_dir_all(&ai_dir).unwrap();
 
         let yaml = r#"
@@ -1883,7 +1883,7 @@ shadows:
     #[test]
     fn materialize_rejects_malformed_shadow_ref() {
         let tmp = tempfile::tempdir().unwrap();
-        let ai_dir = tmp.path().join("downstream/.ai");
+        let ai_dir = tmp.path().join("downstream/.ryeos");
         fs::create_dir_all(&ai_dir).unwrap();
         let source = BundleManifestSource {
             name: "downstream".to_string(),
@@ -1962,7 +1962,7 @@ isolation_backends:
     #[test]
     fn materialization_carries_the_signed_isolation_declaration_exactly() {
         let temp = tempfile::tempdir().unwrap();
-        let ai_dir = temp.path().join(".ai");
+        let ai_dir = temp.path().join(".ryeos");
         fs::create_dir_all(&ai_dir).unwrap();
         let backend = isolation_backend("linux");
         let source = BundleManifestSource {
@@ -2009,19 +2009,19 @@ isolation_backends:
     #[test]
     fn materialize_manifest_refuses_bad_sync_include_declarations() {
         let tmp = tempfile::tempdir().unwrap();
-        let ai_dir = tmp.path().join("claimant/.ai");
+        let ai_dir = tmp.path().join("claimant/.ryeos");
         fs::create_dir_all(&ai_dir).unwrap();
         for (label, yaml) in [
-            ("floor", "- root: .ai/node/vault\n  shape: directory\n"),
-            ("above a floor", "- root: .ai/node\n  shape: directory\n"),
-            ("outside .ai", "- root: src\n  shape: directory\n"),
+            ("floor", "- root: .ryeos/node/vault\n  shape: directory\n"),
+            ("above a floor", "- root: .ryeos/node\n  shape: directory\n"),
+            ("outside .ryeos", "- root: src\n  shape: directory\n"),
             (
                 "both forms",
-                "- kind: tool\n  root: .ai/tools\n  shape: directory\n",
+                "- kind: tool\n  root: .ryeos/tools\n  shape: directory\n",
             ),
             (
                 "overlap",
-                "- root: .ai/a\n  shape: directory\n- root: .ai/a/b\n  shape: file\n",
+                "- root: .ryeos/a\n  shape: directory\n- root: .ryeos/a/b\n  shape: file\n",
             ),
         ] {
             let decls = serde_yaml::from_str(yaml).unwrap();
@@ -2034,7 +2034,7 @@ isolation_backends:
         }
         // A legal declaration is carried verbatim into the signed manifest.
         let decls: Vec<ryeos_state::project_sync::SyncIncludeDecl> =
-            serde_yaml::from_str("- kind: tool\n- root: .ai/manifest.yaml\n  shape: file\n")
+            serde_yaml::from_str("- kind: tool\n- root: .ryeos/manifest.yaml\n  shape: file\n")
                 .unwrap();
         let manifest =
             materialize_manifest(source_with_sync_include(decls.clone()), &ai_dir, "claimant")
@@ -2046,7 +2046,7 @@ isolation_backends:
     /// and the source manifest and the generated one agree.
     #[test]
     fn core_manifest_declares_exactly_the_core_rows() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles/core/.ai");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles/core/.ryeos");
         let source: BundleManifestSource =
             serde_yaml::from_str(&fs::read_to_string(root.join("manifest.source.yaml")).unwrap())
                 .unwrap();
@@ -2058,7 +2058,7 @@ isolation_backends:
         .unwrap();
         assert_eq!(
             source.sync_include, generated.sync_include,
-            "regenerate and re-sign bundles/core/.ai/manifest.yaml"
+            "regenerate and re-sign bundles/core/.ryeos/manifest.yaml"
         );
 
         // `{kind}` declarations resolve through the kind schemas core ships.
@@ -2095,7 +2095,7 @@ isolation_backends:
         let bundles = workspace_root().join("bundles");
         let mut read = 0;
         for entry in fs::read_dir(&bundles).unwrap() {
-            let path = entry.unwrap().path().join(".ai/manifest.yaml");
+            let path = entry.unwrap().path().join(".ryeos/manifest.yaml");
             if !path.is_file() {
                 continue;
             }
@@ -2119,9 +2119,9 @@ isolation_backends:
 
     fn bundle_with_requirements(requires: &str) -> tempfile::TempDir {
         let bundle = tempfile::tempdir().unwrap();
-        fs::create_dir_all(bundle.path().join(".ai")).unwrap();
+        fs::create_dir_all(bundle.path().join(".ryeos")).unwrap();
         fs::write(
-            bundle.path().join(".ai/manifest.source.yaml"),
+            bundle.path().join(".ryeos/manifest.source.yaml"),
             format!("name: needy\nversion: 1.0.0\nrequires_bundles:\n{requires}"),
         )
         .unwrap();

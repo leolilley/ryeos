@@ -877,10 +877,10 @@ pub(crate) mod tests {
         let binding = directory_binding();
         assert_eq!(
             logical_mount(&binding).unwrap(),
-            ".ai/tools/ryeos/development/authoring-environment-production"
+            ".ryeos/tools/ryeos/development/authoring-environment-production"
         );
         assert_eq!(logical_entry(&binding).unwrap(), "runtime.yaml");
-        assert_ne!(logical_mount(&binding).unwrap(), ".ai/tools/ryeos");
+        assert_ne!(logical_mount(&binding).unwrap(), ".ryeos/tools/ryeos");
     }
 
     #[test]
@@ -896,7 +896,7 @@ pub(crate) mod tests {
             Path::new(ryeos_state::objects::EXECUTION_RUNTIME_REALIZATIONS_ROOT).join(&relative)
         );
         assert!(!runtime.starts_with(workspace.path()));
-        assert!(!workspace.path().join(".ai").exists());
+        assert!(!workspace.path().join(".ryeos").exists());
         assert_eq!(std::fs::read_dir(workspace.path()).unwrap().count(), 1);
         assert_eq!(
             std::fs::read(workspace.path().join("edited.rs")).unwrap(),
@@ -916,9 +916,9 @@ pub(crate) mod tests {
         ));
         assert_eq!(
             SourceMountPlacement::Project
-                .destination(workspace.path(), ".ai/tools/example")
+                .destination(workspace.path(), ".ryeos/tools/example")
                 .unwrap(),
-            workspace.path().join(".ai/tools/example")
+            workspace.path().join(".ryeos/tools/example")
         );
         for placement in [
             SourceMountPlacement::Project,
@@ -966,7 +966,7 @@ pub(crate) mod tests {
         );
         if let AdmittedExecutionClosure::DirectItemExecutor { execution_plan, .. } = &mut closure {
             execution_plan["nodes"][0]["spec"]["args"] =
-                serde_json::json!([{"kind":"literal","value":".ai/tools/test/run.py"}]);
+                serde_json::json!([{"kind":"literal","value":".ryeos/tools/test/run.py"}]);
         }
         assert_eq!(
             capsule_source_placement(&closure, true).unwrap(),
@@ -1056,7 +1056,7 @@ pub(crate) mod tests {
     fn launch_and_freeze_derive_the_same_mount_placeholders() {
         use super::super::{derive_mount_placeholders, require_derived_mount_placeholders};
         use ryeos_state::objects::{AdmittedDirectCommandClosure, AdmittedExecutionClosure};
-        const SOURCE: &str = ".ai/tools/ryeos/core/evaluate";
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
         let closure = |argument: serde_json::Value| AdmittedExecutionClosure::DirectItemExecutor {
             execution_plan: serde_json::json!({
                 "plan_id":"test", "root_executor_id":"@subprocess", "root_ref":"tool:test/run", "item_kind":"tool",
@@ -1082,7 +1082,7 @@ pub(crate) mod tests {
             ),
             (
                 false,
-                serde_json::json!({"kind":"literal", "value":".ai/tools/test/run.py"}),
+                serde_json::json!({"kind":"literal", "value":".ryeos/tools/test/run.py"}),
             ),
         ] {
             let retained = closure(argument);
@@ -1148,12 +1148,12 @@ pub(crate) mod tests {
     #[test]
     fn a_project_local_tool_under_a_pinned_graph_declares_nothing_for_its_borrowing_child() {
         use super::super::{derive_mount_placeholders, require_placeholders_within_owner};
-        const LOCAL: &str = ".ai/tools/echo";
+        const LOCAL: &str = ".ryeos/tools/echo";
         // The tool's directory is in the base generation the lower came from.
         let base = || -> anyhow::Result<Option<ryeos_state::objects::ProjectTree>> {
             Ok(Some(base_tree(&[
-                ".ai/graphs/flow.yaml",
-                ".ai/tools/echo/echo.py",
+                ".ryeos/graphs/flow.yaml",
+                ".ryeos/tools/echo/echo.py",
             ])))
         };
         let child = derive_mount_placeholders(
@@ -1177,7 +1177,7 @@ pub(crate) mod tests {
     #[test]
     fn a_source_mount_over_a_file_in_the_base_is_refused() {
         use super::super::{MountPlaceholderRefusal, derive_mount_placeholders};
-        const SOURCE: &str = ".ai/tools/ryeos/core/evaluate";
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
         let derive = |files: &[&str]| {
             let tree = base_tree(files);
             derive_mount_placeholders(
@@ -1187,12 +1187,12 @@ pub(crate) mod tests {
             )
             .unwrap_err()
         };
-        let error = derive(&[".ai/tools/ryeos"]);
+        let error = derive(&[".ryeos/tools/ryeos"]);
         assert_eq!(
             error.downcast_ref::<MountPlaceholderRefusal>(),
             Some(&MountPlaceholderRefusal::AncestorIsFile {
                 path: SOURCE.to_owned(),
-                ancestor: ".ai/tools/ryeos".to_owned(),
+                ancestor: ".ryeos/tools/ryeos".to_owned(),
             })
         );
         assert!(error.to_string().contains(SOURCE), "{error}");
@@ -1210,7 +1210,7 @@ pub(crate) mod tests {
     fn the_derivation_follows_the_pinned_base_generation_not_the_live_tree() {
         use super::super::{derive_mount_placeholders, load_base_project_tree};
         use ryeos_state::objects::{ProjectSnapshot, ProjectTree};
-        const SOURCE: &str = ".ai/tools/ryeos/core/evaluate";
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
         let temporary = tempfile::tempdir().unwrap();
         let state = ryeos_app::test_support::TestState::open(
             temporary.path(),
@@ -1243,7 +1243,7 @@ pub(crate) mod tests {
         };
         let without = store_generation(base_tree(&["README.md"]));
         let with = store_generation(base_tree(&[
-            ".ai/tools/ryeos/core/evaluate/tool.py",
+            ".ryeos/tools/ryeos/core/evaluate/tool.py",
             "README.md",
         ]));
         let derive = |snapshot: &str| {
@@ -1261,7 +1261,7 @@ pub(crate) mod tests {
         std::fs::write(live.path().join(SOURCE).join("tool.py"), b"live").unwrap();
         assert_eq!(derive(&without), vec![SOURCE.to_owned()]);
         // The reverse: the generation has it, the live tree does not.
-        std::fs::remove_dir_all(live.path().join(".ai")).unwrap();
+        std::fs::remove_dir_all(live.path().join(".ryeos")).unwrap();
         assert!(derive(&with).is_empty());
     }
 
@@ -1270,11 +1270,11 @@ pub(crate) mod tests {
     fn a_bundle_tool_absent_from_the_base_is_declared_and_filtered_at_freeze() {
         use super::super::derive_mount_placeholders;
         use std::os::fd::AsRawFd as _;
-        const SOURCE: &str = ".ai/tools/ryeos/core/evaluate";
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
         let derived = derive_mount_placeholders(
             SourceMountPlacement::Project,
             || Ok(Some(SOURCE.to_owned())),
-            || Ok(Some(base_tree(&[".ai/config.yaml"]))),
+            || Ok(Some(base_tree(&[".ryeos/config.yaml"]))),
         )
         .unwrap();
         assert_eq!(derived, vec![SOURCE.to_owned()]);
@@ -1285,8 +1285,8 @@ pub(crate) mod tests {
         // The lower matches the base; launch created the chain in the upper
         // through the view, and the run wrote one real file elsewhere.
         let lower_dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(lower_dir.path().join(".ai")).unwrap();
-        std::fs::write(lower_dir.path().join(".ai/config.yaml"), b"base").unwrap();
+        std::fs::create_dir_all(lower_dir.path().join(".ryeos")).unwrap();
+        std::fs::write(lower_dir.path().join(".ryeos/config.yaml"), b"base").unwrap();
         let state_dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(state_dir.path().join("upper").join(SOURCE)).unwrap();
         std::fs::write(state_dir.path().join("upper/result.txt"), b"real").unwrap();
@@ -1320,12 +1320,12 @@ pub(crate) mod tests {
     #[test]
     fn an_underived_mount_placeholder_is_refused_before_sending() {
         use super::super::{MountPlaceholderRefusal, require_derived_mount_placeholders};
-        const SOURCE: &str = ".ai/tools/ryeos/core/evaluate";
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
         let derived = vec![SOURCE.to_owned()];
         assert_eq!(
-            require_derived_mount_placeholders(&[".ai/tools/other".to_owned()], &derived, None),
+            require_derived_mount_placeholders(&[".ryeos/tools/other".to_owned()], &derived, None),
             Err(MountPlaceholderRefusal::NotDerived(
-                ".ai/tools/other".to_owned()
+                ".ryeos/tools/other".to_owned()
             ))
         );
         assert_eq!(
@@ -1371,7 +1371,7 @@ pub(crate) mod tests {
         // A project mount the derivation did not produce is refused and the
         // mount stays undeclared.
         let error = bound
-            .declare_mount_placeholders(&[".ai/tools/other".to_owned()])
+            .declare_mount_placeholders(&[".ryeos/tools/other".to_owned()])
             .unwrap_err();
         assert_eq!(
             error.downcast_ref::<MountPlaceholderRefusal>(),
@@ -1434,13 +1434,13 @@ pub(crate) mod tests {
     #[test]
     fn a_borrowing_child_within_its_owner_set_proceeds() {
         use super::super::{declared_overlay_placeholders, require_placeholders_within_owner};
-        const SOURCE: &str = ".ai/tools/ryeos/core/evaluate";
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
         let child = declared_overlay_placeholders(&[declared_project_mount(SOURCE)]);
         assert_eq!(child, vec![SOURCE.to_owned()]);
         require_placeholders_within_owner(&child, &[SOURCE.to_owned()]).unwrap();
         require_placeholders_within_owner(
             &child,
-            &[".ai/tools/other".to_owned(), SOURCE.to_owned()],
+            &[".ryeos/tools/other".to_owned(), SOURCE.to_owned()],
         )
         .unwrap();
         // A child that declares nothing borrows any owner's view.
@@ -1453,8 +1453,8 @@ pub(crate) mod tests {
             MountPlaceholderRefusal, declared_overlay_placeholders,
             require_placeholders_within_owner,
         };
-        const SOURCE: &str = ".ai/tools/ryeos/core/evaluate";
-        const EXTRA: &str = ".ai/tools/echo";
+        const SOURCE: &str = ".ryeos/tools/ryeos/core/evaluate";
+        const EXTRA: &str = ".ryeos/tools/echo";
         let child = declared_overlay_placeholders(&[
             declared_project_mount(SOURCE),
             declared_project_mount(EXTRA),
@@ -1535,16 +1535,19 @@ pub(crate) mod tests {
 
     #[test]
     fn source_and_external_mounts_refuse_exact_or_nested_overlap() {
-        let source = Path::new(".ai/tools/arc");
+        let source = Path::new(".ryeos/tools/arc");
         assert!(mount_destinations_overlap(
             source,
-            Path::new(".ai/tools/arc")
+            Path::new(".ryeos/tools/arc")
         ));
         assert!(mount_destinations_overlap(
             source,
-            Path::new(".ai/tools/arc/vendor")
+            Path::new(".ryeos/tools/arc/vendor")
         ));
-        assert!(mount_destinations_overlap(source, Path::new(".ai/tools")));
+        assert!(mount_destinations_overlap(
+            source,
+            Path::new(".ryeos/tools")
+        ));
         assert!(!mount_destinations_overlap(
             source,
             Path::new("vendor/simulator")
@@ -1561,9 +1564,9 @@ pub(crate) mod tests {
         std::fs::create_dir_all(source_cache.join("lib")).unwrap();
         std::fs::write(source_cache.join("solve.py"), b"sealed solve").unwrap();
         std::fs::write(source_cache.join("lib/helper.py"), b"sealed helper").unwrap();
-        std::fs::create_dir_all(workspace.join(".ai/tools/arc")).unwrap();
-        std::fs::write(workspace.join(".ai/tools/arc/solve.py"), b"live").unwrap();
-        std::fs::write(workspace.join(".ai/tools/arc/ambient.py"), b"ambient").unwrap();
+        std::fs::create_dir_all(workspace.join(".ryeos/tools/arc")).unwrap();
+        std::fs::write(workspace.join(".ryeos/tools/arc/solve.py"), b"live").unwrap();
+        std::fs::write(workspace.join(".ryeos/tools/arc/ambient.py"), b"ambient").unwrap();
         let cas = lillux::CasStore::new(cas_root);
         let solve = cas.store_blob(b"sealed solve").unwrap();
         let helper = cas.store_blob(b"sealed helper").unwrap();
@@ -1597,20 +1600,20 @@ pub(crate) mod tests {
         publish_private_source(
             &source_cache,
             &workspace,
-            ".ai/tools/arc",
+            ".ryeos/tools/arc",
             &manifest,
             &budget,
         )
         .unwrap();
 
         assert_eq!(
-            std::fs::read(workspace.join(".ai/tools/arc/solve.py")).unwrap(),
+            std::fs::read(workspace.join(".ryeos/tools/arc/solve.py")).unwrap(),
             b"sealed solve"
         );
         assert_eq!(
-            std::fs::read(workspace.join(".ai/tools/arc/lib/helper.py")).unwrap(),
+            std::fs::read(workspace.join(".ryeos/tools/arc/lib/helper.py")).unwrap(),
             b"sealed helper"
         );
-        assert!(!workspace.join(".ai/tools/arc/ambient.py").exists());
+        assert!(!workspace.join(".ryeos/tools/arc/ambient.py").exists());
     }
 }

@@ -48,7 +48,7 @@
 # first-boot initialization, instead of starting ryeosd, the entrypoint waits
 # with no daemon holding the state lock, so stopped-node `ryeos` commands can
 # run in the platform shell. A platform whose health check fails during the
-# hold may replace the instance. Touch <app root>/.ai/state/operator-hold-released
+# hold may replace the instance. Touch <app root>/.ryeos/state/operator-hold-released
 # to continue to the normal start (the marker is removed first), or unset the
 # variable and redeploy. Unset, "0" and "1" are the only accepted values;
 # anything else refuses to start. The hold is not supported with
@@ -217,7 +217,7 @@ copy_into_offline_inbox() {
 # start goes on.
 deliver_offline_operation_request() {
   local app_root="$1"
-  local offline="$app_root/.ai/state/offline-operations"
+  local offline="$app_root/.ryeos/state/offline-operations"
   local request="${RYEOS_OFFLINE_OPERATION_REQUEST:-}"
   local inputs="${RYEOS_OFFLINE_OPERATION_INPUTS:-}"
   local staged directory input count=0
@@ -230,11 +230,11 @@ deliver_offline_operation_request() {
   if [[ -z "$request" && -z "$inputs" ]]; then
     return 0
   fi
-  if [[ -L "$app_root" || ! -f "$app_root/.ai/node/identity/private_key.pem" ]]; then
+  if [[ -L "$app_root" || ! -f "$app_root/.ryeos/node/identity/private_key.pem" ]]; then
     echo "[entrypoint] offline operation: the node is not initialized; nothing delivered" >&2
     return 0
   fi
-  for directory in "$app_root/.ai/state" "$offline" "$offline/inbox" "$offline/delivered"; do
+  for directory in "$app_root/.ryeos/state" "$offline" "$offline/inbox" "$offline/delivered"; do
     if [[ -L "$directory" ]]; then
       echo "[entrypoint] offline operation: $directory is a link; nothing delivered" >&2
       return 0
@@ -302,8 +302,8 @@ require_fresh_app_root() {
   local held
 
   for held in \
-    "$app_root/.ai/config/onboarding/init-completion.json" \
-    "$app_root/.ai/node/policies"; do
+    "$app_root/.ryeos/config/onboarding/init-completion.json" \
+    "$app_root/.ryeos/node/policies"; do
     if [[ -e "$held" || -L "$held" ]]; then
       echo "[entrypoint] refusing to start: the installed bundle generation is absent but $held exists. This app root is initialized, so it is not re-seeded from the image; restore the bundle generation, or start a fresh app root" >&2
       return 1
@@ -427,8 +427,8 @@ collect_baked_publisher_trust_args() {
       return 0
       ;;
     1)
-      if [[ -f "$source_dir/.ai/PUBLISHER_TRUST.toml" ]]; then
-        trust_files+=("$source_dir/.ai/PUBLISHER_TRUST.toml")
+      if [[ -f "$source_dir/.ryeos/PUBLISHER_TRUST.toml" ]]; then
+        trust_files+=("$source_dir/.ryeos/PUBLISHER_TRUST.toml")
       fi
       for trust_file in "$source_dir"/*/PUBLISHER_TRUST.toml; do
         [[ -f "$trust_file" ]] && trust_files+=("$trust_file")
@@ -495,7 +495,7 @@ build_ryeos_init_args() {
   local source_dir="$1"
   local app_root="$2"
   local bind="$3"
-  local policy_generation="$app_root/.ai/node/policies"
+  local policy_generation="$app_root/.ryeos/node/policies"
 
   [[ -n "${RYEOS_INIT_NODE_PROFILE:-}" ]] || {
     echo "[entrypoint] RYEOS_INIT_NODE_PROFILE is required" >&2
@@ -535,7 +535,7 @@ build_ryeos_init_args() {
 # nothing when the node has none recorded. Rust verifies the signed record;
 # this read only informs the warning below.
 recorded_host_class() {
-  local identity="$1/.ai/node/substrate-identity.json"
+  local identity="$1/.ryeos/node/substrate-identity.json"
   local content
 
   [[ -f "$identity" && ! -L "$identity" ]] || return 0
@@ -571,7 +571,7 @@ require_init_host_class() {
 restart_inhibition_hold_seconds() {
   local app_root="$1"
 
-  if [[ -e "$app_root/.ai/state/restart-inhibited.json" ]]; then
+  if [[ -e "$app_root/.ryeos/state/restart-inhibited.json" ]]; then
     printf '%s' "$RESTART_INHIBITED_HOLD_SECONDS"
   else
     printf '0'
@@ -607,14 +607,14 @@ operator_hold_requested() {
 # appears, then remove it and return so the caller starts ryeosd normally.
 hold_for_operator() {
   local app_root="$1"
-  local marker="$app_root/.ai/state/operator-hold-released"
+  local marker="$app_root/.ryeos/state/operator-hold-released"
   local status=0
 
   operator_hold_requested || status=$?
   [[ "$status" -eq 0 ]] || return 0
   # Only a touch made after the hold begins releases it, and the state
   # directory is created here so that touch cannot fail.
-  mkdir -p -- "$app_root/.ai/state"
+  mkdir -p -- "$app_root/.ryeos/state"
   rm -f -- "$marker"
   echo "[entrypoint] node held for operator commands; ryeosd is not running. Touch $marker to start it, or unset RYEOS_OPERATOR_HOLD and redeploy" >&2
   until [[ -e "$marker" ]]; do
@@ -676,11 +676,11 @@ main() {
   fi
 
   mkdir -p /data
-  if [[ ! -e /data/app/.ai/bundles && ! -L /data/app/.ai/bundles ]]; then
+  if [[ ! -e /data/app/.ryeos/bundles && ! -L /data/app/.ryeos/bundles ]]; then
     require_fresh_app_root /data/app || return 1
     echo "[entrypoint] installed bundle generation absent; seeding from substrate image"
     collect_baked_publisher_trust_args /opt/ryeos
-    log_path_modes /data/app/.ai/node /data/app/.ai/node/native-capacity
+    log_path_modes /data/app/.ryeos/node /data/app/.ryeos/node/native-capacity
     build_ryeos_init_args /opt/ryeos /data/app "$effective_bind"
     ryeos "${INIT_ARGS[@]}" "${TRUST_ARGS[@]}"
   else

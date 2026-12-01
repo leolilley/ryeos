@@ -115,10 +115,10 @@ bounded() {
   bounded_for "$COMMAND_TIMEOUT" "$@"
 }
 
-mkdir -p "$PROJECT_ROOT/.ai/tools/smoke" "$PROJECT_ROOT/.ai/graphs/smoke"
+mkdir -p "$PROJECT_ROOT/.ryeos/tools/smoke" "$PROJECT_ROOT/.ryeos/graphs/smoke"
 # The tool's wrapper runtime declares native_resume, so a daemon restart
 # respawns the process under the resumed graph instead of failing it.
-cat >"$PROJECT_ROOT/.ai/tools/smoke/resume_runtime.yaml" <<'YAML'
+cat >"$PROJECT_ROOT/.ryeos/tools/smoke/resume_runtime.yaml" <<'YAML'
 category: smoke
 version: "1.0.0"
 executor_id: "@subprocess"
@@ -130,14 +130,14 @@ config:
   args: ["-c", "sleep 120; printf ryeos-resume-smoke-ok"]
   timeout_secs: 180
 YAML
-cat >"$PROJECT_ROOT/.ai/tools/smoke/resume.yaml" <<'YAML'
+cat >"$PROJECT_ROOT/.ryeos/tools/smoke/resume.yaml" <<'YAML'
 category: smoke
 version: "1.0.0"
 executor_id: "tool:smoke/resume_runtime"
 execution_protocol: "protocol:ryeos/core/opaque"
 description: Deterministic long-running fixture for installed resume smoke tests
 YAML
-cat >"$PROJECT_ROOT/.ai/graphs/smoke/resume.yaml" <<'YAML'
+cat >"$PROJECT_ROOT/.ryeos/graphs/smoke/resume.yaml" <<'YAML'
 version: "1.0.0"
 category: smoke
 description: Native-resume graph wrapping the deterministic long-running fixture

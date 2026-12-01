@@ -4471,27 +4471,30 @@ mod imp {
                 refused(LinuxOverlayPlaceholderReason::NotNormalized, "a/../b")
             );
 
-            std::fs::write(host.join(".ai"), b"a file").unwrap();
+            std::fs::write(host.join(".ryeos"), b"a file").unwrap();
             assert_eq!(
-                created(&overlay, &overlay.join(".ai/tools/x")),
-                refused(LinuxOverlayPlaceholderReason::ComponentNotDirectory, ".ai")
-            );
-            std::fs::remove_file(host.join(".ai")).unwrap();
-
-            std::fs::create_dir_all(host.join(".ai/tools")).unwrap();
-            std::fs::write(host.join(".ai/tools/x"), b"a file").unwrap();
-            assert_eq!(
-                created(&overlay, &overlay.join(".ai/tools/x")),
+                created(&overlay, &overlay.join(".ryeos/tools/x")),
                 refused(
-                    LinuxOverlayPlaceholderReason::PlaceholderNotDirectory,
-                    ".ai/tools/x"
+                    LinuxOverlayPlaceholderReason::ComponentNotDirectory,
+                    ".ryeos"
                 )
             );
-            std::fs::remove_file(host.join(".ai/tools/x")).unwrap();
+            std::fs::remove_file(host.join(".ryeos")).unwrap();
 
-            assert_eq!(created(&overlay, &overlay.join(".ai/tools/x/y")), None);
+            std::fs::create_dir_all(host.join(".ryeos/tools")).unwrap();
+            std::fs::write(host.join(".ryeos/tools/x"), b"a file").unwrap();
+            assert_eq!(
+                created(&overlay, &overlay.join(".ryeos/tools/x")),
+                refused(
+                    LinuxOverlayPlaceholderReason::PlaceholderNotDirectory,
+                    ".ryeos/tools/x"
+                )
+            );
+            std::fs::remove_file(host.join(".ryeos/tools/x")).unwrap();
+
+            assert_eq!(created(&overlay, &overlay.join(".ryeos/tools/x/y")), None);
             use std::os::unix::fs::PermissionsExt as _;
-            for made in [".ai/tools/x", ".ai/tools/x/y"] {
+            for made in [".ryeos/tools/x", ".ryeos/tools/x/y"] {
                 assert_eq!(
                     std::fs::metadata(host.join(made))
                         .unwrap()
@@ -4536,7 +4539,7 @@ mod imp {
             let (reader, writer) = pipe();
             let refusal = LinuxOverlayPlaceholderRefusal {
                 reason: LinuxOverlayPlaceholderReason::ComponentNotDirectory,
-                path: ".ai/tools".into(),
+                path: ".ryeos/tools".into(),
             };
             write_placeholder_refusal(writer.as_raw_fd(), &refusal).unwrap();
             drop(writer);
@@ -4557,10 +4560,10 @@ mod imp {
                 bytes
             };
             let valid = LinuxOverlayPlaceholderReason::LowerPresent.wire();
-            assert!(decode(&record(0, b".ai/x")).is_err());
-            assert!(decode(&record(99, b".ai/x")).is_err());
+            assert!(decode(&record(0, b".ryeos/x")).is_err());
+            assert!(decode(&record(99, b".ryeos/x")).is_err());
             assert!(decode(&record(valid, b"/var/cache/x")).is_err());
-            assert!(decode(&record(valid, b".ai/../x")).is_err());
+            assert!(decode(&record(valid, b".ryeos/../x")).is_err());
             assert!(decode(&record(valid, b"")).is_err());
             assert!(decode(&record(valid, &[b'a', 0xff])).is_err());
             let mut oversized = vec![CHILD_PLACEHOLDER_REFUSAL, valid];
@@ -8959,8 +8962,8 @@ mod imp {
             // The backing directory stands in for the merged overlay view.
             let backing = tempfile::tempdir_in(ROOT).unwrap();
             let overlay = PathBuf::from("/").join(backing.path().strip_prefix(ROOT).unwrap());
-            std::fs::create_dir(backing.path().join(".ai")).unwrap();
-            let declared = overlay.join(".ai/tools/ryeos/core/evaluate");
+            std::fs::create_dir(backing.path().join(".ryeos")).unwrap();
+            let declared = overlay.join(".ryeos/tools/ryeos/core/evaluate");
             let placeholders = [declared.clone()];
             prepare_descriptor_mount_target(
                 &declared,
@@ -8973,11 +8976,11 @@ mod imp {
             assert!(
                 backing
                     .path()
-                    .join(".ai/tools/ryeos/core/evaluate")
+                    .join(".ryeos/tools/ryeos/core/evaluate")
                     .is_dir()
             );
             assert_eq!(
-                std::fs::read_dir(backing.path().join(".ai/tools/ryeos/core/evaluate"))
+                std::fs::read_dir(backing.path().join(".ryeos/tools/ryeos/core/evaluate"))
                     .unwrap()
                     .count(),
                 0
@@ -8992,7 +8995,7 @@ mod imp {
             )
             .unwrap();
             // An undeclared missing target beside it keeps today's refusal.
-            let undeclared = overlay.join(".ai/tools/ryeos/core/other");
+            let undeclared = overlay.join(".ryeos/tools/ryeos/core/other");
             assert!(
                 prepare_descriptor_mount_target(
                     &undeclared,
@@ -9004,7 +9007,12 @@ mod imp {
                 .unwrap_err()
                 .contains("source-backed sandbox mount target")
             );
-            assert!(!backing.path().join(".ai/tools/ryeos/core/other").exists());
+            assert!(
+                !backing
+                    .path()
+                    .join(".ryeos/tools/ryeos/core/other")
+                    .exists()
+            );
             // A declared path never authorizes a file target.
             let file_target = overlay.join("declared-file");
             assert!(
@@ -9269,12 +9277,12 @@ mod imp {
                     .file_name()
                     .expect("temporary root has a name"),
             );
-            std::fs::create_dir_all(temporary.path().join(".ai/cache/runtime-view")).unwrap();
+            std::fs::create_dir_all(temporary.path().join(".ryeos/cache/runtime-view")).unwrap();
             let mounted_root = crate::PinnedDirectory::open(temporary.path())
                 .unwrap()
                 .unwrap();
             let exact = mounted_root
-                .open_child_directory(OsStr::new(".ai"))
+                .open_child_directory(OsStr::new(".ryeos"))
                 .unwrap()
                 .unwrap()
                 .open_child_directory(OsStr::new("cache"))
@@ -9287,7 +9295,7 @@ mod imp {
                 .unwrap();
             let descendant = LinuxSandboxOverlayDescendantMount {
                 source_fd: exact.inherited_descriptor().unwrap(),
-                relative_path: PathBuf::from(".ai/cache/runtime-view"),
+                relative_path: PathBuf::from(".ryeos/cache/runtime-view"),
                 destination: PathBuf::from("/ryeos/runtime-views/TMPDIR"),
             };
             let reopened =
@@ -9295,25 +9303,28 @@ mod imp {
             assert!(exact.same_file_identity(&reopened).unwrap());
 
             std::fs::rename(
-                temporary.path().join(".ai/cache/runtime-view"),
-                temporary.path().join(".ai/cache/retained"),
+                temporary.path().join(".ryeos/cache/runtime-view"),
+                temporary.path().join(".ryeos/cache/retained"),
             )
             .unwrap();
-            std::fs::create_dir(temporary.path().join(".ai/cache/runtime-view")).unwrap();
+            std::fs::create_dir(temporary.path().join(".ryeos/cache/runtime-view")).unwrap();
             assert!(
                 reanchor_overlay_descendant_source(&overlay_destination, &descendant)
                     .unwrap_err()
                     .contains("changed between retained authority")
             );
-            std::fs::remove_dir(temporary.path().join(".ai/cache/runtime-view")).unwrap();
-            std::os::unix::fs::symlink("retained", temporary.path().join(".ai/cache/runtime-view"))
-                .unwrap();
+            std::fs::remove_dir(temporary.path().join(".ryeos/cache/runtime-view")).unwrap();
+            std::os::unix::fs::symlink(
+                "retained",
+                temporary.path().join(".ryeos/cache/runtime-view"),
+            )
+            .unwrap();
             assert!(reanchor_overlay_descendant_source(&overlay_destination, &descendant).is_err());
         }
 
         #[test]
         fn overlay_descendant_relative_paths_are_strictly_canonical() {
-            assert!(validate_relative_path(&PathBuf::from(".ai/cache/view"), "test").is_ok());
+            assert!(validate_relative_path(&PathBuf::from(".ryeos/cache/view"), "test").is_ok());
             for path in ["", "/absolute", ".", "a/../b", "a//b", "a/"] {
                 assert!(
                     validate_relative_path(&PathBuf::from(path), "test").is_err(),
@@ -11934,7 +11945,7 @@ mod tests {
         imp::LAUNCH_PLACEHOLDER_REFUSAL.with(|slot| {
             *slot.borrow_mut() = Some(LinuxOverlayPlaceholderRefusal {
                 reason: LinuxOverlayPlaceholderReason::PlaceholderNotEmpty,
-                path: ".ai/tools/stale".into(),
+                path: ".ryeos/tools/stale".into(),
             })
         });
         let mut request = minimal_request();
@@ -12339,7 +12350,7 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    const DECLARED_PLACEHOLDER: &str = ".ai/tools/ryeos/core/evaluate";
+    const DECLARED_PLACEHOLDER: &str = ".ryeos/tools/ryeos/core/evaluate";
 
     #[cfg(target_os = "linux")]
     impl PlaceholderWorkspace {
@@ -12348,10 +12359,10 @@ mod tests {
             let project_path = temporary.path().join("project");
             let state_path = temporary.path().join("state");
             let upper_path = state_path.join("upper");
-            // The lower already holds `.ai`; launch copied it up while
+            // The lower already holds `.ryeos`; launch copied it up while
             // creating the declared placeholder chain beneath it.
-            std::fs::create_dir_all(project_path.join(".ai")).unwrap();
-            std::fs::write(project_path.join(".ai/config.yaml"), b"lower").unwrap();
+            std::fs::create_dir_all(project_path.join(".ryeos")).unwrap();
+            std::fs::write(project_path.join(".ryeos/config.yaml"), b"lower").unwrap();
             std::fs::create_dir_all(upper_path.join(DECLARED_PLACEHOLDER)).unwrap();
             std::fs::create_dir_all(state_path.join("work")).unwrap();
             let project = crate::PinnedDirectory::open(&project_path)
@@ -12418,7 +12429,7 @@ mod tests {
         );
         // Undeclared, the same chain is ordinary diff content.
         let observed = workspace.observe(16, &[]).unwrap();
-        for path in [".ai", ".ai/tools", DECLARED_PLACEHOLDER, "result.txt"] {
+        for path in [".ryeos", ".ryeos/tools", DECLARED_PLACEHOLDER, "result.txt"] {
             assert!(
                 observed
                     .mutations
@@ -12434,14 +12445,17 @@ mod tests {
     #[test]
     fn overlay_observation_keeps_an_ancestor_that_holds_real_content() {
         let workspace = PlaceholderWorkspace::new();
-        std::fs::write(workspace.upper_path.join(".ai/tools/new.txt"), b"real").unwrap();
+        std::fs::write(workspace.upper_path.join(".ryeos/tools/new.txt"), b"real").unwrap();
         let observed = workspace.observe(16, &[DECLARED_PLACEHOLDER]).unwrap();
         let paths = observed
             .mutations
             .iter()
             .map(|mutation| mutation.path.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(paths, vec![".ai", ".ai/tools", ".ai/tools/new.txt"]);
+        assert_eq!(
+            paths,
+            vec![".ryeos", ".ryeos/tools", ".ryeos/tools/new.txt"]
+        );
         assert!(
             observed.mutations[..2]
                 .iter()
@@ -12554,7 +12568,7 @@ mod tests {
 
         let workspace = PlaceholderWorkspace::new();
         let ancestor =
-            std::ffi::CString::new(workspace.upper_path.join(".ai").as_os_str().as_bytes())
+            std::ffi::CString::new(workspace.upper_path.join(".ryeos").as_os_str().as_bytes())
                 .unwrap();
         let marked = unsafe {
             libc::setxattr(
@@ -12577,7 +12591,7 @@ mod tests {
             refusal(workspace.observe(16, &[DECLARED_PLACEHOLDER])),
             refused(
                 LinuxOverlayPlaceholderReason::OpaqueAncestorOverNonEmptyLower,
-                ".ai"
+                ".ryeos"
             )
         );
     }
@@ -12606,7 +12620,7 @@ mod tests {
         };
 
         let workspace = PlaceholderWorkspace::new();
-        std::fs::create_dir_all(workspace.project_path.join(".ai/tools/ryeos/core")).unwrap();
+        std::fs::create_dir_all(workspace.project_path.join(".ryeos/tools/ryeos/core")).unwrap();
         plant_whiteout(&workspace.project_path.join(DECLARED_PLACEHOLDER));
         assert_eq!(
             refusal(workspace.observe(16, &[DECLARED_PLACEHOLDER])),
@@ -12617,13 +12631,13 @@ mod tests {
         );
 
         let workspace = PlaceholderWorkspace::new();
-        std::fs::create_dir_all(workspace.project_path.join(".ai/tools/ryeos")).unwrap();
-        plant_whiteout(&workspace.project_path.join(".ai/tools/ryeos/core"));
+        std::fs::create_dir_all(workspace.project_path.join(".ryeos/tools/ryeos")).unwrap();
+        plant_whiteout(&workspace.project_path.join(".ryeos/tools/ryeos/core"));
         assert_eq!(
             refusal(workspace.observe(16, &[DECLARED_PLACEHOLDER])),
             refused(
                 LinuxOverlayPlaceholderReason::LowerWhiteout,
-                ".ai/tools/ryeos/core"
+                ".ryeos/tools/ryeos/core"
             )
         );
     }
@@ -12635,12 +12649,12 @@ mod tests {
         for declared in [
             vec!["../outside"],
             vec!["/absolute"],
-            vec![".ai/./tools"],
-            vec![".ai/tools/"],
+            vec![".ryeos/./tools"],
+            vec![".ryeos/tools/"],
             vec![""],
             vec!["b", "a"],
             vec!["a", "a"],
-            vec![".ai/tools", DECLARED_PLACEHOLDER],
+            vec![".ryeos/tools", DECLARED_PLACEHOLDER],
         ] {
             assert!(workspace.observe(16, &declared).is_err(), "{declared:?}");
         }
@@ -12650,8 +12664,8 @@ mod tests {
             refused(LinuxOverlayPlaceholderReason::NotNormalized, "a")
         );
         assert_eq!(
-            refusal(workspace.observe(16, &[".ai/tools", DECLARED_PLACEHOLDER])),
-            refused(LinuxOverlayPlaceholderReason::NotNormalized, ".ai/tools")
+            refusal(workspace.observe(16, &[".ryeos/tools", DECLARED_PLACEHOLDER])),
+            refused(LinuxOverlayPlaceholderReason::NotNormalized, ".ryeos/tools")
         );
         assert!(
             workspace

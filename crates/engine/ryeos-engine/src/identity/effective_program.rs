@@ -663,7 +663,7 @@ mod tests {
             space: ItemSpace::Node,
             identity: crate::contracts::ItemSourceRoot::Node,
             label: "node".to_string(),
-            ai_root: temp.path().join(".ai"),
+            ai_root: temp.path().join(".ryeos"),
             content_root: Some(temp.path().to_path_buf()),
         };
         let roots = ResolutionRoots {

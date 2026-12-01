@@ -4432,7 +4432,7 @@ impl IsolationRuntime {
         // Admitted realization mounts are added only after workspace
         // supersession: they are launch-admitted authority, not configured
         // project content, and their cache source lives under the project's
-        // `.ai/state` — the retain above would silently strip them in
+        // `.ryeos/state` — the retain above would silently strip them in
         // pinned-workspace mode, leaving live or absent bytes where identity
         // claims the realization.
         let mut external_destinations = Vec::with_capacity(context.external_read_only_mounts.len());
@@ -7436,7 +7436,7 @@ struct ResolvedBundleStateHome {
 }
 
 /// Prove `home` is one exact namespace directory of one bundle's home beneath
-/// `<app_root>/.ai/state/bundle-state/` and pin it. Anything else, including
+/// `<app_root>/.ryeos/state/bundle-state/` and pin it. Anything else, including
 /// the root itself, a bundle's whole home, a deeper descendant, or a path
 /// that resolves outside through a link, is refused.
 fn resolve_bundle_state_home(
@@ -8334,14 +8334,14 @@ mod tests {
             let document = refusal_document(
                 &[
                     ("placeholder_refusal", reason.as_str()),
-                    ("path", ".ai/tools/x"),
+                    ("path", ".ryeos/tools/x"),
                 ],
                 "workspace_refused",
             );
             match decode_workspace_placeholder_refusal(&document) {
                 Ok(Some(EngineError::OverlayPlaceholderRefused { reason: got, path })) => {
                     assert_eq!(got, reason);
-                    assert_eq!(path, ".ai/tools/x");
+                    assert_eq!(path, ".ryeos/tools/x");
                 }
                 other => panic!("{reason:?}: {other:?}"),
             }
@@ -8351,7 +8351,7 @@ mod tests {
             (
                 vec![
                     ("placeholder_refusal", "lower_counterpart"),
-                    ("path", ".ai/x"),
+                    ("path", ".ryeos/x"),
                 ],
                 "workspace_refused",
             ),
@@ -8359,7 +8359,7 @@ mod tests {
                 vec![("placeholder_refusal", "lower_present")],
                 "workspace_refused",
             ),
-            (vec![("path", ".ai/x")], "workspace_refused"),
+            (vec![("path", ".ryeos/x")], "workspace_refused"),
             (
                 vec![
                     ("placeholder_refusal", "lower_present"),
@@ -8374,13 +8374,16 @@ mod tests {
             (
                 vec![
                     ("placeholder_refusal", "lower_present"),
-                    ("path", ".ai/x"),
+                    ("path", ".ryeos/x"),
                     ("extra", "y"),
                 ],
                 "workspace_refused",
             ),
             (
-                vec![("placeholder_refusal", "lower_present"), ("path", ".ai/x")],
+                vec![
+                    ("placeholder_refusal", "lower_present"),
+                    ("path", ".ryeos/x"),
+                ],
                 "launch_refused",
             ),
         ] {
@@ -8390,7 +8393,7 @@ mod tests {
                 "{document}"
             );
         }
-        let duplicated = r#"{"refused":{"code":"workspace_refused","message":"m","details":{"placeholder_refusal":"lower_present","placeholder_refusal":"lower_whiteout","path":".ai/x"}}}"#;
+        let duplicated = r#"{"refused":{"code":"workspace_refused","message":"m","details":{"placeholder_refusal":"lower_present","placeholder_refusal":"lower_whiteout","path":".ryeos/x"}}}"#;
         assert!(decode_workspace_placeholder_refusal(duplicated).is_err());
     }
     use super::*;
@@ -8403,7 +8406,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn overlay_placeholder_must_be_its_mounts_coordinate_beneath_the_project_view() {
-        const RELATIVE: &str = ".ai/tools/ryeos/core/evaluate";
+        const RELATIVE: &str = ".ryeos/tools/ryeos/core/evaluate";
         let source = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
@@ -8427,7 +8430,7 @@ mod tests {
             overlay_placeholders_beneath_view(
                 &[
                     declared(project.path().join(RELATIVE), RELATIVE),
-                    plain(project.path().join(".ai/tools/plain")),
+                    plain(project.path().join(".ryeos/tools/plain")),
                 ],
                 project.path(),
             )
@@ -8455,7 +8458,7 @@ mod tests {
         // A declaration that names no part of the destination never forms.
         assert!(
             plain(project.path().join(RELATIVE))
-                .declare_overlay_placeholder(".ai/tools/other".to_owned())
+                .declare_overlay_placeholder(".ryeos/tools/other".to_owned())
                 .is_err()
         );
         assert!(
@@ -9608,7 +9611,7 @@ mod tests {
         write_policy(app_root.path(), &IsolationPolicy::disabled_for_authoring());
         let runtime = IsolationRuntime::load(app_root.path()).unwrap();
         let project = tempfile::tempdir().unwrap();
-        std::fs::create_dir(project.path().join(".ai")).unwrap();
+        std::fs::create_dir(project.path().join(".ryeos")).unwrap();
         let command = project.path().join("owned-command");
         std::fs::write(&command, b"#!/bin/sh\nprintf sealed\n").unwrap();
         std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -9678,7 +9681,7 @@ mod tests {
         write_policy(app_root.path(), &IsolationPolicy::disabled_for_authoring());
         let runtime = IsolationRuntime::load(app_root.path()).unwrap();
         let project = tempfile::tempdir().unwrap();
-        std::fs::create_dir(project.path().join(".ai")).unwrap();
+        std::fs::create_dir(project.path().join(".ryeos")).unwrap();
         let tool = project.path().join("tool.sh");
         std::fs::write(&tool, b"printf admitted").unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -9785,7 +9788,7 @@ mod tests {
             ryeos_isolation_protocol::IsolationProcFilesystem::PidNamespaceNested;
 
         let project = tempfile::tempdir().unwrap();
-        let tool = project.path().join(".ai/tools/probe/tool.py");
+        let tool = project.path().join(".ryeos/tools/probe/tool.py");
         let admitted_source_parent = tempfile::tempdir().unwrap();
         let admitted_source = admitted_source_parent.path().join("source");
         std::fs::create_dir(&admitted_source).unwrap();
@@ -10668,7 +10671,7 @@ mod tests {
             }
         }
 
-        /// `<app_root>/.ai/state/bundle-state/<bundle>/<namespace>`, created.
+        /// `<app_root>/.ryeos/state/bundle-state/<bundle>/<namespace>`, created.
         fn namespace(&self, bundle: &str, namespace: &str) -> PathBuf {
             let path = self
                 .app_root
@@ -10920,7 +10923,7 @@ mod tests {
         write_policy(app_root.path(), &IsolationPolicy::disabled_for_authoring());
         let runtime = IsolationRuntime::load(app_root.path()).unwrap();
         let project = tempfile::tempdir().unwrap();
-        std::fs::create_dir(project.path().join(".ai")).unwrap();
+        std::fs::create_dir(project.path().join(".ryeos")).unwrap();
         let command = project.path().join("runner");
         std::fs::write(&command, b"#!/bin/sh\nexit 0\n").unwrap();
         std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -11004,10 +11007,10 @@ mod tests {
         ));
         assert!(!admitted_verified_command_matches(
             Path::new("/usr/bin/python3.14"),
-            Path::new("/project/.ai/tools/task.py"),
-            Path::new("/project/.ai/tools/task.py"),
-            Path::new("/project/.ai/tools/task.py"),
-            Path::new("/project/.ai/tools/task.py"),
+            Path::new("/project/.ryeos/tools/task.py"),
+            Path::new("/project/.ryeos/tools/task.py"),
+            Path::new("/project/.ryeos/tools/task.py"),
+            Path::new("/project/.ryeos/tools/task.py"),
         ));
     }
 
@@ -11684,7 +11687,7 @@ mod tests {
             )
             .unwrap();
         let workspace_view = project.inherited_descriptor_authority().unwrap();
-        let relative = ".ai/cache/ryeos-runtime/cargo/home";
+        let relative = ".ryeos/cache/ryeos-runtime/cargo/home";
         let source = workspace_view
             .open_or_create_private_directory_descendant(Path::new(relative))
             .unwrap();
@@ -13256,7 +13259,7 @@ mod tests {
                 serde_json::json!({"filesystem": {"device": 0}, "inode": 0}),
             )
             .unwrap(),
-            denied_control_paths: vec![PathBuf::from(".ai")],
+            denied_control_paths: vec![PathBuf::from(".ryeos")],
             authorized_write_namespaces: vec!["project".to_string()],
         };
         let error = runtime
@@ -13775,7 +13778,7 @@ mod tests {
     #[test]
     fn every_shipped_profile_signs_a_control_timeout_within_the_maximum() {
         let profiles = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/.ai/node/init/profiles");
+            .join("../../../bundles/.ryeos/node/init/profiles");
         let mut seen = 0;
         for entry in std::fs::read_dir(&profiles).unwrap() {
             let path = entry.unwrap().path();

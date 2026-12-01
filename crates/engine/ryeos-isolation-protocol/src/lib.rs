@@ -2314,15 +2314,15 @@ mod tests {
             .iter_mut()
             .find(|mount| mount.destination.as_str() == "/project")
             .unwrap()
-            .destination = IsolationPath::new("/workspace/.ai/tools/core/evaluate").unwrap();
+            .destination = IsolationPath::new("/workspace/.ryeos/tools/core/evaluate").unwrap();
         let workspace = plan.project_workspace.as_mut().unwrap();
-        workspace.declared_placeholders = vec![".ai/tools/core/evaluate".into()];
+        workspace.declared_placeholders = vec![".ryeos/tools/core/evaluate".into()];
         plan.validate(&authorities).unwrap();
         for declared in [
             vec!["missing"],
-            vec![".ai/tools/core"],
+            vec![".ryeos/tools/core"],
             vec!["../outside"],
-            vec![".ai/tools/core/evaluate", ".ai/tools/core/evaluate"],
+            vec![".ryeos/tools/core/evaluate", ".ryeos/tools/core/evaluate"],
         ] {
             let mut malformed = plan.clone();
             malformed
@@ -2362,7 +2362,7 @@ mod tests {
     #[test]
     fn workspace_freeze_request_without_declared_placeholders_is_refused() {
         let mut request = workspace_request(WorkspaceLifecycleOperation::FreezeAndDiff);
-        request.declared_placeholders = vec![".ai/tools/core/evaluate".into()];
+        request.declared_placeholders = vec![".ryeos/tools/core/evaluate".into()];
         request.validate().unwrap();
         let encoded = serde_json::to_value(&request).unwrap();
         assert_eq!(

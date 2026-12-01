@@ -1228,7 +1228,7 @@ mod tests {
     fn a_placeholder_refusal_becomes_a_typed_workspace_refusal_document() {
         let document = workspace_refusal_document(&lillux::LinuxOverlayPlaceholderRefusal {
             reason: lillux::LinuxOverlayPlaceholderReason::PlaceholderNotEmpty,
-            path: ".ai/tools/ryeos/core/evaluate".into(),
+            path: ".ryeos/tools/ryeos/core/evaluate".into(),
         });
         assert_eq!(
             document.refused.code,
@@ -1243,7 +1243,7 @@ mod tests {
                 ),
                 (
                     "path".to_string(),
-                    ".ai/tools/ryeos/core/evaluate".to_string()
+                    ".ryeos/tools/ryeos/core/evaluate".to_string()
                 ),
             ])
         );
@@ -1456,8 +1456,8 @@ mod tests {
     #[test]
     fn workspace_placeholder_destination_rechecks_relative_data() {
         assert_eq!(
-            workspace_placeholder_destination("/workspace", ".ai/tools/core/evaluate").unwrap(),
-            PathBuf::from("/workspace/.ai/tools/core/evaluate")
+            workspace_placeholder_destination("/workspace", ".ryeos/tools/core/evaluate").unwrap(),
+            PathBuf::from("/workspace/.ryeos/tools/core/evaluate")
         );
         for relative in ["", "/abs", "a/../b", "a/./b", "a//b", "a/", ".."] {
             assert!(

@@ -573,6 +573,7 @@ fn lane_grants_for(
 enum LaneCheckError {
     Lane(ryeos_bundle::lane::LaneRefusal),
     Unmet(ryeos_bundle::requirements::UnmetRequirement),
+    LaneRequirement(ryeos_bundle::requirements::LaneRequirementRefusal),
     Pull(PullRefusal),
 }
 
@@ -584,6 +585,11 @@ fn lane_error(error: LaneCheckError, refuse: fn(PullRefusal) -> HandlerError) ->
         LaneCheckError::Unmet(refusal) => {
             ryeos_app::handler_error::typed_refusal(refusal.code(), 422, refusal.to_string())
         }
+        LaneCheckError::LaneRequirement(refusal) => ryeos_app::handler_error::typed_refusal(
+            ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE,
+            422,
+            refusal.to_string(),
+        ),
         LaneCheckError::Pull(refusal) => refuse(refusal),
     }
 }
@@ -601,13 +607,13 @@ async fn check_lane_before_fetch(
     grants: &ryeos_bundle::lane::LaneGrants,
     state: &AppState,
 ) -> Result<ryeos_bundle::manifest::BundleManifest, LaneCheckError> {
-    const MANIFEST_PATH: &str = ".ai/manifest.yaml";
+    const MANIFEST_PATH: &str = ".ryeos/manifest.yaml";
     let entry = entries
         .iter()
         .find(|entry| entry.path == MANIFEST_PATH)
         .ok_or_else(|| {
             LaneCheckError::Pull(PullRefusal::ManifestMismatch(
-                "the publication has no .ai/manifest.yaml".into(),
+                "the publication has no .ryeos/manifest.yaml".into(),
             ))
         })?;
     let mut blobs = source
@@ -660,7 +666,7 @@ async fn check_lane_before_fetch(
         },
     )
     .map_err(LaneCheckError::Lane)?;
-    let installed = installed_bundle_versions(state).map_err(|error| {
+    let (installed, registered) = installed_bundles(state).map_err(|error| {
         LaneCheckError::Pull(PullRefusal::Malformed(format!(
             "read this node's installed bundles: {error:#}"
         )))
@@ -669,6 +675,15 @@ async fn check_lane_before_fetch(
         state.engine.kinds.contains(kind)
     })
     .map_err(LaneCheckError::Unmet)?;
+    // A publication-lane bundle never takes a name a native bundle requires.
+    // The install at apply checks again under the registry lock.
+    ryeos_bundle::requirements::refuse_native_requiring_laned(
+        &manifest.name,
+        &[],
+        true,
+        &registered,
+    )
+    .map_err(LaneCheckError::LaneRequirement)?;
     Ok(manifest)
 }
 
@@ -676,36 +691,60 @@ async fn check_lane_before_fetch(
 /// loader loads is admitted at the version its verified manifest declares. A
 /// laned bundle it leaves out, or one whose manifest does not verify, is
 /// registered but not admitted: it is not running, so it satisfies no
-/// requirement, and it holds back only a pull that requires it.
-fn installed_bundle_versions(
+/// requirement, and it holds back only a pull that requires it. Beside the
+/// map, each registration as the lane rule on requirements reads it.
+fn installed_bundles(
     state: &AppState,
-) -> anyhow::Result<std::collections::BTreeMap<String, ryeos_bundle::requirements::Installed>> {
-    use ryeos_bundle::requirements::Installed;
+) -> anyhow::Result<(
+    std::collections::BTreeMap<String, ryeos_bundle::requirements::Installed>,
+    Vec<ryeos_bundle::requirements::Registered>,
+)> {
+    use ryeos_bundle::requirements::{Installed, Registered};
     let trust_store = &state.engine.node_trust_store;
     let (loaded, skipped) = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
         app_root: &state.config.app_root,
         trust_store,
     }
     .load_bundle_section_reporting_skipped()?;
-    let mut installed: std::collections::BTreeMap<String, Installed> = loaded
-        .into_iter()
-        .map(|record| {
-            let held = match ryeos_bundle::manifest::load_verified_manifest(
-                &record.path.join(ryeos_engine::AI_DIR),
-                &record.name,
-                trust_store,
-            ) {
-                Ok(verified) => Installed::Admitted {
+    let mut installed = std::collections::BTreeMap::new();
+    let mut registered = Vec::new();
+    for record in loaded {
+        let (held, requires) = match ryeos_bundle::manifest::load_verified_manifest(
+            &record.path.join(ryeos_engine::AI_DIR),
+            &record.name,
+            trust_store,
+        ) {
+            Ok(verified) => (
+                Installed::Admitted {
                     version: verified.manifest.version,
                 },
-                Err(error) => Installed::NotAdmitted {
+                verified
+                    .manifest
+                    .requires_bundles
+                    .into_iter()
+                    .map(|requirement| requirement.name)
+                    .collect(),
+            ),
+            Err(error) => (
+                Installed::NotAdmitted {
                     reason: format!("its manifest does not verify: {error:#}"),
                 },
-            };
-            (record.name, held)
-        })
-        .collect();
+                Vec::new(),
+            ),
+        };
+        registered.push(Registered {
+            name: record.name.clone(),
+            laned: record.lane.is_some(),
+            requires,
+        });
+        installed.insert(record.name, held);
+    }
     for left_out in skipped {
+        registered.push(Registered {
+            name: left_out.name.clone(),
+            laned: true,
+            requires: Vec::new(),
+        });
         installed.insert(
             left_out.name,
             Installed::NotAdmitted {
@@ -713,7 +752,7 @@ fn installed_bundle_versions(
             },
         );
     }
-    Ok(installed)
+    Ok((installed, registered))
 }
 
 /// The statement the stage and the apply return about a publication-lane

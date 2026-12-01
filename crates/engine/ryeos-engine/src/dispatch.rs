@@ -1557,7 +1557,7 @@ mod tests {
 
     fn test_engine_context() -> EngineContext {
         let app_root = tempdir();
-        let policy_dir = app_root.join(".ai/test-fixtures");
+        let policy_dir = app_root.join(".ryeos/test-fixtures");
         fs::create_dir_all(&policy_dir).unwrap();
         let mut isolation_policy = crate::isolation::IsolationPolicy::disabled_for_authoring();
         isolation_policy.filesystem.readable.clear();
@@ -2074,17 +2074,17 @@ mod tests {
         assert_eq!(
             launch_placeholder_refusal(&diagnostic(
                 "launch_refused",
-                serde_json::json!({"placeholder_refusal": "component_not_directory", "path": ".ai/tools"})
+                serde_json::json!({"placeholder_refusal": "component_not_directory", "path": ".ryeos/tools"})
             )),
             Some(lillux::LinuxOverlayPlaceholderRefusal {
                 reason: lillux::LinuxOverlayPlaceholderReason::ComponentNotDirectory,
-                path: ".ai/tools".into(),
+                path: ".ryeos/tools".into(),
             })
         );
         for (code, details) in [
             (
                 "launch_refused",
-                serde_json::json!({"placeholder_refusal": "nope", "path": ".ai/x"}),
+                serde_json::json!({"placeholder_refusal": "nope", "path": ".ryeos/x"}),
             ),
             (
                 "launch_refused",
@@ -2096,7 +2096,7 @@ mod tests {
             ),
             (
                 "workspace_refused",
-                serde_json::json!({"placeholder_refusal": "lower_present", "path": ".ai/x"}),
+                serde_json::json!({"placeholder_refusal": "lower_present", "path": ".ryeos/x"}),
             ),
             ("launch_refused", serde_json::json!({})),
         ] {
@@ -2425,7 +2425,7 @@ mod tests {
 
         let ctx = test_engine_context();
         fs::write(
-            ctx.app_root.join(".ai/test-fixtures/isolation-policy.yaml"),
+            ctx.app_root.join(".ryeos/test-fixtures/isolation-policy.yaml"),
             "version: 1\nmode: enforce\nbackend:\n  bundle: example-isolation-backend\n  implementation: example\nfilesystem:\n  readable: []\n  writable: [\"{project}\"]\nnetwork:\n  mode: isolated\nenvironment:\n  allow: [\"*\"]\nlimits:\n  open_files: 128\n  stdout_bytes: 8388608\n  stderr_bytes: 8388608\n  verified_artifact_file_bytes: 67108864\n  verified_artifact_total_bytes: 268435456\n  verified_artifact_files: 4096\n",
         )
         .unwrap();
