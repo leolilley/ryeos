@@ -133,6 +133,7 @@ impl Walker {
                         .iter()
                         .filter(|status| **status == FanoutItemStatus::Failed)
                         .count(),
+                    budget_exhausted: 0,
                     expected: fanout.statuses.len(),
                     results: None,
                     dispatches: Vec::new(),
