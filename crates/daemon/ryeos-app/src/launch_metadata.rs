@@ -2036,7 +2036,7 @@ mod tests {
                 .live_root_identity
                 .is_none()
         );
-        assert_eq!(LAUNCH_METADATA_SCHEMA_VERSION, 42);
+        assert_eq!(LAUNCH_METADATA_SCHEMA_VERSION, 43);
     }
 
     fn remote_origin_product_resume_context() -> ResumeContext {
