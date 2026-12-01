@@ -22,7 +22,7 @@ fn yaml_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 #[test]
 fn every_first_surface_has_a_ground_in_every_shipped_theme() {
-    let ai = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai");
+    let ai = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos");
     let mut first: BTreeSet<String> = BTreeSet::from(["surface:ryeos/ui/member-home".to_owned()]);
     for path in yaml_files(&ai.join("config/ryeos/ui")) {
         let doc = yaml(&path);
