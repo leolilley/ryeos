@@ -383,7 +383,7 @@ mod tests {
         assert!(parse(policy(vec![named_site])).is_err());
         // Keys are exactly 32 bytes and required.
         let mut short = good.clone();
-        short["attester_verifying_key"] = serde_json::json!([1u8; 31]);
+        short["attester_verifying_key"] = serde_json::json!(vec![1u8; 31]);
         assert!(parse(policy(vec![short])).is_err());
         for field in ["attester_verifying_key", "origin_node_verifying_key"] {
             let mut missing = good.clone();
