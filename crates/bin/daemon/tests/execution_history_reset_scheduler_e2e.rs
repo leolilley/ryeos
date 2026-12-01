@@ -1308,7 +1308,7 @@ async fn a_node_crosses_a_runtime_epoch_cut_and_an_operational_schema_cut_togeth
     Ok(())
 }
 
-/// X-61's epoch cut (149 to 150) through the real CLI: a node that ran a
+/// The control-directory epoch cut (149 to 150) through the real CLI: a node that ran a
 /// thread under epoch 149 is reset, the old thread is gone, and GC passes
 /// online (`ryeos maintenance gc`) and offline (`ryeosd run-service`) over
 /// what remains, so no history walker meets the superseded thread snapshot,
