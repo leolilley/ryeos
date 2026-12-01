@@ -1256,3 +1256,121 @@ async fn a_lost_conversation_settles_the_continuation_as_a_worker_failure() -> R
     );
     Ok(())
 }
+
+/// W-34 qualification negative: a daemon killed while a bounded turn is in
+/// flight. The stub holds the turn after `turn.start`; once the worker chain
+/// records its contacting fact, the daemon gets a real SIGKILL and a restart,
+/// so the start's recovery decides the command. What this shows is the
+/// recovery path's verdict after a real daemon kill with a stub worker, not a
+/// real model turn: the recovered session is not completed, and the contact
+/// fact the killed daemon wrote is still readable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result<()> {
+    let (mut daemon, fixture) = start_node().await?;
+    let project_dir = common::process_scopes::tempdir()?;
+    let project = project_dir.path().to_path_buf();
+    plant_turn_graph(
+        &project,
+        &fixture.publisher,
+        "killed",
+        TURN_ITEM,
+        Some(&json!({"stub": {}})),
+        None,
+        &json!({"duration_ms": 60000, "outcome": "completed", "text": ANSWER_TEXT}),
+    )?;
+    let (status, body) = daemon
+        .post_json(
+            "/execute",
+            json!({
+                "item_ref": "graph:killed",
+                "ref_bindings": {},
+                "project_path": project,
+                "parameters": {},
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
+                    ryeos_app::execution_policy::ExecutionResponse::Wait,
+                )
+                .retain_child_results()?,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK,
+        "graph launch returned {status}: {body:#}"
+    );
+
+    // Wait for the worker chain's contacting fact: the turn is now in
+    // flight and the stub is holding it.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let (worker_chain, contacting) = loop {
+        let events = daemon.principal_events().await;
+        let found = events
+            .iter()
+            .filter(|(_, event, _)| event == "hosted_command.contacting")
+            .last()
+            .map(|(thread, _, payload)| (thread.clone(), payload.clone()));
+        if let Some(found) = found {
+            break found;
+        }
+        if Instant::now() >= deadline {
+            let stderr = daemon.drain_stderr_nonblocking().await;
+            if stderr.contains("qualified node process-scope support") {
+                common::process_scopes::skip_or_fail_unqualified(
+                    "claude-code follow suite: no qualified node process-scope support",
+                );
+                return Ok(());
+            }
+            anyhow::bail!(
+                "no contacting fact appeared.\nevents={events:#?}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+
+    daemon.kill_daemon().await?;
+    daemon.respawn_with(|_| {}).await?;
+
+    // The recovered session, read through the owner's status service.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let session = loop {
+        let (status, session) = daemon
+            .post_execute(
+                "service:worker-executions/status",
+                project.to_str().context("project path is not UTF-8")?,
+                json!({ "chain_root_id": worker_chain }),
+            )
+            .await?;
+        if status.is_success() {
+            let state = session
+                .pointer("/result/state")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            if state != "turn_running" || Instant::now() >= deadline {
+                break session;
+            }
+        } else if Instant::now() >= deadline {
+            anyhow::bail!("worker-executions/status failed: {status} {session:#}");
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    eprintln!("recovered session: {session:#}");
+    anyhow::ensure!(
+        session
+            .pointer("/result/terminal_reason")
+            .and_then(Value::as_str)
+            != Some("completed"),
+        "a turn killed mid-flight must never recover as completed: {session:#}"
+    );
+
+    // The contact fact the killed daemon wrote is still readable.
+    let events = daemon.principal_events().await;
+    anyhow::ensure!(
+        events
+            .iter()
+            .any(|(thread, event, payload)| thread == &worker_chain
+                && event == "hosted_command.contacting"
+                && payload == &contacting),
+        "the recovered chain lost its contacting fact"
+    );
+    Ok(())
+}
