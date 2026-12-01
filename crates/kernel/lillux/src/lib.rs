@@ -136,8 +136,8 @@ pub use subordinate_process::{
     SubordinateProcessOutput, SubordinateProcessRequest,
 };
 pub use tree_entry::{
-    TreeEntryKind, TreeEntryObservation, create_directory_exact_mode, observe_tree_entry_no_follow,
-    open_tree_regular_file_no_follow, set_tree_directory_modes,
+    TreeEntryKind, TreeEntryObservation, create_directory_exact_mode, create_tree_symlink,
+    observe_tree_entry_no_follow, open_tree_regular_file_no_follow, set_tree_directory_modes,
 };
 
 #[cfg(target_os = "linux")]
@@ -206,12 +206,13 @@ pub use sandbox::{
     LinuxSandboxProcFilesystem, LinuxSandboxProcess, LinuxSandboxRequest, LinuxSandboxTermination,
     MAX_CURRENT_EXECUTABLE_BYTES, MAX_ROOT_OVERLAY_TMPFS_BYTES, MAX_ROOT_OVERLAY_TMPFS_INODES,
     MAX_ROOT_OVERLAYS, RootOverlay, TmpfsLimits, create_linux_overlay_template,
-    current_executable_digest, enter_root_overlay_namespace, exit_with_linux_sandbox_status,
-    inspect_linux_sandbox, launch_linux_sandbox, launch_linux_sandbox_with_loopback_ingress,
-    linux_sandbox_mount_overlaps_managed_namespace, operate_linux_overlay_workspace,
-    read_sealed_inherited_descriptor, read_sealed_inherited_descriptor_from_env,
-    take_launch_placeholder_refusal, validate_connected_unix_stream_descriptor,
-    validate_current_executable_descriptor, write_inherited_descriptor,
+    current_executable_digest, current_executable_path, enter_root_overlay_namespace,
+    exit_with_linux_sandbox_status, inspect_linux_sandbox, launch_linux_sandbox,
+    launch_linux_sandbox_with_loopback_ingress, linux_sandbox_mount_overlaps_managed_namespace,
+    operate_linux_overlay_workspace, read_sealed_inherited_descriptor,
+    read_sealed_inherited_descriptor_from_env, take_launch_placeholder_refusal,
+    validate_connected_unix_stream_descriptor, validate_current_executable_descriptor,
+    write_inherited_descriptor,
 };
 
 pub fn run(request: SubprocessRequest) -> SubprocessResult {
