@@ -42,6 +42,10 @@ pub struct RemoteContentTestimonyFinding {
     pub lane: String,
     pub coordinate_id: String,
     pub acceptance_hash: String,
+    /// Who issued a current acceptance (`operator` or `profile_generation`);
+    /// absent for a superseded one, which is never decoded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub activation_ref: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -142,6 +146,7 @@ pub fn inspect_remote_content_testimonies(app_root: &Path) -> Result<RemoteConte
         findings.push(classify_content_testimony(
             head.name,
             head.target_hash,
+            evidence.issuer.kind(),
             activation_ref,
             content,
             &receipts,
@@ -171,6 +176,7 @@ pub fn inspect_remote_content_testimonies(app_root: &Path) -> Result<RemoteConte
 fn classify_content_testimony(
     coordinate_id: String,
     acceptance_hash: String,
+    issuer: &'static str,
     activation_ref: String,
     content: &ContentQualificationSubject,
     receipts: &[ExternalContentActivationReceipt],
@@ -214,6 +220,7 @@ fn classify_content_testimony(
         lane: QualificationLane::Content.name().to_owned(),
         coordinate_id,
         acceptance_hash,
+        issuer: Some(issuer),
         activation_ref: Some(activation_ref),
         qualified_activation_program_digest: Some(qualified.clone()),
         local_activation_program_digests: if usable { Vec::new() } else { local },
@@ -240,6 +247,7 @@ fn superseded_finding(
             .to_owned(),
         coordinate_id,
         acceptance_hash,
+        issuer: None,
         activation_ref: None,
         qualified_activation_program_digest: None,
         local_activation_program_digests: Vec::new(),
@@ -318,6 +326,7 @@ mod tests {
         classify_content_testimony(
             "0".repeat(64),
             "8".repeat(64),
+            "operator",
             "config:fixtures/runtime-activation".into(),
             &subject(),
             receipts,
@@ -337,6 +346,7 @@ mod tests {
         );
         let finding = classify(std::slice::from_ref(&exact));
         assert_eq!(finding.code, USABLE);
+        assert_eq!(finding.issuer, Some("operator"));
         assert!(finding.fix.is_none() && finding.local_activation_program_digests.is_empty());
 
         // Nothing activated at all.
@@ -397,6 +407,7 @@ mod tests {
             );
             assert_eq!(finding.code, ACCEPTANCE_SUPERSEDED);
             assert_eq!(finding.lane, lane);
+            assert!(finding.issuer.is_none());
             assert!(
                 finding
                     .fix

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T10:04:31Z:4f0c2223d4d585d068c1a44fcb0100550ccd154a2ebc43019272a178fc41e122:2+AZDnP408vcU0xCWTssV2H5VX46t2KqaEOiwnmW2ZFrL0MpLbbLZhE/M9VMOjDE/Mkqvwx6i9KmaE/2cOdYDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T18:16:11Z:fe0c0e83ab0f39ebe866108830e7337806b8f4fa56cfba3f8a4480b2555839fb:FE+tZYvmQm7R/1dBub6+PdaaSPGAPZzFc+LmWr2zZuYetWgnuyu91r+/Nv6FO8JGajzjCydLHUpncyn8sZLIDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/execution
 tags: [execution, products, external-content, authority]
@@ -159,8 +159,10 @@ the testimony. An acceptance is also immutable at its coordinate: a different
 testimony for the same coordinate is refused, and re-qualifying on the origin
 is the remedy.
 
-Acceptances are recorded as acceptance evidence v5. An acceptance recorded
-before v5 is refused wherever it is used, with the code
+Acceptances are recorded as acceptance evidence v6, which names who issued
+each one: the operator (through the attester's remote-principal grant), or a
+node policy generation whose signed profile named that exact testimony. An
+acceptance recorded before v6 is refused wherever it is used, with the code
 `remote_qualification_acceptance_superseded` (or
 `remote_content_acceptance_superseded` when a content testimony is used). To
 cure it, run the export above again from the origin; the receiver records a

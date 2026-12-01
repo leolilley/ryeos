@@ -23,11 +23,16 @@
 //! activation name is therefore rebound at every use, not taken on the
 //! attester's word.
 //!
-//! Acceptance evidence v5 records that contract. An acceptance recorded under
-//! an earlier evidence schema stated a different contract and is refused with
-//! [`RemoteQualificationAcceptanceSuperseded`], never reinterpreted. v5
+//! Acceptance evidence v6 records that contract and names who issued the
+//! acceptance. An acceptance recorded under an earlier evidence schema stated
+//! a different contract and is refused with
+//! [`RemoteQualificationAcceptanceSuperseded`], never reinterpreted. v6
 //! acceptances publish their heads in their own namespace, so the same
 //! testimony can be accepted again without contradicting a predecessor head.
+//!
+//! An operator can release an acceptance. The release is a tombstone keyed by
+//! coordinate, attester and origin site, so no later profile generation
+//! re-admits what the operator released.
 
 use anyhow::{Context as _, bail};
 use serde::{Deserialize, Serialize};
@@ -53,22 +58,30 @@ pub const REMOTE_QUALIFICATION_ACCEPTANCE_CLAIM: &str = "qualification_testimony
 pub const REMOTE_QUALIFICATION_ACCEPTANCE_POLICY: &str = "ryeos.remote_qualification_acceptance.v1";
 const REMOTE_QUALIFICATION_ACCEPTANCE_EVIDENCE_SCHEMA_PREFIX: &str =
     "ryeos.remote_qualification_acceptance_evidence.v";
-pub const REMOTE_QUALIFICATION_ACCEPTANCE_EVIDENCE_VERSION: u32 = 5;
+pub const REMOTE_QUALIFICATION_ACCEPTANCE_EVIDENCE_VERSION: u32 = 6;
 pub const REMOTE_QUALIFICATION_ACCEPTANCE_EVIDENCE_SCHEMA: &str =
-    "ryeos.remote_qualification_acceptance_evidence.v5";
+    "ryeos.remote_qualification_acceptance_evidence.v6";
 pub const REMOTE_QUALIFICATION_ACCEPTANCE_POLICY_SCHEMA: &str =
     "ryeos.remote_qualification_acceptance_policy.v3";
-/// Head namespace of current (v5) acceptances, keyed by coordinate.
+/// Head namespace of current (v6) acceptances, keyed by coordinate.
 pub const REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACE: &str =
-    "remote-qualification-acceptances-v5";
+    "remote-qualification-acceptances-v6";
 /// Namespaces that held heads of superseded acceptance evidence. Nothing
 /// resolves an acceptance through them; they are read only to name what an
 /// operator must accept again.
 pub const RETIRED_REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACES: &[&str] = &[
     "remote-qualification-testimonies",
     "remote-qualification-acceptances-v4",
+    "remote-qualification-acceptances-v5",
 ];
+/// Head namespace of acceptance release tombstones, keyed by
+/// [`RemoteQualificationAcceptanceTombstone::key`].
+pub const REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_HEAD_NAMESPACE: &str =
+    "remote-qualification-acceptance-tombstones-v1";
+pub const REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_SCHEMA: &str =
+    "ryeos.remote_qualification_acceptance_tombstone.v1";
 pub const MAX_REMOTE_QUALIFICATION_TESTIMONY_BODY_BYTES: usize = 128 * 1024;
+pub const MAX_REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_BYTES: usize = 4 * 1024;
 pub const MAX_REMOTE_QUALIFICATION_ACCEPTANCE_EVIDENCE_BYTES: usize = 256 * 1024;
 pub const MAX_REMOTE_QUALIFICATION_ACCEPTANCE_POLICY_BYTES: usize = 16 * 1024;
 pub const MAX_REMOTE_QUALIFICATION_TRUSTED_ATTESTERS: usize = 16;
@@ -628,6 +641,67 @@ pub struct RemoteQualificationAcceptanceEvidence {
     pub rederived: Vec<String>,
     /// Exactly the facts the lane takes on the attester's word, not re-derived.
     pub asserted: Vec<String>,
+    /// Who admitted this acceptance on the receiving node.
+    pub issuer: RemoteQualificationAcceptanceIssuer,
+}
+
+/// The closed set of issuers of an acceptance. Only these two exist: an
+/// operator's own acceptance, or a node policy generation whose signed profile
+/// named exactly this testimony.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RemoteQualificationAcceptanceIssuer {
+    /// Accepted on the operator's authority: the testimony was delivered by
+    /// `principal`, the attester, under a remote-principal grant this node's
+    /// operator issued, and accepted under the operator-configured policy.
+    Operator { principal: String },
+    /// The node policy generation, by its digest, whose signed profile named
+    /// this exact testimony. It admits only what that generation names
+    /// exactly; the principal is the attester the profile named.
+    ProfileGeneration {
+        generation_digest: String,
+        attester_principal: String,
+    },
+}
+
+impl RemoteQualificationAcceptanceIssuer {
+    /// The issuer kind as it is serialized.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Operator { .. } => "operator",
+            Self::ProfileGeneration { .. } => "profile_generation",
+        }
+    }
+
+    /// Structure only, and for a profile issuer that the attester it names
+    /// issued the testimony.
+    pub fn validate(&self, testimony_issuer: &str) -> anyhow::Result<()> {
+        match self {
+            Self::Operator { principal } => validate_fingerprint_principal(
+                "remote qualification acceptance operator-granted attester",
+                principal,
+            ),
+            Self::ProfileGeneration {
+                generation_digest,
+                attester_principal,
+            } => {
+                validate_hash(
+                    "remote qualification acceptance profile generation",
+                    generation_digest,
+                )?;
+                validate_fingerprint_principal(
+                    "remote qualification acceptance profile attester",
+                    attester_principal,
+                )?;
+                if attester_principal != testimony_issuer {
+                    bail!(
+                        "remote qualification acceptance profile names another attester than the testimony issuer"
+                    );
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 impl RemoteQualificationAcceptanceEvidence {
@@ -690,6 +764,7 @@ impl RemoteQualificationAcceptanceEvidence {
         if self.accepted_claims != body.asserted_claims {
             bail!("remote qualification accepted claims differ from the testimony");
         }
+        self.issuer.validate(&self.testimony.issuer)?;
         self.attester_key()?;
         self.origin_node_key()?;
         bounded(
@@ -718,6 +793,93 @@ impl RemoteQualificationAcceptanceEvidence {
             &self.attester_key()?,
             &self.origin_node_key()?,
         )
+    }
+}
+
+const REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_KEY_DOMAIN: &str =
+    "ryeos.remote_qualification_acceptance_tombstone_key.v1";
+
+fn validate_tombstone_key_inputs(
+    coordinate_id: &str,
+    attester_principal: &str,
+    origin_site_id: &str,
+) -> anyhow::Result<()> {
+    validate_hash("remote qualification tombstone coordinate", coordinate_id)?;
+    validate_fingerprint_principal(
+        "remote qualification tombstone attester",
+        attester_principal,
+    )?;
+    exact_coordinate("remote qualification tombstone origin site", origin_site_id)
+}
+
+/// An operator's release of an accepted coordinate from one attester and
+/// origin site. Once written, no later profile generation re-admits the same
+/// coordinate from that attester and origin site; only an operator acceptance
+/// can.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteQualificationAcceptanceTombstone {
+    pub schema: String,
+    pub coordinate_id: String,
+    pub attester_principal: String,
+    pub origin_site_id: String,
+    /// The fingerprint principal of the operator who released it.
+    pub released_by: String,
+    /// RFC 3339 release time.
+    pub released_at: String,
+}
+
+impl RemoteQualificationAcceptanceTombstone {
+    pub fn from_value(value: &Value) -> anyhow::Result<Self> {
+        bounded(
+            value,
+            MAX_REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_BYTES,
+            "remote qualification acceptance tombstone",
+        )?;
+        let tombstone: Self = serde_json::from_value(value.clone())
+            .context("decode remote qualification acceptance tombstone")?;
+        tombstone.validate()?;
+        Ok(tombstone)
+    }
+
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if self.schema != REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_SCHEMA {
+            bail!("unsupported remote qualification acceptance tombstone schema");
+        }
+        validate_tombstone_key_inputs(
+            &self.coordinate_id,
+            &self.attester_principal,
+            &self.origin_site_id,
+        )?;
+        validate_fingerprint_principal(
+            "remote qualification tombstone releasing operator",
+            &self.released_by,
+        )?;
+        epoch_seconds(
+            "remote qualification tombstone release time",
+            &self.released_at,
+        )?;
+        bounded(
+            self,
+            MAX_REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_BYTES,
+            "remote qualification acceptance tombstone",
+        )
+    }
+
+    /// The head key of the tombstone for exactly this coordinate, attester and
+    /// origin site.
+    pub fn key(
+        coordinate_id: &str,
+        attester_principal: &str,
+        origin_site_id: &str,
+    ) -> anyhow::Result<String> {
+        validate_tombstone_key_inputs(coordinate_id, attester_principal, origin_site_id)?;
+        canonical_value_digest(&serde_json::json!({
+            "domain": REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_KEY_DOMAIN,
+            "coordinate_id": coordinate_id,
+            "attester_principal": attester_principal,
+            "origin_site_id": origin_site_id,
+        }))
     }
 }
 
@@ -1048,6 +1210,13 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The operator issuer the fixtures record.
+    pub(crate) fn operator_issuer() -> RemoteQualificationAcceptanceIssuer {
+        RemoteQualificationAcceptanceIssuer::Operator {
+            principal: format!("fp:{}", "c".repeat(64)),
+        }
+    }
+
     /// A valid product-lane acceptance record received under `acceptance_hash`.
     pub(crate) fn product_acceptance_evidence(
         acceptance_hash: &str,
@@ -1067,6 +1236,7 @@ pub(crate) mod tests {
             accepted_claims: f.body.asserted_claims.clone(),
             rederived: QualificationLane::Product.rederived(),
             asserted: QualificationLane::Product.asserted(),
+            issuer: operator_issuer(),
         }
     }
 
@@ -1548,6 +1718,7 @@ pub(crate) mod tests {
             accepted_claims: f.body.asserted_claims.clone(),
             rederived: QualificationLane::Product.rederived(),
             asserted: QualificationLane::Product.asserted(),
+            issuer: operator_issuer(),
         };
         let round_trip = RemoteQualificationAcceptanceEvidence::from_value(
             &serde_json::to_value(&evidence).unwrap(),
@@ -1820,6 +1991,7 @@ pub(crate) mod tests {
             accepted_claims: f.body.asserted_claims.clone(),
             rederived: QualificationLane::Content.rederived(),
             asserted: QualificationLane::Content.asserted(),
+            issuer: operator_issuer(),
         };
         let round_trip = RemoteQualificationAcceptanceEvidence::from_value(
             &serde_json::to_value(&evidence).unwrap(),
@@ -1870,6 +2042,7 @@ pub(crate) mod tests {
             accepted_claims: f.body.asserted_claims.clone(),
             rederived: QualificationLane::Content.rederived(),
             asserted: QualificationLane::Content.asserted(),
+            issuer: operator_issuer(),
         };
         content.validate().unwrap();
         let product = product_acceptance_evidence(&"a".repeat(64));
@@ -1880,6 +2053,7 @@ pub(crate) mod tests {
                 "ryeos.remote_qualification_acceptance_evidence.v2",
                 "ryeos.remote_qualification_acceptance_evidence.v3",
                 "ryeos.remote_qualification_acceptance_evidence.v4",
+                "ryeos.remote_qualification_acceptance_evidence.v5",
             ] {
                 let mut old = current.clone();
                 old.schema = predecessor.into();
@@ -1906,7 +2080,7 @@ pub(crate) mod tests {
                 }
             }
             for unknown in [
-                "ryeos.remote_qualification_acceptance_evidence.v6",
+                "ryeos.remote_qualification_acceptance_evidence.v7",
                 "ryeos.remote_qualification_acceptance_evidence.v03",
                 "ryeos.remote_qualification_acceptance_evidence",
                 "other",
@@ -1967,10 +2141,161 @@ pub(crate) mod tests {
             RETIRED_REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACES
                 .contains(&"remote-qualification-acceptances-v4")
         );
+        assert!(
+            RETIRED_REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACES
+                .contains(&"remote-qualification-acceptances-v5")
+        );
+        assert_eq!(
+            REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACE,
+            "remote-qualification-acceptances-v6"
+        );
         // Current heads never share a namespace with a superseded one.
         assert!(
             !RETIRED_REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACES
                 .contains(&REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACE)
         );
+    }
+
+    #[test]
+    fn a_v5_acceptance_without_an_issuer_is_refused_as_superseded() {
+        let mut record =
+            serde_json::to_value(product_acceptance_evidence(&"a".repeat(64))).unwrap();
+        record["schema"] = json!("ryeos.remote_qualification_acceptance_evidence.v5");
+        record.as_object_mut().unwrap().remove("issuer");
+        let error = RemoteQualificationAcceptanceEvidence::from_value(&record).unwrap_err();
+        let refusal = error
+            .downcast_ref::<RemoteQualificationAcceptanceSuperseded>()
+            .expect("a v5 acceptance is refused with its typed cure");
+        assert_eq!(
+            refusal.recorded_schema,
+            "ryeos.remote_qualification_acceptance_evidence.v5"
+        );
+    }
+
+    #[test]
+    fn an_operator_issuer_round_trips() {
+        let evidence = product_acceptance_evidence(&"a".repeat(64));
+        let value = serde_json::to_value(&evidence).unwrap();
+        assert_eq!(value["issuer"]["kind"], json!("operator"));
+        assert_eq!(evidence.issuer.kind(), "operator");
+        let round_trip = RemoteQualificationAcceptanceEvidence::from_value(&value).unwrap();
+        assert_eq!(round_trip, evidence);
+        let mut bare = evidence;
+        bare.issuer = RemoteQualificationAcceptanceIssuer::Operator {
+            principal: "c".repeat(64),
+        };
+        assert!(bare.validate().is_err());
+    }
+
+    #[test]
+    fn a_profile_issuer_must_name_the_testimony_attester() {
+        let evidence = product_acceptance_evidence(&"a".repeat(64));
+        let mut named = evidence.clone();
+        named.issuer = RemoteQualificationAcceptanceIssuer::ProfileGeneration {
+            generation_digest: "d".repeat(64),
+            attester_principal: evidence.testimony.issuer.clone(),
+        };
+        let value = serde_json::to_value(&named).unwrap();
+        assert_eq!(value["issuer"]["kind"], json!("profile_generation"));
+        assert_eq!(
+            RemoteQualificationAcceptanceEvidence::from_value(&value).unwrap(),
+            named
+        );
+        let mut other = evidence;
+        other.issuer = RemoteQualificationAcceptanceIssuer::ProfileGeneration {
+            generation_digest: "d".repeat(64),
+            attester_principal: format!("fp:{}", "e".repeat(64)),
+        };
+        assert_ne!(
+            other.testimony.issuer,
+            format!("fp:{}", "e".repeat(64)),
+            "the fixture attester differs from the named one"
+        );
+        assert!(other.validate().is_err());
+        assert!(
+            RemoteQualificationAcceptanceEvidence::from_value(
+                &serde_json::to_value(&other).unwrap()
+            )
+            .is_err()
+        );
+        let mut bad_digest = named;
+        if let RemoteQualificationAcceptanceIssuer::ProfileGeneration {
+            generation_digest, ..
+        } = &mut bad_digest.issuer
+        {
+            *generation_digest = "D".repeat(64);
+        }
+        assert!(bad_digest.validate().is_err());
+    }
+
+    #[test]
+    fn an_unknown_issuer_kind_is_refused() {
+        let evidence = product_acceptance_evidence(&"a".repeat(64));
+        let fingerprint = format!("fp:{}", "c".repeat(64));
+        for issuer in [
+            json!({ "kind": "delegate", "principal": fingerprint }),
+            json!({ "kind": "operator", "principal": fingerprint, "extra": 1 }),
+            json!({ "principal": fingerprint }),
+            Value::Null,
+        ] {
+            let mut value = serde_json::to_value(&evidence).unwrap();
+            value["issuer"] = issuer.clone();
+            assert!(
+                RemoteQualificationAcceptanceEvidence::from_value(&value).is_err(),
+                "{issuer}"
+            );
+        }
+        let mut absent = serde_json::to_value(&evidence).unwrap();
+        absent.as_object_mut().unwrap().remove("issuer");
+        assert!(RemoteQualificationAcceptanceEvidence::from_value(&absent).is_err());
+    }
+
+    #[test]
+    fn a_tombstone_round_trips_and_its_key_names_all_three_inputs() {
+        let attester = format!("fp:{}", "7".repeat(64));
+        let tombstone = RemoteQualificationAcceptanceTombstone {
+            schema: REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_SCHEMA.into(),
+            coordinate_id: "1".repeat(64),
+            attester_principal: attester.clone(),
+            origin_site_id: SITE.into(),
+            released_by: format!("fp:{}", "c".repeat(64)),
+            released_at: NOW.into(),
+        };
+        let round_trip = RemoteQualificationAcceptanceTombstone::from_value(
+            &serde_json::to_value(&tombstone).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(round_trip, tombstone);
+
+        let key =
+            RemoteQualificationAcceptanceTombstone::key(&"1".repeat(64), &attester, SITE).unwrap();
+        for other in [
+            RemoteQualificationAcceptanceTombstone::key(&"2".repeat(64), &attester, SITE),
+            RemoteQualificationAcceptanceTombstone::key(
+                &"1".repeat(64),
+                &format!("fp:{}", "8".repeat(64)),
+                SITE,
+            ),
+            RemoteQualificationAcceptanceTombstone::key(&"1".repeat(64), &attester, "other-site"),
+        ] {
+            assert_ne!(other.unwrap(), key);
+        }
+        assert_eq!(
+            RemoteQualificationAcceptanceTombstone::key(&"1".repeat(64), &attester, SITE).unwrap(),
+            key
+        );
+
+        let mut unknown = serde_json::to_value(&tombstone).unwrap();
+        unknown["extra"] = json!(1);
+        assert!(RemoteQualificationAcceptanceTombstone::from_value(&unknown).is_err());
+        let mut wrong_schema = tombstone.clone();
+        wrong_schema.schema = "ryeos.remote_qualification_acceptance_tombstone.v2".into();
+        assert!(wrong_schema.validate().is_err());
+        let mut bad_time = tombstone.clone();
+        bad_time.released_at = "yesterday".into();
+        assert!(bad_time.validate().is_err());
+        let mut bare_operator = tombstone;
+        bare_operator.released_by = "c".repeat(64);
+        assert!(bare_operator.validate().is_err());
     }
 }

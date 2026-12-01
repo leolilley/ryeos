@@ -37,10 +37,10 @@ use ryeos_state::external_content::products::qualification_testimony::{
     MAX_REMOTE_QUALIFICATION_TESTIMONY_AGE_SECONDS, QualificationLane,
     REMOTE_QUALIFICATION_ACCEPTANCE_CLAIM, REMOTE_QUALIFICATION_ACCEPTANCE_EVIDENCE_SCHEMA,
     REMOTE_QUALIFICATION_ACCEPTANCE_POLICY, REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACE,
-    RemoteQualificationAcceptanceEvidence, RemoteQualificationAcceptancePolicy,
-    RemoteQualificationAcceptanceSuperseded, RemoteQualificationEvidence,
-    RemoteQualificationTestimonyBody, VerifiedRemoteQualificationTestimony, admit,
-    verify_remote_qualification_testimony,
+    RemoteQualificationAcceptanceEvidence, RemoteQualificationAcceptanceIssuer,
+    RemoteQualificationAcceptancePolicy, RemoteQualificationAcceptanceSuperseded,
+    RemoteQualificationEvidence, RemoteQualificationTestimonyBody,
+    VerifiedRemoteQualificationTestimony, admit, verify_remote_qualification_testimony,
 };
 use ryeos_state::external_content::products::transfer::{
     MAX_PRODUCT_ADMISSION_ATTESTATION_BYTES, ProductWitnessSource, RECEIVED_PRODUCT_POLICY,
@@ -709,6 +709,9 @@ pub fn accept_testimony_for_owner(
         accepted_claims: accepted.claims.clone(),
         rederived: verified.lane().rederived(),
         asserted: verified.lane().asserted(),
+        issuer: RemoteQualificationAcceptanceIssuer::Operator {
+            principal: owner_principal.to_owned(),
+        },
     };
     evidence.validate()?;
     let signer = crate::state_store::NodeIdentitySigner::from_identity(&state.identity);
@@ -1724,6 +1727,9 @@ mod tests {
             accepted_claims: body.asserted_claims.clone(),
             rederived: QualificationLane::Product.rederived(),
             asserted: QualificationLane::Product.asserted(),
+            issuer: RemoteQualificationAcceptanceIssuer::Operator {
+                principal: format!("fp:{}", attester.fingerprint()),
+            },
         };
         Fixture {
             attester,
