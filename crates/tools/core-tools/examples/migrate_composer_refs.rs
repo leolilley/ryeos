@@ -1,7 +1,7 @@
 //! One-off helper to migrate kind schemas to handler refs and re-sign.
 //!
 //! Reads each *.kind-schema.yaml under
-//! bundles/core/.ai/node/engine/kinds/, strips the signature
+//! bundles/core/.ryeos/node/engine/kinds/, strips the signature
 //! line, rewrites the `composer:` field from the old native-handler
 //! ID style (`ryeos/core/<name_with_underscores>`) to the canonical
 //! handler ref (`handler:ryeos/core/<name-with-hyphens>`), and re-signs
@@ -22,7 +22,7 @@ fn main() {
         .operator_signing_key_path();
     let sk = load_signing_key(&key_path).expect("load signing key");
 
-    let kinds_dir = PathBuf::from("bundles/core/.ai/node/engine/kinds");
+    let kinds_dir = PathBuf::from("bundles/core/.ryeos/node/engine/kinds");
     let kinds = [
         "config",
         "directive",

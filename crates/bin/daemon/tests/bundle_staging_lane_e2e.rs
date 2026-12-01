@@ -95,7 +95,9 @@ fn app_root(b: &DaemonHarness) -> &Path {
 }
 
 fn stage_dir(b: &DaemonHarness, digest: &str) -> PathBuf {
-    b.state_path.join(".ai/state/bundle-staging").join(digest)
+    b.state_path
+        .join(".ryeos/state/bundle-staging")
+        .join(digest)
 }
 
 /// The arguments a correct apply of `digest` carries on `b` as it stands.
@@ -320,7 +322,7 @@ async fn start_puller_naming_a_bundle() -> (DaemonHarness, FastFixture) {
                 "schema: 1\nadmit_activations:\n  - invoked\nliftable_facets:\n  - owns_namespaces\nnamed_bundles:\n  {NAMED_BUNDLE}:\n    kinds:\n      - config\n    facets:\n      - owns_namespaces\n"
             );
             std::fs::write(
-                state_path.join(".ai/node/policies/publication_lane.yaml"),
+                state_path.join(".ryeos/node/policies/publication_lane.yaml"),
                 lillux::signature::sign_content_at(
                     &body,
                     &fixture.node,
@@ -356,7 +358,7 @@ fn receipt_count(b: &DaemonHarness) -> usize {
 
 fn registration_path(b: &DaemonHarness, name: &str) -> PathBuf {
     b.state_path
-        .join(".ai/node/bundles")
+        .join(".ryeos/node/bundles")
         .join(format!("{name}.yaml"))
 }
 
@@ -365,7 +367,7 @@ fn registration_text(b: &DaemonHarness, name: &str) -> String {
 }
 
 fn staging_area_entries(b: &DaemonHarness) -> Vec<String> {
-    std::fs::read_dir(b.state_path.join(".ai/state/bundle-staging"))
+    std::fs::read_dir(b.state_path.join(".ryeos/state/bundle-staging"))
         .map(|entries| {
             entries
                 .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -414,7 +416,7 @@ async fn start_publisher_with_items_bundle() -> (DaemonHarness, FastFixture) {
         |state_path, _, fixture| {
             let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
             let tool_source =
-                std::fs::read_to_string(repo.join("bundles/web/.ai/tools/rye/web/fetch.yaml"))?;
+                std::fs::read_to_string(repo.join("bundles/web/.ryeos/tools/rye/web/fetch.yaml"))?;
             let sign_at = |body: &str, prefix: &str, suffix: Option<&str>| {
                 lillux::signature::sign_content_at(
                     body,
@@ -425,7 +427,7 @@ async fn start_publisher_with_items_bundle() -> (DaemonHarness, FastFixture) {
                 )
             };
             register_config_fixture_bundle(state_path, ITEMS_BUNDLE, fixture, |root| {
-                let tool = root.join(".ai/tools/rye/web/fetch.yaml");
+                let tool = root.join(".ryeos/tools/rye/web/fetch.yaml");
                 std::fs::create_dir_all(tool.parent().expect("a parent directory"))?;
                 std::fs::write(
                     tool,
@@ -435,7 +437,7 @@ async fn start_publisher_with_items_bundle() -> (DaemonHarness, FastFixture) {
                         None,
                     ),
                 )?;
-                let note = root.join(".ai/knowledge/lane/demo/note.md");
+                let note = root.join(".ryeos/knowledge/lane/demo/note.md");
                 std::fs::create_dir_all(note.parent().expect("a parent directory"))?;
                 std::fs::write(
                     note,
@@ -448,9 +450,9 @@ async fn start_publisher_with_items_bundle() -> (DaemonHarness, FastFixture) {
                 Ok(())
             })?;
             let manifest = state_path
-                .join(".ai/bundles")
+                .join(".ryeos/bundles")
                 .join(ITEMS_BUNDLE)
-                .join(".ai/manifest.yaml");
+                .join(".ryeos/manifest.yaml");
             std::fs::write(
                 &manifest,
                 sign_at(
@@ -479,7 +481,7 @@ const LANE_REFUSALS: &[(&str, &[&str], LaneFiles, &str)] = &[
         "lane-service",
         &["service"],
         &[(
-            ".ai/services/lane/demo.yaml",
+            ".ryeos/services/lane/demo.yaml",
             b"kind: service\nendpoint: lane.demo\navailability: local\nlocal_execute: tool:lane/demo\nrequired_caps: []\ndescription: \"a service item\"\ndisclosure: {}\n",
         )],
         "publication_lane_kind_refused",
@@ -487,7 +489,7 @@ const LANE_REFUSALS: &[(&str, &[&str], LaneFiles, &str)] = &[
     (
         "lane-config",
         &["config"],
-        &[(".ai/config/x/c.yaml", b"x")],
+        &[(".ryeos/config/x/c.yaml", b"x")],
         "publication_lane_kind_refused",
     ),
     (
@@ -505,7 +507,7 @@ const LANE_REFUSALS: &[(&str, &[&str], LaneFiles, &str)] = &[
     (
         "lane-elf",
         &["knowledge"],
-        &[(".ai/knowledge/x/note.md", b"\x7fELF\x02\x01\x01")],
+        &[(".ryeos/knowledge/x/note.md", b"\x7fELF\x02\x01\x01")],
         "publication_lane_executable_image",
     ),
 ];
@@ -520,7 +522,7 @@ async fn start_publisher_with_lane_refusals() -> (DaemonHarness, FastFixture) {
                         std::fs::create_dir_all(file.parent().expect("a parent directory"))?;
                         // Service items are signed by the fixture publisher so
                         // the publishing node verifies them like any other.
-                        let bytes = if path.starts_with(".ai/services/") {
+                        let bytes = if path.starts_with(".ryeos/services/") {
                             lillux::signature::sign_content_at(
                                 std::str::from_utf8(bytes).expect("utf-8 service item"),
                                 &fixture.publisher,
@@ -538,9 +540,9 @@ async fn start_publisher_with_lane_refusals() -> (DaemonHarness, FastFixture) {
                 })?;
                 let requires: String = kinds.iter().map(|kind| format!("  - {kind}\n")).collect();
                 let manifest = state_path
-                    .join(".ai/bundles")
+                    .join(".ryeos/bundles")
                     .join(bundle)
-                    .join(".ai/manifest.yaml");
+                    .join(".ryeos/manifest.yaml");
                 std::fs::write(
                     &manifest,
                     lillux::signature::sign_content_at(
@@ -572,7 +574,7 @@ async fn start_publisher_with_named_and_twin() -> (DaemonHarness, FastFixture) {
         |state_path, _, fixture| {
             for bundle in [NAMED_BUNDLE, TWIN_BUNDLE] {
                 register_config_fixture_bundle(state_path, bundle, fixture, |root| {
-                    let item = root.join(format!(".ai/config/lane-demo-{bundle}/demo.yaml"));
+                    let item = root.join(format!(".ryeos/config/lane-demo-{bundle}/demo.yaml"));
                     std::fs::create_dir_all(item.parent().expect("a parent directory"))?;
                     std::fs::write(
                         item,
@@ -587,9 +589,9 @@ async fn start_publisher_with_named_and_twin() -> (DaemonHarness, FastFixture) {
                     Ok(())
                 })?;
                 let manifest = state_path
-                    .join(".ai/bundles")
+                    .join(".ryeos/bundles")
                     .join(bundle)
-                    .join(".ai/manifest.yaml");
+                    .join(".ryeos/manifest.yaml");
                 std::fs::write(
                     &manifest,
                     lillux::signature::sign_content_at(
@@ -689,7 +691,7 @@ async fn a_bundle_that_carries_more_than_invoked_items_stages_nothing_and_writes
         );
         let listed = listing(&b).await;
         assert!(staged_entry(&listed, bundle).is_none(), "{listed:#}");
-        assert!(!b.state_path.join(".ai/bundles").join(bundle).exists());
+        assert!(!b.state_path.join(".ryeos/bundles").join(bundle).exists());
     }
     // A refused stage appends nothing to the node-signed offline ledger.
     assert_eq!(receipt_count(&b), receipts_before);
@@ -728,9 +730,9 @@ async fn a_named_bundle_is_lifted_by_the_policy_and_its_unnamed_twin_stages_noth
     );
     assert!(
         b.state_path
-            .join(".ai/bundles")
+            .join(".ryeos/bundles")
             .join(NAMED_BUNDLE)
-            .join(format!(".ai/config/lane-demo-{NAMED_BUNDLE}/demo.yaml"))
+            .join(format!(".ryeos/config/lane-demo-{NAMED_BUNDLE}/demo.yaml"))
             .is_file()
     );
 }
@@ -746,7 +748,7 @@ async fn a_lift_the_policy_no_longer_names_is_refused_at_apply_and_shown_to_the_
     // the stage's signed record verifies there, and apply reads the policy as
     // it stands on that node.
     let (mut b, _f2) = start_puller().await;
-    let area = b.state_path.join(".ai/state/bundle-staging");
+    let area = b.state_path.join(".ryeos/state/bundle-staging");
     lillux::create_directory_exact_mode(&area, 0o700).expect("create the staging area");
     copy_all(&stage_dir(&named_node, &digest), &area);
     let listed = listing(&b).await;
@@ -764,7 +766,12 @@ async fn a_lift_the_policy_no_longer_names_is_refused_at_apply_and_shown_to_the_
         "{result:#}"
     );
     assert_eq!(receipt_count(&b), receipts_before + 1);
-    assert!(!b.state_path.join(".ai/bundles").join(NAMED_BUNDLE).exists());
+    assert!(
+        !b.state_path
+            .join(".ryeos/bundles")
+            .join(NAMED_BUNDLE)
+            .exists()
+    );
 
     // The operator sees the stage as apply_refused with the closed code.
     let listed = listing(&b).await;
@@ -823,7 +830,12 @@ async fn a_stage_whose_record_names_another_publication_than_its_evidence_is_ref
     let result = apply(&mut b, &args).await;
     assert_eq!(result["outcome"], "refused", "{result:#}");
     assert_eq!(result["code"], "lane_evidence_invalid", "{result:#}");
-    assert!(!b.state_path.join(".ai/bundles").join(ITEMS_BUNDLE).exists());
+    assert!(
+        !b.state_path
+            .join(".ryeos/bundles")
+            .join(ITEMS_BUNDLE)
+            .exists()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -838,7 +850,7 @@ async fn a_laned_bundle_whose_tree_changed_after_apply_is_skipped_and_the_node_s
     let registration_before = registration_text(&b, ITEMS_BUNDLE);
 
     // Something writes a native executable directory into the installed tree.
-    let installed_tree = b.state_path.join(".ai/bundles").join(ITEMS_BUNDLE);
+    let installed_tree = b.state_path.join(".ryeos/bundles").join(ITEMS_BUNDLE);
     std::fs::create_dir_all(installed_tree.join("bin")).expect("create bin");
     std::fs::write(installed_tree.join("bin/tool"), b"x").expect("write bin/tool");
 
@@ -887,7 +899,7 @@ async fn a_skipped_laned_bundle_is_removed_through_bundle_remove_and_the_node_bo
 
     // The installed tree gains a native executable directory, and the node
     // restarts: the bundle is registered, laned, and not loaded.
-    let installed_tree = b.state_path.join(".ai/bundles").join(ITEMS_BUNDLE);
+    let installed_tree = b.state_path.join(".ryeos/bundles").join(ITEMS_BUNDLE);
     std::fs::create_dir_all(installed_tree.join("bin")).expect("create bin");
     std::fs::write(installed_tree.join("bin/tool"), b"x").expect("write bin/tool");
     b.restart().await.expect("the node boots with it skipped");

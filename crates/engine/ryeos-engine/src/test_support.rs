@@ -81,7 +81,7 @@ pub fn workflow_bundle_roots() -> [PathBuf; 3] {
 /// in the dev tree — kind schemas, handler descriptor YAMLs, and the
 /// binary `item_source.json` sidecars all anchor to this single key.
 /// Public-key bytes are pinned here so the engine doesn't have to read
-/// `<app_root>/.ai/node/operator/signing/private_key.pem` from operator state.
+/// `<app_root>/.ryeos/node/operator/signing/private_key.pem` from operator state.
 ///
 /// PEM source: `crates/bin/daemon/tests/fixtures/trusted_signers/<fp>.toml`.
 pub fn platform_author_verifying_key() -> VerifyingKey {
@@ -183,7 +183,7 @@ pub fn load_live_handler_registry() -> Arc<HandlerRegistry> {
                 "PRECONDITION FAILED: bundle bin trees are signed with a key this test \
                  harness does not trust.\n\n  {detail}\n\n\
                  The harness trusts the platform-author and dev-publisher (741a8bc6…) keys \
-                 only. This usually means bundles/{{core,graph,directive}}/.ai/bin was last signed \
+                 only. This usually means bundles/{{core,graph,directive}}/.ryeos/bin was last signed \
                  with a different (e.g. operator) key. Re-sign with the dev key:\n\n  \
                  ./scripts/populate-bundles.sh --key .dev-keys/PUBLISHER_DEV.pem --owner \"RyeOS Development\"\n\n\
                  then re-run. Every live-registry test fails with this same message until then."
@@ -232,7 +232,7 @@ pub fn write_node_public_identity(app_root: &std::path::Path, node_vk: &Verifyin
 /// Pin `verifying_key` in the node signer registry under `app_root`, the
 /// way the trust operations do, so fixtures exercise the real loader.
 ///
-/// The node key is read from `<app_root>/.ai/node/identity/private_key.pem`;
+/// The node key is read from `<app_root>/.ryeos/node/identity/private_key.pem`;
 /// when the node has no identity yet, one is created along
 /// with a minimal public identity document. Returns the pinned fingerprint.
 pub fn pin_signer(

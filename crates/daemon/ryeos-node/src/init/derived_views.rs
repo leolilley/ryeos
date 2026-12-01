@@ -67,7 +67,7 @@ impl NodeDerivedViewPaths {
 
 /// Materialize read-only derived views after the complete node-signed policy
 /// generation is selected. This function never authors policy: isolation and
-/// ingest-ignore authority exist only in `.ai/node/policies/`.
+/// ingest-ignore authority exist only in `.ryeos/node/policies/`.
 pub(super) fn materialize_node_derived_views(
     app_root: &Path,
     include: &ryeos_state::project_sync::SyncInclude,
@@ -106,7 +106,7 @@ mod tests {
         let paths = NodeDerivedViewPaths::under(Path::new("/srv/ryeos"));
         assert_eq!(
             paths.sync_policy,
-            Path::new("/srv/ryeos/.ai/node/sync/policy.yaml")
+            Path::new("/srv/ryeos/.ryeos/node/sync/policy.yaml")
         );
     }
 
@@ -122,6 +122,6 @@ mod tests {
 
         let raw = fs::read_to_string(&paths.sync_policy).unwrap();
         assert!(raw.contains(ryeos_app::ignore::INGEST_IGNORE_POLICY_RELATIVE));
-        assert!(!root.path().join(".ai/node/policies").exists());
+        assert!(!root.path().join(".ryeos/node/policies").exists());
     }
 }

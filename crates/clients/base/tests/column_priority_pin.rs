@@ -53,7 +53,7 @@ fn only_an_integer_from_zero_to_the_maximum_is_read() {
 #[test]
 fn the_view_kind_schema_declares_the_same_bound() {
     let schema: serde_yaml::Value = serde_yaml::from_str(include_str!(
-        "../../../../bundles/ryeos-ui/.ai/node/engine/kinds/view/view.kind-schema.yaml"
+        "../../../../bundles/ryeos-ui/.ryeos/node/engine/kinds/view/view.kind-schema.yaml"
     ))
     .unwrap();
     let text = serde_yaml::to_string(&schema).unwrap();

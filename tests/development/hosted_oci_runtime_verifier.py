@@ -7,7 +7,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOL = ROOT / ".ai/tools/ryeos/development/hosted-oci-runtime/verify.py"
+TOOL = ROOT / ".ryeos/tools/ryeos/development/hosted-oci-runtime/verify.py"
 SPEC = importlib.util.spec_from_file_location("hosted_oci_verify", TOOL)
 VERIFY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFY)
