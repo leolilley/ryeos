@@ -32,6 +32,11 @@ const SITES: &[(&str, usize, &str)] = &[
         "BUILDERS: the running-continuation successor (:966; CONTINUATION, and REMOTE ADOPTION on its RemoteAdoption path) and the admitted continuation (:1321, CONTINUATION)",
     ),
     (
+        "crates/daemon/ryeos-app/src/state_store/launch_capsule.rs",
+        1,
+        "a reader: job_attestation_record reads the thread's own birth event for its backend stamp, the record an attestation is checked against; it builds no birth",
+    ),
+    (
         "crates/daemon/ryeos-app/src/state_store/thread_finalize.rs",
         1,
         "BUILDER: the admitted continuation created at finalize (:1023, CONTINUATION)",
