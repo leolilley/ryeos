@@ -2452,8 +2452,7 @@ config:
             ryeos_core_tools::actions::sign::SignSource::Project,
             &untrusted,
         )
-        .err()
-        .expect("a key the node does not trust must be refused");
+        .expect_err("a key the node does not trust must be refused");
         assert!(
             format!("{error:#}").contains("operator signing key is not trusted"),
             "{error:#}"
