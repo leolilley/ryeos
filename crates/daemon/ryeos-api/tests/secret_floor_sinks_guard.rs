@@ -247,54 +247,51 @@ fn functions(text: &str) -> Vec<(usize, String)> {
 }
 
 #[test]
-fn every_event_framing_function_uses_the_floored_envelope_with_the_callers_floor() {
+fn every_persisted_event_a_stream_serves_passes_the_stream_gate() {
     let root = workspace_root();
     let mut files = Vec::new();
     rust_files(&root.join("crates"), &mut files);
     assert!(files.len() > 500, "the sweep found {} files", files.len());
 
+    // The unfloored builder may be called only where it is defined and by the
+    // stream gate, which floors every envelope it serves.
+    const UNFLOORED_ALLOWED: [&str; 2] = [
+        "routes/invokers/stream_helpers.rs",
+        "routes/stream_floor_gate.rs",
+    ];
     let mut problems = Vec::new();
-    let mut floored_callers = std::collections::BTreeSet::new();
+    let mut gate_callers = std::collections::BTreeSet::new();
     for file in &files {
         let name = relative(&root, file);
         let text = std::fs::read_to_string(file).unwrap();
         let body = non_test_text(&text);
-        if !body.contains("envelope_for_persisted") {
+        if !body.contains("envelope_for_persisted") && !body.contains("gate.persisted(") {
             continue;
         }
         for (line, function) in functions(body) {
-            // The unfloored builder is private to stream_helpers.rs and is
-            // called only by the floored one there.
-            let unfloored = function.match_indices("envelope_for_persisted(").count();
-            let floored = function
-                .match_indices("envelope_for_persisted_floored(")
-                .count();
-            if name.ends_with("routes/invokers/stream_helpers.rs") {
+            if function.contains("gate.persisted(") {
+                gate_callers.insert(name.clone());
+            }
+            if UNFLOORED_ALLOWED
+                .iter()
+                .any(|allowed| name.ends_with(allowed))
+            {
                 continue;
             }
-            if unfloored > 0 {
+            if function.contains("envelope_for_persisted(") {
                 problems.push(format!(
                     "{name}:{line}: calls the unfloored envelope_for_persisted"
                 ));
             }
-            if floored > 0 {
-                floored_callers.insert(name.clone());
-                // Every call passes the floor the stream built, never a
-                // literal absence of one.
-                if function.contains("envelope_for_persisted_floored(&ev, None)")
-                    || function.contains("envelope_for_persisted_floored(ev, None)")
-                {
-                    problems.push(format!("{name}:{line}: frames a record with no floor"));
-                }
-                if !function.contains("floor") || !function.contains("floor.as_deref()") {
-                    problems.push(format!(
-                        "{name}:{line}: frames a persisted event without the stream's floor"
-                    ));
-                }
+            if function.contains("envelope_for_persisted_floored(") {
+                problems.push(format!(
+                    "{name}:{line}: frames a persisted event outside the stream gate, which \
+                     masks a running text across records"
+                ));
             }
         }
     }
-    let callers: Vec<_> = floored_callers.iter().cloned().collect();
+    let callers: Vec<_> = gate_callers.iter().cloned().collect();
     assert_eq!(
         callers,
         vec![
@@ -303,7 +300,7 @@ fn every_event_framing_function_uses_the_floored_envelope_with_the_callers_floor
             "crates/daemon/ryeos-api/src/routes/invokers/subscription_stream_invocation.rs"
                 .to_owned(),
         ],
-        "the files that frame persisted events changed: add the new one to this list once it applies the floor"
+        "the files that serve persisted events through the stream gate changed: add the new one to this list"
     );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
