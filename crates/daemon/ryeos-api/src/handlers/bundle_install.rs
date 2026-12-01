@@ -285,6 +285,8 @@ fn replacement_guard(
 /// `name`, whose verified manifest gives what it requires; each other
 /// registration's requirements come from its installed verified manifest, and
 /// one whose manifest does not verify requires nothing (it is not running).
+/// A publication-lane bundle must also find each bundle it requires
+/// installed at a satisfying version.
 fn lane_requirement_guard(
     app_root: &Path,
     trust_store: &TrustStore,
@@ -292,56 +294,97 @@ fn lane_requirement_guard(
     staging: &Path,
     laned: bool,
 ) -> Result<()> {
-    use ryeos_bundle::requirements::{Registered, refuse_native_requiring_laned};
-    let required_names = |manifest: ryeos_bundle::manifest::VerifiedBundleManifest| {
-        manifest
-            .manifest
-            .requires_bundles
-            .into_iter()
-            .map(|requirement| requirement.name)
-            .collect::<Vec<_>>()
+    use ryeos_bundle::requirements::{
+        Installed, Registered, refuse_native_requiring_laned, refuse_unmet_requirements,
     };
-    let requires = ryeos_bundle::manifest::load_verified_manifest(
+    let staged = ryeos_bundle::manifest::load_verified_manifest(
         &staging.join(ryeos_engine::AI_DIR),
         name,
         trust_store,
     )
-    .map(required_names)
-    .context("read the requirements of the staged bundle manifest")?;
-    let registered: Vec<Registered> = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+    .context("read the requirements of the staged bundle manifest")?
+    .manifest;
+    let requires: Vec<String> = staged
+        .requires_bundles
+        .iter()
+        .map(|requirement| requirement.name.clone())
+        .collect();
+    let mut registered = Vec::new();
+    let mut installed = std::collections::BTreeMap::new();
+    for record in (ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
         app_root,
         trust_store,
-    }
+    })
     .load_registrations()
     .context("load current bundle registrations to check lane requirements")?
-    .into_iter()
-    .map(|record| Registered {
-        requires: ryeos_bundle::manifest::load_verified_manifest(
+    {
+        let verified = ryeos_bundle::manifest::load_verified_manifest(
             &record.path.join(ryeos_engine::AI_DIR),
             &record.name,
             trust_store,
-        )
-        .map(required_names)
-        .unwrap_or_default(),
-        laned: record.lane.is_some(),
-        name: record.name,
-    })
-    .collect();
+        );
+        let (held, record_requires) = match verified {
+            Ok(verified) => (
+                Installed::Admitted {
+                    version: verified.manifest.version,
+                },
+                verified
+                    .manifest
+                    .requires_bundles
+                    .into_iter()
+                    .map(|requirement| requirement.name)
+                    .collect(),
+            ),
+            Err(error) => (
+                Installed::NotAdmitted {
+                    reason: format!("its manifest does not verify: {error:#}"),
+                },
+                Vec::new(),
+            ),
+        };
+        // The bundle being replaced does not meet its replacement's
+        // requirements.
+        if record.name != name {
+            installed.insert(record.name.clone(), held);
+        }
+        registered.push(Registered {
+            requires: record_requires,
+            laned: record.lane.is_some(),
+            name: record.name,
+        });
+    }
     refuse_native_requiring_laned(name, &requires, laned, &registered).map_err(|refusal| {
         anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
             ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE,
             409,
             refusal.to_string(),
         ))
-    })
+    })?;
+    // A publication-lane bundle was pulled only once every bundle it requires
+    // was installed or planned before it; at install each must be installed,
+    // at a satisfying version. The kinds were judged at the pull against the
+    // running node; an install does not judge them again.
+    if laned {
+        refuse_unmet_requirements(&staged, &installed, &|_| true).map_err(|refusal| {
+            anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
+                refusal.code(),
+                409,
+                refusal.to_string(),
+            ))
+        })?;
+    }
+    Ok(())
 }
 
-/// Whether `error` is the lane rule's refusal on requirements.
+/// Whether `error` is a refusal on requirements: the lane rule, or a
+/// publication-lane bundle whose required bundles are not installed.
 fn is_lane_requirement_refusal(error: &anyhow::Error) -> bool {
     matches!(
         ryeos_app::handler_error::extract_handler_error(error),
         Some(crate::handler_error::HandlerError::Structured { code, .. })
             if code == ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE
+                || code == ryeos_bundle::requirements::MISSING_DEPENDENCY
+                || code == ryeos_bundle::requirements::DEPENDENCY_UNSATISFIABLE
     )
 }
 
@@ -1852,8 +1895,9 @@ mod tests {
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].name, "pulled");
         assert_eq!(skipped[0].code, "publication_lane_policy_unavailable");
-        // R-35: a skipped laned bundle is not loaded, but its registration
-        // still holds its name and lane in the raw registration set.
+        // A bundle skipped at load because its lane policy is unavailable
+        // keeps its registration: the raw registration set still holds its
+        // name and lane, so a later boot with the policy loads it again.
         let registered = loader.load_registrations().unwrap();
         assert!(
             registered
@@ -2962,6 +3006,26 @@ mod tests {
         );
         let message = format!("{error:#}");
         assert!(message.contains("`site` requires `demo`"), "{message}");
+        assert!(!target.exists());
+        assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
+    }
+
+    #[test]
+    fn a_laned_install_whose_required_bundle_is_not_installed_is_refused_and_installs_nothing() {
+        // A stage applied alone, without the stages its plan put before it.
+        let tmp = tempfile::tempdir().unwrap();
+        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (identity, trust) = node_registering(tmp.path(), &[("site", false, &[])]);
+
+        let error =
+            install_requiring(tmp.path(), &identity, &trust, &["base"], false, true).unwrap_err();
+        assert_eq!(
+            handler_code(&error).as_deref(),
+            Some(ryeos_bundle::requirements::MISSING_DEPENDENCY),
+            "{error:#}"
+        );
+        assert!(is_lane_requirement_refusal(&error), "{error:#}");
+        assert!(format!("{error:#}").contains("`base`"), "{error:#}");
         assert!(!target.exists());
         assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
     }
