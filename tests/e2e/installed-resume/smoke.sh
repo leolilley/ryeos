@@ -167,7 +167,10 @@ time.sleep(600)
     set +e
     timeout 120 ryeos start --bind "127.0.0.1:$held_port" >"$start_log" 2>&1 &
     start_pid=$!
-    sleep 15
+    for _ in $(seq 1 150); do
+      kill -0 "$start_pid" 2>/dev/null || break
+      sleep 0.1
+    done
     if kill -0 "$start_pid" 2>/dev/null; then
       echo "--- the $attempt start is still running after 15 s; process and lock snapshot" >&2
       ps -eo pid,ppid,stat,wchan:20,etime,args 2>/dev/null | grep -E "ryeos|runsv|runit|sv " | grep -v grep >&2 || true
