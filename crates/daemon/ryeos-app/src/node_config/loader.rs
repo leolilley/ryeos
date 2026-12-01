@@ -375,12 +375,21 @@ impl<'a> NodeConfigLoader<'a> {
         command_registration_authority: &CommandRegistrationAuthority,
         policy_table: &ryeos_node_runtime::node_policy::NodePolicyTable,
     ) -> Result<NodeConfigSnapshot> {
-        // Grants are node-signed; reading them needs only the node's public
-        // key, never its private key.
-        let node_key = ryeos_engine::trust::load_node_verifying_key(self.app_root)
-            .map_err(|error| anyhow::anyhow!("load the node's public key: {error}"))?;
-        let history =
-            crate::command_registration_grant::load_grant_history(self.app_root, &node_key)?;
+        // Grants are node-signed and verified under the node key, read from
+        // the same node identity this loader already uses for the
+        // command-registration policy.
+        let key_path = self
+            .app_root
+            .join(ryeos_engine::AI_DIR)
+            .join("node")
+            .join("identity")
+            .join("private_key.pem");
+        let identity = ryeos_node_runtime::identity::NodeIdentity::load(&key_path)
+            .with_context(|| format!("load node identity from {}", key_path.display()))?;
+        let history = crate::command_registration_grant::load_grant_history(
+            self.app_root,
+            identity.verifying_key(),
+        )?;
         self.load_full_with_grants(
             config_table,
             bundles,
