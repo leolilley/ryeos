@@ -60,7 +60,7 @@ mod tests {
     fn context() -> NodePolicyContext {
         NodePolicyContext {
             section: SECTION_NAME.to_owned(),
-            source_file: "/node/.ai/node/policies/thread_history.yaml".into(),
+            source_file: "/node/.ryeos/node/policies/thread_history.yaml".into(),
             signer_fingerprint: "ab".repeat(32),
         }
     }

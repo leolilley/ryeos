@@ -19,7 +19,7 @@ PACKAGE = ROOT / "../../clients/rune/pkg"
 GENERATED = ROOT / "src/generated_web_assets.rs"
 DIGEST_SCRIPT = (
     ROOT
-    / "../../../.ai/tools/ryeos/development/browser-assets-production/lib/web-package-source-digest.py"
+    / "../../../.ryeos/tools/ryeos/development/browser-assets-production/lib/web-package-source-digest.py"
 )
 BINDING_SOURCE = ROOT / "../../clients/base/src/lib.rs"
 BINDING_CONSTANT = re.compile(
@@ -27,7 +27,7 @@ BINDING_CONSTANT = re.compile(
 )
 SNIPPETS = (
     ROOT
-    / "../../../.ai/tools/ryeos/development/browser-assets-production/lib/rune-snippets.toml"
+    / "../../../.ryeos/tools/ryeos/development/browser-assets-production/lib/rune-snippets.toml"
 )
 
 

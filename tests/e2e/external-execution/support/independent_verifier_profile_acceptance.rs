@@ -231,11 +231,11 @@ fn two_signed_profiles_share_the_observation_pipeline_and_refuse_substitution() 
             .signed_sources(&key, "2026-09-29T00:00:00Z")
             .unwrap();
         let (tool, _) = decode_signed(
-            &sources[".ai/tools/fixtures/codex-runtime/verify.yaml"],
+            &sources[".ryeos/tools/fixtures/codex-runtime/verify.yaml"],
             &key,
         );
         let (policy_wire, policy_hash) = decode_signed(
-            &sources[".ai/config/fixtures/codex-runtime/qualification.yaml"],
+            &sources[".ryeos/config/fixtures/codex-runtime/qualification.yaml"],
             &key,
         );
         assert_eq!(tool["version"], "3.0.0");
@@ -248,7 +248,7 @@ fn two_signed_profiles_share_the_observation_pipeline_and_refuse_substitution() 
             .as_deref()
             .expect("a recipe-backed scenario names its recipe");
         let recipe_path = format!(
-            ".ai/config/{}.yaml",
+            ".ryeos/config/{}.yaml",
             recipe_ref.strip_prefix("config:").unwrap()
         );
         let (recipe, recipe_hash) = decode_signed(&sources[&recipe_path], &key);
@@ -348,11 +348,11 @@ fn signed_candidate_data_changes_under_one_operation_and_refuses_cross_use() {
             .signed_sources(&key, "2026-09-29T00:00:00Z")
             .unwrap();
         let (tool, _) = decode_signed(
-            &sources[".ai/tools/fixtures/codex-runtime/verify.yaml"],
+            &sources[".ryeos/tools/fixtures/codex-runtime/verify.yaml"],
             &key,
         );
         let (policy, _) = decode_signed(
-            &sources[".ai/config/fixtures/codex-runtime/qualification.yaml"],
+            &sources[".ryeos/config/fixtures/codex-runtime/qualification.yaml"],
             &key,
         );
         let policy =

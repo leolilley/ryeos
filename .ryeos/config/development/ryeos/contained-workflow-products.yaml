@@ -1,0 +1,23 @@
+# ryeos:signed:2026-11-30T09:22:28Z:fcbef08fbc81db7d16e2f7148c92e320ae76738dafd1d1538ccb93cfbd2ab836:aF6s1JaWR6oGPQvAPSn9vuXISdgc2zep49pax77AwYFo5OqPETLNaXGFXOe/mozR2zLNjnPS2jBxuaKJ9ZUdDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: development/ryeos
+name: contained-workflow-products
+version: "1.0.0"
+schema: ryeos.development.contained-workflow-products.v1
+description: Exact immutable product coordinates for the hard-contained OCI worker
+source_inputs:
+  - Dockerfile.release
+  - docker-bake.release.hcl
+  - bundles/.ryeos/node/init/profiles/contained-workflow.yaml
+  - images/contained-workflow/entrypoint.sh
+  - crates/host-adapters/lillux-oci-hook
+products:
+  image:
+    bake_target: contained-workflow
+    docker_target: ryeos-contained-workflow
+  host_hook:
+    bake_target: contained-oci-hook-artifact
+    executable: ryeos-lillux-oci-hook
+  node_profile: contained-workflow
+claims:
+  product_evidence: exact source, image, hook, and signed profile digests
+  excluded: installed containment and host qualification

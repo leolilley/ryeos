@@ -368,7 +368,7 @@ fn publisher_tree_identity(path: &Path) -> Result<lillux::PinnedDirectoryIdentit
 }
 
 /// Bundle publication and project snapshotting deliberately have different
-/// ownership rules. Declarative `.ai/node/` content is node-owned when found
+/// ownership rules. Declarative `.ryeos/node/` content is node-owned when found
 /// in a live project, but publisher-authored when it lives in a bundle. Secret
 /// identity/auth/vault paths are classified first and remain excluded.
 /// Everything else in the shared durable-capture floor remains local and must
@@ -708,29 +708,37 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let bundle = temp.path().join("bundle");
-        fs::create_dir_all(bundle.join(".ai/state/local/bin")).unwrap();
-        fs::create_dir_all(bundle.join(".ai/node/routes")).unwrap();
-        fs::create_dir_all(bundle.join(".ai/node/schedules")).unwrap();
-        fs::create_dir_all(bundle.join(".ai/node/bundles")).unwrap();
+        fs::create_dir_all(bundle.join(".ryeos/state/local/bin")).unwrap();
+        fs::create_dir_all(bundle.join(".ryeos/node/routes")).unwrap();
+        fs::create_dir_all(bundle.join(".ryeos/node/schedules")).unwrap();
+        fs::create_dir_all(bundle.join(".ryeos/node/bundles")).unwrap();
         fs::create_dir_all(bundle.join("src")).unwrap();
         fs::write(bundle.join("src/item"), b"authored").unwrap();
-        fs::write(bundle.join(".ai/node/routes/execute.yaml"), b"route").unwrap();
-        fs::write(bundle.join(".ai/node/schedules/nightly.yaml"), b"schedule").unwrap();
-        fs::write(bundle.join(".ai/node/bundles/runtime.yaml"), b"runtime").unwrap();
-        symlink("/usr/bin/python", bundle.join(".ai/state/local/bin/python")).unwrap();
+        fs::write(bundle.join(".ryeos/node/routes/execute.yaml"), b"route").unwrap();
+        fs::write(
+            bundle.join(".ryeos/node/schedules/nightly.yaml"),
+            b"schedule",
+        )
+        .unwrap();
+        fs::write(bundle.join(".ryeos/node/bundles/runtime.yaml"), b"runtime").unwrap();
+        symlink(
+            "/usr/bin/python",
+            bundle.join(".ryeos/state/local/bin/python"),
+        )
+        .unwrap();
 
         with_staged_bundle_generation(&bundle, |staging| {
-            assert!(!staging.join(".ai/state/local").exists());
+            assert!(!staging.join(".ryeos/state/local").exists());
             assert_eq!(
-                fs::read(staging.join(".ai/node/routes/execute.yaml"))?,
+                fs::read(staging.join(".ryeos/node/routes/execute.yaml"))?,
                 b"route"
             );
             assert_eq!(
-                fs::read(staging.join(".ai/node/schedules/nightly.yaml"))?,
+                fs::read(staging.join(".ryeos/node/schedules/nightly.yaml"))?,
                 b"schedule"
             );
             assert_eq!(
-                fs::read(staging.join(".ai/node/bundles/runtime.yaml"))?,
+                fs::read(staging.join(".ryeos/node/bundles/runtime.yaml"))?,
                 b"runtime"
             );
             assert_eq!(fs::read(staging.join("src/item"))?, b"authored");
@@ -738,17 +746,17 @@ mod tests {
         })
         .expect("bundle declarations must enter publisher staging without local content");
 
-        assert!(bundle.join(".ai/state/local/bin/python").is_symlink());
+        assert!(bundle.join(".ryeos/state/local/bin/python").is_symlink());
         assert_eq!(
-            fs::read(bundle.join(".ai/node/routes/execute.yaml")).unwrap(),
+            fs::read(bundle.join(".ryeos/node/routes/execute.yaml")).unwrap(),
             b"route"
         );
         assert_eq!(
-            fs::read(bundle.join(".ai/node/schedules/nightly.yaml")).unwrap(),
+            fs::read(bundle.join(".ryeos/node/schedules/nightly.yaml")).unwrap(),
             b"schedule"
         );
         assert_eq!(
-            fs::read(bundle.join(".ai/node/bundles/runtime.yaml")).unwrap(),
+            fs::read(bundle.join(".ryeos/node/bundles/runtime.yaml")).unwrap(),
             b"runtime"
         );
         assert_eq!(fs::read(bundle.join("src/item")).unwrap(), b"authored");
@@ -785,9 +793,13 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let bundle = temp.path().join("bundle");
         let staging = temp.path().join(".bundle.publish-staging");
-        fs::create_dir_all(bundle.join(".ai/state/local/bin")).unwrap();
+        fs::create_dir_all(bundle.join(".ryeos/state/local/bin")).unwrap();
         fs::write(bundle.join("generation"), b"old").unwrap();
-        symlink("/usr/bin/python", bundle.join(".ai/state/local/bin/python")).unwrap();
+        symlink(
+            "/usr/bin/python",
+            bundle.join(".ryeos/state/local/bin/python"),
+        )
+        .unwrap();
         fs::create_dir(&staging).unwrap();
         fs::write(staging.join("generation"), b"committed").unwrap();
 
@@ -797,14 +809,14 @@ mod tests {
 
         with_staged_bundle_generation(&bundle, |next| {
             assert_eq!(fs::read(next.join("generation"))?, b"committed");
-            assert!(!next.join(".ai/state/local").exists());
+            assert!(!next.join(".ryeos/state/local").exists());
             fs::write(next.join("generation"), b"next")?;
             Ok(())
         })
         .expect("next publish should recover the committed exchange first");
 
         assert_eq!(fs::read(bundle.join("generation")).unwrap(), b"next");
-        assert!(bundle.join(".ai/state/local/bin/python").is_symlink());
+        assert!(bundle.join(".ryeos/state/local/bin/python").is_symlink());
         assert!(!publisher_recovery_marker(temp.path(), "bundle").exists());
     }
 
@@ -815,32 +827,36 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let bundle = temp.path().join("bundle");
         let staging = temp.path().join(".bundle.publish-staging");
-        fs::create_dir_all(bundle.join(".ai/objects/old/fanout")).unwrap();
-        fs::write(bundle.join(".ai/objects/old/fanout/object"), b"old").unwrap();
-        fs::create_dir_all(bundle.join(".ai/state/local/bin")).unwrap();
-        symlink("/usr/bin/python", bundle.join(".ai/state/local/bin/python")).unwrap();
+        fs::create_dir_all(bundle.join(".ryeos/objects/old/fanout")).unwrap();
+        fs::write(bundle.join(".ryeos/objects/old/fanout/object"), b"old").unwrap();
+        fs::create_dir_all(bundle.join(".ryeos/state/local/bin")).unwrap();
+        symlink(
+            "/usr/bin/python",
+            bundle.join(".ryeos/state/local/bin/python"),
+        )
+        .unwrap();
 
-        fs::create_dir_all(staging.join(".ai/objects/new/fanout")).unwrap();
-        fs::write(staging.join(".ai/objects/new/fanout/object"), b"new").unwrap();
+        fs::create_dir_all(staging.join(".ryeos/objects/new/fanout")).unwrap();
+        fs::write(staging.join(".ryeos/objects/new/fanout/object"), b"new").unwrap();
 
         let recovery = PublisherExchangeRecovery::capture(&bundle, &staging).unwrap();
         write_recovery_marker(temp.path(), "bundle", recovery);
         lillux::atomic_exchange_paths(&bundle, &staging).unwrap();
 
         with_staged_bundle_generation(&bundle, |next| {
-            assert!(next.join(".ai/objects/new/fanout/object").exists());
-            assert!(!next.join(".ai/objects/old").exists());
+            assert!(next.join(".ryeos/objects/new/fanout/object").exists());
+            assert!(!next.join(".ryeos/objects/old").exists());
             assert!(
-                !next.join(".ai/state/local").exists(),
+                !next.join(".ryeos/state/local").exists(),
                 "excluded local content must stay outside publisher authoring"
             );
             Ok(())
         })
         .expect("changed generated directories must not prevent recovery");
 
-        assert!(bundle.join(".ai/objects/new/fanout/object").exists());
-        assert!(!bundle.join(".ai/objects/old").exists());
-        assert!(bundle.join(".ai/state/local/bin/python").is_symlink());
+        assert!(bundle.join(".ryeos/objects/new/fanout/object").exists());
+        assert!(!bundle.join(".ryeos/objects/old").exists());
+        assert!(bundle.join(".ryeos/state/local/bin/python").is_symlink());
         assert!(!publisher_recovery_marker(temp.path(), "bundle").exists());
     }
 
@@ -853,11 +869,11 @@ mod tests {
         let staging = temp.path().join(".bundle.publish-staging");
         fs::create_dir(&bundle).unwrap();
         fs::write(bundle.join("generation"), b"live").unwrap();
-        fs::create_dir_all(staging.join(".ai/state/local/bin")).unwrap();
+        fs::create_dir_all(staging.join(".ryeos/state/local/bin")).unwrap();
         fs::write(staging.join("generation"), b"never-committed").unwrap();
         symlink(
             "/usr/bin/python",
-            staging.join(".ai/state/local/bin/python"),
+            staging.join(".ryeos/state/local/bin/python"),
         )
         .unwrap();
 
@@ -866,14 +882,14 @@ mod tests {
 
         with_staged_bundle_generation(&bundle, |next| {
             assert_eq!(fs::read(next.join("generation"))?, b"live");
-            assert!(!next.join(".ai/state/local").exists());
+            assert!(!next.join(".ryeos/state/local").exists());
             fs::write(next.join("generation"), b"next")?;
             Ok(())
         })
         .expect("uncommitted staging should be discarded before the next publish");
 
         assert_eq!(fs::read(bundle.join("generation")).unwrap(), b"next");
-        assert!(!bundle.join(".ai/state/local").exists());
+        assert!(!bundle.join(".ryeos/state/local").exists());
         assert!(!publisher_recovery_marker(temp.path(), "bundle").exists());
     }
 }

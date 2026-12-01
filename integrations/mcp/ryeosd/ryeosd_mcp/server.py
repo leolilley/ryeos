@@ -1,8 +1,8 @@
 """MCP server for RYE OS — thin wrapper over the `ryeos` CLI.
 
 Exposes a single tool `cli` that shells to the data-driven CLI binary.
-Verbs are signed `.ai/node/commands/*.yaml` items in the installed
-bundles (e.g. `bundles/codex/.ai/node/commands/`), read by the CLI on
+Verbs are signed `.ryeos/node/commands/*.yaml` items in the installed
+bundles (e.g. `bundles/codex/.ryeos/node/commands/`), read by the CLI on
 every invocation, so new verbs become callable immediately after bundle
 install with no MCP redeploy.
 
@@ -29,7 +29,7 @@ with a missing-capability error, for whoever holds the key.
 
 The proper auth design (signed-request from delegated principal,
 audience binding, replay protection) is tracked in
-`.ai/knowledge/ryeos/future/mcp-server-auth.md` at the repository root.
+`.ryeos/knowledge/ryeos/future/mcp-server-auth.md` at the repository root.
 It is NOT yet implemented.
 """
 
@@ -62,7 +62,7 @@ CLIENT_KEY_ENV = "RYEOS_CLIENT_KEY"
 TOOL_NAME = "cli"
 TOOL_DESCRIPTION = (
     "Run any Rye CLI verb. Verbs are loaded data-driven from signed "
-    "`.ai/node/commands/*.yaml` items in the installed bundles — call with "
+    "`.ryeos/node/commands/*.yaml` items in the installed bundles — call with "
     "`args: [\"help\"]` to list available verbs in the current project. "
     "Pass `project_path` to set the subprocess working directory; the "
     "CLI defaults project_path to `.` when no -p flag is supplied. "

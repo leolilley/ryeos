@@ -325,7 +325,7 @@ mod tests {
     use std::path::PathBuf;
 
     const STRICT_PATH: &str =
-        "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml";
+        "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml";
 
     fn test_signing_key() -> SigningKey {
         SigningKey::from_bytes(&[42u8; 32])
@@ -408,11 +408,11 @@ metadata:
     fn build_rig() -> TestRig {
         let trust = test_trust_store();
 
-        // System .ai/ also hosts the kind schemas the registry loader scans.
+        // System .ryeos/ also hosts the kind schemas the registry loader scans.
         let system_root = tempdir("sys");
         let project_root = tempdir("proj");
-        let system_ai = system_root.join(".ai");
-        let project_ai = project_root.join(".ai");
+        let system_ai = system_root.join(".ryeos");
+        let project_ai = project_root.join(".ryeos");
         fs::create_dir_all(&system_ai).unwrap();
         fs::create_dir_all(&project_ai).unwrap();
 
@@ -522,10 +522,10 @@ metadata:
         let registered = tempfile::tempdir().unwrap();
         let manifest =
             "name: bundle-release\nversion: 0.1.0\nprovides_kinds: []\nrequires_kinds: []\n";
-        let registered_manifest = registered.path().join(".ai/manifest.yaml");
+        let registered_manifest = registered.path().join(".ryeos/manifest.yaml");
         fs::create_dir_all(registered_manifest.parent().unwrap()).unwrap();
         fs::write(&registered_manifest, sign_yaml(manifest)).unwrap();
-        let source_manifest = project_root.join("bundles/bundle-release/.ai/manifest.yaml");
+        let source_manifest = project_root.join("bundles/bundle-release/.ryeos/manifest.yaml");
         fs::create_dir_all(source_manifest.parent().unwrap()).unwrap();
         fs::write(&source_manifest, sign_yaml(manifest)).unwrap();
         let config = project_root.join(STRICT_PATH);
@@ -541,7 +541,7 @@ metadata:
                 name: "bundle-release".to_owned(),
             },
             label: "bundle:bundle-release".to_owned(),
-            ai_root: registered.path().join(".ai"),
+            ai_root: registered.path().join(".ryeos"),
             content_root: Some(registered.path().to_path_buf()),
         });
         let original = json!({"resolved_config":{"forged":true}, "release_input":{}});
