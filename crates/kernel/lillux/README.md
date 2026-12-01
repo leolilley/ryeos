@@ -5,7 +5,7 @@
 Lillux is a native Rust binary that provides the OS-level primitives beneath RYE. Every tool call in RYE eventually bottoms out in a Lillux primitive. It handles process lifecycle, content-addressed storage, cryptographic identity (signing, key management, and sealed secret envelopes), and time — nothing more. RYE never sees your secrets or environment variables; that happens at the Lillux level, below RYE entirely.
 
 Filesystem atomicity, flush, locking, and platform claims are defined in the
-[repository durability matrix](../../../.ai/knowledge/ryeos/development/filesystem-durability.md).
+[repository durability matrix](../../../.ryeos/knowledge/ryeos/development/filesystem-durability.md).
 Batch writes and recursive removal are not multi-file atomic transactions, and
 directory durability is currently stronger on Unix than on non-Unix systems.
 
@@ -79,11 +79,11 @@ lillux cas verify --root /tmp/cas --hash <sha256>
 echo "raw bytes" | lillux cas store --root /tmp/cas --blob
 
 # Identity — signing
-lillux identity sign --key-dir ~/.local/share/ryeos/.ai/node/operator/signing --hash <sha256>
+lillux identity sign --key-dir ~/.local/share/ryeos/.ryeos/node/operator/signing --hash <sha256>
 lillux identity verify --hash <sha256> --signature <base64url> --public-key public_key.pem
 
 # Identity — keypairs
-lillux identity keypair generate --key-dir ~/.local/share/ryeos/.ai/node/operator/signing
+lillux identity keypair generate --key-dir ~/.local/share/ryeos/.ryeos/node/operator/signing
 lillux identity keypair fingerprint --public-key public_key.pem
 lillux identity keypair box-fingerprint --public-key box_pub.pem
 

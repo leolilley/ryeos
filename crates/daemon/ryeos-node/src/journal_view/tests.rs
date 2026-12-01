@@ -213,7 +213,7 @@ fn malformed_queries_are_refused() {
 fn journal_records_become_rows_attested_by_the_daemon() {
     let root = tempfile::tempdir().unwrap();
     let node =
-        NodeIdentity::create(&root.path().join(".ai/node/identity/private_key.pem")).unwrap();
+        NodeIdentity::create(&root.path().join(".ryeos/node/identity/private_key.pem")).unwrap();
     let journal = NodeJournal::for_app_root(root.path(), node.clone());
     journal
         .append(JournalDraft::new(JournalType::NodeStarted).with("pid", 7))
@@ -247,7 +247,7 @@ fn journal_records_become_rows_attested_by_the_daemon() {
 fn a_journal_that_does_not_verify_refuses_the_read() {
     let root = tempfile::tempdir().unwrap();
     let node =
-        NodeIdentity::create(&root.path().join(".ai/node/identity/private_key.pem")).unwrap();
+        NodeIdentity::create(&root.path().join(".ryeos/node/identity/private_key.pem")).unwrap();
     let journal = NodeJournal::for_app_root(root.path(), node.clone());
     journal
         .append(JournalDraft::new(JournalType::NodeStarted))

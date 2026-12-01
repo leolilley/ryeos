@@ -111,6 +111,7 @@ pub async fn handle(
                 publication_record_hash: None,
                 pinned_node: None,
                 manifest_hash: None,
+                index_sequence: None,
             },
             evidence: Vec::new(),
         },
@@ -1105,6 +1106,7 @@ mod tests {
                 publication_record_hash: None,
                 pinned_node: None,
                 manifest_hash: None,
+                index_sequence: None,
             },
             requested_by: "aa".to_owned(),
             policy_generation: "4".repeat(64),
@@ -1265,9 +1267,9 @@ mod tests {
         use ryeos_node::bundle_staging as staging;
         lillux::tree_entry::test_support::set_process_umask(mask);
         let (source, entries) = memory_bundle(&[
-            (".ai/manifest.yaml", b"name: demo\n", 0o644),
-            (".ai/tools/run.sh", b"#!/bin/sh\n", 0o755),
-            (".ai/deep/er/file.txt", b"x", 0o644),
+            (".ryeos/manifest.yaml", b"name: demo\n", 0o644),
+            (".ryeos/tools/run.sh", b"#!/bin/sh\n", 0o755),
+            (".ryeos/deep/er/file.txt", b"x", 0o644),
         ]);
         let dir = tempfile::tempdir().unwrap();
         let tree = dir.path().join("tree");
@@ -1301,10 +1303,10 @@ mod tests {
                 .unwrap()
                 .mode
         };
-        assert_eq!(mode_of(".ai"), 0o755);
-        assert_eq!(mode_of(".ai/deep/er"), 0o755);
-        assert_eq!(mode_of(".ai/manifest.yaml"), 0o644);
-        assert_eq!(mode_of(".ai/tools/run.sh"), 0o755);
+        assert_eq!(mode_of(".ryeos"), 0o755);
+        assert_eq!(mode_of(".ryeos/deep/er"), 0o755);
+        assert_eq!(mode_of(".ryeos/manifest.yaml"), 0o644);
+        assert_eq!(mode_of(".ryeos/tools/run.sh"), 0o755);
     }
 
     #[test]
@@ -1334,15 +1336,15 @@ mod tests {
         }
         lillux::tree_entry::test_support::set_process_umask(0o002);
         // The entry validation refuses the declared mode before any transfer.
-        assert!(validate_unix_file_mode(0o664, ".ai/a").is_err());
+        assert!(validate_unix_file_mode(0o664, ".ryeos/a").is_err());
         // And a file whose declared mode is fine but whose bytes land
         // group-writable on disk is refused by the on-disk check.
-        let (source, entries) = memory_bundle(&[(".ai/a", b"x", 0o644)]);
+        let (source, entries) = memory_bundle(&[(".ryeos/a", b"x", 0o644)]);
         let dir = tempfile::tempdir().unwrap();
         let tree = dir.path().join("tree");
         std::fs::create_dir(&tree).unwrap();
         materialise(&source, &entries, &tree).unwrap();
-        lillux::tree_entry::test_support::set_mode(&tree.join(".ai/a"), 0o664).unwrap();
+        lillux::tree_entry::test_support::set_mode(&tree.join(".ryeos/a"), 0o664).unwrap();
         let on_disk = ryeos_node::bundle_staging::tree_digest_from_dir(
             "demo",
             &tree,
@@ -1355,7 +1357,7 @@ mod tests {
         let declared = ryeos_node::bundle_staging::tree_digest(
             "demo",
             &[ryeos_node::bundle_staging::TreeFile {
-                path: ".ai/a".into(),
+                path: ".ryeos/a".into(),
                 hash: lillux::sha256_hex(b"x"),
                 size: 1,
                 mode: 0o644,

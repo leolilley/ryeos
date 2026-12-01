@@ -4,12 +4,12 @@
 //!
 //! Section directories support recursive subfolders. For example:
 //!
-//!   .ai/node/routes/ui/session/current.yaml
-//!   .ai/node/routes/ui/session/seat/open.yaml
-//!   .ai/node/commands/web.yaml
+//!   .ryeos/node/routes/ui/session/current.yaml
+//!   .ryeos/node/routes/ui/session/seat/open.yaml
+//!   .ryeos/node/commands/web.yaml
 //!
 //! The section invariant requires the file to live under
-//! `.ai/node/<section>/` (any depth). Section identity is derived from the
+//! `.ryeos/node/<section>/` (any depth). Section identity is derived from the
 //! path, not duplicated in the YAML body.
 //!
 //! Security: signed-required, trusted-signer-required, symlinks rejected,
@@ -449,7 +449,7 @@ fn section_scan_roots(
 
 /// Bind a node-config item to the one key allowed to sign it.
 ///
-/// Every item under the app root's `.ai/node/` is node state, written only by
+/// Every item under the app root's `.ryeos/node/` is node state, written only by
 /// the node, so it must be signed by the current node key whatever the
 /// section's policy. Bundle-root items of a `Trusted` section (routes and
 /// commands shipped by a publisher) keep their publisher signatures.
@@ -588,10 +588,10 @@ mod tests {
         let trust = ryeos_engine::test_support::live_trust_store();
         let system = temp_system_with_command_registration_policy(&workspace);
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-            &system.path().join(".ai/node/identity/private_key.pem"),
+            &system.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
-        let dir = system.path().join(".ai/node").join(SECTION_NAME);
+        let dir = system.path().join(".ryeos/node").join(SECTION_NAME);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("primary.yaml");
         // The current signed binding shape; the loader signs it as this
@@ -656,7 +656,7 @@ mod tests {
                 connector_protocol:
                     ryeos_state::external_execution::admission::CONNECTOR_PROTOCOL.into(),
                 execution_route: ryeos_state::external_execution::admission::ExternalCandidateExecutionRoute::ConnectorOnly,
-                provider_declaration_id: "codex-hosted".into(),
+                provider_declaration_id: ryeos_state::external_execution::admission::test_support::FIXTURE_PROVIDER_ID.into(),
                 provider_configuration_destination: "environments.toml".into(),
                 runtime_product_declaration_id: "runtime".into(),
                 runtime_authority: ryeos_state::external_execution::admission::ExternalCandidateRuntimeAuthority::CapturedProduct,
@@ -780,7 +780,9 @@ mod tests {
             binding.capacity_owner(),
             direct_loaded.external_execution[0].capacity_owner()
         );
-        direct["workload"]["provider_declaration_id"] = serde_json::json!("codex-hosted");
+        direct["workload"]["provider_declaration_id"] = serde_json::json!(
+            ryeos_state::external_execution::admission::test_support::FIXTURE_PROVIDER_ID
+        );
         write(&direct);
         assert!(load().is_err());
         write(&body);
@@ -841,7 +843,7 @@ mod tests {
         assert!(load().is_err());
         fs::remove_file(dir.join("primary.yml")).unwrap();
         let bundle = tempfile::tempdir().unwrap();
-        let bundle_section = bundle.path().join(".ai/node").join(SECTION_NAME);
+        let bundle_section = bundle.path().join(".ryeos/node").join(SECTION_NAME);
         fs::create_dir_all(&bundle_section).unwrap();
         fs::copy(&path, bundle_section.join("primary.yaml")).unwrap();
         let contributed = BundleRecord {
@@ -984,7 +986,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("current.yaml");
         fs::copy(
-            workspace.join("bundles/ryeos-ui/.ai/node/routes/ui/session/current.yaml"),
+            workspace.join("bundles/ryeos-ui/.ryeos/node/routes/ui/session/current.yaml"),
             &path,
         )
         .unwrap();
@@ -1069,12 +1071,12 @@ mod tests {
             make_record(
                 "alpha",
                 "/var/lib/ryeos/bundles/core",
-                "/etc/ryeos/.ai/node/bundles/alpha.yaml",
+                "/etc/ryeos/.ryeos/node/bundles/alpha.yaml",
             ),
             make_record(
                 "beta",
                 "/var/lib/ryeos/bundles/core",
-                "/etc/ryeos/.ai/node/bundles/beta.yaml",
+                "/etc/ryeos/.ryeos/node/bundles/beta.yaml",
             ),
         ];
         let err = check_bundle_collisions(&records).unwrap_err();
@@ -1091,12 +1093,12 @@ mod tests {
             make_record(
                 "core",
                 "/var/lib/ryeos/bundles/core-a",
-                "/etc/ryeos/.ai/node/bundles/core.yaml",
+                "/etc/ryeos/.ryeos/node/bundles/core.yaml",
             ),
             make_record(
                 "core",
                 "/var/lib/ryeos/bundles/core-b",
-                "/etc/ryeos/.ai/node/bundles/core.yaml",
+                "/etc/ryeos/.ryeos/node/bundles/core.yaml",
             ),
         ];
         let err = check_bundle_collisions(&records).unwrap_err();
@@ -1111,12 +1113,12 @@ mod tests {
             make_record(
                 "core",
                 "/var/lib/ryeos/bundles/core",
-                "/etc/ryeos/.ai/node/bundles/core.yaml",
+                "/etc/ryeos/.ryeos/node/bundles/core.yaml",
             ),
             make_record(
                 "knowledge",
                 "/var/lib/ryeos/bundles/knowledge",
-                "/etc/ryeos/.ai/node/bundles/knowledge.yaml",
+                "/etc/ryeos/.ryeos/node/bundles/knowledge.yaml",
             ),
         ];
         check_bundle_collisions(&records).unwrap();
@@ -1338,7 +1340,7 @@ mod tests {
             name: "ryeos-ui".into(),
             lane: None,
             path: ryeos_ui.path().to_path_buf(),
-            source_file: workspace.join("bundles/core/.ai/node/bundles/ryeos-ui.yaml"),
+            source_file: workspace.join("bundles/core/.ryeos/node/bundles/ryeos-ui.yaml"),
         }];
         let command_policy = command_policy([("ryeos-ui", Vec::new())]);
 
@@ -1363,7 +1365,7 @@ mod tests {
         assert!(
             nested_route
                 .source_file
-                .ends_with(".ai/node/routes/ui/session/current.yaml"),
+                .ends_with(".ryeos/node/routes/ui/session/current.yaml"),
             "route source should preserve nested path, got {}",
             nested_route.source_file.display()
         );
@@ -1404,7 +1406,7 @@ mod tests {
                 .to_path_buf();
             let system = temp_system_with_command_registration_policy(&workspace);
             let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-                &system.path().join(".ai/node/identity/private_key.pem"),
+                &system.path().join(".ryeos/node/identity/private_key.pem"),
             )
             .unwrap();
             Self {
@@ -1415,7 +1417,7 @@ mod tests {
         }
 
         fn write(&self, section: &str, id: &str, body: &Value) -> PathBuf {
-            let dir = self.system.path().join(".ai/node").join(section);
+            let dir = self.system.path().join(".ryeos/node").join(section);
             fs::create_dir_all(&dir).unwrap();
             let path = dir.join(format!("{id}.yaml"));
             fs::write(
@@ -1577,7 +1579,7 @@ mod tests {
         workspace: &std::path::Path,
     ) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let identity_dir = dir.path().join(".ai/node/identity");
+        let identity_dir = dir.path().join(".ryeos/node/identity");
         fs::create_dir_all(&identity_dir).unwrap();
         fs::copy(
             workspace.join(".dev-keys/PUBLISHER_DEV.pem"),
@@ -1602,8 +1604,8 @@ mod tests {
 
     fn temp_bundle_with_node_section(bundle: &std::path::Path, section: &str) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let source = bundle.join(".ai/node").join(section);
-        let target = dir.path().join(".ai/node").join(section);
+        let source = bundle.join(".ryeos/node").join(section);
+        let target = dir.path().join(".ryeos/node").join(section);
         copy_dir_recursive_for_test(&source, &target);
         dir
     }
@@ -1642,7 +1644,7 @@ mod tests {
             path: bundle.path().to_path_buf(),
             source_file: system
                 .path()
-                .join(format!(".ai/node/bundles/{bundle_name}.yaml")),
+                .join(format!(".ryeos/node/bundles/{bundle_name}.yaml")),
         }];
         NodeConfigLoader {
             app_root: system.path(),
@@ -1704,14 +1706,14 @@ mod tests {
         let core = BundleRecord {
             name: "core".into(),
             lane: None,
-            path: std::path::PathBuf::from("/system/.ai/bundles/core"),
-            source_file: std::path::PathBuf::from("/system/.ai/node/bundles/core.yaml"),
+            path: std::path::PathBuf::from("/system/.ryeos/bundles/core"),
+            source_file: std::path::PathBuf::from("/system/.ryeos/node/bundles/core.yaml"),
         };
         let knowledge = BundleRecord {
             name: "knowledge".into(),
             lane: None,
-            path: std::path::PathBuf::from("/system/.ai/bundles/knowledge"),
-            source_file: std::path::PathBuf::from("/system/.ai/node/bundles/knowledge.yaml"),
+            path: std::path::PathBuf::from("/system/.ryeos/bundles/knowledge"),
+            source_file: std::path::PathBuf::from("/system/.ryeos/node/bundles/knowledge.yaml"),
         };
 
         assert_eq!(

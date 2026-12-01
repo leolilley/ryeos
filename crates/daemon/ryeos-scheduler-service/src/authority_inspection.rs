@@ -58,7 +58,7 @@ impl ScheduleAuthorityReport {
     }
 }
 
-/// Every signed schedule source under `<app_root>/.ai/node/schedules` whose
+/// Every signed schedule source under `<app_root>/.ryeos/node/schedules` whose
 /// pinned grant generation is missing or superseded in `authorized_keys_dir`.
 /// Node-owned schedules pin no grant and are never reported. An unreadable or
 /// untrusted source, or a grant that cannot be verified, is an error rather
@@ -292,6 +292,7 @@ mod tests {
                     limits: None,
                     max_fires: None,
                     expires_at: None,
+                    sealed_project: None,
                 },
                 managed_by: None,
                 paused_reason: None,
@@ -303,7 +304,7 @@ mod tests {
                 &self.identity,
             )
             .unwrap();
-            let dir = self.app_root().join(".ai/node/schedules");
+            let dir = self.app_root().join(".ryeos/node/schedules");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join(format!("{schedule_id}.yaml")), bytes).unwrap();
         }

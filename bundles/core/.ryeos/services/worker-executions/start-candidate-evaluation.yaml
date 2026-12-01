@@ -1,0 +1,25 @@
+# ryeos:signed:2026-11-29T22:50:32Z:bdcf007af7c4ae0aa71d41aff1fd663609c8e4bc3a9369fd7adf7187218d6983:wxh1hK83e/hH/Wcpv7v6TfYomq6dn0QkSm2dHBesIo4n7OtHHengCP3+HVDwSg1DENg9pznpscRQVeDSxzrwDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: worker-executions
+name: start-candidate-evaluation
+kind: service
+endpoint: worker-executions.start-candidate-evaluation
+required_caps: ["ryeos.execute.service.worker-executions/start-candidate-evaluation"]
+schema: {chain_root_id: string, candidate_snapshot_hash: string, candidate_validation_hash: string, evaluator_item_ref: string, evaluator_parameters: object?, evaluator_ref_bindings: object?, evaluator_base_config_ref: string?, integration: object?, launch_id: string}
+description: Launch an evaluator resolved from the exact immutable base against one exact retained candidate view without publication authority.
+disclosure:
+  principal:
+    - "/launch_id"
+    - "/thread_id"
+    - "/chain_root_id"
+    - "/idempotent"
+    - "/candidate_operation/schema_version"
+    - "/candidate_operation/source_chain_root_id"
+    - "/candidate_operation/source_placement_thread_id"
+    - "/candidate_operation/base_snapshot_hash"
+    - "/candidate_operation/candidate_snapshot_hash"
+    - "/candidate_operation/candidate_validation_hash"
+    - "/candidate_operation/integration_operation_hash"
+    - "/candidate_operation/integration_launch_id"
+    - "/candidate_operation/purpose"
+  free_text:
+    - "/candidate_operation/owner_principal"

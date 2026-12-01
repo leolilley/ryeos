@@ -37,11 +37,11 @@ fn project_identity(operator: &SigningKey) -> ryeos_state::project_identity::Pro
     )
 }
 
-/// Write the project's `.ai/manifest.yaml` declaring [`PROJECT_NAME`].
+/// Write the project's `.ryeos/manifest.yaml` declaring [`PROJECT_NAME`].
 fn plant_project_declaration(project: &Path) -> anyhow::Result<()> {
-    std::fs::create_dir_all(project.join(".ai"))?;
+    std::fs::create_dir_all(project.join(".ryeos"))?;
     std::fs::write(
-        project.join(".ai/manifest.yaml"),
+        project.join(".ryeos/manifest.yaml"),
         format!("name: {PROJECT_NAME}\n"),
     )?;
     Ok(())
@@ -77,7 +77,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = user_space.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = user_space.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -106,7 +106,7 @@ pricing:
 }
 
 fn plant_model_routing(user_space: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = user_space.join(".ai/config/ryeos-runtime");
+    let dir = user_space.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -119,7 +119,7 @@ fn plant_model_routing(user_space: &Path, signer: &SigningKey) -> anyhow::Result
     Ok(())
 }
 
-/// Plant a knowledge item at `<user>/.ai/knowledge/<rel>.md`.
+/// Plant a knowledge item at `<user>/.ryeos/knowledge/<rel>.md`.
 /// Knowledge items use ```yaml code fences for metadata (parsed by
 /// parser:ryeos/core/markdown/frontmatter), not --- frontmatter.
 fn plant_knowledge_item(
@@ -129,7 +129,7 @@ fn plant_knowledge_item(
     body: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = user_space.join(format!(".ai/knowledge/{rel_path}.md"));
+    let path = user_space.join(format!(".ryeos/knowledge/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("knowledge parent dir"))?;
     let stem = Path::new(rel_path)
         .file_stem()
@@ -163,7 +163,7 @@ fn plant_directive_with_context(
     context_system: &[&str],
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = user_space.join(format!(".ai/directives/{rel_path}.md"));
+    let path = user_space.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
 
     let context_block = if context_system.is_empty() {
@@ -208,7 +208,7 @@ model:
 const NOTE_REF: &str = "knowledge:test/referenced_note";
 
 fn note_digest(project: &Path) -> String {
-    let content = std::fs::read_to_string(project.join(".ai/knowledge/test/referenced_note.md"))
+    let content = std::fs::read_to_string(project.join(".ryeos/knowledge/test/referenced_note.md"))
         .expect("planted note");
     ryeos_engine::item_resolution::parse_signature_header(
         &content,

@@ -45,7 +45,7 @@ fn services() -> Vec<(String, Value)> {
     let mut found = Vec::new();
     let bundles = repo().join("bundles");
     for bundle in std::fs::read_dir(&bundles).unwrap().flatten() {
-        let root = bundle.path().join(".ai/services");
+        let root = bundle.path().join(".ryeos/services");
         let mut files = Vec::new();
         collect(&root, &mut files);
         for file in files {
@@ -70,7 +70,7 @@ fn route_targets() -> Vec<(String, bool)> {
     let bundles = repo().join("bundles");
     for bundle in std::fs::read_dir(&bundles).unwrap().flatten() {
         let mut files = Vec::new();
-        collect(&bundle.path().join(".ai/node/routes"), &mut files);
+        collect(&bundle.path().join(".ryeos/node/routes"), &mut files);
         for file in files {
             let text = std::fs::read_to_string(&file).unwrap();
             let open = text.lines().any(|line| line.trim() == "auth: none");
@@ -132,6 +132,7 @@ const OPERATOR_ONLY: &[&str] = &[
     "credential-profiles/delete",
     "credential-profiles/get",
     "external-content/activate",
+    "external-content/activation",
     "external-content/bind",
     "external-content/bindings",
     "external-content/bootstrap-runtime-source",
@@ -201,6 +202,7 @@ const OPERATOR_ONLY: &[&str] = &[
     "sync/jobs/list",
     "system/routes",
     "threads/accounting/summary",
+    "threads/diagnostics",
     "trust/show",
     "ui/sessions/list",
     "verify",
@@ -781,7 +783,7 @@ fn declared_interim() -> Vec<(String, String, String)> {
     let mut found = Vec::new();
     let bundles = repo().join("bundles");
     for bundle in std::fs::read_dir(&bundles).unwrap().flatten() {
-        let root = bundle.path().join(".ai/services");
+        let root = bundle.path().join(".ryeos/services");
         let mut files = Vec::new();
         collect(&root, &mut files);
         for file in files {
@@ -1151,7 +1153,7 @@ const ENTRY_KEYS: &[&str] = &[
 
 /// Most gaps the list below may hold. Lower it when a gap is removed; raising
 /// it is a reviewed edit.
-const GAP_CEILING: usize = 71;
+const GAP_CEILING: usize = 69;
 
 /// Classifications that do not hold on this tree yet: (service, check that
 /// fails, what does not hold and what is owed, the fixing branch, date listed).
@@ -1441,13 +1443,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "2026-11-29",
     ),
     (
-        "remote/import-admitted-root-advanced",
-        "no_operator_check",
-        "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
-        "none",
-        "2026-11-29",
-    ),
-    (
         "remote/list",
         "disclosure_not_operator_only",
         "the service item still declares principal tier leaves, but the class is operator-only; the tier is to be emptied (`disclosure: {}`) and the item re-signed; owed: empty the declared tier and re-sign the service item",
@@ -1535,13 +1530,6 @@ const EXPECTED_GAPS: &[(&str, &str, &str, &str, &str)] = &[
         "trust/list",
         "no_operator_check",
         "the ruled class is operator-only but the handler text has no operator check and the service still serves a principal tier; owed: operator check first in the handler",
-        "none",
-        "2026-11-29",
-    ),
-    (
-        "trust/show",
-        "no_operator_check",
-        "the handler text has no operator check; the empty disclosure block refuses only the answer, after the handler has run; owed: operator check first in the handler",
         "none",
         "2026-11-29",
     ),

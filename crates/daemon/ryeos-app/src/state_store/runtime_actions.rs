@@ -453,6 +453,23 @@ impl StateStore {
             .get_runtime_action_intent(operation_id)
     }
 
+    /// Record, once, why a detached reservation's child cannot be born. The
+    /// reservation is kept; see
+    /// [`runtime_db::RuntimeDb::set_runtime_action_birth_refusal`].
+    pub fn set_runtime_action_birth_refusal(
+        &self,
+        operation_id: &str,
+        child_thread_id: &str,
+        code: &str,
+    ) -> Result<bool> {
+        let _permit = self.acquire_write_permit()?;
+        self.lock()?.runtime_db.set_runtime_action_birth_refusal(
+            operation_id,
+            child_thread_id,
+            code,
+        )
+    }
+
     pub fn get_runtime_action_intent_by_child(
         &self,
         child_thread_id: &str,

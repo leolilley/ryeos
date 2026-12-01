@@ -65,6 +65,7 @@ fn create_principal_owned_chain(
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: None,
             requested_by: Some(owner.to_string()),
+            backend_kind: None,
             project_root: Some(project_root),
             project_authority,
             base_project_snapshot_hash: None,

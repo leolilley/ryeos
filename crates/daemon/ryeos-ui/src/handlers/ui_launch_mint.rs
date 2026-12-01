@@ -164,6 +164,13 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         let _timing = crate::phase_timing::PhaseTimer::start("launch_mint", "binding_compile");
         compile_session_binding(&req, &session_ctx, &state, project_authority.as_deref())?
     };
+    // The seat may open only the Surfaces its session policy names: the
+    // root, when it is a Surface, and every Surface a presentation opens at
+    // start.
+    let seat_key = user_principal_id.as_deref().unwrap_or(&ctx.fingerprint);
+    for surface_ref in minted_surfaces(&compiled_binding, &presentation) {
+        crate::session_surface_policy::require_surface_admitted(&state, seat_key, &surface_ref)?;
+    }
     let _project_registry_gate = match (
         registered_project_id.as_deref(),
         project_authority.as_deref(),
@@ -188,8 +195,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     // The project the seat states, judged now from the seat key's live
     // registration. It rides the descriptor as display data; later acts
     // judge the project again in their own checks.
-    let seat_project =
-        crate::seat_project::resolve_for_binding(&state, &compiled_binding, &granted_caps)?;
+    let seat_project = crate::seat_project::resolve_for_binding(&state, &compiled_binding)?;
     let launch_ctx = LaunchContext {
         compiled_binding: std::sync::Arc::new(compiled_binding),
         presentation,
@@ -230,6 +236,31 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
 /// with the node's signed session ceiling, then with the minter's own
 /// requested narrowing when it supplied one. A result with no capability is
 /// refused, since such a session could do nothing.
+/// The Surfaces a mint opens: the root binding's own Surface when it is one,
+/// and each Surface a shared presentation opens at start.
+fn minted_surfaces(
+    compiled: &crate::compiled_binding::SessionCompiledUiBinding,
+    presentation: &ryeos_client_base::presentation::UiCompositionPresentation,
+) -> Vec<String> {
+    let mut surfaces = Vec::new();
+    let root = &compiled.binding.surface.canonical_ref;
+    if root.starts_with("surface:") {
+        surfaces.push(root.clone());
+    }
+    if let ryeos_client_base::presentation::UiCompositionDefinition::SharedPresentation { config } =
+        &presentation.definition
+    {
+        surfaces.extend(
+            config
+                .shared_presentation
+                .initial_surfaces
+                .iter()
+                .map(|seed| seed.surface.clone()),
+        );
+    }
+    surfaces
+}
+
 pub(crate) fn effective_session_caps(
     minter_scopes: &[String],
     policy: &ryeos_node_runtime::node_policy::sections::ui_browser_sessions::UiBrowserSessionPolicy,

@@ -751,7 +751,7 @@ fn load_desired_schedules(
     staging_root: &Path,
     project_path: &Path,
 ) -> Result<Vec<DesiredSchedule>> {
-    let schedules_root = staging_root.join(".ai/config/schedules");
+    let schedules_root = staging_root.join(".ryeos/config/schedules");
     if !schedules_root.is_dir() {
         return Ok(Vec::new());
     }
@@ -1099,6 +1099,7 @@ fn write_reconciled_schedule(
         limits: schedule.limits.clone(),
         max_fires: schedule.max_fires,
         expires_at: schedule.expires_at.clone(),
+        sealed_project: None,
     };
     ctx.request
         .caller
@@ -1856,7 +1857,7 @@ mod deploy_recovery_tests {
         /// `(schedule_id, interval seconds)` pairs.
         fn stage(&self, label: &str, schedules: &[(&str, u32)]) -> PathBuf {
             let staging = self.root.path().join(format!("staging-{label}"));
-            let declarations = staging.join(".ai/config/schedules");
+            let declarations = staging.join(".ryeos/config/schedules");
             fs::create_dir_all(&declarations).unwrap();
             let mut body = String::from(
                 "category: schedules\nversion: 1.0.0\nschema_version: 1.0.0\nschedules:\n",
@@ -2749,7 +2750,7 @@ mod deploy_recovery_tests {
             .collect();
 
         let staging = fixture.stage("empty", &[(ALPHA, 300)]);
-        fs::remove_file(staging.join(".ai/config/schedules/project.yaml")).unwrap();
+        fs::remove_file(staging.join(".ryeos/config/schedules/project.yaml")).unwrap();
         let mut session = node.service.acquire_project_schedules().await.unwrap();
         session.plan(fixture.request(staging, "empty")).unwrap();
         assert!(session.has_actions().unwrap());

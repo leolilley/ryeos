@@ -37,6 +37,8 @@ use ryeos_node::offline_operation::sign::{Delivery, SignDraft, sign_request_now}
 use serde_json::{Value, json};
 
 const BUNDLE: &str = "ryeos-docs";
+/// A native bundle whose manifest requires `BUNDLE`.
+const NATIVE: &str = "leans-on-docs";
 const OPERATION: &str = "node.bundle.apply-staged";
 const LIST_CAP: &str = "ryeos.execute.service.bundle/list";
 const CLEAR_CAP: &str = "ryeos.execute.service.bundle/stage-clear";
@@ -114,9 +116,15 @@ struct Publication {
     record_hash: String,
     node_fingerprint: String,
     url: String,
+    not_after_secs: u64,
 }
 
 async fn publish(a: &DaemonHarness, fixture: &FastFixture) -> Publication {
+    publish_for(a, fixture, 3600).await
+}
+
+/// Publish the bundle, offered for `window_secs` from now.
+async fn publish_for(a: &DaemonHarness, fixture: &FastFixture, window_secs: u64) -> Publication {
     let (status, frozen) = service(
         a,
         "service:publication/freeze",
@@ -139,7 +147,7 @@ async fn publish(a: &DaemonHarness, fixture: &FastFixture) -> Publication {
         result["manifest_hash"].as_str().unwrap(),
         BUNDLE,
         result["bundle_version"].as_str().unwrap(),
-        &lillux::time::iso8601_from_unix_secs(now + 3600),
+        &lillux::time::iso8601_from_unix_secs(now + window_secs),
         &lillux::time::iso8601_from_unix_secs(now),
         read_bound,
     );
@@ -158,6 +166,7 @@ async fn publish(a: &DaemonHarness, fixture: &FastFixture) -> Publication {
             .unwrap()
             .to_owned(),
         node_fingerprint,
+        not_after_secs: now + window_secs,
     }
 }
 
@@ -167,7 +176,7 @@ async fn pull(b: &DaemonHarness, publication: &Publication) -> String {
         b,
         "service:bundle/pull",
         json!({
-            "url": publication.url,
+            "source": publication.url,
             "node": format!("fp:{}", publication.node_fingerprint),
             "expect": publication.record_hash,
         }),
@@ -198,7 +207,9 @@ async fn puller_with_a_stage() -> (
 }
 
 fn stage_dir(b: &DaemonHarness, digest: &str) -> PathBuf {
-    b.state_path.join(".ai/state/bundle-staging").join(digest)
+    b.state_path
+        .join(".ryeos/state/bundle-staging")
+        .join(digest)
 }
 
 fn app_root(b: &DaemonHarness) -> &Path {
@@ -344,7 +355,7 @@ fn is_installed(listed: &Value, name: &str) -> bool {
 
 fn registrations(b: &DaemonHarness) -> Vec<(String, Vec<u8>)> {
     let mut found: Vec<(String, Vec<u8>)> =
-        std::fs::read_dir(b.state_path.join(".ai/node/bundles"))
+        std::fs::read_dir(b.state_path.join(".ryeos/node/bundles"))
             .expect("registrations")
             .map(|entry| {
                 let entry = entry.unwrap();
@@ -360,17 +371,17 @@ fn registrations(b: &DaemonHarness) -> Vec<(String, Vec<u8>)> {
 
 fn nothing_was_installed(b: &DaemonHarness) {
     assert!(
-        !b.state_path.join(".ai/bundles").join(BUNDLE).exists(),
+        !b.state_path.join(".ryeos/bundles").join(BUNDLE).exists(),
         "a refused apply left a bundle behind"
     );
     assert!(
         !b.state_path
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{BUNDLE}.yaml"))
             .exists(),
         "a refused apply registered a bundle"
     );
-    let leftovers: Vec<String> = std::fs::read_dir(b.state_path.join(".ai/bundles"))
+    let leftovers: Vec<String> = std::fs::read_dir(b.state_path.join(".ryeos/bundles"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.starts_with('.') && name.ends_with(".staging"))
@@ -406,10 +417,10 @@ async fn a_staged_bundle_is_installed_by_the_operators_signed_request_at_the_nex
         !stage_dir(&b, &digest).exists(),
         "the stage was not removed"
     );
-    assert!(b.state_path.join(".ai/bundles").join(BUNDLE).is_dir());
+    assert!(b.state_path.join(".ryeos/bundles").join(BUNDLE).is_dir());
     assert!(
         b.state_path
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{BUNDLE}.yaml"))
             .is_file()
     );
@@ -600,6 +611,102 @@ async fn a_refused_apply_leaves_the_node_booting_without_the_bundle_and_says_why
     assert!(!stage_dir(&b, &digest).exists());
 }
 
+/// Stop `b` and install on it, natively, a bundle whose signed manifest
+/// requires `BUNDLE`, then start it again. The bundle is not installed, only
+/// staged, so the native install itself is not refused.
+async fn install_native_requiring_the_bundle(b: &mut DaemonHarness, fixture: &FastFixture) {
+    b.stop_gracefully().await.expect("stop the node");
+    let source = tempfile::tempdir().expect("source dir");
+    std::fs::create_dir_all(source.path().join(".ryeos")).expect("source .ryeos");
+    let manifest = format!(
+        "name: {NATIVE}\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\nrequires_bundles:\n  - name: {BUNDLE}\n    version: ^0\n"
+    );
+    std::fs::write(
+        source.path().join(".ryeos/manifest.yaml"),
+        lillux::signature::sign_content_at(
+            &manifest,
+            &fixture.publisher,
+            "#",
+            None,
+            common::fast_fixture::FAST_FIXTURE_TIME,
+        ),
+    )
+    .expect("write the signed manifest");
+    let params = json!({ "name": NATIVE, "source_path": source.path() }).to_string();
+    let out = std::process::Command::new(common::ryeosd_binary())
+        .arg("--app-root")
+        .arg(&b.state_path)
+        .arg("--uds-path")
+        .arg(&b.uds_path)
+        .arg("run-service")
+        .arg("service:bundle/install")
+        .arg("--params")
+        .arg(&params)
+        .env("HOSTNAME", "testhost")
+        .env("RYEOS_APP_ROOT", &b.state_path)
+        .env("HOME", b.user_space.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run the native install");
+    assert!(
+        out.status.success(),
+        "the native install failed:\nstdout={}\nstderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    b.respawn_with(|_| {}).await.expect("the node boots");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_native_bundle_requiring_a_publication_bundle_holds_back_its_pull_and_its_apply() {
+    let (_a, mut b, fixture, publication, digest) = puller_with_a_stage().await;
+    install_native_requiring_the_bundle(&mut b, &fixture).await;
+    let registrations_before = registrations(&b);
+
+    // A pull of the name is refused before any blob is fetched.
+    let (status, refused) = service(
+        &b,
+        "service:bundle/pull",
+        json!({
+            "source": publication.url,
+            "node": format!("fp:{}", publication.node_fingerprint),
+            "expect": publication.record_hash,
+        }),
+    )
+    .await;
+    assert_eq!(status, 422, "{refused:#}");
+    let text = refused.to_string();
+    assert!(
+        text.contains("native_requires_publication_bundle"),
+        "{refused:#}"
+    );
+    assert!(
+        text.contains(&format!("`{NATIVE}` requires `{BUNDLE}`")),
+        "{refused:#}"
+    );
+
+    // The stage pulled before the native install is refused at apply, by the
+    // install's check under the registry lock, and nothing is installed.
+    let request = arguments(&b, BUNDLE, &digest);
+    let result = apply(&mut b, &request).await;
+    assert_eq!(result["outcome"], "refused", "{result:#}");
+    assert_eq!(result["code"], "lane_refused", "{result:#}");
+    let detail = result["detail"].as_str().expect("detail");
+    assert!(
+        detail.contains("native_requires_publication_bundle"),
+        "{result:#}"
+    );
+    assert!(
+        detail.contains(&format!("`{NATIVE}` requires `{BUNDLE}`")),
+        "{result:#}"
+    );
+    nothing_was_installed(&b);
+    assert_eq!(registrations(&b), registrations_before);
+    let listed = listing(&b).await;
+    assert!(is_installed(&listed, NATIVE), "{listed:#}");
+    assert!(!is_installed(&listed, BUNDLE), "{listed:#}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_nodes_own_operator_key_can_sign_an_apply() {
     let (_a, b, fixture, _publication, digest) = puller_with_a_stage().await;
@@ -742,7 +849,7 @@ async fn the_operator_clears_stages_by_digest_by_refusal_or_all_and_nobody_else_
     // belong to a transfer that is gone, but not a younger one, which may be a
     // transfer in flight.
     pull(&b, &publication).await;
-    let area = b.state_path.join(".ai/state/bundle-staging");
+    let area = b.state_path.join(".ryeos/state/bundle-staging");
     let remnant = area.join("c".repeat(64));
     lillux::create_directory_exact_mode(&remnant, 0o700).expect("plant a remnant");
     let stale = area.join(".tmp-stale");
@@ -821,7 +928,7 @@ async fn start_puller_with_staging_caps(caps: [u64; 4]) -> (DaemonHarness, FastF
         SigningKey::from_bytes(&[0x5d; 32]),
         SigningKey::from_bytes(&[0x5e; 32]),
         |state_path, _, fixture| {
-            let path = state_path.join(".ai/node/policies/bundle_staging.yaml");
+            let path = state_path.join(".ryeos/node/policies/bundle_staging.yaml");
             assert!(path.is_file(), "the profile wrote no bundle_staging member");
             let body = serde_yaml::to_string(&json!({
                 "schema": 1,
@@ -852,7 +959,7 @@ async fn the_caps_a_node_stages_under_are_the_ones_its_signed_policy_states() {
     let (a, a_fixture) = start_publisher().await;
     let publication = publish(&a, &a_fixture).await;
     let pull_request = json!({
-        "url": publication.url,
+        "source": publication.url,
         "node": format!("fp:{}", publication.node_fingerprint),
         "expect": publication.record_hash,
     });
@@ -870,7 +977,7 @@ async fn the_caps_a_node_stages_under_are_the_ones_its_signed_policy_states() {
         listed["staged"].as_array().unwrap().is_empty(),
         "{listed:#}"
     );
-    let area = tiny.state_path.join(".ai/state/bundle-staging");
+    let area = tiny.state_path.join(".ryeos/state/bundle-staging");
     let held: Vec<String> = std::fs::read_dir(&area)
         .map(|entries| {
             entries
@@ -895,4 +1002,44 @@ async fn the_caps_a_node_stages_under_are_the_ones_its_signed_policy_states() {
     let (status, staged) = service(&shipped, "service:bundle/pull", pull_request).await;
     assert_eq!(status, 200, "{staged:#}");
     assert_eq!(staged["result"]["status"], "staged", "{staged:#}");
+}
+
+/// A stage applied once its publication's signed offer window has closed is
+/// refused with its own code; the request is consumed and nothing is
+/// installed. The bundle is pulled again to go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stage_applied_after_its_offer_closed_is_refused_and_installs_nothing() {
+    // Wide enough for a slow runner to pull inside the window; the pull's
+    // timing is asserted, not assumed.
+    const WINDOW_SECS: u64 = 60;
+    // Past not_after by more than the clock's one-second resolution.
+    const MARGIN_SECS: u64 = 2;
+    let (a, a_fixture) = start_publisher().await;
+    let (mut b, _b_fixture) = start_puller().await;
+    let publication = publish_for(&a, &a_fixture, WINDOW_SECS).await;
+    let digest = pull(&b, &publication).await;
+    let staged_at = lillux::time::unix_secs_now();
+    assert!(
+        staged_at < publication.not_after_secs,
+        "the pull staged at {staged_at}, not before the offer's not_after {}: the runner was too slow for this test's window",
+        publication.not_after_secs
+    );
+
+    // Let the offer close: the apply runs after not_after.
+    let wake = publication.not_after_secs + MARGIN_SECS;
+    tokio::time::sleep(std::time::Duration::from_secs(
+        wake.saturating_sub(lillux::time::unix_secs_now()),
+    ))
+    .await;
+    assert!(lillux::time::unix_secs_now() > publication.not_after_secs);
+
+    let request = arguments(&b, BUNDLE, &digest);
+    let result = apply(&mut b, &request).await;
+    assert_eq!(result["outcome"], "refused", "{result:#}");
+    assert_eq!(result["code"], "publication_offer_expired", "{result:#}");
+    let detail = result["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains(&format!("`{BUNDLE}`")), "{result:#}");
+    assert!(detail.contains("pull it again"), "{result:#}");
+    let listed = listing(&b).await;
+    assert!(!is_installed(&listed, BUNDLE), "{listed:#}");
 }

@@ -35,6 +35,9 @@ pub enum SelectedRootClose {
 
 pub mod executor;
 pub(crate) mod resolved_config_cache;
+#[cfg(test)]
+#[path = "../../../../tests/support/rust_source_text.rs"]
+pub(crate) mod rust_source_text;
 pub mod structured_error;
 
 #[cfg(feature = "test-support")]

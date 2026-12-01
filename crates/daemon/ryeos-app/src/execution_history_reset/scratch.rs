@@ -157,7 +157,7 @@ fn is_inspections_file(name: &OsStr) -> bool {
 /// grammar: a name this repair leaves in place.
 pub(super) fn foreign_ledger_path(name: &OsStr) -> Option<String> {
     (!is_ledger_name(name))
-        .then(|| format!(".ai/node/{LEDGER_DIRECTORY}/{}", name.to_string_lossy()))
+        .then(|| format!(".ryeos/node/{LEDGER_DIRECTORY}/{}", name.to_string_lossy()))
 }
 
 /// The app-root-relative path of an inspections-parent name outside the
@@ -166,7 +166,7 @@ pub(super) fn foreign_inspections_path(name: &OsStr) -> Option<String> {
     let own = name.to_str().is_some_and(is_inspection_directory) || is_inspections_file(name);
     (!own).then(|| {
         format!(
-            ".ai/node/{INSPECTIONS_DIRECTORY}/{}",
+            ".ryeos/node/{INSPECTIONS_DIRECTORY}/{}",
             name.to_string_lossy()
         )
     })
@@ -380,7 +380,7 @@ pub fn repair_execution_history_scratch_locked(
 
     let node = lillux::PinnedDirectory::open(&config.app_root)?
         .context("app root is absent")?
-        .open_child_directory(OsStr::new(".ai"))?
+        .open_child_directory(OsStr::new(".ryeos"))?
         .map(|ai| ai.open_child_directory(OsStr::new("node")))
         .transpose()?
         .flatten();
@@ -474,7 +474,7 @@ pub fn inspect_execution_history_scratch(
             .map(|name| name.to_string_lossy().into_owned())
             .collect())
     };
-    let node = lillux::PinnedDirectory::open(&config.app_root.join(".ai").join("node"))?;
+    let node = lillux::PinnedDirectory::open(&config.app_root.join(".ryeos").join("node"))?;
     if let Some(node) = &node {
         if let Some(ledger) = node.open_child_directory(OsStr::new(LEDGER_DIRECTORY))? {
             inspection.ledger = read(&ledger)?;
@@ -533,7 +533,7 @@ mod tests {
             .unwrap();
         }
         for directory in [LEDGER_DIRECTORY, INSPECTIONS_DIRECTORY] {
-            let path = config.app_root.join(".ai/node").join(directory);
+            let path = config.app_root.join(".ryeos/node").join(directory);
             std::fs::create_dir_all(&path).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
@@ -572,11 +572,15 @@ mod tests {
         let node = node();
         let operation = "a".repeat(32);
         let active = "b".repeat(32);
-        let ledger = node.config.app_root.join(".ai/node").join(LEDGER_DIRECTORY);
+        let ledger = node
+            .config
+            .app_root
+            .join(".ryeos/node")
+            .join(LEDGER_DIRECTORY);
         let inspections = node
             .config
             .app_root
-            .join(".ai/node")
+            .join(".ryeos/node")
             .join(INSPECTIONS_DIRECTORY);
         let runtime = node.config.runtime_state_dir();
         let own_ledger = [
@@ -669,14 +673,18 @@ mod tests {
     fn scratch_repair_leaves_entries_of_the_wrong_kind_and_continues() {
         let node = node();
         let operation = "e".repeat(32);
-        let ledger = node.config.app_root.join(".ai/node").join(LEDGER_DIRECTORY);
+        let ledger = node
+            .config
+            .app_root
+            .join(".ryeos/node")
+            .join(LEDGER_DIRECTORY);
         let inspections = node
             .config
             .app_root
-            .join(".ai/node")
+            .join(".ryeos/node")
             .join(INSPECTIONS_DIRECTORY);
         let link = inspections.join(format!("inspection.{operation}.runtime"));
-        // The link names `.ai`, two levels above the inspections parent.
+        // The link names `.ryeos`, two levels above the inspections parent.
         lillux::PinnedDirectory::open(&inspections)
             .unwrap()
             .unwrap()
@@ -715,7 +723,7 @@ mod tests {
                 .is_symlink()
         );
         assert!(
-            node.config.app_root.join(".ai").is_dir(),
+            node.config.app_root.join(".ryeos").is_dir(),
             "the link's target is untouched"
         );
         assert_eq!(

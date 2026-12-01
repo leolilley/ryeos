@@ -508,6 +508,7 @@ impl StateStore {
         &self,
         thread_id: &str,
         provenance: ryeos_engine::isolation::IsolationLaunchProvenance,
+        admitted_policy_generation: &str,
     ) -> Result<()> {
         let _permit = self.acquire_write_permit()?;
         let g = self.lock()?;
@@ -516,7 +517,11 @@ impl StateStore {
             .runtime_db
             .get_runtime_info(thread_id)?
             .and_then(|info| info.launch_metadata)
-            .unwrap_or_default();
+            // A thread with no seeded metadata yet records the node's current
+            // generation, which the caller names.
+            .unwrap_or_else(|| {
+                crate::launch_metadata::RuntimeLaunchMetadata::admitted(admitted_policy_generation)
+            });
         metadata.isolation = Some(provenance);
         g.runtime_db.set_launch_metadata(thread_id, &metadata)
     }

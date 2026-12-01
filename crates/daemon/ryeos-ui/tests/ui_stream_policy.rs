@@ -69,7 +69,7 @@ fn policy(entries: Vec<Value>) -> Value {
 
 fn route(file: &str) -> ryeos_engine::route_raw::RawRouteSpec {
     let path = ryeos_engine::test_support::workspace_root()
-        .join("bundles/ryeos-ui/.ai/node/routes/ui/events")
+        .join("bundles/ryeos-ui/.ryeos/node/routes/ui/events")
         .join(file);
     serde_yaml::from_str(&std::fs::read_to_string(&path).expect("read shipped route"))
         .expect("parse shipped route")
@@ -145,6 +145,7 @@ fn create_thread(
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: upstream.map(str::to_owned),
             requested_by: Some(requested_by.to_string()),
+            backend_kind: None,
             project_root: None,
             project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
             base_project_snapshot_hash: None,

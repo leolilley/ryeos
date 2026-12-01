@@ -14,7 +14,7 @@ destination=$2
   printf '%s\n' 'repository and destination coordinates must be absolute' >&2
   exit 64
 }
-[[ -d $populated_repository/bundles/.ai ]] || {
+[[ -d $populated_repository/bundles/.ryeos ]] || {
   printf 'populated repository has no Bundle source root: %s\n' "$populated_repository" >&2
   exit 66
 }
@@ -27,16 +27,16 @@ destination=$2
   exit 73
 }
 
-policy=$populated_repository/bundles/environment-qualification/.ai/config/test/runtime-qualification.yaml
-verifier=$populated_repository/bundles/environment-qualification/.ai/tools/test/verify-runtime.yaml
-worker=$populated_repository/bundles/codex/.ai/workers/fixture/hosted.yaml
-enrollment_worker=$populated_repository/bundles/codex/.ai/workers/fixture/enrollment.yaml
-login=$populated_repository/bundles/codex/.ai/worker-executions/fixture/login.yaml
-session=$populated_repository/bundles/codex/.ai/worker-executions/fixture/session.yaml
+policy=$populated_repository/bundles/environment-qualification/.ryeos/config/test/runtime-qualification.yaml
+verifier=$populated_repository/bundles/environment-qualification/.ryeos/tools/test/verify-runtime.yaml
+worker=$populated_repository/bundles/codex/.ryeos/workers/fixture/hosted.yaml
+enrollment_worker=$populated_repository/bundles/codex/.ryeos/workers/fixture/enrollment.yaml
+login=$populated_repository/bundles/codex/.ryeos/worker-executions/fixture/login.yaml
+session=$populated_repository/bundles/codex/.ryeos/worker-executions/fixture/session.yaml
 # Do not silently retain predecessor copies in another Bundle: that would
 # create competing canonical definitions and preserve the invalid binary edge.
 for relative in workers/fixture worker-executions/fixture; do
-  [[ ! -e $populated_repository/bundles/environment-qualification/.ai/$relative ]] || {
+  [[ ! -e $populated_repository/bundles/environment-qualification/.ryeos/$relative ]] || {
     printf 'stale fixed-fixture definition remains in environment-qualification: %s\n' "$relative" >&2
     exit 65
   }
@@ -59,15 +59,15 @@ fi
 # shellcheck source=scripts/pkg/bundle-sets.sh
 source "$populated_repository/scripts/pkg/bundle-sets.sh"
 /usr/bin/mkdir -p -- "$destination"
-/usr/bin/cp -a -- "$populated_repository/bundles/.ai" "$destination/.ai"
+/usr/bin/cp -a -- "$populated_repository/bundles/.ryeos" "$destination/.ryeos"
 while IFS= read -r bundle_name; do
   bundle=$populated_repository/bundles/$bundle_name
-  [[ -d $bundle/.ai ]] || {
+  [[ -d $bundle/.ryeos ]] || {
     printf 'populated development-set Bundle is missing: %s\n' "$bundle" >&2
     exit 66
   }
   /usr/bin/mkdir -p -- "$destination/$bundle_name"
-  /usr/bin/cp -a -- "$bundle/.ai" "$destination/$bundle_name/.ai"
+  /usr/bin/cp -a -- "$bundle/.ryeos" "$destination/$bundle_name/.ryeos"
   if [[ -f $bundle/PUBLISHER_TRUST.toml ]]; then
     /usr/bin/cp -a -- "$bundle/PUBLISHER_TRUST.toml" \
       "$destination/$bundle_name/PUBLISHER_TRUST.toml"

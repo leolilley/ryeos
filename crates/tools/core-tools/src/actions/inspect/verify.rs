@@ -324,12 +324,12 @@ mod tests {
         assert_eq!(scalar.into_targets().unwrap().0, ["tool:two"]);
 
         let batch: VerifyParams = serde_json::from_value(serde_json::json!({
-            "item_refs": ["tool:three", ".ai/tools/four.yaml"]
+            "item_refs": ["tool:three", ".ryeos/tools/four.yaml"]
         }))
         .unwrap();
         assert_eq!(
             batch.into_targets().unwrap().0,
-            ["tool:three", ".ai/tools/four.yaml"]
+            ["tool:three", ".ryeos/tools/four.yaml"]
         );
     }
 
@@ -380,7 +380,7 @@ mod tests {
             normalize_target("tool:one", None, &engine).unwrap(),
             "tool:one"
         );
-        let error = normalize_target(".ai/tools/one.yaml", None, &engine).unwrap_err();
+        let error = normalize_target(".ryeos/tools/one.yaml", None, &engine).unwrap_err();
         assert!(error.to_string().contains("requires a project"));
     }
 }

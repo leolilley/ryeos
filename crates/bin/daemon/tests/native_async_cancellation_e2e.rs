@@ -55,7 +55,7 @@ fn synth_project_with_async_tool(native_async_yaml: &str) -> PathBuf {
             .replace([':', ' ', '\n', '"', '{', '}'], "_")
             .trim_matches('_'),
     );
-    let tools_dir = project_dir.join(".ai").join("tools");
+    let tools_dir = project_dir.join(".ryeos").join("tools");
     let runtime_dir = tools_dir.join("local_async_runtime");
     fs::create_dir_all(&runtime_dir).unwrap();
 
@@ -92,7 +92,7 @@ description: "native_async demo"
 /// execution config.
 fn synth_project_with_plain_tool() -> PathBuf {
     let project_dir = unique_project_dir("plain");
-    let tools_dir = project_dir.join(".ai").join("tools");
+    let tools_dir = project_dir.join(".ryeos").join("tools");
     let runtime_dir = tools_dir.join("local_plain_runtime");
     fs::create_dir_all(&runtime_dir).unwrap();
     fs::write(
@@ -123,7 +123,7 @@ fn build_engine_against_bundle() -> Engine {
     let trust_store = ryeosd::test_support::fixture_trust_store();
 
     let bundle_root = workspace_root().join("bundles/core");
-    let kinds_dir = bundle_root.join(".ai/node/engine/kinds");
+    let kinds_dir = bundle_root.join(".ryeos/node/engine/kinds");
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store).expect("kinds load");
 
     let (parser_tools, _dups) =
@@ -222,7 +222,10 @@ fn subprocess_without_native_async_records_execution_config_stop_policy() {
         spec.execution.cancellation_mode,
         Some(CancellationMode::Graceful { grace_secs: 5 })
     );
-    let metadata = RuntimeLaunchMetadata::from_spec(&spec);
+    let metadata = RuntimeLaunchMetadata::from_spec(
+        &spec,
+        ryeos_app::launch_metadata::TEST_ADMITTED_POLICY_GENERATION,
+    );
     assert_eq!(
         metadata.cancellation_mode,
         Some(CancellationMode::Graceful { grace_secs: 5 })
@@ -310,7 +313,10 @@ fn launch_metadata_from_spec_carries_cancellation_mode() {
             ..Default::default()
         },
     };
-    let metadata = RuntimeLaunchMetadata::from_spec(&spec);
+    let metadata = RuntimeLaunchMetadata::from_spec(
+        &spec,
+        ryeos_app::launch_metadata::TEST_ADMITTED_POLICY_GENERATION,
+    );
     assert_eq!(
         metadata.cancellation_mode,
         Some(CancellationMode::Graceful { grace_secs: 9 })

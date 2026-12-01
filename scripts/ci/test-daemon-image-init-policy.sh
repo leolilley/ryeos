@@ -110,7 +110,7 @@ for path in "$root"/Dockerfile*; do
     if ! grep -Fq './scripts/populate-bundles.sh' <<<"$instructions"; then
         continue
     fi
-    if ! grep -Eqi '^run apt-get .* install .* python3-cryptography([[:space:]]|$)' <<<"$instructions"; then
+    if ! grep -Eqi '^run .*apt-get .*install .* python3-cryptography([[:space:]]|$)' <<<"$instructions"; then
         echo "$(basename "$path") publishes bundles without the signed payload verifier's Python dependency" >&2
         exit 1
     fi
@@ -410,7 +410,7 @@ fi
     unset RYEOS_INIT_NODE_PROFILE
     unset RYEOS_RESET_NODE_POLICY_GENERATION
     unset RYEOS_EXECUTION_HISTORY_SCHEMA_CUT
-    mkdir -p "$policy_test_root/.ai/node/policies"
+    mkdir -p "$policy_test_root/.ryeos/node/policies"
     if build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' >/dev/null 2>&1; then
         echo "entrypoint accepted an absent node init profile" >&2
         exit 1
@@ -437,7 +437,7 @@ fi
     fi
     RYEOS_SUBSTRATE_PROTOCOL=1
     substrate_args="--substrate-image-digest sha256:$(printf '1%.0s' {1..64}) --substrate-protocol 1"
-    rm -rf "$policy_test_root/.ai"
+    rm -rf "$policy_test_root/.ryeos"
     # The profile is never passed without a declared host class.
     unset RYEOS_INIT_HOST_CLASS
     if build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' >/dev/null 2>&1; then
@@ -450,14 +450,14 @@ fi
 
     # A present generation is preserved. Even a malformed occupant takes this
     # path so real RyeOS rejects it instead of silently falling back to seed.
-    mkdir -p "$policy_test_root/.ai/node/policies"
+    mkdir -p "$policy_test_root/.ryeos/node/policies"
     build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' >/dev/null
     [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
 
     # A declared class that differs from the recorded one is warned about
     # plainly; the same class, or no record, is silent.
     printf '{\n  "schema": "ryeos/substrate-identity/v2",\n  "host_class": "local"\n}\n' \
-        > "$policy_test_root/.ai/node/substrate-identity.json"
+        > "$policy_test_root/.ryeos/node/substrate-identity.json"
     changed="$(build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' 2>&1 >/dev/null)"
     grep -Fq 'warning: RYEOS_INIT_HOST_CLASS is hosted, but this node was initialized under host class local' <<<"$changed"
     RYEOS_INIT_HOST_CLASS=local
@@ -467,7 +467,7 @@ fi
         exit 1
     fi
     RYEOS_INIT_HOST_CLASS=hosted
-    rm "$policy_test_root/.ai/node/substrate-identity.json"
+    rm "$policy_test_root/.ryeos/node/substrate-identity.json"
     unrecorded="$(build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' 2>&1 >/dev/null)"
     if grep -Fq 'warning:' <<<"$unrecorded"; then
         echo "entrypoint warned about an unchanged or unrecorded host class" >&2
@@ -499,8 +499,8 @@ fi
     build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' >/dev/null
     [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
     RYEOS_INIT_HOST_CLASS=hosted
-    rm -rf "$policy_test_root/.ai/node/policies"
-    : > "$policy_test_root/.ai/node/policies"
+    rm -rf "$policy_test_root/.ryeos/node/policies"
+    : > "$policy_test_root/.ryeos/node/policies"
     build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' >/dev/null
     [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]
 
@@ -587,17 +587,17 @@ fi
     # re-seeded because its bundle directory is missing; an identity alone is
     # what an init that died early leaves, and is seeded again.
     fresh_root="$policy_test_root/fresh-root"
-    mkdir -p "$fresh_root/.ai/node/identity"
-    : > "$fresh_root/.ai/node/identity/private_key.pem"
+    mkdir -p "$fresh_root/.ryeos/node/identity"
+    : > "$fresh_root/.ryeos/node/identity/private_key.pem"
     require_fresh_app_root "$fresh_root"
-    mkdir -p "$fresh_root/.ai/node/policies"
+    mkdir -p "$fresh_root/.ryeos/node/policies"
     if require_fresh_app_root "$fresh_root" >/dev/null 2>&1; then
         echo "entrypoint re-seeded an app root holding a policy generation" >&2
         exit 1
     fi
-    rm -rf "$fresh_root/.ai/node/policies"
-    mkdir -p "$fresh_root/.ai/config/onboarding"
-    : > "$fresh_root/.ai/config/onboarding/init-completion.json"
+    rm -rf "$fresh_root/.ryeos/node/policies"
+    mkdir -p "$fresh_root/.ryeos/config/onboarding"
+    : > "$fresh_root/.ryeos/config/onboarding/init-completion.json"
     if require_fresh_app_root "$fresh_root" >/dev/null 2>&1; then
         echo "entrypoint re-seeded an app root holding a completed init" >&2
         exit 1
@@ -607,9 +607,9 @@ fi
     # The platform's offline-operation request is copied into the inbox of an
     # initialized node, once, by the digest of its bytes, and decided nowhere.
     offline_root="$policy_test_root/offline-root"
-    mkdir -p "$offline_root/.ai/node/identity" "$offline_root/.ai/state"
-    : > "$offline_root/.ai/node/identity/private_key.pem"
-    offline_inbox="$offline_root/.ai/state/offline-operations/inbox"
+    mkdir -p "$offline_root/.ryeos/node/identity" "$offline_root/.ryeos/state"
+    : > "$offline_root/.ryeos/node/identity/private_key.pem"
+    offline_inbox="$offline_root/.ryeos/state/offline-operations/inbox"
     printf '{"body":{},"signature":"x"}' > "$policy_test_root/request.json"
     request_digest="$(sha256sum "$policy_test_root/request.json" | cut -d' ' -f1)"
     mkdir -p "$policy_test_root/inputs"
@@ -632,11 +632,11 @@ fi
     [[ -z "$(ls -A "$offline_inbox")" ]]
     # A base64 value is accepted, a link and an oversized file are not, and a
     # failure never stops the start.
-    rm -rf "$offline_root/.ai/state/offline-operations"
+    rm -rf "$offline_root/.ryeos/state/offline-operations"
     RYEOS_OFFLINE_OPERATION_REQUEST="$(base64 -w0 < "$policy_test_root/request.json")" \
         deliver_offline_operation_request "$offline_root" >/dev/null
     [[ -f "$offline_inbox/$request_digest.json" ]]
-    rm -rf "$offline_root/.ai/state/offline-operations"
+    rm -rf "$offline_root/.ryeos/state/offline-operations"
     ln -s "$policy_test_root/request.json" "$policy_test_root/request-link.json"
     RYEOS_OFFLINE_OPERATION_REQUEST="$policy_test_root/request-link.json" \
         deliver_offline_operation_request "$offline_root" >/dev/null 2>&1
@@ -646,10 +646,10 @@ fi
         deliver_offline_operation_request "$offline_root" >/dev/null 2>&1
     [[ -z "$(ls -A "$offline_inbox")" ]]
     # A node that is not initialized receives nothing.
-    rm -rf "$offline_root/.ai/node" "$offline_root/.ai/state/offline-operations"
+    rm -rf "$offline_root/.ryeos/node" "$offline_root/.ryeos/state/offline-operations"
     RYEOS_OFFLINE_OPERATION_REQUEST="$policy_test_root/request.json" \
         deliver_offline_operation_request "$offline_root" >/dev/null 2>&1
-    [[ ! -e "$offline_root/.ai/state/offline-operations" ]]
+    [[ ! -e "$offline_root/.ryeos/state/offline-operations" ]]
     rm -rf "$offline_root"
 
     # The daemon consumes the create-once endpoint from config.yaml; ordinary
@@ -675,8 +675,8 @@ fi
     unset RYEOS_HOST_RUNTIME_BINDING
     # A recorded restart inhibition paces the start ryeosd will refuse.
     [[ "$(restart_inhibition_hold_seconds "$policy_test_root")" == 0 ]]
-    mkdir -p "$policy_test_root/.ai/state"
-    : > "$policy_test_root/.ai/state/restart-inhibited.json"
+    mkdir -p "$policy_test_root/.ryeos/state"
+    : > "$policy_test_root/.ryeos/state/restart-inhibited.json"
     [[ "$(restart_inhibition_hold_seconds "$policy_test_root")" == "$RESTART_INHIBITED_HOLD_SECONDS" ]]
 
     # The operator hold changes nothing unless the value is exactly 1, and
@@ -696,7 +696,7 @@ fi
     RYEOS_OPERATOR_HOLD=1
     operator_hold_requested
     OPERATOR_HOLD_POLL_SECONDS=1
-    hold_marker="$policy_test_root/.ai/state/operator-hold-released"
+    hold_marker="$policy_test_root/.ryeos/state/operator-hold-released"
     rm -f "$hold_marker"
     (sleep 3; : > "$hold_marker") &
     hold_release_pid=$!
@@ -1043,7 +1043,7 @@ fi
     exit 1
 }
 
-# Only signed items ship inside a bundle's .ai/ tree; drafts live under
+# Only signed items ship inside a bundle's .ryeos/ tree; drafts live under
 # authoring/ until they can be admitted. The check reads the authored tree
 # (tracked files), not the objects/, refs/ and bin/ outputs a local populate
 # leaves there. No file may be marked UNSIGNED, and every file must carry a
@@ -1061,12 +1061,12 @@ shipped_bundle_tree_violations() {
             continue
         fi
         case "/$path/" in
-            */lib/* | */__pycache__/* | */.ai/manifest.source.yaml/) continue ;;
-            */.ai/pictures/blobs/*) continue ;;
+            */lib/* | */__pycache__/* | */.ryeos/manifest.source.yaml/) continue ;;
+            */.ryeos/pictures/blobs/*) continue ;;
         esac
         grep -Fq 'ryeos:signed:' <<<"$(head -n 2 -- "$tree_root/$path")" ||
             printf '%s: no signature line\n' "$path"
-    done < <(git -C "$tree_root" ls-files -z -- ':(glob)bundles/*/.ai/**')
+    done < <(git -C "$tree_root" ls-files -z -- ':(glob)bundles/*/.ryeos/**')
 }
 
 (
@@ -1087,27 +1087,27 @@ shipped_bundle_tree_violations() {
         git -C "$fixture" rm -q -f -- "$1"
     }
 
-    fixture_file bundles/x/.ai/manifest.source.yaml 'name: x\n'
-    fixture_file bundles/x/.ai/config/x/item.yaml '# ryeos:signed:fixture\ncategory: x\n'
-    fixture_file bundles/x/.ai/tools/x/run/lib/helper.py 'VALUE = 1\n'
-    fixture_file bundles/x/.ai/pictures/blobs/aa.webp 'RIFFfixture\n'
+    fixture_file bundles/x/.ryeos/manifest.source.yaml 'name: x\n'
+    fixture_file bundles/x/.ryeos/config/x/item.yaml '# ryeos:signed:fixture\ncategory: x\n'
+    fixture_file bundles/x/.ryeos/tools/x/run/lib/helper.py 'VALUE = 1\n'
+    fixture_file bundles/x/.ryeos/pictures/blobs/aa.webp 'RIFFfixture\n'
     fixture_file bundles/x/authoring/drafts/config/x/draft.yaml '# UNSIGNED DRAFT: fixture\ncategory: x\n'
-    mkdir -p "$fixture/bundles/x/.ai/objects/aa"
-    printf 'populated output\n' >"$fixture/bundles/x/.ai/objects/aa/object"
+    mkdir -p "$fixture/bundles/x/.ryeos/objects/aa"
+    printf 'populated output\n' >"$fixture/bundles/x/.ryeos/objects/aa/object"
     [[ -z "$(shipped_bundle_tree_violations "$fixture")" ]] || {
-        echo "signed items, support files, drafts outside .ai/ and untracked outputs must pass" >&2
+        echo "signed items, support files, drafts outside .ryeos/ and untracked outputs must pass" >&2
         exit 1
     }
 
-    expect_violation bundles/x/.ai/config/x/draft-header.yaml \
+    expect_violation bundles/x/.ryeos/config/x/draft-header.yaml \
         '# UNSIGNED DRAFT: fixture\ncategory: x\n' 'marked UNSIGNED'
-    expect_violation bundles/x/.ai/config/x/draft-description.yaml \
+    expect_violation bundles/x/.ryeos/config/x/draft-description.yaml \
         '# ryeos:signed:fixture\ndescription: UNSIGNED fixture\n' 'marked UNSIGNED'
-    expect_violation bundles/x/.ai/tools/x/run/lib/draft.py \
+    expect_violation bundles/x/.ryeos/tools/x/run/lib/draft.py \
         '# UNSIGNED DRAFT: fixture\n' 'marked UNSIGNED'
-    expect_violation bundles/x/.ai/graphs/x/plain.yaml 'category: x\n' 'no signature line'
-    expect_violation bundles/x/.ai/pictures/ryeos/plain.yaml 'category: x\n' 'no signature line'
-    expect_violation bundles/x/.ai/tools/x/run/tool.py \
+    expect_violation bundles/x/.ryeos/graphs/x/plain.yaml 'category: x\n' 'no signature line'
+    expect_violation bundles/x/.ryeos/pictures/ryeos/plain.yaml 'category: x\n' 'no signature line'
+    expect_violation bundles/x/.ryeos/tools/x/run/tool.py \
         'print(1)\nprint(2)\n# ryeos:signed:fixture\n' 'no signature line'
 )
 

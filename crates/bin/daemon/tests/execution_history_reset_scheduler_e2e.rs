@@ -577,7 +577,7 @@ fn node_schedules_dir(h: &DaemonHarness) -> PathBuf {
 }
 
 /// Every runtime or node-configuration entry that holds scheduler state. The
-/// `.ai/node/schedules` name counts whatever it is, even an empty directory:
+/// `.ryeos/node/schedules` name counts whatever it is, even an empty directory:
 /// a Core node never creates one, so only a case that plants it may expect
 /// it, and then only alone.
 fn scheduler_state_entries(h: &DaemonHarness) -> Result<Vec<PathBuf>> {
@@ -708,7 +708,7 @@ fn assert_names_remedy(refusal: &str, cause: &str) {
     );
     for step in [
         "from a scheduling-enabled build whose --source holds the scheduling bundle",
-        ".ai/node/substrate-identity.json",
+        ".ryeos/node/substrate-identity.json",
         "`ryeos node reset policy-generation --node-profile core-scheduling --host-class <host-class> --source <source> --confirm`",
         "A hosted container follows the same steps from a shell",
         "`ryeos scheduler deregister <schedule_id>`",
@@ -759,7 +759,7 @@ async fn core_only_reset_refuses_stale_scheduler_state_with_remedy() -> Result<(
     Ok(())
 }
 
-/// Earlier scheduling builds created `.ai/node/schedules` even with no
+/// Earlier scheduling builds created `.ryeos/node/schedules` even with no
 /// declarations, and deregistering every schedule leaves it behind empty. An
 /// empty directory holds no schedule source: the Core reset completes, leaves
 /// the directory as it was, and the daemon reaches readiness afterwards.
@@ -800,7 +800,7 @@ async fn core_only_reset_accepts_an_empty_node_schedules_directory() -> Result<(
     Ok(())
 }
 
-/// A signed schedule source left in `.ai/node/schedules` on a Core node refuses
+/// A signed schedule source left in `.ryeos/node/schedules` on a Core node refuses
 /// the reset with the shared remedy, and the source stays byte-for-byte and
 /// inode-for-inode untouched.
 #[tokio::test(flavor = "multi_thread")]
@@ -881,7 +881,7 @@ async fn switch_node_profile(h: &DaemonHarness, profile: &str) -> Result<String>
     let source = authored.path().to_path_buf();
     // The remedy uses the host class the node recorded at initialization.
     let substrate: serde_json::Value = serde_json::from_slice(&std::fs::read(
-        h.state_path.join(".ai/node/substrate-identity.json"),
+        h.state_path.join(".ryeos/node/substrate-identity.json"),
     )?)?;
     let host_class = substrate["host_class"]
         .as_str()
@@ -916,7 +916,7 @@ async fn switch_node_profile(h: &DaemonHarness, profile: &str) -> Result<String>
 /// resetting from the scheduling-enabled build and switching back to the
 /// `core` profile (which removes the scheduling bundle) leaves a Core node
 /// that reaches readiness with no scheduler state. The only survivor is the
-/// empty `.ai/node/schedules` directory deregistration leaves, which holds
+/// empty `.ryeos/node/schedules` directory deregistration leaves, which holds
 /// no schedule source.
 #[tokio::test(flavor = "multi_thread")]
 async fn scheduling_node_follows_the_remedy_to_a_ready_core_node() -> Result<()> {
@@ -925,7 +925,7 @@ async fn scheduling_node_follows_the_remedy_to_a_ready_core_node() -> Result<()>
     switch_node_profile(&h, "core-scheduling").await?;
     anyhow::ensure!(
         h.state_path
-            .join(".ai/node/bundles/scheduling.yaml")
+            .join(".ryeos/node/bundles/scheduling.yaml")
             .is_file(),
         "the core-scheduling profile must register the scheduling bundle"
     );
@@ -1056,7 +1056,10 @@ async fn scheduling_node_follows_the_remedy_to_a_ready_core_node() -> Result<()>
     // Remedy: switch back to the Core profile, which removes the scheduling
     // bundle; the node is Core again.
     switch_node_profile(&h, "core").await?;
-    for removed in [".ai/node/bundles/scheduling.yaml", ".ai/bundles/scheduling"] {
+    for removed in [
+        ".ryeos/node/bundles/scheduling.yaml",
+        ".ryeos/bundles/scheduling",
+    ] {
         anyhow::ensure!(
             std::fs::symlink_metadata(h.state_path.join(removed)).is_err(),
             "the core profile must remove the scheduling bundle's {removed}"
@@ -1301,6 +1304,113 @@ async fn a_node_crosses_a_runtime_epoch_cut_and_an_operational_schema_cut_togeth
     anyhow::ensure!(
         runtime.join(marker).is_file() && runtime.join(operational).is_file(),
         "the first start after the cut must create a fresh Operational store"
+    );
+    Ok(())
+}
+
+/// The control-directory epoch cut (149 to 150) through the real CLI: a node that ran a
+/// thread under epoch 149 is reset, the old thread is gone, and GC passes
+/// online (`ryeos maintenance gc`) and offline (`ryeosd run-service`) over
+/// what remains, so no history walker meets the superseded thread snapshot,
+/// worker restore or launch capsule schemas. Reaching the old thread again
+/// answers not found.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> Result<()> {
+    let (mut h, _fixture) = DaemonHarness::start_fast_core_only_prepared().await?;
+    // A real thread under epoch 149: a core tool launched and run to its end.
+    let (status, body) = h
+        .post_json(
+            "/execute/launch",
+            serde_json::json!({
+                "item_ref": "tool:ryeos/core/identity/public_key",
+                "launch_id": "L-0123456789abcdef0123456789abc161",
+                "ref_bindings": {},
+                "project_path": null,
+                "parameters": {},
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                    ryeos_app::execution_policy::ExecutionResponse::Accepted,
+                ),
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::ACCEPTED,
+        "launch before the cut: {status} {body}"
+    );
+    let old_thread = body["thread_id"]
+        .as_str()
+        .context("the launch returned no thread id")?
+        .to_owned();
+    let timer = lillux::time::MonotonicTimer::start();
+    loop {
+        let thread = h.get_thread(&old_thread).await?;
+        let terminal = thread
+            .as_ref()
+            .and_then(|thread| thread["thread"]["status"].as_str())
+            .is_some_and(|status| {
+                matches!(status, "completed" | "failed" | "cancelled" | "killed")
+            });
+        if terminal {
+            break;
+        }
+        anyhow::ensure!(
+            timer.elapsed() < lillux::time::Duration::from_secs(60),
+            "the thread before the cut never ended: {thread:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    h.stop_gracefully().await?;
+
+    let runtime = runtime_dir(&h);
+    let current_epoch = ryeos_app::runtime_db::RuntimeDb::current_operator_schema_epoch();
+    anyhow::ensure!(
+        current_epoch == 150,
+        "this cut moves the runtime epoch to 150"
+    );
+    stamp_predecessor(
+        &runtime.join("runtime.sqlite3"),
+        SQLITE_HEADER_APPLICATION_ID,
+        |id| (id & !0xff) | (current_epoch - 1),
+    )?;
+
+    let report = reset_to_completion(&h).await?;
+    assert_eq!(report["performed"], true, "{report}");
+
+    // Offline GC on the stopped node, then online GC once it is up again.
+    // Offline GC on the stopped node: the daemon binary runs the service
+    // standalone, as the CLI's offline dispatch does.
+    let offline = tokio::process::Command::new(common::ryeosd_binary())
+        .arg("--app-root")
+        .arg(&h.state_path)
+        .args(["run-service", "service:maintenance/gc", "--params", "{}"])
+        .env("RYEOS_APP_ROOT", &h.state_path)
+        .env("HOME", h.user_space.path())
+        .env(
+            "RUST_MIN_STACK",
+            std::env::var_os("RUST_MIN_STACK").unwrap_or_else(|| "4194304".into()),
+        )
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .context("spawn ryeosd run-service maintenance/gc on the stopped node")?;
+    anyhow::ensure!(
+        offline.status.success(),
+        "offline GC after the cut failed: {}{}",
+        String::from_utf8_lossy(&offline.stdout),
+        String::from_utf8_lossy(&offline.stderr)
+    );
+    h.respawn_with(|_| {}).await?;
+    let (status, body) = h
+        .post_execute("service:maintenance/gc", ".", serde_json::json!({}))
+        .await?;
+    anyhow::ensure!(
+        status.is_success(),
+        "online GC after the cut: {status} {body}"
+    );
+    anyhow::ensure!(
+        h.get_thread(&old_thread).await?.is_none(),
+        "the thread of the superseded epoch is gone after the cut"
     );
     Ok(())
 }

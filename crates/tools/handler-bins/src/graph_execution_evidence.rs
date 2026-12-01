@@ -550,7 +550,7 @@ mod tests {
     fn program() -> ExecutionEvidenceProgramWire {
         let composed: Value = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../tests/e2e/environment-products/unknown-output/bundle-overlay/.ai/graphs/test/verify-dynamic-products.yaml"
+            "/../../../tests/e2e/environment-products/unknown-output/bundle-overlay/.ryeos/graphs/test/verify-dynamic-products.yaml"
         )))
         .unwrap();
         let caps = composed["requires"]["capabilities"]["declared"].clone();

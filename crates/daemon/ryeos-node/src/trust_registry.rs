@@ -1,7 +1,7 @@
 //! The only writer of the node signer registry.
 //!
-//! Records live in `<app_root>/.ai/node/trust/signers/<fingerprint>.yaml` and
-//! key events in `<app_root>/.ai/node/trust/events/`. Every file is signed
+//! Records live in `<app_root>/.ryeos/node/trust/signers/<fingerprint>.yaml` and
+//! key events in `<app_root>/.ryeos/node/trust/events/`. Every file is signed
 //! with the node key. A caller proves it holds the node state lock by passing
 //! it; nothing else in the process writes these directories.
 //!
@@ -441,6 +441,25 @@ pub fn apply_change(
     write_steps(app_root, actor, view, steps)
 }
 
+/// [`apply_change`], running `before_write` once the change is known to be
+/// valid and before any record or event is written. A refused change runs
+/// nothing; a change that writes nothing (already in force) still runs it,
+/// so an effect that `before_write` completes converges on rerun.
+pub fn apply_change_with<T>(
+    app_root: &Path,
+    _lock: &StateLock,
+    actor: &Actor<'_>,
+    change: &Change,
+    before_write: impl FnOnce() -> Result<T>,
+) -> Result<(Outcome, T)> {
+    let view = load_view(app_root)?;
+    let node_key = load_node_verifying_key(app_root)?;
+    let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
+    let steps = plan(change, &view.records, &node_fingerprint)?;
+    let effect = before_write()?;
+    Ok((write_steps(app_root, actor, view, steps)?, effect))
+}
+
 /// Record the signers a fresh or re-run `ryeos init` pins. Existing records
 /// for the same key are kept as they are; a revoked key is refused.
 pub fn record_init_signers(
@@ -567,7 +586,7 @@ mod tests {
     fn node_setup() -> (tempfile::TempDir, SigningKey) {
         use base64::Engine as _;
         let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join(".ai/node/identity");
+        let dir = root.path().join(".ryeos/node/identity");
         std::fs::create_dir_all(&dir).unwrap();
         let node = lillux::crypto::create_signing_key(&dir.join("private_key.pem")).unwrap();
         let node_vk = node.verifying_key();

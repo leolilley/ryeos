@@ -2629,7 +2629,7 @@ mod tests {
         let new = store_project_file(&cas, b"new");
         let secret = store_project_file(&cas, b"key");
         let base = make_tree(&[("ok.txt", &old)]);
-        let result = make_tree(&[("ok.txt", &new), (".ai/node/identity/key", &secret)]);
+        let result = make_tree(&[("ok.txt", &new), (".ryeos/node/identity/key", &secret)]);
 
         let error = apply_tree_diff(&cas, root, &base, &result, &[7_u8; 32])
             .await
@@ -2638,14 +2638,14 @@ mod tests {
             PullResultsError::LocalConflicts { conflicts, .. } => assert_eq!(
                 conflicts,
                 vec![ApplyConflict {
-                    path: ".ai/node/identity/key".to_owned(),
+                    path: ".ryeos/node/identity/key".to_owned(),
                     reason: ApplyConflictReason::ProtectedPath,
                 }]
             ),
             other => panic!("expected LocalConflicts, got {other:?}"),
         }
         assert_eq!(std::fs::read_to_string(root.join("ok.txt")).unwrap(), "old");
-        assert!(!root.join(".ai").exists());
+        assert!(!root.join(".ryeos").exists());
 
         for bad in ["../escape.txt", "/abs.txt", "a/../b.txt"] {
             let result = make_tree(&[(bad, &new)]);

@@ -1349,6 +1349,7 @@ pub async fn reconcile_active_threads_after_latched_stop(
 ) -> Result<ActiveThreadReconcileReport> {
     let report = reconcile_active_threads_inner(state, ActiveReconcileMode::Startup, latched).await;
     mirror_process_quarantine_report(state);
+    mirror_detached_birth_refusal_report(state);
     report
 }
 
@@ -1357,6 +1358,7 @@ pub async fn reconcile_active_threads_after_latched_stop(
 pub async fn reconcile_live_threads(state: &AppState) -> Result<ActiveThreadReconcileReport> {
     let report = reconcile_active_threads_inner(state, ActiveReconcileMode::Live, None).await;
     mirror_process_quarantine_report(state);
+    mirror_detached_birth_refusal_report(state);
     report
 }
 
@@ -1377,6 +1379,27 @@ fn mirror_process_quarantine_report(state: &AppState) {
         tracing::warn!(
             error = %format!("{error:#}"),
             "failed to mirror the process quarantine report for node doctor"
+        );
+    }
+}
+
+/// Mirror the detached reservations kept with a birth refusal into the report
+/// `ryeos node doctor` reads offline. Best effort: the rows stay the
+/// authority, and a failed mirror only leaves the doctor's view stale.
+pub(crate) fn mirror_detached_birth_refusal_report(state: &AppState) {
+    let mirrored = state
+        .state_store
+        .runtime_action_intents()
+        .and_then(|intents| {
+            ryeos_app::detached_birth_refusal_report::write_report(
+                &state.config.runtime_root().state(),
+                ryeos_app::detached_birth_refusal_report::refusals_of(&intents),
+            )
+        });
+    if let Err(error) = mirrored {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "failed to mirror the detached birth refusal report for node doctor"
         );
     }
 }
@@ -3927,6 +3950,17 @@ fn repair_root_runtime_action_links(state: &AppState) -> Result<()> {
                                 error = %error,
                                 "detached child not born: its project root is no longer admitted"
                             );
+                            if let Err(error) = state.state_store.set_runtime_action_birth_refusal(
+                                &intent.operation_id,
+                                &intent.child_thread_id,
+                                ryeos_executor::execution::runner::RESUME_PROJECT_NOT_ADMITTED,
+                            ) {
+                                tracing::error!(
+                                    operation_id = %intent.operation_id,
+                                    error = %error,
+                                    "could not store the detached birth refusal"
+                                );
+                            }
                             continue;
                         }
                         Err(error) => return Err(error),
@@ -3972,16 +4006,24 @@ fn repair_root_runtime_action_links(state: &AppState) -> Result<()> {
         if inherited_stop.is_some() {
             continue;
         }
-        if child.status == ryeos_state::objects::ThreadStatus::Created.as_str()
+        let unlaunched = child.status == ryeos_state::objects::ThreadStatus::Created.as_str()
             && child.runtime.process_identity.is_none()
             && state
                 .state_store
                 .get_launch_claim(&intent.child_thread_id)?
-                .is_none()
-            && !state
+                .is_none();
+        if unlaunched
+            && state
                 .state_store
                 .launch_window_is_cancelled(&intent.child_thread_id)?
         {
+            // A tombstoned, never-launched child is settled with the cause
+            // the durable facts give, never relaunched and never left
+            // `created`.
+            ryeos_app::cascade::settle_tombstoned_member(state, &intent.child_thread_id)?;
+            continue;
+        }
+        if unlaunched {
             let window = state
                 .state_store
                 .get_launch_metadata(&intent.child_thread_id)?
@@ -4656,7 +4698,8 @@ pub enum FollowReconcileAction {
 ///   native resume instead, so it is left alone.
 /// - `waiting` + child chain already terminal-but-unrecorded: the crash window
 ///   between finalize-persist and `record_follow_child_terminal`. Recovered via
-///   `recover_terminal_follow_child` (degraded envelope) → `ready` → resume.
+///   `recover_terminal_follow_child` (the persisted canonical envelope, degraded
+///   only when the terminal has none) → `ready` → resume.
 /// - `reserved`: a partial spawn (crash between `reserve_follow` and
 ///   `mark_follow_waiting`). Converged by `converge_reserved_follow` — left to the
 ///   parent's own native resume when the parent hasn't continued, converged to
@@ -4770,6 +4813,19 @@ fn waiting_follow_action(
                     .state_store
                     .launch_window_is_cancelled(&slot.child_chain_root_id)?
                 {
+                    // Tombstoned before launch: settle it with the cause the
+                    // durable facts give (a halt of its cohort by the shared
+                    // spend budget, or an ancestor cancel). Settlement skips
+                    // a row with a live launch claim, which its launcher
+                    // finalizes. A settled member may complete its cohort.
+                    if ryeos_app::cascade::settle_tombstoned_member(
+                        state,
+                        &slot.child_chain_root_id,
+                    )?
+                    .is_some()
+                    {
+                        resume = true;
+                    }
                     continue;
                 }
                 if state
@@ -4985,6 +5041,7 @@ mod tests {
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: None,
             requested_by: Some("fp:test".to_string()),
+            backend_kind: None,
             project_root: None,
             project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
             base_project_snapshot_hash: None,
@@ -5398,11 +5455,14 @@ mod tests {
             .finalize_thread("T-late", &finalize_record("failed"))
             .unwrap();
         // No launcher at all: the graceful stop proves nothing is running and
-        // the row is settled on its behalf after the short wait.
+        // the row is settled on its behalf once the grace runs out. The grace
+        // must outlast the graceful stop's own store work, or the stop is
+        // forced and the child ends `killed`; 200 ms did not on a loaded
+        // runner, so it is two seconds here (production's default is 30).
         let report = ryeos_app::cascade::stop_flagged_children_on_parent_end(
             &state,
             "T-late",
-            std::time::Duration::from_millis(200),
+            std::time::Duration::from_secs(2),
         )
         .unwrap();
         assert_eq!(report.stopped, vec!["T-late-flagged".to_string()]);
@@ -6132,6 +6192,7 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: None,
             runtime_ref: None,
+            live_root_identity: None,
         }
     }
 
@@ -6156,6 +6217,8 @@ mod tests {
         );
         context.local_overlay_root = None;
         context.original_snapshot_hash = None;
+        context.live_root_identity =
+            ResumeContext::live_root_identity_for(&context.project_authority).unwrap();
         context
     }
 

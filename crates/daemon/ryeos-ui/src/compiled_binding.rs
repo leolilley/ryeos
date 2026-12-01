@@ -2778,7 +2778,7 @@ mod tests {
     /// dropped nor replaced by the bundle view, and it has no behaviour.
     #[test]
     fn a_refused_view_reaches_the_presentation_as_a_degraded_entry_with_its_reason() {
-        let reason = "project item `view:test/input` at /project/.ai/views/test/input.yaml shadows the item of the same ref supplied by installed bundle `shipper`";
+        let reason = "project item `view:test/input` at /project/.ryeos/views/test/input.yaml shadows the item of the same ref supplied by installed bundle `shipper`";
         let mut authored = surface(serde_json::json!(["cap.write"]));
         authored["views"][VIEW_REF] = serde_json::json!({"degraded": reason});
         let compiled = SessionCompiledUiBinding::compile(
@@ -2908,7 +2908,7 @@ mod tests {
 
     fn shipped_project_source_ceiling() -> Vec<String> {
         let path = ryeos_engine::test_support::workspace_root()
-            .join("bundles/ryeos-ui/.ai/config/ryeos/ui/project-authoring.yaml");
+            .join("bundles/ryeos-ui/.ryeos/config/ryeos/ui/project-authoring.yaml");
         let text = std::fs::read_to_string(path).unwrap();
         crate::handlers::ui_launch_mint::ProjectAuthoringConfig::from_value(
             serde_yaml::from_str(&text).unwrap(),

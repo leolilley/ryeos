@@ -83,12 +83,18 @@ pub struct NewThreadRecord {
     pub current_site_id: String,
     pub origin_site_id: String,
     pub upstream_thread_id: Option<String>,
+    /// The launching principal: the acting key's fingerprint. It is distinct
+    /// from `owner`, the owner of the work.
     pub requested_by: Option<String>,
     /// The owner of the work this thread belongs to (a principal id), stamped
     /// into the `thread_created` event at admission. A child or continuation
     /// copies the chain root's owner; `requested_by` stays the acting key's
     /// fingerprint. `None` only where no admission supplies one yet.
     pub owner: Option<ryeos_state::principal_id::PrincipalId>,
+    /// The launch driver this thread's launch chose, stamped into the
+    /// `thread_created` event. `None` for a thread born without a launch (a
+    /// recorded service thread, a trace branch), which stamps nothing.
+    pub backend_kind: Option<ryeos_state::objects::ExecutionLaunchDriver>,
     pub project_root: Option<PathBuf>,
     pub project_authority: ryeos_state::objects::ExecutionProjectAuthority,
     /// Immutable project generation that authorizes this thread from birth.

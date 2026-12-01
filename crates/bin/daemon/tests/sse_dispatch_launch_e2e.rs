@@ -47,7 +47,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = user_space.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = user_space.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -76,7 +76,7 @@ pricing:
 }
 
 fn plant_model_routing(user_space: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = user_space.join(".ai/config/ryeos-runtime");
+    let dir = user_space.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -95,7 +95,7 @@ fn plant_directive(
     body_text: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = user_space.join(format!(".ai/directives/{rel_path}.md"));
+    let path = user_space.join(format!(".ryeos/directives/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
         .parent()
         .and_then(|p| p.to_str())
@@ -649,6 +649,7 @@ fn sse_dispatch_launch_collision() {
         origin_site_id: "site:test".to_string(),
         upstream_thread_id: None,
         requested_by: Some("fp:test-collision".to_string()),
+        backend_kind: None,
         project_root: None,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
         base_project_snapshot_hash: None,

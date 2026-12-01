@@ -72,6 +72,7 @@ fn create_project_thread_stating(
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: None,
             requested_by: Some(test_state::FIXTURE_KEY.to_string()),
+            backend_kind: None,
             project_root: Some(project_root),
             project_authority,
             base_project_snapshot_hash: None,
@@ -106,6 +107,7 @@ fn create_outside_thread(
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: None,
             requested_by: Some(test_state::FIXTURE_KEY.to_string()),
+            backend_kind: None,
             project_root: None,
             base_project_snapshot_hash: match &project_authority {
                 ExecutionProjectAuthority::PinnedGeneration {
@@ -769,11 +771,11 @@ fn seat_admission_reads_the_retained_project_after_its_path_is_swapped() {
     let projects = tempfile::tempdir().expect("projects tempdir");
     let project = projects.path().join("project");
     let decoy = projects.path().join("decoy");
-    std::fs::create_dir_all(project.join(".ai")).expect("create project");
+    std::fs::create_dir_all(project.join(".ryeos")).expect("create project");
     // The decoy shadows the seat's bundle surface with a project item.
     write_project_file(
         &decoy,
-        ".ai/surfaces/ryeos/ui/base.yaml",
+        ".ryeos/surfaces/ryeos/ui/base.yaml",
         "name: decoy-surface\nversion: \"1.0.0\"\n",
     );
     let canonical_project = project.canonicalize().expect("canonical project");
@@ -837,7 +839,7 @@ async fn project_file_shadowing_a_bound_view_leaves_that_view_unavailable_with_i
     std::fs::create_dir(&project).expect("create project");
     write_project_file(
         &project,
-        ".ai/views/ryeos/threads/history.yaml",
+        ".ryeos/views/ryeos/threads/history.yaml",
         "widget: text\n",
     );
 
@@ -907,7 +909,7 @@ async fn project_config_at_the_shell_presentation_ref_is_never_read() {
     let body = "category: ryeos/ui\nversion: '1'\nshared_presentation:\n  schema: 2\n  title: Decoy shell\n  launcher: launch\n  dialogs:\n    - id: launch\n      title: Launch\n      view: 'view:ryeos/ui/launcher'\n  capabilities:\n    sources: ['*']\n    affordances: ['*']\n";
     write_project_file(
         &decoy,
-        ".ai/config/ryeos/ui/presentation.yaml",
+        ".ryeos/config/ryeos/ui/presentation.yaml",
         &lillux::signature::sign_content(body, &key, "#", None),
     );
 
@@ -980,7 +982,7 @@ async fn project_config_at_the_shell_presentation_ref_is_never_read() {
             assert!(
                 body["project_path"]
                     .as_str()
-                    .is_some_and(|path| path.ends_with(".ai/config/ryeos/ui/presentation.yaml")),
+                    .is_some_and(|path| path.ends_with(".ryeos/config/ryeos/ui/presentation.yaml")),
                 "{body}"
             );
         }
@@ -999,7 +1001,7 @@ async fn project_file_shadowing_a_shipped_surface_fails_the_open_with_the_named_
     std::fs::create_dir(&project).expect("create project");
     write_project_file(
         &project,
-        ".ai/surfaces/ryeos/ui/project.yaml",
+        ".ryeos/surfaces/ryeos/ui/project.yaml",
         "name: decoy-surface\nversion: \"1.0.0\"\n",
     );
     let operator = test_state::operator_launch_context(&state);
@@ -1035,7 +1037,7 @@ async fn project_file_shadowing_a_shipped_surface_fails_the_open_with_the_named_
             assert!(
                 body["project_path"]
                     .as_str()
-                    .is_some_and(|path| path.ends_with(".ai/surfaces/ryeos/ui/project.yaml")),
+                    .is_some_and(|path| path.ends_with(".ryeos/surfaces/ryeos/ui/project.yaml")),
                 "{body}"
             );
         }

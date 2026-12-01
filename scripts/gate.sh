@@ -202,12 +202,38 @@ if [[ "$refresh_bundles" == "1" ]]; then
     # refuses an implicit full build without it.
     if [[ -n "${GATE_BUNDLE_TARGET_DIR:-}" ]]; then
         gate_info "using disposable bundle-build target: $GATE_BUNDLE_TARGET_DIR"
+        # The build graph is removed after population, so no daemon or CLI
+        # built here outlives the run: build only the payload owners.
+        mkdir -p "$GATE_BUNDLE_TARGET_DIR"
+        : > "$GATE_BUNDLE_TARGET_DIR/.ryeos-disposable-bundle-target"
+        # The selection is --all unless the caller names one: --retain-payloads
+        # or --crates "<package ...>" when the payloads of the other packages
+        # are already staged in the bundle trees.
+        read -ra bundle_selection <<< "${GATE_BUNDLE_SELECTION:---all}"
+        case "${bundle_selection[0]:-}" in
+            --all|--retain-payloads|--crates) ;;
+            *) gate_fail "GATE_BUNDLE_SELECTION must be --all, --retain-payloads or --crates \"<package ...>\""; exit 2 ;;
+        esac
+        if [[ "${bundle_selection[0]}" == --crates ]]; then
+            bundle_selection=(--crates "${bundle_selection[*]:1}")
+        fi
+        # --payloads-only narrows what is built; --retain-payloads builds
+        # nothing, and populate refuses the pair.
+        if [[ "${bundle_selection[0]}" != --retain-payloads ]]; then
+            bundle_selection+=(--payloads-only)
+        fi
+        gate_info "bundle selection: ${bundle_selection[*]}"
         CARGO_TARGET_DIR="$GATE_BUNDLE_TARGET_DIR" \
-            "$ROOT/scripts/populate-bundles.sh" --key "$KEY" --owner "$OWNER" --bundle-set "$bundle_set" --build-profile test --all
+            "$ROOT/scripts/populate-bundles.sh" --key "$KEY" --owner "$OWNER" --bundle-set "$bundle_set" --build-profile test \
+            "${bundle_selection[@]}"
         # Bundle binaries and signed manifests have been staged into their
         # source trees. The optimized build graph is no longer needed by the
         # test profile and must not compete with it for hosted-runner disk.
-        "$CARGO" clean --target-dir "$GATE_BUNDLE_TARGET_DIR"
+        # A caller that records what the build read (its dep-info) keeps the
+        # target and removes it itself.
+        if [[ "${GATE_BUNDLE_KEEP_TARGET:-0}" != 1 ]]; then
+            "$CARGO" clean --target-dir "$GATE_BUNDLE_TARGET_DIR"
+        fi
     else
         "$ROOT/scripts/populate-bundles.sh" --key "$KEY" --owner "$OWNER" --bundle-set "$bundle_set" --build-profile test --all
     fi
@@ -226,7 +252,7 @@ fi
 # own process, so name the staged directory rather than letting every such
 # test run its own cold release build.
 if [[ "$refresh_bundles" == "1" || -n "$nextest_run_archive" || -n "$crash_run_archive" ]]; then
-    staged_core_bins="$ROOT/bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+    staged_core_bins="$ROOT/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
     if [[ -d "$staged_core_bins" ]]; then
         export RYEOS_TEST_HANDLER_BIN_DIR="$staged_core_bins"
     fi

@@ -17,7 +17,14 @@ FROM node:22-trixie-slim@sha256:4228fca437e45714a3ebd1d4ecd1dcc583cf79f5a940aa02
 
 FROM debian:trixie-slim@sha256:28de0877c2189802884ccd20f15ee41c203573bd87bb6b883f5f46362d24c5c2
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN set -e; \
+    for attempt in 1 2 3 4; do \
+        if apt-get update; then break; fi; \
+        if [ "$attempt" -eq 4 ]; then exit 1; fi; \
+        echo "apt-get update failed (attempt $attempt of 4); retrying" >&2; \
+        sleep $((attempt * 10)); \
+    done; \
+    apt-get install -y --no-install-recommends \
         ca-certificates python3 tini && \
     rm -rf /var/lib/apt/lists/*
 RUN test -x /usr/bin/tini
@@ -49,7 +56,7 @@ COPY target/release/ryeos              /usr/local/bin/ryeos
 COPY target/release/ryeos-core-tools   /usr/local/bin/ryeos-core-tools
 
 # Already-published bundles (CAS rebuilt by populate-bundles.sh).
-COPY bundles/.ai         /opt/ryeos/.ai
+COPY bundles/.ryeos         /opt/ryeos/.ryeos
 COPY bundles/core        /opt/ryeos/core
 COPY bundles/scheduling /opt/ryeos/scheduling
 COPY bundles/knowledge /opt/ryeos/knowledge

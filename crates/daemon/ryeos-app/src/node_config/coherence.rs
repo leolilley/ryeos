@@ -1077,7 +1077,7 @@ impl BindingSchemaUnsupported {
 
     pub fn fix(&self) -> String {
         format!(
-            "move the file out of .ai/node/{}/ on the stopped node and recompose the binding under the admitted schema",
+            "move the file out of .ryeos/node/{}/ on the stopped node and recompose the binding under the admitted schema",
             self.section
         )
     }
@@ -1190,7 +1190,7 @@ mod tests {
             },
         );
         installed.providers.insert(
-            "codex-hosted".into(),
+            ryeos_state::external_execution::admission::test_support::FIXTURE_PROVIDER_ID.into(),
             InstalledProviderArtifactHashes {
                 connector: hash('f'),
                 configuration_adapter: hash('2'),
@@ -1438,7 +1438,11 @@ mod tests {
             lifecycle.supervisor = hash('9');
             lifecycle.launcher = hash('8');
         }
-        changed.providers.get_mut("codex-hosted").unwrap().connector = hash('0');
+        changed
+            .providers
+            .get_mut(ryeos_state::external_execution::admission::test_support::FIXTURE_PROVIDER_ID)
+            .unwrap()
+            .connector = hash('0');
         let findings = inspect_binding_coherence(&snapshot, &changed, &Present);
         let section = external_execution::SECTION_NAME;
         assert_eq!(
