@@ -602,6 +602,8 @@ impl StateStore {
                 request_digest: &"c".repeat(64),
                 operation_class,
                 requested_authority,
+                replies: &serde_json::json!({}),
+                option_set_digest: &"0".repeat(64),
                 expires_at_ms: 1,
             })?;
         }

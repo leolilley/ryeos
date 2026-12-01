@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-27T16:25:38Z:e89c7e0e218085c33622cda45e2d2d0c77db2a4c9fc8c5daed14d927404af4fa:VH1U4I8sV1HTBaee1nWrlcvy6NmJKRs7oR66VMaxboYZmSiwvhnTBANzlDmq+BK+a/8HJeQyZSGG5jH7cNKPBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T01:07:40Z:00e82749ca32f5a416741bf9fea052c00590631bf3f3b33d4244ed9d0e39bf21:kLBqZkWNzvPibVbNTRBLw3FjmlhctAQ+rKErJdyu2owK5S4v+0mFXPpV636/zqMhMENY8Rfv5ydtNe3Wg4ZjAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: codex
 tags: [codex, hosted-execution, structured-session, credentials, acceptance]
@@ -514,7 +514,8 @@ credential-bearing process generation is released.
 For pinned Codex 0.147 the minimal hosted profile inherits immutable
 `on-request` and the granular `ryeos-workspace-only` permission profile.
 Supported approval requests can become durable RyeOS approval requests, but
-every retained class remains `deny_only`: RyeOS can deliver decline/cancel and
+every retained class remains `deny_only`: RyeOS records only accept or decline
+(it refuses any other decision, such as cancel), can deliver decline, and
 refuses accept before upstream contact. The authoring profile instead pins
 `approval_policy=never` and `danger-full-access`; request-level
 `approvalPolicy` remains forbidden, so callers cannot weaken or replace either

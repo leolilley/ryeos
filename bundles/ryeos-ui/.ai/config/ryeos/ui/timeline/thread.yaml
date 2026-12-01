@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T18:52:10Z:a2bed30ce5df754d4364b8fceeffa641f7d6e8df76b10b04f3d9d924449898a4:GbGgBPyCGoXrYZD/znZnCg/SRJTRG0mbUMM41+wn9NGn6jtRGRvMD5rX7JaggJ8lVNZhR0AIUzvoEjXgSYlwDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T01:07:40Z:a5eb37f66828ec07637d8c3dd0709d2e2a7760d26e6efa2f62c9a84b754dff80:4rSEZKmZCMq0/xeGUeK1dgzPieGuJXc8UiaUddDViPvkjKawENTny/pMlkyV86Z9iDUKOi4jrQYwsEXlS878BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -521,6 +521,7 @@ events:
             headline: {join: [{path: payload.observation.operation_class, prefix: "approval requested: "}]}
             approval_id: payload.approval_id
             request_digest: payload.request_digest
+            option_set_digest: payload.option_set_digest
             accept_allowed: payload.observation.accept_allowed
   hosted_session.approval_expired:
     - emit:

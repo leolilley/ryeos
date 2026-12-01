@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T20:28:26Z:fdf8e9a178e086fac9bb75505b3f0f86b6a26bf40ac0bd781c918b0bb7c30ca5:FkC3fBYXaHw4UL0faw0H0S0FV+W56xHItXvCBsc2SHYKPW3FOehvUys2qKGw6ANqvd0tkrM6OJIlXxLeVx4aDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T01:07:40Z:a92a969c7fb05b59a4346108a570d2437eb68bae5599c4dc2d22e598b2de1149:mJkFTYSEXXPkat6FSOj0QdPRNVQQkSlRaJG3vpQRv/POwJoHD6F1m0/SS7ZI9WlCrX9OtxJbPDdSEn28QIqNAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -355,6 +355,10 @@ The fix, named exactly in each row and refusal, is
 `ryeos node external-execution retire <section>/<id>` on the stopped node, then
 compose the binding again. Recompose skips and lists each stale id with this
 cure; see [`retire`](#ryeos-node-external-execution-retire).
+
+Operator note for the approval replies cut, epoch 152.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 149 --schema-cut-to 152` on its next upgrade. Each pending worker approval now records, when the request arrives, the worker's three fixed replies (accept, decline and expire) as a reply digest and the worker's own name for each option, and the digest over all three. An owner's decision must name that option-set digest, and the worker is sent only the reply recorded for the chosen option; a decision naming another option set is refused with `approval_option_set_mismatch`. Stored pending worker approvals are a clean cut: approval rows from epoch 149 carry no recorded replies, so they are discarded with the execution history and are not migrated.
 
 Operator note for the live root identity cut, epoch 149.
 

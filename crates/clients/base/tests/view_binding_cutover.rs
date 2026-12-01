@@ -416,6 +416,7 @@ fn attention_items() -> Value {
             "detail": {
                 "summary": "command_execution", "approval_id": "A-1",
                 "request_digest": "d",
+                "option_set_digest": "o",
             },
             "actions": {"open": true, "accept": false, "decline": true, "acknowledge": false},
         },
@@ -523,6 +524,10 @@ fn review_pending_gates_decisions_on_the_item_actions_map() {
     assert_eq!(
         invoke["args"]["request_digest"],
         "{record.detail.request_digest}"
+    );
+    assert_eq!(
+        invoke["args"]["option_set_digest"],
+        "{record.detail.option_set_digest}"
     );
 }
 

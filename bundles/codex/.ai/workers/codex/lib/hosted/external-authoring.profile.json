@@ -1740,22 +1740,34 @@
       },
       "responses": {
         "accept": {
-          "op": "literal",
-          "value": {
-            "decision": "accept"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "decision": "accept"
+            }
+          },
+          "worker_option_label": "accept",
+          "worker_option_scope": "once"
         },
         "decline": {
-          "op": "literal",
-          "value": {
-            "decision": "decline"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "decision": "decline"
+            }
+          },
+          "worker_option_label": "decline",
+          "worker_option_scope": "once"
         },
         "expire": {
-          "op": "literal",
-          "value": {
-            "decision": "decline"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "decision": "decline"
+            }
+          },
+          "worker_option_label": "decline",
+          "worker_option_scope": "once"
         }
       },
       "deny_only": true,
@@ -1818,22 +1830,34 @@
       },
       "responses": {
         "accept": {
-          "op": "literal",
-          "value": {
-            "decision": "accept"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "decision": "accept"
+            }
+          },
+          "worker_option_label": "accept",
+          "worker_option_scope": "once"
         },
         "decline": {
-          "op": "literal",
-          "value": {
-            "decision": "decline"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "decision": "decline"
+            }
+          },
+          "worker_option_label": "decline",
+          "worker_option_scope": "once"
         },
         "expire": {
-          "op": "literal",
-          "value": {
-            "decision": "decline"
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "decision": "decline"
+            }
+          },
+          "worker_option_label": "decline",
+          "worker_option_scope": "once"
         }
       },
       "deny_only": true,
@@ -1877,40 +1901,55 @@
       },
       "responses": {
         "accept": {
-          "op": "literal",
-          "value": {
-            "permissions": {
-              "fileSystem": null,
-              "network": null
-            },
-            "scope": "turn",
-            "strictAutoReview": true
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "permissions": {
+                "fileSystem": null,
+                "network": null
+              },
+              "scope": "turn",
+              "strictAutoReview": true
+            }
+          },
+          "worker_option_label": "turn",
+          "worker_option_scope": "turn"
         },
         "decline": {
-          "op": "literal",
-          "value": {
-            "permissions": {
-              "fileSystem": null,
-              "network": null
-            },
-            "scope": "turn",
-            "strictAutoReview": true
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "permissions": {
+                "fileSystem": null,
+                "network": null
+              },
+              "scope": "turn",
+              "strictAutoReview": true
+            }
+          },
+          "worker_option_label": "turn",
+          "worker_option_scope": "turn"
         },
         "expire": {
-          "op": "literal",
-          "value": {
-            "permissions": {
-              "fileSystem": null,
-              "network": null
-            },
-            "scope": "turn",
-            "strictAutoReview": true
-          }
+          "reply": {
+            "op": "literal",
+            "value": {
+              "permissions": {
+                "fileSystem": null,
+                "network": null
+              },
+              "scope": "turn",
+              "strictAutoReview": true
+            }
+          },
+          "worker_option_label": "turn",
+          "worker_option_scope": "turn"
         }
       },
       "deny_only": true,
+      "grant_pointers": [
+        "/permissions"
+      ],
       "permission_delta_fields": [
         "/message/params/permissions"
       ],
