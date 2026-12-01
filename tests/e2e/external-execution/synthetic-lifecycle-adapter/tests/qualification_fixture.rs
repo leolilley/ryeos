@@ -181,7 +181,7 @@ fn guest_and_activated_runtime_qualifications_publish_real_current_attestations(
 // ---------------------------------------------------------------------------
 
 const ACCEPTANCE_POLICY_REF: &str = "config:fixtures/runtime-content-acceptance";
-const POLICY_SOURCE_PATH: &str = ".ai/config/fixtures/runtime-content-qualification.yaml";
+const POLICY_SOURCE_PATH: &str = ".ryeos/config/fixtures/runtime-content-qualification.yaml";
 
 /// What every node of the portable-testimony scenario shares: one publisher
 /// signs one Bundle release, and every node trusts that publisher.
@@ -294,7 +294,7 @@ fn write_acceptance_policy(bundle_root: &Path, release: &Release, origin: &Origi
             "max_clock_skew_seconds": 300,
         },
     });
-    let path = bundle_root.join(".ai/config/fixtures/runtime-content-acceptance.yaml");
+    let path = bundle_root.join(".ryeos/config/fixtures/runtime-content-acceptance.yaml");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(
         path,

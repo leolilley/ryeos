@@ -1,14 +1,14 @@
 //! Bundle manifest rebuild action.
 //!
-//! Walks `<bundle_root>/.ai/bin/<triple>/` for every triple, hashes
+//! Walks `<bundle_root>/.ryeos/bin/<triple>/` for every triple, hashes
 //! every non-sidecar file as a CAS blob, builds an `ItemSource` per
 //! binary (storing the JSON object in CAS), then aggregates all entries
 //! into a single `SourceManifest`. The manifest object is stored in CAS
 //! and a signed ref containing its hex hash is written to
-//! `<bundle_root>/.ai/refs/bundles/manifest`. The trusted ref signature is
+//! `<bundle_root>/.ryeos/refs/bundles/manifest`. The trusted ref signature is
 //! the cryptographic root for manifest -> item-source -> blob resolution.
 //!
-//! The publish pipeline generates a separate `.ai/manifest.yaml` for
+//! The publish pipeline generates a separate `.ryeos/manifest.yaml` for
 //! bundle-level metadata (name, version, provides_kinds).
 //!
 //! This is an explicit node-administrator workflow. The daemon never invokes it.
@@ -63,7 +63,7 @@ pub(super) fn rebuild_bundle_manifest_in_place(
     signing_key: &SigningKey,
 ) -> Result<RebuildReport> {
     require_real_directory(bundle_root, "bundle root")?;
-    let ai_root = bundle_root.join(".ai");
+    let ai_root = bundle_root.join(".ryeos");
     validate_publish_control_tree(&ai_root, true)?;
 
     let bin_root = ai_root.join("bin");
@@ -250,14 +250,14 @@ fn atomic_write_str(path: &Path, content: &str) -> Result<()> {
         .with_context(|| format!("atomically write {}", path.display()))
 }
 
-/// Cover every picture blob under `.ai/pictures` with a signed picture
-/// manifest at `.ai/refs/bundles/pictures`.
+/// Cover every picture blob under `.ryeos/pictures` with a signed picture
+/// manifest at `.ryeos/refs/bundles/pictures`.
 ///
 /// The picture sources are checked first: every record carries its required
 /// fields and an accepted licence, every blob has exactly one record, hashes to
 /// it and matches its declared type, and the size caps hold. A failure here
 /// fails the publish. Each blob becomes a non-executable `pictures/<sha256>`
-/// item source; the blob itself stays under `.ai/pictures/blobs`. A bundle
+/// item source; the blob itself stays under `.ryeos/pictures/blobs`. A bundle
 /// with no pictures root carries no picture manifest ref.
 fn rebuild_picture_manifest(
     bundle_root: &Path,
@@ -362,7 +362,7 @@ fn ensure_real_directory(path: &Path, label: &str) -> Result<()> {
     }
 }
 
-/// Reject symlinks and special entries anywhere under `.ai` before the
+/// Reject symlinks and special entries anywhere under `.ryeos` before the
 /// publisher reads executable inputs or writes authorization material.
 fn validate_publish_control_tree(path: &Path, tree_root: bool) -> Result<()> {
     let metadata = fs::symlink_metadata(path)
@@ -504,23 +504,23 @@ mod tests {
     fn publisher_rejects_linked_ai_and_binary_roots_before_writing() {
         use std::os::unix::fs::symlink;
 
-        for linked_root in [".ai", ".ai/bin"] {
+        for linked_root in [".ryeos", ".ryeos/bin"] {
             let tmp = tempfile::tempdir().unwrap();
             let bundle = tmp.path().join("bundle");
             let external = tmp.path().join("external");
             fs::create_dir_all(&bundle).unwrap();
             fs::create_dir_all(&external).unwrap();
-            if linked_root == ".ai" {
-                symlink(&external, bundle.join(".ai")).unwrap();
+            if linked_root == ".ryeos" {
+                symlink(&external, bundle.join(".ryeos")).unwrap();
             } else {
-                fs::create_dir(bundle.join(".ai")).unwrap();
-                symlink(&external, bundle.join(".ai/bin")).unwrap();
+                fs::create_dir(bundle.join(".ryeos")).unwrap();
+                symlink(&external, bundle.join(".ryeos/bin")).unwrap();
             }
 
             let error = rebuild_bundle_manifest(&bundle, &test_signing_key())
                 .expect_err("linked publisher input roots must be refused");
             assert!(format!("{error:#}").contains("symlink"));
-            assert!(!bundle.join(".ai/objects").exists());
+            assert!(!bundle.join(".ryeos/objects").exists());
         }
     }
 
@@ -531,7 +531,7 @@ mod tests {
         for linked_root in ["objects", "refs"] {
             let tmp = tempfile::tempdir().unwrap();
             let bundle = tmp.path().join("bundle");
-            let ai = bundle.join(".ai");
+            let ai = bundle.join(".ryeos");
             let external = tmp.path().join("external");
             fs::create_dir_all(ai.join("bin")).unwrap();
             fs::create_dir(&external).unwrap();
@@ -548,7 +548,7 @@ mod tests {
     fn publisher_rejects_non_directory_control_root_before_writing() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
-        let ai = bundle.join(".ai");
+        let ai = bundle.join(".ryeos");
         fs::create_dir_all(ai.join("bin")).unwrap();
         fs::write(ai.join("objects"), b"not a directory").unwrap();
 
@@ -562,13 +562,13 @@ mod tests {
     fn declarative_bundle_publishes_a_signed_empty_executor_manifest() {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
-        fs::create_dir_all(bundle.join(".ai")).unwrap();
+        fs::create_dir_all(bundle.join(".ryeos")).unwrap();
         let key = test_signing_key();
 
         let report = rebuild_bundle_manifest(&bundle, &key).unwrap();
         assert!(report.entries.is_empty());
-        assert!(bundle.join(".ai/objects").is_dir());
-        let signed_ref = fs::read_to_string(bundle.join(".ai/refs/bundles/manifest")).unwrap();
+        assert!(bundle.join(".ryeos/objects").is_dir());
+        let signed_ref = fs::read_to_string(bundle.join(".ryeos/refs/bundles/manifest")).unwrap();
         let verified = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
             &signed_ref,
             |candidate| {
@@ -605,7 +605,7 @@ mod tests {
         licence: &str,
     ) -> (std::path::PathBuf, String) {
         let bundle = tmp.join("bundle");
-        let pictures = bundle.join(".ai/pictures");
+        let pictures = bundle.join(".ryeos/pictures");
         fs::create_dir_all(pictures.join("blobs")).unwrap();
         fs::create_dir_all(pictures.join("ryeos")).unwrap();
         let sha = lillux::sha256_hex(&WEBP_16X10);
@@ -641,7 +641,7 @@ mod tests {
 
         let report = rebuild_bundle_manifest(&bundle, &key).unwrap();
         assert!(report.entries.is_empty(), "pictures are not executables");
-        assert!(bundle.join(".ai/refs/bundles/pictures").is_file());
+        assert!(bundle.join(".ryeos/refs/bundles/pictures").is_file());
 
         let pictures =
             ryeos_bundle::pictures::verify_bundle_pictures(&bundle, &trust_of(&key), true).unwrap();
@@ -650,8 +650,8 @@ mod tests {
 
         // The executor manifest ref is a different signing domain: it does not
         // verify as a picture manifest.
-        let executor_ref = fs::read_to_string(bundle.join(".ai/refs/bundles/manifest")).unwrap();
-        fs::write(bundle.join(".ai/refs/bundles/pictures"), executor_ref).unwrap();
+        let executor_ref = fs::read_to_string(bundle.join(".ryeos/refs/bundles/manifest")).unwrap();
+        fs::write(bundle.join(".ryeos/refs/bundles/pictures"), executor_ref).unwrap();
         assert!(
             ryeos_bundle::pictures::verify_bundle_pictures(&bundle, &trust_of(&key), false)
                 .is_err()
@@ -664,14 +664,14 @@ mod tests {
         let key = test_signing_key();
         let (bundle, _) = picture_bundle(tmp.path(), &key, "https://example.test/object/1", "cc0");
         rebuild_bundle_manifest(&bundle, &key).unwrap();
-        let first = fs::read_to_string(bundle.join(".ai/refs/bundles/pictures")).unwrap();
+        let first = fs::read_to_string(bundle.join(".ryeos/refs/bundles/pictures")).unwrap();
         rebuild_bundle_manifest(&bundle, &key).unwrap();
-        let second = fs::read_to_string(bundle.join(".ai/refs/bundles/pictures")).unwrap();
+        let second = fs::read_to_string(bundle.join(".ryeos/refs/bundles/pictures")).unwrap();
         assert_eq!(first, second);
 
-        fs::remove_dir_all(bundle.join(".ai/pictures")).unwrap();
+        fs::remove_dir_all(bundle.join(".ryeos/pictures")).unwrap();
         rebuild_bundle_manifest(&bundle, &key).unwrap();
-        assert!(!bundle.join(".ai/refs/bundles/pictures").exists());
+        assert!(!bundle.join(".ryeos/refs/bundles/pictures").exists());
     }
 
     #[test]
@@ -689,7 +689,7 @@ mod tests {
                 .expect_err("an incomplete picture record must fail the publish");
             let text = format!("{error:#}");
             assert!(text.contains(needle), "{text}");
-            assert!(!bundle.join(".ai/refs/bundles/pictures").exists());
+            assert!(!bundle.join(".ryeos/refs/bundles/pictures").exists());
         }
     }
 
@@ -702,7 +702,7 @@ mod tests {
         let mut tampered = WEBP_16X10.to_vec();
         tampered[30] ^= 1;
         fs::write(
-            bundle.join(format!(".ai/pictures/blobs/{sha}.webp")),
+            bundle.join(format!(".ryeos/pictures/blobs/{sha}.webp")),
             tampered,
         )
         .unwrap();
@@ -718,7 +718,7 @@ mod tests {
         let (bundle, sha) =
             picture_bundle(tmp.path(), &key, "https://example.test/object/1", "cc0");
         rebuild_bundle_manifest(&bundle, &key).unwrap();
-        let blob = bundle.join(format!(".ai/pictures/blobs/{sha}.webp"));
+        let blob = bundle.join(format!(".ryeos/pictures/blobs/{sha}.webp"));
 
         // Same length, one byte changed: only the deep check hashes it.
         let mut tampered = WEBP_16X10.to_vec();
@@ -737,7 +737,7 @@ mod tests {
         );
 
         // A record edited after signing fails its signature.
-        let record = bundle.join(".ai/pictures/ryeos/test.yaml");
+        let record = bundle.join(".ryeos/pictures/ryeos/test.yaml");
         let edited = fs::read_to_string(&record)
             .unwrap()
             .replace("title: Test", "title: Changed");

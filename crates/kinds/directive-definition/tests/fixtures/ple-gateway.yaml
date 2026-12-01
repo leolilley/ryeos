@@ -1,4 +1,4 @@
-# Mirrors the ple-agent entry file bundle/.ai/config/ryeos-runtime/model-providers/ple-gateway.yaml.
+# Mirrors the ple-agent entry file bundle/.ryeos/config/ryeos-runtime/model-providers/ple-gateway.yaml.
 # Update both together; this copy exists only so the entry is validated here.
 category: "ryeos-runtime/model-providers"
 # Gateway entry for the PLE model route: one Chat Completions endpoint serving

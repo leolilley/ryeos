@@ -1,8 +1,8 @@
 //! Registry of parser descriptors discovered on disk.
 //!
 //! Mirrors `KindRegistry::load_base` in shape and intent: walks the
-//! parser tree under each search root's `.ai/<parser-kind-directory>/`
-//! (typically `.ai/parsers/`), strict-deserializes every YAML file as
+//! parser tree under each search root's `.ryeos/<parser-kind-directory>/`
+//! (typically `.ryeos/parsers/`), strict-deserializes every YAML file as
 //! a `ParserDescriptor`, verifies the signature using the envelope
 //! declared by the `parser` kind schema, and stores them by canonical
 //! ref like `parser:ryeos/core/yaml/yaml`. Parser kind identity is
@@ -102,10 +102,10 @@ impl ParserRegistry {
     /// Load the base registry by walking the user + system parser roots.
     ///
     /// `roots` are paths to **bundle / space roots** (parents of the
-    /// `.ai/` dir), matching the convention `KindRegistry::load_base`
+    /// `.ryeos/` dir), matching the convention `KindRegistry::load_base`
     /// uses for kind schema search roots — except here we descend into
-    /// `.ai/parsers/**` (or whatever `directory` the `parser` kind
-    /// schema declares) rather than `.ai/node/engine/kinds/**`.
+    /// `.ryeos/parsers/**` (or whatever `directory` the `parser` kind
+    /// schema declares) rather than `.ryeos/node/engine/kinds/**`.
     ///
     /// **Contract: base canonical refs MUST be unique.** Returns the
     /// loaded registry and a `Vec<DuplicateRef>` listing every
@@ -172,7 +172,7 @@ impl ParserRegistry {
     }
 
     /// Apply a project overlay: descriptors found in the project's
-    /// `.ai/<parser-kind-directory>/` REPLACE any base entry with the
+    /// `.ryeos/<parser-kind-directory>/` REPLACE any base entry with the
     /// same canonical ref.
     ///
     /// **This is the ONLY sanctioned override path.** All other
@@ -416,7 +416,7 @@ impl Default for ParserRegistry {
 /// gone — the kind schema is now load-bearing.
 #[derive(Debug)]
 struct ParserBootstrap {
-    /// Directory under `.ai/` to walk (e.g. `"parsers"`).
+    /// Directory under `.ryeos/` to walk (e.g. `"parsers"`).
     directory: String,
     /// Accepted file extensions WITHOUT the leading dot
     /// (e.g. `{"yaml", "yml"}`).
@@ -506,7 +506,7 @@ impl ParserBootstrap {
 }
 
 /// Recursive descent into the parser kind's declared directory under
-/// `.ai/`. Every file matching the parser kind's accepted extensions
+/// `.ryeos/`. Every file matching the parser kind's accepted extensions
 /// is strict-deserialized + signature-verified using the parser kind's
 /// declared signature envelope.
 struct WalkToolsContext<'a> {
@@ -869,7 +869,7 @@ mod tests {
     /// The default parser kind schema used by most tests — directory
     /// `parsers`, accepts `.yaml`/`.yml`, signature envelope `#`.
     /// Mirrors the live bundle at
-    /// `bundles/core/.ai/node/engine/kinds/parser/`.
+    /// `bundles/core/.ryeos/node/engine/kinds/parser/`.
     const DEFAULT_PARSER_KIND_SCHEMA: &str = "\
 location:
   directory: parsers
@@ -930,7 +930,7 @@ formats:
             recursive: bool,
             max_entries: usize,
         ) -> Result<Vec<crate::project_content::ProjectContentEntry>, EngineError> {
-            assert_eq!(prefix, Path::new(".ai/parsers"));
+            assert_eq!(prefix, Path::new(".ryeos/parsers"));
             assert!(recursive);
             assert!(self.0.len() <= max_entries);
             Ok(self
@@ -949,7 +949,7 @@ formats:
 
         fn read_file(&self, path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>, EngineError> {
             let bytes = self.0.iter().find_map(|(relative, bytes)| {
-                (Path::new(".ai/parsers").join(relative) == path).then_some(bytes)
+                (Path::new(".ryeos/parsers").join(relative) == path).then_some(bytes)
             });
             assert!(bytes.is_none_or(|bytes| bytes.len() as u64 <= max_bytes));
             Ok(bytes.cloned())
@@ -971,13 +971,13 @@ formats:
         let kinds = default_parser_kinds(&sk, &ts);
         let (base, _) = ParserRegistry::load_base(&[], &ts, &kinds).unwrap();
         let root = tempdir();
-        fs::create_dir_all(root.join(".ai/parsers")).unwrap();
+        fs::create_dir_all(root.join(".ryeos/parsers")).unwrap();
         for files in [
             vec![],
             vec![(PathBuf::from("README.txt"), b"not a parser".to_vec())],
         ] {
             for (path, bytes) in &files {
-                fs::write(root.join(".ai/parsers").join(path), bytes).unwrap();
+                fs::write(root.join(".ryeos/parsers").join(path), bytes).unwrap();
             }
             let admitted = base
                 .with_project_overlay_from_content(&AdmittedParserFiles(files), &ts, &kinds)
@@ -997,7 +997,7 @@ formats:
         let kinds = default_parser_kinds(&sk, &ts);
         let (base, _) = ParserRegistry::load_base(&[], &ts, &kinds).unwrap();
         let root = tempdir();
-        let path = root.join(".ai/parsers/example.yaml");
+        let path = root.join(".ryeos/parsers/example.yaml");
         let mut previous = base.fingerprint().to_owned();
         for version in ["1.0.0", "2.0.0"] {
             write_signed(
@@ -1056,7 +1056,7 @@ parser_api_version: 1
 parser_config:
   require_mapping: true
 ";
-        let p = root.join(".ai/parsers/ryeos/core/yaml/yaml.yaml");
+        let p = root.join(".ryeos/parsers/ryeos/core/yaml/yaml.yaml");
         write_signed(&p, yaml, &sk);
 
         let (reg, dups) =
@@ -1068,7 +1068,7 @@ parser_config:
         assert!(!reg.fingerprint().is_empty());
     }
 
-    /// Anything in `.ai/parsers/` MUST be a parser descriptor. The
+    /// Anything in `.ryeos/parsers/` MUST be a parser descriptor. The
     /// previous "silently skip non-parser YAML" behavior relied on a
     /// discriminator field that no longer exists — the parser kind is
     /// implicit from location, so an unrecognized YAML here is a hard
@@ -1083,7 +1083,7 @@ parser_config:
 version: \"1.0.0\"
 handler: \"handler:ryeos/core/yaml-document\"
 ";
-        let p = root.join(".ai/parsers/ryeos/core/something.yaml");
+        let p = root.join(".ryeos/parsers/ryeos/core/something.yaml");
         write_signed(&p, yaml, &sk);
 
         let err =
@@ -1106,7 +1106,7 @@ handler: \"handler:ryeos/core/yaml-document\"
 parser_api_version: 1
 parser_config: {}
 ";
-        let p = root.join(".ai/parsers/ryeos/core/x/x.yaml");
+        let p = root.join(".ryeos/parsers/ryeos/core/x/x.yaml");
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(&p, yaml).unwrap();
 
@@ -1144,8 +1144,8 @@ handler: \"handler:ryeos/core/yaml-document\"
 parser_api_version: 1
 parser_config: {}
 ";
-        let p_a = root_a.join(".ai/parsers/ryeos/core/yaml/yaml.yaml");
-        let p_b = root_b.join(".ai/parsers/ryeos/core/yaml/yaml.yaml");
+        let p_a = root_a.join(".ryeos/parsers/ryeos/core/yaml/yaml.yaml");
+        let p_b = root_b.join(".ryeos/parsers/ryeos/core/yaml/yaml.yaml");
         write_signed(&p_a, yaml_a, &sk);
         write_signed(&p_b, yaml_b, &sk);
 
@@ -1196,12 +1196,12 @@ parser_api_version: 1
 parser_config: {}
 ";
         write_signed(
-            &base.join(".ai/parsers/ryeos/core/yaml/yaml.yaml"),
+            &base.join(".ryeos/parsers/ryeos/core/yaml/yaml.yaml"),
             yaml_base,
             &sk,
         );
         write_signed(
-            &project.join(".ai/parsers/ryeos/core/yaml/yaml.yaml"),
+            &project.join(".ryeos/parsers/ryeos/core/yaml/yaml.yaml"),
             yaml_proj,
             &sk,
         );
@@ -1247,7 +1247,7 @@ parser_config: {}
 ";
         // Write to the schema-declared directory; the old
         // hardcoded `parsers` dir does NOT exist.
-        let p = root.join(".ai/custom_parsers/ryeos/core/yaml/yaml.yaml");
+        let p = root.join(".ryeos/custom_parsers/ryeos/core/yaml/yaml.yaml");
         write_signed(&p, yaml, &sk);
 
         let (reg, _dups) = ParserRegistry::load_base(&[root], &ts, &kinds).unwrap();
@@ -1321,12 +1321,12 @@ parser_config: {}
         // This is exactly the kind of project authoring bug the
         // duplicate check is meant to catch.
         write_signed(
-            &project.join(".ai/parsers/ryeos/core/yaml/yaml.yaml"),
+            &project.join(".ryeos/parsers/ryeos/core/yaml/yaml.yaml"),
             yaml_a,
             &sk,
         );
         write_signed(
-            &project.join(".ai/parsers/ryeos/core/yaml/yaml.yml"),
+            &project.join(".ryeos/parsers/ryeos/core/yaml/yaml.yml"),
             yaml_b,
             &sk,
         );
@@ -1440,7 +1440,7 @@ parser_api_version: 1
 parser_config: {}
 totally_made_up_field: hi
 ";
-        let p = root.join(".ai/parsers/ryeos/core/y/y.yaml");
+        let p = root.join(".ryeos/parsers/ryeos/core/y/y.yaml");
         write_signed(&p, yaml, &sk);
 
         let err =

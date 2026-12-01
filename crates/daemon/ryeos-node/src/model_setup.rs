@@ -216,7 +216,7 @@ mod tests {
     fn app_root() -> (tempfile::TempDir, PathBuf) {
         let temp = tempfile::tempdir().expect("temporary app root");
         let root = temp.path().to_path_buf();
-        let key_path = root.join(".ai/node/operator/signing/private_key.pem");
+        let key_path = root.join(".ryeos/node/operator/signing/private_key.pem");
         fs::create_dir_all(key_path.parent().expect("key parent")).expect("key directory");
         let key = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
         let pem = key.to_pkcs8_pem(Default::default()).expect("encode key");
@@ -305,18 +305,18 @@ mod tests {
         }
         assert!(
             !root
-                .join(".ai/config/ryeos-runtime/model_routing.yaml")
+                .join(".ryeos/config/ryeos-runtime/model_routing.yaml")
                 .exists()
         );
     }
 
     fn signing_key(route_path: &std::path::Path) -> lillux::crypto::SigningKey {
-        // The route sits at <root>/.ai/config/ryeos-runtime/model_routing.yaml.
+        // The route sits at <root>/.ryeos/config/ryeos-runtime/model_routing.yaml.
         let root = route_path
             .ancestors()
             .nth(4)
             .expect("app root above the route");
-        let pem = fs::read_to_string(root.join(".ai/node/operator/signing/private_key.pem"))
+        let pem = fs::read_to_string(root.join(".ryeos/node/operator/signing/private_key.pem"))
             .expect("operator key");
         lillux::crypto::SigningKey::from_pkcs8_pem(&pem).expect("parse key")
     }
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn operator_authored_route_is_never_overwritten() {
         let (_temp, root) = app_root();
-        let path = root.join(".ai/config/ryeos-runtime/model_routing.yaml");
+        let path = root.join(".ryeos/config/ryeos-runtime/model_routing.yaml");
         fs::create_dir_all(path.parent().expect("route parent")).expect("route directory");
         fs::write(&path, "tiers: {}\n").expect("operator route");
         let error = persist_default_model_route(&PersistModelRouteOptions {
@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn forged_managed_marker_does_not_authorize_replacement() {
         let (_temp, root) = app_root();
-        let path = root.join(".ai/config/ryeos-runtime/model_routing.yaml");
+        let path = root.join(".ryeos/config/ryeos-runtime/model_routing.yaml");
         fs::create_dir_all(path.parent().expect("route parent")).expect("route directory");
         fs::write(&path, format!("{MANAGED_MARKER}\ntiers: {{}}\n")).expect("forged route");
         let error = persist_default_model_route(&PersistModelRouteOptions {

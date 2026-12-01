@@ -6,13 +6,13 @@ use lillux::crypto::{SigningKey, fingerprint as compute_fp, load_signing_key};
 use crate::error::TransportError;
 
 /// Location of the operator's persistent signing key under an app root,
-/// `<app_root>/.ai/node/operator/signing/private_key.pem`, as created by
+/// `<app_root>/.ryeos/node/operator/signing/private_key.pem`, as created by
 /// `ryeos init`. The single client-side owner of this layout: this crate's
 /// tests pin the exact path components, and the CLI's tests compare it with
 /// the engine's runtime-root layout, so a change on either side fails a test.
 pub fn operator_signing_key_path(app_root: &Path) -> PathBuf {
     app_root
-        .join(".ai")
+        .join(".ryeos")
         .join("node")
         .join("operator")
         .join("signing")
@@ -29,7 +29,7 @@ pub const CLIENT_KEY_ENV: &str = "RYEOS_CLIENT_KEY";
 ///
 /// A selected key fails closed. It must be an absolute path to a regular file
 /// that is readable by its owner only, and it must not sit inside the node's
-/// own state (`<app_root>/.ai/node/`), where the node's keys live. A selection
+/// own state (`<app_root>/.ryeos/node/`), where the node's keys live. A selection
 /// that fails any of these is `client_key_unreadable`, never a fall back to
 /// the operator key.
 pub fn client_signing_key_path(app_root: &Path) -> Result<PathBuf, TransportError> {
@@ -52,7 +52,7 @@ fn client_key_from(
         return Err(unreadable("the path must be absolute".to_owned()));
     }
     let real = std::fs::canonicalize(&path).map_err(|error| unreadable(error.to_string()))?;
-    let node_state = app_root.join(".ai").join("node");
+    let node_state = app_root.join(".ryeos").join("node");
     if let Ok(node_state) = std::fs::canonicalize(&node_state)
         && real.starts_with(&node_state)
     {
@@ -207,7 +207,7 @@ mod tests {
                 .components()
                 .map(|component| component.as_os_str().to_str().unwrap())
                 .collect::<Vec<_>>(),
-            [".ai", "node", "operator", "signing", "private_key.pem"]
+            [".ryeos", "node", "operator", "signing", "private_key.pem"]
         );
     }
 
@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn a_key_inside_the_nodes_own_state_is_refused() {
         let app_root = tempfile::tempdir().unwrap();
-        let state = app_root.path().join(".ai/node/operator/signing");
+        let state = app_root.path().join(".ryeos/node/operator/signing");
         std::fs::create_dir_all(&state).unwrap();
         // Even the operator's own key file: a client selects a key of its own.
         let inside = private_key(&state, "private_key.pem");

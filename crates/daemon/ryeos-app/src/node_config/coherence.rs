@@ -1077,7 +1077,7 @@ impl BindingSchemaUnsupported {
 
     pub fn fix(&self) -> String {
         format!(
-            "move the file out of .ai/node/{}/ on the stopped node and recompose the binding under the admitted schema",
+            "move the file out of .ryeos/node/{}/ on the stopped node and recompose the binding under the admitted schema",
             self.section
         )
     }

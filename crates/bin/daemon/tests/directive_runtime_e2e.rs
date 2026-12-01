@@ -24,7 +24,7 @@ use common::mock_provider::{MockProvider, MockResponse, MockToolCallSpec};
 use lillux::crypto::SigningKey;
 
 /// Plant the `model-providers/mock` config under
-/// `<root>/.ai/config/ryeos-runtime/model-providers/mock.yaml`.
+/// `<root>/.ryeos/config/ryeos-runtime/model-providers/mock.yaml`.
 /// `auth: {}` keeps the adapter's `Authorization` header skipped
 /// (see `crates/runtimes/directive/src/adapter.rs:38-43`).
 fn plant_mock_provider(
@@ -32,7 +32,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -75,7 +75,7 @@ fn register_mock_provider_bundle(
 
 /// Plant `model_routing` mapping `tier: general` to provider `mock`.
 fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -88,7 +88,7 @@ fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Plant a directive at `<root>/.ai/directives/<rel>.md`. The body
+/// Plant a directive at `<root>/.ryeos/directives/<rel>.md`. The body
 /// is whatever the LLM should be asked; the mock returns canned
 /// responses irrespective of body content, but a non-empty body is
 /// required by the directive kind's `composer_config.body` rule
@@ -108,7 +108,7 @@ fn plant_directive(
     execute_caps: &[&str],
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = root.join(format!(".ai/directives/{rel_path}.md"));
+    let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
     let permissions_block = if execute_caps.is_empty() {
         String::new()
@@ -148,12 +148,12 @@ model:
     Ok(())
 }
 
-/// Plant a synth Python tool at `<root>/.ai/tools/<rel>.py`. The body
+/// Plant a synth Python tool at `<root>/.ryeos/tools/<rel>.py`. The body
 /// chains to the bundled `tool:ryeos/core/runtimes/python/script` runtime
 /// so the daemon's subprocess terminator can actually execute it (we
 /// reuse the dispatch_pin.rs::synth_tool_request pattern). The
 /// directive-runtime's `bootstrap::scan_tools` walks
-/// `<root>/.ai/tools/`, picks the file up via the loader's `tool` kind,
+/// `<root>/.ryeos/tools/`, picks the file up via the loader's `tool` kind,
 /// and registers it as `tool:<rel>.py` with the bare filename as the
 /// LLM-visible tool name. Project-owned executable source is signed by the
 /// fixture publisher so source-closure admission can retain its exact owner.
@@ -163,7 +163,7 @@ fn plant_python_echo_tool(root: &Path, rel: &str, signer: &SigningKey) -> anyhow
         .and_then(|p| p.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or(rel);
-    let dir = root.join(format!(".ai/tools/{dir_relative}"));
+    let dir = root.join(format!(".ryeos/tools/{dir_relative}"));
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{rel}.py"));
     let body = r#"#!/usr/bin/env python3
@@ -831,7 +831,7 @@ async fn e2e_directive_operator_follow_up_successor_completes() {
 /// A directive whose single required input is the operator text a
 /// `threads/input` launch binds as `input`.
 fn plant_input_directive(root: &Path, rel_path: &str, signer: &SigningKey) -> anyhow::Result<()> {
-    let path = root.join(format!(".ai/directives/{rel_path}.md"));
+    let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
     let body = format!(
         r#"---
@@ -1054,7 +1054,7 @@ fn plant_rebind_provider(
     auth: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -1102,7 +1102,7 @@ fn plant_model_binding(
     context_window: u64,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = root.join(format!(".ai/directives/rebind/models/{name}.md"));
+    let path = root.join(format!(".ryeos/directives/rebind/models/{name}.md"));
     std::fs::create_dir_all(path.parent().expect("binding parent dir"))?;
     let body = format!(
         r#"---
@@ -1125,7 +1125,7 @@ Model binding fixture `{name}`.
 /// from the `model` ref binding, and a hard spend limit so the ledger
 /// accounts every provider attempt against one execution budget.
 fn plant_unmodelled_directive(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let path = root.join(".ai/directives/rebind/turn.md");
+    let path = root.join(".ryeos/directives/rebind/turn.md");
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
     let body = r#"---
 name: turn
@@ -1931,7 +1931,7 @@ fn plant_hard_budget_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -1993,7 +1993,7 @@ fn plant_directive_with_spend_limit_on_tier(
     tier: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = root.join(format!(".ai/directives/{rel_path}.md"));
+    let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
     let dir_relative = Path::new(rel_path)
         .parent()
@@ -2208,7 +2208,7 @@ fn plant_fanout_child_directive(
     name: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/directives");
+    let dir = root.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"---
@@ -2236,7 +2236,7 @@ fn plant_fanout_graph(
     spend_usd: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/graphs");
+    let dir = root.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"category: test
@@ -2616,7 +2616,7 @@ fn plant_sleepy_marker_tool(
     marker_dir: &Path,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/tools").join(name);
+    let dir = root.join(".ryeos/tools").join(name);
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"#!/usr/bin/env python3
@@ -2662,7 +2662,7 @@ fn read_marker(marker_dir: &Path, index: u32, which: &str) -> f64 {
 /// Plant a signed project execution config (`ryeos-runtime/execution`),
 /// deep-merged over the bundle defaults at directive boot.
 fn plant_execution_config(root: &Path, signer: &SigningKey, body: &str) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let signed = lillux::signature::sign_content(body, signer, "#", None);
     std::fs::write(dir.join("execution.yaml"), signed)?;

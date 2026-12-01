@@ -187,7 +187,7 @@ projections.
 ## Quick start
 
 The supported production target is Linux 6.9 or newer on x86-64 with glibc.
-See the [platform support matrix](bundles/ryeos-docs/.ai/knowledge/ryeos/core/platform-support.md).
+See the [platform support matrix](bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/platform-support.md).
 
 From a source checkout:
 
@@ -306,10 +306,10 @@ through the service. Host setup does not yet work on Ubuntu 26.04, whose
 coreutils it refuses.
 
 - [Composition images and deployment](deploy/composition-images.md)
-- [Operator initialisation](bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/operator-init.md)
-- [Execution isolation contract](bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/execution-isolation.md)
-- [CLI reference](bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/cli-reference.md)
-- [Platform support](bundles/ryeos-docs/.ai/knowledge/ryeos/core/platform-support.md)
+- [Operator initialisation](bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/operator-init.md)
+- [Execution isolation contract](bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/execution-isolation.md)
+- [CLI reference](bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/cli-reference.md)
+- [Platform support](bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/platform-support.md)
 
 Container deployments must name their host class explicitly. `local` enforces
 the sandbox lane and refuses when the host cannot prove it. `local_unconfined`
@@ -343,7 +343,7 @@ authentication boundary.
 ## Develop on RyeOS
 
 Contributor documentation starts at
-[RyeOS repository development knowledge](.ai/knowledge/ryeos/development/README.md).
+[RyeOS repository development knowledge](.ryeos/knowledge/ryeos/development/README.md).
 
 ```bash
 ./scripts/gate.sh                       # workspace tests
