@@ -279,6 +279,72 @@ fn replacement_guard(
     Ok(())
 }
 
+/// The lane rule on requirements, read under the registry lock from the
+/// registrations as they stand: a native bundle never requires a
+/// publication-lane bundle. `staging` is the install's own admitted copy of
+/// `name`, whose verified manifest gives what it requires; each other
+/// registration's requirements come from its installed verified manifest, and
+/// one whose manifest does not verify requires nothing (it is not running).
+fn lane_requirement_guard(
+    app_root: &Path,
+    trust_store: &TrustStore,
+    name: &str,
+    staging: &Path,
+    laned: bool,
+) -> Result<()> {
+    use ryeos_bundle::requirements::{Registered, refuse_native_requiring_laned};
+    let required_names = |manifest: ryeos_bundle::manifest::VerifiedBundleManifest| {
+        manifest
+            .manifest
+            .requires_bundles
+            .into_iter()
+            .map(|requirement| requirement.name)
+            .collect::<Vec<_>>()
+    };
+    let requires = ryeos_bundle::manifest::load_verified_manifest(
+        &staging.join(ryeos_engine::AI_DIR),
+        name,
+        trust_store,
+    )
+    .map(required_names)
+    .context("read the requirements of the staged bundle manifest")?;
+    let registered: Vec<Registered> = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+        app_root,
+        trust_store,
+    }
+    .load_registrations()
+    .context("load current bundle registrations to check lane requirements")?
+    .into_iter()
+    .map(|record| Registered {
+        requires: ryeos_bundle::manifest::load_verified_manifest(
+            &record.path.join(ryeos_engine::AI_DIR),
+            &record.name,
+            trust_store,
+        )
+        .map(required_names)
+        .unwrap_or_default(),
+        laned: record.lane.is_some(),
+        name: record.name,
+    })
+    .collect();
+    refuse_native_requiring_laned(name, &requires, laned, &registered).map_err(|refusal| {
+        anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
+            ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE,
+            409,
+            refusal.to_string(),
+        ))
+    })
+}
+
+/// Whether `error` is the lane rule's refusal on requirements.
+fn is_lane_requirement_refusal(error: &anyhow::Error) -> bool {
+    matches!(
+        ryeos_app::handler_error::extract_handler_error(error),
+        Some(crate::handler_error::HandlerError::Structured { code, .. })
+            if code == ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE
+    )
+}
+
 fn no_check(_: &Path) -> Result<()> {
     Ok(())
 }
@@ -314,6 +380,10 @@ struct InstallEnv<'a> {
     /// native install registered it. Runs under the registry lock, where the
     /// installed set is read.
     refuse_replace: &'a dyn Fn(&str, bool) -> Result<()>,
+    /// Refuse an admitted staging copy (the path) that would leave a native
+    /// bundle requiring a publication-lane one; the flag is whether the
+    /// install is laned. Runs under the registry lock.
+    refuse_lane_requirement: &'a dyn Fn(&Path, bool) -> Result<()>,
     /// Reseal the init completion over the changed registration set.
     seal: &'a dyn Fn() -> Result<()>,
 }
@@ -337,6 +407,15 @@ pub fn install_with_checks(
     });
     let refuse_replace = |name: &str, laned: bool| {
         replacement_guard(authority.app_root, authority.node_trust_store, name, laned)
+    };
+    let refuse_lane_requirement = |staging: &Path, laned: bool| {
+        lane_requirement_guard(
+            authority.app_root,
+            authority.node_trust_store,
+            &req.name,
+            staging,
+            laned,
+        )
     };
     let admit = |staging: &Path, replace: bool| {
         let admitted = admit_completed_staging(
@@ -371,6 +450,7 @@ pub fn install_with_checks(
             generation_changed: authority.generation_changed,
             admit: &admit,
             refuse_replace: &refuse_replace,
+            refuse_lane_requirement: &refuse_lane_requirement,
             seal: &seal,
         },
         checks,
@@ -469,7 +549,12 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
                          replace: bool|
      -> Result<Vec<ryeos_app::node_config::coherence::BindingRef>> {
         (checks.staged)(staging)?;
-        (env.admit)(staging, replace).map_err(checks.admission_error)
+        (env.admit)(staging, replace)
+            .and_then(|invalidated| {
+                (env.refuse_lane_requirement)(staging, checks.lane.is_some())?;
+                Ok(invalidated)
+            })
+            .map_err(checks.admission_error)
     };
     let activation = if replaced {
         replace_dir_atomic(
@@ -621,7 +706,9 @@ pub fn install_staged(
     let admission_error = |error: anyhow::Error| -> anyhow::Error {
         if ApplyRefusal::find(&error).is_some() {
             error
-        } else if super::stage_lane::is_lane_audit_refusal(&error) {
+        } else if super::stage_lane::is_lane_audit_refusal(&error)
+            || is_lane_requirement_refusal(&error)
+        {
             anyhow::Error::new(ApplyRefusal::new(
                 ApplyRefusalCode::LaneRefused,
                 format!("{error:#}"),
@@ -1690,6 +1777,121 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_plan_depending_on_a_laned_bundle_that_boot_skips_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".ai/node/identity")).unwrap();
+        let identity = ryeos_node_runtime::identity::NodeIdentity::create(
+            &root.path().join(".ai/node/identity/private_key.pem"),
+        )
+        .unwrap();
+        let publisher =
+            lillux::crypto::create_signing_key(&root.path().join("publisher.pem")).unwrap();
+        ryeos_engine::test_support::pin_signer(
+            root.path(),
+            &publisher.verifying_key(),
+            "publisher",
+            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerScope::everywhere(),
+        );
+
+        let registrations = root.path().join(".ai/node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        let lane = ryeos_engine::trust::BundleLane::publication(
+            "a".repeat(64),
+            "b".repeat(64),
+            "c".repeat(64),
+            "1.0.0",
+        );
+        for (name, provided_kind, lane) in [
+            ("base", "config", None),
+            ("pulled", "pulled-kind", Some(lane)),
+        ] {
+            let bundle = root.path().join(".ai/bundles").join(name);
+            let schema_dir = bundle.join(".ai/node/engine/kinds").join(provided_kind);
+            std::fs::create_dir_all(&schema_dir).unwrap();
+            let schema = format!(
+                "location:\n  directory: {provided_kind}\neffective_trust:\n  include_references: false\nresolution: []\nformats:\n  - extensions: [\".yaml\", \".yml\"]\n    parser: parser:ryeos/core/yaml/yaml\n    signature:\n      prefix: \"#\"\ncomposer: handler:ryeos/core/identity\ncomposed_value_contract:\n  root_type: mapping\n  required: {{}}\n"
+            );
+            std::fs::write(
+                schema_dir.join(format!("{provided_kind}.kind-schema.yaml")),
+                lillux::signature::sign_content(&schema, &publisher, "#", None),
+            )
+            .unwrap();
+            let manifest = format!(
+                "name: {name}\nversion: \"1.0.0\"\nprovides_kinds: [{provided_kind}]\nrequires_kinds: []\nuses_kinds: []\n"
+            );
+            std::fs::write(
+                bundle.join(".ai/manifest.yaml"),
+                lillux::signature::sign_content(&manifest, &publisher, "#", None),
+            )
+            .unwrap();
+
+            let mut registration = serde_json::json!({ "kind": "node", "path": &bundle });
+            if let Some(lane) = lane {
+                registration["lane"] = serde_json::to_value(lane).unwrap();
+            }
+            let yaml = serde_yaml::to_string(&registration).unwrap();
+            std::fs::write(
+                registrations.join(format!("{name}.yaml")),
+                lillux::signature::sign_content(&yaml, identity.signing_key(), "#", None),
+            )
+            .unwrap();
+        }
+
+        let trust_store = TrustStore::load_node_registry(root.path()).unwrap();
+        let loader = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+            app_root: root.path(),
+            trust_store: &trust_store,
+        };
+        let (loaded, skipped) = loader.load_bundle_section_reporting_skipped().unwrap();
+        assert_eq!(
+            loaded.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            vec!["base"]
+        );
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].name, "pulled");
+        assert_eq!(skipped[0].code, "publication_lane_policy_unavailable");
+        // R-35: a skipped laned bundle is not loaded, but its registration
+        // still holds its name and lane in the raw registration set.
+        let registered = loader.load_registrations().unwrap();
+        assert!(
+            registered
+                .iter()
+                .any(|record| record.name == "pulled" && record.lane.is_some()),
+            "raw registrations: {registered:?}"
+        );
+
+        let write_candidate = |directory: &Path, required_kind: &str| {
+            std::fs::create_dir_all(directory.join(".ai")).unwrap();
+            let manifest = format!(
+                "name: extra\nversion: \"1.0.0\"\nprovides_kinds: []\nrequires_kinds: [{required_kind}]\nuses_kinds: []\n"
+            );
+            std::fs::write(
+                directory.join(".ai/manifest.yaml"),
+                lillux::signature::sign_content(&manifest, &publisher, "#", None),
+            )
+            .unwrap();
+        };
+        let candidate = root.path().join("candidate");
+        write_candidate(&candidate, "pulled-kind");
+        let error =
+            build_prospective_bundle_plan(root.path(), "extra", &candidate, false).unwrap_err();
+        let message = format!("{error:#}");
+        // Planning has no typed missing-provider code; assert the exact
+        // no-provider reason rather than only the kind name appearing somewhere.
+        assert!(
+            message.contains(
+                "bundle 'extra' requires/uses kind 'pulled-kind' but no bundle in the effective graph provides it"
+            ),
+            "{message}"
+        );
+
+        let native_candidate = root.path().join("native-candidate");
+        write_candidate(&native_candidate, "config");
+        build_prospective_bundle_plan(root.path(), "extra", &native_candidate, false).unwrap();
+    }
+
     fn replace_for_test(src: &Path, target: &Path, preserve: bool) {
         let app_root = target.ancestors().nth(3).unwrap();
         let registry_lock =
@@ -2453,6 +2655,7 @@ mod tests {
                 generation_changed: &|_| {},
                 admit: &no_admission,
                 refuse_replace: &|_, _| Ok(()),
+                refuse_lane_requirement: &|_, _| Ok(()),
                 seal: &seal,
             },
             &InstallChecks::none(),
@@ -2497,6 +2700,7 @@ mod tests {
                 generation_changed: &|_| {},
                 admit: &no_admission,
                 refuse_replace: &|_, _| Ok(()),
+                refuse_lane_requirement: &|_, _| Ok(()),
                 seal: &seal,
             },
             &InstallChecks {
@@ -2571,6 +2775,7 @@ mod tests {
                 generation_changed: &|_| {},
                 admit: &no_admission,
                 refuse_replace: &guard,
+                refuse_lane_requirement: &|_, _| Ok(()),
                 seal: &seal,
             },
             &InstallChecks {
@@ -2594,6 +2799,178 @@ mod tests {
         assert!(!registration.contains("lane"), "{registration}");
         // A native replacement of the same name is not the lane's concern.
         guard("demo", false).unwrap();
+    }
+
+    /// Write a manifest for `name` requiring `requires`, signed by `key`,
+    /// under `root`.
+    fn write_manifest(
+        root: &Path,
+        name: &str,
+        requires: &[&str],
+        key: &lillux::crypto::SigningKey,
+    ) {
+        let mut body =
+            format!("name: {name}\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\n");
+        if !requires.is_empty() {
+            body.push_str("requires_bundles:\n");
+            for required in requires {
+                body.push_str(&format!("  - name: {required}\n    version: ^1\n"));
+            }
+        }
+        fs::create_dir_all(root.join(".ai")).unwrap();
+        fs::write(
+            root.join(".ai/manifest.yaml"),
+            lillux::signature::sign_content(&body, key, "#", None),
+        )
+        .unwrap();
+    }
+
+    /// A node identity, a trust store that holds it, and each of `registered`
+    /// (name, laned, what its manifest requires) installed and registered.
+    fn node_registering(
+        tmp: &Path,
+        registered: &[(&str, bool, &[&str])],
+    ) -> (ryeos_node_runtime::identity::NodeIdentity, TrustStore) {
+        fs::create_dir_all(tmp.join(".ai/node/identity")).unwrap();
+        let identity = ryeos_node_runtime::identity::NodeIdentity::create(
+            &tmp.join(".ai/node/identity/private_key.pem"),
+        )
+        .unwrap();
+        let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
+            fingerprint: identity.fingerprint().to_owned(),
+            verifying_key: identity.signing_key().verifying_key(),
+            label: None,
+        }]);
+        for (name, laned, requires) in registered {
+            let target = tmp.join(".ai/bundles").join(name);
+            write_manifest(&target, name, requires, identity.signing_key());
+            fs::write(target.join("old.txt"), b"old").unwrap();
+            let mut registration = serde_json::json!({ "kind": "node", "path": target });
+            if *laned {
+                registration["lane"] = serde_json::to_value(lane_install().marker).unwrap();
+            }
+            let yaml = serde_yaml::to_string(&registration).unwrap();
+            fs::write(
+                tmp.join(".ai/node/bundles").join(format!("{name}.yaml")),
+                lillux::signature::sign_content(&yaml, identity.signing_key(), "#", None),
+            )
+            .unwrap();
+        }
+        (identity, trust)
+    }
+
+    /// Install `demo` from a source whose manifest requires `requires`, laned
+    /// or native, with the lane rule on requirements read from the node.
+    fn install_requiring(
+        tmp: &Path,
+        identity: &ryeos_node_runtime::identity::NodeIdentity,
+        trust: &TrustStore,
+        requires: &[&str],
+        replace: bool,
+        laned: bool,
+    ) -> Result<Value> {
+        let src = tmp.join("src");
+        write_manifest(&src, "demo", requires, identity.signing_key());
+        fs::write(src.join("new.txt"), b"new").unwrap();
+        let guard = |staging: &Path, laned: bool| {
+            lane_requirement_guard(tmp, trust, "demo", staging, laned)
+        };
+        install_core(
+            &Request {
+                replace,
+                ..recovery_request(&src)
+            },
+            &InstallEnv {
+                app_root: tmp,
+                node_signing_key: identity.signing_key(),
+                generation_changed: &|_| {},
+                admit: &|_, _| Ok(Vec::new()),
+                refuse_replace: &|_, _| Ok(()),
+                refuse_lane_requirement: &guard,
+                seal: &|| Ok(()),
+            },
+            &InstallChecks {
+                lane: laned.then(lane_install),
+                ..InstallChecks::none()
+            },
+        )
+    }
+
+    fn handler_code(error: &anyhow::Error) -> Option<String> {
+        ryeos_app::handler_error::extract_handler_error(error).map(|error| match error {
+            crate::handler_error::HandlerError::Structured { code, .. } => code,
+            _ => String::new(),
+        })
+    }
+
+    #[test]
+    fn a_native_install_requiring_a_laned_bundle_is_refused_and_installs_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (identity, trust) = node_registering(tmp.path(), &[("notes", true, &[])]);
+
+        let error =
+            install_requiring(tmp.path(), &identity, &trust, &["notes"], false, false).unwrap_err();
+        assert_eq!(
+            handler_code(&error).as_deref(),
+            Some(ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE),
+            "{error:#}"
+        );
+        let message = format!("{error:#}");
+        assert!(message.contains("`demo` requires `notes`"), "{message}");
+        assert!(!target.exists());
+        assert!(!tmp.path().join(".ai/node/bundles/demo.yaml").exists());
+    }
+
+    #[test]
+    fn a_native_upgrade_that_newly_requires_a_laned_bundle_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (identity, trust) =
+            node_registering(tmp.path(), &[("demo", false, &[]), ("notes", true, &[])]);
+        let registration_before = fs::read(tmp.path().join(".ai/node/bundles/demo.yaml")).unwrap();
+
+        let error =
+            install_requiring(tmp.path(), &identity, &trust, &["notes"], true, false).unwrap_err();
+        assert_eq!(
+            handler_code(&error).as_deref(),
+            Some(ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE),
+            "{error:#}"
+        );
+        assert_eq!(fs::read(target.join("old.txt")).unwrap(), b"old");
+        assert!(!target.join("new.txt").exists());
+        assert_eq!(
+            fs::read(tmp.path().join(".ai/node/bundles/demo.yaml")).unwrap(),
+            registration_before
+        );
+    }
+
+    #[test]
+    fn a_laned_install_of_a_name_a_native_bundle_requires_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (identity, trust) = node_registering(tmp.path(), &[("site", false, &["demo"])]);
+
+        let error = install_requiring(tmp.path(), &identity, &trust, &[], false, true).unwrap_err();
+        assert_eq!(
+            handler_code(&error).as_deref(),
+            Some(ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE),
+            "{error:#}"
+        );
+        let message = format!("{error:#}");
+        assert!(message.contains("`site` requires `demo`"), "{message}");
+        assert!(!target.exists());
+        assert!(!tmp.path().join(".ai/node/bundles/demo.yaml").exists());
+    }
+
+    #[test]
+    fn a_laned_install_may_require_a_native_bundle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (identity, trust) = node_registering(tmp.path(), &[("site", false, &[])]);
+
+        install_requiring(tmp.path(), &identity, &trust, &["site"], false, true).unwrap();
+        assert_eq!(fs::read(target.join("new.txt")).unwrap(), b"new");
     }
 
     #[test]

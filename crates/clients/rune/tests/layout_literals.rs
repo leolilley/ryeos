@@ -2,8 +2,8 @@
 //! out with is a field of the shared layout table in `ryeos-client-base`.
 //!
 //! The same check as a command, from `crates/clients/rune/src`, lists the
-//! numeric literals in the file's production half (everything before its test
-//! module) other than 0, 1 and 2, which only ever appear as structural values
+//! numeric literals in the file's production text (what the shared
+//! `production_text` helper keeps) other than 0, 1 and 2, which only ever appear as structural values
 //! (a zero minimum, a one-part grow weight, a hairline, a halving):
 //!
 //! ```text
@@ -14,6 +14,9 @@
 //! This test is that scan, kept honest by the compiler's own tokenising rules:
 //! comments and string and char literals are skipped, and a digit run that
 //! continues an identifier or follows a `.` (a field index) is not a literal.
+
+#[path = "../../../../tests/support/rust_source_text.rs"]
+mod rust_source_text;
 
 const VIEWS: &str = include_str!("../src/views.rs");
 
@@ -81,11 +84,8 @@ fn literals(source: &str) -> Vec<(usize, String)> {
 
 #[test]
 fn views_rs_holds_no_layout_literal() {
-    let production = VIEWS
-        .split("\n#[cfg(test)]")
-        .next()
-        .expect("views.rs has a production half");
-    let stray: Vec<String> = literals(production)
+    let production = rust_source_text::production_text("views.rs", VIEWS);
+    let stray: Vec<String> = literals(&production)
         .into_iter()
         .filter(|(_, literal)| !STRUCTURAL.contains(&literal.as_str()))
         .map(|(line, literal)| format!("views.rs:{line}: {literal}"))

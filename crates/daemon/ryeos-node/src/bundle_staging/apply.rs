@@ -39,6 +39,9 @@ pub enum ApplyRefusalCode {
     StageEvidenceMismatch,
     /// The request names another bundle than the stage's record does.
     StageNameMismatch,
+    /// A plan names a publication record hash that is not the one the stage
+    /// was pulled from.
+    StageRecordHashMismatch,
     /// The bundle set the request expects is not the one applying would make.
     BundleSetMismatch,
     /// The name is installed and the request did not say to replace it.
@@ -71,11 +74,12 @@ pub enum ApplyRefusalCode {
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
         Self::StageNameMismatch,
+        Self::StageRecordHashMismatch,
         Self::BundleSetMismatch,
         Self::BundleAlreadyInstalled,
         Self::TreeInvalid,
@@ -94,6 +98,7 @@ impl ApplyRefusalCode {
             Self::StageRecordUnverified => "stage_record_unverified",
             Self::StageEvidenceMismatch => "stage_evidence_mismatch",
             Self::StageNameMismatch => "stage_name_mismatch",
+            Self::StageRecordHashMismatch => "stage_record_hash_mismatch",
             Self::BundleSetMismatch => "bundle_set_mismatch",
             Self::BundleAlreadyInstalled => "bundle_already_installed",
             Self::TreeInvalid => "tree_invalid",
@@ -350,6 +355,7 @@ mod tests {
                 publication_record_hash: None,
                 pinned_node: None,
                 manifest_hash: None,
+                index_sequence: None,
             },
             requested_by: "aa".into(),
             policy_generation: "4".repeat(64),
@@ -420,6 +426,7 @@ mod tests {
                 publication_record_hash: None,
                 pinned_node: None,
                 manifest_hash: None,
+                index_sequence: None,
             },
             requested_by: "aa".into(),
             policy_generation: "4".repeat(64),

@@ -85,6 +85,11 @@ pub async fn handle_open_surface(
     let SurfaceOpenSelection::Authored { surface_ref } = &request.selection else {
         unreachable!("closed selection handled")
     };
+    crate::session_surface_policy::require_surface_admitted(
+        &state,
+        &session.principal_id,
+        surface_ref,
+    )?;
     let compile_context = HandlerContext::new(
         session.principal_id.clone(),
         session.granted_caps.clone(),
@@ -159,7 +164,6 @@ pub async fn handle_open_surface(
             let seat_project = crate::seat_project::resolve_for_binding(
                 &state,
                 &binding,
-                &session.granted_caps,
             )?;
             let published = state.state_store.with_exact_seat_action_if_mixed_cut(&admission.seat(), &admission.cut(), || {
                     ui.browser_sessions
@@ -727,8 +731,7 @@ pub async fn handle_revise(
     // The successor generation carries the project this seat states now. A
     // change in that state alone, with the same compiled binding, still
     // publishes a successor, so the chip updates on the next rebind.
-    let seat_project =
-        crate::seat_project::resolve_for_binding(&state, &binding, &session.granted_caps)?;
+    let seat_project = crate::seat_project::resolve_for_binding(&state, &binding)?;
     if binding.binding_digest == from.binding_digest && seat_project == old.seat_project {
         return Ok(json!({"revised":false,"attachment":from}));
     }

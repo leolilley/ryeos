@@ -245,12 +245,15 @@ pub(crate) fn prepare_apply_lane(
         )
     })?;
 
-    let marker = ryeos_engine::trust::BundleLane::publication(
+    let mut marker = ryeos_engine::trust::BundleLane::publication(
         publisher_fingerprint(&verified.manifest),
         pins.expect.clone(),
         pins.node.clone(),
         verified.manifest.bundle_version.clone(),
     );
+    // Provenance only: the index is not kept as evidence, so its position is
+    // the one this node signed into the stage record when it verified it.
+    marker.index_sequence = record.source.index_sequence;
     marker
         .validate_shape()
         .map_err(|error| evidence_invalid(format!("the lane marker: {error}")))?;
@@ -357,6 +360,6 @@ mod tests {
         ] {
             assert_eq!(ApplyRefusalCode::parse(code.as_str()), Some(code));
         }
-        assert_eq!(ApplyRefusalCode::ALL.len(), 14);
+        assert_eq!(ApplyRefusalCode::ALL.len(), 15);
     }
 }

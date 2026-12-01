@@ -755,7 +755,9 @@ pub struct ThreadSnapshot {
     /// The thread that spawned or continued this thread (if any).
     #[serde(deserialize_with = "deserialize_required_option")]
     pub upstream_thread_id: Option<String>,
-    /// Who requested the execution (e.g. "user:alice").
+    /// The launching principal: the acting key's fingerprint, fixed at launch
+    /// and never rewritten. It is distinct from the owner of the work, which
+    /// the `thread_created` event stamps.
     #[serde(deserialize_with = "deserialize_required_option")]
     pub requested_by: Option<String>,
     /// Normalized local project root captured at execution creation. Remote and

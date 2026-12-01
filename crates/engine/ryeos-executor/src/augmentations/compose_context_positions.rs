@@ -876,7 +876,11 @@ pub async fn run(
             .map_err(|error| LaunchAugmentationError::Threads(format!("isolation: {error}")))?;
         state
             .state_store
-            .seed_isolation_provenance(&child_thread_id, applied.provenance)
+            .seed_isolation_provenance(
+                &child_thread_id,
+                applied.provenance,
+                &format!("sha256:{}", state.node_policy.generation_digest()),
+            )
             .map_err(|error| {
                 LaunchAugmentationError::Threads(format!(
                     "persist isolation provenance: {error}"
@@ -2610,6 +2614,7 @@ pub(crate) mod tests {
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: None,
             requested_by: Some("user:test".to_string()),
+            backend_kind: None,
             project_root: None,
             project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
             base_project_snapshot_hash: None,

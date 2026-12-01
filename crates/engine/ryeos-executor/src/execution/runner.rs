@@ -1800,6 +1800,29 @@ fn record_candidate_integration_process_completion(
     Ok(Some(fact))
 }
 
+/// Once the whole process tree has settled, a candidate integration's view
+/// is compared with its prepared baseline before anything is recorded: a
+/// changed or uninventoriable view is refused and no completion fact is
+/// appended. Otherwise the completion fact is recorded. Both the waited and
+/// the detached path settle through this one step.
+fn settle_candidate_integration_completion(
+    state: &AppState,
+    thread_id: &str,
+    authority: Option<&ryeos_app::thread_lifecycle::CandidateEvaluationAuthority>,
+    completion: &ExecutionCompletion,
+    view: Option<&Arc<TempDirGuard>>,
+) -> Result<
+    std::result::Result<
+        Option<ryeos_app::thread_lifecycle::CandidateIntegrationProcessCompletionFact>,
+        CandidateIntegrationWrapperWrote,
+    >,
+> {
+    if let Some(refusal) = integration_view_refusal(view) {
+        return Ok(Err(refusal));
+    }
+    record_candidate_integration_process_completion(state, thread_id, authority, completion).map(Ok)
+}
+
 struct PostExecutionFoldbackParams<'a> {
     pub state: &'a AppState,
     pub contact_fence: &'a ryeos_app::hosted_operation::HostedRootTerminalizationGuard,
@@ -3829,14 +3852,47 @@ fn bindings_require_private_copy(
 
 /// Whether the executor prepares the exact mount targets itself in the
 /// scratch input root: the bindings are mounted rather than copied into the
-/// private root, and the root is one the executor owns (the live project's
-/// sparse root or a pinned project's scratch checkout).
+/// private root, and the root is one the executor owns. Those are exactly the
+/// three admitted-input scratch roots `prepare_process_inputs` creates: the
+/// live project's sparse root, a pinned project's read-only scratch checkout,
+/// and a candidate integration's scratch checkout. A new private root kind is
+/// added here, or this comment says why it needs no prepared targets;
+/// otherwise its mounted bindings are refused at launch for an absent target.
 fn prepares_mount_targets(
     live_private_root: bool,
     pinned_read_only_private_root: bool,
+    candidate_integration_private_root: bool,
     private_copy: bool,
 ) -> bool {
-    (live_private_root || pinned_read_only_private_root) && !private_copy
+    (live_private_root || pinned_read_only_private_root || candidate_integration_private_root)
+        && !private_copy
+}
+
+/// A prepared mount target the executor will not place: an ancestor or the
+/// target itself already exists in the scratch root as another kind of entry.
+/// Nothing is created over it and nothing is followed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum MountTargetConflict {
+    #[error(
+        "source mount `{path}` cannot be placed: `{ancestor}` is a {found}, not a directory, in the admitted input"
+    )]
+    AncestorNotDirectory {
+        path: String,
+        ancestor: String,
+        found: String,
+    },
+    #[error(
+        "source mount `{path}` cannot be placed: it is a {found}, not a {expected}, in the admitted input"
+    )]
+    LeafWrongKind {
+        path: String,
+        found: String,
+        expected: &'static str,
+    },
+}
+
+fn entry_kind_name(kind: lillux::secure_fs::PinnedEntryType) -> String {
+    format!("{kind:?}").to_lowercase()
 }
 
 /// Mount attachment may not create entries beneath a bound source directory.
@@ -3848,7 +3904,49 @@ fn prepare_sparse_input_mount_target(
     relative: &str,
     kind: ryeos_engine::external_content::ExternalContentKind,
 ) -> Result<()> {
+    use lillux::secure_fs::PinnedEntryType;
     ryeos_state::objects::validate_canonical_project_relative_path(relative)?;
+    // An entry of the wrong kind at an ancestor or at the target is refused,
+    // typed, before anything is created; every look is no-follow.
+    let mut walked = root.try_clone()?;
+    let components: Vec<&str> = relative.split('/').collect();
+    for (index, component) in components.iter().enumerate() {
+        let name = std::ffi::OsStr::new(component);
+        let found = walked.entry_no_follow(name)?.map(|entry| entry.entry_type);
+        if index + 1 < components.len() {
+            match found {
+                Some(PinnedEntryType::Directory) => {}
+                Some(other) => {
+                    return Err(MountTargetConflict::AncestorNotDirectory {
+                        path: relative.to_owned(),
+                        ancestor: components[..=index].join("/"),
+                        found: entry_kind_name(other),
+                    }
+                    .into());
+                }
+                None => break,
+            }
+            walked = walked
+                .open_child_directory(name)?
+                .ok_or_else(|| anyhow::anyhow!("mount target ancestor disappeared: {relative}"))?;
+            continue;
+        }
+        let expected = match kind {
+            ryeos_engine::external_content::ExternalContentKind::Tree => PinnedEntryType::Directory,
+            ryeos_engine::external_content::ExternalContentKind::File => PinnedEntryType::Regular,
+        };
+        if let Some(other) = found.filter(|found| *found != expected) {
+            return Err(MountTargetConflict::LeafWrongKind {
+                path: relative.to_owned(),
+                found: entry_kind_name(other),
+                expected: match kind {
+                    ryeos_engine::external_content::ExternalContentKind::Tree => "directory",
+                    ryeos_engine::external_content::ExternalContentKind::File => "file",
+                },
+            }
+            .into());
+        }
+    }
     let (parent, name) = super::pinned_output_parent(root, relative)?;
     match kind {
         ryeos_engine::external_content::ExternalContentKind::Tree => {
@@ -3865,31 +3963,178 @@ fn prepare_sparse_input_mount_target(
 }
 
 #[cfg(test)]
-mod engine_error_terminal_tests {
+mod engine_error_diagnostics_tests {
     use super::*;
 
-    /// The thread keeps the code and the failing step, and nothing else.
+    #[derive(Debug)]
+    struct Layer(&'static str, Option<Box<dyn std::error::Error + 'static>>);
+
+    impl std::fmt::Display for Layer {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    impl std::error::Error for Layer {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1.as_deref()
+        }
+    }
+
+    fn chain(texts: &[&'static str]) -> Layer {
+        let mut inner: Option<Box<dyn std::error::Error + 'static>> = None;
+        for text in texts.iter().rev() {
+            inner = Some(Box::new(Layer(text, inner.take())));
+        }
+        *inner.unwrap().downcast::<Layer>().map_err(|_| ()).unwrap()
+    }
+
+    fn reason_of(texts: &[&'static str]) -> String {
+        engine_error_reason(&chain(texts))
+    }
+
+    /// The thread's terminal error holds only the code and the step; the
+    /// reason never rides on it.
     #[test]
-    fn an_engine_error_keeps_its_code_and_step_only() {
+    fn the_terminal_holds_only_code_and_step() {
+        let terminal = engine_error_terminal("spawn");
         assert_eq!(
-            engine_error_terminal("spawn"),
-            json!({ "code": "engine_error", "step": "spawn" })
+            terminal,
+            serde_json::json!({ "code": "engine_error", "step": "spawn" })
         );
     }
 
-    /// Both engine_error sites of a launch record the terminal, not a bare
-    /// code. The needles are assembled so this test's own text does not match.
+    /// The reason is the cause chain, outermost first.
     #[test]
-    fn both_spawn_failure_sites_record_the_step() {
-        let source = include_str!("runner.rs");
-        let call = ["let payload = engine_error_", "terminal(\"spawn\");"].concat();
+    fn a_reason_keeps_the_cause_chain() {
+        let reason = reason_of(&[
+            "spawn item",
+            "subprocess launch failed",
+            "isolation adapter refused launch: prepare mount /x/.ai/tools/a: inspect source-backed sandbox mount target: No such file or directory",
+        ]);
+        assert!(reason.starts_with("spawn item: subprocess launch failed: isolation adapter"));
+        assert!(reason.contains("inspect source-backed sandbox mount target"));
+    }
+
+    #[test]
+    fn a_wrapper_that_repeats_its_inner_error_is_not_repeated() {
         assert_eq!(
-            source.matches(call.as_str()).count(),
+            reason_of(&["spawn item", "spawn item", "cause"]),
+            "spawn item: cause"
+        );
+    }
+
+    #[test]
+    fn environment_assignments_are_redacted() {
+        let reason =
+            reason_of(&["launch failed with RYEOS_SECRET=hunter2 and PATH=/usr/bin; went on"]);
+        assert!(!reason.contains("hunter2"), "{reason}");
+        assert!(reason.contains("RYEOS_SECRET=<redacted>"), "{reason}");
+        assert!(reason.contains("PATH=<redacted>"), "{reason}");
+        assert!(reason.contains("went on"), "{reason}");
+    }
+
+    #[test]
+    fn authorization_and_bearer_credentials_are_redacted_keeping_the_scheme() {
+        let reason = reason_of(&[
+            "request failed: Authorization: Basic dXNlcjpwYXNz rest",
+            "authorization:   Bearer abc.def.ghi end",
+            "retry with BEARER zzz999 now",
+            "AUTHORIZATION: onlycredential",
+        ]);
+        assert!(
+            reason.contains("Authorization: Basic <redacted> rest"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("authorization:   Bearer <redacted> end"),
+            "{reason}"
+        );
+        assert!(reason.contains("BEARER <redacted> now"), "{reason}");
+        assert!(reason.contains("AUTHORIZATION: <redacted>"), "{reason}");
+        for secret in ["dXNlcjpwYXNz", "abc.def.ghi", "zzz999", "onlycredential"] {
+            assert!(!reason.contains(secret), "{reason}");
+        }
+    }
+
+    #[test]
+    fn url_userinfo_is_redacted() {
+        let reason = reason_of(&[
+            "fetch https://user:p4ss@example.com/path failed, also postgres://tok3n@db:5432/x and https://plain.example/ok",
+        ]);
+        assert!(
+            reason.contains("https://<redacted>@example.com/path"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("postgres://<redacted>@db:5432/x"),
+            "{reason}"
+        );
+        assert!(reason.contains("https://plain.example/ok"), "{reason}");
+        assert!(
+            !reason.contains("p4ss") && !reason.contains("tok3n"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn secret_query_values_are_redacted() {
+        let reason = reason_of(&[
+            "GET https://h.example/p?page=2&access_token=abc123&X-Amz-Signature=s1g&ApiKey=k3y&password=pw&author=bob&Auth=zz#frag",
+        ]);
+        assert!(reason.contains("page=2"), "{reason}");
+        assert!(reason.contains("access_token=<redacted>"), "{reason}");
+        assert!(reason.contains("X-Amz-Signature=<redacted>"), "{reason}");
+        assert!(reason.contains("ApiKey=<redacted>"), "{reason}");
+        assert!(reason.contains("password=<redacted>"), "{reason}");
+        assert!(reason.contains("Auth=<redacted>"), "{reason}");
+        assert!(reason.contains("#frag"), "{reason}");
+        for secret in ["abc123", "s1g", "k3y", "=pw", "=zz"] {
+            assert!(!reason.contains(secret), "{reason}");
+        }
+    }
+
+    #[test]
+    fn the_reason_is_bounded_on_a_char_boundary() {
+        static LONG: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| "é".repeat(5000));
+        let reason = reason_of(&[LONG.as_str()]);
+        assert!(reason.len() <= 1024 + 3, "bounded: {}", reason.len());
+        assert!(reason.ends_with("..."));
+        let stored = ryeos_app::runtime_db::ThreadFailureDiagnostics::new("spawn", &reason);
+        assert!(stored.reason.len() <= 1024);
+    }
+
+    /// Both engine_error sites of a launch store the code-and-step terminal
+    /// and record the diagnostics before finalizing, and none finalizes a
+    /// bare string-only engine_error. The needles are assembled so this
+    /// test's own text does not match them.
+    #[test]
+    fn both_spawn_failure_sites_record_the_diagnostics_before_finalizing() {
+        let source = include_str!("runner.rs");
+        let terminal_call = ["let payload = engine_error_", "terminal(\"spawn\");"].concat();
+        assert_eq!(
+            source.matches(terminal_call.as_str()).count(),
             2,
             "the detached and the waited spawn failures"
         );
+        let record_call = ["record_engine_error_", "diagnostics("].concat();
+        let recorded = source
+            .match_indices(terminal_call.as_str())
+            .filter(|(at, _)| {
+                let tail = &source[*at + terminal_call.len()..];
+                let finalize = tail.find("fail_").unwrap_or(tail.len());
+                tail[..finalize].contains(record_call.as_str())
+            })
+            .count();
+        assert_eq!(recorded, 2, "diagnostics are recorded before each finalize");
         let bare_guard = ["guard.fail_thread(", "\"engine_error\")"].concat();
         assert!(!source.contains(bare_guard.as_str()));
+        let bare_static = [
+            "fail_thread_static_owned(",
+            "&bg_state, &bg_thread_id, \"engine_error\"",
+        ]
+        .concat();
+        assert!(!source.contains(bare_static.as_str()));
     }
 }
 
@@ -4135,17 +4380,418 @@ mod process_input_selection_tests {
     }
 
     #[test]
-    fn mount_targets_are_prepared_for_the_live_and_pinned_scratch_roots_only_when_mounted() {
+    fn mount_targets_are_prepared_for_the_three_scratch_roots_only_when_mounted() {
         // live sparse root, mounted: prepared (as before)
-        assert!(prepares_mount_targets(true, false, false));
+        assert!(prepares_mount_targets(true, false, false, false));
         // pinned scratch checkout under an enforced class, mounted: prepared
-        assert!(prepares_mount_targets(false, true, false));
+        assert!(prepares_mount_targets(false, true, false, false));
+        // a candidate integration's scratch checkout, mounted: prepared
+        assert!(prepares_mount_targets(false, false, true, false));
         // copied into the private root: the copy creates the directories
-        assert!(!prepares_mount_targets(true, false, true));
-        assert!(!prepares_mount_targets(false, true, true));
+        assert!(!prepares_mount_targets(true, false, false, true));
+        assert!(!prepares_mount_targets(false, true, false, true));
+        assert!(!prepares_mount_targets(false, false, true, true));
         // the shared pinned materialization or any other root: never touched
-        assert!(!prepares_mount_targets(false, false, false));
-        assert!(!prepares_mount_targets(false, false, true));
+        assert!(!prepares_mount_targets(false, false, false, false));
+        assert!(!prepares_mount_targets(false, false, false, true));
+    }
+
+    fn listing(root: &std::path::Path) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(&directory).unwrap() {
+                let path = entry.unwrap().path();
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                if std::fs::symlink_metadata(&path).unwrap().is_dir() {
+                    pending.push(path);
+                    found.push(format!("{relative}/"));
+                } else {
+                    found.push(relative);
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    /// A candidate integration's scratch checkout lacks the core integration
+    /// wrapper's tool directory. Preparing its mount target adds exactly that
+    /// directory and its missing ancestors, and nothing else.
+    #[test]
+    fn a_candidate_integration_root_gains_exactly_the_admitted_mount_target() {
+        let scratch = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ai/knowledge")).unwrap();
+        std::fs::write(scratch.path().join(".ai/knowledge/note.md"), b"candidate").unwrap();
+        std::fs::write(scratch.path().join("README.md"), b"candidate").unwrap();
+        let before = listing(scratch.path());
+        let root = lillux::PinnedDirectory::open(scratch.path())
+            .unwrap()
+            .unwrap();
+        let target = ".ai/tools/ryeos/core/integrate";
+
+        prepare_sparse_input_mount_target(
+            &root,
+            target,
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap();
+
+        let mut expected = before.clone();
+        expected.extend(
+            [
+                ".ai/tools/",
+                ".ai/tools/ryeos/",
+                ".ai/tools/ryeos/core/",
+                ".ai/tools/ryeos/core/integrate/",
+            ]
+            .map(String::from),
+        );
+        expected.sort();
+        assert_eq!(listing(scratch.path()), expected);
+    }
+
+    /// A candidate integration's result is the daemon-mediated capture of its
+    /// provenance's execution workspace, never of the admitted-input root its
+    /// process is given. Targets prepared in that root, a directory leaf and
+    /// a file leaf, stay there: the two roots are different directories and
+    /// the workspace's captured tree and digest are unchanged.
+    #[test]
+    fn prepared_targets_stay_in_the_admitted_input_root_and_never_reach_the_capture() {
+        let cache = tempfile::tempdir().unwrap();
+        let thread_id = "T-00000000-0000-0000-0000-000000000066";
+        let (input_path, lifeline) =
+            ryeos_app::temp_dir_guard::create_admitted_input_workspace(cache.path(), thread_id)
+                .unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(workspace.path().join(".ai/knowledge")).unwrap();
+        std::fs::write(workspace.path().join(".ai/knowledge/note.md"), b"c").unwrap();
+        std::fs::write(workspace.path().join("README.md"), b"candidate").unwrap();
+        let input = input_path.canonicalize().unwrap();
+        let captured_root = workspace.path().canonicalize().unwrap();
+        assert_ne!(input, captured_root);
+        assert!(!input.starts_with(&captured_root) && !captured_root.starts_with(&input));
+
+        let state = ryeos_app::test_support::TestState::open(
+            cache.path().join("state").as_path(),
+            std::sync::Arc::new(ryeos_state::TrustStore::new()),
+        )
+        .unwrap();
+        let authority = state.pinned_authority().unwrap();
+        let guard = authority.acquire_shared_guard().unwrap();
+        let policy = ryeos_state::objects::ProjectSnapshotPolicy::new(
+            ryeos_state::project_sync::ProjectSyncScope::FullProject,
+            Vec::new(),
+            Vec::new(),
+            Default::default(),
+        )
+        .unwrap();
+        let capture = || {
+            let project = lillux::PinnedDirectory::open(workspace.path())
+                .unwrap()
+                .unwrap();
+            ryeos_project_capture::ingest_project_tree(&authority, &guard, &project, &policy)
+                .unwrap()
+        };
+        let before = capture();
+
+        let root = lifeline.owned_scratch_root().unwrap();
+        prepare_sparse_input_mount_target(
+            root,
+            ".ai/tools/ryeos/core/integrate",
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap();
+        prepare_sparse_input_mount_target(
+            root,
+            ".ai/config/integration-input.yaml",
+            ryeos_engine::external_content::ExternalContentKind::File,
+        )
+        .unwrap();
+        assert!(input.join(".ai/tools/ryeos/core/integrate").is_dir());
+        assert!(input.join(".ai/config/integration-input.yaml").is_file());
+
+        let after = capture();
+        assert_eq!(after, before);
+        assert_eq!(
+            ryeos_state::objects::canonical_value_digest(&after.to_value()).unwrap(),
+            ryeos_state::objects::canonical_value_digest(&before.to_value()).unwrap()
+        );
+    }
+
+    /// A candidate integration's admitted-input view: a generation, X-66's
+    /// prepared mount target, and its installed baseline.
+    fn prepared_integration_view(
+        cache: &std::path::Path,
+    ) -> (std::path::PathBuf, Arc<TempDirGuard>) {
+        let (path, lifeline) = ryeos_app::temp_dir_guard::create_admitted_input_workspace(
+            cache,
+            "T-00000000-0000-0000-0000-000000000067",
+        )
+        .unwrap();
+        std::fs::create_dir_all(path.join(".ai/knowledge")).unwrap();
+        std::fs::write(path.join("README.md"), b"candidate").unwrap();
+        prepare_sparse_input_mount_target(
+            lifeline.owned_scratch_root().unwrap(),
+            ".ai/tools/ryeos/core/integrate",
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap();
+        install_integration_view_baseline(&lifeline, INTEGRATION_VIEW_BOUNDS).unwrap();
+        (path, lifeline)
+    }
+
+    /// Bounds a small view exceeds: too few entries, or too few bytes.
+    fn exceeded_bounds() -> [IntegrationViewBounds; 2] {
+        [
+            IntegrationViewBounds {
+                budget: lillux::DirectoryTraversalBudget {
+                    max_entries: 1,
+                    max_depth: 256,
+                },
+                max_bytes: INTEGRATION_VIEW_BOUNDS.max_bytes,
+            },
+            IntegrationViewBounds {
+                budget: INTEGRATION_VIEW_BOUNDS.budget,
+                max_bytes: 1,
+            },
+        ]
+    }
+
+    /// A view that exceeds its bounds fails closed, refused typed
+    /// `InventoryFailed`, both when the baseline is taken and at exit.
+    #[test]
+    fn an_exceeded_bound_refuses_at_baseline_and_at_exit() {
+        for bounds in exceeded_bounds() {
+            let cache = tempfile::tempdir().unwrap();
+            let (path, lifeline) = ryeos_app::temp_dir_guard::create_admitted_input_workspace(
+                cache.path(),
+                "T-00000000-0000-0000-0000-000000000069",
+            )
+            .unwrap();
+            std::fs::create_dir_all(path.join(".ai/knowledge")).unwrap();
+            std::fs::write(path.join("README.md"), b"candidate").unwrap();
+            let error = install_integration_view_baseline(&lifeline, bounds).unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<CandidateIntegrationWrapperWrote>(),
+                Some(&CandidateIntegrationWrapperWrote::InventoryFailed),
+                "{error:#}"
+            );
+            assert!(lifeline.prepared_view_baseline().is_none());
+
+            let cache = tempfile::tempdir().unwrap();
+            let (_path, lifeline) = prepared_integration_view(cache.path());
+            assert_eq!(integration_view_refusal(Some(&lifeline)), None);
+            assert_eq!(
+                integration_view_refusal_within(Some(&lifeline), bounds),
+                Some(CandidateIntegrationWrapperWrote::InventoryFailed)
+            );
+        }
+    }
+
+    /// The post-reap step both launch paths settle through: a changed view is
+    /// refused typed and the thread holds no integration-completed fact; an
+    /// unchanged view goes on to the completion record (here refused for the
+    /// fixture's missing capsule, which shows the record was reached).
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_refused_integration_records_no_completion_fact() {
+        use crate::augmentations::compose_context_positions::tests::{
+            augmentation_child_record, lifecycle_test_state,
+        };
+        use ryeos_app::thread_lifecycle::{
+            CANDIDATE_INTEGRATION_PROCESS_COMPLETED_EVENT, CandidateEvaluationAuthority,
+            CandidateOperationPurpose,
+        };
+        let (_temp, _store_owner, state) = lifecycle_test_state();
+        let thread_id = "T-00000000-0000-4000-8000-000000000067";
+        state
+            .state_store
+            .create_thread_for_test(&augmentation_child_record(thread_id))
+            .unwrap();
+        let authority = CandidateEvaluationAuthority {
+            schema_version: CandidateEvaluationAuthority::SCHEMA_VERSION,
+            source_chain_root_id: "T-00000000-0000-4000-8000-000000000001".to_owned(),
+            source_placement_thread_id: "T-00000000-0000-4000-8000-000000000002".to_owned(),
+            owner_principal: "node:integration-view-test".to_owned(),
+            base_snapshot_hash: "a".repeat(64),
+            candidate_snapshot_hash: "c".repeat(64),
+            candidate_validation_hash: "b".repeat(64),
+            integration_operation_hash: Some("d".repeat(64)),
+            integration_launch_id: Some("L-0123456789abcdef0123456789abcdef".to_owned()),
+            purpose: CandidateOperationPurpose::Integrate {
+                accepted_evaluation_hash: "e".repeat(64),
+            },
+        };
+        let completion = ExecutionCompletion {
+            status: ryeos_engine::contracts::ThreadTerminalStatus::Completed,
+            outcome_code: Some("exit:0".into()),
+            result: None,
+            error: None,
+            artifacts: vec![],
+            final_cost: None,
+            continuation_request: None,
+            metadata: None,
+        };
+        let completion_facts = || {
+            state
+                .state_store
+                .replay_events_of_types(
+                    thread_id,
+                    Some(thread_id),
+                    None,
+                    100,
+                    1 << 20,
+                    Some(&[CANDIDATE_INTEGRATION_PROCESS_COMPLETED_EVENT.to_owned()]),
+                )
+                .unwrap()
+                .events
+        };
+
+        let cache = tempfile::tempdir().unwrap();
+        let (path, lifeline) = prepared_integration_view(cache.path());
+        std::fs::write(path.join("src-wrote.txt"), b"written").unwrap();
+        let settled = settle_candidate_integration_completion(
+            &state,
+            thread_id,
+            Some(&authority),
+            &completion,
+            Some(&lifeline),
+        )
+        .unwrap();
+        let Err(refusal) = settled else {
+            panic!("a changed view was not refused");
+        };
+        assert_eq!(
+            refusal,
+            CandidateIntegrationWrapperWrote::Changed("src-wrote.txt".into())
+        );
+        assert!(completion_facts().is_empty());
+
+        let cache = tempfile::tempdir().unwrap();
+        let (_path, lifeline) = prepared_integration_view(cache.path());
+        let Err(error) = settle_candidate_integration_completion(
+            &state,
+            thread_id,
+            Some(&authority),
+            &completion,
+            Some(&lifeline),
+        ) else {
+            panic!("an unchanged view did not reach the completion record");
+        };
+        assert!(
+            format!("{error:#}").contains("has no admitted capsule"),
+            "{error:#}"
+        );
+        assert!(completion_facts().is_empty());
+    }
+
+    /// The candidate integration's view check: prepared targets with no write
+    /// are not refused; a write outside the view (the sandbox's private /tmp)
+    /// is not refused; a write in the view is refused naming its path; an
+    /// uninventoriable view is refused (fail closed); a root without a
+    /// baseline is never checked.
+    #[test]
+    fn the_integration_view_check_refuses_only_a_changed_view_and_fails_closed() {
+        let view = prepared_integration_view;
+
+        let cache = tempfile::tempdir().unwrap();
+        let (path, lifeline) = view(cache.path());
+        assert_eq!(integration_view_refusal(Some(&lifeline)), None);
+        let private_tmp = tempfile::tempdir().unwrap();
+        std::fs::write(private_tmp.path().join("scratch"), b"temp").unwrap();
+        assert_eq!(integration_view_refusal(Some(&lifeline)), None);
+        std::fs::write(path.join("src-wrote.txt"), b"written").unwrap();
+        assert_eq!(
+            integration_view_refusal(Some(&lifeline)),
+            Some(CandidateIntegrationWrapperWrote::Changed(
+                "src-wrote.txt".into()
+            ))
+        );
+
+        // A write that creates its directory is refused naming the file.
+        let cache = tempfile::tempdir().unwrap();
+        let (path, lifeline) = view(cache.path());
+        std::fs::create_dir(path.join("src")).unwrap();
+        std::fs::write(path.join("src/integration-wrote.txt"), b"written").unwrap();
+        assert_eq!(
+            integration_view_refusal(Some(&lifeline)),
+            Some(CandidateIntegrationWrapperWrote::Changed(
+                "src/integration-wrote.txt".into()
+            ))
+        );
+
+        let cache = tempfile::tempdir().unwrap();
+        let (path, lifeline) = view(cache.path());
+        lillux::tree_entry::test_support::make_fifo(&path.join("pipe")).unwrap();
+        assert_eq!(
+            integration_view_refusal(Some(&lifeline)),
+            Some(CandidateIntegrationWrapperWrote::InventoryFailed)
+        );
+
+        let cache = tempfile::tempdir().unwrap();
+        let (path, other) = ryeos_app::temp_dir_guard::create_admitted_input_workspace(
+            cache.path(),
+            "T-00000000-0000-0000-0000-000000000068",
+        )
+        .unwrap();
+        std::fs::write(path.join("anything"), b"x").unwrap();
+        assert_eq!(integration_view_refusal(Some(&other)), None);
+        assert_eq!(integration_view_refusal(None), None);
+    }
+
+    /// An entry of another kind at an ancestor or at the target refuses,
+    /// typed, and nothing is created.
+    #[test]
+    fn a_wrong_kind_ancestor_or_target_is_refused_typed() {
+        let scratch = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ai")).unwrap();
+        std::fs::write(scratch.path().join(".ai/tools"), b"a file").unwrap();
+        let root = lillux::PinnedDirectory::open(scratch.path())
+            .unwrap()
+            .unwrap();
+        let before = listing(scratch.path());
+        let error = prepare_sparse_input_mount_target(
+            &root,
+            ".ai/tools/ryeos/core/integrate",
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<MountTargetConflict>(),
+            Some(&MountTargetConflict::AncestorNotDirectory {
+                path: ".ai/tools/ryeos/core/integrate".into(),
+                ancestor: ".ai/tools".into(),
+                found: "regular".into(),
+            })
+        );
+        assert_eq!(listing(scratch.path()), before);
+
+        std::fs::remove_file(scratch.path().join(".ai/tools")).unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ai/tools/ryeos/core")).unwrap();
+        lillux::PinnedDirectory::open(&scratch.path().join(".ai/tools/ryeos/core"))
+            .unwrap()
+            .unwrap()
+            .create_symlink(std::ffi::OsStr::new("integrate"), b"/tmp")
+            .unwrap();
+        let error = prepare_sparse_input_mount_target(
+            &root,
+            ".ai/tools/ryeos/core/integrate",
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<MountTargetConflict>(),
+            Some(&MountTargetConflict::LeafWrongKind {
+                path: ".ai/tools/ryeos/core/integrate".into(),
+                found: "symlink".into(),
+                expected: "directory",
+            })
+        );
     }
 
     /// The scratch root of a pinned project carries no `.ai/tools/...` of the
@@ -4623,6 +5269,11 @@ pub(crate) fn prepare_process_inputs(
             (
                 path,
                 Some(lifeline),
+                // A candidate integration's view stays writable here: the
+                // isolation backend mounts a read-only project only with a
+                // retained materialization proof, which this scratch checkout
+                // does not carry. Its integrity is the inventory below,
+                // compared once the process tree has settled.
                 ryeos_engine::isolation::IsolationProjectAuthority::EphemeralScratch,
                 None,
             )
@@ -4747,6 +5398,7 @@ pub(crate) fn prepare_process_inputs(
     if prepares_mount_targets(
         live_private_root,
         pinned_read_only_private_root,
+        candidate_integration_private_root,
         private_copy,
     ) {
         let root = lifeline
@@ -4774,6 +5426,15 @@ pub(crate) fn prepare_process_inputs(
     }
     // Private copied inputs have their own scratch authority. Only an exact
     // unchanged immutable input may carry the retained materialization proof.
+    // A candidate integration's prepared view (its generation plus the exact
+    // mount targets) is inventoried before the process exists; any change by
+    // the time the process tree has settled refuses the integration.
+    if candidate_integration_private_root {
+        let root = lifeline
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("candidate integration view lost its owner"))?;
+        install_integration_view_baseline(root, INTEGRATION_VIEW_BOUNDS)?;
+    }
     let isolation_immutable_project = if isolation_project_authority
         == ryeos_engine::isolation::IsolationProjectAuthority::ReadOnly
     {
@@ -4890,6 +5551,7 @@ fn admitted_root_launch_metadata(
         ryeos_state::objects::EnvironmentAuthority::ProjectOverlay { .. }
     )
     .then(|| params.provenance.original_project_path().to_path_buf());
+    let live_root_identity = ResumeContext::live_root_identity_for(&project_authority)?;
     let resume = ResumeContext {
         kind: params.resolved.kind.clone(),
         item_ref: params.resolved.item_ref.clone(),
@@ -4921,6 +5583,7 @@ fn admitted_root_launch_metadata(
         evaluator_origin_chain: params.evaluator_origin_chain.clone(),
         executor_ref: Some(params.resolved.executor_ref.clone()),
         runtime_ref: Some(runtime_ref),
+        live_root_identity,
     };
     let concrete_project_root = admitted_direct_project_root(params)?;
     let admitted_project_root = prepared_plan.bind_logical_project_root(concrete_project_root)?;
@@ -4961,12 +5624,15 @@ fn admitted_root_launch_metadata(
         admitted_project_root.as_deref(),
         Some(&resume.project_authority),
     )?;
-    let mut metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::default()
-        .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor)
-        .with_admitted_artifact_identity(admitted_artifact_identity)
-        .with_admitted_execution_closure(execution_closure)
-        .with_resume_context(resume)
-        .with_sealed_root_request(sealed);
+    let mut metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+        "sha256:{}",
+        state.node_policy.generation_digest()
+    ))
+    .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor)
+    .with_admitted_artifact_identity(admitted_artifact_identity)
+    .with_admitted_execution_closure(execution_closure)
+    .with_resume_context(resume)
+    .with_sealed_root_request(sealed);
     metadata = super::launch::with_root_covering_authority(
         metadata,
         &params.acting_principal,
@@ -6214,6 +6880,7 @@ pub async fn run_and_wait(
         Ok(Err(err)) => {
             tracing::error!(error = ?err, "engine error while spawning waited execution");
             let payload = engine_error_terminal("spawn");
+            record_engine_error_diagnostics(&state, &created.thread_id, "spawn", &err);
             if err.contact_is_settled() {
                 let outcome = fail_settled_unattached_thread_with_error(
                     &state,
@@ -6301,7 +6968,7 @@ pub async fn run_and_wait(
     let attached = match held.attach(AttachOptions {
         workspace_lifeline: guard.temp_dir.as_ref(),
         owns_workspace: wait_owns_workspace,
-        launch_metadata,
+        launch_metadata: Some(launch_metadata),
         rearm_resume_budget: false,
     }) {
         Ok(attached) => attached,
@@ -6417,7 +7084,9 @@ pub async fn run_and_wait(
         .and_then(|m| m.get("debug"))
         .cloned();
 
-    let candidate_integration_completion = record_candidate_integration_process_completion(
+    // The whole process tree has settled (settle_after_reap above): only now
+    // is the view compared, so no descendant writes after the check.
+    let candidate_integration_completion = match settle_candidate_integration_completion(
         &state,
         &running.thread_id,
         params
@@ -6425,7 +7094,15 @@ pub async fn run_and_wait(
             .candidate_evaluation_scope()
             .map(|scope| scope.authority()),
         &completion,
-    )?;
+        guard.process_input_dir.as_ref(),
+    )? {
+        Ok(fact) => fact,
+        Err(refusal) => {
+            guard.fail_thread_with_error(CANDIDATE_INTEGRATION_WRAPPER_WROTE, refusal.failure());
+            guard.cleanup();
+            return Err(anyhow::Error::new(refusal));
+        }
+    };
 
     if !state.state_store.process_attachment_admission_is_open() {
         let _ = state.state_store.reset_resume_attempts(&running.thread_id);
@@ -7693,6 +8370,7 @@ async fn dispatch_detached_bg_task(
                 "engine error during spawn"
             );
             let payload = engine_error_terminal("spawn");
+            record_engine_error_diagnostics(&bg_state, &bg_thread_id, "spawn", &err);
             let cleanup = if err.contact_is_settled() {
                 fail_settled_unattached_thread_with_error(
                     &bg_state,
@@ -7819,7 +8497,7 @@ async fn dispatch_detached_bg_task(
     let attached = match held.attach(AttachOptions {
         workspace_lifeline: bg_temp_dir.as_ref(),
         owns_workspace: bg_requires_foldback,
-        launch_metadata,
+        launch_metadata: Some(launch_metadata),
         rearm_resume_budget: false,
     }) {
         Ok(attached) => attached,
@@ -7947,31 +8625,45 @@ async fn dispatch_detached_bg_task(
     match wait_result {
         Ok(mut completion) => {
             record_deadline_cut(&mut completion, bg_deadline_cut);
-            let candidate_integration_completion =
-                match record_candidate_integration_process_completion(
-                    &bg_state,
-                    &bg_thread_id,
-                    bg_candidate_operation_authority.as_ref(),
-                    &completion,
-                ) {
-                    Ok(fact) => fact,
-                    Err(error) => {
-                        tracing::error!(
-                            phase = log_phase,
-                            thread_id = %bg_thread_id,
-                            %error,
-                            "candidate integration completion could not be journaled"
-                        );
-                        let _ = fail_thread_static_owned(
-                            &bg_state,
-                            &bg_thread_id,
-                            "candidate_integration_completion_invalid",
-                            &launch_owner,
-                        );
-                        drop(bg_temp_dir.take());
-                        return;
-                    }
-                };
+            // The whole process tree settled above (settle_after_reap).
+            let candidate_integration_completion = match settle_candidate_integration_completion(
+                &bg_state,
+                &bg_thread_id,
+                bg_candidate_operation_authority.as_ref(),
+                &completion,
+                bg_process_input_dir.as_ref(),
+            ) {
+                Ok(Err(refusal)) => {
+                    tracing::error!(thread_id = %bg_thread_id, %refusal, "candidate integration refused");
+                    let _ = fail_thread_static_owned_with_error(
+                        &bg_state,
+                        &bg_thread_id,
+                        CANDIDATE_INTEGRATION_WRAPPER_WROTE,
+                        refusal.failure(),
+                        None,
+                        &launch_owner,
+                    );
+                    drop(bg_temp_dir.take());
+                    return;
+                }
+                Ok(Ok(fact)) => fact,
+                Err(error) => {
+                    tracing::error!(
+                        phase = log_phase,
+                        thread_id = %bg_thread_id,
+                        %error,
+                        "candidate integration completion could not be journaled"
+                    );
+                    let _ = fail_thread_static_owned(
+                        &bg_state,
+                        &bg_thread_id,
+                        "candidate_integration_completion_invalid",
+                        &launch_owner,
+                    );
+                    drop(bg_temp_dir.take());
+                    return;
+                }
+            };
             if !bg_state.state_store.process_attachment_admission_is_open() {
                 let _ = bg_state.state_store.reset_resume_attempts(&bg_thread_id);
                 release_tree_publication(
@@ -8409,12 +9101,313 @@ async fn dispatch_detached_bg_task(
     drop(bg_temp_dir);
 }
 
-/// The error a launch that ended in `engine_error` records on its thread: the
-/// code and the step that failed. The thread is read by its owner, who is not
-/// necessarily the node's operator, so no error text (which can name host
-/// paths) is stored here.
+/// The error a launch that ended in `engine_error` stores on its thread: the
+/// code and the step that failed, nothing else. The thread is readable by its
+/// non-operator owner, so the reason lives in the operator-side diagnostics
+/// record (see [`record_engine_error_diagnostics`]), never here.
+/// Outcome code of a candidate integration whose wrapper changed its
+/// admitted-input view, or whose view could not be inventoried.
+const CANDIDATE_INTEGRATION_WRAPPER_WROTE: &str = "candidate_integration_wrapper_wrote";
+/// The bounds a candidate integration's view is inventoried within, at
+/// baseline and at exit. Exceeding either refuses the integration.
+#[derive(Clone, Copy)]
+struct IntegrationViewBounds {
+    budget: lillux::DirectoryTraversalBudget,
+    max_bytes: u64,
+}
+
+const INTEGRATION_VIEW_BOUNDS: IntegrationViewBounds = IntegrationViewBounds {
+    budget: lillux::DirectoryTraversalBudget {
+        max_entries: 200_000,
+        max_depth: 256,
+    },
+    max_bytes: 64 * 1024 * 1024 * 1024,
+};
+
+/// Inventory the prepared view (its generation plus the exact mount
+/// targets) before the process exists and install it as the baseline. A view
+/// that cannot be inventoried within `bounds` refuses the integration.
+fn install_integration_view_baseline(
+    root: &TempDirGuard,
+    bounds: IntegrationViewBounds,
+) -> Result<()> {
+    let baseline = root
+        .owned_scratch_root()?
+        .inventory_tree_bounded(bounds.budget, bounds.max_bytes)
+        .map_err(|error| {
+            anyhow::Error::new(CandidateIntegrationWrapperWrote::InventoryFailed).context(format!(
+                "inventory the prepared candidate integration view: {error:#}"
+            ))
+        })?;
+    root.install_prepared_view_baseline(baseline)
+}
+
+/// Why a candidate integration was refused at its view check. Fail closed:
+/// an inventory that cannot be taken refuses like a write.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+enum CandidateIntegrationWrapperWrote {
+    #[error("candidate_integration_wrapper_wrote: the wrapper changed {0} in its view")]
+    Changed(String),
+    #[error("candidate_integration_wrapper_wrote: the integration view could not be inventoried")]
+    InventoryFailed,
+}
+
+impl CandidateIntegrationWrapperWrote {
+    fn failure(&self) -> serde_json::Value {
+        match self {
+            Self::Changed(path) => {
+                json!({"code": CANDIDATE_INTEGRATION_WRAPPER_WROTE, "path": path})
+            }
+            Self::InventoryFailed => {
+                json!({"code": CANDIDATE_INTEGRATION_WRAPPER_WROTE, "inventory_failed": true})
+            }
+        }
+    }
+}
+
+/// After the supervisor settled the whole process tree: whether the
+/// candidate integration's wrapper changed its view against the baseline
+/// taken before it existed. `None` when the view has no baseline (any other
+/// root) or is unchanged.
+fn integration_view_refusal(
+    view: Option<&Arc<TempDirGuard>>,
+) -> Option<CandidateIntegrationWrapperWrote> {
+    integration_view_refusal_within(view, INTEGRATION_VIEW_BOUNDS)
+}
+
+fn integration_view_refusal_within(
+    view: Option<&Arc<TempDirGuard>>,
+    bounds: IntegrationViewBounds,
+) -> Option<CandidateIntegrationWrapperWrote> {
+    let view = view?;
+    let baseline = view.prepared_view_baseline()?;
+    let after = view
+        .owned_scratch_root()
+        .and_then(|root| root.inventory_tree_bounded(bounds.budget, bounds.max_bytes));
+    match after {
+        Ok(after) => lillux::first_inventory_difference(baseline, &after)
+            .map(CandidateIntegrationWrapperWrote::Changed),
+        Err(_) => Some(CandidateIntegrationWrapperWrote::InventoryFailed),
+    }
+}
+
 fn engine_error_terminal(step: &str) -> serde_json::Value {
     json!({ "code": "engine_error", "step": step })
+}
+
+/// The reason a launch ended in `engine_error`: the error's cause chain,
+/// outermost first, with a layer that only repeats the one before it
+/// collapsed, then redacted of environment values, authorization credentials,
+/// URL userinfo and secret-looking query values, then bounded. It never
+/// carries a request or tool input.
+fn engine_error_reason(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(link) = current {
+        let text = link.to_string();
+        // A wrapper that prints only its inner error repeats it.
+        if parts.last() != Some(&text) {
+            parts.push(text);
+        }
+        current = link.source();
+    }
+    let reason = redact_url_userinfo(&parts.join(": "));
+    let reason = redact_authorization_credentials(&reason);
+    let reason = redact_environment_assignments(&reason);
+    let reason = redact_secret_query_values(&reason);
+    bound_reason(reason)
+}
+
+/// Cut the reason to the stored bound on a character boundary.
+fn bound_reason(reason: String) -> String {
+    let max = ryeos_app::runtime_db::MAX_FAILURE_DIAGNOSTICS_REASON_BYTES;
+    if reason.len() <= max {
+        return reason;
+    }
+    let mut end = max;
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &reason[..end])
+}
+
+/// Record the operator-side reason for an `engine_error` launch failure,
+/// before the thread is finalized. A failed write is logged and never fails
+/// the failure path it describes.
+fn record_engine_error_diagnostics(
+    state: &AppState,
+    thread_id: &str,
+    step: &str,
+    error: &(dyn std::error::Error + 'static),
+) {
+    let reason = engine_error_reason(error);
+    // The stored document is bounded again at its own constructor, so the
+    // trailing marker of an over-long reason is cut with it.
+    let diagnostics = ryeos_app::runtime_db::ThreadFailureDiagnostics::new(step, &reason);
+    if let Err(write_error) = state
+        .state_store
+        .record_thread_failure_diagnostics(thread_id, &diagnostics)
+    {
+        tracing::warn!(
+            thread_id = %thread_id,
+            error = %write_error,
+            "could not record engine_error failure diagnostics"
+        );
+    }
+}
+
+/// A URL's `user:pass@` (or `token@`) authority prefix becomes `<redacted>@`,
+/// keeping the scheme and host: `scheme://user:pass@host` is recorded as
+/// `scheme://<redacted>@host`.
+fn redact_url_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let authority_end = tail
+            .find(|c: char| {
+                c == '/' || c == '?' || c == '#' || c.is_whitespace() || c == '"' || c == '\''
+            })
+            .unwrap_or(tail.len());
+        let authority = &tail[..authority_end];
+        match authority.rfind('@') {
+            Some(at_sign) => {
+                out.push_str("<redacted>");
+                out.push_str(&authority[at_sign..]);
+            }
+            None => out.push_str(authority),
+        }
+        rest = &tail[authority_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `Authorization: <scheme> <credential>` keeps the header and the scheme word
+/// and redacts the credential; a header with a single word has that word
+/// redacted. A bare `Bearer <token>` elsewhere is redacted the same way. Both
+/// are matched case-insensitively.
+fn redact_authorization_credentials(text: &str) -> String {
+    let after_header = redact_after_marker(text, "authorization:", true);
+    redact_after_marker(&after_header, "bearer", false)
+}
+
+/// Redact the credential that follows each case-insensitive `marker`. With
+/// `scheme_word` the marker is followed by a scheme word and then the
+/// credential (or the credential alone); without it the credential follows
+/// the marker directly and the marker must start a word.
+fn redact_after_marker(text: &str, marker: &str, scheme_word: bool) -> String {
+    let lower = text.to_ascii_lowercase();
+    let is_stop = |c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',' || c == ';';
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    while let Some(found) = lower[cursor..].find(marker) {
+        let start = cursor + found;
+        let marker_end = start + marker.len();
+        let starts_word = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        let skip_blank = |from: usize| {
+            from + text[from..]
+                .find(|c: char| c != ' ' && c != '\t')
+                .unwrap_or(text.len() - from)
+        };
+        let first = skip_blank(marker_end);
+        if !starts_word || first == text.len() || (!scheme_word && first == marker_end) {
+            out.push_str(&text[cursor..marker_end]);
+            cursor = marker_end;
+            continue;
+        }
+        let first_end = first + text[first..].find(is_stop).unwrap_or(text.len() - first);
+        let (keep_to, cred_start) = if scheme_word {
+            let second = skip_blank(first_end);
+            let on_same_line = text[first_end..second].find('\n').is_none();
+            if second < text.len() && on_same_line && !text[second..].starts_with(is_stop) {
+                (first_end, second)
+            } else {
+                (marker_end, first)
+            }
+        } else {
+            (marker_end, first)
+        };
+        let cred_end = cred_start
+            + text[cred_start..]
+                .find(is_stop)
+                .unwrap_or(text.len() - cred_start);
+        out.push_str(&text[cursor..keep_to]);
+        out.push_str(&text[keep_to..cred_start]);
+        out.push_str("<redacted>");
+        cursor = cred_end;
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
+
+/// A query-string value whose key contains `token`, `secret`, `key`,
+/// `password`, `auth` or `sig` (any case) becomes `key=<redacted>`. A key
+/// starts after a `?` or `&`.
+fn redact_secret_query_values(text: &str) -> String {
+    const SECRET_KEY_PARTS: [&str; 6] = ["token", "secret", "key", "password", "auth", "sig"];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(delim) = rest.find(['?', '&']) {
+        let (head, tail) = rest.split_at(delim + 1);
+        out.push_str(head);
+        let key_len = tail
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.'))
+            .unwrap_or(tail.len());
+        let key = &tail[..key_len];
+        if key_len > 0
+            && tail[key_len..].starts_with('=')
+            && SECRET_KEY_PARTS
+                .iter()
+                .any(|part| key.to_ascii_lowercase().contains(part))
+        {
+            out.push_str(key);
+            out.push_str("=<redacted>");
+            let value = &tail[key_len + 1..];
+            let end = value
+                .find(|c: char| c == '&' || c == '#' || c.is_whitespace() || c == '"' || c == '\'')
+                .unwrap_or(value.len());
+            rest = &value[end..];
+        } else {
+            rest = tail;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `NAME=value` with an upper-case `NAME` becomes `NAME=<redacted>`: an
+/// environment value, which may be a secret, is never recorded.
+fn redact_environment_assignments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(eq) = rest.find('=') {
+        let (before, after) = rest.split_at(eq);
+        let name_start = before
+            .rfind(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+            .map_or(0, |i| i + 1);
+        let name = &before[name_start..];
+        if name.len() >= 2 && name.starts_with(|c: char| c.is_ascii_uppercase()) {
+            out.push_str(&before[..name_start]);
+            out.push_str(name);
+            out.push_str("=<redacted>");
+            let value = &after[1..];
+            let end = value
+                .find(|c: char| c.is_whitespace() || c == ',' || c == ';' || c == '"' || c == '\'')
+                .unwrap_or(value.len());
+            rest = &value[end..];
+        } else {
+            out.push_str(before);
+            out.push('=');
+            rest = &after[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn fail_thread_static_owned(
@@ -8652,18 +9645,62 @@ pub const RESUME_PROJECT_NOT_ADMITTED: &str = "resume_project_not_admitted";
 #[error("resume_project_not_admitted: {0}")]
 pub struct ResumeProjectNotAdmitted(pub String);
 
+/// What a resumed run's re-admission learned about its live root's identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumeRootIdentity {
+    /// The run is not a live-root run: nothing to compare.
+    NotApplicable,
+    /// Same boot, and the re-admitted directory is the one the run was
+    /// launched on.
+    Checked,
+    /// The recorded and current identities are not comparable, so the resume
+    /// checked less. The run continues and its owner is told why.
+    Unchecked(lillux::DirectoryIdentityUnchecked),
+}
+
+/// Compare the identity recorded when a live-root run was launched with that
+/// of the directory re-admitted now. Device and inode are compared only when
+/// both boot ids are known and equal; a mismatch there proves the directory
+/// at the path is another one. In every other case nothing is concluded from
+/// the numbers.
+pub fn check_resumed_live_root_identity(
+    stored: &lillux::DirectoryIdentity,
+    current: &lillux::DirectoryIdentity,
+) -> Result<ResumeRootIdentity, ResumeProjectNotAdmitted> {
+    match stored.compare(current) {
+        lillux::DirectoryIdentityComparison::Same => Ok(ResumeRootIdentity::Checked),
+        lillux::DirectoryIdentityComparison::Replaced => Err(ResumeProjectNotAdmitted(
+            "the project directory is not the one this run was launched on".to_owned(),
+        )),
+        lillux::DirectoryIdentityComparison::Unchecked(reason) => {
+            Ok(ResumeRootIdentity::Unchecked(reason))
+        }
+    }
+}
+
 /// Admit the live project root of a resumed run again, at the node's time now,
-/// for the key that requested the run. A run that is not a live-root run is
-/// not judged here. See [`readmit_live_project`].
+/// for the key that requested the run, then compare the re-admitted
+/// directory's identity with the one recorded at launch. A run that is not a
+/// live-root run is not judged here. See [`readmit_live_project`] and
+/// [`check_resumed_live_root_identity`].
 pub fn readmit_resumed_live_project(
     state: &AppState,
     resume: &ResumeContext,
-) -> Result<(), ResumeProjectNotAdmitted> {
+) -> Result<ResumeRootIdentity, ResumeProjectNotAdmitted> {
     match decide_resume_provenance(resume) {
         ResumeProvenanceDecision::LiveProject(project_root) => {
-            readmit_live_project(state, &resume.requested_by, project_root)
+            let admitted = admit_resumed_live_directory(state, &resume.requested_by, project_root)?;
+            let stored = resume.live_root_identity.as_ref().ok_or_else(|| {
+                ResumeProjectNotAdmitted("the run recorded no live root identity".to_owned())
+            })?;
+            let current = lillux::DirectoryIdentity::of(&admitted.directory).map_err(|error| {
+                ResumeProjectNotAdmitted(format!(
+                    "the re-admitted project directory cannot be identified: {error:#}"
+                ))
+            })?;
+            check_resumed_live_root_identity(stored, &current)
         }
-        _ => Ok(()),
+        _ => Ok(ResumeRootIdentity::NotApplicable),
     }
 }
 
@@ -8679,6 +9716,14 @@ pub fn readmit_live_project(
     requested_by: &ryeos_engine::contracts::EffectivePrincipal,
     project_root: &Path,
 ) -> Result<(), ResumeProjectNotAdmitted> {
+    admit_resumed_live_directory(state, requested_by, project_root).map(|_| ())
+}
+
+fn admit_resumed_live_directory(
+    state: &AppState,
+    requested_by: &ryeos_engine::contracts::EffectivePrincipal,
+    project_root: &Path,
+) -> Result<ryeos_app::live_project_path::AdmittedLiveProject, ResumeProjectNotAdmitted> {
     let key = ryeos_app::operator_authority::requesting_key(requested_by);
     let operator = ryeos_app::operator_authority::is_admitted_operator_key(
         &state.config.app_root,
@@ -8687,7 +9732,6 @@ pub fn readmit_live_project(
         lillux::time::unix_secs_now(),
     );
     ryeos_app::live_project_path::admit_live_project_path(state, key, operator, project_root)
-        .map(|_| ())
         .map_err(|refusal| ResumeProjectNotAdmitted(refusal.to_string()))
 }
 
@@ -11014,6 +12058,15 @@ mod tests {
                 "resume fixture requires an explicit authority for context {context:?} and pushed head {pushed:?}"
             ),
         };
+        let live_root_identity = matches!(
+            &project_authority,
+            ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+        )
+        .then(|| lillux::DirectoryIdentity {
+            boot_id: None,
+            dev: 1,
+            ino: 1,
+        });
         ResumeContext {
             kind: "graph".into(),
             item_ref: "graph:test/item".into(),
@@ -11045,6 +12098,7 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: None,
             runtime_ref: None,
+            live_root_identity,
         }
     }
 
@@ -11163,5 +12217,49 @@ mod tests {
                 other => panic!("expected MissingPushedHeadRef for {pc:?}, got {other:?}"),
             }
         }
+    }
+
+    fn identity(boot: Option<&str>, dev: u64, ino: u64) -> lillux::DirectoryIdentity {
+        lillux::DirectoryIdentity {
+            boot_id: boot.map(str::to_owned),
+            dev,
+            ino,
+        }
+    }
+
+    #[test]
+    fn a_live_root_replaced_within_one_boot_is_refused_as_not_admitted() {
+        let stored = identity(Some("boot-a"), 7, 100);
+        assert_eq!(
+            check_resumed_live_root_identity(&stored, &identity(Some("boot-a"), 7, 100)).unwrap(),
+            ResumeRootIdentity::Checked
+        );
+        let refusal = check_resumed_live_root_identity(&stored, &identity(Some("boot-a"), 7, 101))
+            .unwrap_err();
+        assert!(
+            refusal.to_string().starts_with(RESUME_PROJECT_NOT_ADMITTED),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn a_live_root_identity_from_another_boot_or_without_a_boot_id_is_not_compared() {
+        use lillux::DirectoryIdentityUnchecked::{BootIdUnavailable, DifferentBoot};
+        let stored = identity(Some("boot-a"), 7, 100);
+        // The numbers differ, and still nothing is refused: across boots they
+        // prove nothing.
+        assert_eq!(
+            check_resumed_live_root_identity(&stored, &identity(Some("boot-b"), 8, 999)).unwrap(),
+            ResumeRootIdentity::Unchecked(DifferentBoot)
+        );
+        assert_eq!(
+            check_resumed_live_root_identity(&stored, &identity(None, 8, 999)).unwrap(),
+            ResumeRootIdentity::Unchecked(BootIdUnavailable)
+        );
+        assert_eq!(
+            check_resumed_live_root_identity(&identity(None, 7, 100), &identity(None, 7, 100))
+                .unwrap(),
+            ResumeRootIdentity::Unchecked(BootIdUnavailable)
+        );
     }
 }

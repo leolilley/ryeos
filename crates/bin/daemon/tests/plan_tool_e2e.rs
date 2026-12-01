@@ -18,6 +18,10 @@ use serde_json::{Value, json};
 use stub_rig::{RigOptions, chain_payloads, launch_on, launch_on_with, start_rig, wait_terminal};
 
 const MAX_WAIT: Duration = Duration::from_secs(180);
+/// The compaction case scripts 21 model turns, 18 of them running a tool, so
+/// it is the longest run here: about 100 s alone and over 200 s when the full
+/// suite loads the runner. Its wait is set for the loaded runner.
+const COMPACTION_WAIT: Duration = Duration::from_secs(600);
 const PLAN_HEADER: &str = "plan:\n  max_steps: 4\n  max_step_bytes: 60\n";
 const FRAME: &str = "Your plan as recorded when the context was last cut";
 
@@ -171,7 +175,7 @@ async fn a_compaction_carries_the_latest_plan_as_one_pinned_input_from_origin_pl
     .await
     .expect("start rig");
     let id = launch_on(&rig).await.expect("launch");
-    let (status, _) = wait_terminal(&rig.h, &id, MAX_WAIT).await;
+    let (status, _) = wait_terminal(&rig.h, &id, COMPACTION_WAIT).await;
     assert_eq!(status, "completed");
 
     let records = chain_payloads(&rig.h, &id, "cognition_compaction").await;
