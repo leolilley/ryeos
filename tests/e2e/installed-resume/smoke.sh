@@ -163,10 +163,20 @@ time.sleep(600)
   done
   held_port="$(cat "$port_file")"
   for attempt in first second; do
+    start_log="$WORK_ROOT/held-port-start-$attempt.log"
     set +e
-    output="$(timeout 120 ryeos start --bind "127.0.0.1:$held_port" 2>&1)"
+    timeout 120 ryeos start --bind "127.0.0.1:$held_port" >"$start_log" 2>&1
     status=$?
     set -e
+    output="$(cat "$start_log")"
+    if [[ "$status" != "0" ]] && ! grep -Fq "failed to bind" <<<"$output"; then
+      echo "--- the $attempt start's own output ($status)" >&2
+      cat "$start_log" >&2
+      echo "--- node status after the $attempt start" >&2
+      timeout 20 ryeos node status --json 2>&1 | head -c 1500 >&2 || true
+      echo "--- host service log tail" >&2
+      sudo -n sh -c 'for f in /var/log/lillux-host-service/*/current; do tail -n 25 "$f"; done' >&2 2>&1 || true
+    fi
     if [[ "$status" == "0" ]]; then
       ryeos_term_fail "the $attempt supervised start against a held port succeeded"
       printf '%s\n' "$output" >&2
