@@ -9028,6 +9028,39 @@ mod release_window_tests {
         );
     }
 
+    /// A thread of the owning process checking in a loop while another thread
+    /// installs and releases real native arenas is never refused, and no
+    /// release is refused because a check was counted at that instant.
+    #[test]
+    fn checks_beside_real_arena_releases_are_never_refused() {
+        const CYCLES: usize = 64;
+        let mut host = crate::test_host::TestNativeHost::acquire();
+        assert_eq!(check(), 1, "precondition: this process owns the check");
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let checker = {
+            let done = done.clone();
+            std::thread::spawn(move || {
+                let mut refused = 0usize;
+                while !done.load(std::sync::atomic::Ordering::Acquire) {
+                    if check() != 1 {
+                        refused += 1;
+                    }
+                }
+                refused
+            })
+        };
+        // A refused release panics here, naming the leaked arena.
+        for _ in 0..CYCLES {
+            host.cycle();
+        }
+        done.store(true, std::sync::atomic::Ordering::Release);
+        assert_eq!(
+            checker.join().expect("checker thread"),
+            0,
+            "a same-process check was refused beside an arena release"
+        );
+    }
+
     /// A child forked while its parent holds the release window inherits the
     /// window but is a different process: it is refused at once and never
     /// waits for a release that cannot end in its copy.
