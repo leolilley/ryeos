@@ -7638,6 +7638,36 @@ fn authorize_candidate_operation_refs(
     Ok(())
 }
 
+const BOUNDED_CANDIDATE_NOT_COMPLETED: &str = "bounded_candidate_not_completed";
+
+/// Refuse, with a stable code, a bounded worker's candidate whose turn did not
+/// end `completed` with a completion fence: a turn that failed, ran out of
+/// budget, or whose provider contact is unknown after a restart keeps its
+/// candidate for review, but that candidate is never evaluated, integrated or
+/// qualified. Any other session is left to the caller's own refusal.
+fn refuse_bounded_candidate_not_completed(
+    session: &ryeos_app::state_store::DedicatedSessionRecord,
+) -> Result<(), HandlerError> {
+    if session.candidate_disposition
+        != ryeos_app::runtime_db::DedicatedCandidateDisposition::RetainedForReview
+        || (session.terminal_reason.as_deref() == Some("completed")
+            && session.completion_fence.is_some())
+    {
+        return Ok(());
+    }
+    let outcome = session
+        .bounded_outcome
+        .as_ref()
+        .and_then(|outcome| serde_json::to_value(&outcome.kind).ok())
+        .and_then(|kind| kind.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "none".to_owned());
+    Err(HandlerError::BadRequest(format!(
+        "{BOUNDED_CANDIDATE_NOT_COMPLETED}: the bounded turn ended `{}` with outcome `{outcome}`; \
+         its candidate is kept for review and is never evaluated, integrated or qualified",
+        session.terminal_reason.as_deref().unwrap_or("none"),
+    )))
+}
+
 fn candidate_evaluation_source_ready(
     session: &ryeos_app::state_store::DedicatedSessionRecord,
     candidate_snapshot_hash: &str,
@@ -7945,6 +7975,7 @@ async fn start_candidate_operation(
         ryeos_app::thread_lifecycle::CandidateOperationPurpose::Integrate {
             accepted_evaluation_hash,
         } => {
+            refuse_bounded_candidate_not_completed(&session)?;
             if req.integration.is_some()
                 || !candidate_evaluation_source_ready(
                     &session,
@@ -9571,6 +9602,7 @@ fn verified_candidate_source(
             candidate_snapshot_hash,
             candidate_validation_hash,
         ) {
+            refuse_bounded_candidate_not_completed(session)?;
             return Err(HandlerError::BadRequest(
                 "direct retained candidate is not available for independent evaluation".into(),
             ));
@@ -9596,6 +9628,7 @@ fn verified_candidate_source(
         .as_deref()
         .ok_or_else(|| internal("retained source candidate has no validation identity"))?;
     if !candidate_evaluation_source_ready(session, source_candidate, source_validation) {
+        refuse_bounded_candidate_not_completed(session)?;
         return Err(HandlerError::BadRequest(
             "integration source is no longer an exact retained candidate".into(),
         ));
@@ -10091,6 +10124,7 @@ async fn validate_candidate_closure_and_base(
         &req.candidate_snapshot_hash,
         &req.candidate_validation_hash,
     ) {
+        refuse_bounded_candidate_not_completed(&session)?;
         return Err(HandlerError::BadRequest(
             "validation identity differs from the exact retained candidate".into(),
         ));
@@ -13143,5 +13177,79 @@ mod tests {
             .is_err(),
             "qualification must not accept an incomplete integration coordinate"
         );
+    }
+
+    fn bounded_session_for_refusal(
+        disposition: ryeos_app::runtime_db::DedicatedCandidateDisposition,
+        terminal_reason: &str,
+        outcome: Option<ryeos_runtime::callback::DedicatedSessionBoundedOutcomeKind>,
+    ) -> ryeos_app::runtime_db::DedicatedSessionRecord {
+        ryeos_app::runtime_db::DedicatedSessionRecord {
+            placement_thread_id: "T-placement".to_owned(),
+            chain_root_id: "T-root".to_owned(),
+            owner_principal: "fp:owner".to_owned(),
+            admitted_capsule_hash: "a".repeat(64),
+            worker_instance_id: None,
+            worker_boot_epoch: None,
+            workspace_id: "workspace:bounded".to_owned(),
+            candidate_required: true,
+            candidate_disposition: disposition,
+            credential_profile_id: "credential:bounded".to_owned(),
+            credential_generation: 1,
+            remote_thread_id: None,
+            current_turn_id: None,
+            state: "terminal".to_owned(),
+            send_boundary: "outcome_unknown".to_owned(),
+            candidate_snapshot_hash: Some("b".repeat(64)),
+            candidate_validation_hash: Some("c".repeat(64)),
+            candidate_evaluation_hash: None,
+            candidate_evaluation: None,
+            candidate_qualification: None,
+            candidate_disposition_root_id: None,
+            candidate_disposition_operation_id: None,
+            publication_result: Some("retained_for_review".to_owned()),
+            completion_fence: None,
+            bounded_outcome: outcome.map(|kind| {
+                ryeos_runtime::callback::DedicatedSessionBoundedOutcome {
+                    kind,
+                    dimension: None,
+                    approval: None,
+                }
+            }),
+            terminal_reason: Some(terminal_reason.to_owned()),
+            created_at_ms: 1,
+            updated_at_ms: 2,
+        }
+    }
+
+    #[test]
+    fn a_bounded_candidate_whose_turn_did_not_complete_is_refused_with_its_code() {
+        use ryeos_app::runtime_db::DedicatedCandidateDisposition::{
+            OwnerDecision, RetainedForReview,
+        };
+        use ryeos_runtime::callback::DedicatedSessionBoundedOutcomeKind::OutcomeUnknown;
+
+        let unknown =
+            bounded_session_for_refusal(RetainedForReview, "failed", Some(OutcomeUnknown));
+        let error = refuse_bounded_candidate_not_completed(&unknown).unwrap_err();
+        let HandlerError::BadRequest(message) = error else {
+            panic!("expected a bad request, got {error:?}");
+        };
+        assert!(
+            message.starts_with(&format!("{BOUNDED_CANDIDATE_NOT_COMPLETED}: ")),
+            "{message}"
+        );
+        assert!(
+            message.contains("`failed`") && message.contains("`outcome_unknown`"),
+            "{message}"
+        );
+
+        // `completed` without its completion fence is not a completed turn.
+        let unfenced = bounded_session_for_refusal(RetainedForReview, "completed", None);
+        assert!(refuse_bounded_candidate_not_completed(&unfenced).is_err());
+
+        // An owner-decided session is left to the caller's own refusal.
+        let owner = bounded_session_for_refusal(OwnerDecision, "failed", Some(OutcomeUnknown));
+        assert!(refuse_bounded_candidate_not_completed(&owner).is_ok());
     }
 }
