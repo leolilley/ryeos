@@ -1304,10 +1304,20 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
     let deadline = Instant::now() + Duration::from_secs(90);
     let (worker_chain, contacting) = loop {
         let events = daemon.principal_events().await;
-        let found = events
-            .iter()
-            .rfind(|(_, event, _)| event == "hosted_command.contacting")
-            .map(|(thread, _, payload)| (thread.clone(), payload.clone()));
+        // The session start contacts first and the turn start second; the
+        // stub holds only the turn, so the kill waits for the second fact on
+        // one chain. A kill before it would find the turn uncontacted, which
+        // recovery rightly retries and completes.
+        let mut per_chain: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+        for (thread, event, payload) in &events {
+            if event == "hosted_command.contacting" {
+                per_chain.entry(thread.as_str()).or_default().push(payload);
+            }
+        }
+        let found = per_chain
+            .into_iter()
+            .find(|(_, facts)| facts.len() >= 2)
+            .map(|(thread, facts)| (thread.to_owned(), facts[1].clone()));
         if let Some(found) = found {
             break found;
         }
