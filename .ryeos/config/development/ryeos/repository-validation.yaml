@@ -1,0 +1,492 @@
+# ryeos:signed:2026-11-30T09:22:28Z:121db80486a68541ee99259953523c06447279262f6e129fa8455893410fd184:i4wJqm0QG6JZ0JLEPWsfqOKykk5Vcmn8i1umdljUq0J8kU9AXcvP/T98mx+4chDCU9+vc7KdRyGbM33dSaSsAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+{
+  "category": "development/ryeos",
+  "name": "repository-validation",
+  "version": "1.2.0",
+  "schema": "ryeos.development.repository-validation.v1",
+  "limits": {
+    "max_file_bytes": 16777216,
+    "max_files": 30000,
+    "max_total_bytes": 134217728,
+    "max_findings": 128,
+    "max_depth": 32
+  },
+  "dependency_layers": {
+    "workspace_manifests": ["Cargo.toml", "crates/clients/rune/Cargo.toml"],
+    "forbidden_edges": {
+      "lillux": [
+        "ryeos-external-execution-contract",
+        "ryeos-external-execution",
+        "ryeos-project-capture",
+        "ryeos-state",
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui"
+      ],
+      "ryeos-state": [
+        "ryeos-external-execution",
+        "ryeos-project-capture",
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui"
+      ],
+      "ryeos-engine": [
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui"
+      ],
+      "ryeos-runtime": [
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui"
+      ],
+      "ryeos-external-execution-contract": [
+        "ryeos-state",
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node"
+      ],
+      "ryeos-external-execution": [
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node"
+      ],
+      "ryeos-project-capture": [
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node"
+      ],
+      "ryeos-external-candidate-launcher": [
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node"
+      ],
+      "ryeos-external-candidate-supervisor": [
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node"
+      ],
+      "ryeos-external-candidate-connector": [
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node"
+      ],
+      "ryeos-codex-external-configuration": [
+        "ryeos-state",
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node"
+      ],
+      "ryeos-app": [
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui",
+        "ryeos-scheduler",
+        "ryeos-scheduler-service"
+      ],
+      "ryeos-scheduler-contract": [
+        "ryeos-scheduler",
+        "ryeos-scheduler-service",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui",
+        "ryeos-cli",
+        "ryeosd"
+      ],
+      "ryeos-scheduler-service": [
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui",
+        "ryeos-cli",
+        "ryeosd"
+      ],
+      "ryeos-executor": [
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui"
+      ],
+      "lillux-sqlite": [
+        "ryeos-external-execution-contract",
+        "ryeos-external-execution",
+        "ryeos-project-capture",
+        "ryeos-state",
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui",
+        "ryeos-scheduler-contract",
+        "ryeos-scheduler",
+        "ryeos-scheduler-service",
+        "ryeos-cli",
+        "ryeosd"
+      ],
+      "ryeos-ui-presentation-contract": [
+        "ryeos-state",
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui",
+        "ryeos-cli",
+        "ryeosd",
+        "ryeos-client-base",
+        "ryeos-client-transport",
+        "ryeos-client-runtime",
+        "ryeos-client-rune",
+        "ryeos-client-terminal",
+        "ryeos-client-web"
+      ],
+      "ryeos-client-base": [
+        "ryeos-state",
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui",
+        "ryeos-cli",
+        "ryeosd",
+        "lillux",
+        "ryeos-client-transport",
+        "ryeos-client-runtime",
+        "ryeos-client-rune",
+        "ryeos-client-terminal",
+        "ryeos-client-web"
+      ],
+      "ryeos-client-transport": [
+        "ryeos-state",
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui",
+        "ryeos-cli",
+        "ryeosd",
+        "ryeos-client-runtime",
+        "ryeos-client-rune",
+        "ryeos-client-terminal",
+        "ryeos-client-web"
+      ],
+      "ryeos-client-runtime": [
+        "ryeos-state",
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui",
+        "ryeos-cli",
+        "ryeosd",
+        "ryeos-client-rune",
+        "ryeos-client-terminal",
+        "ryeos-client-web"
+      ],
+      "ryeos-client-rune": [
+        "ryeos-state",
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui",
+        "ryeos-cli",
+        "ryeosd",
+        "ryeos-client-terminal",
+        "ryeos-client-web"
+      ],
+      "ryeos-client-terminal": [
+        "ryeos-state",
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui",
+        "ryeos-cli",
+        "ryeosd",
+        "ryeos-client-rune",
+        "ryeos-client-web"
+      ],
+      "ryeos-client-web": [
+        "ryeos-state",
+        "ryeos-engine",
+        "ryeos-runtime",
+        "ryeos-app",
+        "ryeos-executor",
+        "ryeos-api",
+        "ryeos-node",
+        "ryeos-ui",
+        "ryeos-cli",
+        "ryeosd",
+        "ryeos-client-rune",
+        "ryeos-client-terminal"
+      ]
+    }
+  },
+  "text_checks": {
+    "naming": [
+      {
+        "roots": [
+          "deploy",
+          "bundles",
+          "crates",
+          "scripts",
+          ".ryeos",
+          "README.md"
+        ],
+        "exclude": [
+          "bundles/*/.ryeos/bin",
+          "bundles/*/.ryeos/objects",
+          "bundles/*/.ryeos/refs",
+          "bundles/*/.ryeos/state",
+          "bundles/*/.ryeos/cache",
+          "crates/*/target",
+          ".ryeos/bin",
+          ".ryeos/objects",
+          ".ryeos/refs",
+          ".ryeos/state",
+          ".ryeos/cache",
+          ".ryeos/config/development/ryeos/repository-validation.yaml"
+        ],
+        "suffixes": [
+          ".rs",
+          ".py",
+          ".sh",
+          ".yaml",
+          ".yml",
+          ".md",
+          ".toml",
+          ".json"
+        ],
+        "patterns": [
+          "--init-if-missing",
+          "default_value = \"*\"",
+          "default: *",
+          "ryeos daemon rotate-key",
+          "write_authorized_key_toml_with_wildcard",
+          "next_port()",
+          "pick_free_port",
+          "--scopes \"bundle.",
+          "--scopes \"remote.",
+          "--scopes bundle.",
+          "--scopes remote."
+        ],
+        "regex": false,
+        "ignore_case": false
+      }
+    ],
+    "no-content-wrap": [
+      {
+        "roots": [
+          "bundles",
+          "crates/engine/ryeos-runtime/src",
+          "crates/runtimes/directive/src"
+        ],
+        "exclude": [
+          "bundles/*/.ryeos/bin",
+          "bundles/*/.ryeos/objects",
+          "bundles/*/.ryeos/refs",
+          "bundles/*/.ryeos/state",
+          "bundles/*/.ryeos/cache",
+          "crates/*/target",
+          ".ryeos/bin",
+          ".ryeos/objects",
+          ".ryeos/refs",
+          ".ryeos/state",
+          ".ryeos/cache",
+          ".ryeos/config/development/ryeos/repository-validation.yaml"
+        ],
+        "suffixes": [
+          ".rs",
+          ".py",
+          ".sh",
+          ".yaml",
+          ".yml",
+          ".md",
+          ".toml",
+          ".json"
+        ],
+        "patterns": [
+          "content_wrap",
+          "first.?cut",
+          "v0\\.3\\.0-first",
+          "old fallback",
+          "BACKCOMPAT",
+          "compat shim"
+        ],
+        "regex": true,
+        "ignore_case": true
+      }
+    ],
+    "cli-presentation": [
+      {
+        "roots": [
+          "crates/bin/cli/src"
+        ],
+        "exclude": [
+          "crates/bin/cli/src/help.rs",
+          "crates/bin/cli/src/tty"
+        ],
+        "suffixes": [
+          ".rs"
+        ],
+        "patterns": [
+          "println!|eprintln!|writeln!|write!|print!"
+        ],
+        "regex": true,
+        "ignore_case": false
+      },
+      {
+        "roots": [
+          "crates/bin/cli/src/help.rs",
+          "crates/clients/terminal/src/main.rs"
+        ],
+        "exclude": [],
+        "suffixes": [
+          ".rs"
+        ],
+        "patterns": [
+          "println!|eprintln!|std::io::stdout|std::io::stderr"
+        ],
+        "regex": true,
+        "ignore_case": false
+      },
+      {
+        "roots": [
+          "crates/clients/web/src/bin/web.rs"
+        ],
+        "exclude": [],
+        "suffixes": [
+          ".rs"
+        ],
+        "patterns": [
+          "eprintln!|std::io::stderr"
+        ],
+        "regex": true,
+        "ignore_case": false
+      }
+    ],
+    "host-capability-ownership": [
+      {
+        "roots": [
+          "crates/tools/structured-session/src/main.rs",
+          "crates/engine/ryeos-executor/src/execution/runner/external_direct.rs",
+          "crates/tools/external-candidate-supervisor/src/lib.rs",
+          "tests/e2e/external-execution/synthetic-lifecycle-adapter/src/bin/routed_guest.rs"
+        ],
+        "exclude": [],
+        "suffixes": [
+          ".rs"
+        ],
+        "patterns": [
+          "\\b(?:std::)?process::Command\\b|\\bCommand::new\\s*\\(",
+          "\\b(?:std::)?thread::(?:Builder|spawn|sleep)\\b",
+          "\\bInstant::now\\s*\\(",
+          "\\bstd::fs::(?:read|write|create_dir|create_dir_all|remove_file|remove_dir|remove_dir_all|rename|copy|set_permissions|metadata|canonicalize|open)\\b",
+          "\\bstd::net::(?:TcpListener|TcpStream|UdpSocket)\\b"
+        ],
+        "regex": true,
+        "ignore_case": false,
+        "before_marker": "#[cfg(test)]\nmod tests {"
+      },
+      {
+        "roots": [
+          "crates/tools/structured-session/src/workload_client_broker.rs"
+        ],
+        "exclude": [],
+        "suffixes": [
+          ".rs"
+        ],
+        "patterns": [
+          "\\b(?:std::)?process::Command\\b|\\bCommand::new\\s*\\(",
+          "\\b(?:std::)?thread::(?:Builder|spawn|sleep)\\b",
+          "\\bInstant::now\\s*\\(",
+          "\\bstd::fs::(?:read|write|create_dir|create_dir_all|remove_file|remove_dir|remove_dir_all|rename|copy|set_permissions|metadata|canonicalize|open)\\b",
+          "\\bstd::net::(?:TcpListener|TcpStream|UdpSocket)\\b"
+        ],
+        "regex": true,
+        "ignore_case": false,
+        "before_marker": "#[cfg(all(test, target_os = \"linux\"))]\nmod tests {"
+      },
+      {
+        "roots": [
+          "crates/tools/external-candidate-connector/src/main.rs",
+          "crates/tools/external-candidate-connector/tests/connector.rs",
+          "tests/e2e/external-execution/synthetic-lifecycle-adapter/src/bin/provider.rs"
+        ],
+        "exclude": [],
+        "suffixes": [
+          ".rs"
+        ],
+        "patterns": [
+          "\\b(?:std::)?process::Command\\b|\\bCommand::new\\s*\\(",
+          "\\b(?:std::)?thread::(?:Builder|spawn|sleep)\\b",
+          "\\bInstant::now\\s*\\(",
+          "\\bstd::fs::(?:read|write|create_dir|create_dir_all|remove_file|remove_dir|remove_dir_all|rename|copy|set_permissions|metadata|canonicalize|open)\\b",
+          "\\bstd::net::(?:TcpListener|TcpStream|UdpSocket)\\b"
+        ],
+        "regex": true,
+        "ignore_case": false
+      },
+      {
+        "roots": [
+          "crates/tools/external-candidate-connector/src/main.rs",
+          "tests/e2e/external-execution/synthetic-lifecycle-adapter/src/bin/routed_guest.rs"
+        ],
+        "exclude": [],
+        "suffixes": [
+          ".rs"
+        ],
+        "patterns": [
+          "\\b(?:std::)?io\\s*::\\s*(?:stdin|stdout)\\b",
+          "\\b(?:stdin|stdout)\\s*(?:as\\s+\\w+)?\\s*[,}]",
+          "\\b(?:std|io)\\s+as\\s+\\w+",
+          "\\.detach\\s*\\("
+        ],
+        "regex": true,
+        "ignore_case": false
+      }
+    ]
+  }
+}

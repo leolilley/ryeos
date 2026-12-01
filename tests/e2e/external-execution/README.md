@@ -1513,7 +1513,7 @@ missing guest implementation or older schema versions describe those checkpoints
 
 ## Allocation journal
 
-Installed binding configuration: `.ai/node/external_execution/*.yaml` is an
+Installed binding configuration: `.ryeos/node/external_execution/*.yaml` is an
 app-root-only, current-node-signed section. It retains the exact signed source
 and a closed runtime/backend/account/credential-generation/limit contract.
 Binding identity changes with signed authority; credential and limit rotation

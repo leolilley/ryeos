@@ -62,7 +62,7 @@ pub(crate) fn load_strict_signed_project_bundle_config(
             "strict project Config names an invalid source bundle".into(),
         ));
     }
-    let prefix = format!("bundles/{bundle_name}/.ai/config/");
+    let prefix = format!("bundles/{bundle_name}/.ryeos/config/");
     let Some(config_suffix) = config_path.strip_prefix(&prefix) else {
         return Err(invalid(
             "strict project Config must belong to its exact source bundle".into(),
@@ -88,7 +88,7 @@ pub(crate) fn load_strict_signed_project_bundle_config(
         bundle_name,
         node_trust_store,
     )?;
-    let manifest_path = format!("bundles/{bundle_name}/.ai/manifest.yaml");
+    let manifest_path = format!("bundles/{bundle_name}/.ryeos/manifest.yaml");
     let (manifest, manifest_signer, manifest_body_digest) = read_signed_project_yaml(
         project_content,
         Path::new(&manifest_path),
@@ -508,8 +508,8 @@ mod strict_project_bundle_tests {
     use std::{fs, path::Path};
 
     const CONFIG_PATH: &str =
-        "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml";
-    const MANIFEST_PATH: &str = "bundles/bundle-release/.ai/manifest.yaml";
+        "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml";
+    const MANIFEST_PATH: &str = "bundles/bundle-release/.ryeos/manifest.yaml";
     const MANIFEST: &str =
         "name: bundle-release\nversion: 0.1.0\nprovides_kinds: []\nrequires_kinds: []\n";
 
@@ -550,7 +550,7 @@ mod strict_project_bundle_tests {
         let node_trust = trust(&[publisher.clone(), other_trusted.clone()]);
         write(
             &installed,
-            ".ai/manifest.yaml",
+            ".ryeos/manifest.yaml",
             &signed(MANIFEST, &publisher),
         );
         write(&project, MANIFEST_PATH, &signed(MANIFEST, &publisher));
@@ -621,7 +621,7 @@ mod strict_project_bundle_tests {
         let node_trust = trust(std::slice::from_ref(&publisher));
         write(
             &installed,
-            ".ai/manifest.yaml",
+            ".ryeos/manifest.yaml",
             &signed(MANIFEST, &publisher),
         );
         write(&project, MANIFEST_PATH, &signed(MANIFEST, &publisher));
@@ -655,9 +655,9 @@ mod strict_project_bundle_tests {
             &signed("purpose: signed\n", &publisher),
         );
         for path in [
-            "bundles/other/.ai/config/bundle-release/payload-ownership.yaml",
-            "bundles/bundle-release/.ai/config/../payload-ownership.yaml",
-            "bundles/bundle-release/.ai/config//payload-ownership.yaml",
+            "bundles/other/.ryeos/config/bundle-release/payload-ownership.yaml",
+            "bundles/bundle-release/.ryeos/config/../payload-ownership.yaml",
+            "bundles/bundle-release/.ryeos/config//payload-ownership.yaml",
         ] {
             assert!(
                 load_strict_signed_project_bundle_config(

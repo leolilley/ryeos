@@ -199,7 +199,7 @@ jobs:
               -e RYEOS_TRUST_BAKED_PUBLISHERS=1 \
               "$IMAGE" \
               -c 'source /usr/local/bin/entrypoint.sh
-                  profile=/opt/ryeos/.ai/node/init/profiles/$RYEOS_INIT_NODE_PROFILE.yaml
+                  profile=/opt/ryeos/.ryeos/node/init/profiles/$RYEOS_INIT_NODE_PROFILE.yaml
                   classes="$(awk "
                     /^ *host_classes:\$/ { base = match(\$0, /[^ ]/); on = 1; next }
                     on && match(\$0, /[^ ]/) <= base { exit }
@@ -257,7 +257,7 @@ jobs:
                  /^ *host_classes:\$/ { base = match(\$0, /[^ ]/); on = 1; next }
                  on && match(\$0, /[^ ]/) <= base { exit }
                  on && match(\$0, /[^ ]/) == base + 2 && /^ +[a-z][a-z0-9_-]*:\$/ { sub(/^ +/, \"\"); sub(/:\$/, \"\"); print }
-               " /opt/ryeos/.ai/node/init/profiles/$RYEOS_INIT_NODE_PROFILE.yaml' || true)"
+               " /opt/ryeos/.ryeos/node/init/profiles/$RYEOS_INIT_NODE_PROFILE.yaml' || true)"
             host_class="$(grep -Fx hosted <<<"$profile_classes" || head -n1 <<<"$profile_classes")"
             ok=0
             if [[ -n "$host_class" ]] && docker run --detach --name "$NAME" \

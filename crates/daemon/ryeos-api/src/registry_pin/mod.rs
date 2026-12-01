@@ -1,7 +1,7 @@
 //! The registry pin: where a node resolves `name@version` through a
 //! registry's published index.
 //!
-//! A pin is a node-signed record at `<app_root>/.ai/node/registries/<name>.yaml`
+//! A pin is a node-signed record at `<app_root>/.ryeos/node/registries/<name>.yaml`
 //! naming the registry's base URL and the fingerprint of the node key that
 //! signs its index. It is verified under this node's own key on every read,
 //! like a remote pin. It grants nothing: the publisher pin, the node key pin
@@ -200,7 +200,7 @@ fn check_fingerprint(fingerprint: &str) -> Result<(), String> {
 
 /// Write one registry's node-signed pin record, replacing any previous record
 /// for the name. Callers must have admitted the operator. The directory is
-/// created 0o700 and the record 0o600, whatever the umask. `.ai/node` must
+/// created 0o700 and the record 0o600, whatever the umask. `.ryeos/node` must
 /// already exist.
 pub fn write_registry_pin(
     app_root: &Path,

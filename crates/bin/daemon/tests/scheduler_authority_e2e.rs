@@ -174,7 +174,7 @@ impl SecondPrincipal {
 
     fn grant_path(&self, h: &DaemonHarness) -> PathBuf {
         h.state_path
-            .join(".ai/node/auth/authorized_keys")
+            .join(".ryeos/node/auth/authorized_keys")
             .join(format!("{}.toml", self.fingerprint()))
     }
 
@@ -239,10 +239,10 @@ impl SecondPrincipal {
 /// schedule in `scheduler_e2e.rs` uses.
 fn doctor_project(h: &DaemonHarness) -> PathBuf {
     let project = h.user_space.path().join("authority-schedule-project");
-    let probe = project.join(".ai/fixtures/authority-probe/.ai");
+    let probe = project.join(".ryeos/fixtures/authority-probe/.ryeos");
     std::fs::create_dir_all(&probe).expect("create doctor probe source");
     std::fs::write(
-        project.join(".ai/manifest.source.yaml"),
+        project.join(".ryeos/manifest.source.yaml"),
         "name: authority-schedule-project\nversion: \"0.1.0\"\n",
     )
     .expect("write project manifest");
@@ -262,8 +262,8 @@ fn doctor_registration(h: &DaemonHarness, schedule_id: &str, project: &std::path
         "schedule_type": "interval",
         "expression": "5",
         "params": {
-            "source": ".ai/fixtures/authority-probe",
-            "registry_roots": [h.state_path.join(".ai/bundles/core").display().to_string()]
+            "source": ".ryeos/fixtures/authority-probe",
+            "registry_roots": [h.state_path.join(".ryeos/bundles/core").display().to_string()]
         },
         "timezone": "UTC",
         "misfire_policy": "skip",
@@ -296,7 +296,7 @@ fn doctor_registration(h: &DaemonHarness, schedule_id: &str, project: &std::path
 async fn journal_records(h: &DaemonHarness, schedule_id: &str, outcome: &str) {
     let journal = h
         .state_path
-        .join(".ai/state/schedules")
+        .join(".ryeos/state/schedules")
         .join(schedule_id)
         .join("fires.jsonl");
     let needle = format!("\"outcome\":\"{outcome}\"");

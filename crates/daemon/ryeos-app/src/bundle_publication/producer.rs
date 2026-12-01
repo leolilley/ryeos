@@ -1858,7 +1858,7 @@ impl PersistentBundleReleaseAdapter {
         authorities: BundleReleaseAuthorityRouter,
     ) -> Self {
         Self {
-            operation_root: app_root.join(".ai/state/bundle-release/operations"),
+            operation_root: app_root.join(".ryeos/state/bundle-release/operations"),
             policy,
             authorities,
         }

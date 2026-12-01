@@ -89,7 +89,7 @@ Answer as the model directs.
         let path = rig
             .project
             .path()
-            .join(format!(".ai/directives/probe/{name}.md"));
+            .join(format!(".ryeos/directives/probe/{name}.md"));
         std::fs::create_dir_all(path.parent().expect("parent")).expect("directive dir");
         let signed = lillux::signature::sign_content(&body, &rig.publisher, "<!--", Some("-->"));
         std::fs::write(&path, signed).expect("write directive");

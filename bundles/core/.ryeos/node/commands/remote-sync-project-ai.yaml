@@ -1,0 +1,14 @@
+# ryeos:signed:2026-11-30T09:22:29Z:1880dd4d13f6ae03d141fa718f8d66bef9fee5f24d6dae13cf2f0fa3831010a6:4C7ocV8tBmTHmcxwTbHRrqE826GZB//7u1fvkywq3lKeHhtgEKcWcQZlSgFom/3c+s3No4Xz1px0ONuIn7i/AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- remote
+- sync-project-ai
+description: Sync managed project .ryeos content to a remote node and apply it
+forms:
+- slots:
+  - field: remote
+project:
+  resolution: required
+  bind_parameter: project
+dispatch:
+  kind: execute_ref
+  execute: service:remote/sync-project-ai

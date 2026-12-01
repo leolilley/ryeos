@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-ASSET = ROOT / "bundles/bundle-release/.ai/tools/ryeos/bundle-release/lib"
+ASSET = ROOT / "bundles/bundle-release/.ryeos/tools/ryeos/bundle-release/lib"
 NATIVE = ASSET / "native-build.py"
 CORE = ASSET / "core-seed-build.py"
 TRIPLE = "x86_64-unknown-linux-gnu"
@@ -51,7 +51,7 @@ def resolved(bundle, binaries):
     return ({"value": {"category": "bundle-release", "version": "2.0.0",
                         "description": "fixture", "payload_ownership": contract},
              "source": {"bundle_name": "bundle-release",
-                        "config_path": "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml",
+                        "config_path": "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml",
                         "signer_fingerprint": "a" * 64}}, contract)
 
 
@@ -134,7 +134,7 @@ def fake_cargo_run(argv, *, cwd, env, check):
 
 
 def setup_project(root, bundle, *, signed=False):
-    metadata = root / "bundles" / bundle / ".ai"
+    metadata = root / "bundles" / bundle / ".ryeos"
     metadata.mkdir(parents=True)
     manifest = {"name": bundle, "version": "1.0.0"}
     if signed:
@@ -177,7 +177,7 @@ class HandlerFeatureBuildContractTests(unittest.TestCase):
                     self.assertEqual(argv[argv.index("--features") + 1], ",".join(required_features(binary)))
                 self.assertEqual(argv[-2:], ["--bin", binary])
                 self.assertEqual(output["processes"][0]["argv"], argv)
-                self.assertTrue((root / "products/native-bundle/tree/.ai/bin" / TRIPLE / binary).is_file())
+                self.assertTrue((root / "products/native-bundle/tree/.ryeos/bin" / TRIPLE / binary).is_file())
 
     def test_core_seed_builds_parsers_apart_from_core_handlers(self):
         binaries = ["rye-parser-yaml-document", "ryeos-direct-execution-evidence"]

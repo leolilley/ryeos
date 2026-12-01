@@ -263,7 +263,7 @@ pub async fn push_descendant_snapshot_with_session(
 
 /// Build, upload, and stage an AI-only project snapshot.
 ///
-/// Unlike [`push_project`], this captures the curated `.ai` allow-list rather
+/// Unlike [`push_project`], this captures the curated `.ryeos` allow-list rather
 /// than a full-project tree. It still emits the current typed project snapshot
 /// closure; excluded ordinary project paths are absent from that tree.
 ///
@@ -1220,5 +1220,36 @@ mod upload_batch_tests {
         let wrong = "e".repeat(64);
         assert!(validate_blob_chunk_response(std::slice::from_ref(&wrong), &hash, false).is_err());
         assert!(validate_blob_chunk_response(&[hash.clone(), hash.clone()], &hash, false).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A push refuses to send a project snapshot head of the superseded
+    /// layout, typed.
+    #[test]
+    fn a_push_refuses_a_superseded_layout_head() {
+        let mut superseded = ProjectSnapshot {
+            project_tree_hash: "a".repeat(64),
+            effective_policy_hash: "b".repeat(64),
+            message: None,
+            parent_hashes: Vec::new(),
+            created_at: "2026-11-30T00:00:00Z".to_owned(),
+            source: "test".to_owned(),
+        }
+        .to_value();
+        superseded["schema"] = serde_json::Value::from(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);
+        let root = tempfile::tempdir().unwrap();
+        let cas = CasStore::new(root.path().join("cas"));
+        let hash = cas.store_object(&superseded).unwrap();
+        let error = collect_snapshot_upload_hashes(&cas, &hash, None).unwrap_err();
+        assert!(
+            error.chain().any(|cause| cause
+                .downcast_ref::<ryeos_state::objects::ProjectSnapshotLayoutSuperseded>()
+                .is_some()),
+            "{error:#}"
+        );
     }
 }
