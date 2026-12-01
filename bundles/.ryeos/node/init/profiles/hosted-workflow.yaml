@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T19:40:52Z:06c62653e7af252e378d277abf0de3a103d58f078abcbdb7e7f8447a8153294e:PeggDvzv+xC+XTICQMMS4Cliu2WUGP26a5Myc8lKUUadOwt1LfyVbD4yYQZp0FBfBB7gS28mTMYc/tv64JgkCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T21:24:20Z:d4fd8f1868026b618de756469228e68a08c7a0ca66da1c0fc2ebde7e8531fdbb:ysnbB/NVWQujq/LI8w0wksN3nZXBWAbFLSLcKgY13z22ngXodsMAqJreSMruZn+iiBW0SZe7jX0+gj9uY0WlDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -455,7 +455,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     limits:
       max_depth: 11
@@ -486,6 +486,7 @@ policies:
         store_budget_bytes: 4294967296
         minimum_free_bytes: 2147483648
         max_attempts: 3
+        offline_only_activation_refs: []
   persistent_sessions:
     schema: 1
     enabled: true
