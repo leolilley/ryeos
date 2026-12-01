@@ -2735,7 +2735,11 @@ jobs:
         if: ${{ always() && matrix.shard != 1 && env.PS_FULL == 'true' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: handoff-matrix-cases-${{ matrix.shard }}-${{ github.run_attempt }}
+          # One name per shard across attempts: a rerun of a failed shard
+          # replaces that shard's cases, and the passed shards' cases from the
+          # earlier attempt stay for the report job to merge.
+          name: handoff-matrix-cases-${{ matrix.shard }}
+          overwrite: true
           path: ${{ runner.temp }}/handoff-cases
           retention-days: 3
           if-no-files-found: warn
@@ -2819,7 +2823,7 @@ jobs:
         if: ${{ env.PS_FULL == 'true' && env.MATRIX_RAN == 'true' }}
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          pattern: handoff-matrix-cases-*-${{ github.run_attempt }}
+          pattern: handoff-matrix-cases-*
           path: ${{ runner.temp }}/handoff-cases
 
       - name: Every acceptance-matrix case ran exactly once
