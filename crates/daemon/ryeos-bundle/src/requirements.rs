@@ -1,6 +1,7 @@
 //! What a pull checks on a bundle's own manifest before it fetches any other
 //! blob: every bundle the manifest requires is installed at a satisfying
-//! version, and every kind it requires or uses is one this node knows.
+//! version, and every kind it requires or uses is one this node knows, at a
+//! version its kind requirement admits when it names one.
 //!
 //! The manifest read here is the one blob a pull fetches first, hashed against
 //! the countersigned publication manifest, so its content is bound by the
@@ -16,6 +17,8 @@ pub const MISSING_DEPENDENCY: &str = "missing_dependency";
 pub const DEPENDENCY_UNSATISFIABLE: &str = "dependency_unsatisfiable";
 /// A required or used kind is one this node does not know.
 pub const MISSING_KIND: &str = "missing_kind";
+/// A kind requirement names a version the node's kind schema does not declare.
+pub const KIND_VERSION_UNSATISFIABLE: &str = "kind_version_unsatisfiable";
 
 /// Why a bundle is refused before its blobs are fetched.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -50,6 +53,27 @@ pub enum UnmetRequirement {
         "{MISSING_KIND}: `{bundle}` requires kind `{kind}`, which no bundle installed on this node provides"
     )]
     MissingKind { bundle: String, kind: String },
+    #[error(
+        "{KIND_VERSION_UNSATISFIABLE}: `{bundle}` requires kind `{kind}` {version}, and this node's `{kind}` kind schema is {installed}"
+    )]
+    KindVersionUnsatisfiable {
+        bundle: String,
+        kind: String,
+        version: String,
+        /// The node's kind schema version, or words saying it declares none.
+        installed: String,
+    },
+    #[error("{reason}")]
+    KindRequirementInvalid { bundle: String, reason: String },
+}
+
+/// What this node has for one kind name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeKind {
+    /// No kind schema of that name is loaded.
+    Unknown,
+    /// A kind schema of that name is loaded, declaring this version, if any.
+    Known { version: Option<String> },
 }
 
 /// What this node has under one installed bundle's name.
@@ -71,6 +95,10 @@ impl UnmetRequirement {
                 DEPENDENCY_UNSATISFIABLE
             }
             Self::MissingKind { .. } => MISSING_KIND,
+            Self::KindVersionUnsatisfiable { .. } => KIND_VERSION_UNSATISFIABLE,
+            Self::KindRequirementInvalid { .. } => {
+                ryeos_engine::bundle_requirement::KIND_REQUIREMENT_INVALID
+            }
         }
     }
 }
@@ -79,12 +107,26 @@ impl UnmetRequirement {
 /// at a satisfying version (`installed` maps each registered bundle's name to
 /// what this node has under it, core included; a bundle not admitted satisfies
 /// nothing), or when a kind it requires or uses, other than one it provides
-/// itself, is not one `kind_known` admits.
+/// itself, is one `node_kind` does not know, or is known at a version its
+/// `kind@<requirement>` does not admit. A bare kind name asks only that the
+/// kind be known. A kind schema that declares no version meets no versioned
+/// requirement.
 /// Requirements are checked in the manifest's order, then kinds.
 pub fn refuse_unmet_requirements(
     manifest: &BundleManifest,
     installed: &BTreeMap<String, Installed>,
-    kind_known: &dyn Fn(&str) -> bool,
+    node_kind: &dyn Fn(&str) -> NodeKind,
+) -> Result<(), UnmetRequirement> {
+    refuse_unmet_bundle_requirements(manifest, installed)?;
+    refuse_unmet_kinds(manifest, node_kind)
+}
+
+/// The bundle half of [`refuse_unmet_requirements`]: each bundle `manifest`
+/// requires is installed and admitted at a satisfying version, in the
+/// manifest's order. Kinds are not judged.
+pub fn refuse_unmet_bundle_requirements(
+    manifest: &BundleManifest,
+    installed: &BTreeMap<String, Installed>,
 ) -> Result<(), UnmetRequirement> {
     for requirement in &manifest.requires_bundles {
         match installed.get(&requirement.name) {
@@ -114,17 +156,57 @@ pub fn refuse_unmet_requirements(
             Some(Installed::Admitted { .. }) => {}
         }
     }
-    for kind in manifest
+    Ok(())
+}
+
+/// The kind half of [`refuse_unmet_requirements`]: each kind `manifest`
+/// requires or uses, other than one it provides itself, is one `node_kind`
+/// knows, at a version its `kind@<requirement>` admits.
+pub fn refuse_unmet_kinds(
+    manifest: &BundleManifest,
+    node_kind: &dyn Fn(&str) -> NodeKind,
+) -> Result<(), UnmetRequirement> {
+    for entry in manifest
         .requires_kinds
         .iter()
         .chain(manifest.uses_kinds.iter())
     {
-        if manifest.provides_kinds.contains(kind) || kind_known(kind) {
+        let requirement =
+            ryeos_engine::bundle_requirement::KindRequirement::parse(entry).map_err(|error| {
+                UnmetRequirement::KindRequirementInvalid {
+                    bundle: manifest.name.clone(),
+                    reason: error.to_string(),
+                }
+            })?;
+        if manifest
+            .provides_kinds
+            .iter()
+            .any(|provided| provided == requirement.kind)
+        {
             continue;
         }
-        return Err(UnmetRequirement::MissingKind {
+        let NodeKind::Known { version: installed } = node_kind(requirement.kind) else {
+            return Err(UnmetRequirement::MissingKind {
+                bundle: manifest.name.clone(),
+                kind: requirement.kind.to_owned(),
+            });
+        };
+        let (Some(wanted), Some(req)) = (requirement.version, requirement.version_req) else {
+            continue;
+        };
+        if installed
+            .as_deref()
+            .is_some_and(|version| req.matches(version))
+        {
+            continue;
+        }
+        return Err(UnmetRequirement::KindVersionUnsatisfiable {
             bundle: manifest.name.clone(),
-            kind: kind.clone(),
+            kind: requirement.kind.to_owned(),
+            version: wanted.to_owned(),
+            installed: installed
+                .map(|version| format!("version {version}"))
+                .unwrap_or_else(|| "without a version".to_owned()),
         });
     }
     Ok(())
@@ -231,8 +313,14 @@ mod tests {
             .collect()
     }
 
-    fn known(kind: &str) -> bool {
-        matches!(kind, "tool" | "knowledge")
+    fn known(kind: &str) -> NodeKind {
+        match kind {
+            "tool" => NodeKind::Known {
+                version: Some("1.7.0".to_owned()),
+            },
+            "knowledge" => NodeKind::Known { version: None },
+            _ => NodeKind::Unknown,
+        }
     }
 
     fn registered(name: &str, laned: bool, requires: &[&str]) -> Registered {
@@ -345,6 +433,50 @@ mod tests {
             .unwrap_err();
         assert_eq!(refusal.code(), MISSING_KIND);
         assert!(refusal.to_string().contains("`graph`"), "{refusal}");
+    }
+
+    #[test]
+    fn a_versioned_kind_requirement_is_met_only_by_a_version_it_admits() {
+        for met in ["tool", "tool@^1.7", "tool@^1", "tool@1.7.0", "knowledge"] {
+            refuse_unmet_requirements(&manifest(&[], &[met]), &installed(), &known)
+                .unwrap_or_else(|refusal| panic!("{met}: {refusal}"));
+        }
+        for (unmet, installed_words) in [
+            ("tool@^1.8", "version 1.7.0"),
+            ("tool@^2", "version 1.7.0"),
+            ("tool@1.6.0", "version 1.7.0"),
+            ("knowledge@^0.1", "without a version"),
+        ] {
+            let refusal = refuse_unmet_requirements(&manifest(&[], &[unmet]), &installed(), &known)
+                .unwrap_err();
+            assert_eq!(refusal.code(), KIND_VERSION_UNSATISFIABLE, "{unmet}");
+            let (kind, version) = unmet.split_once('@').unwrap();
+            let shown = refusal.to_string();
+            assert!(
+                shown.contains(&format!("kind `{kind}` {version}")),
+                "{shown}"
+            );
+            assert!(shown.contains(installed_words), "{shown}");
+        }
+        // An unknown kind is missing whatever version it asks for.
+        let refusal =
+            refuse_unmet_requirements(&manifest(&[], &["graph@^1"]), &installed(), &known)
+                .unwrap_err();
+        assert_eq!(refusal.code(), MISSING_KIND);
+        assert!(refusal.to_string().contains("`graph`"), "{refusal}");
+    }
+
+    #[test]
+    fn a_kind_requirement_that_does_not_parse_fails_closed() {
+        for bad in ["tool@latest", "Tool", "tool@"] {
+            let refusal = refuse_unmet_requirements(&manifest(&[], &[bad]), &installed(), &known)
+                .unwrap_err();
+            assert_eq!(
+                refusal.code(),
+                ryeos_engine::bundle_requirement::KIND_REQUIREMENT_INVALID,
+                "{bad}"
+            );
+        }
     }
 
     #[test]
