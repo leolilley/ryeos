@@ -312,6 +312,29 @@ pub struct CapacityArguments {
     pub reason: String,
 }
 
+/// Move one bundle-release operation record aside, named by its operation
+/// id, its file name, or its path inside the operations directory.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbandonReleaseRecordArguments {
+    pub record: String,
+    pub reason: String,
+}
+
+impl AbandonReleaseRecordArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.record.is_empty() && self.record.len() <= 4096 && !self.record.contains('\0'),
+            "the record to abandon is empty or not a name"
+        );
+        ensure!(
+            !self.reason.trim().is_empty() && self.reason.len() <= 1024,
+            "abandoning a bundle release record needs a reason of at most 1024 bytes"
+        );
+        Ok(())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionHistoryResetArguments {
@@ -1387,6 +1410,30 @@ pub(super) fn retire(ctx: &HandlerContext<'_>) -> Result<Value> {
         },
     )?;
     Ok(serde_json::to_value(report)?)
+}
+
+// ── Bundle-release records ───────────────────────────────────────────────
+
+pub(super) fn validate_abandon_release_record(
+    request: &super::contract::RequestBody,
+) -> Result<()> {
+    let arguments: AbandonReleaseRecordArguments =
+        serde_json::from_value(request.arguments.clone())?;
+    arguments.validate()
+}
+
+/// The record is moved, never deleted; what it named is no longer rooted.
+pub(super) fn abandon_release_record(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: AbandonReleaseRecordArguments = ctx.arguments()?;
+    arguments.validate()?;
+    ctx.operator_authorized()?;
+    let report = ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+        ctx.app_root,
+    )
+    .abandon(&arguments.record)?;
+    let mut value = serde_json::to_value(report)?;
+    value["reason"] = Value::String(arguments.reason);
+    Ok(value)
 }
 
 // ── Capacity and restart ─────────────────────────────────────────────────

@@ -684,13 +684,23 @@ async fn check_lane_before_fetch(
         );
     }
     ryeos_bundle::requirements::refuse_unmet_requirements(&manifest, &installed, &|kind| {
-        state.engine.kinds.contains(kind)
-            || earlier.iter().any(|staged| {
-                staged
-                    .provides_kinds
-                    .iter()
-                    .any(|provided| provided == kind)
-            })
+        match node_kind(&state.engine.kinds, kind) {
+            // A kind only a bundle staged earlier in the plan provides is
+            // present, but its schema's version is not known until that
+            // bundle is installed: it meets a bare-name requirement and no
+            // versioned one.
+            ryeos_bundle::requirements::NodeKind::Unknown
+                if earlier.iter().any(|staged| {
+                    staged
+                        .provides_kinds
+                        .iter()
+                        .any(|provided| provided == kind)
+                }) =>
+            {
+                ryeos_bundle::requirements::NodeKind::Known { version: None }
+            }
+            found => found,
+        }
     })
     .map_err(LaneCheckError::Unmet)?;
     // A publication-lane bundle never takes a name a native bundle requires.
@@ -703,6 +713,20 @@ async fn check_lane_before_fetch(
     )
     .map_err(LaneCheckError::LaneRequirement)?;
     Ok(manifest)
+}
+
+/// What this node's kind registry has for `kind`: unknown, or known with the
+/// version its kind schema declares.
+fn node_kind(
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+    kind: &str,
+) -> ryeos_bundle::requirements::NodeKind {
+    match kinds.get(kind) {
+        Some(schema) => ryeos_bundle::requirements::NodeKind::Known {
+            version: schema.version.clone(),
+        },
+        None => ryeos_bundle::requirements::NodeKind::Unknown,
+    }
 }
 
 /// What this node has under each registered bundle's name. A bundle the boot
@@ -819,11 +843,12 @@ fn refuse_core_name(bundle_name: &str) -> HandlerResult<()> {
 /// Refuse, before any blob moves, a name a pull may not take: `core`, and a
 /// name this node already holds as a natively installed bundle. A name held by
 /// a laned bundle falls through to the install precheck's own refusal.
-fn precheck_pull_name(bundle_name: &str, state: &AppState) -> HandlerResult<()> {
+fn precheck_pull_name(
+    bundle_name: &str,
+    registered: &[ryeos_node_runtime::node_config_source::BundleRecord],
+) -> HandlerResult<()> {
     refuse_core_name(bundle_name)?;
-    if state
-        .node_config
-        .bundles
+    if registered
         .iter()
         .any(|record| record.name == bundle_name && record.lane.is_none())
     {
@@ -1737,7 +1762,7 @@ async fn pull_publication(
             "the manifest has no files".into(),
         )));
     }
-    precheck_pull_name(&bundle_name, state)?;
+    precheck_pull_name(&bundle_name, &state.node_config.bundles)?;
     if let Some(report) = precheck_install(&bundle_name, state).map_err(classify)? {
         // That report is a repair of an earlier interrupted install, not this
         // pull. A pull by name answers only for the entry it resolved, so it

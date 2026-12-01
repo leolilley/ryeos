@@ -1072,6 +1072,12 @@ class UnsignedItems(unittest.TestCase):
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/sccache-scope.yaml":
             "data under the tool kind's excluded lib/; its only reader, sccache-scope.py beside it, "
             "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-archive-groups.yaml":
+            "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
     }
 
     # path -> owner (and the row that decides it).
@@ -1328,6 +1334,260 @@ class NodeHelpers(unittest.TestCase):
         result = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("test-rm-node-table: ok", result.stdout)
+
+
+class ProductionSpawns(unittest.TestCase):
+    """Every process this repository's production code starts outside Lillux
+    is known. Lillux's spawns go through its fork barrier, so a child holds
+    none of the process's fork-sensitive descriptors between fork and exec.
+    Outside Lillux, a `std::process::Command` or `tokio::process::Command`
+    constructor, or a `fork`, `vfork` or `posix_spawn` call, in production code
+    fails this check unless it is pinned below by its file and exact line text,
+    with the reason it is safe outside the barrier (or why it never forks).
+    Test code is left out by path (`tests/`, `build.rs`, benches, examples,
+    `test_support/`, `tests.rs`, `*_tests.rs`, `test_host.rs`) and by
+    `#[cfg(test)]` items, which are found by reading the code structurally
+    (comments, strings, raw strings and character literals are skipped
+    before braces are counted)."""
+
+    SKIPPED_PATH = re.compile(
+        r"(^|/)(tests|benches|examples|test_support)/|(^|/)build\.rs$|(^|/)tests\.rs$|_tests\.rs$|(^|/)test_host\.rs$"
+    )
+    QUALIFIED = re.compile(r"\b(?:std|tokio)::process::Command::new\(")
+    BARE = re.compile(r"(?<![\w:])(?:process::)?Command::new\(")
+    FORKS = re.compile(r"\blibc::(?:fork|vfork|posix_spawn|posix_spawnp)\(|\bunistd::fork\(")
+    IMPORTS_PROCESS_COMMAND = re.compile(
+        r"\b(?:std|tokio)::process::(?:\{[^}]*\bCommand\b[^}]*\}|Command\b)|use (?:std|tokio)::process;"
+    )
+    CFG_TEST = re.compile(r"^\s*#\[cfg\((?:test|all\((?:[^()]*,\s*)?test(?:\s*,[^()]*)?\))\)\]\s*$")
+
+    # (file, exact line text) -> why it is safe outside the fork barrier.
+    PINNED = {
+        ("crates/bin/cli/src/lifecycle_commands.rs", "let output = std::process::Command::new(ryeosd)"):
+            "installed_ryeosd_revision (doctor, stale-daemon warning): no state, operator or start lock is held or taken by another task in the fork-to-exec gap",
+        ("crates/bin/cli/src/offline_dispatch.rs", "let mut command = std::process::Command::new(captured.handle.path());"):
+            "replace_current_process: exec in place, no fork",
+        ("crates/bin/cli/src/offline_dispatch.rs", "let output = std::process::Command::new(&ryeosd)"):
+            "run_standalone_service: its StateLock is taken and dropped before the spawn; nothing is held during it",
+        ("crates/daemon/ryeos-node/src/start.rs", "let child = Command::new(&ryeosd)"):
+            "the ryeosd launch: the start lock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (the start lock and the barrier: X-93)",
+        ("crates/clients/web/src/bin/web.rs", "Command::new(\"xdg-open\").arg(url).spawn()"):
+            "the web client opens the operator's browser; the crate takes no fork-sensitive lock",
+        ("crates/clients/web/src/bin/web.rs", "Command::new(\"open\").arg(url).spawn()"):
+            "the web client opens the operator's browser; the crate takes no fork-sensitive lock",
+        ("crates/host-adapters/lillux-oci-hook/src/docker_runtime.rs", "Err(std::process::Command::new(runtime)"):
+            "exec of the installed runtime in place, no fork",
+        ("crates/host-adapters/modal-guest-launcher/src/main.rs", "let status = std::process::Command::new(program)"):
+            "the guest launcher runs its owner as a child; the crate takes no fork-sensitive lock",
+        ("crates/tools/browser-tools/src/browser.rs", "let mut command = Command::new(node_path);"):
+            "the node runner: the action's session lock (Lillux's exact exclusive file lock) is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC, so this child drops it at exec",
+        ("crates/tools/session-exec/src/main.rs", "let error = std::process::Command::new(&target).args(arguments).exec();"):
+            "exec in place, no fork",
+    }
+
+    @staticmethod
+    def cfg_test_spans(text: str) -> list[tuple[int, int]]:
+        """(start, end) of each item a `#[cfg(test)]` (or a cfg with `test` as
+        a direct `all` conjunct) attribute governs, by counting braces in code
+        only."""
+        n = len(text)
+        code = [True] * n
+        i = 0
+        while i < n:
+            c = text[i]
+            if text.startswith("//", i):
+                j = text.find("\n", i)
+                j = n if j < 0 else j
+                code[i:j] = [False] * (j - i)
+                i = j
+                continue
+            if text.startswith("/*", i):
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    if text.startswith("/*", j):
+                        depth, j = depth + 1, j + 2
+                    elif text.startswith("*/", j):
+                        depth, j = depth - 1, j + 2
+                    else:
+                        j += 1
+                code[i:j] = [False] * (j - i)
+                i = j
+                continue
+            raw = re.match(r'b?r(#*)"', text[i:i + 300])
+            if raw and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+                close = '"' + raw.group(1)
+                j = text.find(close, i + raw.end())
+                j = n if j < 0 else j + len(close)
+                code[i:j] = [False] * (j - i)
+                i = j
+                continue
+            if c == '"':
+                j = i + 1
+                while j < n and text[j] != '"':
+                    j += 2 if text[j] == "\\" else 1
+                j = min(n, j + 1)
+                code[i:j] = [False] * (j - i)
+                i = j
+                continue
+            if c == "'":
+                literal = re.match(r"'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^\\'\n])'", text[i:i + 12])
+                if literal:
+                    j = i + literal.end()
+                    code[i:j] = [False] * (j - i)
+                    i = j
+                    continue
+            i += 1
+        starts = [0]
+        for line in text.split("\n"):
+            starts.append(starts[-1] + len(line) + 1)
+        spans = []
+        for number, line in enumerate(text.split("\n")):
+            if not ProductionSpawns.CFG_TEST.match(line):
+                continue
+            depth, opened, j = 0, False, starts[number + 1]
+            while j < n:
+                if code[j]:
+                    ch = text[j]
+                    if ch in "{([":
+                        depth += 1
+                        opened = opened or ch == "{"
+                    elif ch in "})]":
+                        depth -= 1
+                        if opened and depth == 0 and ch == "}":
+                            break
+                    elif ch == ";" and depth == 0:
+                        break
+                j += 1
+            spans.append((starts[number], j))
+        return spans
+
+    @classmethod
+    def found(cls, root: Path, tracked: list[str]) -> list[tuple[str, int, str]]:
+        out = []
+        for path in tracked:
+            if not path.startswith("crates/") or not path.endswith(".rs"):
+                continue
+            if path.startswith("crates/kernel/lillux/") or cls.SKIPPED_PATH.search(path):
+                continue
+            text = (root / path).read_text(errors="replace")
+            if not (cls.QUALIFIED.search(text) or cls.BARE.search(text) or cls.FORKS.search(text)):
+                continue
+            imports = cls.IMPORTS_PROCESS_COMMAND.search(text) is not None
+            spans = cls.cfg_test_spans(text)
+            lines = text.split("\n")
+            hits = list(cls.QUALIFIED.finditer(text)) + list(cls.FORKS.finditer(text))
+            if imports:
+                hits += [m for m in cls.BARE.finditer(text)
+                         if not text[max(0, m.start() - 17):m.start()].endswith(("std::process::", "tokio::process::"))]
+            seen = set()
+            for match in hits:
+                if any(start <= match.start() < end for start, end in spans):
+                    continue
+                number = text.count("\n", 0, match.start()) + 1
+                if number in seen:
+                    continue
+                seen.add(number)
+                out.append((path, number, lines[number - 1].strip()))
+        return sorted(out)
+
+    @classmethod
+    def problems(cls, root: Path, tracked: list[str]) -> list[str]:
+        found = cls.found(root, tracked)
+        keys = {(path, text) for path, _, text in found}
+        problems = [
+            f"{path}:{number}: a process is started outside Lillux's fork barrier: `{text}`; "
+            "start it through a Lillux spawn, or pin it here with why it is safe"
+            for path, number, text in found
+            if (path, text) not in cls.PINNED
+        ]
+        problems += [
+            f"{path}: pinned spawn `{text}` is gone or changed: remove or update the pin"
+            for path, text in cls.PINNED
+            if (path, text) not in keys
+        ]
+        # A pin names one line. If its text occurs more than once in the
+        # file, a second spawn could hide behind it, so the text must be
+        # unique there.
+        for path, text in cls.PINNED:
+            full = root / path
+            if not full.is_file():
+                continue
+            count = sum(1 for line in full.read_text(errors="replace").split("\n") if line.strip() == text)
+            if count > 1:
+                problems.append(
+                    f"{path}: pinned spawn `{text}` occurs {count} times in the file; a pin must name exactly one line"
+                )
+        return problems
+
+    def tracked_files(self) -> list[str]:
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z", "crates"], cwd=TOP, check=True, capture_output=True
+        ).stdout.decode().split("\0")
+        return [path for path in tracked if path]
+
+    def test_the_repository_starts_no_unpinned_process_outside_the_barrier(self):
+        tracked = self.tracked_files()
+        self.assertGreater(len(tracked), 500, "the scan must see the tracked crates")
+        self.assertEqual(self.problems(TOP, tracked), [])
+
+    def planted(self, files: dict[str, str]) -> list[str]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for name, text in files.items():
+            write(Path(tmp.name), name, text)
+        pinned = {key: reason for key, reason in self.PINNED.items()}
+        self.addCleanup(setattr, ProductionSpawns, "PINNED", self.PINNED)
+        ProductionSpawns.PINNED = {}
+        try:
+            return self.problems(Path(tmp.name), list(files))
+        finally:
+            ProductionSpawns.PINNED = pinned
+
+    def test_a_planted_production_spawn_is_refused(self):
+        found = self.planted({
+            "crates/x/src/lib.rs": "use std::process::Command;\npub fn f() { Command::new(\"true\").status().unwrap(); }\n",
+            "crates/y/src/lib.rs": "pub fn g() { let _ = tokio::process::Command::new(\"true\").spawn(); }\n",
+            "crates/z/src/lib.rs": "pub fn h() { unsafe { libc::fork(); } }\n",
+        })
+        for path in ["crates/x/src/lib.rs", "crates/y/src/lib.rs", "crates/z/src/lib.rs"]:
+            self.assertTrue(any(line.startswith(path + ":") for line in found), (path, found))
+
+    def test_test_code_and_lillux_are_left_out(self):
+        found = self.planted({
+            "crates/x/src/lib.rs": (
+                "pub fn f() -> char { '\"' }\n"
+                "pub const S: &str = r#\"} {\"#;\n"
+                "#[cfg(test)]\nmod tests {\n    fn t() { let _ = std::process::Command::new(\"true\").status(); }\n}\n"
+            ),
+            "crates/x/tests/e2e.rs": "fn t() { let _ = std::process::Command::new(\"true\").status(); }\n",
+            "crates/x/build.rs": "fn main() { let _ = std::process::Command::new(\"true\").status(); }\n",
+            "crates/kernel/lillux/src/exec.rs": "fn s() { let _ = std::process::Command::new(\"true\").spawn(); }\n",
+        })
+        self.assertEqual(found, [])
+
+    def test_a_production_spawn_after_a_test_item_is_still_found(self):
+        found = self.planted({
+            "crates/x/src/lib.rs": (
+                "#[cfg(test)]\nfn helper() -> char { '{' }\n"
+                "pub fn f() { let _ = std::process::Command::new(\"true\").status(); }\n"
+            ),
+        })
+        self.assertTrue(any(line.startswith("crates/x/src/lib.rs:3:") for line in found), found)
+
+    def test_a_pinned_line_that_occurs_twice_is_refused(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path, text = next(iter(self.PINNED))
+        write(Path(tmp.name), path, f"fn a() {{\n    {text}\n}}\nfn b() {{\n    {text}\n}}\n")
+        problems = self.problems(Path(tmp.name), [path])
+        self.assertTrue(any("occurs 2 times" in line for line in problems), problems)
+
+    def test_a_stale_pin_is_refused(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        write(Path(tmp.name), "crates/x/src/lib.rs", "pub fn f() {}\n")
+        problems = self.problems(Path(tmp.name), ["crates/x/src/lib.rs"])
+        self.assertTrue(any("pinned spawn" in line and "is gone or changed" in line for line in problems), problems)
 
 
 if __name__ == "__main__":

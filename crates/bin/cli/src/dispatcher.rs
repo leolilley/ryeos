@@ -682,6 +682,16 @@ async fn try_dispatch_client_handler(
                 .await
                 .map(ClientHandlerOutcome::json)
         }
+        "thread_verify_attestation" => {
+            authorize_exact_core_client_handler(
+                &matched.command,
+                snapshot,
+                "thread-verify-attestation.yaml",
+            )?;
+            crate::client_handlers::thread_verify_attestation(app_root, &parameters)
+                .await
+                .map(ClientHandlerOutcome::json)
+        }
         "threads_timeline" => {
             authorize_exact_core_client_handler(
                 &matched.command,

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T09:00:41Z:41eaaa880db25d96330941f62cafd87c73d9a4bf1962da0a98fe19d0f62990f1:gq9xEWkSdO7QiLx6arwoVBDGk1ML2kjI9teovys932Da3AjBGJ8a09jY0XLA1LpvaH/ukI74w8yAWgrRO6giBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T11:37:23Z:c6d9190be373a1003e9f45d57fa1c334400342bd89fb802d880ac36a2cdc0d0f:55aKEwGsISz/iWRwopf98IPxZ3jAgkOHSsxnCi+P1vuMeYhvSGl3sHlV1dr1JIAuVFA9QCAUieSaKsfUY84XDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -369,6 +369,10 @@ The fix, named exactly in each row and refusal, is
 compose the binding again. Recompose skips and lists each stale id with this
 cure; see [`retire`](#ryeos-node-external-execution-retire).
 
+Operator note for the session spend cut, epoch 151.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade. A detached child's link no longer records any spend: the unused draw, release and session-key columns are gone, and the link keeps only its settlement time. No node policy changes in this cut.
+
 Operator note for the live root identity cut, epoch 149.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 148 --schema-cut-to 149` on its next upgrade. Launch metadata schema 42 records, for every live-project run, the device, inode and boot of the project directory as the launch admitted it, and a detached child that cannot be born at restart because its project root is no longer admitted keeps its reservation with a stored `resume_project_not_admitted` refusal, which the parent's operation result and `ryeos doctor` show. A resumed live-root run compares the recorded directory with the re-admitted one only within the same boot, where a replaced directory ends the run `resume_project_not_admitted`; after a reboot the recorded numbers prove nothing, so nothing is compared, the run continues, and its thread records a `live_root_identity_unchecked` event naming `different_boot` or `boot_id_unavailable`. The node capability report states which check this host supports as `resume_root_identity`: `same_boot` where a boot identity is readable, `absent` where not.
@@ -614,6 +618,23 @@ account by one debit, so the new epoch's debit sequence skips two numbers and
 never reuses one. The report says `from_account_record`.
 When both files are torn, or the policy forbids re-issuance, nothing renews
 the node and the refusal says to hold it stopped.
+
+### `ryeos node bundle-release abandon-record`
+
+`ryeos node bundle-release abandon-record <operation id or path> --reason "..."`
+applies the signed local-operator-only offline operation
+`node.bundle-release.abandon-record` on a stopped node. A bundle release run
+and each of its steps write an operation record under
+`.ryeos/state/bundle-release/operations`. GC keeps every object or blob a record
+names until its run reaches a terminal state, so a run that never ends holds
+its objects. A record GC cannot read or parse stops every GC pass with
+`bundle_release_record_unreadable` (HTTP 409) until it is abandoned. The verb
+moves the record to `.ryeos/state/bundle-release/abandoned`. The record is kept
+and never deleted, and works on a record that cannot be parsed. It prints which
+objects the record named that are no longer rooted and may be collected by the
+next GC. A rerun after the move reports the record as already abandoned. The
+doctor row `bundle_release_records` gives the record count, the rooted
+objects, blobs and bytes, and names each unreadable record with this command.
 
 ### `ryeos node reset execution-history`
 

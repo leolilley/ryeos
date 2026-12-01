@@ -2027,6 +2027,7 @@ printf '%s\n' fixture
             runtime_authoring: Default::default(),
             standing_endorsement: Default::default(),
             activation: Default::default(),
+            version: None,
         };
 
         assert!(matches!(
