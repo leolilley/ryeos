@@ -5,7 +5,6 @@ use serde::Serialize;
 
 use ryeos_engine::engine::Engine;
 use ryeos_engine::isolation::{IsolationMode, IsolationRuntime};
-use ryeos_runtime::CommandRegistry;
 use ryeos_runtime::authorizer::Authorizer;
 
 use crate::callback_token::{CallbackCapabilityStore, ThreadAuthStore};
@@ -135,9 +134,10 @@ pub struct AppState {
     /// Per-name receive and write ceilings of the shared sealed vault, from
     /// the node's signed policy, bound to the configured local operator.
     pub vault_ceilings: Arc<crate::vault::VaultCeilings>,
-    /// Command registry for token routing. Built once at startup
-    /// from node-config command YAMLs.
-    pub command_registry: Arc<CommandRegistry>,
+    /// Command registry for token routing, built at startup from node-config
+    /// command YAMLs and swapped when a command-registration grant changes.
+    /// Take one `current()` snapshot per operation.
+    pub command_registry: Arc<crate::command_registry_swap::CommandRegistryCell>,
     /// Unified capability evaluator. Built once at startup.
     /// All enforcement sites use this shared instance instead of constructing
     /// per-request.
@@ -607,10 +607,9 @@ pub mod test_support {
             vault_ceilings: Arc::new(crate::vault::VaultCeilings::operator_only(
                 "fp:test-operator",
             )),
-            command_registry: Arc::new(ryeos_runtime::CommandRegistry::from_records(
-                &[],
-                &Default::default(),
-            )?),
+            command_registry: crate::command_registry_swap::CommandRegistryCell::new(
+                ryeos_runtime::CommandRegistry::from_records(&[], &Default::default())?,
+            ),
             authorizer: Arc::new(ryeos_runtime::authorizer::Authorizer::new()),
             ignore_matcher: Arc::new(crate::ignore::IgnoreMatcher::from_config(
                 &crate::ignore::IgnoreConfig {

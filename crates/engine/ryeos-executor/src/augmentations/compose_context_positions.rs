@@ -2572,7 +2572,7 @@ pub(crate) mod tests {
             vault_ceilings: std::sync::Arc::new(ryeos_app::vault::VaultCeilings::operator_only(
                 "fp:test-operator",
             )),
-            command_registry: Arc::new(
+            command_registry: ryeos_app::command_registry_swap::CommandRegistryCell::new(
                 ryeos_runtime::CommandRegistry::from_records(&[], &Default::default())
                     .expect("test command registry"),
             ),

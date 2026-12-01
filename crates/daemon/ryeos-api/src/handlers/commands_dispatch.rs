@@ -41,15 +41,14 @@ pub async fn handle(
         return Err(HandlerError::BadRequest("tokens are empty".to_string()));
     }
 
-    let matched = state
-        .command_registry
+    let registry = state.command_registry.current();
+    let matched = registry
         .resolve(&req.tokens)
         .map_err(|e| HandlerError::BadRequest(format!("unresolved command: {e}")))?;
 
     if matches!(matched.command.dispatch, CommandDispatch::Group) {
         let prefix = &matched.matched_tokens;
-        let candidates: Vec<Value> = state
-            .command_registry
+        let candidates: Vec<Value> = registry
             .all_commands()
             .iter()
             .filter(|c| c.tokens.len() > prefix.len() && c.tokens.starts_with(prefix))

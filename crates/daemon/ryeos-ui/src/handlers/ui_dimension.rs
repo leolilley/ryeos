@@ -246,6 +246,7 @@ fn build_dimension_projection(
     // ── Commands ──
     let commands: Vec<CommandSummary> = state
         .command_registry
+        .current()
         .all_commands()
         .iter()
         .map(|command| {
@@ -263,6 +264,7 @@ fn build_dimension_projection(
     // ── Command aliases ──
     let command_aliases: Vec<CommandSummary> = state
         .command_registry
+        .current()
         .all_commands()
         .iter()
         .flat_map(|command| {

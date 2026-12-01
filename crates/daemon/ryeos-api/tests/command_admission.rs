@@ -31,7 +31,7 @@ fn setup(
             .unwrap()
         })
         .collect::<Vec<ryeos_runtime::CommandDef>>();
-    state.command_registry = Arc::new(
+    state.command_registry = ryeos_app::command_registry_swap::CommandRegistryCell::new(
         ryeos_runtime::CommandRegistry::from_records(&records, &Default::default()).unwrap(),
     );
     let operator =

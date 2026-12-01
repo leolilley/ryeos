@@ -27,8 +27,8 @@ pub async fn handle(
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     ctx.require_verified()?;
-    let commands: Vec<Value> = state
-        .command_registry
+    let registry = state.command_registry.current();
+    let commands: Vec<Value> = registry
         .all_commands()
         .iter()
         .map(|c| {

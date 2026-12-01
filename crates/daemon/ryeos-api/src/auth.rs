@@ -1454,7 +1454,7 @@ mod tests {
             routes: vec![],
             commands: vec![],
         };
-        let test_command_registry = Arc::new(
+        let test_command_registry = ryeos_app::command_registry_swap::CommandRegistryCell::new(
             ryeos_runtime::CommandRegistry::from_records(&[], &Default::default()).unwrap(),
         );
         let test_auth = Arc::new(ryeos_runtime::authorizer::Authorizer::new());

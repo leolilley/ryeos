@@ -5015,7 +5015,7 @@ async fn run(
                 )?,
             );
 
-            let command_registry = Arc::new(
+            let command_registry = ryeos_app::command_registry_swap::CommandRegistryCell::new(
                 ryeos_runtime::CommandRegistry::from_records(
                     &node_config_snapshot.commands,
                     &node_policy_snapshot
@@ -9239,7 +9239,7 @@ async fn run_service_standalone(
     // whole life.
     // Every fallible step that needs no Store runs before the native host
     // is issued, so none of them can strand an open Store or its host.
-    let standalone_command_registry = Arc::new(
+    let standalone_command_registry = ryeos_app::command_registry_swap::CommandRegistryCell::new(
         ryeos_runtime::CommandRegistry::from_records(
             &node_config_snapshot.commands,
             &node_policy_snapshot
