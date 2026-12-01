@@ -342,6 +342,11 @@ pub(super) fn render_unit(
         "MemoryMax={}\n",
         policy.resources.maximum_memory_bytes
     ));
+    // The node's native memory regions are proven resident by a zero swap
+    // limit on an enclosing cgroup, which the node can neither write nor
+    // leave; a unit with an unset limit would leave that proof to whatever
+    // swap the host has active.
+    unit.push_str("MemorySwapMax=0\n");
     unit.push_str(&format!(
         "TasksMax={}\n",
         policy.resources.maximum_processes
@@ -1065,6 +1070,7 @@ mod tests {
              Delegate=memory pids cpu io\n\
              DelegateSubgroup=supervisor\n\
              MemoryMax=1073741824\n\
+             MemorySwapMax=0\n\
              TasksMax=512\n\
              KillMode=process\n\
              Restart=on-failure\n\
