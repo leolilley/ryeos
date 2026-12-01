@@ -1263,6 +1263,24 @@ mod tests {
         );
         assert!(ctx.auto_pauses.lock().unwrap().is_empty());
         assert!(ctx.db.get_spec(&spec.schedule_id).unwrap().unwrap().enabled);
+        // The stored fire holds the fixed code only: no detail, message or
+        // binding of the refusal reaches the record or the fire journal.
+        let stored = format!("{fire:?}");
+        assert!(
+            !stored.contains("no active operator binding") && !stored.contains("manifest abc"),
+            "the fire record must not hold the refusal's detail: {stored}"
+        );
+        let journal = std::fs::read_to_string(
+            ctx.app_root()
+                .join(".ryeos/state/schedules")
+                .join(&spec.schedule_id)
+                .join("fires.jsonl"),
+        )
+        .unwrap_or_default();
+        assert!(
+            !journal.contains("no active operator binding") && !journal.contains("manifest abc"),
+            "the fire journal must not hold the refusal's detail: {journal}"
+        );
     }
 
     #[tokio::test]
