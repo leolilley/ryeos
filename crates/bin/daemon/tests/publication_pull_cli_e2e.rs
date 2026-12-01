@@ -995,7 +995,7 @@ fn stage_of(answer: &Value, expect: &str) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_update_replaces_a_pulled_bundle_in_place_and_refuses_a_rollback() {
     const REGISTRY: &str = "pull-pub";
-    let (a, a_fixture) = start_publisher_with(|state_path, fixture| {
+    let (mut a, a_fixture) = start_publisher_with(|state_path, fixture| {
         plant_bundle(state_path, fixture, UPDATED, &updated_manifest("1.0.0"))
     })
     .await;
@@ -1039,8 +1039,14 @@ async fn an_update_replaces_a_pulled_bundle_in_place_and_refuses_a_rollback() {
         "the first apply left a stage"
     );
 
-    // The publisher offers 1.1.0.
+    // The publisher offers 1.1.0. A running node's registered bundle never
+    // changes under it, so the publisher's copy is rewritten while it is
+    // stopped and the next start reads it; 1.0.0's publication stays frozen.
+    a.stop_gracefully().await.expect("stop the publishing node");
     bump_published_bundle(&a, &a_fixture, "1.1.0");
+    a.respawn_with(|_| {})
+        .await
+        .expect("the publishing node boots with 1.1.0");
     let second = publish_named(&a, UPDATED, &an_hour_from_now());
     assert_eq!(second.version, "1.1.0");
 
