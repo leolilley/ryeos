@@ -2371,15 +2371,16 @@ jobs:
     needs: [reuse, bundles, classify]
     runs-on: ubuntu-24.04
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
-    # Shard 1 runs the session-secret and Claude Code follow suites and every
-    # handoff test except the acceptance matrix (or, in a merge gate that
-    # selected only them, the authority smoke tests). The other shards split
-    # the matrix's cases by measured time (handoff-matrix-shards.py), and the
-    # report job below checks that every case ran exactly once.
+    # Shard 1 runs the session-secret suite and every handoff test except the
+    # acceptance matrix (or, in a merge gate that selected only them, the
+    # authority smoke tests). The other five shards split the matrix's cases by
+    # measured time (handoff-matrix-shards.py); shard 2 also runs the Claude
+    # Code follow suite, which keeps shard 1 well under the job's 30-minute
+    # aim. The report job below checks that every case ran exactly once.
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5]') }}
+        shard: ${{ fromJSON((inputs.merge_gates && needs.classify.outputs.process_scope == 'false') && '[1]' || '[1, 2, 3, 4, 5, 6]') }}
     timeout-minutes: 60
     # A merge gate runs this job for a branch that touches operator authority or the trust store
     # (classify's process_scope_suites: then only the named smoke test), or that changes a source
@@ -2570,7 +2571,7 @@ jobs:
       - name: Build the e2e test binaries
         env:
           # A merge gate builds only the suites its smoke tests name.
-          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e claude_code_worker_follow_e2e' || 'handoff_crash_recovery_e2e') }}
+          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_worker_follow_e2e' || 'handoff_crash_recovery_e2e')) }}
         run: |
           set -euo pipefail
           for suite in $SUITES; do
@@ -2686,7 +2687,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Claude Code worker follow (real isolation)
-        if: ${{ !cancelled() && matrix.shard == 1 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'claude_code_worker_follow_e2e') }}
+        if: ${{ !cancelled() && matrix.shard == 2 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'claude_code_worker_follow_e2e') }}
         # The suite's development-hosted nodes start as the only child of tini,
         # pid 1 of their own user, pid, mount and cgroup namespace (the
         # enclosure placement, the shipped image's shape).
