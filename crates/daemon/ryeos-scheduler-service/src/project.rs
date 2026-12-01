@@ -1092,6 +1092,15 @@ fn write_reconciled_schedule(
         .request
         .caller
         .authenticated_execution_authority(registration_request_hash)?;
+    // A schedule pinned to the very snapshot being deployed fires as the
+    // project that snapshot is the caller's head of; any other pin seals none.
+    let sealed_project = match &schedule.execution_policy.project {
+        ryeos_engine::execution_contract::ProjectExecutionPolicy::Pinned {
+            source: ryeos_engine::execution_contract::PinnedSource::Snapshot { hash },
+            ..
+        } if *hash == ctx.request.snapshot_hash => ctx.request.sealed_project.clone(),
+        _ => None,
+    };
     let execution = ryeos_scheduler_contract::ScheduleExecution {
         authority,
         capabilities,
@@ -1099,7 +1108,7 @@ fn write_reconciled_schedule(
         limits: schedule.limits.clone(),
         max_fires: schedule.max_fires,
         expires_at: schedule.expires_at.clone(),
-        sealed_project: None,
+        sealed_project,
     };
     ctx.request
         .caller
@@ -1909,6 +1918,7 @@ mod deploy_recovery_tests {
                 caller: Arc::new(GrantedCaller {
                     identity: Arc::clone(&self.identity),
                 }),
+                sealed_project: None,
             }
         }
 

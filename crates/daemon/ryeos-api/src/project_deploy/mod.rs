@@ -428,6 +428,15 @@ pub fn plan(
                 ctx.state,
             ),
         }),
+        // Established by the node from its own heads and the caller's owner,
+        // never from the request: only while this snapshot is the caller's
+        // current head for the name it declares.
+        sealed_project: ryeos_executor::execution::project_source::current_head_logical_project(
+            ctx.state,
+            &ctx.caller.fingerprint,
+            ctx.snapshot_hash,
+        )
+        .ok(),
     };
     let schedules = session.plan(request)?;
     Ok(ProjectDeployPlan {
@@ -665,6 +674,7 @@ mod tests {
             project_key: "0".repeat(64),
             snapshot_hash: "1".repeat(64),
             caller: Arc::new(UnconsultedCaller),
+            sealed_project: None,
         }
     }
 

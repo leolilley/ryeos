@@ -3976,6 +3976,7 @@ schedules:
                 caller: Arc::new(GrantedScheduleCaller {
                     identity: Arc::clone(&self.identity),
                 }),
+                sealed_project: None,
             }
         }
 
