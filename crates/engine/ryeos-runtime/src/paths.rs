@@ -1,1 +1,1 @@
-pub const AI_DIR: &str = ".ai";
+pub const AI_DIR: &str = ".ryeos";

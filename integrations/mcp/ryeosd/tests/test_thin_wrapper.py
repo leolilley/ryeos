@@ -80,7 +80,7 @@ def _env_client_key(tmp_path_factory, monkeypatch):
 
 @pytest.fixture
 def project_path():
-    """A real project dir with a .ai/ directory (workspace root)."""
+    """A real project dir with a .ryeos/ directory (workspace root)."""
     return os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 
 

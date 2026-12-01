@@ -114,7 +114,7 @@ COPY --from=builder /build/target/release/ryeos              /usr/local/bin/ryeo
 COPY --from=builder /build/target/release/ryeos-core-tools   /usr/local/bin/ryeos-core-tools
 
 # Bundles with rebuilt CAS, baked into /opt (read-only template).
-COPY --from=builder /build/bundles/.ai       /opt/ryeos/.ai
+COPY --from=builder /build/bundles/.ryeos       /opt/ryeos/.ryeos
 COPY --from=builder /build/bundles/core      /opt/ryeos/core
 COPY --from=builder /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=builder /build/bundles/knowledge /opt/ryeos/knowledge

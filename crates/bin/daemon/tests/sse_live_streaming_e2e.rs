@@ -49,7 +49,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = project.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = project.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -78,7 +78,7 @@ pricing:
 }
 
 fn plant_model_routing(project: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = project.join(".ai/config/ryeos-runtime");
+    let dir = project.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -97,7 +97,7 @@ fn plant_directive(
     body_text: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = project.join(format!(".ai/directives/{rel_path}.md"));
+    let path = project.join(format!(".ryeos/directives/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
         .parent()
         .and_then(|p| p.to_str())

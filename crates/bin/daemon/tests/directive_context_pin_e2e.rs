@@ -22,14 +22,14 @@ const AFTER_TEXT: &str = "PIN-AFTER: end every answer with the word finished.";
 /// The directive header that declares both context positions.
 const CONTEXT_HEADER: &str = "context:\n  before:\n    - \"knowledge:pin/before\"\n  after:\n    - \"knowledge:pin/after\"\n";
 
-/// Plant a knowledge item at `<project>/.ai/knowledge/<rel>.md`.
+/// Plant a knowledge item at `<project>/.ryeos/knowledge/<rel>.md`.
 fn plant_knowledge(
     project: &Path,
     rel: &str,
     body: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = project.join(format!(".ai/knowledge/{rel}.md"));
+    let path = project.join(format!(".ryeos/knowledge/{rel}.md"));
     std::fs::create_dir_all(path.parent().expect("knowledge parent dir"))?;
     let stem = Path::new(rel)
         .file_stem()

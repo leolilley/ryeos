@@ -293,7 +293,7 @@ impl ProjectScheduleSession for NoSchedulerProjectSession {
         if self.phase != NoSchedulerPhase::Acquired {
             anyhow::bail!("schedule-free session cannot plan in its current phase");
         }
-        let schedule_root = request.staging_root.join(".ai/config/schedules");
+        let schedule_root = request.staging_root.join(".ryeos/config/schedules");
         match std::fs::symlink_metadata(&schedule_root) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 anyhow::bail!("schedule declaration root is a symlink")
@@ -676,7 +676,7 @@ mod tests {
             "Core composes no scheduler participant"
         );
         let staging = tempfile::TempDir::new().unwrap();
-        let declarations = staging.path().join(".ai/config/schedules");
+        let declarations = staging.path().join(".ryeos/config/schedules");
         std::fs::create_dir_all(&declarations).unwrap();
         std::fs::write(
             declarations.join("project.yaml"),
@@ -748,7 +748,7 @@ schedules:
         // Both shapes of "no schedules": no declaration root, or an empty one.
         let absent = tempfile::TempDir::new().unwrap();
         let empty = tempfile::TempDir::new().unwrap();
-        std::fs::create_dir_all(empty.path().join(".ai/config/schedules")).unwrap();
+        std::fs::create_dir_all(empty.path().join(".ryeos/config/schedules")).unwrap();
 
         for staging in [absent.path(), empty.path()] {
             let mut session = acquire_session(&state).await.unwrap();
@@ -792,7 +792,7 @@ schedules:
     #[test]
     fn schedule_free_session_refuses_a_non_directory_declaration_root() {
         let staging = tempfile::TempDir::new().unwrap();
-        let config = staging.path().join(".ai/config");
+        let config = staging.path().join(".ryeos/config");
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(config.join("schedules"), "not a directory\n").unwrap();
         let mut session = NoSchedulerProjectSession::default();

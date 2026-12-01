@@ -279,7 +279,7 @@ mod tests {
         body: &Value,
     ) -> std::path::PathBuf {
         let identity = load_node_identity(node.root.path()).unwrap();
-        let dir = node.root.path().join(".ai/node").join(section);
+        let dir = node.root.path().join(".ryeos/node").join(section);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("{id}.yaml"));
         std::fs::write(
@@ -457,7 +457,7 @@ mod tests {
         assert!(
             node.root
                 .path()
-                .join(".ai/node/external_execution/old.yaml")
+                .join(".ryeos/node/external_execution/old.yaml")
                 .exists()
         );
         // A running node holds the lock: nobody else can take it.

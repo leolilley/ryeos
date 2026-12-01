@@ -26,7 +26,7 @@ const VIEW_REF: &str = "view:ryeos/node/machines";
 
 fn bundle_file(relative: &str) -> String {
     let path = ryeos_engine::test_support::workspace_root()
-        .join("bundles/ryeos-ui/.ai")
+        .join("bundles/ryeos-ui/.ryeos")
         .join(relative);
     std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))

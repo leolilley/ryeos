@@ -13,11 +13,11 @@ const CAP: &str = "ryeos.execute.service.bundle/verify";
 #[test]
 fn signed_command_and_service_use_the_same_dual_mode_node_endpoint() {
     let command: ryeos_runtime::CommandDef = serde_yaml::from_str(include_str!(
-        "../../../../bundles/core/.ai/node/commands/bundle-verify.yaml"
+        "../../../../bundles/core/.ryeos/node/commands/bundle-verify.yaml"
     ))
     .unwrap();
     let service: Value = serde_yaml::from_str(include_str!(
-        "../../../../bundles/core/.ai/services/bundle/verify.yaml"
+        "../../../../bundles/core/.ryeos/services/bundle/verify.yaml"
     ))
     .unwrap();
     let ryeos_runtime::CommandDispatch::ExecuteRef {
