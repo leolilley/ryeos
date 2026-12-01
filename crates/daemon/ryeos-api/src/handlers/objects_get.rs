@@ -407,7 +407,7 @@ mod tests {
     fn authored_get_schema_matches_typed_request_namespaces() {
         let descriptor: Value = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/services/objects/get.yaml"
+            "/../../../bundles/core/.ryeos/services/objects/get.yaml"
         )))
         .unwrap();
         assert_eq!(descriptor["endpoint"], DESCRIPTOR.endpoint);

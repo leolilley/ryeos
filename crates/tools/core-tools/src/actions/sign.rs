@@ -77,7 +77,7 @@ impl SignSource {
 ///
 /// `project_path` is required when `source = Project`; ignored
 /// otherwise. The operator signing key is loaded from
-/// `<app_root>/.ai/node/operator/signing/private_key.pem`; this runs in the
+/// `<app_root>/.ryeos/node/operator/signing/private_key.pem`; this runs in the
 /// operator's own process, never in the daemon.
 ///
 /// Returns a `BatchReport` always — single-item refs produce a one-
@@ -315,7 +315,7 @@ fn sign_target_descriptors(
 
     // `sign` canonically takes a ref (`graph:foo/bar`), but operators and LLMs
     // routinely pass the file path they just edited. A path under the project's
-    // `.ai/` maps to exactly one canonical ref, so resolve it and sign that —
+    // `.ryeos/` maps to exactly one canonical ref, so resolve it and sign that —
     // no reason to make the caller retype what we already resolved.
     let target = match parsed_target {
         Ok(t) => t,
@@ -822,15 +822,15 @@ fn sign_warnings(kind_name: &str, parsed: &serde_json::Value) -> Vec<String> {
         );
     }
 
-    // A graph-shaped YAML placed under `.ai/tools/**/graphs/` resolves as a
+    // A graph-shaped YAML placed under `.ryeos/tools/**/graphs/` resolves as a
     // `tool:` (resolution keys off the directory, not `tool_type`), never as a
     // `graph:`. This is a common trap — flag it at sign time, pointing at the
     // canonical location.
     if kind_name == "tool" && looks_graph_shaped(parsed) {
         warnings.push(
             "this item looks like a graph (graph-shaped body) but is being signed as a `tool:`. \
-             Graphs only resolve from `.ai/graphs/<id>/`; a file under `.ai/tools/**/graphs/` \
-             resolves as `tool:...`, not `graph:...`. Move it to `.ai/graphs/` and sign \
+             Graphs only resolve from `.ryeos/graphs/<id>/`; a file under `.ryeos/tools/**/graphs/` \
+             resolves as `tool:...`, not `graph:...`. Move it to `.ryeos/graphs/` and sign \
              `graph:<id>` if you intended a graph."
                 .to_string(),
         );
@@ -924,9 +924,9 @@ pub(crate) fn parse_sign_target(item_ref: &str) -> Result<SignTarget> {
 /// Reverse-map a path-shaped argument to the canonical ref `sign` expects.
 ///
 /// Returns e.g. `graph:snap-track/daily_profile_pipeline` for
-/// `.ai/graphs/snap-track/daily_profile_pipeline.yaml`. `None` if the arg
-/// doesn't look like a path, isn't under the source `.ai/` root, or doesn't
-/// match a known kind directory + extension. A path under the project `.ai/`
+/// `.ryeos/graphs/snap-track/daily_profile_pipeline.yaml`. `None` if the arg
+/// doesn't look like a path, isn't under the source `.ryeos/` root, or doesn't
+/// match a known kind directory + extension. A path under the project `.ryeos/`
 /// maps to exactly one ref, so the caller signs the resolved ref directly.
 pub(crate) fn resolve_path_to_ref(
     arg: &str,
@@ -941,7 +941,7 @@ pub(crate) fn resolve_path_to_ref(
 
     let ai_root = source_ai_root(source, project_path).ok()?;
     // Canonicalize both sides so a relative arg resolves against cwd and the
-    // `.ai/` prefix strip works regardless of how either was spelled.
+    // `.ryeos/` prefix strip works regardless of how either was spelled.
     let abs = std::fs::canonicalize(arg).ok()?;
     let ai_abs = std::fs::canonicalize(&ai_root).ok()?;
     let rel = abs.strip_prefix(&ai_abs).ok()?;
@@ -1122,7 +1122,7 @@ pub(crate) fn build_kind_registry(
     trust_store: &TrustStore,
 ) -> Result<KindRegistry> {
     // Kind schemas are node-tier items: they live exclusively under
-    // `<bundle-root>/.ai/node/engine/kinds/` in node bundles laid down
+    // `<bundle-root>/.ryeos/node/engine/kinds/` in node bundles laid down
     // at the bundle roots. They do NOT participate in the
     // project + bundle resolution that operator-edited
     // items use, so this loader scans only bundle roots.
@@ -1585,7 +1585,7 @@ mod tests {
         kind: &str,
         bare_id: &str,
     ) -> Vec<ryeos_node_runtime::item_revision::RevisionBody> {
-        let directory = project.join(".ai/revisions").join(kind).join(bare_id);
+        let directory = project.join(".ryeos/revisions").join(kind).join(bare_id);
         let mut names: Vec<_> = std::fs::read_dir(&directory)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -1612,7 +1612,7 @@ mod tests {
     fn operator_sign_and_remove_are_recorded_as_operator_signed_revisions() {
         let project_dir = tempfile::tempdir().unwrap();
         let project = project_dir.path();
-        let item = project.join(".ai/knowledge/notes/a.yaml");
+        let item = project.join(".ryeos/knowledge/notes/a.yaml");
         std::fs::create_dir_all(item.parent().unwrap()).unwrap();
         std::fs::write(&item, "title: first\n").unwrap();
         let key = SigningKey::generate(&mut OsRng);
@@ -1877,7 +1877,7 @@ mod tests {
     fn batch_signs_dependency_before_source_admission_and_is_idempotent() {
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path();
-        let namespace = project.join(".ai/tools/example");
+        let namespace = project.join(".ryeos/tools/example");
         std::fs::create_dir_all(namespace.join("lib")).unwrap();
         std::fs::write(
             namespace.join("runtime.yaml"),

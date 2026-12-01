@@ -1,7 +1,7 @@
 //! Signed ref read/write/verify.
 //!
 //! One authoritative signed mutable pointer per chain:
-//! `.ai/state/objects/refs/generic/chains/<chain_root_id>/head`
+//! `.ryeos/state/objects/refs/generic/chains/<chain_root_id>/head`
 //!
 //! Signed ref format:
 //! ```json

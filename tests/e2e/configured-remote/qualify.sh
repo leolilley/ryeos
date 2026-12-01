@@ -253,7 +253,7 @@ require_source_authority_directory() {
     esac
 }
 
-source_ai_root="$source_app_root/.ai"
+source_ai_root="$source_app_root/.ryeos"
 source_node_config_root="$source_ai_root/node"
 source_signing_key="$source_node_config_root/operator/signing/private_key.pem"
 require_source_authority_directory "source RyeOS authority root" "$source_ai_root"

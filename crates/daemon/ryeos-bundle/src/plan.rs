@@ -615,14 +615,14 @@ mod tests {
         uses: &[&str],
     ) -> PathBuf {
         let bundle = root.join(name);
-        fs::create_dir_all(bundle.join(".ai")).unwrap();
+        fs::create_dir_all(bundle.join(".ryeos")).unwrap();
         let manifest = format!(
             "name: {name}\nversion: '1.0'\nprovides_kinds:\n{}requires_kinds:\n{}uses_kinds:\n{}",
             yaml_list(provides),
             yaml_list(requires),
             yaml_list(uses),
         );
-        fs::write(bundle.join(".ai/manifest.yaml"), manifest).unwrap();
+        fs::write(bundle.join(".ryeos/manifest.yaml"), manifest).unwrap();
         bundle
     }
 

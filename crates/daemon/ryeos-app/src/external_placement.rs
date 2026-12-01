@@ -9987,7 +9987,7 @@ pub mod test_support {
             state
                 .config
                 .app_root
-                .join(".ai/state/test-external-placement-secrets.enc"),
+                .join(".ryeos/state/test-external-placement-secrets.enc"),
             lillux::vault::VaultSecretKey::generate(),
         ));
     }
@@ -10645,7 +10645,7 @@ pub mod test_support {
             state
                 .config
                 .app_root
-                .join(".ai/state/test-external-secrets.enc"),
+                .join(".ryeos/state/test-external-secrets.enc"),
             lillux::vault::VaultSecretKey::generate(),
         ));
         state.vault = vault.clone();

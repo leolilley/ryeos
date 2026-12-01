@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-PROFILES = ROOT / "bundles/.ai/node/init/profiles"
+PROFILES = ROOT / "bundles/.ryeos/node/init/profiles"
 ACTIVATION_SCHEMA_PREFIX = "ryeos.external_content_activation"
 
 # Known mismatches, each with the row that settles it. A pair listed here that
@@ -45,7 +45,7 @@ def admitted_hosts(profile: dict):
 
 def recipe_hosts(bundle: str):
     """{host: [recipe path relative to the bundle's config directory]}."""
-    config = ROOT / "bundles" / bundle / ".ai/config"
+    config = ROOT / "bundles" / bundle / ".ryeos/config"
     found = {}
     if not config.is_dir():
         return found

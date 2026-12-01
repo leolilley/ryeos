@@ -595,7 +595,7 @@ async fn scheduler_interval_schedule_fires() {
         // Dump trace log for debugging
         let trace_path = h
             .state_path
-            .join(".ai")
+            .join(".ryeos")
             .join("state")
             .join("trace-events.ndjson");
         if trace_path.exists() {
@@ -641,9 +641,9 @@ async fn scheduler_dispatches_core_doctor_and_records_terminal_fire() {
     }
 
     let project_root = h.user_space.path().join("scheduler-doctor-project");
-    let project_ai = project_root.join(".ai");
+    let project_ai = project_root.join(".ryeos");
     let source = project_ai.join("fixtures/scheduler-doctor-probe");
-    let source_ai = source.join(".ai");
+    let source_ai = source.join(".ryeos");
     std::fs::create_dir_all(&source_ai).expect("create isolated doctor probe source");
     std::fs::write(
         project_ai.join("manifest.source.yaml"),
@@ -670,7 +670,7 @@ async fn scheduler_dispatches_core_doctor_and_records_terminal_fire() {
     );
     let project_root_text = project_root.display().to_string();
     // This is the exact registered Core path under the daemon's selected app root.
-    let core_registry_root = h.state_path.join(".ai/bundles/core");
+    let core_registry_root = h.state_path.join(".ryeos/bundles/core");
     let fire_at_str = ryeos_effect_contract::rfc3339::format_unix_millis(
         lillux::time::timestamp_millis() + 8_000,
     )
@@ -688,7 +688,7 @@ async fn scheduler_dispatches_core_doctor_and_records_terminal_fire() {
             "params": {
                 // The admitted plan refuses any parameter that embeds its
                 // project root, so the source is named relative to it.
-                "source": ".ai/fixtures/scheduler-doctor-probe",
+                "source": ".ryeos/fixtures/scheduler-doctor-probe",
                 "registry_roots": [core_registry_root.display().to_string()]
             },
             "timezone": "UTC",
