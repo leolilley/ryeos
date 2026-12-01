@@ -16987,8 +16987,11 @@ mod caller_session_tests {
         out: &std::path::Path,
         mut request_for: impl FnMut(&str) -> bool,
     ) -> (String, i64, i64) {
+        // The probe runs in a subshell: a POSIX shell exits when a
+        // redirection on a special builtin fails, which would end the
+        // script before it reports "notty".
         let script = format!(
-            "{{ if : </dev/tty 2>/dev/null; then echo tty; else echo notty; fi; cat /proc/$$/stat; }} > '{}'",
+            "{{ if ( : </dev/tty ) 2>/dev/null; then echo tty; else echo notty; fi; cat /proc/$$/stat; }} > '{}'",
             out.display()
         );
         assert!(request_for(&script), "the child shell failed");
