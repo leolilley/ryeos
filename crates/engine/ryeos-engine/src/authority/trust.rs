@@ -1,7 +1,7 @@
 //! Item signer trust store and signature verification.
 //!
 //! The trust store is built from the node-owned signer registry
-//! (`<app_root>/.ai/node/trust/`, see [`registry`]) plus the node key, which
+//! (`<app_root>/.ryeos/node/trust/`, see [`registry`]) plus the node key, which
 //! is the implicit root of trust. Trust is node state: it is never read from
 //! a project, a bundle, or an operator config directory, and the only way to
 //! add a signer is a node-signed registry record written by the trust
@@ -507,7 +507,7 @@ impl TrustStore {
         })
     }
 
-    /// Load the node's signer registry from `<app_root>/.ai/node/trust/signers/`.
+    /// Load the node's signer registry from `<app_root>/.ryeos/node/trust/signers/`.
     ///
     /// The node key comes from the node's public identity. Every record must
     /// verify under it; an unsigned, self-signed, cross-signed, edited,
@@ -803,6 +803,19 @@ impl TrustStore {
     /// Every trusted signer, in no particular order.
     pub fn signers(&self) -> impl Iterator<Item = &TrustedSigner> {
         self.signers.values()
+    }
+
+    /// Whether a bundle-space document of `kind` signed by `fingerprint`
+    /// would verify as trusted, judged as verification judges it: the key is
+    /// trusted, not revoked, and its scope admits bundle space and the kind.
+    /// No endorsement reaches bundle space, so the answer does not depend on
+    /// the content; a puller asks it before it has fetched the document.
+    pub fn admits_bundle_signer(&self, fingerprint: &str, kind: &str) -> bool {
+        self.get(fingerprint).is_some()
+            && matches!(
+                self.scope_decision(fingerprint, &SignerContext::bundle(kind), ""),
+                ScopeDecision::Admitted
+            )
     }
 
     /// Number of keys that can verify signatures.
@@ -1498,7 +1511,7 @@ mod tests {
     }
 
     fn write_identity(app_root: &Path, node_vk: &VerifyingKey) {
-        let dir = app_root.join(".ai/node/identity");
+        let dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&dir).unwrap();
         let doc = serde_json::json!({
             "kind": "identity/v1",
@@ -1763,6 +1776,42 @@ mod tests {
         let (project_class, _) =
             verify_item_signature(&content, &header, &envelope, &store, &ctx).unwrap();
         assert_eq!(project_class, TrustClass::Untrusted);
+    }
+
+    #[test]
+    fn only_a_signer_whose_scope_admits_bundle_space_is_admitted_as_a_bundle_signer() {
+        let (_, publisher_vk, publisher_fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let (_, operator_vk, operator_fp) = gen_key3();
+        let operator = record_for(
+            &operator_vk,
+            SignerRole::Operator,
+            vec![SignerSpace::Project, SignerSpace::Node],
+            &["*"],
+            &[],
+            SignerStatus::Active,
+        );
+        let store = TrustStore::from_registry(
+            node_vk,
+            vec![
+                publisher_record(&publisher_vk, SignerStatus::Active),
+                operator,
+            ],
+        )
+        .unwrap();
+        assert!(store.admits_bundle_signer(&publisher_fp, "bundle_manifest"));
+        // Trusted, but not for bundle space: verification would refuse what
+        // it signed, so it is not admitted.
+        assert!(store.is_trusted(&operator_fp));
+        assert!(!store.admits_bundle_signer(&operator_fp, "bundle_manifest"));
+        assert!(!store.admits_bundle_signer(&"0".repeat(64), "bundle_manifest"));
+
+        let revoked = TrustStore::from_registry(
+            gen_key2().1,
+            vec![publisher_record(&publisher_vk, SignerStatus::Revoked)],
+        )
+        .unwrap();
+        assert!(!revoked.admits_bundle_signer(&publisher_fp, "bundle_manifest"));
     }
 
     #[test]

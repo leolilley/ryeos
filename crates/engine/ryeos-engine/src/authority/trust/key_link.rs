@@ -18,7 +18,7 @@
 //! * later revoking the key that signed a link does not revoke the link: the
 //!   link stays until it is tombstoned or expires.
 //!
-//! Layout below `<app_root>/.ai/node/trust/links/`:
+//! Layout below `<app_root>/.ryeos/node/trust/links/`:
 //!
 //! ```text
 //! <link id>.json            node-signed, one per link
@@ -43,7 +43,7 @@ pub const KEY_LINK_SCHEMA: &str = "ryeos/key-link/v1";
 /// Domain separator of the signed bytes.
 const SIGNING_DOMAIN: &str = "ryeos-key-link-v1";
 const STORE_SCHEMA_VERSION: u32 = 1;
-/// Directory of links below `<app_root>/.ai/node/trust`.
+/// Directory of links below `<app_root>/.ryeos/node/trust`.
 pub const KEY_LINKS_DIR: &str = "links";
 /// Directory of tombstones inside it.
 pub const KEY_LINK_REVOKED_DIR: &str = "revoked";
@@ -56,7 +56,7 @@ pub const LINK_EXPIRY_WARNING_SECS: u64 = 30 * 24 * 60 * 60;
 /// Longest revocation reason, in bytes.
 pub const MAX_LINK_REVOCATION_REASON_BYTES: usize = 1024;
 
-/// `<app_root>/.ai/node/trust/links`.
+/// `<app_root>/.ryeos/node/trust/links`.
 pub fn key_links_dir(app_root: &Path) -> PathBuf {
     app_root
         .join(crate::AI_DIR)

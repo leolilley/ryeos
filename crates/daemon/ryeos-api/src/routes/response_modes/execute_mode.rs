@@ -671,7 +671,7 @@ pub fn resolve_execution_contract_with_posture(
             .join(ryeos_engine::AI_DIR)
             .is_dir()
     {
-        anyhow::bail!("live project authority requires a project root containing .ai");
+        anyhow::bail!("live project authority requires a project root containing .ryeos");
     }
     let authority = resolve_execution_project_authority(
         policy,
@@ -982,8 +982,11 @@ pub(crate) fn map_project_source_error(
 /// - A current-head run states the acting principal's own identity for the
 ///   head it was admitted from: the lookup read exactly that owner and name,
 ///   and the snapshot is that head.
-/// - A run of a named snapshot, a no-project head, or a projectless run
-///   states none.
+/// - A run of a named snapshot states the acting principal's own identity
+///   only when that snapshot is the principal's current head for the name
+///   the snapshot declares (the same judgement as a current-head run);
+///   otherwise it states none and is not refused here.
+/// - A no-project head or a projectless run states none.
 pub fn admission_signer_project(
     state: &ryeos_app::state::AppState,
     policy: &ExecutionPolicy,
@@ -1031,6 +1034,16 @@ pub fn admission_signer_project(
             }
             LogicalProject::Stated(identity)
         }
+        ProjectExecutionPolicy::Pinned {
+            source: PinnedSource::Snapshot { hash },
+            ..
+        } => match project_source::current_head_logical_project(state, acting_principal, hash) {
+            Ok(identity) => LogicalProject::Stated(identity),
+            // A snapshot that is not the principal's current head, or that
+            // cannot be judged, states no identity: it grants less, never
+            // more, and the launch is judged on its own terms as before.
+            Err(_) => LogicalProject::Absent(LogicalProjectAbsence::NotStated),
+        },
         ProjectExecutionPolicy::Pinned { .. } => {
             LogicalProject::Absent(LogicalProjectAbsence::NotStated)
         }
@@ -1795,7 +1808,7 @@ async fn admit_execution_with_publication(
         return Ok((
             StatusCode::BAD_REQUEST,
             json!({
-                "error": "live project_path must name a project root containing .ai"
+                "error": "live project_path must name a project root containing .ryeos"
             }),
         )
             .into());
@@ -4403,8 +4416,8 @@ mod tests {
     #[test]
     fn target_site_plan_rejects_ai_only_binding() {
         let tmpdir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmpdir.path().join(".ai")).unwrap();
-        std::fs::write(tmpdir.path().join(".ai/manifest.yaml"), "name: demo\n").unwrap();
+        std::fs::create_dir_all(tmpdir.path().join(".ryeos")).unwrap();
+        std::fs::write(tmpdir.path().join(".ryeos/manifest.yaml"), "name: demo\n").unwrap();
         let local_key = tmpdir
             .path()
             .canonicalize()
@@ -4443,8 +4456,8 @@ mod tests {
     #[test]
     fn target_site_plan_uses_full_project_binding_for_pinned_source() {
         let tmpdir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(tmpdir.path().join(".ai")).unwrap();
-        std::fs::write(tmpdir.path().join(".ai/manifest.yaml"), "name: demo\n").unwrap();
+        std::fs::create_dir_all(tmpdir.path().join(".ryeos")).unwrap();
+        std::fs::write(tmpdir.path().join(".ryeos/manifest.yaml"), "name: demo\n").unwrap();
         let local_key = tmpdir
             .path()
             .canonicalize()

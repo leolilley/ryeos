@@ -181,7 +181,7 @@ fn references_bfs_does_not_drop_edges_on_long_path_first() {
 
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
 
-    let nodes_dir = project_dir.join(".ai").join("nodes");
+    let nodes_dir = project_dir.join(".ryeos").join("nodes");
 
     // Root deliberately lists A *before* B so DFS climbs A→X→C (depth 3)
     // before it ever sees B→C (depth 2). Without the fix, C would be
@@ -198,7 +198,7 @@ fn references_bfs_does_not_drop_edges_on_long_path_first() {
     write_signed_yaml(&nodes_dir.join("d.yaml"), "refs: []\n");
 
     let roots = ResolutionRoots::from_flat(
-        Some(project_dir.join(".ai")),
+        Some(project_dir.join(".ryeos")),
         vec![],
         LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
     );
@@ -243,7 +243,7 @@ fn trusted_fingerprint_with_bogus_signature_is_rejected() {
 
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
 
-    let nodes_dir = project_dir.join(".ai").join("nodes");
+    let nodes_dir = project_dir.join(".ryeos").join("nodes");
     fs::create_dir_all(&nodes_dir).unwrap();
     let valid = sign_yaml("refs: []\n");
     fs::write(
@@ -253,7 +253,7 @@ fn trusted_fingerprint_with_bogus_signature_is_rejected() {
     .unwrap();
 
     let roots = ResolutionRoots::from_flat(
-        Some(project_dir.join(".ai")),
+        Some(project_dir.join(".ryeos")),
         vec![],
         LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
     );
@@ -317,7 +317,7 @@ fn raw_content_uses_envelope_aware_strip_for_markdown() {
 
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
 
-    let directives_dir = project_dir.join(".ai").join("directives").join("test");
+    let directives_dir = project_dir.join(".ryeos").join("directives").join("test");
     fs::create_dir_all(&directives_dir).unwrap();
     // Unsigned markdown directive whose BODY contains a literal that
     // looks like a `#`-envelope signature line. The directive's own
@@ -333,7 +333,7 @@ fn raw_content_uses_envelope_aware_strip_for_markdown() {
     fs::write(directives_dir.join("sample.md"), body).unwrap();
 
     let roots = ResolutionRoots::from_flat(
-        Some(project_dir.join(".ai")),
+        Some(project_dir.join(".ryeos")),
         vec![],
         LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
     );
@@ -406,11 +406,11 @@ fn composition_violation_returns_typed_resolution_error() {
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
 
     // Item is missing the required `mode` field.
-    let tools_dir = project_dir.join(".ai").join("tools");
+    let tools_dir = project_dir.join(".ryeos").join("tools");
     write_tool_item(&tools_dir, "my_tool", "name: my_tool\nbody: hello\n");
 
     let roots = ResolutionRoots::from_flat(
-        Some(project_dir.join(".ai")),
+        Some(project_dir.join(".ryeos")),
         vec![],
         LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
     );
@@ -474,7 +474,7 @@ composed_value_contract:
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
 
     // Item has `launch.mode` as an invalid enum value.
-    let tools_dir = project_dir.join(".ai").join("tools");
+    let tools_dir = project_dir.join(".ryeos").join("tools");
     write_tool_item(
         &tools_dir,
         "my_tool",
@@ -482,7 +482,7 @@ composed_value_contract:
     );
 
     let roots = ResolutionRoots::from_flat(
-        Some(project_dir.join(".ai")),
+        Some(project_dir.join(".ryeos")),
         vec![],
         LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
     );
@@ -515,7 +515,7 @@ fn valid_composition_passes_through() {
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
 
     // Item has all required fields with valid values.
-    let tools_dir = project_dir.join(".ai").join("tools");
+    let tools_dir = project_dir.join(".ryeos").join("tools");
     write_tool_item(
         &tools_dir,
         "ok_tool",
@@ -523,7 +523,7 @@ fn valid_composition_passes_through() {
     );
 
     let roots = ResolutionRoots::from_flat(
-        Some(project_dir.join(".ai")),
+        Some(project_dir.join(".ryeos")),
         vec![],
         LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
     );
@@ -549,7 +549,7 @@ fn effective_item_with_probes_accepts_non_executable_data_kind() {
     write_tool_schema(&kinds_dir, TOOL_SCHEMA_WITH_CONTRACT);
 
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
-    let tools_dir = project_dir.join(".ai").join("tools");
+    let tools_dir = project_dir.join(".ryeos").join("tools");
     write_tool_item(
         &tools_dir,
         "bound_data",
@@ -557,7 +557,7 @@ fn effective_item_with_probes_accepts_non_executable_data_kind() {
     );
 
     let roots = ResolutionRoots::from_flat(
-        Some(project_dir.join(".ai")),
+        Some(project_dir.join(".ryeos")),
         vec![],
         LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
     );
@@ -593,7 +593,7 @@ fn warnings_do_not_block_effective_item() {
 
     // Item has `strict_fields: warn` on the contract, so an unknown
     // field should produce warnings but NOT errors.
-    let tools_dir = project_dir.join(".ai").join("tools");
+    let tools_dir = project_dir.join(".ryeos").join("tools");
     write_tool_item(
         &tools_dir,
         "warn_tool",
@@ -601,7 +601,7 @@ fn warnings_do_not_block_effective_item() {
     );
 
     let roots = ResolutionRoots::from_flat(
-        Some(project_dir.join(".ai")),
+        Some(project_dir.join(".ryeos")),
         vec![],
         LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
     );

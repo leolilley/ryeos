@@ -407,7 +407,7 @@ mod outside_cleanup_tests {
     #[test]
     fn every_shipped_profile_carries_a_valid_rollover_work_margin() {
         let profiles = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/.ai/node/init/profiles");
+            .join("../../../bundles/.ryeos/node/init/profiles");
         let mut checked = 0;
         for entry in std::fs::read_dir(&profiles).expect("init profiles directory") {
             let path = entry.expect("profile entry").path();

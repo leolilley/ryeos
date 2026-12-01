@@ -125,7 +125,7 @@ pub fn register_operator_checkout(
     name: &str,
 ) -> ryeos_state::project_identity::ProjectIdentity {
     let canonical = checkout.canonicalize().expect("canonical checkout");
-    std::fs::create_dir_all(canonical.join(".ai")).expect("create the checkout's .ai");
+    std::fs::create_dir_all(canonical.join(".ryeos")).expect("create the checkout's .ryeos");
     std::fs::write(
         canonical.join(ryeos_state::project_identity::PROJECT_DECLARATION_PATH),
         format!("name: {name}\n"),
@@ -157,8 +157,10 @@ pub fn register_operator_checkout(
 /// principal's private registry.
 pub async fn non_operator_registered_roots(state: &AppState) -> Vec<String> {
     let principal = test_member_principal();
-    let resolver =
-        ryeos_app::principal::HostedPrincipalResolver::for_app_root(&state.config.app_root);
+    let resolver = ryeos_app::principal::HostedPrincipalResolver::for_app_root(
+        &state.config.app_root,
+        &state.engine.trust_store,
+    );
     let store = ryeos_app::principal::PrincipalStore::locked_with(&resolver, &principal)
         .await
         .unwrap();
@@ -177,8 +179,10 @@ pub async fn non_operator_registered_roots(state: &AppState) -> Vec<String> {
 pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Path) -> String {
     let principal = test_member_principal();
     let project_root = project_root.canonicalize().unwrap();
-    let resolver =
-        ryeos_app::principal::HostedPrincipalResolver::for_app_root(&state.config.app_root);
+    let resolver = ryeos_app::principal::HostedPrincipalResolver::for_app_root(
+        &state.config.app_root,
+        &state.engine.trust_store,
+    );
     let store = ryeos_app::principal::PrincipalStore::locked_with(&resolver, &principal)
         .await
         .unwrap();
@@ -641,7 +645,7 @@ pub fn shipped_seat_reads_record() -> Arc<dyn ryeos_node_runtime::node_policy::E
     };
 
     let path = ryeos_engine::test_support::workspace_root()
-        .join("bundles/.ai/node/init/profiles/standard.yaml");
+        .join("bundles/.ryeos/node/init/profiles/standard.yaml");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
     let profile: serde_json::Value = serde_yaml::from_str(&text).expect("parse standard profile");
@@ -771,7 +775,7 @@ pub fn build_test_state_with_live_bundles() -> (tempfile::TempDir, TestStateStor
     let (store_owner, node) = native.into_parts();
     let (config, identity, write_barrier) = node.into_parts();
     let fixture_bundle = tmpdir.path().join(FIXTURE_BUNDLE_DIR);
-    std::fs::create_dir_all(fixture_bundle.join(".ai")).expect("create fixture bundle root");
+    std::fs::create_dir_all(fixture_bundle.join(".ryeos")).expect("create fixture bundle root");
     let engine = Arc::new(build_live_bundle_engine(fixture_bundle));
     // The seat profile comes from the signed surface kind, exactly as on a
     // node: nothing is injected here.
@@ -851,13 +855,13 @@ pub fn fixture_bundle_root(state: &AppState) -> std::path::PathBuf {
 
 /// Write one item into the state's fixture bundle, signed with the
 /// development publisher key. `relative` is the path under the bundle's
-/// `.ai` directory.
+/// `.ryeos` directory.
 pub fn write_fixture_bundle_item(state: &AppState, relative: &str, body: &str) {
     let key = lillux::crypto::load_signing_key(
         &ryeos_engine::test_support::workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"),
     )
     .expect("established development publisher key");
-    let path = fixture_bundle_root(state).join(".ai").join(relative);
+    let path = fixture_bundle_root(state).join(".ryeos").join(relative);
     std::fs::create_dir_all(path.parent().expect("fixture item parent")).unwrap();
     std::fs::write(path, lillux::signature::sign_content(body, &key, "#", None)).unwrap();
 }
@@ -868,13 +872,13 @@ fn build_live_bundle_engine(fixture_bundle: std::path::PathBuf) -> ryeos_engine:
     let workflow_bundles = ryeos_engine::test_support::workflow_bundle_roots();
     let ryeos_ui_bundle = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui");
 
-    let mut kind_roots = vec![core_bundle.join(".ai/node/engine/kinds")];
+    let mut kind_roots = vec![core_bundle.join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         workflow_bundles
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
-    kind_roots.push(ryeos_ui_bundle.join(".ai/node/engine/kinds"));
+    kind_roots.push(ryeos_ui_bundle.join(".ryeos/node/engine/kinds"));
     let kinds =
         KindRegistry::load_base(&kind_roots, &trust_store).expect("load live kind registry");
 

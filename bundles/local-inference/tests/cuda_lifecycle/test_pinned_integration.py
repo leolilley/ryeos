@@ -20,7 +20,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / '.ai/workers/local-inference/lib/local-tinygrad-gnu'
+SOURCE = ROOT / '.ryeos/workers/local-inference/lib/local-tinygrad-gnu'
 PINNED = Path(os.environ.get('RYEOS_TEST_TINYGRAD_ROOT', '/home/leo/projects/vendor/tinygrad'))
 sys.path.insert(0, str(SOURCE))
 from cuda_lifecycle import install, LifecycleError

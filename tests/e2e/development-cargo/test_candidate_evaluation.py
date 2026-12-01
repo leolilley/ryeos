@@ -19,8 +19,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[3]
-TOOL = ROOT / ".ai/tools/ryeos/development/repository-validation/candidate.py"
-CONFIG = ROOT / ".ai/config/development/ryeos/candidate-evaluation.yaml"
+TOOL = ROOT / ".ryeos/tools/ryeos/development/repository-validation/candidate.py"
+CONFIG = ROOT / ".ryeos/config/development/ryeos/candidate-evaluation.yaml"
 TASK = "strict-json-escaped-keys"
 spec = importlib.util.spec_from_file_location("candidate_assertion", TOOL)
 candidate = importlib.util.module_from_spec(spec)
@@ -141,7 +141,7 @@ class CandidateEvaluationTests(unittest.TestCase):
         self.assertFalse(schema["additionalProperties"])
         self.assertEqual(set(schema["properties"]), {"task", "base_snapshot_hash", "candidate_snapshot_hash"})
         self.assertEqual(definition["config_resolve"]["spec"]["path"], "development/ryeos/candidate-evaluation.yaml")
-        worker = yaml.safe_load((ROOT / ".ai/config/development/ryeos/worker-environment.yaml").read_text())
+        worker = yaml.safe_load((ROOT / ".ryeos/config/development/ryeos/worker-environment.yaml").read_text())
         self.assertNotIn("tool:ryeos/development/repository-validation/candidate",
                          [entry["item_ref"] for entry in worker["workload_client"]["executions"]])
 

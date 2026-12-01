@@ -164,7 +164,7 @@ pub fn validate_bundle_name(name: &str) -> Result<()> {
 }
 
 /// The names of the bundles the node has registered, from the registration
-/// files under `.ai/node/bundles`. A node with none has an empty set.
+/// files under `.ryeos/node/bundles`. A node with none has an empty set.
 pub fn installed_bundle_names(app_root: &Path) -> Result<BTreeSet<String>> {
     let directory = app_root.join(ryeos_engine::AI_DIR).join("node/bundles");
     let entries = match std::fs::read_dir(&directory) {
@@ -266,7 +266,7 @@ fn current_policy_generation(app_root: &Path) -> String {
     loaded.unwrap_or_else(|_| "unreadable".to_owned())
 }
 
-const APPLIED_NOTE: &str = "the tree digest was recomputed from the install's own copy and again after it was moved into place; signers were verified against the trust store as it stands at apply; the offer window (not_after) is not checked at apply; the stage's policy generation is recorded beside the current one and neither is compared, except that a stage in the publication lane is audited, and its lifts are derived, from the publication_lane policy as it stands at apply";
+const APPLIED_NOTE: &str = "the tree digest was recomputed from the install's own copy and again after it was moved into place; signers were verified against the trust store as it stands at apply; the publication's offer window (not_after) was open at apply; the stage's policy generation is recorded beside the current one and neither is compared, except that a stage in the publication lane is audited, and its lifts are derived, from the publication_lane policy as it stands at apply";
 
 pub(super) fn bundle_apply_staged(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: BundleApplyStagedArguments = ctx.arguments()?;
@@ -860,7 +860,7 @@ mod tests {
     fn installed_names_come_from_the_registration_files() {
         let dir = tempfile::tempdir().unwrap();
         assert!(installed_bundle_names(dir.path()).unwrap().is_empty());
-        let registrations = dir.path().join(".ai/node/bundles");
+        let registrations = dir.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         std::fs::write(registrations.join("core.yaml"), b"x").unwrap();
         std::fs::write(registrations.join("site-2.yaml"), b"x").unwrap();

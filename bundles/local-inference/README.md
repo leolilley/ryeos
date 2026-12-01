@@ -26,7 +26,7 @@ conformance evidence over bytes the RyeOS publisher has already chosen to
 trust; same-UID observations are not evidence that adversarial code is safe.
 
 Bundle-specific publisher authoring lives under `authoring/`, not in RyeOS's
-generic release scripts and not in the admitted `.ai` runtime closure. The
+generic release scripts and not in the admitted `.ryeos` runtime closure. The
 reviewed Qwen3-4B source contract can be materialized from its immutable
 upstream revision with:
 

@@ -5178,7 +5178,7 @@ mod tests {
     fn shipped_tables_name_the_roles_their_fields_obviously_are() {
         use crate::ui::content::{ColumnRole, ViewBinding, table_columns};
         let history: ViewBinding = serde_yaml::from_str(include_str!(
-            "../../../../../bundles/ryeos-ui/.ai/views/ryeos/threads/history.yaml"
+            "../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/threads/history.yaml"
         ))
         .unwrap();
         let roles = table_columns(&history)
@@ -5556,7 +5556,7 @@ mod tests {
     #[test]
     fn neutral_base_is_empty_and_home_observes_without_acting() {
         let surfaces = ryeos_engine::test_support::workspace_root()
-            .join("bundles/ryeos-ui/.ai/surfaces/ryeos/ui");
+            .join("bundles/ryeos-ui/.ryeos/surfaces/ryeos/ui");
         let home: serde_json::Value =
             serde_yaml::from_str(&std::fs::read_to_string(surfaces.join("base.yaml")).unwrap())
                 .unwrap();
@@ -6399,7 +6399,7 @@ mod tests {
     fn actual_threads_list_binding_projects_a_table() {
         use crate::ui::content::{ViewBinding, project_table, table_columns};
         let binding: ViewBinding = serde_yaml::from_str(include_str!(
-            "../../../../../bundles/ryeos-ui/.ai/views/ryeos/threads/list.yaml"
+            "../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/threads/list.yaml"
         ))
         .unwrap();
         assert_eq!(binding.widget, "table");
@@ -6455,7 +6455,7 @@ mod tests {
     fn actual_node_usage_binding_projects_totals_chains_and_coverage() {
         use crate::ui::content::{ViewBinding, project_section};
         let binding: ViewBinding = serde_yaml::from_str(include_str!(
-            "../../../../../bundles/ryeos-ui/.ai/views/ryeos/node/usage.yaml"
+            "../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/node/usage.yaml"
         ))
         .unwrap();
         assert_eq!(binding.widget, "sections");
@@ -6499,7 +6499,7 @@ mod tests {
     fn actual_thread_detail_binding_projects_inspect_sections() {
         use crate::ui::content::{ViewBinding, project_section};
         let binding: ViewBinding = serde_yaml::from_str(include_str!(
-            "../../../../../bundles/ryeos-ui/.ai/views/ryeos/threads/detail.yaml"
+            "../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/threads/detail.yaml"
         ))
         .unwrap();
         assert_eq!(binding.widget, "sections");
@@ -6607,7 +6607,7 @@ mod tests {
     fn actual_items_space_binding_projects_renamed_and_nested_fields() {
         use crate::ui::content::{ViewBinding, project_table, project_tone, table_columns};
         let binding: ViewBinding = serde_yaml::from_str(include_str!(
-            "../../../../../bundles/ryeos-ui/.ai/views/ryeos/items/space.yaml"
+            "../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/items/space.yaml"
         ))
         .unwrap();
         assert_eq!(binding.widget, "table");
@@ -6949,7 +6949,7 @@ mod tests {
     #[test]
     fn shipped_history_exposes_both_comparison_actions_through_shared_overlay() {
         let history: serde_json::Value = serde_yaml::from_str(include_str!(
-            "../../../../../bundles/ryeos-ui/.ai/views/ryeos/threads/history.yaml"
+            "../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/threads/history.yaml"
         ))
         .unwrap();
         let session = session_with_surface(json!({

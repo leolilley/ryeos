@@ -4010,7 +4010,7 @@ mod engine_error_diagnostics_tests {
         let reason = reason_of(&[
             "spawn item",
             "subprocess launch failed",
-            "isolation adapter refused launch: prepare mount /x/.ai/tools/a: inspect source-backed sandbox mount target: No such file or directory",
+            "isolation adapter refused launch: prepare mount /x/.ryeos/tools/a: inspect source-backed sandbox mount target: No such file or directory",
         ]);
         assert!(reason.starts_with("spawn item: subprocess launch failed: isolation adapter"));
         assert!(reason.contains("inspect source-backed sandbox mount target"));
@@ -4169,27 +4169,27 @@ mod process_input_selection_tests {
         use ryeos_engine::external_content::ExternalContentKind::{File, Tree};
         let private = tempfile::tempdir().unwrap();
         let live = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(live.path().join(".ai/tools/test")).unwrap();
-        std::fs::write(live.path().join(".ai/tools/test/main.py"), b"original").unwrap();
+        std::fs::create_dir_all(live.path().join(".ryeos/tools/test")).unwrap();
+        std::fs::write(live.path().join(".ryeos/tools/test/main.py"), b"original").unwrap();
         let root = lillux::PinnedDirectory::open(private.path())
             .unwrap()
             .unwrap();
         for (relative, kind) in [
-            (".ai/tools/test", Tree),
+            (".ryeos/tools/test", Tree),
             ("vendor/simulator", Tree),
             ("contracts/input.json", File),
         ] {
             prepare_sparse_input_mount_target(&root, relative, kind).unwrap();
         }
-        assert!(private.path().join(".ai/tools/test").is_dir());
+        assert!(private.path().join(".ryeos/tools/test").is_dir());
         assert!(private.path().join("vendor/simulator").is_dir());
         assert_eq!(
             std::fs::read(private.path().join("contracts/input.json")).unwrap(),
             b""
         );
-        assert!(!private.path().join(".ai/tools/test/main.py").exists());
+        assert!(!private.path().join(".ryeos/tools/test/main.py").exists());
         assert_eq!(
-            std::fs::read(live.path().join(".ai/tools/test/main.py")).unwrap(),
+            std::fs::read(live.path().join(".ryeos/tools/test/main.py")).unwrap(),
             b"original"
         );
         assert!(!live.path().join("vendor").exists());
@@ -4234,12 +4234,12 @@ mod process_input_selection_tests {
             .unwrap()
             .unwrap();
         let existing = root
-            .create_child(std::ffi::OsStr::new(".ai"), 0o700)
+            .create_child(std::ffi::OsStr::new(".ryeos"), 0o700)
             .unwrap();
         let identity = existing.identity().unwrap();
-        prepare_sparse_input_mount_target(&root, ".ai", Tree).unwrap();
+        prepare_sparse_input_mount_target(&root, ".ryeos", Tree).unwrap();
         assert_eq!(
-            root.open_child_directory(std::ffi::OsStr::new(".ai"))
+            root.open_child_directory(std::ffi::OsStr::new(".ryeos"))
                 .unwrap()
                 .unwrap()
                 .identity()
@@ -4271,9 +4271,9 @@ mod process_input_selection_tests {
         let root = lillux::PinnedDirectory::open(&original).unwrap().unwrap();
         std::fs::rename(&original, &retained).unwrap();
         std::fs::create_dir(&original).unwrap();
-        prepare_sparse_input_mount_target(&root, ".ai/tools/test", Tree).unwrap();
-        assert!(retained.join(".ai/tools/test").is_dir());
-        assert!(!original.join(".ai").exists());
+        prepare_sparse_input_mount_target(&root, ".ryeos/tools/test", Tree).unwrap();
+        assert!(retained.join(".ryeos/tools/test").is_dir());
+        assert!(!original.join(".ryeos").exists());
     }
 
     #[test]
@@ -4425,14 +4425,18 @@ mod process_input_selection_tests {
     #[test]
     fn a_candidate_integration_root_gains_exactly_the_admitted_mount_target() {
         let scratch = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(scratch.path().join(".ai/knowledge")).unwrap();
-        std::fs::write(scratch.path().join(".ai/knowledge/note.md"), b"candidate").unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ryeos/knowledge")).unwrap();
+        std::fs::write(
+            scratch.path().join(".ryeos/knowledge/note.md"),
+            b"candidate",
+        )
+        .unwrap();
         std::fs::write(scratch.path().join("README.md"), b"candidate").unwrap();
         let before = listing(scratch.path());
         let root = lillux::PinnedDirectory::open(scratch.path())
             .unwrap()
             .unwrap();
-        let target = ".ai/tools/ryeos/core/integrate";
+        let target = ".ryeos/tools/ryeos/core/integrate";
 
         prepare_sparse_input_mount_target(
             &root,
@@ -4444,10 +4448,10 @@ mod process_input_selection_tests {
         let mut expected = before.clone();
         expected.extend(
             [
-                ".ai/tools/",
-                ".ai/tools/ryeos/",
-                ".ai/tools/ryeos/core/",
-                ".ai/tools/ryeos/core/integrate/",
+                ".ryeos/tools/",
+                ".ryeos/tools/ryeos/",
+                ".ryeos/tools/ryeos/core/",
+                ".ryeos/tools/ryeos/core/integrate/",
             ]
             .map(String::from),
         );
@@ -4468,8 +4472,8 @@ mod process_input_selection_tests {
             ryeos_app::temp_dir_guard::create_admitted_input_workspace(cache.path(), thread_id)
                 .unwrap();
         let workspace = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(workspace.path().join(".ai/knowledge")).unwrap();
-        std::fs::write(workspace.path().join(".ai/knowledge/note.md"), b"c").unwrap();
+        std::fs::create_dir_all(workspace.path().join(".ryeos/knowledge")).unwrap();
+        std::fs::write(workspace.path().join(".ryeos/knowledge/note.md"), b"c").unwrap();
         std::fs::write(workspace.path().join("README.md"), b"candidate").unwrap();
         let input = input_path.canonicalize().unwrap();
         let captured_root = workspace.path().canonicalize().unwrap();
@@ -4502,18 +4506,18 @@ mod process_input_selection_tests {
         let root = lifeline.owned_scratch_root().unwrap();
         prepare_sparse_input_mount_target(
             root,
-            ".ai/tools/ryeos/core/integrate",
+            ".ryeos/tools/ryeos/core/integrate",
             ryeos_engine::external_content::ExternalContentKind::Tree,
         )
         .unwrap();
         prepare_sparse_input_mount_target(
             root,
-            ".ai/config/integration-input.yaml",
+            ".ryeos/config/integration-input.yaml",
             ryeos_engine::external_content::ExternalContentKind::File,
         )
         .unwrap();
-        assert!(input.join(".ai/tools/ryeos/core/integrate").is_dir());
-        assert!(input.join(".ai/config/integration-input.yaml").is_file());
+        assert!(input.join(".ryeos/tools/ryeos/core/integrate").is_dir());
+        assert!(input.join(".ryeos/config/integration-input.yaml").is_file());
 
         let after = capture();
         assert_eq!(after, before);
@@ -4533,11 +4537,11 @@ mod process_input_selection_tests {
             "T-00000000-0000-0000-0000-000000000067",
         )
         .unwrap();
-        std::fs::create_dir_all(path.join(".ai/knowledge")).unwrap();
+        std::fs::create_dir_all(path.join(".ryeos/knowledge")).unwrap();
         std::fs::write(path.join("README.md"), b"candidate").unwrap();
         prepare_sparse_input_mount_target(
             lifeline.owned_scratch_root().unwrap(),
-            ".ai/tools/ryeos/core/integrate",
+            ".ryeos/tools/ryeos/core/integrate",
             ryeos_engine::external_content::ExternalContentKind::Tree,
         )
         .unwrap();
@@ -4573,7 +4577,7 @@ mod process_input_selection_tests {
                 "T-00000000-0000-0000-0000-000000000069",
             )
             .unwrap();
-            std::fs::create_dir_all(path.join(".ai/knowledge")).unwrap();
+            std::fs::create_dir_all(path.join(".ryeos/knowledge")).unwrap();
             std::fs::write(path.join("README.md"), b"candidate").unwrap();
             let error = install_integration_view_baseline(&lifeline, bounds).unwrap_err();
             assert_eq!(
@@ -4749,52 +4753,52 @@ mod process_input_selection_tests {
     #[test]
     fn a_wrong_kind_ancestor_or_target_is_refused_typed() {
         let scratch = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(scratch.path().join(".ai")).unwrap();
-        std::fs::write(scratch.path().join(".ai/tools"), b"a file").unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ryeos")).unwrap();
+        std::fs::write(scratch.path().join(".ryeos/tools"), b"a file").unwrap();
         let root = lillux::PinnedDirectory::open(scratch.path())
             .unwrap()
             .unwrap();
         let before = listing(scratch.path());
         let error = prepare_sparse_input_mount_target(
             &root,
-            ".ai/tools/ryeos/core/integrate",
+            ".ryeos/tools/ryeos/core/integrate",
             ryeos_engine::external_content::ExternalContentKind::Tree,
         )
         .unwrap_err();
         assert_eq!(
             error.downcast_ref::<MountTargetConflict>(),
             Some(&MountTargetConflict::AncestorNotDirectory {
-                path: ".ai/tools/ryeos/core/integrate".into(),
-                ancestor: ".ai/tools".into(),
+                path: ".ryeos/tools/ryeos/core/integrate".into(),
+                ancestor: ".ryeos/tools".into(),
                 found: "regular".into(),
             })
         );
         assert_eq!(listing(scratch.path()), before);
 
-        std::fs::remove_file(scratch.path().join(".ai/tools")).unwrap();
-        std::fs::create_dir_all(scratch.path().join(".ai/tools/ryeos/core")).unwrap();
-        lillux::PinnedDirectory::open(&scratch.path().join(".ai/tools/ryeos/core"))
+        std::fs::remove_file(scratch.path().join(".ryeos/tools")).unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ryeos/tools/ryeos/core")).unwrap();
+        lillux::PinnedDirectory::open(&scratch.path().join(".ryeos/tools/ryeos/core"))
             .unwrap()
             .unwrap()
             .create_symlink(std::ffi::OsStr::new("integrate"), b"/tmp")
             .unwrap();
         let error = prepare_sparse_input_mount_target(
             &root,
-            ".ai/tools/ryeos/core/integrate",
+            ".ryeos/tools/ryeos/core/integrate",
             ryeos_engine::external_content::ExternalContentKind::Tree,
         )
         .unwrap_err();
         assert_eq!(
             error.downcast_ref::<MountTargetConflict>(),
             Some(&MountTargetConflict::LeafWrongKind {
-                path: ".ai/tools/ryeos/core/integrate".into(),
+                path: ".ryeos/tools/ryeos/core/integrate".into(),
                 found: "symlink".into(),
                 expected: "directory",
             })
         );
     }
 
-    /// The scratch root of a pinned project carries no `.ai/tools/...` of the
+    /// The scratch root of a pinned project carries no `.ryeos/tools/...` of the
     /// bundle-provided tool, so the item-directory mount's target is made
     /// there, and only there: an exact empty directory, nothing copied.
     #[test]
@@ -4802,12 +4806,12 @@ mod process_input_selection_tests {
         let scratch = tempfile::tempdir().unwrap();
         // A scratch checkout of a candidate project: it has its own tree and
         // no copy of the core bundle's tool directory.
-        std::fs::create_dir_all(scratch.path().join(".ai/knowledge")).unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ryeos/knowledge")).unwrap();
         std::fs::write(scratch.path().join("README.md"), b"candidate").unwrap();
         let root = lillux::PinnedDirectory::open(scratch.path())
             .unwrap()
             .unwrap();
-        let target = ".ai/tools/ryeos/core/evaluate";
+        let target = ".ryeos/tools/ryeos/core/evaluate";
         assert!(!scratch.path().join(target).exists());
 
         prepare_sparse_input_mount_target(
@@ -9645,6 +9649,180 @@ pub const RESUME_PROJECT_NOT_ADMITTED: &str = "resume_project_not_admitted";
 #[error("resume_project_not_admitted: {0}")]
 pub struct ResumeProjectNotAdmitted(pub String);
 
+/// Outcome code of a resumed run whose covering authorized-key grant was
+/// revoked, removed or replaced while the daemon was stopped.
+pub const RESUME_GRANT_REVOKED: &str = "resume_grant_revoked";
+
+/// Outcome code of a resumed run that cannot be rebuilt: its launch record is
+/// missing, or names no covering authority to judge.
+pub const RESUME_REBUILD_FAILED: &str = "resume_rebuild_failed";
+
+/// Why a resumed run may not continue under its covering authority.
+#[derive(Debug, thiserror::Error)]
+pub enum ResumeCoveringRefusal {
+    /// The run records no launch metadata or no covering authority, so there
+    /// is nothing to judge and the run cannot be rebuilt.
+    #[error("resume_rebuild_failed: {0}")]
+    NotRecorded(String),
+    /// The recorded grant is tombstoned, or no longer current on this node.
+    #[error("resume_grant_revoked: {0}")]
+    Revoked(String),
+}
+
+impl ResumeCoveringRefusal {
+    /// The outcome code the thread ends with.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotRecorded(_) => RESUME_REBUILD_FAILED,
+            Self::Revoked(_) => RESUME_GRANT_REVOKED,
+        }
+    }
+
+    /// The reason recorded on the thread.
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::NotRecorded(reason) | Self::Revoked(reason) => reason,
+        }
+    }
+}
+
+/// Judge again, before a run resumes, the authorized-key grant that covered
+/// its launch. The covering authority is the thread's own, or its chain
+/// root's when the thread records none. A run whose caller was not
+/// grant-backed resumes; a grant-backed run resumes only while a current
+/// grant file with the recorded digest is on the node and no node-signed
+/// tombstone names that digest. A lapsed grant still stands: expiry leaves
+/// running work alone. A run that records no launch metadata or no covering
+/// authority is refused as one that cannot be rebuilt, never treated as a
+/// caller that needs no grant.
+pub fn recheck_resumed_covering_grant(
+    state: &AppState,
+    thread_id: &str,
+) -> Result<(), ResumeCoveringRefusal> {
+    let unrecorded = |reason: String| ResumeCoveringRefusal::NotRecorded(reason);
+    let refused = |reason: String| ResumeCoveringRefusal::Revoked(reason);
+    let thread_of = |id: &str| {
+        state
+            .state_store
+            .get_thread(id)
+            .map_err(|error| unrecorded(format!("read thread {id}: {error:#}")))?
+            .ok_or_else(|| unrecorded(format!("thread {id} is not recorded")))
+    };
+    let covering_of = |thread: &ryeos_app::state_store::ThreadDetail| {
+        thread
+            .runtime
+            .launch_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.covering_authority.clone())
+    };
+    let thread = thread_of(thread_id)?;
+    let authority = match covering_of(&thread) {
+        Some(authority) => Some(authority),
+        None if thread.chain_root_id != thread_id => {
+            covering_of(&thread_of(&thread.chain_root_id)?)
+        }
+        None => None,
+    };
+    let Some(digest) = authority
+        .as_ref()
+        .and_then(|authority| authority.grant_digest.clone())
+    else {
+        return judge_resumed_covering_grant(authority.as_ref(), false, false);
+    };
+    let auth_dir = &state.config.authorized_keys_dir;
+    let tombstoned = ryeos_node_runtime::grant_revocation::read_tombstone(
+        &ryeos_node_runtime::grant_revocation::revocations_dir(auth_dir),
+        &digest,
+        &state.identity,
+    )
+    .map_err(|error| refused(format!("could not read the grant revocations to judge the covering grant (the read failed; the grant is not known to be revoked): {error:#}")))?
+    .is_some();
+    let current = ryeos_node_runtime::identity::inspect_authorized_keys(auth_dir, &state.identity)
+        .map_err(|error| refused(format!("could not read the authorized-key grants to judge the covering grant (the read failed; the grant is not known to be revoked): {error:#}")))?
+        .into_iter()
+        .any(|entry| {
+            matches!(
+                &entry.state,
+                ryeos_node_runtime::identity::GrantFileState::Current(grant)
+                    if grant.source_file_hash == digest
+            )
+        });
+    judge_resumed_covering_grant(authority.as_ref(), tombstoned, current)
+}
+
+/// The decision of [`recheck_resumed_covering_grant`] over what it read:
+/// no covering authority refuses; a caller that was not grant-backed
+/// resumes; a grant-backed run resumes only when its grant is current and
+/// not tombstoned.
+fn judge_resumed_covering_grant(
+    authority: Option<&ryeos_app::launch_metadata::CoveringAuthority>,
+    tombstoned: bool,
+    current: bool,
+) -> Result<(), ResumeCoveringRefusal> {
+    let authority = authority.ok_or_else(|| {
+        ResumeCoveringRefusal::NotRecorded("the run records no covering authority".to_owned())
+    })?;
+    let Some(digest) = authority.grant_digest.as_deref() else {
+        return Ok(());
+    };
+    if tombstoned {
+        return Err(ResumeCoveringRefusal::Revoked(format!(
+            "the grant {digest} that covered this run has been revoked"
+        )));
+    }
+    if !current {
+        return Err(ResumeCoveringRefusal::Revoked(format!(
+            "the grant {digest} that covered this run is no longer on this node"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod resumed_covering_grant_tests {
+    use super::judge_resumed_covering_grant;
+    use ryeos_app::launch_metadata::CoveringAuthority;
+
+    fn authority(grant_digest: Option<&str>) -> CoveringAuthority {
+        CoveringAuthority {
+            principal: format!("fp:{}", "a".repeat(64)),
+            grant_digest: grant_digest.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_run_with_no_covering_authority_is_refused_as_unrebuildable() {
+        let refusal = judge_resumed_covering_grant(None, false, true).unwrap_err();
+        assert_eq!(refusal.code(), "resume_rebuild_failed", "{refusal}");
+        assert!(
+            refusal.to_string().starts_with("resume_rebuild_failed:"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.reason().contains("no covering authority"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn a_caller_that_was_not_grant_backed_resumes() {
+        assert!(judge_resumed_covering_grant(Some(&authority(None)), false, false).is_ok());
+    }
+
+    #[test]
+    fn a_grant_backed_run_resumes_only_on_a_current_untombstoned_grant() {
+        let digest = "b".repeat(64);
+        let backed = authority(Some(&digest));
+        assert!(judge_resumed_covering_grant(Some(&backed), false, true).is_ok());
+        let revoked = judge_resumed_covering_grant(Some(&backed), true, true).unwrap_err();
+        assert_eq!(revoked.code(), "resume_grant_revoked");
+        assert!(revoked.reason().contains("has been revoked"), "{revoked}");
+        let gone = judge_resumed_covering_grant(Some(&backed), false, false).unwrap_err();
+        assert_eq!(gone.code(), "resume_grant_revoked");
+        assert!(gone.reason().contains("no longer on this node"), "{gone}");
+    }
+}
+
 /// What a resumed run's re-admission learned about its live root's identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResumeRootIdentity {
@@ -10553,7 +10731,7 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
 /// subprocess writes a checkpoint but before the next checkpoint
 /// flushes, work between the last checkpoint and crash will replay.
 /// Resume promises *bounded* duplicates after crash, NOT exactly-once
-/// semantics. See `.ai/knowledge/ryeos/future/native-resume-snapshot-pinning.md`
+/// semantics. See `.ryeos/knowledge/ryeos/future/native-resume-snapshot-pinning.md`
 /// (Evolution 2 — supervisor side-car) for the trade-off discussion.
 #[tracing::instrument(
     name = "thread:resume",

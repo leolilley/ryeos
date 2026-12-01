@@ -347,7 +347,7 @@ fn an_uninitialized_node_is_left_alone() {
     let root = tempfile::tempdir().unwrap();
     let report = apply_pending_offline_operations(root.path(), &BareHost).unwrap();
     assert_eq!(report.skipped, Some(Skipped::NotInitialized));
-    assert!(!root.path().join(".ai").exists(), "nothing was created");
+    assert!(!root.path().join(".ryeos").exists(), "nothing was created");
 }
 
 // ── Bounds and shape ─────────────────────────────────────────────────────
@@ -935,6 +935,275 @@ fn a_trust_request_pinned_to_an_older_registry_is_refused() {
     assert!(
         registry.signer(&fingerprint(&second)).is_none(),
         "a stale request must not change the registry"
+    );
+}
+
+// ── A stopped signer's grants ────────────────────────────────────────────
+
+/// Pin `key` in the trust registry through `node.trust.pin`.
+fn pin_signer(fx: &Fixture, key: &SigningKey) {
+    let (body, document) = trust_pin_body(fx, key);
+    fx.drop_input(&document);
+    fx.drop_request(&fx.sign(body));
+    assert_eq!(fx.run().applied.len(), 1, "the pin applies");
+}
+
+/// A grant for `key` recorded as granted by `granter` (a bare fingerprint).
+fn write_grant_granted_by(fx: &Fixture, key: &SigningKey, granter: &str) -> String {
+    let fp = fingerprint(key);
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+    let directory = authorized_keys_dir(fx.path());
+    reconcile_authorized_key_toml_scopes(
+        &directory,
+        &fp,
+        &encoded,
+        &[RESTART_SCOPE.to_owned()],
+        "delegate",
+        granter,
+        "2026-01-01T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &fx.node,
+        WildcardPolicy::Reject,
+        false,
+        Some(SITE),
+        true,
+    )
+    .unwrap();
+    lillux::sha256_hex(&std::fs::read(directory.join(format!("{fp}.toml"))).unwrap())
+}
+
+fn trust_stop_request(fx: &Fixture, operation: &str, key_fp: &str) -> SignedRequest {
+    fx.sign(fx.body(operation, json!({ "fingerprint": key_fp })))
+}
+
+fn stop_receipt(fx: &Fixture, request: &SignedRequest) -> Value {
+    let digest = request.digest().unwrap();
+    fx.drop_request(request);
+    let report = fx.run();
+    assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+    Ledger::new(&fx.store, &fx.node)
+        .find_receipt(&fx.ledger(), &digest)
+        .unwrap()
+        .unwrap()
+        .body
+        .result
+}
+
+fn grant_state(fx: &Fixture, key_fp: &str) -> Option<ryeos_node_runtime::identity::GrantFileState> {
+    ryeos_node_runtime::identity::inspect_authorized_keys(&authorized_keys_dir(fx.path()), &fx.node)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.name == key_fp)
+        .map(|entry| entry.state)
+}
+
+fn tombstoned(fx: &Fixture, grant_digest: &str) -> bool {
+    ryeos_node_runtime::grant_revocation::read_tombstone(
+        &ryeos_node_runtime::grant_revocation::revocations_dir(&authorized_keys_dir(fx.path())),
+        grant_digest,
+        &fx.node,
+    )
+    .unwrap()
+    .is_some()
+}
+
+fn signer_status(fx: &Fixture, key_fp: &str) -> ryeos_engine::trust::SignerStatus {
+    ryeos_engine::trust::TrustStore::load_node_registry(fx.path())
+        .unwrap()
+        .signer(key_fp)
+        .unwrap()
+        .status
+}
+
+#[test]
+fn trust_revoke_revokes_the_signers_grants() {
+    let fx = fixture();
+    let signer = lillux::crypto::generate_signing_key();
+    let delegate = lillux::crypto::generate_signing_key();
+    let signer_fp = fingerprint(&signer);
+    let delegate_fp = fingerprint(&delegate);
+    pin_signer(&fx, &signer);
+    let signer_grant = fx.write_grant(&signer, &[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+    let delegate_grant = write_grant_granted_by(&fx, &delegate, &signer_fp);
+
+    let receipt = stop_receipt(
+        &fx,
+        &trust_stop_request(&fx, "node.trust.revoke", &signer_fp),
+    );
+
+    assert_eq!(
+        signer_status(&fx, &signer_fp),
+        ryeos_engine::trust::SignerStatus::Revoked
+    );
+    assert!(
+        grant_state(&fx, &signer_fp).is_none(),
+        "the signer's grant is gone"
+    );
+    assert!(
+        grant_state(&fx, &delegate_fp).is_none(),
+        "its delegate's grant is gone"
+    );
+    assert!(tombstoned(&fx, &signer_grant));
+    assert!(tombstoned(&fx, &delegate_grant));
+    let revoked = receipt["grants_revoked"].as_array().unwrap();
+    assert_eq!(revoked.len(), 2, "{receipt}");
+    assert_eq!(revoked[0]["fingerprint"], signer_fp);
+    assert_eq!(revoked[1]["fingerprint"], delegate_fp);
+    assert_eq!(revoked[1]["cascaded_from"], signer_fp);
+    assert!(receipt.get("no_admitted_operator").is_none());
+}
+
+#[test]
+fn trust_revoke_of_a_signer_with_no_grant_ends_nothing() {
+    let fx = fixture();
+    let signer = lillux::crypto::generate_signing_key();
+    let signer_fp = fingerprint(&signer);
+    pin_signer(&fx, &signer);
+
+    let receipt = stop_receipt(
+        &fx,
+        &trust_stop_request(&fx, "node.trust.revoke", &signer_fp),
+    );
+
+    assert_eq!(receipt["grants_revoked"], json!([]));
+    assert_eq!(
+        signer_status(&fx, &signer_fp),
+        ryeos_engine::trust::SignerStatus::Revoked
+    );
+}
+
+#[test]
+fn trust_retire_ends_own_grant_and_keeps_delegates() {
+    let fx = fixture();
+    let signer = lillux::crypto::generate_signing_key();
+    let delegate = lillux::crypto::generate_signing_key();
+    let signer_fp = fingerprint(&signer);
+    let delegate_fp = fingerprint(&delegate);
+    pin_signer(&fx, &signer);
+    let signer_grant = fx.write_grant(&signer, &[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+    write_grant_granted_by(&fx, &delegate, &signer_fp);
+
+    let receipt = stop_receipt(
+        &fx,
+        &trust_stop_request(&fx, "node.trust.retire", &signer_fp),
+    );
+
+    assert_eq!(
+        signer_status(&fx, &signer_fp),
+        ryeos_engine::trust::SignerStatus::Retired
+    );
+    assert!(
+        grant_state(&fx, &signer_fp).is_none(),
+        "the retired key's grant is gone"
+    );
+    assert!(tombstoned(&fx, &signer_grant));
+    assert_eq!(
+        receipt["grants_revoked"].as_array().unwrap().len(),
+        1,
+        "{receipt}"
+    );
+    // The delegate still acts: its grant is current and it can apply an
+    // operation its scope covers.
+    assert!(matches!(
+        grant_state(&fx, &delegate_fp),
+        Some(ryeos_node_runtime::identity::GrantFileState::Current(_))
+    ));
+    let mut body = fx.remote_body(
+        &delegate,
+        &delegate_grant_digest(&fx, &delegate_fp),
+        SITE,
+        "node.allow-restart",
+    );
+    body.arguments = json!({});
+    fx.drop_request(&SignedRequest::sign(body, &delegate).unwrap());
+    assert_eq!(
+        fx.run().applied.len(),
+        1,
+        "the delegate still applies its operation"
+    );
+}
+
+fn delegate_grant_digest(fx: &Fixture, key_fp: &str) -> String {
+    lillux::sha256_hex(
+        &std::fs::read(authorized_keys_dir(fx.path()).join(format!("{key_fp}.toml"))).unwrap(),
+    )
+}
+
+#[test]
+fn trust_revoke_of_the_operator_says_no_admitted_operator_remains() {
+    let fx = fixture();
+    let operator_fp = fingerprint(&fx.operator);
+    fx.local_wildcard_grant_for(&fx.operator);
+    assert!(grant_state(&fx, &operator_fp).is_some());
+
+    let receipt = stop_receipt(
+        &fx,
+        &trust_stop_request(&fx, "node.trust.revoke", &operator_fp),
+    );
+
+    assert!(
+        grant_state(&fx, &operator_fp).is_none(),
+        "the operator's grant is gone"
+    );
+    let warning = receipt["no_admitted_operator"].as_str().unwrap();
+    assert!(
+        warning.contains("no admitted operator key remains"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn trust_revoke_rerun_after_grants_ended_converges() {
+    // A crash after the grants ended and before the registry event: the
+    // grants are tombstoned, the signer is still active. The rerun ends
+    // nothing more and writes the event.
+    let fx = fixture();
+    let signer = lillux::crypto::generate_signing_key();
+    let signer_fp = fingerprint(&signer);
+    pin_signer(&fx, &signer);
+    let signer_grant = fx.write_grant(&signer, &[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+    let operator_fp = fingerprint(&fx.operator);
+    crate::signer_grants::end_signer_grants(
+        &authorized_keys_dir(fx.path()),
+        &fx.node,
+        &signer_fp,
+        crate::signer_grants::SignerStop::Revoked,
+        &operator_fp,
+        &"c".repeat(64),
+    )
+    .unwrap();
+    assert!(tombstoned(&fx, &signer_grant));
+    assert_eq!(
+        signer_status(&fx, &signer_fp),
+        ryeos_engine::trust::SignerStatus::Active
+    );
+
+    let receipt = stop_receipt(
+        &fx,
+        &trust_stop_request(&fx, "node.trust.revoke", &signer_fp),
+    );
+
+    assert_eq!(receipt["grants_revoked"], json!([]));
+    assert_eq!(
+        signer_status(&fx, &signer_fp),
+        ryeos_engine::trust::SignerStatus::Revoked
+    );
+}
+
+#[test]
+fn trust_revoke_of_an_unknown_signer_ends_no_grant() {
+    let fx = fixture();
+    let stranger = lillux::crypto::generate_signing_key();
+    let stranger_fp = fingerprint(&stranger);
+    fx.write_grant(&stranger, &[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+
+    fx.drop_request(&trust_stop_request(&fx, "node.trust.revoke", &stranger_fp));
+    let report = fx.run();
+
+    assert!(report.applied.is_empty(), "{:?}", report.stopped);
+    assert!(
+        grant_state(&fx, &stranger_fp).is_some(),
+        "a refused registry change must leave the grant alone"
     );
 }
 
@@ -2338,7 +2607,7 @@ mod apply_staged {
                 request.replace,
             ));
             let install = || -> anyhow::Result<Value> {
-                let registrations = request.app_root.join(".ai/node/bundles");
+                let registrations = request.app_root.join(".ryeos/node/bundles");
                 std::fs::create_dir_all(&registrations)?;
                 std::fs::write(
                     registrations.join(format!("{}.yaml", request.staged.record.bundle_name)),
@@ -2988,10 +3257,10 @@ mod apply_staged {
         let stages = stage_plan(&fx, &["site", "base"]);
         // `base` is already registered, with an installed tree that is not
         // the staged one.
-        let registrations = fx.path().join(".ai/node/bundles");
+        let registrations = fx.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         std::fs::write(registrations.join("base.yaml"), b"kind: node\n").unwrap();
-        let tree = fx.path().join(".ai/bundles/base");
+        let tree = fx.path().join(".ryeos/bundles/base");
         std::fs::create_dir_all(&tree).unwrap();
         lillux::atomic_write_with_mode(&tree.join("f.txt"), b"another tree", 0o644).unwrap();
         let request = fx.sign(plan_body(&fx, &stages, None));
@@ -3180,12 +3449,12 @@ mod apply_staged {
     }
 
     /// Put the tree a stage holds where an install of it would leave it:
-    /// registered, and under `.ai/bundles/<name>` with the stage's bytes.
+    /// registered, and under `.ryeos/bundles/<name>` with the stage's bytes.
     fn install_like_the_host(fx: &Fixture, name: &str, content: &[u8]) {
-        let registrations = fx.path().join(".ai/node/bundles");
+        let registrations = fx.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         std::fs::write(registrations.join(format!("{name}.yaml")), b"kind: node\n").unwrap();
-        let tree = fx.path().join(".ai/bundles").join(name);
+        let tree = fx.path().join(".ryeos/bundles").join(name);
         std::fs::create_dir_all(&tree).unwrap();
         // The stage digest covers mode 0o644 for the file, whatever the umask.
         lillux::atomic_write_with_mode(&tree.join("f.txt"), content, 0o644).unwrap();

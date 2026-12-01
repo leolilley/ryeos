@@ -93,7 +93,7 @@ sys.exit(0)
 /// Reports where it ran and which writes succeeded. It writes a marker into
 /// the project path it was given (its process root), then tries to write into
 /// the directory named by the `outside` query parameter, into its own
-/// bundle's `.ai` directory and into every request workspace it can see in
+/// bundle's `.ryeos` directory and into every request workspace it can see in
 /// the directory named by the `workspaces` query parameter (the daemon's
 /// temporary directory) whose name starts with `workspace_prefix` (the
 /// daemon's own workspaces, so concurrently running tests' daemons are left
@@ -247,8 +247,8 @@ fn plant_handler_bundle(
     with_tools: bool,
     fixture: &FastFixture,
 ) -> anyhow::Result<()> {
-    let bundle_root = state.join(".ai/bundles").join(bundle_name);
-    let routes_dir = bundle_root.join(".ai/node/routes");
+    let bundle_root = state.join(".ryeos/bundles").join(bundle_name);
+    let routes_dir = bundle_root.join(".ryeos/node/routes");
     write_signed(
         &routes_dir.join("oauth-callback.yaml"),
         CALLBACK_ROUTE,
@@ -264,7 +264,7 @@ fn plant_handler_bundle(
         )?;
         // Project-owned executable source must carry a verified signer; the
         // fixture publisher is pinned in the node trust store.
-        let tools = bundle_root.join(".ai/tools").join(BUNDLE);
+        let tools = bundle_root.join(".ryeos/tools").join(BUNDLE);
         write_signed(&tools.join("oauth/callback.py"), CALLBACK_TOOL, fixture)?;
         write_signed(&tools.join("probe/report.py"), PROBE_TOOL, fixture)?;
     }
@@ -274,15 +274,15 @@ fn plant_handler_bundle(
 
 /// Plant a second registered bundle that ships a tool under the handler
 /// bundle's namespace. Bundle registrations are read from
-/// `.ai/node/bundles/*.yaml` in sorted name order and registered bundle roots
+/// `.ryeos/node/bundles/*.yaml` in sorted name order and registered bundle roots
 /// are searched in that order after the project, so `a-shadow-fixture` wins
 /// `tool:handler-fixture/oauth/callback` whenever the project (the empty
 /// request workspace) does not supply it.
 fn plant_shadow_bundle(state: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
-    let bundle_root = state.join(".ai/bundles/a-shadow-fixture");
+    let bundle_root = state.join(".ryeos/bundles/a-shadow-fixture");
     write_signed(
         &bundle_root
-            .join(".ai/tools")
+            .join(".ryeos/tools")
             .join(BUNDLE)
             .join("oauth/callback.py"),
         SHADOW_CALLBACK_TOOL,
@@ -295,9 +295,9 @@ fn plant_shadow_bundle(state: &Path, fixture: &FastFixture) -> anyhow::Result<()
 /// the route's tool ref unsigned, so dispatch's normal-order resolution meets
 /// an item it cannot verify.
 fn plant_unverifiable_shadow_bundle(state: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
-    let bundle_root = state.join(".ai/bundles/a-unverifiable-fixture");
+    let bundle_root = state.join(".ryeos/bundles/a-unverifiable-fixture");
     let tool = bundle_root
-        .join(".ai/tools")
+        .join(".ryeos/tools")
         .join(BUNDLE)
         .join("oauth/callback.py");
     std::fs::create_dir_all(tool.parent().expect("fixture file has a parent"))?;
@@ -357,7 +357,7 @@ fn assert_handler_scratch(report: &serde_json::Value, body: &str, state_path: &P
         "handler tool must run in a daemon-owned admitted-input scratch, not {project_path}"
     );
     let executions = state_path
-        .join(".ai/state/cache/executions")
+        .join(".ryeos/state/cache/executions")
         .canonicalize()
         .expect("canonical node execution cache");
     assert_eq!(
@@ -442,9 +442,9 @@ fn assert_probe_write_reach(
             );
             let bundle_escape = h
                 .state_path
-                .join(".ai/bundles")
+                .join(".ryeos/bundles")
                 .join(BUNDLE)
-                .join(".ai/handler-escape.txt");
+                .join(".ryeos/handler-escape.txt");
             assert!(
                 !bundle_escape.exists(),
                 "under enforced isolation the handler wrote into its bundle root"
@@ -619,11 +619,11 @@ async fn handler_writes_stay_in_a_scratch_removed_after_the_request() {
     let scratch = assert_handler_scratch(&report, &body, &h.state_path);
     let installed_bundle_ai = h
         .state_path
-        .join(".ai/bundles")
+        .join(".ryeos/bundles")
         .join(BUNDLE)
-        .join(".ai")
+        .join(".ryeos")
         .canonicalize()
-        .expect("canonical installed bundle .ai");
+        .expect("canonical installed bundle .ryeos");
     assert_eq!(
         report.get("bundle_ai").and_then(serde_json::Value::as_str),
         Some(installed_bundle_ai.to_str().expect("UTF-8 bundle path")),
@@ -802,7 +802,7 @@ async fn shadowing_tool_from_another_bundle_is_refused() {
     // handler bundle (registrations load in sorted name order, and registered
     // bundles are searched in that order) and ships the exact same tool path,
     // so ordinary resolution under the empty workspace would select it.
-    let registrations = h.state_path.join(".ai/node/bundles");
+    let registrations = h.state_path.join(".ryeos/node/bundles");
     let mut registered = std::fs::read_dir(&registrations)
         .expect("read bundle registrations")
         .map(|entry| entry.expect("bundle registration entry").file_name())
@@ -819,18 +819,18 @@ async fn shadowing_tool_from_another_bundle_is_refused() {
         position("a-shadow-fixture") < position(BUNDLE),
         "the shadow bundle must be registered ahead of the handler bundle; found {registered:?}"
     );
-    let tool = Path::new(".ai/tools")
+    let tool = Path::new(".ryeos/tools")
         .join(BUNDLE)
         .join("oauth/callback.py");
     assert!(
         h.state_path
-            .join(".ai/bundles/a-shadow-fixture")
+            .join(".ryeos/bundles/a-shadow-fixture")
             .join(&tool)
             .is_file()
     );
     assert!(
         h.state_path
-            .join(".ai/bundles")
+            .join(".ryeos/bundles")
             .join(BUNDLE)
             .join(&tool)
             .is_file()
@@ -867,7 +867,7 @@ async fn shadowing_tool_from_another_bundle_is_refused() {
         "the shadow tool must never run; body: {body}"
     );
     assert!(
-        !body.contains(".ai/"),
+        !body.contains(".ryeos/"),
         "the refusal must not disclose filesystem paths; body: {body}"
     );
 }
@@ -993,8 +993,8 @@ fn plant_vault_route_bundle(
     manifest_allows: bool,
     fixture: &FastFixture,
 ) -> anyhow::Result<()> {
-    let bundle_root = state.join(".ai/bundles").join(bundle);
-    let routes_dir = bundle_root.join(".ai/node/routes");
+    let bundle_root = state.join(".ryeos/bundles").join(bundle);
+    let routes_dir = bundle_root.join(".ryeos/node/routes");
     write_signed(
         &routes_dir.join("undeclared.yaml"),
         &secret_route(bundle, "undeclared", false),
@@ -1007,7 +1007,7 @@ fn plant_vault_route_bundle(
     )?;
     write_signed(
         &bundle_root
-            .join(".ai/tools")
+            .join(".ryeos/tools")
             .join(bundle)
             .join("secret/report.py"),
         &secret_tool(bundle),
@@ -1019,7 +1019,7 @@ fn plant_vault_route_bundle(
         ""
     };
     write_signed(
-        &bundle_root.join(".ai/manifest.yaml"),
+        &bundle_root.join(".ryeos/manifest.yaml"),
         &format!(
             "name: {bundle}\nversion: 1.0.0\ndescription: synthetic daemon integration fixture\nprovides_kinds: []\nrequires_kinds:\n  - handler\n  - parser\n  - runtime\nuses_kinds: []\n{runtime_authority}"
         ),

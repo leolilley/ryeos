@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Populate bundles/*/.ai/bin/<triple>/ from selected freshly built packages and
+# Populate bundles/*/.ryeos/bin/<triple>/ from selected freshly built packages and
 # retained exact artifact generations, then publish the selected bundle set.
 #
 # Use this whenever bundle bin/ contents are missing or stale:
@@ -61,6 +61,8 @@ BUNDLE_SET="standard"
 JOBS=""            # cargo -j N; empty = cargo default (all cores)
 CRATES_OVERRIDE="" # space-separated Cargo package list; empty = bundle-set default
 POPULATE_ALL=0     # explicit opt-in to rebuild the whole bundle set
+RETAIN_PAYLOADS=0  # build nothing; every payload comes from the existing generation
+PAYLOADS_ONLY=0    # build only packages that own a payload in the set (disposable targets only)
 # The build profile is an explicit artifact property, not ambient process
 # configuration. Containers pass the same closed value through this CLI.
 # `test` is release optimisation plus the test-only stub driver in the
@@ -80,6 +82,15 @@ while [[ $# -gt 0 ]]; do
     --crates) CRATES_OVERRIDE="$2"; shift 2 ;;
     --build-profile) BUILD_PROFILE="$2"; shift 2 ;;
     --all) POPULATE_ALL=1; shift ;;
+    # Select no package: every payload is taken from the existing bundle
+    # generation (already staged in bundles/*/.ryeos/bin/<triple>/), then the
+    # selected bundle set is published and signed as usual.
+    --retain-payloads) RETAIN_PAYLOADS=1; shift ;;
+    # Build only the selected packages that own a payload in the set. The
+    # policy readers that own no payload (the daemon and the CLI) are skipped,
+    # so no reader outlives this run: refused unless the target directory is
+    # marked disposable (see DISPOSABLE_TARGET_MARKER below).
+    --payloads-only) PAYLOADS_ONLY=1; shift ;;
     *) ryeos_term_fail "unknown argument: $1"; exit 2 ;;
   esac
 done
@@ -92,13 +103,21 @@ esac
 # Refuse to build the whole workspace implicitly — that full release build is
 # what exhausts memory. The caller must be explicit: name the packages that
 # changed, or opt into the whole set with --all.
-if [[ -n "$CRATES_OVERRIDE" && "$POPULATE_ALL" -eq 1 ]]; then
-  ryeos_term_fail "--crates and --all are mutually exclusive build scopes"
+scopes=0
+[[ -n "$CRATES_OVERRIDE" ]] && scopes=$((scopes + 1))
+(( POPULATE_ALL == 1 )) && scopes=$((scopes + 1))
+(( RETAIN_PAYLOADS == 1 )) && scopes=$((scopes + 1))
+if (( scopes > 1 )); then
+  ryeos_term_fail "--crates, --all and --retain-payloads are mutually exclusive build scopes"
   exit 2
 fi
-if [[ -z "$CRATES_OVERRIDE" && "$POPULATE_ALL" -ne 1 ]]; then
+if (( scopes == 0 )); then
   ryeos_term_fail "refusing to rebuild the full bundle set implicitly"
-  ryeos_term_info "pass --crates \"<Cargo package ...>\" for a focused rebuild, or --all to rebuild '$BUNDLE_SET'"
+  ryeos_term_info "pass --crates \"<Cargo package ...>\" for a focused rebuild, --all to rebuild '$BUNDLE_SET', or --retain-payloads to publish the existing generation"
+  exit 2
+fi
+if (( PAYLOADS_ONLY == 1 && RETAIN_PAYLOADS == 1 )); then
+  ryeos_term_fail "--payloads-only selects packages to build; --retain-payloads builds none"
   exit 2
 fi
 
@@ -167,7 +186,7 @@ sign_seed_yaml() {
 }
 
 write_seed_trust_doc() {
-  local target="$ROOT/bundles/.ai/PUBLISHER_TRUST.toml"
+  local target="$ROOT/bundles/.ryeos/PUBLISHER_TRUST.toml"
   local tmp
   tmp="$(mktemp "${target}.tmp.XXXXXX")"
   cat > "$tmp" <<EOF
@@ -246,6 +265,17 @@ elif [[ "$TARGET" != /* ]]; then
 fi
 ryeos_term_info "target directory $TARGET"
 
+# A target directory whose build graph is removed after this run (the gate's
+# disposable bundle target) carries this marker. Only there may the policy
+# readers that own no payload be skipped: none of their builds would outlive
+# the run anyway.
+DISPOSABLE_TARGET_MARKER="$TARGET/.ryeos-disposable-bundle-target"
+if (( PAYLOADS_ONLY == 1 )) && [[ ! -f "$DISPOSABLE_TARGET_MARKER" ]]; then
+  ryeos_term_fail "--payloads-only requires a disposable target directory"
+  ryeos_term_info "$DISPOSABLE_TARGET_MARKER is absent; the daemon and CLI built here would be kept, so they must be built from the same sources as the payloads"
+  exit 2
+fi
+
 CORE="$ROOT/bundles/core"
 KNOWLEDGE="$ROOT/bundles/knowledge"
 DIRECTIVE="$ROOT/bundles/directive"
@@ -264,7 +294,7 @@ LOCAL_INFERENCE="$ROOT/bundles/local-inference"
 ENV_QUALIFICATION="$ROOT/bundles/environment-qualification"
 RELEASE_BUNDLE="$ROOT/bundles/bundle-release"
 BUNDLE_SOURCE="$ROOT/bundles/bundle-source"
-SOURCE_ROOT_AI="$ROOT/bundles/.ai"
+SOURCE_ROOT_AI="$ROOT/bundles/.ryeos"
 INIT_SEED="$SOURCE_ROOT_AI/node/init"
 PUBLISHER_PUBKEY_RAW_B64="$(publisher_pubkey_raw_b64)"
 PUBLISHER_FP="$(publisher_fingerprint)"
@@ -321,7 +351,7 @@ payload_source_path() {
   if package_selected "$package"; then
     payload_build_path "$binary" "$build_class"
   else
-    printf '%s\n' "$ROOT/bundles/$bundle/.ai/bin/$TRIPLE/$binary"
+    printf '%s\n' "$ROOT/bundles/$bundle/.ryeos/bin/$TRIPLE/$binary"
   fi
 }
 
@@ -379,19 +409,19 @@ require_static_payload() {
 prepare_bundle_trees() {
   local bundle_dir
   for bundle_dir in "${BUNDLE_DIRS[@]}"; do
-    rm -rf "$bundle_dir/.ai/bin"
-    rm -rf "$bundle_dir/.ai/objects"
-    rm -rf "$bundle_dir/.ai/refs"
+    rm -rf "$bundle_dir/.ryeos/bin"
+    rm -rf "$bundle_dir/.ryeos/objects"
+    rm -rf "$bundle_dir/.ryeos/refs"
     rm -f  "$bundle_dir/PUBLISHER_TRUST.toml"
   done
   if [[ "$BUNDLE_SET" == "standard" || "$BUNDLE_SET" == "development" || "$BUNDLE_SET" == "release-authority" || "$BUNDLE_SET" == "release-artifacts" ]]; then
-    rm -rf "$LOCAL_INFERENCE/.ai/bin"
-    rm -rf "$LOCAL_INFERENCE/.ai/objects"
-    rm -rf "$LOCAL_INFERENCE/.ai/refs"
+    rm -rf "$LOCAL_INFERENCE/.ryeos/bin"
+    rm -rf "$LOCAL_INFERENCE/.ryeos/objects"
+    rm -rf "$LOCAL_INFERENCE/.ryeos/refs"
     rm -f  "$LOCAL_INFERENCE/PUBLISHER_TRUST.toml"
   fi
   for bundle_dir in "${BUNDLE_DIRS[@]}"; do
-    mkdir -p "$bundle_dir/.ai/bin/$TRIPLE"
+    mkdir -p "$bundle_dir/.ryeos/bin/$TRIPLE"
   done
 }
 
@@ -515,6 +545,25 @@ if [[ -n "$CRATES_OVERRIDE" ]]; then
       (( present == 1 )) || pkgs+=("$required")
     done
   fi
+fi
+if (( RETAIN_PAYLOADS == 1 )); then
+  pkgs=()
+fi
+
+# With --payloads-only the policy-reader rule above has already run over the
+# whole selection; dropping the readers that own no payload leaves every
+# published reader built from one source.
+if (( PAYLOADS_ONLY == 1 )); then
+  payload_owners="$(staged_payload_records_for_set | cut -f3 | sort -u)"
+  kept=()
+  for p in "${pkgs[@]}"; do
+    if grep -Fxq -- "$p" <<<"$payload_owners"; then
+      kept+=("$p")
+    else
+      ryeos_term_info "payloads only: not building $p (owns no payload in $BUNDLE_SET)"
+    fi
+  done
+  pkgs=("${kept[@]}")
 fi
 
 # Publication builds must use the reviewed lockfile. A required resolution
@@ -734,12 +783,12 @@ ryeos_term_update "installing exact bundle payload closure" "$BUNDLE_SET"
 while IFS=$'\t' read -r payload_bundle payload_binary _payload_package _payload_class; do
   install -Dm755 \
     "$PAYLOAD_STAGE/$payload_bundle/$payload_binary" \
-    "$ROOT/bundles/$payload_bundle/.ai/bin/$TRIPLE/$payload_binary"
+    "$ROOT/bundles/$payload_bundle/.ryeos/bin/$TRIPLE/$payload_binary"
 done < <(staged_payload_records_for_set)
 while IFS=$'\t' read -r shared_bundle shared_binary; do
   install -Dm755 \
     "$PAYLOAD_STAGE/$shared_bundle/$shared_binary" \
-    "$ROOT/bundles/$shared_bundle/.ai/bin/$TRIPLE/$shared_binary"
+    "$ROOT/bundles/$shared_bundle/.ryeos/bin/$TRIPLE/$shared_binary"
 done < <(shared_payload_tool records --bundle-set "$BUNDLE_SET")
 
 # ── Publish ──────────────────────────────────────────────────────────
@@ -755,9 +804,9 @@ write_seed_trust_doc
 # a lifecycle-local CLI verb on `next` and would otherwise route through a
 # daemon/initialized-node dispatch path during Docker builds.
 SIGN_APP_ROOT="$(mktemp -d)"
-mkdir -p "$SIGN_APP_ROOT/.ai/node/operator/signing"
-cp "$KEY" "$SIGN_APP_ROOT/.ai/node/operator/signing/private_key.pem"
-chmod 0600 "$SIGN_APP_ROOT/.ai/node/operator/signing/private_key.pem"
+mkdir -p "$SIGN_APP_ROOT/.ryeos/node/operator/signing"
+cp "$KEY" "$SIGN_APP_ROOT/.ryeos/node/operator/signing/private_key.pem"
+chmod 0600 "$SIGN_APP_ROOT/.ryeos/node/operator/signing/private_key.pem"
 
 ryeos_term_update "publishing core bundle" "signed manifests"
 RYEOS_APP_ROOT="$SIGN_APP_ROOT" "$PAYLOAD_STAGE/core/ryeos-core-tools" build "$CORE" \

@@ -503,7 +503,7 @@ fn plant_portable_worker_with_protocol(
         "portable fixture selected an unknown session protocol"
     );
     common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
-    let bundle_root = state_path.join(".ai/bundles/handoff-portable-fixture");
+    let bundle_root = state_path.join(".ryeos/bundles/handoff-portable-fixture");
     common::fast_fixture::install_signed_bundle_binary(
         &bundle_root,
         "handoff-portable-worker",
@@ -511,7 +511,7 @@ fn plant_portable_worker_with_protocol(
         &fixture.publisher,
     )?;
     let source = portable_worker_source()?;
-    let source_root = bundle_root.join(".ai/workers/handoff-fixture/lib/portable");
+    let source_root = bundle_root.join(".ryeos/workers/handoff-fixture/lib/portable");
     for (path, bytes) in &source {
         let destination = source_root.join(path);
         std::fs::create_dir_all(destination.parent().context("source path has no parent")?)?;
@@ -543,7 +543,7 @@ config:
 "#,
         source_directory_digest(&source)?,
     );
-    let worker_path = bundle_root.join(".ai/workers/handoff-fixture/portable.yaml");
+    let worker_path = bundle_root.join(".ryeos/workers/handoff-fixture/portable.yaml");
     std::fs::create_dir_all(worker_path.parent().context("worker path has no parent")?)?;
     std::fs::write(
         worker_path,
@@ -586,7 +586,7 @@ requires:
       - ryeos.runtime.dedicated_session.terminate
 "#
     );
-    let execution_path = bundle_root.join(".ai/worker-executions/handoff-fixture/session.yaml");
+    let execution_path = bundle_root.join(".ryeos/worker-executions/handoff-fixture/session.yaml");
     std::fs::create_dir_all(
         execution_path
             .parent()
@@ -670,7 +670,7 @@ fn portable_worker_script_with_contact_marker() -> Result<Vec<u8>> {
 /// mutation of the node policy used by the other portable handoff tests.
 #[cfg(feature = "crash-qualification-test-support")]
 fn opt_in_trusted_portable_session(state_path: &Path, node: &SigningKey) -> Result<()> {
-    let policy_path = state_path.join(".ai/node/policies/isolation.yaml");
+    let policy_path = state_path.join(".ryeos/node/policies/isolation.yaml");
     let signed = std::fs::read_to_string(&policy_path)?;
     let header = signed
         .lines()
@@ -828,6 +828,70 @@ fn daemon_identity(state_path: &Path) -> Result<NodeIdentity> {
 /// Open a stopped daemon's node Store through the native test gate. The
 /// owner dereferences to the Store, closes it when dropped and stays on the
 /// opening thread.
+/// The adopted successor is attested once, by the node that runs it: its
+/// `job_attested` is signed by the target's node key and carries the target's
+/// own admitted policy generation, not the source's, and the completed
+/// handoff's retry adds no second attestation.
+fn assert_adopted_successor_attested_by_target(
+    handoff: &RealPortableHandoff,
+    target_store: &TestStateStore,
+    successor_id: &str,
+) -> Result<()> {
+    let attested = target_store
+        .latest_thread_events(successor_id, 256)?
+        .into_iter()
+        .filter(|event| event.event_type == ryeos_state::event_types::JOB_ATTESTED)
+        .count();
+    anyhow::ensure!(
+        attested == 1,
+        "the adopted successor carries {attested} job_attested events on the target, not one"
+    );
+    let record = target_store
+        .job_attestation_record(successor_id)?
+        .context("the adopted successor carries no attestation on the target")?;
+    let target_fingerprint =
+        lillux::signature::compute_fingerprint(&target_node_signing_key().verifying_key());
+    anyhow::ensure!(
+        record.attestation.issuer == format!("fp:{target_fingerprint}"),
+        "the adopted successor's attestation is issued by {}, not the target",
+        record.attestation.issuer
+    );
+    let target_policy = ryeos_node_runtime::node_policy::generation::load_policy_generation(
+        &handoff.target.state_path,
+        &ryeos_engine::trust::TrustStore::load_node_registry(&handoff.target.state_path)?,
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+    )?;
+    let evidence_generation = record.attestation.evidence["node_policy_generation_digest"]
+        .as_str()
+        .context("the attestation names no policy generation")?
+        .to_owned();
+    anyhow::ensure!(
+        evidence_generation == format!("sha256:{}", target_policy.digest()),
+        "the adopted successor's attestation carries policy generation {evidence_generation}, \
+         not the target's own sha256:{}",
+        target_policy.digest()
+    );
+    let report = ryeos_state::job_attestation::verify_job_attestation(
+        &record.attestation,
+        &target_node_signing_key().verifying_key(),
+        Some(&target_fingerprint),
+        &ryeos_state::job_attestation::JobRecordFacts {
+            thread_id: record.thread_id.clone(),
+            chain_root_id: record.chain_root_id.clone(),
+            item_ref: record.item_ref.clone(),
+            requested_by: record.requested_by.clone(),
+            backend_kind: record.backend_kind,
+            admitted_launch_capsule_hash: record.admitted_launch_capsule_hash.clone(),
+            node_policy_generation_digest: Some(evidence_generation),
+        },
+    );
+    anyhow::ensure!(
+        report.verified(),
+        "the adopted successor's attestation does not verify against the target: {report:?}"
+    );
+    Ok(())
+}
+
 fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
     open_daemon_state_with_trusted_nodes(state_path, &[])
 }
@@ -4280,9 +4344,9 @@ async fn start_real_portable_handoff_with(
     source_environment: &[(&str, &str)],
 ) -> Result<(RealPortableHandoff, Option<HandoffCrashGate>)> {
     let project = common::process_scopes::tempdir()?;
-    std::fs::create_dir_all(project.path().join(".ai"))?;
+    std::fs::create_dir_all(project.path().join(".ryeos"))?;
     std::fs::write(
-        project.path().join(".ai/manifest.yaml"),
+        project.path().join(".ryeos/manifest.yaml"),
         b"name: portable-handoff\n",
     )?;
     std::fs::write(
@@ -5388,6 +5452,7 @@ async fn real_portable_worker_completes_cross_site_handoff_on_qualified_host() -
     // later operator-grant revocation fences runnable recovery and private
     // credential state; it cannot erase historical terminal testimony.
     let target_store = open_daemon_state(&handoff.target.state_path)?;
+    assert_adopted_successor_attested_by_target(&handoff, &target_store, &successor_id)?;
     let receipt = target_store
         .worker_handoff_adoption_receipt(&operation_id)?
         .context("completed handoff retained no adoption receipt")?;
@@ -7374,7 +7439,7 @@ async fn portable_worker_fixture_launches_and_binds_a_real_hosted_session() -> R
 async fn portable_worker_fixture_launches_and_binds_a_real_hosted_session_on_qualified_host()
 -> Result<()> {
     let project = common::process_scopes::tempdir()?;
-    std::fs::create_dir_all(project.path().join(".ai"))?;
+    std::fs::create_dir_all(project.path().join(".ryeos"))?;
     std::fs::write(
         project.path().join("fixture.txt"),
         b"portable handoff fixture\n",
@@ -7545,7 +7610,7 @@ async fn settled_portable_command_lost_ack_replays_after_real_daemon_restart_on_
     const COMMAND_KEY: &str = "portable-lost-ack-session-start";
 
     let project = common::process_scopes::tempdir()?;
-    std::fs::create_dir_all(project.path().join(".ai"))?;
+    std::fs::create_dir_all(project.path().join(".ryeos"))?;
     std::fs::write(project.path().join("fixture.txt"), b"lost-ack fixture\n")?;
     let (mut cut_gate, mut cut_child) = DedicatedCommandCutGate::pair(COMMAND_KEY)?;
     let contact_marked_worker = portable_worker_script_with_contact_marker()?;

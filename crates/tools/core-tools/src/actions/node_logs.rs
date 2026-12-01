@@ -68,7 +68,7 @@ fn tail(path: PathBuf, n: usize) -> LogStream {
     }
 }
 
-/// Read the node's logs from `<app_root>/.ai/state/`, returning the last
+/// Read the node's logs from `<app_root>/.ryeos/state/`, returning the last
 /// `lines` lines of `trace-events.ndjson` and `ryeosd-start.stderr.log`.
 pub fn read_node_logs(app_root: &Path, lines: usize) -> NodeLogsReport {
     let state = app_root.join(ryeos_engine::AI_DIR).join("state");
@@ -86,7 +86,7 @@ mod tests {
     #[test]
     fn tails_present_and_absent_logs() {
         let tmp = tempfile::tempdir().unwrap();
-        let state = tmp.path().join(".ai/state");
+        let state = tmp.path().join(".ryeos/state");
         std::fs::create_dir_all(&state).unwrap();
         let body: String = (1..=10).map(|i| format!("line{i}\n")).collect();
         std::fs::write(state.join("trace-events.ndjson"), body).unwrap();
