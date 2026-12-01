@@ -1080,36 +1080,9 @@ pub(crate) fn admit_or_verify_prepared_sessions(
 pub(crate) fn classify_prepared_session_admission_error(
     error: &anyhow::Error,
 ) -> Option<crate::dispatch_error::DispatchError> {
-    if let Some(quarantined) = super::external_content::classify_quarantined_large_object(error) {
-        return Some(quarantined);
-    }
-    if let Some(absent) = error.downcast_ref::<
-        ryeos_app::external_content_admission::ExternalContentProjectIdentityAbsent,
-    >() {
-        return Some(
-            crate::dispatch_error::DispatchError::LaunchResourceNotFound {
-                code: ryeos_app::external_content_admission::ExternalContentProjectIdentityAbsent::CODE
-                    .to_owned(),
-                message: absent.to_string(),
-                binding: Some(absent.consumer_ref.clone()),
-            },
-        );
-    }
-    let unavailable = error
-        .downcast_ref::<ryeos_app::external_content_admission::ExternalContentBindingUnavailable>(
-    )?;
-    Some(
-        crate::dispatch_error::DispatchError::LaunchResourceNotFound {
-            code: "external_content_binding_unavailable".to_owned(),
-            message: format!(
-                "no active operator binding for manifest {} and consumer {}; {}",
-                unavailable.manifest_hash,
-                unavailable.consumer_ref,
-                unavailable.fix()
-            ),
-            binding: Some(unavailable.consumer_ref.clone()),
-        },
-    )
+    // The shared launch classifier also keeps the content binding refusals
+    // typed, so a session admission names the same code a launch does.
+    super::external_content::classify_quarantined_large_object(error)
 }
 
 /// Project the preparer-selected dependencies through current read-side
@@ -5766,14 +5739,13 @@ mod tests {
         )
         .context("admit prepared content dependency");
         let dispatch = classify_prepared_session_admission_error(&error).unwrap();
+        assert_eq!(dispatch.code(), "external_content_binding_unavailable");
         assert!(matches!(
             dispatch,
-            crate::dispatch_error::DispatchError::LaunchResourceNotFound {
-                ref code,
+            crate::dispatch_error::DispatchError::LaunchContentBindingRefused {
                 ref binding,
                 ..
-            } if code == "external_content_binding_unavailable"
-                && binding.as_deref() == Some("worker:fixture/exact")
+            } if binding.as_deref() == Some("worker:fixture/exact")
         ));
     }
 
