@@ -17,13 +17,13 @@ mod rust_source_text;
 /// after a test module counts). The seventh is a substring of the third, as the
 /// scan counts text.
 const EXPECTED: &[(&str, usize)] = &[
-    ("require_admitted_operator(", 109),
+    ("require_admitted_operator(", 110),
     ("require_admitted_operator_or_this_node(", 1),
     ("disclosure_class_for(", 12),
     ("admitted_operator_authority_digest(", 11),
     ("admitted_operator_authority_for_principal(", 10),
     ("admitted_binding_owner_authority_for_principal(", 1),
-    ("retained_admitted_operator_authority(", 5),
+    ("retained_admitted_operator_authority(", 6),
     ("retained_admitted_operator_authority_digest(", 1),
 ];
 
@@ -42,12 +42,15 @@ struct Caller {
 /// `EXPECTED` is in exactly one row, and every file in a row calls one.
 const CALLERS: &[Caller] = &[
     Caller {
-        files: &[
-            "crates/bin/daemon/src/uds/server/dedicated_sessions.rs",
-            "crates/bin/daemon/src/uds/server/workload_client.rs",
-        ],
+        files: &["crates/bin/daemon/src/uds/server/dedicated_sessions.rs"],
         class: "DURABLE-OP / ACT",
-        unlocks: "the start of a dedicated session pins the retained operator digest; the boot-time operator check",
+        unlocks: "the start of a dedicated session pins the retained operator digest; a live worker session (project_mode live) writes the person's checkout directly, so it opens only for the node's admitted operator key, judged by the key against its current node-signed grant (never by item data) before any secret, claim, workspace or worker exists",
+        test: "none yet: a_non_operator_key_cannot_open_a_live_session (crates/bin/daemon/tests/worker_live_session_e2e.rs) is the test that fails if the live call is removed, and it is not built",
+    },
+    Caller {
+        files: &["crates/bin/daemon/src/uds/server/workload_client.rs"],
+        class: "ACT",
+        unlocks: "the boot-time operator check",
         test: "none",
     },
     Caller {

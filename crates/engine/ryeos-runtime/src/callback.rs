@@ -821,6 +821,65 @@ pub const RESERVED_CONTROL_KEYS: &[&str] = &[
     PARAM_RUN_TIMEOUT,
 ];
 
+/// Closed set of mechanical project modes a signed worker execution selects.
+///
+/// - `pinned_cow`: the worker writes a private copy-on-write generation of
+///   the project, and its result is retained for a later decision.
+/// - `projectless`: the worker gets an empty scratch workspace and no project.
+/// - `live`: the worker writes the operator's own checkout directly. RyeOS
+///   pins no base, retains no candidate and does not measure the changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerProjectMode {
+    PinnedCow,
+    Projectless,
+    Live,
+}
+
+impl WorkerProjectMode {
+    /// Every admitted `project_mode` value, in canonical order.
+    pub const ALL: [Self; 3] = [Self::PinnedCow, Self::Projectless, Self::Live];
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "pinned_cow" => Some(Self::PinnedCow),
+            "projectless" => Some(Self::Projectless),
+            "live" => Some(Self::Live),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PinnedCow => "pinned_cow",
+            Self::Projectless => "projectless",
+            Self::Live => "live",
+        }
+    }
+
+    /// The single `required_terminal_publication` value this mode admits.
+    /// A pinned worker retains its result; a projectless worker has nothing
+    /// to publish and accepts `any`; a live worker's edits are already in the
+    /// checkout, so nothing is published at all (`none`).
+    pub fn required_terminal_publication(self) -> &'static str {
+        match self {
+            Self::PinnedCow => "retain_result",
+            Self::Projectless => "any",
+            Self::Live => "none",
+        }
+    }
+
+    pub fn admits_terminal_publication(self, publication: &str) -> bool {
+        publication == self.required_terminal_publication()
+    }
+
+    /// Whether the mode retains a private candidate that a later decision
+    /// reviews. Only a pinned worker does.
+    pub fn candidate_required(self) -> bool {
+        matches!(self, Self::PinnedCow)
+    }
+}
+
 /// Request to bind one already-admitted exclusive subprocess dependency to
 /// the calling runtime's durable root and workspace. Integration-specific
 /// runtimes name the dependency and environment slots; the daemon derives all
@@ -839,7 +898,10 @@ pub struct DedicatedSessionStartRequest {
     pub allowed_effect_classes: Vec<String>,
     pub credential_home_env: String,
     pub workspace_env: String,
-    pub require_pinned_cow: bool,
+    /// Signed project mode of the worker execution. Each mode admits exactly
+    /// one terminal-publication pairing; see
+    /// [`WorkerProjectMode::admits_terminal_publication`].
+    pub project_mode: WorkerProjectMode,
     pub required_terminal_publication: String,
     /// Signed root policy for the captured candidate. Interactive sessions
     /// wait for an owner decision; bounded turns become terminal only after

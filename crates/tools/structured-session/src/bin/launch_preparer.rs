@@ -380,7 +380,7 @@ fn validate_execution_config(
         "allowed_effect_classes",
         "credential_home_env",
         "workspace_env",
-        "require_pinned_cow",
+        "project_mode",
         "required_terminal_publication",
         "max_lifetime_seconds",
         "recover_upstream_session",
@@ -443,9 +443,17 @@ fn validate_execution_config(
             "worker and environment selectors must be required-nullable strings",
         ));
     }
-    let require_pinned_cow = object
-        .get("require_pinned_cow")
-        .and_then(serde_json::Value::as_bool);
+    // A closed set: the loader refuses any value it does not name.
+    let project_mode = object
+        .get("project_mode")
+        .and_then(serde_json::Value::as_str)
+        .and_then(ryeos_runtime::callback::WorkerProjectMode::parse)
+        .ok_or_else(|| {
+            wire_error(
+                "worker_execution_project_mode_invalid",
+                "worker execution project_mode must be pinned_cow, projectless or live",
+            )
+        })?;
     let required_terminal_publication = object
         .get("required_terminal_publication")
         .and_then(serde_json::Value::as_str);
@@ -461,14 +469,11 @@ fn validate_execution_config(
         object
             .get("required_terminal_publication")
             .and_then(serde_json::Value::as_str),
-        Some("retain_result" | "any")
+        Some("retain_result" | "any" | "none")
     ) || object
         .get("max_lifetime_seconds")
         .and_then(serde_json::Value::as_u64)
         .is_none_or(|seconds| seconds == 0)
-        || !object
-            .get("require_pinned_cow")
-            .is_some_and(serde_json::Value::is_boolean)
         || !object
             .get("recover_upstream_session")
             .is_some_and(serde_json::Value::is_boolean)
@@ -486,7 +491,7 @@ fn validate_execution_config(
     match (&mode, candidate_disposition) {
         (WorkerExecutionMode::Session, "owner_decision") => {}
         (WorkerExecutionMode::BoundedTurn, "retained_for_review")
-            if require_pinned_cow == Some(true)
+            if project_mode == ryeos_runtime::callback::WorkerProjectMode::PinnedCow
                 && required_terminal_publication == Some("retain_result")
                 && object
                     .get("recover_upstream_session")
@@ -503,15 +508,7 @@ fn validate_execution_config(
             ));
         }
     }
-    if !matches!(
-        (require_pinned_cow, required_terminal_publication),
-        (Some(true), Some("retain_result")) | (Some(false), Some("any"))
-    ) {
-        return Err(wire_error(
-            "worker_execution_policy_invalid",
-            "pinned CoW worker execution requires retain_result; projectless execution requires any",
-        ));
-    }
+    validate_project_mode_pairing(project_mode, required_terminal_publication)?;
     let route_set = object
         .get("route_set")
         .and_then(serde_json::Value::as_str)
@@ -608,6 +605,25 @@ fn validate_execution_config(
         })?;
     }
     Ok(selection)
+}
+
+/// Each project mode admits exactly one terminal-publication pairing: a
+/// pinned worker retains its result, a projectless worker accepts `any`, and
+/// a live worker publishes nothing (`none`). The daemon enforces the same
+/// pairing again at session start.
+fn validate_project_mode_pairing(
+    project_mode: ryeos_runtime::callback::WorkerProjectMode,
+    required_terminal_publication: Option<&str>,
+) -> Result<(), LaunchPrepareError> {
+    if required_terminal_publication
+        .is_some_and(|publication| project_mode.admits_terminal_publication(publication))
+    {
+        return Ok(());
+    }
+    Err(wire_error(
+        "worker_execution_policy_invalid",
+        "pinned_cow worker execution requires retain_result; projectless requires any; live requires none",
+    ))
 }
 
 fn validate_execution_mode(
@@ -1293,7 +1309,7 @@ mod tests {
             "allowed_effect_classes": ["external_effect", "pure_read", "session_mutation"],
             "credential_home_env": "RYEOS_WORKLOAD_HOME",
             "workspace_env": "RYEOS_WORKSPACE",
-            "require_pinned_cow": true,
+            "project_mode": "pinned_cow",
             "required_terminal_publication": "retain_result",
             "max_lifetime_seconds": 86_400,
             "recover_upstream_session": true,
@@ -1777,14 +1793,14 @@ mod tests {
 
     #[test]
     fn rejects_cross_field_terminal_publication_expansion() {
-        for (pinned, publication) in [
-            (true, "any"),
-            (true, "discard"),
-            (true, "advance_head"),
-            (false, "retain_result"),
+        for (mode, publication) in [
+            ("pinned_cow", "discard"),
+            ("pinned_cow", "advance_head"),
+            ("projectless", "discard"),
+            ("live", "retain_current_head"),
         ] {
             let mut config = valid_config();
-            config["require_pinned_cow"] = serde_json::Value::Bool(pinned);
+            config["project_mode"] = serde_json::json!(mode);
             config["required_terminal_publication"] =
                 serde_json::Value::String(publication.to_owned());
             assert_eq!(
@@ -1792,6 +1808,77 @@ mod tests {
                 "worker_execution_policy_invalid"
             );
         }
+    }
+
+    #[test]
+    fn each_project_mode_admits_exactly_its_one_publication_pairing_at_load() {
+        use ryeos_runtime::callback::WorkerProjectMode;
+        for mode in WorkerProjectMode::ALL {
+            for publication in ["retain_result", "any", "none"] {
+                let mut config = valid_config();
+                config["project_mode"] = serde_json::json!(mode.as_str());
+                config["required_terminal_publication"] = serde_json::json!(publication);
+                let admitted = validate_execution_config(&config);
+                if publication == mode.required_terminal_publication() {
+                    assert!(admitted.is_ok(), "{mode:?} refused its own pairing");
+                } else {
+                    assert_eq!(
+                        admitted.unwrap_err().code,
+                        "worker_execution_policy_invalid",
+                        "{mode:?} admitted {publication}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_loader_refuses_an_unknown_or_absent_project_mode() {
+        for value in [
+            serde_json::json!("pinned"),
+            serde_json::json!("LIVE"),
+            serde_json::json!(true),
+            serde_json::Value::Null,
+        ] {
+            let mut config = valid_config();
+            config["project_mode"] = value;
+            assert_eq!(
+                validate_execution_config(&config).unwrap_err().code,
+                "worker_execution_project_mode_invalid"
+            );
+        }
+        let mut removed = valid_config();
+        removed.as_object_mut().unwrap().remove("project_mode");
+        assert_eq!(
+            validate_execution_config(&removed).unwrap_err().code,
+            "worker_execution_config_invalid"
+        );
+        let mut old_boolean = valid_config();
+        old_boolean.as_object_mut().unwrap().remove("project_mode");
+        old_boolean["require_pinned_cow"] = serde_json::json!(true);
+        assert_eq!(
+            validate_execution_config(&old_boolean).unwrap_err().code,
+            "worker_execution_config_invalid"
+        );
+    }
+
+    #[test]
+    fn a_live_worker_is_an_owner_decision_session_never_a_bounded_turn() {
+        let mut live = valid_config();
+        live["project_mode"] = serde_json::json!("live");
+        live["required_terminal_publication"] = serde_json::json!("none");
+        validate_execution_config(&live).unwrap();
+        live["candidate_disposition"] = serde_json::json!("retained_for_review");
+        live["mode"] = serde_json::json!({
+            "kind":"bounded_turn",
+            "session_start_route":"session.start",
+            "turn_start_route":"turn.start",
+            "max_uncontacted_attempts":3
+        });
+        assert_eq!(
+            validate_execution_config(&live).unwrap_err().code,
+            "worker_execution_policy_invalid"
+        );
     }
 
     #[test]

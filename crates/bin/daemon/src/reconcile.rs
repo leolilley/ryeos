@@ -1651,6 +1651,18 @@ async fn reconcile_active_threads_inner(
                 "terminal children whose links still carry an unreleased spend draw"
             );
         }
+        // A killed or crashed live writer leaves its checkout hold behind.
+        // A thread that is already terminal or gone releases it here; a
+        // thread finalized later in this pass releases it when it finalizes;
+        // a session still waiting to recover keeps it.
+        let released_holds = ryeos_app::live_checkout::reconcile_stranded_holds(state)
+            .context("release the live checkout holds of ended writers")?;
+        if released_holds != 0 {
+            tracing::warn!(
+                released = released_holds,
+                "released live checkout holds left by ended writers"
+            );
+        }
     }
     reconcile_abandoned_workspace_members(state)?;
     let blocked_workspace_operations =

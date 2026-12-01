@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T01:34:29Z:66e4e9720e18aa7053abbfe6bda0c086b15ef441289fa5a94787f628c52b762f:5rIAIAdG/8D5GjWxrcNdPG5vhb3LeCaZWXbO+CloYHhZSvHj/zdUdDuzgFTaI7BpT337CPrNVUBWwu9C0bHnDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:50:28Z:8b66393abfb734575cf95d1f559b488a5e6f7250d51188e810e919cdcd9a899c:VHRoHLSb49K9Gqm9+54TLj2W/ZRWyhShS17NBZ+7SgYBG03uStQsMSx6vrw7LVhLvqJbLIeHo/8q33dKV2QBCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: claude-code
 description: "Run one completion-fenced read-only Claude Code turn and retain its private candidate for owner review."
@@ -13,7 +13,7 @@ config:
     - session_mutation
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE
-  require_pinned_cow: true
+  project_mode: pinned_cow
   required_terminal_publication: retain_result
   max_lifetime_seconds: 14400
   recover_upstream_session: true

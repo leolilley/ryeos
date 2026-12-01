@@ -41,6 +41,7 @@ WORKER_EXECUTION_PATHS = (
     BUNDLE / ".ai/worker-executions/codex/login.yaml",
     BUNDLE / ".ai/worker-executions/codex/trusted-login.yaml",
     BUNDLE / ".ai/worker-executions/codex/session.yaml",
+    BUNDLE / ".ai/worker-executions/codex/session-live.yaml",
     BUNDLE / ".ai/worker-executions/codex/bounded-turn.yaml",
     BUNDLE / ".ai/worker-executions/codex/bounded-turn-recovery.yaml",
     BUNDLE / ".ai/worker-executions/codex/external-bounded-turn.yaml",
@@ -941,6 +942,34 @@ class CodexContractTests(unittest.TestCase):
                         ),
                         path.stem == "bounded-turn-recovery",
                     )
+
+    def test_each_worker_profile_pairs_its_project_mode_with_its_one_publication(self) -> None:
+        pairing = {"pinned_cow": "retain_result", "projectless": "any", "live": "none"}
+        expected_mode = {
+            "login": "projectless",
+            "trusted-login": "projectless",
+            "session-live": "live",
+        }
+        for path in WORKER_EXECUTION_PATHS:
+            with self.subTest(profile=path.stem):
+                config = yaml.safe_load(path.read_text(encoding="utf-8"))["config"]
+                self.assertNotIn("require_pinned_cow", config)
+                mode = config["project_mode"]
+                self.assertEqual(mode, expected_mode.get(path.stem, "pinned_cow"))
+                self.assertEqual(config["required_terminal_publication"], pairing[mode])
+
+    def test_the_live_session_differs_from_the_pinned_session_only_in_its_project_mode(self) -> None:
+        pinned = yaml.safe_load(
+            (BUNDLE / ".ai/worker-executions/codex/session.yaml").read_text(encoding="utf-8")
+        )
+        live = yaml.safe_load(
+            (BUNDLE / ".ai/worker-executions/codex/session-live.yaml").read_text(encoding="utf-8")
+        )
+        for document in (pinned, live):
+            document.pop("description")
+            document["config"].pop("project_mode")
+            document["config"].pop("required_terminal_publication")
+        self.assertEqual(pinned, live)
 
     def test_external_authoring_turn_fits_a_remote_lease(self) -> None:
         execution = yaml.safe_load(

@@ -1,8 +1,8 @@
-<!-- ryeos:signed:2026-11-30T20:28:26Z:fdf8e9a178e086fac9bb75505b3f0f86b6a26bf40ac0bd781c918b0bb7c30ca5:FkC3fBYXaHw4UL0faw0H0S0FV+W56xHItXvCBsc2SHYKPW3FOehvUys2qKGw6ANqvd0tkrM6OJIlXxLeVx4aDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T04:50:28Z:bdd8d2f849f83014f25f1be041412cc522bd522c59a765e613957f0893443495:regnwHQloa/UHJefRmQrn5opijPhB5jb5davp4qAYIDUTqsuEg8WF4+kiTN9xcQa5TuowN8B3yMSaS4cmCVvCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
-version: "3.8.0"
+version: "3.9.0"
 description: >
   Complete reference for the ryeos CLI: local lifecycle verbs, local
   operator verbs, daemon-backed verbs, aliases, and arguments.
@@ -355,6 +355,10 @@ The fix, named exactly in each row and refusal, is
 `ryeos node external-execution retire <section>/<id>` on the stopped node, then
 compose the binding again. Recompose skips and lists each stale id with this
 cure; see [`retire`](#ryeos-node-external-execution-retire).
+
+Operator note for the live checkout lock cut, epoch 153.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 149 --schema-cut-to 153` on its next upgrade. The runtime store gains the `live_checkout_lock` table: one row per holder of a live checkout, so a live worker session, a live read-write run and `project/apply-published` never write one checkout at the same time. A conflicting writer is refused with `live_checkout_held`.
 
 Operator note for the live root identity cut, epoch 149.
 

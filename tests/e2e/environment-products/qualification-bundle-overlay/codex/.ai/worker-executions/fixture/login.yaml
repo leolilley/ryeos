@@ -9,7 +9,7 @@ config:
   allowed_effect_classes: [credential_read, credential_write, pure_read]
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE
-  require_pinned_cow: false
+  project_mode: projectless
   required_terminal_publication: any
   max_lifetime_seconds: 300
   recover_upstream_session: false

@@ -414,7 +414,7 @@ config:
   allowed_effect_classes: [pure_read, session_mutation]
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE
-  require_pinned_cow: true
+  project_mode: pinned_cow
   required_terminal_publication: retain_result
   max_lifetime_seconds: 3600
   recover_upstream_session: true

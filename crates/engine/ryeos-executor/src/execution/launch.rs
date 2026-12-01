@@ -6140,6 +6140,30 @@ async fn prepare_managed_launch_authority_in_mode(
             )
             .map_err(BuildAndLaunchError::Internal)?,
         };
+        // A root that writes a live checkout holds it shared for its
+        // lifetime, so it never writes alongside a live worker session (which
+        // holds it exclusive). A held checkout refuses the launch, typed, before
+        // the process exists. A child runs under its root's hold. Finalizing
+        // the thread releases the hold; a resumed launch takes it again.
+        if matches!(
+            params.provenance.project_source(),
+            ryeos_app::execution_provenance::ProjectSourceKind::LiveFs
+        ) && !params.provenance.is_borrowed_child()
+            && project_authority.live_access().is_some_and(|authority| {
+                authority.access == ryeos_state::objects::LiveProjectAccess::ReadWrite
+            })
+        {
+            let canonical_root = project_authority
+                .authorized_live_read_root()
+                .map_err(BuildAndLaunchError::Internal)?;
+            ryeos_app::live_checkout::hold_for_thread(
+                params.state,
+                &ryeos_app::live_checkout::checkout_key(params.state, canonical_root),
+                thread_id,
+                ryeos_app::runtime_db::LiveCheckoutLockMode::Shared,
+            )
+            .map_err(BuildAndLaunchError::Internal)?;
+        }
         metadata = metadata
             .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime)
             .with_admitted_artifact_identity(admitted_artifact_identity)

@@ -195,6 +195,59 @@ const PINNED_MARKER_LINES: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// Production files that call `admit_live_project_path(` directly (not
+/// through the handler wrapper), each with its call chain: who supplies the
+/// key and the path, and what the admitted pinned directory becomes. A new
+/// direct caller trips the guard until it is named here with its chain.
+const DIRECT_ADMISSION_CALLERS: &[(&str, &str)] = &[
+    (
+        "crates/bin/daemon/src/scheduler_impl.rs",
+        "schedule fire: the registered schedule's stored root is admitted again for the registering key, operator only if it is the configured local operator",
+    ),
+    (
+        "crates/bin/daemon/src/uds/server/dedicated_sessions.rs",
+        "UDS dedicated_session.start (project_mode live) -> start -> admit_live_session_checkout: after require_admitted_operator by the session key and the live-write check, the root's admitted live checkout is admitted again for that key (operator); the returned pinned directory is carried in AdmittedLiveSessionCheckout to start_live_session as the session's workspace root, never re-derived from the path",
+    ),
+    (
+        "crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs",
+        "/execute: the request body's project_path for a live source, for the calling key",
+    ),
+    (
+        "crates/daemon/ryeos-app/src/live_project_path.rs",
+        "the definition, and admit_handler_live_path, which admits for a handler's own key",
+    ),
+    (
+        "crates/engine/ryeos-executor/src/execution/runner.rs",
+        "resume: a stored record's live root is admitted again for its requesting key",
+    ),
+];
+
+#[test]
+fn the_direct_admission_callers_are_exactly_the_listed_call_chains() {
+    let root = ryeos_engine::test_support::workspace_root();
+    let mut files = Vec::new();
+    workspace_files(&root, &root.join("crates"), &mut files);
+    let mut callers = std::collections::BTreeSet::new();
+    for file in &files {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        let body = non_test_text(&file.to_string_lossy(), &text);
+        if body.contains("admit_live_project_path(") {
+            callers.insert(file.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    let listed: std::collections::BTreeSet<String> = DIRECT_ADMISSION_CALLERS
+        .iter()
+        .map(|(path, chain)| {
+            assert!(!chain.trim().is_empty(), "{path} has no call chain");
+            (*path).to_owned()
+        })
+        .collect();
+    assert_eq!(
+        callers, listed,
+        "the direct callers of admit_live_project_path changed; name each with its call chain"
+    );
+}
+
 /// Production files that call `root_live_fs(`, which is where a live path
 /// becomes a provenance. Each is a must-admit site, a route-authored site
 /// (literal path checked when the route loads), the session-pinned UI

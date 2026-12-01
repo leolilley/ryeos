@@ -893,6 +893,20 @@ impl StateStore {
                 "failed to settle the terminal child's link; reconcile will retry"
             );
         }
+        // A terminal thread writes nothing more, so any live checkout it held
+        // (a session's exclusive hold, a live run's shared one) is released
+        // here. As above, a failure is logged and startup reconcile releases
+        // the hold of a terminal thread.
+        if let Err(error) = g
+            .runtime_db
+            .release_live_checkout_locks_of_thread(thread_id)
+        {
+            tracing::warn!(
+                thread_id = %thread_id,
+                error = %error,
+                "failed to release the terminal thread's live checkout hold; reconcile will retry"
+            );
+        }
 
         Ok((
             persisted_from_append(&result, &events_to_append)?,

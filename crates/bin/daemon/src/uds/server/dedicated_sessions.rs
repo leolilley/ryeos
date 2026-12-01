@@ -20,7 +20,7 @@ use ryeos_runtime::authorizer::AuthorizationPolicy;
 use ryeos_runtime::callback::{
     DedicatedSessionBoundedBudgetDimension, DedicatedSessionBoundedOutcome,
     DedicatedSessionCommandObservationRequest, DedicatedSessionCommandRequest,
-    DedicatedSessionStartRequest, HostedCommandCompletionFence,
+    DedicatedSessionStartRequest, HostedCommandCompletionFence, WorkerProjectMode,
 };
 
 const START_CAPABILITY: &str = "ryeos.runtime.dedicated_session.start";
@@ -1084,6 +1084,125 @@ fn validate_worker_terminal_publication(
     }
 }
 
+/// Each signed project mode admits exactly one terminal-publication pairing:
+/// `pinned_cow` retains its result, `projectless` accepts `any`, and `live`
+/// publishes nothing (`none`), since its edits are already in the checkout.
+fn validate_project_mode_pairing(
+    project_mode: WorkerProjectMode,
+    required_terminal_publication: &str,
+) -> Result<()> {
+    if !project_mode.admits_terminal_publication(required_terminal_publication) {
+        bail!(
+            "{} worker execution requires {} terminal publication",
+            project_mode.as_str(),
+            project_mode.required_terminal_publication()
+        );
+    }
+    Ok(())
+}
+
+/// A live session's checkout, admitted for the session's key and held
+/// exclusive for the session's thread.
+struct AdmittedLiveSessionCheckout {
+    /// The directory admission opened and checked. It is the session's
+    /// workspace root, passed on as this value and never re-derived from a
+    /// path.
+    directory: lillux::PinnedDirectory,
+    canonical: PathBuf,
+}
+
+/// Admit the checkout of a live worker session, before any effect.
+///
+/// 1. The session's key is the node's admitted operator, judged by the key
+///    against its current node-signed grant, never by item data.
+/// 2. The root's effective capabilities hold live write.
+/// 3. The root's live checkout is admitted again for that key by
+///    `admit_live_project_path`; the pinned directory it returns is the
+///    workspace root and must be the root the launch admitted.
+/// 4. The checkout is held exclusive for the session's thread: a second live
+///    session, or a live run that is not this session's own root, refuses it
+///    typed `live_checkout_held`.
+fn admit_live_session_checkout(
+    state: &AppState,
+    cap: &CallbackCapability,
+    owner: &str,
+    origin_site_id: &str,
+    thread_id: &str,
+) -> Result<AdmittedLiveSessionCheckout> {
+    let authority = ryeos_app::operator_authority::retained_admitted_operator_authority(
+        state,
+        owner,
+        origin_site_id,
+    )
+    .context("a live worker session's key no longer has admitted authority")?;
+    ryeos_app::operator_authority::require_admitted_operator(state, &authority.handler_context())
+        .map_err(|_| {
+        anyhow!(
+            "live_session_requires_operator: a live worker session runs only for the node's \
+                 admitted operator key"
+        )
+    })?;
+    ryeos_app::execution_policy::authorize_live_project_access(
+        state.authorizer.as_ref(),
+        &cap.effective_caps,
+        ryeos_app::execution_policy::LiveAccess::ReadWrite,
+    )
+    .map_err(|_| {
+        anyhow!(
+            "live_session_requires_live_write: a live worker session requires capability `{}`",
+            ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
+        )
+    })?;
+    let launched_root = cap
+        .provenance
+        .project_authority()
+        .project_root_projection()
+        .ok_or_else(|| anyhow!("a live worker session root has no live checkout"))?
+        .to_path_buf();
+    let admitted =
+        ryeos_app::live_project_path::admit_live_project_path(state, owner, true, &launched_root)
+            .map_err(|refusal| anyhow!("{refusal}"))?;
+    if admitted.canonical != launched_root {
+        bail!("a live worker session's checkout differs from the root the launch admitted");
+    }
+    ryeos_app::live_checkout::hold_for_thread(
+        state,
+        &ryeos_app::live_checkout::checkout_key(state, &admitted.canonical),
+        thread_id,
+        ryeos_app::runtime_db::LiveCheckoutLockMode::Exclusive,
+    )?;
+    Ok(AdmittedLiveSessionCheckout {
+        directory: admitted.directory,
+        canonical: admitted.canonical,
+    })
+}
+
+/// Start a live worker session on its admitted checkout.
+///
+/// The exclusive worker launcher binds only a daemon-created runtime
+/// workspace (a journal-bound view, destroyed or captured when the session
+/// ends). A live checkout is neither: it must be bound through the
+/// descriptor-rooted live view and must survive the session untouched by any
+/// capture or removal. Until that binding exists, the admitted session is
+/// refused here, before any secret, claim, workspace or worker exists. The
+/// exclusive hold is kept by the root and released when the root ends.
+fn start_live_session(
+    _state: &AppState,
+    _request: &DedicatedSessionStartRequest,
+    admitted: AdmittedLiveSessionCheckout,
+) -> Result<Value> {
+    let AdmittedLiveSessionCheckout {
+        directory,
+        canonical,
+    } = admitted;
+    directory.ensure_path_binding()?;
+    bail!(
+        "live_session_workspace_unavailable: the checkout {} was admitted and is held for this \
+         session, but this node cannot yet bind a live checkout as a worker workspace",
+        canonical.display()
+    )
+}
+
 fn validate_runtime_termination(request: &DedicatedSessionTerminateParams) -> Result<()> {
     match (
         request.reason.as_str(),
@@ -1197,30 +1316,40 @@ pub(super) async fn start(
     if request.credential_home_env == request.workspace_env {
         bail!("credential-home and workspace environment slots must be distinct");
     }
+    // The signed project mode admits exactly one publication pairing. The
+    // launch preparer judged it at load; it is judged again here, at start.
+    validate_project_mode_pairing(request.project_mode, &request.required_terminal_publication)?;
     let mut pinned_terminal_publication = None;
-    if request.require_pinned_cow {
-        if request.required_terminal_publication != "retain_result" {
-            bail!("pinned CoW worker execution requires retain_result terminal publication");
+    match request.project_mode {
+        WorkerProjectMode::PinnedCow => {
+            use ryeos_state::objects::{ExecutionProjectAuthority, PinnedProjectRealization};
+            let ExecutionProjectAuthority::PinnedGeneration { realization, .. } =
+                cap.provenance.project_authority()
+            else {
+                bail!("dedicated-session launch requires pinned project authority");
+            };
+            let PinnedProjectRealization::Cow {
+                terminal_publication,
+            } = realization
+            else {
+                bail!("dedicated-session launch requires a private CoW realization");
+            };
+            pinned_terminal_publication = Some(terminal_publication);
         }
-        use ryeos_state::objects::{ExecutionProjectAuthority, PinnedProjectRealization};
-        let ExecutionProjectAuthority::PinnedGeneration { realization, .. } =
-            cap.provenance.project_authority()
-        else {
-            bail!("dedicated-session launch requires pinned project authority");
-        };
-        let PinnedProjectRealization::Cow {
-            terminal_publication,
-        } = realization
-        else {
-            bail!("dedicated-session launch requires a private CoW realization");
-        };
-        pinned_terminal_publication = Some(terminal_publication);
-    } else if request.required_terminal_publication != "any" {
-        bail!("projectless worker execution requires any terminal publication");
+        WorkerProjectMode::Projectless => {}
+        WorkerProjectMode::Live => {
+            if !matches!(
+                cap.provenance.project_source(),
+                ryeos_app::execution_provenance::ProjectSourceKind::LiveFs
+            ) || cap.provenance.is_borrowed_child()
+            {
+                bail!("a live worker session requires a live-project root");
+            }
+        }
     }
     let candidate_disposition = match request.candidate_disposition.as_str() {
         "owner_decision" => DedicatedCandidateDisposition::OwnerDecision,
-        "retained_for_review" if request.require_pinned_cow => {
+        "retained_for_review" if request.project_mode == WorkerProjectMode::PinnedCow => {
             DedicatedCandidateDisposition::RetainedForReview
         }
         _ => bail!("dedicated-session candidate disposition contradicts its project policy"),
@@ -1306,6 +1435,18 @@ pub(super) async fn start(
         &thread.origin_site_id,
     )
     .context("dedicated-session root owner no longer has exact admitted authority")?;
+    if request.project_mode == WorkerProjectMode::Live {
+        // Every live check runs before any secret, claim, lock on a
+        // credential profile, workspace or worker exists.
+        let admitted = admit_live_session_checkout(
+            state,
+            cap,
+            owner,
+            &thread.origin_site_id,
+            &request.thread_id,
+        )?;
+        return start_live_session(state, &request, admitted);
+    }
     let profile = state
         .state_store
         .credential_profile(&request.credential_profile_id)?
@@ -1406,7 +1547,7 @@ pub(super) async fn start(
                 .ok_or_else(|| anyhow!("dedicated workspace lost its original retained owner"))?;
             (workspace, lifeline)
         }
-        None if !request.require_pinned_cow && request.required_terminal_publication == "any" => {
+        None if request.project_mode == WorkerProjectMode::Projectless => {
             let claim = state
                 .state_store
                 .get_launch_claim(&request.thread_id)?
@@ -1425,7 +1566,7 @@ pub(super) async fn start(
     };
     match workspace.state {
         WorkspaceState::Ready => {}
-        WorkspaceState::Active if request.require_pinned_cow => {
+        WorkspaceState::Active if request.project_mode == WorkerProjectMode::PinnedCow => {
             let root_process_identity =
                 thread.runtime.process_identity.as_ref().ok_or_else(|| {
                     anyhow!("active dedicated workspace has no attached root process")
@@ -1571,7 +1712,7 @@ pub(super) async fn start(
                     owner_principal: owner,
                     admitted_capsule_hash: &capsule_hash,
                     workspace_id: &workspace.workspace_id,
-                    candidate_required: request.require_pinned_cow,
+                    candidate_required: request.project_mode.candidate_required(),
                     candidate_disposition: candidate_disposition.clone(),
                     credential_profile_id: &request.credential_profile_id,
                     credential_generation,
@@ -1594,7 +1735,7 @@ pub(super) async fn start(
                     owner_principal: owner,
                     admitted_capsule_hash: &capsule_hash,
                     workspace_id: &workspace.workspace_id,
-                    candidate_required: request.require_pinned_cow,
+                    candidate_required: request.project_mode.candidate_required(),
                     candidate_disposition: candidate_disposition.clone(),
                     credential_profile_id: &request.credential_profile_id,
                     credential_generation,
@@ -1615,7 +1756,7 @@ pub(super) async fn start(
                     owner_principal: owner,
                     admitted_capsule_hash: &capsule_hash,
                     workspace_id: &workspace.workspace_id,
-                    candidate_required: request.require_pinned_cow,
+                    candidate_required: request.project_mode.candidate_required(),
                     candidate_disposition: candidate_disposition.clone(),
                     credential_profile_id: &request.credential_profile_id,
                     credential_generation,
@@ -1633,7 +1774,7 @@ pub(super) async fn start(
                 owner_principal: owner,
                 admitted_capsule_hash: &capsule_hash,
                 workspace_id: &workspace.workspace_id,
-                candidate_required: request.require_pinned_cow,
+                candidate_required: request.project_mode.candidate_required(),
                 candidate_disposition,
                 credential_profile_id: &request.credential_profile_id,
                 credential_generation,
@@ -1832,8 +1973,9 @@ mod tests {
         ContinuationPredecessor, ContinuationSubject, DedicatedSessionTerminateParams,
         bounded_worker_failure_reason, classify_continuation_admission_error,
         judge_continuation_predecessor, require_callback_root,
-        require_subject_contract_matches_activation, validate_runtime_termination,
-        validate_structured_session_route_effect_contract, validate_worker_terminal_publication,
+        require_subject_contract_matches_activation, validate_project_mode_pairing,
+        validate_runtime_termination, validate_structured_session_route_effect_contract,
+        validate_worker_terminal_publication,
     };
     use ryeos_app::runtime_db::{
         CredentialActivation, DedicatedCandidateDisposition, DedicatedSessionRecord,
@@ -2178,6 +2320,66 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("enables upstream recovery"));
+    }
+
+    #[test]
+    fn each_project_mode_admits_exactly_its_one_publication_pairing_at_start() {
+        use ryeos_runtime::callback::WorkerProjectMode;
+        for mode in WorkerProjectMode::ALL {
+            for publication in ["retain_result", "any", "none", "discard", "advance_head"] {
+                assert_eq!(
+                    validate_project_mode_pairing(mode, publication).is_ok(),
+                    publication == mode.required_terminal_publication(),
+                    "{mode:?} with {publication}"
+                );
+            }
+        }
+        // Only a pinned worker retains a candidate for a later decision.
+        assert!(WorkerProjectMode::PinnedCow.candidate_required());
+        assert!(!WorkerProjectMode::Projectless.candidate_required());
+        assert!(!WorkerProjectMode::Live.candidate_required());
+    }
+
+    #[test]
+    fn the_start_request_refuses_an_unknown_project_mode_and_the_removed_boolean() {
+        let request = serde_json::json!({
+            "thread_id":"T-root",
+            "dependency_ref":"worker:codex/hosted",
+            "credential_profile_id":"profile",
+            "required_credential_state":"active",
+            "route_set":"session",
+            "allowed_effect_classes":["external_effect"],
+            "credential_home_env":"RYEOS_WORKLOAD_HOME",
+            "workspace_env":"RYEOS_WORKSPACE",
+            "project_mode":"live",
+            "required_terminal_publication":"none",
+            "candidate_disposition":"owner_decision",
+            "recover_upstream_session":false,
+            "continue_from":null,
+        });
+        let parsed: ryeos_runtime::callback::DedicatedSessionStartRequest =
+            serde_json::from_value(request.clone()).unwrap();
+        assert_eq!(
+            parsed.project_mode,
+            ryeos_runtime::callback::WorkerProjectMode::Live
+        );
+        let mut unknown = request.clone();
+        unknown["project_mode"] = serde_json::json!("shared_checkout");
+        assert!(
+            serde_json::from_value::<ryeos_runtime::callback::DedicatedSessionStartRequest>(
+                unknown
+            )
+            .is_err()
+        );
+        let mut old_boolean = request;
+        old_boolean.as_object_mut().unwrap().remove("project_mode");
+        old_boolean["require_pinned_cow"] = serde_json::json!(false);
+        assert!(
+            serde_json::from_value::<ryeos_runtime::callback::DedicatedSessionStartRequest>(
+                old_boolean
+            )
+            .is_err()
+        );
     }
 
     #[test]

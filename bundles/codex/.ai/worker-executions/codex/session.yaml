@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-05T01:24:56Z:23c1166a1f82fe66862094a18b1f5fc7a1aecafd1cbe6ebc04381b310817cc9f:a2fuQ+w3mdlXu9aLSbjRWWuliThWRZbUCvCZzUD4OPuq+1MSBy2LhO2NdMP+KH4oZheHFzP4i/PqohMFDX/hAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:50:28Z:ec0b791576ccd1a5aab439b18d04071b6b0af3799aff7f63d0dd2329c21a3c08:pLXfvowh1jMsR6oaHd7hpVrKpeKJNSDuogMdpjfyDSW6281xkDOow3nyYZMEbb0DJROvt1VMp3S0URKVo4BsAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Open one RyeOS-owned Codex session against an immutable project generation.
@@ -14,7 +14,7 @@ config:
     - session_mutation
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE
-  require_pinned_cow: true
+  project_mode: pinned_cow
   required_terminal_publication: retain_result
   max_lifetime_seconds: 603600
   recover_upstream_session: true

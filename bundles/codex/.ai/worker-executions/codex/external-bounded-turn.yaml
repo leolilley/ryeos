@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-13T21:50:39Z:1c0c4d3b75860a147f31a8a3b4beb2d2647b8ad82bb0841a1a67a5d8a56797dc:Xmqxzco90AMzWhV4PI0C925q3S4R4OHZuuIof3lFxTGir+Gy7vqUZHHplUGuI2VpPYU9iBnA2gW77CDrlX3iBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:50:28Z:66ad85fac2adf37a1343a9ba315a11dd3f8ae41b4818e135f5459377b57be035:XCsjgBGTQ2/yoT/idVkmOLTeAbyNcme7ulQGL6Vu8AD+Aar3BS4Vd8LQLungDKp+O+N25nLN0eLte9dCdp22Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: >-
@@ -17,7 +17,7 @@ config:
     - session_mutation
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE
-  require_pinned_cow: true
+  project_mode: pinned_cow
   required_terminal_publication: retain_result
   max_lifetime_seconds: 2400
   recover_upstream_session: true

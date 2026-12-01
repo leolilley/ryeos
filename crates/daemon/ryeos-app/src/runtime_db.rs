@@ -41,6 +41,7 @@ pub use original_close::{
     quote_runtime_host_context, quote_runtime_membership, quote_runtime_outside_frame,
     quote_runtime_packet_sources, quote_unused_runtime_bound_parts,
 };
+pub mod live_checkout_lock;
 pub mod process_resource_custody;
 pub mod process_resource_launch;
 pub mod process_resource_settlement;
@@ -53,6 +54,10 @@ pub mod runtime_snapshot_qualification;
 pub mod runtime_snapshot_qualification_termination;
 pub mod runtime_snapshot_stage;
 pub mod scoped_child_attempt;
+pub use live_checkout_lock::{
+    LIVE_CHECKOUT_HELD, LiveCheckoutHeld, LiveCheckoutHolder, LiveCheckoutLockMode,
+    LiveCheckoutLockOutcome, LiveCheckoutLockTake,
+};
 
 use crate::launch_metadata::{LAUNCH_METADATA_SCHEMA_VERSION, RuntimeLaunchMetadata};
 use crate::process::{
@@ -1159,6 +1164,7 @@ pub struct RuntimeThreadHistoryDiscardReport {
     pub launch_windows: usize,
     pub seat_leases: usize,
     pub launch_planning: usize,
+    pub live_checkout_locks: usize,
 }
 
 impl RuntimeThreadHistoryDiscardReport {
@@ -1181,6 +1187,7 @@ impl RuntimeThreadHistoryDiscardReport {
             self.launch_windows,
             self.seat_leases,
             self.launch_planning,
+            self.live_checkout_locks,
         ]
         .into_iter()
         .try_fold(0usize, usize::checked_add)
@@ -2514,6 +2521,29 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_runtime_action_workspace_barrier
            AND workspace_operation_phase IN ('child_running', 'settling')
        );
 
+-- One live writer per checkout. A row is one holder of one checkout,
+-- `exclusive` (a live worker session for its lifetime, or a local apply) or
+-- `shared` (a live writing run). The take transaction admits an exclusive
+-- holder only when no other holder exists and a shared holder only when no
+-- exclusive one does; the partial unique index is the stored backstop that
+-- no two exclusive holders ever coexist on one checkout.
+CREATE TABLE IF NOT EXISTS live_checkout_lock (
+    checkout_key TEXT NOT NULL,
+    holder_id TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('exclusive', 'shared')),
+    owner_thread_id TEXT,
+    lifeline_id TEXT NOT NULL,
+    acquired_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (checkout_key, holder_id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_live_checkout_lock_exclusive
+    ON live_checkout_lock(checkout_key)
+    WHERE mode = 'exclusive';
+
+CREATE INDEX IF NOT EXISTS idx_live_checkout_lock_owner_thread
+    ON live_checkout_lock(owner_thread_id);
+
 CREATE TABLE IF NOT EXISTS thread_recovery_wait (
     thread_id TEXT PRIMARY KEY,
     reason TEXT NOT NULL,
@@ -3065,7 +3095,18 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // replays exactly once from the chain's record; no column changes for it. An
 // epoch-148 store is a predecessor and is reset without decoding:
 // `--schema-cut-from 148 --schema-cut-to 149`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 149;
+//
+// Epoch 153: live_checkout_lock. A new table holds one row per holder of one
+// live checkout (`checkout_key`, `holder_id`, `mode` exclusive or shared, the
+// optional `owner_thread_id` whose lifetime the hold follows, the
+// `lifeline_id` it was taken under), with the partial unique index
+// `idx_live_checkout_lock_exclusive` that keeps two exclusive holders off one
+// checkout and `idx_live_checkout_lock_owner_thread` for release by thread. A
+// live worker session holds its checkout exclusive, a live writing run holds
+// it shared, and a local apply holds it exclusive while it writes. A pre-153
+// store has no such table, so it is a predecessor and is reset without
+// decoding: `--schema-cut-from 149 --schema-cut-to 153`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 153;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
@@ -5751,6 +5792,48 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                 ],
             },
             sqlite_schema::TableSpec {
+                name: "live_checkout_lock",
+                class: sqlite_schema::StoreClass::Work,
+                columns: &[
+                    sqlite_schema::ColumnSpec {
+                        name: "checkout_key",
+                        col_type: "TEXT",
+                        pk: true,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "holder_id",
+                        col_type: "TEXT",
+                        pk: true,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "mode",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "owner_thread_id",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "lifeline_id",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "acquired_at_ms",
+                        col_type: "INTEGER",
+                        pk: false,
+                        not_null: true,
+                    },
+                ],
+            },
+            sqlite_schema::TableSpec {
                 name: "thread_recovery_wait",
                 class: sqlite_schema::StoreClass::Work,
                 columns: &[
@@ -7179,6 +7262,18 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                 table: "runtime_action_intent",
                 columns: &["first_caller_thread_id", "workload_invocation"],
                 unique: true,
+            },
+            sqlite_schema::IndexSpec {
+                name: "idx_live_checkout_lock_exclusive",
+                table: "live_checkout_lock",
+                columns: &["checkout_key"],
+                unique: true,
+            },
+            sqlite_schema::IndexSpec {
+                name: "idx_live_checkout_lock_owner_thread",
+                table: "live_checkout_lock",
+                columns: &["owner_thread_id"],
+                unique: false,
             },
             sqlite_schema::IndexSpec {
                 name: "idx_runtime_action_workspace_barrier",
@@ -17519,6 +17614,7 @@ impl RuntimeDb {
                     launch_windows: count(connection, "launch_window")?,
                     seat_leases: count(connection, "seat_lease")?,
                     launch_planning: count(connection, "launch_planning")?,
+                    live_checkout_locks: count(connection, "live_checkout_lock")?,
                 });
             }
 
@@ -17539,6 +17635,7 @@ impl RuntimeDb {
                 launch_windows: conn.execute("DELETE FROM launch_window", [])?,
                 seat_leases: conn.execute("DELETE FROM seat_lease", [])?,
                 launch_planning: conn.execute("DELETE FROM launch_planning", [])?,
+                live_checkout_locks: conn.execute("DELETE FROM live_checkout_lock", [])?,
                 hook_dispatch_ledger: conn.execute("DELETE FROM hook_dispatch_ledger", [])?,
                 runtime_action_intents: conn.execute("DELETE FROM runtime_action_intent", [])?,
                 recovery_waits: conn.execute("DELETE FROM thread_recovery_wait", [])?,

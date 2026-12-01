@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-10T10:35:03Z:ddac4fcff4ec98ebcea3ce6b4bcf4d7909ea15fa9dc8c45e8310bd6bdb5b2b0b:kTNyYV2yGgXUM2pQxJEj3XzJjIQjUVy/sH9m4ZDdr12wlolB7rXcawXIm8IdcV+t1+TlNEXTwz8JNl6wpUJhAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:50:28Z:d7c24d7877d9b326db46a03ea499c33f2af571bbaa3adf5721f9debc39abebd1:XisPUMsguYsJlOulAcEJbYT/SSoDBoXFsLwG9xNlGBBUHjTxLFjZwB3KC8KhBisEnsLsEUIKdWGduCJct3o7BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: opencode
 description: Open one RyeOS-owned opencode session against an immutable project generation.
@@ -14,7 +14,7 @@ config:
     - session_mutation
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE
-  require_pinned_cow: true
+  project_mode: pinned_cow
   required_terminal_publication: retain_result
   max_lifetime_seconds: 603600
   recover_upstream_session: true

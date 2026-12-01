@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-14T10:03:17Z:c9b85f3f81bc9462ac6db9efa7f2dbcaaf1562909afdc6f7fb01c75799a4beda:XGByzZ2aqIxxCKbW8klWUqAaEhxfhvn7t1CjuNtpTrJZEV7kazV8M94QdxzNTMzgSEuj0NVEhhZaX6XmBO+tBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:50:28Z:19617cd5b1e8f96a1f767fba0e58c72e8dd4c09a3e94691839acaae622280762:YYeRyR58yxZqjSwDpsCe7eqcXmX1HO6Q/nT3WqbmtoITiXxPZBJQiZPwbCa0earjbuPd004bgcSAnikKuGkLCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Open one short-lived RyeOS-owned Codex credential-enrollment execution on an explicitly trusted process-group node.
@@ -13,7 +13,7 @@ config:
     - pure_read
   credential_home_env: RYEOS_WORKLOAD_HOME
   workspace_env: RYEOS_WORKSPACE
-  require_pinned_cow: false
+  project_mode: projectless
   required_terminal_publication: any
   max_lifetime_seconds: 1500
   recover_upstream_session: false

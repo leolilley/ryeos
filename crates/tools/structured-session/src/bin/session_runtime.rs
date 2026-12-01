@@ -8,7 +8,7 @@ use ryeos_runtime::callback::{
     DedicatedSessionBoundedOutcomeKind, DedicatedSessionCommandObservationRequest,
     DedicatedSessionCommandRequest, DedicatedSessionCompletedTerminateRequest,
     DedicatedSessionStartRequest, DedicatedSessionTerminateRequest, HostedApprovalFence,
-    HostedCommandCompletionFence, RuntimeCallbackAPI,
+    HostedCommandCompletionFence, RuntimeCallbackAPI, WorkerProjectMode,
 };
 use ryeos_runtime::callback_uds::UdsRuntimeClient;
 #[cfg(test)]
@@ -97,7 +97,7 @@ struct WorkerExecutionConfig {
     allowed_effect_classes: Vec<String>,
     credential_home_env: String,
     workspace_env: String,
-    require_pinned_cow: bool,
+    project_mode: WorkerProjectMode,
     required_terminal_publication: String,
     max_lifetime_seconds: u64,
     recover_upstream_session: bool,
@@ -354,7 +354,7 @@ async fn run_session(
             allowed_effect_classes: config.allowed_effect_classes.clone(),
             credential_home_env: config.credential_home_env.clone(),
             workspace_env: config.workspace_env.clone(),
-            require_pinned_cow: config.require_pinned_cow,
+            project_mode: config.project_mode,
             required_terminal_publication: config.required_terminal_publication.clone(),
             recover_upstream_session: config.recover_upstream_session,
             candidate_disposition: config.candidate_disposition.clone(),
@@ -610,6 +610,18 @@ async fn run_session(
 }
 
 fn validate_runtime_mode_policy(config: &WorkerExecutionConfig) -> Result<()> {
+    // The signed project mode admits exactly one publication pairing; the
+    // preparer judged it at load and the daemon judges it again at start.
+    if !config
+        .project_mode
+        .admits_terminal_publication(&config.required_terminal_publication)
+    {
+        bail!(
+            "admitted project_mode {} requires terminal publication {}",
+            config.project_mode.as_str(),
+            config.project_mode.required_terminal_publication()
+        );
+    }
     match (&config.mode, config.candidate_disposition.as_str()) {
         (WorkerExecutionMode::Session, "owner_decision") => Ok(()),
         (
@@ -620,7 +632,7 @@ fn validate_runtime_mode_policy(config: &WorkerExecutionConfig) -> Result<()> {
                 ..
             },
             "retained_for_review",
-        ) if config.require_pinned_cow
+        ) if config.project_mode == WorkerProjectMode::PinnedCow
             && config.required_terminal_publication == "retain_result"
             && config.required_credential_state == "active"
             && config.recover_upstream_session
@@ -1392,7 +1404,7 @@ mod tests {
             allowed_effect_classes: vec!["external_effect".to_owned()],
             credential_home_env: "RYEOS_WORKLOAD_HOME".to_owned(),
             workspace_env: "RYEOS_WORKSPACE".to_owned(),
-            require_pinned_cow: true,
+            project_mode: WorkerProjectMode::PinnedCow,
             required_terminal_publication: "retain_result".to_owned(),
             max_lifetime_seconds: 60,
             recover_upstream_session: true,
@@ -1413,6 +1425,69 @@ mod tests {
         let mut owner_decision = config;
         owner_decision.candidate_disposition = "owner_decision".to_owned();
         assert!(validate_runtime_mode_policy(&owner_decision).is_err());
+    }
+
+    fn session_config(project_mode: WorkerProjectMode, publication: &str) -> WorkerExecutionConfig {
+        WorkerExecutionConfig {
+            worker_ref: "worker:codex/hosted".to_owned(),
+            required_credential_state: "active".to_owned(),
+            route_set: "session".to_owned(),
+            allowed_effect_classes: vec!["external_effect".to_owned()],
+            credential_home_env: "RYEOS_WORKLOAD_HOME".to_owned(),
+            workspace_env: "RYEOS_WORKSPACE".to_owned(),
+            project_mode,
+            required_terminal_publication: publication.to_owned(),
+            max_lifetime_seconds: 60,
+            recover_upstream_session: true,
+            mode: WorkerExecutionMode::Session,
+            candidate_disposition: "owner_decision".to_owned(),
+            workload_client_delegation_caps: Vec::new(),
+            credential_subject_contract: None,
+            route_fixed_params: None,
+        }
+    }
+
+    #[test]
+    fn each_project_mode_admits_exactly_its_one_publication_pairing_at_start() {
+        for mode in WorkerProjectMode::ALL {
+            for publication in ["retain_result", "any", "none", "discard"] {
+                let admitted = validate_runtime_mode_policy(&session_config(mode, publication));
+                assert_eq!(
+                    admitted.is_ok(),
+                    publication == mode.required_terminal_publication(),
+                    "{mode:?} with {publication}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_runtime_refuses_an_unknown_project_mode_and_the_removed_boolean() {
+        let base = json!({
+            "worker_ref":"worker:codex/hosted",
+            "required_credential_state":"active",
+            "route_set":"session",
+            "allowed_effect_classes":["external_effect"],
+            "credential_home_env":"RYEOS_WORKLOAD_HOME",
+            "workspace_env":"RYEOS_WORKSPACE",
+            "project_mode":"live",
+            "required_terminal_publication":"none",
+            "max_lifetime_seconds":60,
+            "recover_upstream_session":true,
+            "mode":{"kind":"session"},
+            "candidate_disposition":"owner_decision",
+            "workload_client_delegation_caps":[],
+            "credential_subject_contract":null,
+        });
+        let live: WorkerExecutionConfig = serde_json::from_value(base.clone()).unwrap();
+        assert_eq!(live.project_mode, WorkerProjectMode::Live);
+        let mut unknown = base.clone();
+        unknown["project_mode"] = json!("shared");
+        assert!(serde_json::from_value::<WorkerExecutionConfig>(unknown).is_err());
+        let mut old_boolean = base;
+        old_boolean.as_object_mut().unwrap().remove("project_mode");
+        old_boolean["require_pinned_cow"] = json!(true);
+        assert!(serde_json::from_value::<WorkerExecutionConfig>(old_boolean).is_err());
     }
 
     fn bounded_inputs(
@@ -1498,7 +1573,7 @@ mod tests {
             allowed_effect_classes: vec!["external_effect".to_owned()],
             credential_home_env: "RYEOS_WORKLOAD_HOME".to_owned(),
             workspace_env: "RYEOS_WORKSPACE".to_owned(),
-            require_pinned_cow: true,
+            project_mode: WorkerProjectMode::PinnedCow,
             required_terminal_publication: "retain_result".to_owned(),
             max_lifetime_seconds: 60,
             recover_upstream_session: true,

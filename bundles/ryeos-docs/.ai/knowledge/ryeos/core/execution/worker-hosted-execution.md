@@ -1,11 +1,11 @@
-<!-- ryeos:signed:2026-11-24T03:07:54Z:aa8ec4bc85741aa9300cc8146a768a30c2a19e511c82ed931a17ba1e190c4084:d2Iu9aFkgQT1JJG9HGFytXy/U8TmNrnE6Fu2w2WiQZYcHz6y9hjMy+MceznIR9fbHb/q8ikike2FN/Rmb9mOAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T04:50:28Z:ed67211b9e4fd6cb43305fbed4016bea7a5bf464d1f912b98f94bd4aa4929430:TLd2WmaXZYtuqdPB0nol6TozSPqNoac9hkBcj4iCwDXG5/eHIkWCUF7T3zbKVc+JTDMM6G3S20OcRgYGPCi6Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/core/execution"
 name: "worker-hosted-execution"
 title: "Worker-Hosted Execution"
 description: "Implemented authority, protocol, lifecycle, recovery, and publication contracts for session-bound hosted workers"
 entry_type: reference
-version: "1.8.2"
+version: "1.9.0"
 ```
 
 # Worker-Hosted Execution
@@ -989,6 +989,56 @@ persisted as unproved before control returns; failure to persist that evidence
 keeps the credential lock fenced.
 
 ## Workspace and publication
+
+### Project modes
+
+A signed `worker_execution` item selects one `project_mode` in its config, a
+closed set the launch preparer refuses any other value of. Each mode admits
+exactly one `required_terminal_publication`, judged when the item is loaded
+and again when the daemon starts the session:
+
+| `project_mode` | Publication | Workspace |
+| --- | --- | --- |
+| `pinned_cow` | `retain_result` | a private copy-on-write generation of the project; the candidate is retained for an owner decision or review |
+| `projectless` | `any` | an empty daemon-created scratch workspace (login) |
+| `live` | `none` | the operator's own checkout, written directly |
+
+A bounded turn is always `pinned_cow`. A live item is its own signed item
+(`worker_execution:codex/session-live`), never a flag on a pinned one.
+
+A `live` session's root must be a live-project run with read-write access.
+Before any secret, claim, workspace or worker exists, the daemon requires, in
+order: that the session's key is the node's admitted operator, judged by the
+key against its current node-signed grant and never by item data; that the
+root's effective capabilities hold `ryeos.write.project.live`; and that the
+root's checkout is admitted again for that key by the one live-path admission,
+whose pinned directory is the session's workspace root, carried as a value and
+never re-derived from the path.
+
+One live writer per checkout. The runtime store's `live_checkout_lock` holds
+one row per holder of a checkout, keyed by the registration identity that
+names the checkout or, for an operator's unregistered directory, its canonical
+path. A live session holds its checkout exclusive for its lifetime; a live
+read-write root holds it shared, so live runs may overlap each other but never
+a session; `project/apply-published` holds it exclusive while it writes. A
+conflicting take is refused with the typed code `live_checkout_held` and
+writes nothing. Finalizing the holding thread releases its hold; after a crash
+or kill, startup reconcile releases the hold of a thread that is terminal or
+gone and keeps the hold of a session still waiting to recover.
+
+This node admits a live session and holds its checkout, then refuses the start
+with `live_session_workspace_unavailable`: the exclusive worker launcher binds
+only daemon-created runtime workspaces, and binding a live checkout (through
+the descriptor-rooted live view, never captured or removed at session end) is
+not yet built. No live session runs, so none has a record yet. The record's
+shape is fixed: no base, candidate or head; changes neither measured nor
+attributed by RyeOS; whether `.ai/` was writable; the enclosure (enforced with
+the run's host class, not enforced, or unmeasured); on any enclosure that is
+not enforced, the statement "this worker ran as the node's user against your
+checkout" in the record itself; and one entry for each signed `.ai/` item
+under the writable namespaces whose signature no longer verifies.
+
+### Pinned project sessions
 
 Project sessions require root-capsule `PinnedGeneration` plus `Cow` authority.
 When a project-backed parent will spawn independently dispositioned child roots,

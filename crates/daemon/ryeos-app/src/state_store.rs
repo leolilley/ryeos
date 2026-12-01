@@ -110,6 +110,7 @@ use continuation::*;
 mod launch_planning;
 pub use launch_planning::*;
 mod chain_retirement;
+mod live_checkout_locks;
 mod seat_leases;
 mod thread_queries;
 use thread_queries::*;

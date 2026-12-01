@@ -1,0 +1,33 @@
+# ryeos:signed:2026-12-01T04:50:28Z:75a603a64a6b4ebf84b16761ea812b8d08bc055dbb39f4758feaf9228af0e54e:OqIywOkAiInjBY7gsdfLfWwQ7Xjpk5nne5TuDhT7B9Wmze+kG9pvCYGjrNNzln87+dTPDVq25ahsVU/dvUr5AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+version: "1.0.0"
+category: codex
+description: Open one RyeOS-owned Codex session directly on the operator's own live checkout; RyeOS pins no base and does not measure the changes.
+config:
+  worker_ref: null
+  environment_binding: environment
+  required_credential_state: active
+  route_set: session
+  allowed_effect_classes:
+    - credential_read
+    - external_effect
+    - pure_read
+    - session_mutation
+  credential_home_env: RYEOS_WORKLOAD_HOME
+  workspace_env: RYEOS_WORKSPACE
+  project_mode: live
+  required_terminal_publication: none
+  max_lifetime_seconds: 603600
+  recover_upstream_session: true
+  mode:
+    kind: session
+  candidate_disposition: owner_decision
+  workload_client_delegation_caps:
+    - ryeos.execute.tool.*
+limits:
+  duration_seconds: 604200
+requires:
+  capabilities:
+    declared:
+      - ryeos.runtime.dedicated_session.start
+      - ryeos.runtime.dedicated_session.command
+      - ryeos.runtime.dedicated_session.terminate

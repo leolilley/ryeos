@@ -118,6 +118,24 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     // The apply takes the project mutation lock itself; holding it here would
     // make the apply wait on this handler.
 
+    // A live writer (a worker session, a live run) may be writing this
+    // checkout. The apply never writes alongside one: it holds the checkout
+    // exclusive until it returns, and a held checkout refuses it, typed.
+    let _checkout_hold = ryeos_app::live_checkout::ScopedCheckoutHold::exclusive(
+        &state,
+        &ryeos_app::live_checkout::checkout_key(&state, &canonical),
+    )
+    .map_err(
+        |error| match error.downcast::<ryeos_app::runtime_db::LiveCheckoutHeld>() {
+            Ok(held) => anyhow::Error::from(typed_refusal(
+                ryeos_app::live_checkout::LIVE_CHECKOUT_HELD,
+                409,
+                held.to_string(),
+            )),
+            Err(error) => error,
+        },
+    )?;
+
     let authority = state
         .state_store
         .with_state_db(|db| db.pinned_authority())?;
