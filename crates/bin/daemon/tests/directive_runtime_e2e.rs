@@ -2082,6 +2082,20 @@ fn plant_directive_with_spend_limit(
     spend_usd: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
+    plant_directive_with_spend_limit_on_tier(
+        root, rel_path, body_text, spend_usd, "general", signer,
+    )
+}
+
+/// `plant_directive_with_spend_limit` on the model tier `tier`.
+fn plant_directive_with_spend_limit_on_tier(
+    root: &Path,
+    rel_path: &str,
+    body_text: &str,
+    spend_usd: &str,
+    tier: &str,
+    signer: &SigningKey,
+) -> anyhow::Result<()> {
     let path = root.join(format!(".ryeos/directives/{rel_path}.md"));
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
     let dir_relative = Path::new(rel_path)
@@ -2103,7 +2117,7 @@ inputs:
     type: string
     required: true
 model:
-  tier: general
+  tier: {tier}
 limits:
   spend_usd: "{spend_usd}"
 ---
@@ -3314,6 +3328,190 @@ async fn e2e_resolution_cache_transparent_across_hit_and_edit() {
     assert!(
         !bodies[2].to_string().contains("MARKER_ALPHA_ONE"),
         "launch 3 must NOT serve the stale v1 resolution"
+    );
+
+    drop(project);
+    drop(mock);
+}
+
+// ── First-run setup: a finite spend limit on the route setup writes ────
+
+/// The `default_route_spend` row of `ryeos node doctor`, read offline from
+/// the node's verified records.
+fn doctor_default_route_spend(h: &DaemonHarness) -> serde_json::Value {
+    let output = std::process::Command::new(common::ryeos_binary())
+        .args([
+            "node",
+            "doctor",
+            "--no-bundles",
+            "--json",
+            "--app-root",
+            h.state_path.to_str().unwrap(),
+        ])
+        .env("RYEOS_APP_ROOT", &h.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", h.user_space.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("spawn ryeos");
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+            panic!(
+                "doctor printed no JSON ({error}): stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+    report["checks"]
+        .as_array()
+        .expect("doctor checks")
+        .iter()
+        .find(|check| check["name"] == "default_route_spend")
+        .cloned()
+        .unwrap_or_else(|| panic!("doctor has no default_route_spend row: {report}"))
+}
+
+/// Setup writes the node's managed route to a model with a signed tariff for
+/// `general` and `high`. Doctor reads the route the daemon launches with, a
+/// finite `spend_usd` then runs on both tiers, and a tier setup left on the
+/// shipped untariffed default is refused with the route and the way out.
+fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
+    let pub_path = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("vault")
+        .join("public_key.pem");
+    let pub_key = lillux::vault::read_public_key(&pub_path)?;
+    let store_path = ryeos_app::vault::default_sealed_store_path(state_path);
+    let secrets = std::collections::HashMap::from([(
+        "ZEN_API_KEY".to_string(),
+        "test-zen-api-key-value".to_string(),
+    )]);
+    ryeos_app::vault::write_sealed_secrets(&store_path, &pub_key, &secrets)?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setup_written_route_runs_a_spend_limit_and_the_untariffed_default_names_the_fix() {
+    let mock = MockProvider::start(vec![
+        MockResponse::Text("general within budget".into()),
+        MockResponse::Text("high within budget".into()),
+    ])
+    .await;
+    let mock_url = mock.base_url.clone();
+
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_config_fixture_bundle(
+            state_path,
+            "fixture-hard-budget-model-config",
+            fixture,
+            |bundle_root| {
+                plant_hard_budget_mock_provider(bundle_root, &mock_url, &fixture.publisher)
+            },
+        )?;
+        // The operator holds a key for the shipped default, so the only
+        // thing standing between `fast` and its provider is the spend rule.
+        plant_vault_with_zen_key(state_path)
+    };
+    let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with the tariffed mock provider");
+
+    // Before setup the shipped routing is all there is: doctor reports the
+    // default route cannot carry a spend limit.
+    let before = doctor_default_route_spend(&h);
+    assert_ne!(before["status"], "ok", "before setup: {before}");
+
+    // Setup's own writer: the node's signed managed route.
+    let report = ryeos_node::persist_default_model_route(&ryeos_node::PersistModelRouteOptions {
+        app_root: h.state_path.clone(),
+        provider_id: "mock".to_owned(),
+        routes: ["general", "high"]
+            .into_iter()
+            .map(|tier| ryeos_node::ManagedTierRoute {
+                tier: tier.to_owned(),
+                model_name: "mock-model".to_owned(),
+                context_window: 200_000,
+            })
+            .collect(),
+    })
+    .expect("persist the managed route");
+    assert!(report.path.starts_with(&h.state_path), "{report:?}");
+
+    // Doctor now reads the managed route over the shipped one.
+    let after = doctor_default_route_spend(&h);
+    assert_eq!(after["status"], "ok", "after setup: {after}");
+    let detail = after["detail"].to_string();
+    assert!(
+        detail.contains("mock") && detail.contains("mock-model"),
+        "doctor must name the route setup wrote: {after}"
+    );
+
+    // No project routing: the daemon launches on the node's route.
+    let project = tempfile::tempdir().expect("project tempdir");
+    for tier in ["general", "high"] {
+        let rel = format!("test/setup_{tier}");
+        plant_directive_with_spend_limit_on_tier(
+            project.path(),
+            &rel,
+            "Say hello to ${inputs.name}.",
+            "1",
+            tier,
+            &fixture.publisher,
+        )
+        .expect("plant spend-limited directive");
+        let (status, body) = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            h.post_execute(
+                &format!("directive:{rel}"),
+                project.path().to_str().unwrap(),
+                serde_json::json!({"name": tier}),
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{tier} run timed out"))
+        .unwrap_or_else(|error| panic!("post /execute on {tier} failed: {error}"));
+        if status != reqwest::StatusCode::OK || body["result"]["success"].as_bool() != Some(true) {
+            let stderr = h.drain_stderr_nonblocking().await;
+            panic!(
+                "a $1 limit on the {tier} route setup wrote must run; got {status}\nbody={body:#}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+    }
+    let provider_requests = mock.captured_headers().await.len();
+    assert_eq!(provider_requests, 2, "one provider call per tier");
+
+    // `fast` stays on the shipped untariffed default: refused, naming the
+    // route and the fix, and the provider is never contacted.
+    plant_directive_with_spend_limit_on_tier(
+        project.path(),
+        "test/setup_fast",
+        "Say hello to ${inputs.name}.",
+        "1",
+        "fast",
+        &fixture.publisher,
+    )
+    .expect("plant untariffed directive");
+    let (status, body) = h
+        .post_execute(
+            "directive:test/setup_fast",
+            project.path().to_str().unwrap(),
+            serde_json::json!({"name": "fast"}),
+        )
+        .await
+        .expect("post untariffed directive");
+    let text = format!("{status} {body:#}");
+    assert!(
+        text.contains("hard_spend_bound_ineligible")
+            && text.contains("has no signed spend tariff")
+            && text.contains("ryeos setup"),
+        "the untariffed default must be refused with the route and the fix; got {text}"
+    );
+    assert_eq!(
+        mock.captured_headers().await.len(),
+        provider_requests,
+        "a refused launch never contacts a provider"
     );
 
     drop(project);
