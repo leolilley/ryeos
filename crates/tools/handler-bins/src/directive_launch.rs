@@ -1257,12 +1257,7 @@ mod tests {
             ));
         }
 
-        fn refuse(
-            config: &'static str,
-            field: &CeilingField,
-            project: Value,
-            ceiling: Value,
-        ) -> LaunchPrepareError {
+        fn refuse(config: &'static str, project: Value, ceiling: Value) -> LaunchPrepareError {
             let inputs = if config == EXECUTION_INPUT {
                 Inputs {
                     execution: Some(project),
@@ -1291,9 +1286,9 @@ mod tests {
         #[test]
         fn a_null_value_is_refused_naming_the_input() {
             each_field(|config, ceiling_input, field| {
-                let error = refuse(config, field, at(field, Value::Null), at(field, json!(N)));
+                let error = refuse(config, at(field, Value::Null), at(field, json!(N)));
                 assert_refused(error, config, field);
-                let error = refuse(config, field, at(field, json!(N)), at(field, Value::Null));
+                let error = refuse(config, at(field, json!(N)), at(field, Value::Null));
                 assert_refused(error, ceiling_input, field);
             });
         }
@@ -1302,12 +1297,12 @@ mod tests {
         fn a_wrong_typed_value_is_refused_naming_the_input() {
             each_field(|config, _, field| {
                 for wrong in [json!("7"), json!(-1), json!(1.5), json!(true), json!([7])] {
-                    let error = refuse(config, field, at(field, wrong), at(field, json!(N)));
+                    let error = refuse(config, at(field, wrong), at(field, json!(N)));
                     assert_refused(error, config, field);
                 }
                 if field.width == ryeos_directive_definition::FieldWidth::U32 {
                     let wide = json!(u64::from(u32::MAX) + 1);
-                    let error = refuse(config, field, at(field, wide), at(field, json!(N)));
+                    let error = refuse(config, at(field, wide), at(field, json!(N)));
                     assert_refused(error, config, field);
                 }
             });
