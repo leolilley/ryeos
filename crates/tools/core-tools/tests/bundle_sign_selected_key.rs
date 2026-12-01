@@ -85,7 +85,15 @@ fn bundle_sign_signs_a_fixture_bundle_with_the_key_it_is_given() {
         eprintln!("skipping: bundles/core not found");
         return;
     }
-    let key = SigningKey::from_bytes(&[7u8; 32]);
+    // The development publisher key signed the core bundle's kind schemas, so
+    // the signer can verify them with only the key it is given. The key is
+    // public by design and read from the workspace, never from the app root.
+    let key = lillux::crypto::load_signing_key(
+        &ryeos_engine::test_support::workspace_root()
+            .join(".dev-keys")
+            .join("PUBLISHER_DEV.pem"),
+    )
+    .expect("development publisher key");
     let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
     let tmp = tempfile::tempdir().unwrap();
     let registry = registry_signed_by(tmp.path(), &key);
