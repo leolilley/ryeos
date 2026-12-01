@@ -550,7 +550,9 @@ mod tests {
 
     #[test]
     fn a_consent_view_quotes_every_authored_value_and_shows_the_command() {
-        use ryeos_client_base::ui::view_model::{RyeOsConsentStateVm, project_consent};
+        use ryeos_client_base::ui::view_model::{
+            RyeOsConsentStateVm, consent_command, project_consent,
+        };
         let digest = "a".repeat(64);
         let consent = project_consent(
             &json!({
@@ -589,7 +591,10 @@ mod tests {
             "{lines:#?}"
         );
         assert!(
-            lines.contains(&format!("  ryeos ui consent demo-world --confirm {digest}")),
+            lines.contains(&format!(
+                "  {}",
+                consent_command("demo-world", &digest).unwrap()
+            )),
             "{lines:#?}"
         );
     }

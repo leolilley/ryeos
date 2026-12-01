@@ -3621,7 +3621,8 @@ mod tests {
     }
 
     fn command() -> String {
-        format!("ryeos ui consent demo-world --confirm {}", "a".repeat(64))
+        ryeos_client_base::ui::view_model::consent_command("demo-world", &"a".repeat(64))
+            .expect("a plain bundle name and a hex digest")
     }
 
     /// With no consent the widget draws each authored value quoted beside its
@@ -3636,13 +3637,14 @@ mod tests {
         assert!(!texts(&rt).iter().any(|text| text == "Withdraw consent"));
     }
 
-    /// Current consent draws no command and offers withdraw as a button.
+    /// Current consent draws no command and offers withdraw as a button the
+    /// reader's mirror can press; like every press here it takes no renderer
+    /// focus.
     #[test]
     fn a_current_consent_offers_withdraw_and_no_command() {
         let rt = drawn(consent(json!({"state": "current"}), true));
         assert!(!says(&rt, &command()), "{:?}", texts(&rt));
-        let (_, focusable) = find(&rt, "Withdraw consent");
-        assert!(focusable);
+        find(&rt, "Withdraw consent");
     }
 
     /// Stale consent says why, shows the command again and still offers

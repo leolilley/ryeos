@@ -233,6 +233,7 @@ exact `InputAt` addresses; character-level events remain shared keymap paths.
 | [x] `Timeline` | presentation | presentation | Same entries, folds and details. |
 | [x] `Sections` | presentation | presentation | Same foldable sections. |
 | [x] `Table` | presentation | presentation | Same columns, rows and affordances. |
+| [x] `Consent` | presentation | gap | Same quoted description, state and command; web offers withdraw as a press, the terminal does not (it has no affordance press), so withdraw there is the command line's. |
 | [x] `Placeholder` | presentation | presentation | Same title and message. |
 | [x] `RequiredSubject` | presentation | presentation | Both display unresolved input and required facets; web acts inline, terminal through the shared launcher. |
 <!-- parity:RyeOsViewVm:end -->
