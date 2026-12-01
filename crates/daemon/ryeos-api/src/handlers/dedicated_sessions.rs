@@ -12925,12 +12925,12 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        CandidatePublicationRecovery, CheckpointRequest, CommandObservationRequest, CommandRequest,
-        HandoffPreflightRequest, HandoffRequest, QualifyCandidateRequest, ResumeRequest,
-        StartCandidateIntegrationRequest, classify_candidate_publication_recovery,
-        decode_worker_handoff_service_response, exact_reaped_source_worker_authority,
-        handoff_status_value, latest_handoff_job_for_chain,
-        validate_source_handoff_job_coordinates,
+        BOUNDED_CANDIDATE_NOT_COMPLETED, CandidatePublicationRecovery, CheckpointRequest,
+        CommandObservationRequest, CommandRequest, HandlerError, HandoffPreflightRequest,
+        HandoffRequest, QualifyCandidateRequest, ResumeRequest, StartCandidateIntegrationRequest,
+        classify_candidate_publication_recovery, decode_worker_handoff_service_response,
+        exact_reaped_source_worker_authority, handoff_status_value, latest_handoff_job_for_chain,
+        refuse_bounded_candidate_not_completed, validate_source_handoff_job_coordinates,
     };
     use ryeos_app::worker_handoff::{
         WORKER_SESSION_HANDOFF_OPERATION, WorkerHandoffJobRole, WorkerSessionHandoffJobOperation,

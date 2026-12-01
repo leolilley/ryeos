@@ -1307,7 +1307,7 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
         let found = events
             .iter()
             .filter(|(_, event, _)| event == "hosted_command.contacting")
-            .last()
+            .next_back()
             .map(|(thread, _, payload)| (thread.clone(), payload.clone()));
         if let Some(found) = found {
             break found;
