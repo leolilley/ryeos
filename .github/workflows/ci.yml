@@ -980,6 +980,15 @@ jobs:
           --nextest-run-archive "$RUNNER_TEMP/test-archive/workspace.tar.zst"
           --partition "hash:${{ matrix.shard }}/8"
 
+      - name: Disk left at the end of the shard
+        # Pass or fail: what the extracted archive and the tests' bundle
+        # writes left on /, for sizing the per-shard archives.
+        if: ${{ always() }}
+        run: |
+          df -h /
+          du -sh target target/test-bundles "$RUNNER_TEMP/test-archive" 2>/dev/null || true
+          { echo "### Disk at the end of shard ${{ matrix.shard }}"; echo '```'; df -h /; du -sh target target/test-bundles 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload the daemon stderr files of a failed shard
         if: ${{ failure() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
