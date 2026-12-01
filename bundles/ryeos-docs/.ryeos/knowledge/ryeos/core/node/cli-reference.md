@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:04:02Z:a33405ebde76e4d96402abc8cb18e8b11e274d93d7ee729ffdb6a51cd74f70a6:56Q335D6IuAGCTKslrWhGZ7BoUiOiqAXePMyk5yyFv1UMhSVfvAXs0CukHIphHvKtY1QFARbAzmjzzLh5FheAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T09:27:29Z:15b44ab537e8aefbec5f43b31fb1f668d44827f9213cabfc78ef4cd9de19d058:dLHHewXxKG1FiOfi9qlXQ2yJmjIiUzareLP03YLbmQiJP8WcH1lMcQhF0gUUK/+1lFc+azxwr8BUL5cYiHOiAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -147,6 +147,17 @@ the configured service without granting any host authority to workers.
 The installed daemon starts with an empty environment and resolves the node's
 persisted bootstrap configuration only after entering the selected account.
 
+The administrator step runs the installed daemon as root through the host's
+administrator utility (on Linux, `sudo -k`, which discards any credential an
+earlier command cached). At a terminal it may ask for the administrator
+password once, for this command. Without a terminal it adds `-n` and closes
+stdin, so it never asks: it runs only if the host's rules allow the exact
+command without a password, and otherwise fails at once with "a password is
+required". For an unattended setup the operator provides that rule, for the
+root-owned `ryeosd` beside `ryeos` with the arguments setup passes:
+`host-provision --app-root <root> --controller-account-json <json>
+--node-resources-json <json>`.
+
 Setup intentionally leaves the native service inert across host boot. Running
 the node remains an explicit `ryeos start` decision, rather than an implicit
 host reboot side effect.
@@ -168,7 +179,9 @@ ryeos node host retire --orphaned --confirm
 ```
 
 Retires the native service that `ryeos node host setup` provisioned, through
-the installed daemon as administrator, like setup. The service is brought down,
+the installed daemon as administrator, like setup, and asks for root the same
+way: never on a cached credential, a password at most once at a terminal, and
+without a terminal only under a rule that allows the exact command. The service is brought down,
 deactivated, and its service definition and logs are removed. Every form
 requires `--confirm`.
 
@@ -1050,7 +1063,8 @@ until the external snapshot driver is retired.
   The node also serves `GET /published/index` with no credential: a node-signed list of its live publications by name and version, with each entry's record hash and the bundle's `requires_bundles`. Its sequence moves up only when the list changes and is kept in `<app root>/.ryeos/state/publication-index.state`. If that file becomes unreadable, the index answers 503 and the sequence is not reset, because pullers refuse a lower sequence than one they have seen: restore the file, or write `{"sequence": N, "entries_digest": ""}` with N above the last sequence the node served.
 - `ryeos pull <https://host/published/id> --node fp:<node key fingerprint> --expect <record hash> [--allow-internal true]` — fetch, verify and stage a published bundle. It is staged, not installed; it takes effect at the next start by a signed operation (`ryeos node bundle-staging apply`).
 - `ryeos registry add <name> <url> --node fp:<key>` and `ryeos registry remove <name>` — queue the signed request that pins, or unpins, a registry: a node whose signed `/published/index` names resolve through. Nothing changes until the node's next start applies it; the receipt is read with `ryeos node offline-operation list`. A pin grants nothing: the publisher pin and the node key still bind every pulled byte.
-- `ryeos pull <bundle>@<version> [--from <registry>] [--allow-internal true]` — stage that exact bundle through a pinned registry. `--from` may be left out only when exactly one registry is pinned (`registry_choice_required` lists them otherwise), and a version is always required. The node fetches the registry's index, verifies it under the pinned key, refuses one older than (`index_rollback_refused`) or forked from (`index_equivocation_refused`) the last it saw, resolves the entry, then runs the link pull on the entry's record hash and compares the entry with what it verified before staging.
+- `ryeos pull <bundle>@<version> [--from <registry>] [--allow-internal true]` — stage that exact bundle through a pinned registry. `--from` may be left out only when exactly one registry is pinned (`registry_choice_required` lists them otherwise), and a version is always required. The node fetches the registry's index, verifies it under the pinned key, refuses one older than (`index_rollback_refused`) or forked from (`index_equivocation_refused`) the last it saw, resolves the entry, then plans the pull before fetching anything: each bundle the entry requires is met by an installed bundle at a satisfying version or by the highest satisfying index entry, dependencies first, one version per name, every publisher pinned (refusals: `missing_dependency`, `dependency_unsatisfiable`, `dependency_cycle`, `lane_mixed_plan`, `dependency_plan_too_large`, `publisher_unpinned`, which names every unpinned publisher at once). Each planned bundle is then pulled by the link pull on its entry's record hash, in order, each entry compared with what was verified before staging, and a later bundle counts the earlier ones as present. The answer lists the `plan`, the requirements met by installed bundles (`met_by_installed`), and one entry in `stages` per bundle staged. A refusal part-way leaves the stages already made staged and names them (`staged_before_refusal`).
+- `ryeos node bundle-staging apply-plan --stage <name>:<tree digest>:<record hash> ...` — queue the signed request that applies a pull's stages in the plan's order at the node's next start, one `--stage` per bundle, dependencies first. The request pins the bundle set the whole plan leaves. A refused stage stops the plan: earlier stages stay installed, it and later ones stay staged, and the receipt is `partially_applied`.
 
 ## Endorsement verbs
 
