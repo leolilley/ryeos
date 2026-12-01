@@ -326,3 +326,53 @@ fi
 
 ryeos_term_end success "VERIFY COMPLETE" "thread $THREAD_ID resumed in chain $CHAIN_ROOT"
 printf '%s\n' "$PROOF_JSON"
+
+# Under the host service, a start whose daemon fails to bind is refused with
+# that failure, and a second start against the same held port is refused as
+# promptly: the readiness timeout is never what ends it.
+if [[ "$HOST_SERVICE" == "1" ]]; then
+  ryeos_term_begin VERIFY "repeated supervised start against a held port"
+  bounded ryeos stop
+  HOLDER_PORT_FILE="$WORK_ROOT/held-port"
+  python3 -c '
+import socket, sys, time
+held = socket.socket()
+held.bind(("127.0.0.1", 0))
+held.listen()
+with open(sys.argv[1], "w") as port_file:
+    port_file.write(str(held.getsockname()[1]))
+time.sleep(600)
+' "$HOLDER_PORT_FILE" &
+HOLDER_PID=$!
+for _ in $(seq 1 50); do
+  [[ -s "$HOLDER_PORT_FILE" ]] && break
+  sleep 0.1
+done
+HELD_PORT="$(cat "$HOLDER_PORT_FILE")"
+for attempt in first second; do
+  set +e
+  START_OUTPUT="$(timeout 120 ryeos start --bind "127.0.0.1:$HELD_PORT" 2>&1)"
+  START_STATUS=$?
+  set -e
+  if [[ "$START_STATUS" == "0" ]]; then
+    ryeos_term_fail "the $attempt supervised start against a held port succeeded"
+    printf '%s\n' "$START_OUTPUT" >&2
+    kill "$HOLDER_PID" 2>/dev/null || true
+    exit 1
+  fi
+  if [[ "$START_STATUS" == "124" ]] || grep -Fq "timed out waiting for RyeOS daemon lifecycle readiness" <<<"$START_OUTPUT"; then
+    ryeos_term_fail "the $attempt supervised start waited instead of reporting the bind failure"
+    printf '%s\n' "$START_OUTPUT" >&2
+    kill "$HOLDER_PID" 2>/dev/null || true
+    exit 1
+  fi
+  if ! grep -Fq "failed to bind" <<<"$START_OUTPUT"; then
+    ryeos_term_fail "the $attempt supervised start did not name the bind failure"
+    printf '%s\n' "$START_OUTPUT" >&2
+    kill "$HOLDER_PID" 2>/dev/null || true
+    exit 1
+  fi
+done
+kill "$HOLDER_PID" 2>/dev/null || true
+ryeos_term_end success VERIFY "both supervised starts were refused with the bind failure"
+fi
