@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T04:02:41Z:a82c791dcf2a3cc175879e6930f6aa170069ed9575129e8316abc3dd3e534d79:FUVUvgewW8+4j485QKjS/X8PYVBiYVGF7/muZOhg7PUxWNsmoM9OOje7damogQ1z8ynKXJDVblGoJehhtJucAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T07:50:50Z:c77f06e40025ffaef059a732a457ff54e98dc4d5bbd42072d779c7048c0bbc9e:wrxBeqfueEJmfWX5Dn2NBOZOoHw4VujC5yLHNSagQFc3Jrl8XV1SlsTkodMQKAkI6qM6F6vClxFKr9sMVeP6CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -214,6 +214,13 @@ policies:
     # `refuse` is final. A class not listed is refused, so no class is accepted
     # until it is listed `allow` here.
     classes: {}
+  candidate_integration:
+    schema: 1
+    # The capabilities an integration wrapper item may hold at most on this
+    # node. Narrow-only: a wrapper holding any capability not listed here is
+    # not admitted, so with none listed no wrapper holding a capability is
+    # admitted.
+    wrapper_ceiling: []
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,
