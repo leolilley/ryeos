@@ -706,8 +706,16 @@ function disarmMenu(h) {
     if (h.menu === 'browser') h.menu = '';
 }
 
+// A link target is checked as the text the browser will read: the URL parser
+// deletes tab, LF and CR anywhere and trims C0 controls and spaces at the ends,
+// so '/\t/host' would be followed as '//host'. A target holding any control
+// character, DEL or whitespace is refused before any scheme or host test.
+function plainTarget(url) {
+    return typeof url === 'string' && url !== '' && !/[\u0000-\u001f\u007f\s]/.test(url);
+}
+
 function webLink(url) {
-    return url.startsWith('https://') || url.startsWith('http://') || url.startsWith('mailto:');
+    return plainTarget(url) && (url.startsWith('https://') || url.startsWith('http://') || url.startsWith('mailto:'));
 }
 
 // A mirror link's target as the page may follow it: a web address `webLink`
@@ -715,7 +723,7 @@ function webLink(url) {
 // '/\\', which a browser reads as another host). Anything else (javascript:,
 // data:, a scheme-relative host) is no target at all.
 function mirrorHref(url) {
-    if (typeof url !== 'string') return null;
+    if (!plainTarget(url)) return null;
     if (webLink(url)) return url;
     if (url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\')) return url;
     return null;
