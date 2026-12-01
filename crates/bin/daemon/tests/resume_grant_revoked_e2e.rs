@@ -281,6 +281,11 @@ async fn interrupt_and_resume(revoke_grant: bool) -> (Value, usize, usize) {
     plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
     plant_directive(project.path(), &fixture.publisher).expect("plant directive");
 
+    // A key that is not the node operator runs a live project only at a
+    // checkout registered to its own owner.
+    harness
+        .register_checkout_for_key(&launcher, project.path(), "resume-grant")
+        .expect("register the launcher's checkout");
     let mut execute_request = start_execute_request(&harness, project.path(), &launcher).await;
     let root_thread_id = await_root_thread(&mut harness, &mut execute_request).await;
     tokio::select! {
