@@ -455,6 +455,11 @@ async fn revoke(
                     .map_err(internal)?
                     .ok_or_else(|| internal("credential session disappeared during revoke"))?;
                 if refreshed.state == "recovering" {
+                    ryeos_app::dedicated_session_service::end_turn_before_termination(
+                        &state,
+                        &session.placement_thread_id,
+                    )
+                    .map_err(internal)?;
                     state
                         .state_store
                         .terminalize_dedicated_session(
@@ -490,6 +495,11 @@ async fn revoke(
                             .into(),
                     ));
                 }
+                ryeos_app::dedicated_session_service::end_turn_before_termination(
+                    &state,
+                    &session.placement_thread_id,
+                )
+                .map_err(internal)?;
                 state
                     .state_store
                     .terminalize_unattached_dedicated_session(

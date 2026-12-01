@@ -280,7 +280,7 @@ fn worker_source() -> Result<BTreeMap<String, Vec<u8>>> {
         "route_sets": {"session": ["session.inspect", "session.resume", "session.start"]},
         "routes": [start, inspect, resume],
         "notifications": [],
-        "ignored_notifications": {},
+        "ignored_notifications": [],
         "server_requests": []
     }))?;
     Ok(BTreeMap::from([

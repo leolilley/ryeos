@@ -116,6 +116,9 @@ fn replay_codex(text: &str) -> Vec<(String, Outcome)> {
     )
     .expect("bridge starts against the stand-in child");
     workload.bound_session_id = Some(transcript.thread_id);
+    // The recording is one turn. The bridge minted its id when it admitted
+    // the turn-starting route, which the transcript does not replay.
+    workload.held_turn.hold(RunningTurn::mint());
     let mut outcomes = Vec::new();
     for frame in transcript.notifications {
         let method = frame["method"].as_str().unwrap().to_owned();

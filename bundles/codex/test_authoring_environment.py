@@ -147,16 +147,19 @@ class AuthoringEnvironmentTests(unittest.TestCase):
         self.assertEqual(started.pop("upstream_session_pointer"), "/message/params/threadId")
         self.assertEqual(len(started["observations"]), 1)
         self.assertEqual(started["observations"][0]["value"]["fields"]["turn_id"]["pointer"],
-                         "/message/params/turn/id")
+                         "/bridge/turn_id")
         started["observations"] = []
         # Authoring enables raw events, so it also ignores the raw-response
         # notifications the pinned app-server then sends; the default profile
         # leaves raw events off and never receives them.
         raw_events = {"rawResponse/completed", "rawResponseItem/completed"}
-        self.assertEqual(raw_events - set(actual["ignored_notifications"]), set())
-        self.assertEqual(raw_events & set(original["ignored_notifications"]), set())
-        for method in raw_events:
-            actual["ignored_notifications"].pop(method)
+        def ignored_methods(profile):
+            return {entry["method"] for entry in profile["ignored_notifications"]}
+        self.assertEqual(raw_events - ignored_methods(actual), set())
+        self.assertEqual(raw_events & ignored_methods(original), set())
+        actual["ignored_notifications"] = [
+            entry for entry in actual["ignored_notifications"] if entry["method"] not in raw_events
+        ]
         self.assertEqual(actual["baseline_config"], "authoring.config.toml")
         actual["baseline_config"] = original["baseline_config"]
         self.assertIn('approval_policy="never"', actual["workload_args"])

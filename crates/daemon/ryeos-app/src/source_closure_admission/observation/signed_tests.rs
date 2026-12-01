@@ -50,7 +50,7 @@ impl Fixture {
                 "request_schema":"schema/request.json","response_schema":"schema/response.json",
                 "fixed_params":{},"workspace_fields":[],"forbidden_non_null_fields":[],
                 "response_predicates":[],"observations":[],"result_retention":"ephemeral","ceremony":null}],
-            "notifications":[], "ignored_notifications":{}, "server_requests":[]
+            "notifications":[], "ignored_notifications":[], "server_requests":[]
         });
         let files = BTreeMap::from([
             ("profile.json", serde_json::to_vec(&profile)?),

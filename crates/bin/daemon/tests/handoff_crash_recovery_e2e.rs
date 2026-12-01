@@ -385,7 +385,7 @@ fn portable_worker_source() -> Result<BTreeMap<String, Vec<u8>>> {
             }
         }],
         "notifications":[],
-        "ignored_notifications":{},
+        "ignored_notifications":[],
         "server_requests":[]
     }))?;
     Ok(BTreeMap::from([

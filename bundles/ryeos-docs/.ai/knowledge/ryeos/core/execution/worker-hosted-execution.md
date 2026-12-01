@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-24T03:07:54Z:aa8ec4bc85741aa9300cc8146a768a30c2a19e511c82ed931a17ba1e190c4084:d2Iu9aFkgQT1JJG9HGFytXy/U8TmNrnE6Fu2w2WiQZYcHz6y9hjMy+MceznIR9fbHb/q8ikike2FN/Rmb9mOAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T01:37:29Z:5280259de5b4a5364172a2eaf145f2d563bab57a3c794c09efc07fcc68eb9079:GN/cyIcyFOppZaC0Cf2A0x5vvrX/VibFubTxST8mXNjbTONPl3DK+lcoz/DxUqnNjzFPqvy0FBO1aDFQm35fDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/core/execution"
 name: "worker-hosted-execution"
@@ -808,7 +808,18 @@ different settlements. Every admitted `idle -> turn_running` and
 same authoritative append as its command or pushed-observation batch. Start
 testimony binds the exact placement-local command sequence and request digest.
 Completion testimony is independently keyed by placement, worker epoch, and
-turn. The projection joins the two exact unique facts and rejects duplicate or
+turn. The turn id in both observations is the one the structured-session
+bridge minted from the operating-system random source when it admitted the
+profile's turn-starting route; a worker's own id for the turn, where its wire
+has one, is reported beside it as `upstream_turn_id` and never keys a fact. A
+second turn start while a turn runs is refused (`turn_already_running`). A
+session that fails, is cancelled or exits while a turn runs ends that turn with
+a `turn.failed` event carrying the minted id and a stable code. The bridge
+keeps no state across boots, so before a new worker boot is prepared the daemon
+ends a turn the old boot left running with a `hosted_session.turn_abandoned`
+fact (`worker_restarted_mid_turn`). A route that names the current turn, such
+as an interrupt, takes the minted id from RyeOS, refuses any other
+(`turn_id_not_current`), and sends the worker its own id. The projection joins the two exact unique facts and rejects duplicate or
 reused turn identities rather than relying on mutable status. The owner-authorized
 `command-observation` service joins those immutable facts by exact chain,
 placement, and command sequence after live status has returned to idle, after

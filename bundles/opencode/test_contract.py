@@ -100,7 +100,7 @@ class OpenCodeContractTests(unittest.TestCase):
                 (route["request_schema"], route["response_schema"], route["http_body_schema"])
             )
         referenced.update(rule["schema"] for rule in profile["notifications"])
-        referenced.update(profile["ignored_notifications"].values())
+        referenced.update(entry["schema"] for entry in profile["ignored_notifications"])
         referenced.update(rule["schema"] for rule in profile["server_requests"])
         present = {
             path.relative_to(SOURCE).as_posix()

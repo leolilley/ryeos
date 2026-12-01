@@ -231,7 +231,7 @@ class ClaudeCodeContractTests(unittest.TestCase):
         turn_start = next(route for route in self.profile["routes"] if route["id"] == "turn.start")
         self.assertEqual(turn_start["progress_notifications"], ["turn/started"])
         self.assertEqual(
-            set(self.profile["ignored_notifications"]), {"turn/progress"},
+            {entry["method"] for entry in self.profile["ignored_notifications"]}, {"turn/progress"},
             "progress is validated and dropped, never retained",
         )
 
@@ -243,7 +243,7 @@ class ClaudeCodeContractTests(unittest.TestCase):
         for route in self.profile["routes"]:
             referenced.update((route["request_schema"], route["response_schema"]))
         referenced.update(rule["schema"] for rule in self.profile["notifications"])
-        referenced.update(self.profile["ignored_notifications"].values())
+        referenced.update(entry["schema"] for entry in self.profile["ignored_notifications"])
         present = {
             path.relative_to(SOURCE).as_posix()
             for path in SOURCE.rglob("*.json")

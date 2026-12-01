@@ -275,6 +275,7 @@
     {
       "id": "turn.start",
       "method": "turn.start",
+      "turn_start": true,
       "effect_class": "external_effect",
       "http_method": "POST",
       "http_path": "/session/{session_id}/prompt_async",
@@ -365,6 +366,7 @@
       "method": "session.idle",
       "schema": "schema/SessionIdleParams.json",
       "upstream_session_pointer": "/message/params/sessionID",
+      "ends_unstarted_turn": true,
       "event_type": "session.idle",
       "durable": true,
       "payload": {
@@ -374,12 +376,23 @@
             "op": "pointer",
             "pointer": "/message/params/sessionID",
             "max_string_bytes": 256
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "optional": true,
+            "max_string_bytes": 256
           }
         }
       },
       "observations": [
         {
-          "when": [],
+          "when": [
+            {
+              "pointer": "/bridge/turn",
+              "equals": "running"
+            }
+          ],
           "value": {
             "op": "object",
             "fields": {
@@ -394,6 +407,11 @@
               "next": {
                 "op": "literal",
                 "value": "idle"
+              },
+              "completed_turn_id": {
+                "op": "pointer",
+                "pointer": "/bridge/turn_id",
+                "max_string_bytes": 256
               }
             }
           }
@@ -420,12 +438,22 @@
           "message_id": {
             "op": "pointer",
             "pointer": "/message/params/messageID"
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
           }
         }
       },
       "observations": [
         {
-          "when": [],
+          "when": [
+            {
+              "pointer": "/bridge/turn",
+              "equals": "starting"
+            }
+          ],
           "value": {
             "op": "object",
             "fields": {
@@ -440,6 +468,11 @@
               "next": {
                 "op": "literal",
                 "value": "turn_running"
+              },
+              "turn_id": {
+                "op": "pointer",
+                "pointer": "/bridge/turn_id",
+                "max_string_bytes": 256
               }
             }
           }
@@ -466,6 +499,11 @@
           "delta_digest": {
             "op": "digest",
             "pointer": "/message/params/delta"
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
           }
         }
       },
@@ -493,6 +531,11 @@
             "pointer": "/message/params/tool",
             "optional": true,
             "max_string_bytes": 256
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
           }
         }
       },
@@ -506,6 +549,7 @@
       "method": "session.error",
       "schema": "schema/SessionErrorParams.json",
       "event_type": "session.error",
+      "ends_unstarted_turn": true,
       "durable": true,
       "payload": {
         "op": "object",
@@ -513,10 +557,47 @@
           "observed": {
             "op": "literal",
             "value": true
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "optional": true,
+            "max_string_bytes": 256
           }
         }
       },
-      "observations": [],
+      "observations": [
+        {
+          "when": [
+            {
+              "pointer": "/bridge/turn",
+              "equals": "running"
+            }
+          ],
+          "value": {
+            "op": "object",
+            "fields": {
+              "kind": {
+                "op": "literal",
+                "value": "state"
+              },
+              "expected": {
+                "op": "literal",
+                "value": "turn_running"
+              },
+              "next": {
+                "op": "literal",
+                "value": "idle"
+              },
+              "completed_turn_id": {
+                "op": "pointer",
+                "pointer": "/bridge/turn_id",
+                "max_string_bytes": 256
+              }
+            }
+          }
+        }
+      ],
       "ceremony_clear": false,
       "result": false,
       "result_cost": null,
@@ -543,89 +624,89 @@
       "result_status": null
     }
   ],
-  "ignored_notifications": {
-    "catalog.updated": "schema/EventCatalogUpdated.json",
-    "command.executed": "schema/EventCommandExecuted.json",
-    "file.edited": "schema/EventFileEdited.json",
-    "file.watcher.updated": "schema/EventFileWatcherUpdated.json",
-    "global.disposed": "schema/EventGlobalDisposed.json",
-    "installation.updated": "schema/EventInstallationUpdated.json",
-    "integration.connection.updated": "schema/EventIntegrationConnectionUpdated.json",
-    "integration.updated": "schema/EventIntegrationUpdated.json",
-    "lsp.updated": "schema/EventLspUpdated.json",
-    "mcp.browser.open.failed": "schema/EventMcpBrowserOpenFailed.json",
-    "mcp.tools.changed": "schema/EventMcpToolsChanged.json",
-    "message.part.delta": "schema/EventMessagePartDelta.json",
-    "message.part.removed": "schema/EventMessagePartRemoved.json",
-    "message.part.updated": "schema/EventMessagePartUpdated.json",
-    "message.removed": "schema/EventMessageRemoved.json",
-    "message.updated": "schema/EventMessageUpdated.json",
-    "models-dev.refreshed": "schema/EventModels-devRefreshed.json",
-    "permission.asked": "schema/EventPermissionAsked.json",
-    "permission.replied": "schema/EventPermissionReplied.json",
-    "permission.v2.replied": "schema/EventPermissionV2Replied.json",
-    "plugin.added": "schema/EventPluginAdded.json",
-    "project.directories.updated": "schema/EventProjectDirectoriesUpdated.json",
-    "project.updated": "schema/EventProjectUpdated.json",
-    "pty.created": "schema/EventPtyCreated.json",
-    "pty.deleted": "schema/EventPtyDeleted.json",
-    "pty.exited": "schema/EventPtyExited.json",
-    "pty.updated": "schema/EventPtyUpdated.json",
-    "question.asked": "schema/EventQuestionAsked.json",
-    "question.rejected": "schema/EventQuestionRejected.json",
-    "question.replied": "schema/EventQuestionReplied.json",
-    "question.v2.asked": "schema/EventQuestionV2Asked.json",
-    "question.v2.rejected": "schema/EventQuestionV2Rejected.json",
-    "question.v2.replied": "schema/EventQuestionV2Replied.json",
-    "reference.updated": "schema/EventReferenceUpdated.json",
-    "server.connected": "schema/EventServerConnected.json",
-    "server.instance.disposed": "schema/EventServerInstanceDisposed.json",
-    "session.compacted": "schema/EventSessionCompacted.json",
-    "session.deleted": "schema/EventSessionDeleted.json",
-    "session.diff": "schema/EventSessionDiff.json",
-    "session.next.agent.switched": "schema/EventSessionNextAgentSwitched.json",
-    "session.next.compaction.delta": "schema/EventSessionNextCompactionDelta.json",
-    "session.next.compaction.ended": "schema/EventSessionNextCompactionEnded.json",
-    "session.next.compaction.started": "schema/EventSessionNextCompactionStarted.json",
-    "session.next.context.updated": "schema/EventSessionNextContextUpdated.json",
-    "session.next.model.switched": "schema/EventSessionNextModelSwitched.json",
-    "session.next.moved": "schema/EventSessionNextMoved.json",
-    "session.next.prompt.admitted": "schema/EventSessionNextPromptAdmitted.json",
-    "session.next.reasoning.delta": "schema/EventSessionNextReasoningDelta.json",
-    "session.next.reasoning.ended": "schema/EventSessionNextReasoningEnded.json",
-    "session.next.reasoning.started": "schema/EventSessionNextReasoningStarted.json",
-    "session.next.retried": "schema/EventSessionNextRetried.json",
-    "session.next.revert.cleared": "schema/EventSessionNextRevertCleared.json",
-    "session.next.revert.committed": "schema/EventSessionNextRevertCommitted.json",
-    "session.next.revert.staged": "schema/EventSessionNextRevertStaged.json",
-    "session.next.shell.ended": "schema/EventSessionNextShellEnded.json",
-    "session.next.shell.started": "schema/EventSessionNextShellStarted.json",
-    "session.next.step.ended": "schema/EventSessionNextStepEnded.json",
-    "session.next.step.failed": "schema/EventSessionNextStepFailed.json",
-    "session.next.step.started": "schema/EventSessionNextStepStarted.json",
-    "session.next.synthetic": "schema/EventSessionNextSynthetic.json",
-    "session.next.text.ended": "schema/EventSessionNextTextEnded.json",
-    "session.next.text.started": "schema/EventSessionNextTextStarted.json",
-    "session.next.tool.failed": "schema/EventSessionNextToolFailed.json",
-    "session.next.tool.input.delta": "schema/EventSessionNextToolInputDelta.json",
-    "session.next.tool.input.ended": "schema/EventSessionNextToolInputEnded.json",
-    "session.next.tool.input.started": "schema/EventSessionNextToolInputStarted.json",
-    "session.next.tool.progress": "schema/EventSessionNextToolProgress.json",
-    "session.next.tool.success": "schema/EventSessionNextToolSuccess.json",
-    "session.status": "schema/EventSessionStatus.json",
-    "session.updated": "schema/EventSessionUpdated.json",
-    "todo.updated": "schema/EventTodoUpdated.json",
-    "tui.command.execute": "schema/EventTuiCommandExecute.json",
-    "tui.prompt.append": "schema/EventTuiPromptAppend.json",
-    "tui.session.select": "schema/EventTuiSessionSelect.json",
-    "tui.toast.show": "schema/EventTuiToastShow.json",
-    "vcs.branch.updated": "schema/EventVcsBranchUpdated.json",
-    "workspace.failed": "schema/EventWorkspaceFailed.json",
-    "workspace.ready": "schema/EventWorkspaceReady.json",
-    "workspace.status": "schema/EventWorkspaceStatus.json",
-    "worktree.failed": "schema/EventWorktreeFailed.json",
-    "worktree.ready": "schema/EventWorktreeReady.json"
-  },
+  "ignored_notifications": [
+    {"method": "catalog.updated", "schema": "schema/EventCatalogUpdated.json"},
+    {"method": "command.executed", "schema": "schema/EventCommandExecuted.json"},
+    {"method": "file.edited", "schema": "schema/EventFileEdited.json"},
+    {"method": "file.watcher.updated", "schema": "schema/EventFileWatcherUpdated.json"},
+    {"method": "global.disposed", "schema": "schema/EventGlobalDisposed.json"},
+    {"method": "installation.updated", "schema": "schema/EventInstallationUpdated.json"},
+    {"method": "integration.connection.updated", "schema": "schema/EventIntegrationConnectionUpdated.json"},
+    {"method": "integration.updated", "schema": "schema/EventIntegrationUpdated.json"},
+    {"method": "lsp.updated", "schema": "schema/EventLspUpdated.json"},
+    {"method": "mcp.browser.open.failed", "schema": "schema/EventMcpBrowserOpenFailed.json"},
+    {"method": "mcp.tools.changed", "schema": "schema/EventMcpToolsChanged.json"},
+    {"method": "message.part.delta", "schema": "schema/EventMessagePartDelta.json"},
+    {"method": "message.part.removed", "schema": "schema/EventMessagePartRemoved.json"},
+    {"method": "message.part.updated", "schema": "schema/EventMessagePartUpdated.json"},
+    {"method": "message.removed", "schema": "schema/EventMessageRemoved.json"},
+    {"method": "message.updated", "schema": "schema/EventMessageUpdated.json"},
+    {"method": "models-dev.refreshed", "schema": "schema/EventModels-devRefreshed.json"},
+    {"method": "permission.asked", "schema": "schema/EventPermissionAsked.json"},
+    {"method": "permission.replied", "schema": "schema/EventPermissionReplied.json"},
+    {"method": "permission.v2.replied", "schema": "schema/EventPermissionV2Replied.json"},
+    {"method": "plugin.added", "schema": "schema/EventPluginAdded.json"},
+    {"method": "project.directories.updated", "schema": "schema/EventProjectDirectoriesUpdated.json"},
+    {"method": "project.updated", "schema": "schema/EventProjectUpdated.json"},
+    {"method": "pty.created", "schema": "schema/EventPtyCreated.json"},
+    {"method": "pty.deleted", "schema": "schema/EventPtyDeleted.json"},
+    {"method": "pty.exited", "schema": "schema/EventPtyExited.json"},
+    {"method": "pty.updated", "schema": "schema/EventPtyUpdated.json"},
+    {"method": "question.asked", "schema": "schema/EventQuestionAsked.json"},
+    {"method": "question.rejected", "schema": "schema/EventQuestionRejected.json"},
+    {"method": "question.replied", "schema": "schema/EventQuestionReplied.json"},
+    {"method": "question.v2.asked", "schema": "schema/EventQuestionV2Asked.json"},
+    {"method": "question.v2.rejected", "schema": "schema/EventQuestionV2Rejected.json"},
+    {"method": "question.v2.replied", "schema": "schema/EventQuestionV2Replied.json"},
+    {"method": "reference.updated", "schema": "schema/EventReferenceUpdated.json"},
+    {"method": "server.connected", "schema": "schema/EventServerConnected.json"},
+    {"method": "server.instance.disposed", "schema": "schema/EventServerInstanceDisposed.json"},
+    {"method": "session.compacted", "schema": "schema/EventSessionCompacted.json"},
+    {"method": "session.deleted", "schema": "schema/EventSessionDeleted.json"},
+    {"method": "session.diff", "schema": "schema/EventSessionDiff.json"},
+    {"method": "session.next.agent.switched", "schema": "schema/EventSessionNextAgentSwitched.json"},
+    {"method": "session.next.compaction.delta", "schema": "schema/EventSessionNextCompactionDelta.json"},
+    {"method": "session.next.compaction.ended", "schema": "schema/EventSessionNextCompactionEnded.json"},
+    {"method": "session.next.compaction.started", "schema": "schema/EventSessionNextCompactionStarted.json"},
+    {"method": "session.next.context.updated", "schema": "schema/EventSessionNextContextUpdated.json"},
+    {"method": "session.next.model.switched", "schema": "schema/EventSessionNextModelSwitched.json"},
+    {"method": "session.next.moved", "schema": "schema/EventSessionNextMoved.json"},
+    {"method": "session.next.prompt.admitted", "schema": "schema/EventSessionNextPromptAdmitted.json"},
+    {"method": "session.next.reasoning.delta", "schema": "schema/EventSessionNextReasoningDelta.json"},
+    {"method": "session.next.reasoning.ended", "schema": "schema/EventSessionNextReasoningEnded.json"},
+    {"method": "session.next.reasoning.started", "schema": "schema/EventSessionNextReasoningStarted.json"},
+    {"method": "session.next.retried", "schema": "schema/EventSessionNextRetried.json"},
+    {"method": "session.next.revert.cleared", "schema": "schema/EventSessionNextRevertCleared.json"},
+    {"method": "session.next.revert.committed", "schema": "schema/EventSessionNextRevertCommitted.json"},
+    {"method": "session.next.revert.staged", "schema": "schema/EventSessionNextRevertStaged.json"},
+    {"method": "session.next.shell.ended", "schema": "schema/EventSessionNextShellEnded.json"},
+    {"method": "session.next.shell.started", "schema": "schema/EventSessionNextShellStarted.json"},
+    {"method": "session.next.step.ended", "schema": "schema/EventSessionNextStepEnded.json"},
+    {"method": "session.next.step.failed", "schema": "schema/EventSessionNextStepFailed.json"},
+    {"method": "session.next.step.started", "schema": "schema/EventSessionNextStepStarted.json"},
+    {"method": "session.next.synthetic", "schema": "schema/EventSessionNextSynthetic.json"},
+    {"method": "session.next.text.ended", "schema": "schema/EventSessionNextTextEnded.json"},
+    {"method": "session.next.text.started", "schema": "schema/EventSessionNextTextStarted.json"},
+    {"method": "session.next.tool.failed", "schema": "schema/EventSessionNextToolFailed.json"},
+    {"method": "session.next.tool.input.delta", "schema": "schema/EventSessionNextToolInputDelta.json"},
+    {"method": "session.next.tool.input.ended", "schema": "schema/EventSessionNextToolInputEnded.json"},
+    {"method": "session.next.tool.input.started", "schema": "schema/EventSessionNextToolInputStarted.json"},
+    {"method": "session.next.tool.progress", "schema": "schema/EventSessionNextToolProgress.json"},
+    {"method": "session.next.tool.success", "schema": "schema/EventSessionNextToolSuccess.json"},
+    {"method": "session.status", "schema": "schema/EventSessionStatus.json"},
+    {"method": "session.updated", "schema": "schema/EventSessionUpdated.json"},
+    {"method": "todo.updated", "schema": "schema/EventTodoUpdated.json"},
+    {"method": "tui.command.execute", "schema": "schema/EventTuiCommandExecute.json"},
+    {"method": "tui.prompt.append", "schema": "schema/EventTuiPromptAppend.json"},
+    {"method": "tui.session.select", "schema": "schema/EventTuiSessionSelect.json"},
+    {"method": "tui.toast.show", "schema": "schema/EventTuiToastShow.json"},
+    {"method": "vcs.branch.updated", "schema": "schema/EventVcsBranchUpdated.json"},
+    {"method": "workspace.failed", "schema": "schema/EventWorkspaceFailed.json"},
+    {"method": "workspace.ready", "schema": "schema/EventWorkspaceReady.json"},
+    {"method": "workspace.status", "schema": "schema/EventWorkspaceStatus.json"},
+    {"method": "worktree.failed", "schema": "schema/EventWorktreeFailed.json"},
+    {"method": "worktree.ready", "schema": "schema/EventWorktreeReady.json"}
+  ],
   "server_requests": [
     {
       "method": "permission.v2.asked",

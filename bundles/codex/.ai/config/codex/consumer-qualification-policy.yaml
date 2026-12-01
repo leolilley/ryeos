@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T01:07:40Z:adee058d814d9189a9cb4345bdb8c40574287518a20ce45183ce6d698ae4e70c:KYyV2Fb1HstPugDXgUXjzDYjy0+qji8nPCO8I8xnOHmnuWQmtoQfomRcwIIgHBw6PQUP2dk4QrK+HLdW2tR9BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T01:37:28Z:4555358162ffcca785292b2e8bf9a53d5c44c1b7f3f15a54065b14620de8badb:+pzrIxNDVctJT2GHp5ZR4heUljLdBYPyfX6uhLNxxNxEb9T8v2jJ++X2nH4F3KWsWVWhxVz0GGgLSsiQm1DnAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: codex
 version: 1.0.0
 description: Independent consumer qualification of the exact Codex guest runtime.
@@ -55,7 +55,7 @@ product_qualification_policy:
       requirement_digest: 91ffdc42fb17a1e89ac933b177d7d7212ec556ebe15779fd81d993101de0a395
       schema: ryeos.external_candidate_qualification_context.v3
       source_binding_hash: f284ed8e16cc6dd818cb84e2234ad861d45e783db124bab9419cbdd08c613f1e
-      source_content_manifest_hash: abf71a4b78b65bd6f79d6c8e58564aad7d4ad7cf1e8286410bd4befab51c4391
+      source_content_manifest_hash: 302f27130a90c0bb4a6ca30f3bc6ae652b0243363b8962b0329848fcdea6b75a
   consumer_execution_context:
     worker_ref: worker:codex/external-hosted-authoring
     product_declaration_id: guest-runtime

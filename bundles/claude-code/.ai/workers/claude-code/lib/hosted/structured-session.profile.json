@@ -327,6 +327,7 @@
     {
       "id": "turn.start",
       "method": "turn/start",
+      "turn_start": true,
       "effect_class": "external_effect",
       "request_schema": "schema/TurnStartParams.json",
       "response_schema": "schema/TurnStartResponse.json",
@@ -356,7 +357,7 @@
               },
               "turn_id": {
                 "op": "pointer",
-                "pointer": "/response/result/turn_id",
+                "pointer": "/bridge/turn_id",
                 "max_string_bytes": 256
               }
             }
@@ -378,6 +379,10 @@
     {
       "id": "turn.interrupt",
       "method": "turn/interrupt",
+      "current_turn": {
+        "request_field": "turn_id",
+        "send": "/bridge/upstream_turn_id"
+      },
       "effect_class": "external_effect",
       "request_schema": "schema/TurnInterruptParams.json",
       "response_schema": "schema/TurnInterruptResponse.json",
@@ -411,6 +416,11 @@
             "max_string_bytes": 256
           },
           "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "upstream_turn_id": {
             "op": "pointer",
             "pointer": "/message/params/completed_turn_id",
             "max_string_bytes": 256
@@ -447,7 +457,7 @@
               },
               "completed_turn_id": {
                 "op": "pointer",
-                "pointer": "/message/params/completed_turn_id",
+                "pointer": "/bridge/turn_id",
                 "max_string_bytes": 256
               }
             }
@@ -485,6 +495,11 @@
           },
           "turn_id": {
             "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "upstream_turn_id": {
+            "op": "pointer",
             "pointer": "/message/params/turn_id",
             "max_string_bytes": 256
           }
@@ -510,7 +525,7 @@
               },
               "turn_id": {
                 "op": "pointer",
-                "pointer": "/message/params/turn_id",
+                "pointer": "/bridge/turn_id",
                 "max_string_bytes": 256
               }
             }
@@ -524,8 +539,8 @@
       "upstream_session_pointer": "/message/params/session_id"
     }
   ],
-  "ignored_notifications": {
-    "turn/progress": "schema/TurnProgressNotification.json"
-  },
+  "ignored_notifications": [
+    {"method": "turn/progress", "schema": "schema/TurnProgressNotification.json"}
+  ],
   "server_requests": []
 }
