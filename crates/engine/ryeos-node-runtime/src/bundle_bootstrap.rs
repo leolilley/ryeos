@@ -628,8 +628,8 @@ mod tests {
         let dir = node.bundle_dir(name);
         let fingerprint = publisher_fingerprint(node);
         for (rel, hash) in [
-            (".ai/manifest.yaml", manifest_hash),
-            (".ai/tools/item.py", item_hash),
+            (".ryeos/manifest.yaml", manifest_hash),
+            (".ryeos/tools/item.py", item_hash),
         ] {
             let path = dir.join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -639,8 +639,8 @@ mod tests {
             )
             .unwrap();
         }
-        std::fs::create_dir_all(dir.join(".ai/node/routes")).unwrap();
-        std::fs::write(dir.join(".ai/node/routes/demo.yaml"), "path: /demo\n").unwrap();
+        std::fs::create_dir_all(dir.join(".ryeos/node/routes")).unwrap();
+        std::fs::write(dir.join(".ryeos/node/routes/demo.yaml"), "path: /demo\n").unwrap();
         dir
     }
 
@@ -695,8 +695,8 @@ mod tests {
 
         // It contributes nothing: neither its tool nor its route lies under
         // any root the node loads, so neither resolves.
-        let tool = demo.join(".ai/tools/item.py");
-        let route = demo.join(".ai/node/routes/demo.yaml");
+        let tool = demo.join(".ryeos/tools/item.py");
+        let route = demo.join(".ryeos/node/routes/demo.yaml");
         assert!(tool.is_file() && route.is_file());
         for record in &loaded {
             assert!(!tool.starts_with(&record.path));
@@ -799,7 +799,7 @@ mod tests {
         // of the unsigned data files.
         let store = registry_store(&node, SignerStatus::Revoked);
         let refusal = ryeos_bundle::signer_standing::audit_tree_signers(&demo, &store).unwrap_err();
-        assert!(refusal.path.starts_with(".ai/"), "{refusal}");
+        assert!(refusal.path.starts_with(".ryeos/"), "{refusal}");
     }
 
     #[test]
@@ -807,10 +807,10 @@ mod tests {
         let node = Node::new();
         node.register("core");
         let demo = node.bundle_dir("demo");
-        std::fs::create_dir_all(demo.join(".ai")).unwrap();
+        std::fs::create_dir_all(demo.join(".ryeos")).unwrap();
         let signed = lillux::signature::sign_content("name: demo\n", &node.publisher, "#", None);
         std::fs::write(
-            demo.join(".ai/manifest.yaml"),
+            demo.join(".ryeos/manifest.yaml"),
             signed.replace("name: demo", "name: tampered"),
         )
         .unwrap();
@@ -825,7 +825,7 @@ mod tests {
         assert_eq!(loaded.len(), 2);
         // ...and the manifest check that follows still refuses it.
         let error =
-            ryeos_bundle::manifest::load_verified_manifest(&demo.join(".ai"), "demo", &store)
+            ryeos_bundle::manifest::load_verified_manifest(&demo.join(".ryeos"), "demo", &store)
                 .unwrap_err();
         assert!(
             format!("{error:#}").contains("signature verification failed"),

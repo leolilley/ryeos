@@ -209,15 +209,15 @@ mod tests {
     #[test]
     fn a_tree_walk_lists_each_signed_file_and_skips_the_rest() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".ai/tools")).unwrap();
-        std::fs::write(dir.path().join(".ai/manifest.yaml"), line("#", "") + "\n").unwrap();
-        std::fs::write(dir.path().join(".ai/tools/a.py"), line("#", "") + "\n").unwrap();
+        std::fs::create_dir_all(dir.path().join(".ryeos/tools")).unwrap();
+        std::fs::write(dir.path().join(".ryeos/manifest.yaml"), line("#", "") + "\n").unwrap();
+        std::fs::write(dir.path().join(".ryeos/tools/a.py"), line("#", "") + "\n").unwrap();
         std::fs::write(dir.path().join("README.txt"), "no signature\n").unwrap();
         std::fs::write(dir.path().join("blob.bin"), [0xff_u8, 0xfe, 0x00]).unwrap();
         let paths: Vec<_> = stated_signatures(dir.path())
             .into_iter()
             .map(|stated| stated.path)
             .collect();
-        assert_eq!(paths, [".ai/manifest.yaml", ".ai/tools/a.py"]);
+        assert_eq!(paths, [".ryeos/manifest.yaml", ".ryeos/tools/a.py"]);
     }
 }

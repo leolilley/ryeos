@@ -7103,7 +7103,7 @@ mod tests {
         let skipped = ryeos_node_runtime::bundle_bootstrap::SkippedLaneBundle {
             name: "native-demo".to_owned(),
             code: ryeos_node_runtime::bundle_bootstrap::BUNDLE_SIGNER_REVOKED,
-            message: "signer_revoked: signer ab of .ai/manifest.yaml".to_owned(),
+            message: "signer_revoked: signer ab of .ryeos/manifest.yaml".to_owned(),
             signer: Some(ryeos_node_runtime::bundle_bootstrap::SkippedSigner {
                 fingerprint: "ab".repeat(32),
                 standing_code: "principal_key_revoked",

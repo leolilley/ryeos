@@ -16,7 +16,7 @@
 //!   another key, edited or misnamed, a record file that no longer verifies,
 //!   and a record whose head differs from its pin are all refused.
 //!
-//! Layout below `<app_root>/.ai/node/trust/principals/`:
+//! Layout below `<app_root>/.ryeos/node/trust/principals/`:
 //!
 //! ```text
 //! <pid hex>.record.json     the full record, exactly as pinned (not node-signed)
@@ -46,7 +46,7 @@ pub const PRINCIPAL_PIN_SCHEMA: &str = "ryeos/principal-pin/v1";
 /// Domain separator of the pin id.
 const SIGNING_DOMAIN: &str = "ryeos-principal-pin-v1";
 const STORE_SCHEMA_VERSION: u32 = 1;
-/// Directory of pinned records below `<app_root>/.ai/node/trust`.
+/// Directory of pinned records below `<app_root>/.ryeos/node/trust`.
 pub const PRINCIPAL_PINS_DIR: &str = "principals";
 /// Directory of tombstones inside it.
 pub const PRINCIPAL_PIN_REVOKED_DIR: &str = "revoked";
@@ -56,7 +56,7 @@ pub const MAX_PIN_REVOCATION_REASON_BYTES: usize = 1024;
 const RECORD_SUFFIX: &str = ".record.json";
 const PIN_SUFFIX: &str = ".pin.json";
 
-/// `<app_root>/.ai/node/trust/principals`.
+/// `<app_root>/.ryeos/node/trust/principals`.
 pub fn principal_pins_dir(app_root: &Path) -> PathBuf {
     app_root
         .join(crate::AI_DIR)

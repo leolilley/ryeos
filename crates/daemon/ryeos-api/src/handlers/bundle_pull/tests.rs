@@ -530,13 +530,13 @@ fn a_vouched_manifest_does_not_cover_an_item_that_is_not_vouched() {
     check_manifest_standing(&store, &publisher_manifest(&manifest_digest)).unwrap();
 
     let tree = signed_tree(&[
-        (".ai/manifest.yaml", &manifest_digest),
-        (".ai/tools/item.py", &item_digest),
+        (".ryeos/manifest.yaml", &manifest_digest),
+        (".ryeos/tools/item.py", &item_digest),
     ]);
     let refusal = check_tree_standing(tree.path(), &store).unwrap_err();
     assert_eq!(refusal.code(), "principal_key_revoked");
     let text = refusal.to_string();
-    assert!(text.contains(".ai/tools/item.py"), "{text}");
+    assert!(text.contains(".ryeos/tools/item.py"), "{text}");
     assert!(text.contains(&item_digest), "{text}");
 
     let mut vouched = vec![manifest_digest, item_digest];
@@ -549,7 +549,7 @@ fn a_vouched_manifest_does_not_cover_an_item_that_is_not_vouched() {
 fn a_publisher_revoked_after_the_stage_is_refused_at_apply() {
     let digest = "b".repeat(64);
     let manifest = publisher_manifest(&digest);
-    let tree = signed_tree(&[(".ai/manifest.yaml", &digest)]);
+    let tree = signed_tree(&[(".ryeos/manifest.yaml", &digest)]);
     let pinned = |status| {
         TrustStore::from_registry(node_key().verifying_key(), vec![publisher_record(status)])
             .unwrap()

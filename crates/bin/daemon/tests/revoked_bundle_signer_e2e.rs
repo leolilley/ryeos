@@ -79,22 +79,22 @@ fn plant_second_publisher_bundle(
         SignerRole::Publisher,
         SignerScope::everywhere(),
     );
-    let root = state_path.join(".ai/bundles").join(BUNDLE);
-    std::fs::create_dir_all(root.join(".ai"))?;
+    let root = state_path.join(".ryeos/bundles").join(BUNDLE);
+    std::fs::create_dir_all(root.join(".ryeos"))?;
     let manifest = format!(
         "name: {BUNDLE}\nversion: 1.0.0\ndescription: synthetic revoked-signer fixture\nprovides_kinds: []\nrequires_kinds:\n  - config\n  - handler\n  - parser\n  - runtime\nuses_kinds: []\n"
     );
     let sign =
         |body: &str| lillux::signature::sign_content_at(body, &key, "#", None, FAST_FIXTURE_TIME);
     for (rel, body) in [
-        (".ai/tools/revoked-signer-demo/hello/report.py", TOOL),
-        (".ai/node/routes/hello.yaml", ROUTE),
+        (".ryeos/tools/revoked-signer-demo/hello/report.py", TOOL),
+        (".ryeos/node/routes/hello.yaml", ROUTE),
     ] {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().expect("fixture file has a parent"))?;
         std::fs::write(path, sign(body))?;
     }
-    std::fs::write(root.join(".ai/manifest.yaml"), sign(&manifest))?;
+    std::fs::write(root.join(".ryeos/manifest.yaml"), sign(&manifest))?;
     register_presigned_fixture_bundle(state_path, BUNDLE, &root, fixture)
 }
 
@@ -296,7 +296,7 @@ async fn revoked_bundle_signer_e2e() {
     // removed. The doctor names it under its stable code.
     assert!(
         h.state_path
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{BUNDLE}.yaml"))
             .is_file()
     );
