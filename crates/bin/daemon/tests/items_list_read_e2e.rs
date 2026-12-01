@@ -58,11 +58,11 @@ fn principal_of(key: &SigningKey) -> String {
     )
 }
 
-/// Plant a signed knowledge item at `<root>/.ai/knowledge/<NAMESPACE>/<leaf>.md`.
+/// Plant a signed knowledge item at `<root>/.ryeos/knowledge/<NAMESPACE>/<leaf>.md`.
 /// Its front matter carries an authored `title`, which a kind that declares
 /// no display name never shows.
 fn plant_knowledge(root: &Path, leaf: &str, signer: &SigningKey) -> PathBuf {
-    let path = root.join(format!(".ai/knowledge/{NAMESPACE}/{leaf}.md"));
+    let path = root.join(format!(".ryeos/knowledge/{NAMESPACE}/{leaf}.md"));
     std::fs::create_dir_all(path.parent().expect("knowledge parent dir"))
         .expect("create the knowledge directory");
     let content = format!(
@@ -519,7 +519,7 @@ async fn the_node_configuration_is_never_an_item_root() {
         w.h.state_path
             .canonicalize()
             .expect("canonical app root")
-            .join(".ai");
+            .join(".ryeos");
     let node_local = plant_knowledge(
         &w.h.state_path,
         "node-local",
@@ -547,8 +547,8 @@ async fn the_node_configuration_is_never_an_item_root() {
                 "{params}: a row read from the node configuration: {row}"
             );
             assert!(
-                !source.starts_with(w.h.state_path.join(".ai"))
-                    || source.starts_with(w.h.state_path.join(".ai/bundles")),
+                !source.starts_with(w.h.state_path.join(".ryeos"))
+                    || source.starts_with(w.h.state_path.join(".ryeos/bundles")),
                 "{params}: a row read from the node configuration: {row}"
             );
         }
