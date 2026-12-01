@@ -676,6 +676,16 @@ async fn try_dispatch_client_handler(
                 .await
                 .map(ClientHandlerOutcome::json)
         }
+        "thread_verify_attestation" => {
+            authorize_exact_core_client_handler(
+                &matched.command,
+                snapshot,
+                "thread-verify-attestation.yaml",
+            )?;
+            crate::client_handlers::thread_verify_attestation(app_root, &parameters)
+                .await
+                .map(ClientHandlerOutcome::json)
+        }
         "threads_timeline" => {
             authorize_exact_core_client_handler(
                 &matched.command,
@@ -2259,6 +2269,44 @@ mod tests {
                 "evaluator_chain_root_id": "T-eval",
                 "evaluator_terminal_thread_id": "T-eval",
                 "evaluator_item_ref": "tool:ryeos/core/evaluate/unchecked",
+            })
+        );
+    }
+
+    #[test]
+    fn worker_session_integrate_binds_its_four_slots_launch_id_and_the_shipped_wrapper() {
+        let hash = |c: char| c.to_string().repeat(64);
+        let rest = s(&[
+            "worker",
+            "session",
+            "integrate",
+            "T-1",
+            &hash('a'),
+            &hash('b'),
+            &hash('c'),
+            "--launch-id",
+            "L-0123456789abcdef0123456789abcdef",
+        ]);
+        let resolved = resolve_command_for_daemon_with_commands(
+            &rest,
+            &[shipped_core_command("worker-session-integrate")],
+            &ryeos_runtime::CommandRegistrationPolicy::default(),
+            None,
+        )
+        .expect("the four positional slots and --launch-id bind");
+        assert_eq!(
+            resolved.item_ref,
+            "service:worker-executions/start-candidate-integration"
+        );
+        assert_eq!(
+            resolved.parameters,
+            serde_json::json!({
+                "chain_root_id": "T-1",
+                "candidate_snapshot_hash": hash('a'),
+                "candidate_validation_hash": hash('b'),
+                "accepted_evaluation_hash": hash('c'),
+                "launch_id": "L-0123456789abcdef0123456789abcdef",
+                "authoring_wrapper_item_ref": "tool:ryeos/core/integrate/accept-candidate-tree",
             })
         );
     }

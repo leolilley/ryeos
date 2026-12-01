@@ -35,6 +35,14 @@ pub struct ScheduleExecution {
     /// Lifetime bound: no boundary at or after this RFC 3339 instant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
+    /// The project identity a schedule pinned to a snapshot was registered
+    /// under, sealed by the node at registration and only when that snapshot
+    /// was then the registrant's current head for the name it declares. Each
+    /// fire uses it in place of judging the head again; the registrant's
+    /// authority is still judged live at every fire. Never taken from a
+    /// request or an authored schedule file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed_project: Option<ryeos_state::project_identity::ProjectIdentity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -300,14 +308,31 @@ mod tests {
             limits: None,
             max_fires: None,
             expires_at: None,
+            sealed_project: None,
         }
+    }
+
+    #[test]
+    fn a_sealed_project_round_trips_as_its_identity() {
+        let mut value = execution(ExecutionPolicy::local_live(ExecutionResponse::Accepted));
+        let identity: ryeos_state::project_identity::ProjectIdentity =
+            format!("pid:v1:{}/alpha", "a".repeat(64)).parse().unwrap();
+        value.sealed_project = Some(identity.clone());
+        let wire = serde_json::to_value(&value).unwrap();
+        assert_eq!(
+            wire.get("sealed_project")
+                .and_then(serde_json::Value::as_str),
+            Some(identity.to_string().as_str())
+        );
+        let decoded: ScheduleExecution = serde_json::from_value(wire).unwrap();
+        assert_eq!(decoded.sealed_project, Some(identity));
     }
 
     #[test]
     fn absent_bounds_keep_the_signed_wire_shape() {
         let value = execution(ExecutionPolicy::local_live(ExecutionResponse::Accepted));
         let wire = serde_json::to_value(&value).unwrap();
-        for key in ["limits", "max_fires", "expires_at"] {
+        for key in ["limits", "max_fires", "expires_at", "sealed_project"] {
             assert!(wire.get(key).is_none(), "{key} must be omitted when absent");
         }
         let decoded: ScheduleExecution = serde_json::from_value(wire).unwrap();
