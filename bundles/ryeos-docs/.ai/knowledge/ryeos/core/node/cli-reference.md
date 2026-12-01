@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T17:58:20Z:572af4c4f8b607f4697cd8e915d622bdc6f4da8dced7fc9d6dc9ec9a810a6021:ju2y7G5nLOXP+ifp0f8HgQN4Aqss0kUdiecTsr3cA+e0xS02oC1Nl1/FK/RKf+nO9qVY/gz9UM9hboHfuufVCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T02:45:31Z:bd6a2b11497b84f90e046eb882050a82768ff0abeade819fe4b6ef796333dc58:VXVD9GDERziaZqnKfyyMeRs3DlSUcTyjGabvsSzM07J2s735nOqT201QDGZikZpQf5HdN6TT/uaoqE1oR0bQBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -351,7 +351,7 @@ cure; see [`retire`](#ryeos-node-external-execution-retire).
 
 Operator note for the session spend cut, epoch 151.
 
-Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade, and resets its policy generation for the new init profiles. A detached child's link no longer records any spend: the draw, release and session-key columns are gone, and the link keeps only its settlement time. A session's spend is held in the accounting ledger as a session budget. Every init profile now states `accounting.session_spend_cap_usd_nanos` (accounting policy schema 3): a finite cap where hosted admission is on, `null` (unbounded) only where it is off. A session may ask for less than the cap, never more. The cap bounds what RyeOS itself reserves; it never caps what a hosted worker spends with its own provider.
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade. A detached child's link no longer records any spend: the unused draw, release and session-key columns are gone, and the link keeps only its settlement time. No node policy changes in this cut.
 
 Operator note for the live root identity cut, epoch 149.
 
