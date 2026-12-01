@@ -127,8 +127,12 @@ pub enum ReconciliationReason {
     OwnerGenerationFenced,
     /// Reported actual charge exceeded the proven maximum.
     BoundViolation,
-    /// Reservation was denied for insufficient available balance.
+    /// Reservation was denied because the execution budget the attempt draws
+    /// from (shared by a run and all its paid descendants) lacked the room.
     InsufficientBudget,
+    /// Reservation was denied because the directive's own narrower budget
+    /// lacked the room while the execution budget still had it.
+    InsufficientDirectiveBudget,
 }
 
 impl ReconciliationReason {
@@ -145,6 +149,7 @@ impl ReconciliationReason {
             Self::OwnerGenerationFenced => "owner_generation_fenced",
             Self::BoundViolation => "bound_violation",
             Self::InsufficientBudget => "insufficient_budget",
+            Self::InsufficientDirectiveBudget => "insufficient_directive_budget",
         }
     }
 
@@ -161,6 +166,7 @@ impl ReconciliationReason {
             "owner_generation_fenced" => Self::OwnerGenerationFenced,
             "bound_violation" => Self::BoundViolation,
             "insufficient_budget" => Self::InsufficientBudget,
+            "insufficient_directive_budget" => Self::InsufficientDirectiveBudget,
             _ => return None,
         })
     }

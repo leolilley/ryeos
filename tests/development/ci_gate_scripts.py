@@ -1274,5 +1274,20 @@ class UnsignedItems(unittest.TestCase):
         self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry (R-70))" in line for line in found), found)
 
 
+class NodeHelpers(unittest.TestCase):
+    """The roadmap node helpers' offline test runs here, so CI runs it: the
+    node table reader, rm-node-down's table refusals, and every helper's
+    refusal of a missing or unusable node root, node table or fetch override.
+    It needs no node: each helper case is refused before anything is read or
+    touched."""
+
+    SCRIPT = TOP / ".ryeos/tools/ryeos/development/dev-host/lib/test-rm-node-table.sh"
+
+    def test_node_helpers_offline_checks_pass(self) -> None:
+        result = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("test-rm-node-table: ok", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
