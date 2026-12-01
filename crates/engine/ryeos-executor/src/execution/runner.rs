@@ -9735,10 +9735,10 @@ pub fn recheck_resumed_covering_grant(
         &digest,
         &state.identity,
     )
-    .map_err(|error| refused(format!("read the grant revocations: {error:#}")))?
+    .map_err(|error| refused(format!("could not read the grant revocations to judge the covering grant (the read failed; the grant is not known to be revoked): {error:#}")))?
     .is_some();
     let current = ryeos_node_runtime::identity::inspect_authorized_keys(auth_dir, &state.identity)
-        .map_err(|error| refused(format!("read the authorized-key grants: {error:#}")))?
+        .map_err(|error| refused(format!("could not read the authorized-key grants to judge the covering grant (the read failed; the grant is not known to be revoked): {error:#}")))?
         .into_iter()
         .any(|entry| {
             matches!(

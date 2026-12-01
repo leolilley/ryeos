@@ -6264,27 +6264,6 @@ async fn dispatch_resume_intents(
 ) -> Result<()> {
     for intent in intents {
         let thread_id = intent.thread_id.clone();
-        // A grant-backed run resumes only while the grant that covered its
-        // launch still stands: a grant revoked, removed or replaced while the
-        // daemon was stopped ends the run before it acts again.
-        if let Err(refusal) =
-            ryeos_executor::execution::runner::recheck_resumed_covering_grant(state, &thread_id)
-        {
-            tracing::error!(thread_id, error = %refusal, "resumed run may not continue under its covering authority");
-            let outcome = ryeos_executor::execution::launch::settle_recovery_preparation_refusal(
-                state,
-                &thread_id,
-                refusal.code(),
-                "resume_covering_grant",
-                refusal.reason(),
-            )?;
-            tracing::warn!(
-                thread_id,
-                ?outcome,
-                "resume covering grant refusal classified"
-            );
-            continue;
-        }
         // A live-root run resumes only while its project root is still
         // admitted to the key that launched it. The refusal is recorded on the
         // thread for every resume kind, so the owner sees why it ended.
@@ -6311,6 +6290,29 @@ async fn dispatch_resume_intents(
                 continue;
             }
         };
+        // A grant-backed run resumes only while the grant that covered its
+        // launch still stands: a grant revoked, removed or replaced while the
+        // daemon was stopped ends the run before it acts again. A run that
+        // records no covering authority ends as one that cannot be rebuilt.
+        // A run whose project root is no longer admitted was refused above.
+        if let Err(refusal) =
+            ryeos_executor::execution::runner::recheck_resumed_covering_grant(state, &thread_id)
+        {
+            tracing::error!(thread_id, error = %refusal, "resumed run may not continue under its covering authority");
+            let outcome = ryeos_executor::execution::launch::settle_recovery_preparation_refusal(
+                state,
+                &thread_id,
+                refusal.code(),
+                "resume_covering_grant",
+                refusal.reason(),
+            )?;
+            tracing::warn!(
+                thread_id,
+                ?outcome,
+                "resume covering grant refusal classified"
+            );
+            continue;
+        }
         // The recorded directory identity is comparable only within one boot.
         // A resume that could not compare it continues, and the run's owner is
         // told it was checked less.
