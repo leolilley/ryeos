@@ -588,6 +588,11 @@ pub fn derived_credential_generation(request_digest: &str) -> String {
 #[serde(deny_unknown_fields)]
 pub struct TrustPinArguments {
     pub role: String,
+    /// The fingerprint the signer document's key must have: 64 lowercase hex
+    /// digits, without any `fp:` prefix. It comes from the person pinning,
+    /// from a source they trust, never from the publication that led them
+    /// to the key.
+    pub expected_fingerprint: String,
     #[serde(default)]
     pub spaces: Vec<String>,
     #[serde(default)]
@@ -686,10 +691,18 @@ impl TrustPinArguments {
     pub fn validate(&self) -> Result<()> {
         let role = ryeos_engine::trust::SignerRole::parse(&self.role)
             .with_context(|| format!("`{}` is not a signer role", self.role))?;
+        ensure!(
+            is_digest(&self.expected_fingerprint),
+            "expected_fingerprint is not 64 lowercase hex digits"
+        );
         validate_trust_scope_lists(&self.spaces, &self.kinds, &self.projects)?;
         trust_scope(role, &self.spaces, &self.kinds, &self.projects).map(|_| ())
     }
 }
+
+/// Stable refusal code: the key a pin names does not have the fingerprint the
+/// pin expects.
+pub const TRUST_PIN_FINGERPRINT_MISMATCH: &str = "trust_pin_fingerprint_mismatch";
 
 impl TrustScopeArguments {
     pub fn validate(&self) -> Result<()> {
@@ -767,6 +780,13 @@ pub(super) fn trust_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     let key = doc
         .decode_verifying_key()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let found = lillux::signature::compute_fingerprint(&key);
+    ensure!(
+        found == arguments.expected_fingerprint,
+        "{TRUST_PIN_FINGERPRINT_MISMATCH}: the signer document's key has fingerprint \
+         fp:{found}, not the expected fp:{}",
+        arguments.expected_fingerprint
+    );
     run_trust_change(
         ctx,
         crate::trust_registry::Change::Pin {

@@ -498,7 +498,7 @@ daemon therefore causes a mechanical refusal.
 Remote request authorization does not itself make project content trusted. If
 a pushed project contains executable project-authored items, the target
 operator must have pinned the author's key on the target node with
-`ryeos trust pin --from <PUBLISHER_TRUST.toml> --role project_author --project fp:<pusher>/<name>`
+`ryeos trust pin --from <PUBLISHER_TRUST.toml> --publisher fp:<author fingerprint> --role project_author --project fp:<pusher>/<name>`
 (a node-signed signer record scoped to that project). On the target the owner
 is the principal that pushed the head, the origin operator for a delegated
 push, so the scope names that pusher explicitly; `own:` and operator defaults

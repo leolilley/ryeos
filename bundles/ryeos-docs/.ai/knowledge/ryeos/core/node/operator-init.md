@@ -110,7 +110,9 @@ choice:
 
 - `ryeos init --trust-file <PUBLISHER_TRUST.toml>` pins a named publisher;
 - on an existing node, `ryeos trust pin --from <PUBLISHER_TRUST.toml> --role
-  publisher` pins one while the node is stopped;
+  publisher --publisher fp:<fingerprint>` pins one, where the fingerprint comes
+  from the publisher out of band: at once on a stopped node, at the next
+  restart on a running one;
 - development/custom containers may opt in to their baked publisher set with
   `RYEOS_TRUST_BAKED_PUBLISHERS=1`; and
 - the local source installer may opt in with `--trust-source-publishers`.

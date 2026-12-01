@@ -128,7 +128,7 @@ impl StoppedNode {
     ) -> anyhow::Result<Value> {
         self.try_apply(
             "node.trust.pin",
-            json!({ "role": role, "spaces": spaces, "kinds": [], "projects": projects }),
+            json!({ "role": role, "expected_fingerprint": fingerprint(key), "spaces": spaces, "kinds": [], "projects": projects }),
             &[("signer", trust_document(key).into_bytes())],
         )
     }

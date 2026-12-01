@@ -146,13 +146,21 @@ pub enum PullRefusal {
         supported: PublicationRootKind,
     },
     #[error(
-        "publication_publisher_unpinned: the bundle is signed by publisher fp:{fingerprint}, \
-         which this node does not trust. The pull never adds trust. Obtain the publisher's \
-         PUBLISHER_TRUST.toml from a source you trust, check it names fp:{fingerprint}, stop the \
-         node and run `ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher`, then pull \
-         again"
+        "publication_publisher_unpinned: the bundle is signed by a publisher this node does not \
+         trust. The pull never adds trust. The publication delivered this publisher fingerprint \
+         (data, not a promise): fp:{fingerprint}, and this public key (data): {public_key}. \
+         Neither proves who the publisher is. Obtain the publisher's fingerprint from the \
+         publisher, out of band, then run `ryeos trust pin --role publisher --key {public_key} \
+         --publisher <fingerprint you obtained from the publisher, out of band>`; the pin is \
+         refused unless that fingerprint is the key's. On a running node the pin is queued and \
+         applies at the next restart. Then pull again"
     )]
-    PublisherUnpinned { fingerprint: String },
+    PublisherUnpinned {
+        fingerprint: String,
+        public_key: String,
+    },
+    #[error("publication_publisher_key_mismatch: {0}")]
+    PublisherKeyMismatch(String),
 }
 
 impl PullRefusal {
@@ -175,6 +183,7 @@ impl PullRefusal {
             Self::BlobMismatch(_) => "publication_blob_mismatch",
             Self::RootKindUnsupported { .. } => "publication_root_kind_unsupported",
             Self::PublisherUnpinned { .. } => "publication_publisher_unpinned",
+            Self::PublisherKeyMismatch(_) => "publication_publisher_key_mismatch",
         }
     }
 
@@ -558,6 +567,12 @@ pub(crate) fn verify_publication_at(
             "the manifest is for another bundle version than the record names".into(),
         ));
     }
+    // The record's publisher key must be the key the frozen manifest's
+    // publisher fingerprint names. A mismatch is refused here, before the
+    // publisher pin is consulted and before any blob moves.
+    record
+        .check_publisher_key(&manifest.publisher_fingerprint)
+        .map_err(|error| PullRefusal::PublisherKeyMismatch(error.to_string()))?;
     Ok(VerifiedPublication { served, manifest })
 }
 
@@ -840,6 +855,7 @@ fn precheck_pull_name(bundle_name: &str, state: &AppState) -> HandlerResult<()> 
 pub(crate) fn check_publisher_pinned(
     trust: &TrustStore,
     manifest: &PublicationManifest,
+    publisher_public: &str,
 ) -> Result<(), PullRefusal> {
     let fingerprint = publisher_fingerprint(manifest);
     if trust
@@ -850,6 +866,7 @@ pub(crate) fn check_publisher_pinned(
     } else {
         Err(PullRefusal::PublisherUnpinned {
             fingerprint: fingerprint.to_owned(),
+            public_key: publisher_public.to_owned(),
         })
     }
 }
@@ -1581,7 +1598,12 @@ async fn pull_publication(
         .map_err(|error| refuse(PullRefusal::Malformed(format!("{error:#}"))))?;
 
     // 4. Trust is the node's own: refuse before any blob moves.
-    check_publisher_pinned(&state.engine.node_trust_store, &verified.manifest).map_err(refuse)?;
+    check_publisher_pinned(
+        &state.engine.node_trust_store,
+        &verified.manifest,
+        &verified.served.record.publisher_public,
+    )
+    .map_err(refuse)?;
     let response = export_response(&verified.manifest);
     validate_export_response(&response, &bundle_name)
         .map_err(|error| refuse(PullRefusal::BlobMismatch(format!("{error:#}"))))?;

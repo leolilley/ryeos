@@ -999,6 +999,15 @@ pub fn compute_fingerprint(key: &VerifyingKey) -> String {
     lillux::signature::compute_fingerprint(key)
 }
 
+/// The bare 64 lowercase hex digits of a fingerprint written `fp:<64 hex>`.
+/// Anything else, a bare digest or a placeholder such as `<fingerprint>`,
+/// is `None`: a pin names the fingerprint it expects in this one form.
+pub fn parse_publisher_fingerprint(text: &str) -> Option<String> {
+    let hex = text.strip_prefix("fp:")?;
+    (hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        .then(|| hex.to_owned())
+}
+
 // ── Content hash after signature line ───────────────────────────────
 
 /// Compute the content hash over file bytes AFTER the signature line.

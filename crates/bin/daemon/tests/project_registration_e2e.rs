@@ -261,7 +261,7 @@ fn the_node_key_and_the_authoring_key_own_no_project() {
         &node.operator,
         LocalDraft {
             operation: "node.trust.pin".to_owned(),
-            arguments: json!({ "role": "authoring", "spaces": ["project"], "kinds": [], "projects": [] }),
+            arguments: json!({ "role": "authoring", "expected_fingerprint": compute_fingerprint(&authoring.verifying_key()), "spaces": ["project"], "kinds": [], "projects": [] }),
             inputs: BTreeMap::from([("signer".to_owned(), trust.into_bytes())]),
             expected_result: BTreeMap::new(),
         },

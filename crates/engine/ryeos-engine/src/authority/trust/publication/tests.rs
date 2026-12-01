@@ -14,6 +14,18 @@ fn fp(key: &SigningKey) -> String {
     compute_fingerprint(&key.verifying_key())
 }
 
+/// The publisher key every fixture record carries.
+fn publisher() -> SigningKey {
+    key(9)
+}
+
+fn publisher_public(key: &SigningKey) -> String {
+    base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        key.verifying_key().as_bytes(),
+    )
+}
+
 fn signer(key: &SigningKey, role: SignerRole, status: SignerStatus) -> SignerRecord {
     let scope = match role {
         SignerRole::Operator => SignerScope::operator_default(),
@@ -59,6 +71,7 @@ impl Node {
             &fp(&self.node),
             &"a".repeat(64),
             "fixture",
+            &publisher_public(&publisher()),
             "1.2.3",
             &lillux::time::iso8601_from_unix_secs(not_after_secs),
             &lillux::time::iso8601_from_unix_secs(NOW),
@@ -68,6 +81,23 @@ impl Node {
 
     fn publish(&self, record: PublicationRecord) -> Result<StoredPublication, PublicationRefusal> {
         let signature = record.sign_operator(&self.operator).unwrap();
+        publish_record(
+            self.root.path(),
+            &self.node,
+            &self.trust(),
+            &fp(&self.operator),
+            record,
+            signature,
+            90,
+            NOW,
+        )
+    }
+
+    fn publish_signed(
+        &self,
+        record: PublicationRecord,
+        signature: String,
+    ) -> Result<StoredPublication, PublicationRefusal> {
         publish_record(
             self.root.path(),
             &self.node,
@@ -517,6 +547,7 @@ fn channel_pointer_record_validates_set_and_channel_labels() {
             &fp(&node.node),
             &"c".repeat(64),
             set_name,
+            &publisher_public(&publisher()),
             channel,
             &lillux::time::iso8601_from_unix_secs(NOW + 3600),
             &lillux::time::iso8601_from_unix_secs(NOW),
@@ -590,5 +621,80 @@ fn v1_publication_record_is_refused() {
     assert!(
         node.publish(record).unwrap_err().code() == "publication_format_unsupported",
         "publish refuses a v1 record"
+    );
+}
+
+#[test]
+fn publisher_public_must_decode_to_an_ed25519_key() {
+    let node = Node::new();
+    let good = node.record('1', NOW + 3600);
+    good.validate_shape().unwrap();
+    for bad in [
+        String::new(),
+        "not base64!".to_owned(),
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [7u8; 31]),
+        base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD_NO_PAD,
+            publisher().verifying_key().as_bytes(),
+        ),
+    ] {
+        let mut record = good.clone();
+        record.publisher_public = bad.clone();
+        assert_eq!(
+            record.validate_shape().unwrap_err().code(),
+            "publication_malformed",
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn a_record_without_publisher_public_does_not_parse() {
+    let node = Node::new();
+    let mut value = serde_json::to_value(node.record('1', NOW + 3600)).unwrap();
+    value.as_object_mut().unwrap().remove("publisher_public");
+    assert!(serde_json::from_value::<PublicationRecord>(value).is_err());
+}
+
+#[test]
+fn publisher_public_is_inside_the_operator_signed_body() {
+    let node = Node::new();
+    let record = node.record('1', NOW + 3600);
+    let signature = record.sign_operator(&node.operator).unwrap();
+    let mut changed = record.clone();
+    changed.publisher_public = publisher_public(&key(10));
+    assert_ne!(record.body_hash().unwrap(), changed.body_hash().unwrap());
+    let refusal = node.publish_signed(changed, signature).unwrap_err();
+    assert_eq!(refusal.code(), "publication_bad_signature");
+}
+
+#[test]
+fn the_publisher_key_check_compares_fingerprints_for_both_root_kinds() {
+    let node = Node::new();
+    let export = node.record('1', NOW + 3600);
+    let right = fp(&publisher());
+    export.check_publisher_key(&right).unwrap();
+    export.check_publisher_key(&format!("fp:{right}")).unwrap();
+    let refusal = export.check_publisher_key(&fp(&key(10))).unwrap_err();
+    assert_eq!(refusal.code(), "publication_publisher_key_mismatch");
+
+    let pointer = PublicationRecord::new_channel_pointer(
+        &"2".repeat(32),
+        "nonce",
+        &fp(&node.node),
+        &"c".repeat(64),
+        "official-core",
+        &publisher_public(&publisher()),
+        "stable",
+        &lillux::time::iso8601_from_unix_secs(NOW + 3600),
+        &lillux::time::iso8601_from_unix_secs(NOW),
+        1 << 20,
+    );
+    pointer.check_publisher_key(&right).unwrap();
+    let refusal = pointer.check_publisher_key(&fp(&key(10))).unwrap_err();
+    assert_eq!(refusal.code(), "publication_publisher_key_mismatch");
+    assert!(
+        refusal.to_string().contains("pointer's signer"),
+        "{refusal}"
     );
 }

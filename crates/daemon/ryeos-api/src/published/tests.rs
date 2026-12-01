@@ -197,6 +197,10 @@ fn native_entry_emitted_for_a_pointer_publication() {
         &lillux::signature::compute_fingerprint(&node.verifying_key()),
         &pointer_hash,
         "core-set",
+        &base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            catalog_publisher.verifying_key().as_bytes(),
+        ),
         "stable",
         &lillux::time::iso8601_from_unix_secs(now + 3600),
         &lillux::time::iso8601_from_unix_secs(now),
@@ -239,6 +243,13 @@ fn native_entry_emitted_for_a_pointer_publication() {
     let mut other = record.clone();
     other.version = "beta".to_owned();
     assert!(pointer_listing(&other, &pointer_hash, &bytes).is_err());
+    // A record whose publisher key is not the pointer's signer is left out.
+    let mut wrong_key = record.clone();
+    wrong_key.publisher_public = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        node.verifying_key().as_bytes(),
+    );
+    assert!(pointer_listing(&wrong_key, &pointer_hash, &bytes).is_err());
 
     // A bundle-export record still lists in the publication lane.
     let export = PublicationRecord::new(
@@ -247,6 +258,7 @@ fn native_entry_emitted_for_a_pointer_publication() {
         &record.node_fingerprint,
         &"6".repeat(64),
         "demo",
+        &record.publisher_public,
         "1.0.0",
         &record.not_after,
         &record.created_at,

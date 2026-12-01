@@ -60,6 +60,7 @@ struct Frozen {
     manifest_hash: String,
     node_fingerprint: String,
     version: String,
+    publisher_public: String,
     read_bound: u64,
 }
 
@@ -83,6 +84,10 @@ async fn freeze_named(h: &DaemonHarness, bundle: &str) -> Frozen {
         version: result["bundle_version"]
             .as_str()
             .expect("version")
+            .to_owned(),
+        publisher_public: result["publisher_public"]
+            .as_str()
+            .expect("publisher key")
             .to_owned(),
         read_bound: result["largest_file_bytes"]
             .as_u64()
@@ -108,6 +113,7 @@ fn record_at(frozen: &Frozen, id_seed: u8, not_after: u64) -> PublicationRecord 
         &frozen.node_fingerprint,
         &frozen.manifest_hash,
         &frozen.bundle,
+        &frozen.publisher_public,
         &frozen.version,
         &lillux::time::iso8601_from_unix_secs(not_after),
         &lillux::time::iso8601_from_unix_secs(now),

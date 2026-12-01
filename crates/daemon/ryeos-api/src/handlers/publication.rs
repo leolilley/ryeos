@@ -35,6 +35,7 @@ static WRITE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 fn refusal_error(refusal: &PublicationRefusal) -> HandlerError {
     let status = match refusal {
         PublicationRefusal::Malformed(_)
+        | PublicationRefusal::PublisherKeyMismatch { .. }
         | PublicationRefusal::Expired
         | PublicationRefusal::NotAfterTooFar { .. } => 400,
         PublicationRefusal::FormatUnsupported { .. }
@@ -217,6 +218,24 @@ pub async fn freeze(
         ryeos_app::handler_error::typed_refusal(refusal.code(), 422, refusal.to_string())
     })?;
     let largest = entries.iter().map(|entry| entry.size).max().unwrap_or(0);
+    // The bundle's publisher key, from this node's own trust store: the record
+    // the operator signs carries it so a reader can check it against the
+    // manifest's publisher fingerprint.
+    let publisher_public = {
+        let fingerprint = verified
+            .signer_fingerprint
+            .strip_prefix("fp:")
+            .unwrap_or(&verified.signer_fingerprint);
+        let signer = state.engine.trust_store.get(fingerprint).ok_or_else(|| {
+            HandlerError::Internal(
+                "the bundle's publisher is not in this node's trust store".into(),
+            )
+        })?;
+        base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            signer.verifying_key.as_bytes(),
+        )
+    };
     let manifest = PublicationManifest {
         kind: PUBLICATION_MANIFEST_KIND.to_owned(),
         schema: PUBLICATION_MANIFEST_SCHEMA.to_owned(),
@@ -253,6 +272,7 @@ pub async fn freeze(
         "total_bytes": manifest.total_bytes,
         "largest_file_bytes": largest,
         "manifest_bytes": manifest_bytes,
+        "publisher_public": publisher_public,
         "node_fingerprint": state.identity.fingerprint(),
         "max_lifetime_days": policy
             .max_lifetime_days
@@ -320,6 +340,9 @@ pub async fn publish(
             "the record's version is not the frozen manifest's bundle_version",
         ));
     }
+    record
+        .check_publisher_key(&loaded.manifest.publisher_fingerprint)
+        .map_err(|refusal| refusal_error(&refusal))?;
     let limit = record.limits.max_bytes_per_read;
     if loaded.closure.largest_blob() > limit || loaded.bytes.len() as u64 > limit {
         return Err(malformed(

@@ -71,7 +71,7 @@ impl StoppedNode {
         };
         node.apply(
             "node.trust.pin",
-            json!({ "role": "authoring", "spaces": [], "kinds": [], "projects": [] }),
+            json!({ "role": "authoring", "expected_fingerprint": fingerprint(&node.authoring), "spaces": [], "kinds": [], "projects": [] }),
             &[("signer", trust_document(&node.authoring).into_bytes())],
         );
         node
@@ -259,7 +259,7 @@ fn trust_scope_refuses_to_widen_the_authoring_key_and_pin_refuses_a_wide_one() {
     let error = node
         .try_apply(
             "node.trust.pin",
-            json!({ "role": "authoring", "spaces": [], "kinds": ["knowledge"], "projects": [] }),
+            json!({ "role": "authoring", "expected_fingerprint": fingerprint(&second), "spaces": [], "kinds": ["knowledge"], "projects": [] }),
             &[("signer", trust_document(&second).into_bytes())],
         )
         .expect_err("pinning a wide authoring key is refused");

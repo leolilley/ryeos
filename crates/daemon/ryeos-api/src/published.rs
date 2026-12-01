@@ -373,6 +373,10 @@ impl Refused {
                 Self::new(StatusCode::NOT_FOUND, "publication_root_kind_unsupported")
                     .with(json!({ "root_kind": found.as_str() }))
             }
+            PublicationRefusal::PublisherKeyMismatch { .. } => Self::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "publication_publisher_key_mismatch",
+            ),
             other => Self::unavailable(other),
         }
     }
@@ -604,6 +608,9 @@ fn pointer_listing(
     }
     let pointer =
         SignedCatalogChannelPointer::parse_unverified(bytes).map_err(|error| error.to_string())?;
+    record
+        .check_publisher_key(&pointer.publisher)
+        .map_err(|error| error.to_string())?;
     if pointer.body.set_name != record.bundle_name || pointer.body.channel != record.version {
         return Err("the pointer names another set or channel than the record".into());
     }
@@ -669,6 +676,13 @@ fn index(app: &AppState) -> Result<Served, Refused> {
                         continue;
                     }
                 };
+                if let Err(error) = stored
+                    .record
+                    .check_publisher_key(&loaded.manifest.publisher_fingerprint)
+                {
+                    tracing::warn!(id = %stored.record.id, error = %error, "a publication is left out of the index: its publisher key does not match its manifest");
+                    continue;
+                }
                 RootListing {
                     publisher: loaded.manifest.publisher_fingerprint.clone(),
                     requires: requires.as_ref().clone(),
@@ -727,6 +741,10 @@ fn describe(app: &AppState, id: &str) -> Result<Served, Refused> {
         .bundle_export_manifest_hash()
         .map_err(Refused::from_refusal)?;
     let loaded = load_manifest(app, manifest_hash).map_err(Refused::from_refusal)?;
+    stored
+        .record
+        .check_publisher_key(&loaded.manifest.publisher_fingerprint)
+        .map_err(Refused::from_refusal)?;
     let served = stored.served().map_err(Refused::from_refusal)?;
     let mut body = serde_json::to_value(&served).map_err(Refused::unavailable)?;
     body["manifest"] = serde_json::to_value(&loaded.manifest).map_err(Refused::unavailable)?;
@@ -742,6 +760,10 @@ fn blob(app: &AppState, id: &str, hash: &str) -> Result<Served, Refused> {
         .bundle_export_manifest_hash()
         .map_err(Refused::from_refusal)?;
     let loaded = load_manifest(app, manifest_hash).map_err(Refused::from_refusal)?;
+    stored
+        .record
+        .check_publisher_key(&loaded.manifest.publisher_fingerprint)
+        .map_err(Refused::from_refusal)?;
     // Membership comes first and is answered from memory: nothing about the
     // requested hash is looked up in the store until it is in the closure.
     if !is_publication_hash(hash) || !loaded.closure.contains(hash) {

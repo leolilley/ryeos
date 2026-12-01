@@ -47,8 +47,12 @@ ryeOS has five distinct identity/trust layers:
 
 `ryeos init` pins the compiled official publisher key and any
 `--trust-file` entries as signer records (role publisher, space bundle).
-Additional publishers are pinned on a stopped node with
-`ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher`. The node
+Additional publishers are pinned with
+`ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher --publisher fp:<fingerprint>`
+(or `--key <base64>` in place of `--from`), where `--publisher` is the
+fingerprint you obtained from the publisher out of band; the pin is refused
+unless the key hashes to it. On a stopped node the pin applies at once; on a
+running node it is queued and applies at the next restart. The node
 key is the implicit root and needs no record. Official publisher rotation requires a coordinated
 binary release because the public key bytes are compiled into
 `ryeos-node` and must hash to the compiled fingerprint.

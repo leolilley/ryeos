@@ -893,7 +893,7 @@ fn trust_pin_body(fx: &Fixture, key: &SigningKey) -> (RequestBody, Vec<u8>) {
     .into_bytes();
     let mut body = fx.body(
         "node.trust.pin",
-        json!({ "role": "project_author", "spaces": [], "kinds": [], "projects": ["own:p"] }),
+        json!({ "role": "project_author", "expected_fingerprint": fingerprint(key), "spaces": [], "kinds": [], "projects": ["own:p"] }),
     );
     body.inputs
         .insert("signer".into(), lillux::sha256_hex(&document));
@@ -936,6 +936,79 @@ fn a_trust_request_pinned_to_an_older_registry_is_refused() {
         registry.signer(&fingerprint(&second)).is_none(),
         "a stale request must not change the registry"
     );
+}
+
+/// A pin request delivered under a remote operator's grant is refused even
+/// when the grant names the exact pin scope: a pin changes who this node
+/// trusts, and only the node's own operator may ask for that.
+#[test]
+fn a_trust_pin_signed_under_a_remote_grant_is_refused() {
+    let fx = fixture();
+    fx.node
+        .write_public_identity(&ryeos_engine::trust::node_public_identity_path(fx.path()))
+        .unwrap();
+    let publisher = SigningKey::generate(&mut rand::rngs::OsRng);
+    let (key, grant) = fx.remote_principal(
+        &["ryeos.offline.node.trust.pin"],
+        SITE,
+        WildcardPolicy::Reject,
+    );
+    let (local, document) = trust_pin_body(&fx, &publisher);
+    let mut body = fx.remote_body(&key, &grant, SITE, "node.trust.pin");
+    body.arguments = local.arguments;
+    body.inputs = local.inputs;
+    fx.drop_input(&document);
+    fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
+    fx.run();
+    assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+    let registry = ryeos_engine::trust::TrustStore::load_node_registry(fx.path()).unwrap();
+    assert!(registry.signer(&fingerprint(&publisher)).is_none());
+}
+
+/// A pin request signed by a key that is not the local operator and holds no
+/// grant is refused at apply.
+#[test]
+fn a_trust_pin_signed_by_another_key_is_refused() {
+    let fx = fixture();
+    fx.node
+        .write_public_identity(&ryeos_engine::trust::node_public_identity_path(fx.path()))
+        .unwrap();
+    let publisher = SigningKey::generate(&mut rand::rngs::OsRng);
+    let stranger = SigningKey::generate(&mut rand::rngs::OsRng);
+    let (mut body, document) = trust_pin_body(&fx, &publisher);
+    body.signer_fingerprint = fingerprint(&stranger);
+    fx.drop_input(&document);
+    fx.drop_request(&SignedRequest::sign(body, &stranger).unwrap());
+    fx.run();
+    assert_eq!(fx.only_refusal(), RefusalReason::UnknownSigner);
+    let registry = ryeos_engine::trust::TrustStore::load_node_registry(fx.path()).unwrap();
+    assert!(registry.signer(&fingerprint(&publisher)).is_none());
+}
+
+/// A pin whose expected fingerprint is not the signer document's key is
+/// refused by the handler, and nothing is pinned.
+#[test]
+fn a_trust_pin_with_the_wrong_expected_fingerprint_is_refused() {
+    let fx = fixture();
+    fx.node
+        .write_public_identity(&ryeos_engine::trust::node_public_identity_path(fx.path()))
+        .unwrap();
+    let publisher = SigningKey::generate(&mut rand::rngs::OsRng);
+    let other = SigningKey::generate(&mut rand::rngs::OsRng);
+    let (mut body, document) = trust_pin_body(&fx, &publisher);
+    body.arguments["expected_fingerprint"] = json!(fingerprint(&other));
+    fx.drop_input(&document);
+    fx.drop_request(&fx.sign(body));
+    let report = fx.run();
+    match report.stopped {
+        Some(StopReason::HandlerFailed { error, .. }) => {
+            assert!(error.contains("trust_pin_fingerprint_mismatch"), "{error}");
+        }
+        other => panic!("the handler did not refuse the pin: {other:?}"),
+    }
+    assert!(report.applied.is_empty());
+    let registry = ryeos_engine::trust::TrustStore::load_node_registry(fx.path()).unwrap();
+    assert!(registry.signer(&fingerprint(&publisher)).is_none());
 }
 
 #[test]

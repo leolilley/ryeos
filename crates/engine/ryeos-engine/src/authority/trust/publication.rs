@@ -157,6 +157,17 @@ pub enum PublicationRefusal {
     AlreadyExists,
     #[error("publication_store: {0}")]
     Store(String),
+    /// The record's `publisher_public` is not the key whose fingerprint the
+    /// manifest or pointer it binds names.
+    #[error(
+        "publication_publisher_key_mismatch: the record's publisher_public hashes to \
+         fp:{found}, but the {origin} names fp:{expected}"
+    )]
+    PublisherKeyMismatch {
+        origin: &'static str,
+        expected: String,
+        found: String,
+    },
     /// The record's root is a kind this reader does not handle.
     #[error(
         "publication_root_kind_unsupported: the publication's root is a {found}; this reader \
@@ -181,6 +192,7 @@ impl PublicationRefusal {
             Self::Retired { .. } => "publication_retired",
             Self::AlreadyExists => "publication_exists",
             Self::Store(_) => "publication_store",
+            Self::PublisherKeyMismatch { .. } => "publication_publisher_key_mismatch",
             Self::RootKindUnsupported { .. } => "publication_root_kind_unsupported",
         }
     }
@@ -303,6 +315,14 @@ pub struct PublicationRecord {
     /// For a bundle export, the bundle's name. For a catalog channel pointer,
     /// the official set's name.
     pub bundle_name: String,
+    /// Standard base64, with padding, of the 32-byte Ed25519 public key that
+    /// signs what the root names. For a bundle export it is the bundle's
+    /// publisher, the key whose fingerprint the frozen manifest records; that
+    /// may differ from the operator who signed this record. For a catalog
+    /// channel pointer it is the key of the pointer document's signer. The
+    /// operator signature covers it, and every reader checks its fingerprint
+    /// against the manifest or pointer.
+    pub publisher_public: String,
     /// For a bundle export, the bundle's own version, read from its signed
     /// manifest at freeze and never typed: publish refuses a record whose
     /// version is not the frozen manifest's. For a catalog channel pointer,
@@ -348,6 +368,7 @@ impl PublicationRecord {
         node_fingerprint: &str,
         manifest_hash: &str,
         bundle_name: &str,
+        publisher_public: &str,
         version: &str,
         not_after: &str,
         created_at: &str,
@@ -361,6 +382,7 @@ impl PublicationRecord {
                 manifest_hash: manifest_hash.to_owned(),
             },
             bundle_name,
+            publisher_public,
             version,
             not_after,
             created_at,
@@ -377,6 +399,7 @@ impl PublicationRecord {
         node_fingerprint: &str,
         pointer_hash: &str,
         set_name: &str,
+        publisher_public: &str,
         channel: &str,
         not_after: &str,
         created_at: &str,
@@ -390,6 +413,7 @@ impl PublicationRecord {
                 pointer_hash: pointer_hash.to_owned(),
             },
             set_name,
+            publisher_public,
             channel,
             not_after,
             created_at,
@@ -404,6 +428,7 @@ impl PublicationRecord {
         node_fingerprint: &str,
         root: PublicationRoot,
         bundle_name: &str,
+        publisher_public: &str,
         version: &str,
         not_after: &str,
         created_at: &str,
@@ -416,6 +441,7 @@ impl PublicationRecord {
             node_fingerprint: node_fingerprint.to_owned(),
             root,
             bundle_name: bundle_name.to_owned(),
+            publisher_public: publisher_public.to_owned(),
             version: version.to_owned(),
             not_after: not_after.to_owned(),
             created_at: created_at.to_owned(),
@@ -469,6 +495,7 @@ impl PublicationRecord {
                 "{label_field} {BUNDLE_VERSION_RULE}"
             )));
         }
+        self.publisher_key()?;
         if lillux::time::unix_secs_from_iso8601(&self.not_after).is_none()
             || lillux::time::unix_secs_from_iso8601(&self.created_at).is_none()
         {
@@ -483,6 +510,43 @@ impl PublicationRecord {
             return malformed("statement is not the publication statement");
         }
         Ok(())
+    }
+
+    /// The record's `publisher_public` as a key: standard base64 with padding
+    /// of a valid 32-byte Ed25519 public key.
+    pub fn publisher_key(&self) -> Result<VerifyingKey, PublicationRefusal> {
+        let malformed =
+            |text: &str| PublicationRefusal::Malformed(format!("publisher_public {text}"));
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&self.publisher_public)
+            .map_err(|_| malformed("is not standard base64 with padding"))?;
+        let array: [u8; 32] = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| malformed("is not a 32-byte public key"))?;
+        VerifyingKey::from_bytes(&array).map_err(|_| malformed("is not a valid Ed25519 public key"))
+    }
+
+    /// The hash check every reader runs: the fingerprint of `publisher_public`
+    /// must be `expected`, the publisher fingerprint the frozen manifest
+    /// records (bundle export) or the signer fingerprint the pointer document
+    /// names (catalog channel pointer). `expected` may carry an `fp:` prefix.
+    pub fn check_publisher_key(&self, expected: &str) -> Result<(), PublicationRefusal> {
+        let key = self.publisher_key()?;
+        let found = lillux::signature::compute_fingerprint(&key);
+        let expected = expected.strip_prefix("fp:").unwrap_or(expected);
+        if found == expected {
+            return Ok(());
+        }
+        let source: &'static str = match self.root {
+            PublicationRoot::BundleExport { .. } => "frozen manifest's publisher",
+            PublicationRoot::CatalogChannelPointer { .. } => "pointer's signer",
+        };
+        Err(PublicationRefusal::PublisherKeyMismatch {
+            origin: source,
+            expected: expected.to_owned(),
+            found,
+        })
     }
 
     fn canonical(&self) -> Result<String, PublicationRefusal> {

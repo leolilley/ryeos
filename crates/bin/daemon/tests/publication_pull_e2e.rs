@@ -11,12 +11,14 @@
 
 use ryeosd::test_support as common;
 
+use base64::Engine as _;
 use common::DaemonHarness;
 use common::fast_fixture::{
     FAST_FIXTURE_TIME, FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use lillux::crypto::SigningKey;
 use ryeos_engine::trust::PublicationRecord;
+use ryeos_node::offline_operation::sign::{Delivery, SignDraft, sign_request_now};
 use serde_json::{Value, json};
 
 /// The demo: a bundle with no command registration, so a fresh node whose policy
@@ -89,6 +91,7 @@ async fn publish_bundle_on(a: &DaemonHarness, fixture: &FastFixture, bundle: &st
         &node_fingerprint,
         result["manifest_hash"].as_str().unwrap(),
         bundle,
+        result["publisher_public"].as_str().unwrap(),
         result["bundle_version"].as_str().unwrap(),
         &lillux::time::iso8601_from_unix_secs(now + 3600),
         &lillux::time::iso8601_from_unix_secs(now),
@@ -322,7 +325,7 @@ fn signer_files(h: &DaemonHarness) -> Vec<String> {
 async fn a_publication_signed_by_a_publisher_the_puller_does_not_trust_is_refused_and_changes_nothing()
  {
     let (a, a_fixture) = start_publisher_with_stranger_bundle().await;
-    let (b, _b_fixture) = start_puller().await;
+    let (mut b, _b_fixture) = start_puller().await;
     let publication = publish_bundle_on(&a, &a_fixture, UNPINNED_BUNDLE).await;
     let node_pin = format!("fp:{}", publication.node_fingerprint);
     let signers_before = signer_files(&b);
@@ -336,8 +339,25 @@ async fn a_publication_signed_by_a_publisher_the_puller_does_not_trust_is_refuse
     );
     let stranger_fp = lillux::signature::compute_fingerprint(&stranger_key().verifying_key());
     assert!(text.contains(&stranger_fp), "{refused:#}");
+    // The refusal carries the publisher's key as data, and a pin command with
+    // the key filled in but a placeholder where the fingerprint to trust goes:
+    // the delivered fingerprint is never offered as the thing to confirm.
+    let stranger_public =
+        base64::engine::general_purpose::STANDARD.encode(stranger_key().verifying_key().as_bytes());
+    assert!(text.contains(&stranger_public), "{refused:#}");
     assert!(
-        text.contains("ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher"),
+        text.contains(&format!(
+            "ryeos trust pin --role publisher --key {stranger_public} --publisher <fingerprint you obtained from the publisher, out of band>"
+        )),
+        "{refused:#}"
+    );
+    assert!(
+        text.contains("queued and applies at the next restart"),
+        "{refused:#}"
+    );
+    assert!(
+        !text.contains(&format!("--publisher fp:{stranger_fp}"))
+            && !text.contains(&format!("--publisher {stranger_fp}")),
         "{refused:#}"
     );
 
@@ -361,6 +381,120 @@ async fn a_publication_signed_by_a_publisher_the_puller_does_not_trust_is_refuse
         signers_before,
         "the pull changed B's trust"
     );
+
+    // Pin the publisher's key through the running node's queue, naming the
+    // fingerprint the operator obtained out of band. Nothing changes until the
+    // node restarts, and a pull in between is still refused.
+    let request_digest = queue_pin(&b, &stranger_key(), &stranger_fp).await;
+    assert_eq!(
+        signer_files(&b),
+        signers_before,
+        "a queued pin changed B's trust before the restart"
+    );
+    let (status, still) = pull(&b, &publication.url, &node_pin, &publication.record_hash).await;
+    assert_eq!(status, 422, "{still:#}");
+    assert!(
+        still.to_string().contains("publication_publisher_unpinned"),
+        "{still:#}"
+    );
+
+    // The restart applies the queued pin, and the pull then stages the bundle.
+    b.stop_gracefully().await.expect("stop the puller");
+    b.respawn_with(|_| {}).await.expect("the puller boots");
+    assert_ne!(
+        signer_files(&b),
+        signers_before,
+        "the restart did not apply the queued pin ({request_digest})"
+    );
+    let (status, staged) = pull(&b, &publication.url, &node_pin, &publication.record_hash).await;
+    assert_eq!(status, 200, "{staged:#}");
+    assert_eq!(staged["result"]["status"], "staged", "{staged:#}");
+}
+
+async fn get_signed(b: &DaemonHarness, path: &str) -> (u16, Value) {
+    let user_key = b.user_key.as_ref().expect("fast fixture operator key");
+    let node_key = b.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new().get(format!("http://{}{path}", b.bind));
+    for (name, value) in
+        common::build_signed_headers_for_bytes(user_key, node_key, "GET", path, b"")
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.expect("get");
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or_else(|_| json!({})))
+}
+
+/// Queue a `node.trust.pin` of `publisher` as a publisher key, signed by the
+/// node's operator against the running node's facts, naming `expected` as the
+/// fingerprint the key must have. Returns the request digest.
+async fn queue_pin(b: &DaemonHarness, publisher: &SigningKey, expected: &str) -> String {
+    const OPERATION: &str = "node.trust.pin";
+    let operator = b.user_key.clone().expect("fast fixture operator key");
+    let (status, report) = get_signed(b, "/offline-operations/facts").await;
+    assert!(
+        (200..300).contains(&status),
+        "facts route: {status} {report}"
+    );
+    let facts = report["facts"].as_object().expect("facts object");
+    let spec = ryeos_node::offline_operation::table::lookup(OPERATION).expect("operation");
+    let pins = ryeos_node::offline_operation::facts::MANDATORY_FACTS
+        .iter()
+        .chain(spec.preconditions)
+        .map(|fact| {
+            (
+                (*fact).to_owned(),
+                facts[*fact].as_str().expect("fact value").to_owned(),
+            )
+        })
+        .collect();
+    let document = ryeos_engine::trust::PublisherTrustDoc {
+        public_key: format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(publisher.verifying_key().as_bytes())
+        ),
+        fingerprint: expected.to_owned(),
+        owner: "unpinned-demo publisher".to_owned(),
+    }
+    .to_toml()
+    .into_bytes();
+    let delivery: Delivery = sign_request_now(
+        SignDraft {
+            node_fingerprint: report["node_fingerprint"]
+                .as_str()
+                .expect("node fingerprint")
+                .to_owned(),
+            operation: OPERATION.to_owned(),
+            arguments: serde_json::to_value(
+                ryeos_node::offline_operation::handlers::TrustPinArguments {
+                    role: "publisher".to_owned(),
+                    expected_fingerprint: expected.to_owned(),
+                    spaces: Vec::new(),
+                    kinds: Vec::new(),
+                    projects: Vec::new(),
+                },
+            )
+            .expect("arguments"),
+            inputs: std::collections::BTreeMap::from([("signer".to_owned(), document)]),
+            expected_result: Default::default(),
+            pins,
+            lifetime_minutes: None,
+            remote: None,
+        },
+        &operator,
+    )
+    .expect("sign the pin");
+    let request_digest = delivery.request.digest().expect("request digest");
+    let (status, reply) = b
+        .post_json(
+            "/offline-operations",
+            serde_json::to_value(&delivery).expect("delivery json"),
+        )
+        .await
+        .expect("post the request");
+    assert!(status.is_success(), "{status}: {reply}");
+    assert_eq!(reply["request_digest"], request_digest, "{reply}");
+    request_digest
 }
 
 /// The registry name every registry test pins.

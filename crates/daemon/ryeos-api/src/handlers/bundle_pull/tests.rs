@@ -21,6 +21,18 @@ fn node_key() -> SigningKey {
     SigningKey::from_bytes(&[7; 32])
 }
 
+fn publisher_key() -> SigningKey {
+    SigningKey::from_bytes(&[9; 32])
+}
+
+fn publisher_fp() -> String {
+    compute_fingerprint(&publisher_key().verifying_key())
+}
+
+fn publisher_public() -> String {
+    base64::engine::general_purpose::STANDARD.encode(publisher_key().verifying_key().as_bytes())
+}
+
 fn node_fp() -> String {
     compute_fingerprint(&node_key().verifying_key())
 }
@@ -32,7 +44,7 @@ fn manifest_for(bundle: &str, body: &[u8]) -> PublicationManifest {
         bundle_name: bundle.to_owned(),
         bundle_version: "1.2.3".to_owned(),
         bundle_manifest_digest: "b".repeat(64),
-        publisher_fingerprint: "c".repeat(64),
+        publisher_fingerprint: publisher_fp(),
         file_count: 1,
         total_bytes: body.len() as u64,
         entries: vec![ManifestEntry {
@@ -92,6 +104,7 @@ fn published_versioned(
         &node_fp(),
         &manifest_hash(manifest),
         record_bundle,
+        &publisher_public(),
         record_version,
         &lillux::time::iso8601_from_unix_secs(not_after),
         &lillux::time::iso8601_from_unix_secs(NOW),
@@ -397,12 +410,69 @@ fn pins_are_checked_for_shape() {
 fn an_untrusted_publisher_is_refused_with_the_pin_command() {
     let trust = TrustStore::from_registry(node_key().verifying_key(), vec![]).unwrap();
     let mut manifest = manifest_for("demo", BODY);
-    let refusal = check_publisher_pinned(&trust, &manifest).unwrap_err();
+    let refusal = check_publisher_pinned(&trust, &manifest, &publisher_public()).unwrap_err();
     assert_eq!(refusal.code(), "publication_publisher_unpinned");
-    assert!(refusal.to_string().contains("ryeos trust pin"), "{refusal}");
-    assert!(refusal.to_string().contains(&"c".repeat(64)), "{refusal}");
+    let text = refusal.to_string();
+    assert!(text.contains("ryeos trust pin"), "{text}");
+    assert!(text.contains(&publisher_fp()), "{text}");
+    assert!(text.contains(&publisher_public()), "{text}");
+    assert!(
+        text.contains("queued and applies at the next restart"),
+        "{text}"
+    );
     manifest.publisher_fingerprint = node_fp();
-    assert!(check_publisher_pinned(&trust, &manifest).is_ok());
+    assert!(check_publisher_pinned(&trust, &manifest, &publisher_public()).is_ok());
+}
+
+/// The delivered fingerprint is data: the command the refusal prints carries
+/// the key but only a placeholder for `--publisher`, so it does not run as
+/// printed. The CLI's own parser refuses the placeholder as a fingerprint.
+#[test]
+fn the_printed_pin_command_does_not_run_as_printed() {
+    let trust = TrustStore::from_registry(node_key().verifying_key(), vec![]).unwrap();
+    let manifest = manifest_for("demo", BODY);
+    let text = check_publisher_pinned(&trust, &manifest, &publisher_public())
+        .unwrap_err()
+        .to_string();
+    let start = text.find("`ryeos trust pin").expect("the pin command") + 1;
+    let command = &text[start..start + text[start..].find('`').expect("closing quote")];
+    // The delivered fingerprint is never the --publisher value.
+    assert!(
+        !command.contains(&publisher_fp()),
+        "the command carries the delivered fingerprint: {command}"
+    );
+    let publisher_value = command
+        .split(" --publisher ")
+        .nth(1)
+        .expect("a --publisher value");
+    assert!(publisher_value.starts_with('<'), "{command}");
+    assert!(
+        ryeos_engine::trust::parse_publisher_fingerprint(publisher_value).is_none(),
+        "the placeholder parses as a fingerprint: {command}"
+    );
+}
+
+#[test]
+fn a_record_whose_publisher_key_is_not_the_manifests_publisher_is_refused_before_the_pin() {
+    let mut published = published();
+    let other = SigningKey::from_bytes(&[10; 32]);
+    let mut record: PublicationRecord =
+        serde_json::from_value(published.body["record"].clone()).unwrap();
+    record.publisher_public =
+        base64::engine::general_purpose::STANDARD.encode(other.verifying_key().as_bytes());
+    let operator_signature = "operator-signature";
+    let served = ServedPublication {
+        record_hash: record.body_hash().unwrap(),
+        operator_signature_digest: operator_signature_digest(operator_signature),
+        node_signature: countersign(&node_key(), &record, operator_signature),
+        record,
+    };
+    let manifest = published.body["manifest"].clone();
+    published.pins.expect = served.record_hash.clone();
+    published.body = serde_json::to_value(&served).unwrap();
+    published.body["manifest"] = manifest;
+    let refusal = verify(&published, NOW).unwrap_err();
+    assert_eq!(refusal.code(), "publication_publisher_key_mismatch");
 }
 
 // ── The blob source seam ────────────────────────────────────────────

@@ -571,6 +571,7 @@ pub(crate) async fn publish_bundle(
     };
     let (node_fingerprint, manifest_hash) = (text("node_fingerprint")?, text("manifest_hash")?);
     let version = text("bundle_version")?;
+    let publisher_public = text("publisher_public")?;
     let read_bound = number("largest_file_bytes")?
         .max(number("manifest_bytes")?)
         .clamp(
@@ -591,6 +592,7 @@ pub(crate) async fn publish_bundle(
         &node_fingerprint,
         &manifest_hash,
         &bundle_name,
+        &publisher_public,
         &version,
         &not_after,
         &lillux::time::iso8601_now(),

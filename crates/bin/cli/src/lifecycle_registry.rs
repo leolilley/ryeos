@@ -130,15 +130,37 @@ fn queue(
     console: &crate::tty::Console,
 ) -> Result<()> {
     let app_root = ryeos_node::NodeConfig::load_local(signing.app_root.clone())?.app_root;
-    let key_path = crate::lifecycle_offline_operation::operator_key_path(
-        Some(app_root.clone()),
+    let accepted = queue_request(
+        &app_root,
         signing.signing_key.clone(),
+        signing.lifetime_minutes,
+        operation,
+        arguments.clone(),
+        BTreeMap::new(),
+    )?;
+    report_queued(console, signing.json, &accepted, &arguments)
+}
+
+/// Sign `operation` with the node's own operator key against the node's
+/// current facts and queue it, with its inputs, in the inbox of the node on
+/// this machine, running or not. The node applies it at its next start.
+pub(crate) fn queue_request(
+    app_root: &std::path::Path,
+    signing_key: Option<PathBuf>,
+    lifetime_minutes: Option<u32>,
+    operation: &str,
+    arguments: Value,
+    inputs: BTreeMap<String, Vec<u8>>,
+) -> Result<ryeos_node::offline_operation::deliver::Accepted> {
+    let key_path = crate::lifecycle_offline_operation::operator_key_path(
+        Some(app_root.to_path_buf()),
+        signing_key,
     )?;
     let key = lillux::crypto::load_signing_key(&key_path)
         .with_context(|| format!("load the signing key {}", key_path.display()))?;
     let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
 
-    let report = local_facts_report(&app_root, Some(&signer))?;
+    let report = local_facts_report(app_root, Some(&signer))?;
     if report.pointer("/signer/local_operator") != Some(&Value::Bool(true)) {
         bail!(
             "{signer} is not this node's own operator key; a delegated key signs {operation} with `ryeos node offline-operation sign`"
@@ -149,24 +171,22 @@ fn queue(
         SignDraft {
             node_fingerprint,
             operation: operation.to_owned(),
-            arguments: arguments.clone(),
-            inputs: BTreeMap::new(),
+            arguments,
+            inputs,
             expected_result: BTreeMap::new(),
             pins,
-            lifetime_minutes: signing.lifetime_minutes,
+            lifetime_minutes,
             remote: None,
         },
         &key,
     )?;
-    let accepted = accept_local(&app_root, &delivery.request, &BTreeMap::new()).map_err(
-        |error| match error {
-            DeliveryError::Refused(refusal) => {
-                anyhow::anyhow!("the node refused the request: {refusal}")
-            }
-            DeliveryError::Failed(error) => error.context("queue the request"),
-        },
-    )?;
-    report_queued(console, signing.json, &accepted, &arguments)
+    accept_local(app_root, &delivery.request, &delivery.input_bytes()?).map_err(|error| match error
+    {
+        DeliveryError::Refused(refusal) => {
+            anyhow::anyhow!("the node refused the request: {refusal}")
+        }
+        DeliveryError::Failed(error) => error.context("queue the request"),
+    })
 }
 
 /// The node fingerprint and the fact pins the operation's request carries:

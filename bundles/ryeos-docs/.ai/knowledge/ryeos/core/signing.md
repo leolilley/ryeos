@@ -271,10 +271,13 @@ keys explicitly via `ryeos init` (official) or `ryeos trust pin`
 
 ### Changing trust
 
-`ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher` pins an
-additional publisher; the other verbs change scope or status. See the
-verb table in the CLI reference. The mutating verbs are offline
-operations: stop the node first. Read-only `ryeos trust list` and
+`ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher --publisher fp:<fingerprint>`
+pins an additional publisher, refused unless the key hashes to the
+fingerprint you obtained from the publisher out of band; the other verbs
+change scope or status. See the verb table in the CLI reference. The
+mutating verbs are offline operations: stop the node first. The one
+exception is `pin`, which on a running node is queued and applies at the
+next restart. Read-only `ryeos trust list` and
 `ryeos trust show <fp>` work on a running or stopped node.
 
 ### Retired and revoked

@@ -297,7 +297,7 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
     },
     LocalCommandDescriptor {
         tokens: &["trust", "pin"],
-        summary: "Pin a signer key from a PUBLISHER_TRUST.toml on a stopped node",
+        summary: "Pin a signer key by the fingerprint you expect (applies now if stopped, queued if running)",
         category: "maintenance",
     },
     LocalCommandDescriptor {

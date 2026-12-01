@@ -1056,7 +1056,7 @@ The signer registry lives in `<app_root>/.ai/node/trust/`. See
 
 | Verb | Effect |
 |---|---|
-| `ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher\|project_author\|authoring [--project pid:v1:<owner>/<name>\|own:<name>]... [--space <space>] [--kind <kind>]` | Pin a signer with the given role and scope; project entries are owner+name identities, never paths |
+| `ryeos trust pin (--from <PUBLISHER_TRUST.toml> \| --key <base64>) --publisher fp:<hex> --role publisher\|project_author\|authoring [--project pid:v1:<owner>/<name>\|own:<name>]... [--space <space>] [--kind <kind>] [--restart]` | Pin a signer with the given role and scope. `--publisher` is the fingerprint you expect the key to have, obtained from the signer out of band; the pin is refused (`trust_pin_fingerprint_mismatch`) and nothing is signed unless the key hashes to it. On a stopped node it applies now; on a running node it is signed with the operator key and queued for the next restart (publisher role, bundle space only), and `--restart` also queues `node.allow-restart`. Project entries are owner+name identities, never paths |
 | `ryeos trust scope <fp> [--space <space>] [--kind <kind>] [--project pid:v1:<owner>/<name>\|own:<name>]... [--any-project]` | Replace a signer's scope. Adding the project space needs `--project` or `--any-project`; leaving it drops the projects. For an authoring key it takes no flags and restores the authoring scope; endorsements, not scope, trust what it signs |
 | `ryeos trust retire <fp>` | Retire a signer; it still verifies existing items |
 | `ryeos trust revoke <fp>` | Revoke a signer; it verifies nothing and cannot be pinned again |
@@ -1067,7 +1067,7 @@ The signer registry lives in `<app_root>/.ai/node/trust/`. See
 `list` and `show` work on a running or stopped node. The five mutating
 verbs are signed offline operations (`node.trust.pin`, `node.trust.scope`,
 `node.trust.retire`, `node.trust.revoke`, `node.trust.succeed`; local signer
-only). On a running node they refuse with `node_running_trust_change`; cure
+only). On a running node every verb but `pin` refuses with `node_running_trust_change`; `pin` queues instead. Cure
 by stopping the node, or by `ryeos node offline-operation submit --stop`
 (a stop is its own scope, `ryeos.execute.service.offline-operations/stop`,
 separate from queueing; the node's local operator needs no grant for it).

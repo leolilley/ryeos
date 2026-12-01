@@ -249,6 +249,7 @@ async fn publish_bundle(
         &node_fingerprint,
         result["manifest_hash"].as_str().unwrap(),
         bundle,
+        result["publisher_public"].as_str().unwrap(),
         result["bundle_version"].as_str().unwrap(),
         &lillux::time::iso8601_from_unix_secs(now + 3600),
         &lillux::time::iso8601_from_unix_secs(now),

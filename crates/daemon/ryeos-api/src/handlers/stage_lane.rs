@@ -223,7 +223,12 @@ pub(crate) fn prepare_apply_lane(
             "the publication's file list does not hash to the stage's tree digest",
         ));
     }
-    check_publisher_pinned(authority.node_trust_store, &verified.manifest).map_err(|error| {
+    check_publisher_pinned(
+        authority.node_trust_store,
+        &verified.manifest,
+        &verified.served.record.publisher_public,
+    )
+    .map_err(|error| {
         evidence_invalid(format!(
             "the publisher is not a signer this node trusts now: {error}"
         ))

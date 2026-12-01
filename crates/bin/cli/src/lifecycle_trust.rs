@@ -3,7 +3,9 @@
 //!
 //! Each verb turns its flags into an operation, arguments and inputs and
 //! applies it to the stopped local node through the same library the daemon
-//! uses at startup. A running node refuses with `node_running_trust_change`.
+//! uses at startup. A running node refuses with `node_running_trust_change`,
+//! except `trust pin`, which signs its request with the node's operator key
+//! and queues it in the node's inbox for the next start.
 //! `ryeos trust list` and `ryeos trust show` are read-only service commands
 //! and are not handled here.
 
@@ -23,14 +25,29 @@ const DOCUMENT_MAX_BYTES: u64 = 16 * 1024;
 #[derive(Parser, Debug)]
 #[command(
     name = "ryeos trust pin",
-    about = "Pin a signer key on a stopped node from a PUBLISHER_TRUST.toml",
-    long_about = "Writes a node-signed signer record and a key event. The node must be stopped. A publisher defaults to bundle space for every kind; a project author defaults to project space, limited to the --project identities given (pid:v1:<owner>/<name>, or own:<name> for the signer's own key).",
-    no_binary_name = true
+    about = "Pin a signer key, naming the fingerprint you expect it to have",
+    long_about = "Pins one signer key. You give the key (--from a PUBLISHER_TRUST.toml, or --key as base64) and the fingerprint you expect it to have (--publisher fp:<64 hex>), which you must obtain from the signer out of band: a fingerprint a publication or pull refusal delivered proves nothing about who the signer is. The pin is refused, and nothing is signed, unless the key hashes to that fingerprint. On a stopped node the pin applies now. On a running node it is signed with the node's operator key and queued; it applies at the next restart, and --restart also queues the clearing of a restart inhibition. A publisher defaults to bundle space for every kind; a project author defaults to project space, limited to the --project identities given (pid:v1:<owner>/<name>, or own:<name> for the signer's own key).",
+    no_binary_name = true,
+    group(clap::ArgGroup::new("key_source").required(true).multiple(false).args(["from", "key"]))
 )]
 struct PinArgs {
+    /// The fingerprint you expect the key to have, as `fp:<64 hex digits>`,
+    /// obtained from the signer out of band.
+    #[arg(long = "publisher")]
+    publisher: String,
+
     /// The signer's PUBLISHER_TRUST.toml.
     #[arg(long = "from")]
-    from: PathBuf,
+    from: Option<PathBuf>,
+
+    /// The signer's public key, standard base64 of the 32 key bytes (an
+    /// `ed25519:` prefix is accepted).
+    #[arg(long = "key")]
+    key: Option<String>,
+
+    /// Owner label recorded with a key given by --key.
+    #[arg(long, default_value = "pinned signer")]
+    label: String,
 
     /// publisher, operator, project_author or authoring.
     #[arg(long)]
@@ -48,6 +65,16 @@ struct PinArgs {
     /// Item kind the signer may sign (repeatable); default every kind.
     #[arg(long = "kind", action = clap::ArgAction::Append)]
     kinds: Vec<String>,
+
+    /// On a running node, also queue the clearing of a restart inhibition so
+    /// the restart that applies the pin may proceed.
+    #[arg(long)]
+    restart: bool,
+
+    /// How long a queued request stays valid, in minutes. Defaults to 60; at
+    /// most 1440.
+    #[arg(long)]
+    lifetime_minutes: Option<u32>,
 
     #[arg(long)]
     app_root: Option<PathBuf>,
@@ -204,30 +231,169 @@ pub fn run(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result
     }
 }
 
-fn run_pin(argv: &[String], console: &crate::tty::Console) -> Result<()> {
-    let Some(args) = parse_or_render_help::<PinArgs>(argv, console)? else {
-        return Ok(());
+/// The signer trust document a pin carries, and the fingerprint its key has,
+/// from `--from` or `--key`.
+fn pin_signer_document(args: &PinArgs) -> Result<(Vec<u8>, String)> {
+    use base64::Engine as _;
+    if let Some(path) = &args.from {
+        let bytes =
+            crate::offline_apply::read_input(path, "signer trust document", DOCUMENT_MAX_BYTES)?;
+        let text = std::str::from_utf8(&bytes).context("the signer trust document is not UTF-8")?;
+        let doc = ryeos_engine::trust::PublisherTrustDoc::parse(text)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let key = doc
+            .decode_verifying_key()
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        return Ok((bytes, ryeos_engine::trust::compute_fingerprint(&key)));
+    }
+    let given = args.key.as_deref().context("give --from or --key")?;
+    let encoded = given.strip_prefix("ed25519:").unwrap_or(given);
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .context("trust_pin_key_invalid: --key is not standard base64")?;
+    let array: [u8; 32] = decoded
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("trust_pin_key_invalid: --key is not a 32-byte public key"))?;
+    let key = lillux::crypto::VerifyingKey::from_bytes(&array).map_err(|_| {
+        anyhow::anyhow!("trust_pin_key_invalid: --key is not an Ed25519 public key")
+    })?;
+    let fingerprint = ryeos_engine::trust::compute_fingerprint(&key);
+    let document = ryeos_engine::trust::PublisherTrustDoc {
+        public_key: format!("ed25519:{encoded}"),
+        fingerprint: fingerprint.clone(),
+        owner: args.label.clone(),
     };
-    let app_root = app_root(args.app_root.clone())?;
-    refuse_running(&app_root)?;
-    let signer =
-        crate::offline_apply::read_input(&args.from, "signer trust document", DOCUMENT_MAX_BYTES)?;
+    Ok((document.to_toml().into_bytes(), fingerprint))
+}
+
+/// The fingerprint `--publisher` names, refused unless it is the one form
+/// `fp:<64 hex>`. A placeholder never parses, so a command copied with its
+/// placeholder intact does not run.
+fn expected_fingerprint(args: &PinArgs) -> Result<String> {
+    ryeos_engine::trust::parse_publisher_fingerprint(&args.publisher).with_context(|| {
+        format!(
+            "trust_pin_fingerprint_invalid: --publisher `{}` is not fp:<64 lowercase hex digits>. \
+             Give the fingerprint you obtained from the publisher, out of band",
+            args.publisher
+        )
+    })
+}
+
+/// Everything about a pin that can be refused before anything is signed or
+/// applied: the expected fingerprint's form, the key, the fingerprint match
+/// and the arguments.
+fn prepare_pin(
+    args: &PinArgs,
+) -> Result<(
+    ryeos_node::offline_operation::handlers::TrustPinArguments,
+    Vec<u8>,
+)> {
+    let expected = expected_fingerprint(args)?;
+    let (document, found) = pin_signer_document(args)?;
+    if found != expected {
+        bail!(
+            "trust_pin_fingerprint_mismatch: the key has fingerprint fp:{found}, not the \
+             expected fp:{expected}. Nothing was pinned"
+        );
+    }
     let arguments = ryeos_node::offline_operation::handlers::TrustPinArguments {
         role: args.role.clone(),
+        expected_fingerprint: expected,
         spaces: args.spaces.clone(),
         kinds: args.kinds.clone(),
         projects: args.projects.clone(),
     };
     arguments.validate()?;
+    Ok((arguments, document))
+}
+
+fn run_pin(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<PinArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let app_root = app_root(args.app_root.clone())?;
+    let (arguments, document) = prepare_pin(&args)?;
+    if refuse_running(&app_root).is_err() {
+        return queue_pin(&args, &app_root, arguments, document, console);
+    }
+    if args.restart {
+        bail!(
+            "trust_pin_restart_needs_running_node: --restart queues a request for a running node; this node is stopped and the pin applies now"
+        );
+    }
     let host = crate::offline_apply::CliHost::new();
     let applied = host.apply(
         &app_root,
         "node.trust.pin",
         serde_json::to_value(arguments)?,
-        BTreeMap::from([("signer".to_owned(), signer)]),
+        BTreeMap::from([("signer".to_owned(), document)]),
         BTreeMap::new(),
     )?;
     report(console, args.json, "pin", &applied.result)
+}
+
+/// A pin on a running node: signed with the node's operator key and queued in
+/// its inbox, applied at the next restart. Only a publisher key is pinned this
+/// way, and only into bundle space.
+fn queue_pin(
+    args: &PinArgs,
+    app_root: &std::path::Path,
+    arguments: ryeos_node::offline_operation::handlers::TrustPinArguments,
+    document: Vec<u8>,
+    console: &crate::tty::Console,
+) -> Result<()> {
+    if arguments.role != "publisher"
+        || !(arguments.spaces.is_empty() || arguments.spaces == ["bundle"])
+        || !arguments.projects.is_empty()
+    {
+        bail!(
+            "trust_pin_queue_publisher_only: a pin queued on a running node is a publisher key in bundle space; stop the node to pin another role or scope"
+        );
+    }
+    // The inhibition is cleared first: a pin applies as an authority-bearing
+    // change that ends the startup's application of later requests.
+    let restart = if args.restart {
+        Some(crate::lifecycle_registry::queue_request(
+            app_root,
+            None,
+            args.lifetime_minutes,
+            "node.allow-restart",
+            serde_json::json!({}),
+            BTreeMap::new(),
+        )?)
+    } else {
+        None
+    };
+    let accepted = crate::lifecycle_registry::queue_request(
+        app_root,
+        None,
+        args.lifetime_minutes,
+        "node.trust.pin",
+        serde_json::to_value(&arguments)?,
+        BTreeMap::from([("signer".to_owned(), document)]),
+    )?;
+    if args.json {
+        return crate::tty::write_json(&json!({
+            "status": "queued",
+            "operation": accepted.operation,
+            "request_digest": accepted.request_digest,
+            "already_queued": accepted.already_queued,
+            "restart_request_digest": restart.as_ref().map(|restart| restart.request_digest.clone()),
+            "applies": "at the next restart",
+        }))
+        .map_err(Into::into);
+    }
+    console.text(&format!(
+        "queued; applies at the next restart\nrequest {}\n",
+        accepted.request_digest
+    ))?;
+    if let Some(restart) = restart {
+        console.text(&format!(
+            "queued; restart inhibition cleared at the next restart\nrequest {}\n",
+            restart.request_digest
+        ))?;
+    }
+    Ok(())
 }
 
 fn run_scope(argv: &[String], console: &crate::tty::Console) -> Result<()> {
@@ -440,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn trust_pin_refuses_while_node_running() {
+    fn refuse_running_reports_a_held_state_lock() {
         let root = tempfile::tempdir().unwrap();
         let _held = ryeos_node_runtime::state_lock::StateLock::acquire(
             &ryeos_node_runtime::state_lock::default_lock_path(root.path()),
@@ -452,6 +618,131 @@ mod tests {
             error
                 .to_string()
                 .contains("offline-operation submit --stop")
+        );
+    }
+
+    fn key_text(seed: u8) -> (String, String) {
+        use base64::Engine as _;
+        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]).verifying_key();
+        (
+            base64::engine::general_purpose::STANDARD.encode(key.as_bytes()),
+            ryeos_engine::trust::compute_fingerprint(&key),
+        )
+    }
+
+    fn pin_args(argv: &[&str]) -> Result<PinArgs, clap::Error> {
+        PinArgs::try_parse_from(argv.iter().map(|arg| arg.to_string()))
+    }
+
+    #[test]
+    fn a_pin_needs_the_expected_fingerprint_and_exactly_one_key_source() {
+        let (key, fingerprint) = key_text(5);
+        let publisher = format!("fp:{fingerprint}");
+        assert!(pin_args(&["--role", "publisher", "--key", &key]).is_err());
+        assert!(pin_args(&["--role", "publisher", "--publisher", &publisher]).is_err());
+        assert!(
+            pin_args(&[
+                "--role",
+                "publisher",
+                "--publisher",
+                &publisher,
+                "--key",
+                &key,
+                "--from",
+                "x.toml"
+            ])
+            .is_err()
+        );
+        assert!(
+            pin_args(&[
+                "--role",
+                "publisher",
+                "--publisher",
+                &publisher,
+                "--key",
+                &key
+            ])
+            .is_ok()
+        );
+        assert!(
+            pin_args(&[
+                "--role",
+                "publisher",
+                "--publisher",
+                &publisher,
+                "--from",
+                "x.toml"
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_pin_whose_key_has_another_fingerprint_is_refused_before_anything_is_signed() {
+        let (key, _) = key_text(5);
+        let (_, other) = key_text(6);
+        let args = pin_args(&[
+            "--role",
+            "publisher",
+            "--publisher",
+            &format!("fp:{other}"),
+            "--key",
+            &key,
+        ])
+        .unwrap();
+        let error = prepare_pin(&args).unwrap_err();
+        assert!(
+            error.to_string().contains("trust_pin_fingerprint_mismatch"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn a_pin_whose_key_matches_the_expected_fingerprint_is_prepared() {
+        let (key, fingerprint) = key_text(5);
+        let args = pin_args(&[
+            "--role",
+            "publisher",
+            "--publisher",
+            &format!("fp:{fingerprint}"),
+            "--key",
+            &key,
+        ])
+        .unwrap();
+        let (arguments, document) = prepare_pin(&args).unwrap();
+        assert_eq!(arguments.expected_fingerprint, fingerprint);
+        let doc =
+            ryeos_engine::trust::PublisherTrustDoc::parse(std::str::from_utf8(&document).unwrap())
+                .unwrap();
+        assert_eq!(doc.fingerprint, fingerprint);
+    }
+
+    /// The command a pull refusal prints carries `--publisher <placeholder>`,
+    /// and the CLI's own parser and fingerprint check refuse it: the command
+    /// does not run as printed.
+    #[test]
+    fn the_command_a_pull_refusal_prints_does_not_run_as_printed() {
+        let (key, _) = key_text(5);
+        let printed = format!(
+            "--role publisher --key {key} --publisher <fingerprint you obtained from the publisher, out of band>"
+        );
+        // As a shell would split it, the placeholder is several words and the
+        // parser refuses the extra ones; as one word it is not a fingerprint.
+        let words: Vec<String> = printed.split_whitespace().map(str::to_owned).collect();
+        assert!(PinArgs::try_parse_from(&words).is_err());
+        let one_word = vec![
+            "--role".to_owned(),
+            "publisher".to_owned(),
+            "--key".to_owned(),
+            key,
+            "--publisher".to_owned(),
+            "<fingerprint you obtained from the publisher, out of band>".to_owned(),
+        ];
+        let parsed = PinArgs::try_parse_from(&one_word).unwrap();
+        let error = prepare_pin(&parsed).unwrap_err();
+        assert!(
+            error.to_string().contains("trust_pin_fingerprint_invalid"),
+            "{error:#}"
         );
     }
 }
