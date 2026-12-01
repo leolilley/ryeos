@@ -1163,6 +1163,7 @@ jobs:
 
       - name: Run this shard of the workspace tests
         env:
+          GATE_REQUIRE_ARCHIVE_PLAN: "1"
           # The follow-child admission future retains several complete sealed
           # launch-authority maps across awaits. Libtest's default 2 MiB worker
           # stack aborts while polling its deep rejection-path tests in debug
@@ -1266,6 +1267,7 @@ jobs:
 
       - name: Run the ignored ryeos-ui tests and require the exact count
         env:
+          GATE_REQUIRE_ARCHIVE_PLAN: "1"
           RUST_MIN_STACK: 8388608
         run: |
           set -o pipefail
@@ -1349,6 +1351,7 @@ jobs:
 
       - name: Run the multi-call coreutils tests
         env:
+          GATE_REQUIRE_ARCHIVE_PLAN: "1"
           RUST_MIN_STACK: 8388608
         # The filterset and mode are the multicall-coreutils consumer group's,
         # the same the archive job used to place these binaries on one shard.

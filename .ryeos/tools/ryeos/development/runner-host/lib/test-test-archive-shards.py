@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-01T00:10:43Z:e2fb88f8b6a1bc57f1c6a5767e66a2f57cdc4b9b982f68dfbca36f31f7662d15:rBw+4ebhbA0qpdoj5Apg51qoKmz8v2IcK1E5vmCWWg3SnhySY8PGpnCubcsDrCNHRibOsUrboapTRQALBnnyCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T10:13:23Z:a60b95f8a5ef89a47e17099e5b7cd5c8cdc5f8dc89b27cd1bde681f0f61ca4bf:Mn1+qmkByB7X+ZgMNDuht7AKshUG/vX7uLPP9hLpzduRC9+Rpc7ZZr47rYeveNxC40gHFtvG7GaDopu2WS7rDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -143,6 +143,47 @@ class DataFileTests(unittest.TestCase):
 
     def test_shipped_seconds_file_parses(self):
         self.assertTrue(shards.load_seconds())
+
+
+class Verify(unittest.TestCase):
+    def test_a_missing_planned_binary_is_refused(self):
+        faults = shards.verify_ids(["a", "b"], {"a"}, rest=False)
+        self.assertEqual(faults, ["planned binary b is missing from the archive"])
+        self.assertTrue(shards.verify_ids(["a", "b"], {"a", "c"}, rest=True))
+
+    def test_an_extra_binary_passes_only_on_the_last_shard(self):
+        self.assertEqual(shards.verify_ids(["a"], {"a", "x"}, rest=True), [])
+        self.assertEqual(shards.verify_ids(["a"], {"a", "x"}, rest=False),
+                         ["binary x is in the archive but not in this shard's plan"])
+
+    def test_the_union_must_be_exactly_the_workspace(self):
+        self.assertEqual(shards.union_faults({"a", "b", "c"}, {"s1": {"a"}, "s2": {"b", "c"}}), [])
+        self.assertIn("binary c is in no shard archive", shards.union_faults({"a", "b", "c"}, {"s1": {"a"}, "s2": {"b"}}))
+        self.assertIn("binary z is in a shard archive but not in the workspace listing",
+                      shards.union_faults({"a"}, {"s1": {"a", "z"}}))
+        self.assertTrue(any("in two shard archives" in f for f in shards.union_faults({"a"}, {"s1": {"a"}, "s2": {"a"}})))
+
+    def test_the_listing_is_read_out_of_a_zstd_archive(self):
+        import shutil
+        import subprocess
+        if not shutil.which("zstd"):
+            self.skipTest("zstd not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meta = root / "target" / "nextest"
+            meta.mkdir(parents=True)
+            listing = {"rust-binaries": {"p::t": {"binary-id": "p::t", "binary-path": "/x/t"}}}
+            (meta / "binaries-metadata.json").write_text(json.dumps(listing))
+            (root / "target" / "debug").mkdir()
+            (root / "target" / "debug" / "t").write_bytes(b"\0" * 64)
+            archive = root / "a.tar.zst"
+            subprocess.run(["tar", "--zstd", "-cf", str(archive), "-C", str(root), "target"], check=True)
+            self.assertEqual(shards.archive_ids(shards.archive_listing(archive)), {"p::t"})
+            self.assertEqual(shards.archive_ids({"rust-binaries": {}}), set())
+            empty = root / "e.tar.zst"
+            subprocess.run(["tar", "--zstd", "-cf", str(empty), "-C", str(root), "target/debug"], check=True)
+            with self.assertRaisesRegex(shards.Fault, "no binaries-metadata.json"):
+                shards.archive_listing(empty)
 
 
 if __name__ == "__main__":

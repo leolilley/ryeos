@@ -461,6 +461,19 @@ if [[ "$crash_qualification_only" != "1" ]]; then
         python3 -I -B "$ROOT/bundles/core/tests/reporter/test_reporter.py"
     fi
     if [[ -n "$nextest_run_archive" ]]; then
+        # A shard archive carries the plan it was cut to; before any test runs,
+        # check the archive holds every binary that plan gave it, so a shard
+        # that lost a binary fails here instead of running fewer and passing.
+        archive_dir="$(dirname "$nextest_run_archive")"
+        if [[ -f "$archive_dir/planned-binaries" ]]; then
+            verify_args=(--archive "$nextest_run_archive" --planned "$archive_dir/planned-binaries")
+            [[ -f "$archive_dir/planned-rest" ]] && verify_args+=(--rest)
+            python3 -I -B "$ROOT/.ryeos/tools/ryeos/development/runner-host/lib/test-archive-shards.py" verify "${verify_args[@]}" \
+                || { gate_fail "the shard archive does not hold what its plan gave it"; exit 1; }
+        elif [[ "${GATE_REQUIRE_ARCHIVE_PLAN:-0}" == 1 ]]; then
+            gate_fail "no planned-binaries beside $nextest_run_archive, and this run requires one"
+            exit 1
+        fi
         gate_unpack_extras "${nextest_run_archive}.extras.tar.zst"
         gate_info "cargo nextest run --archive-file (test_threads=${test_threads}) ${nextest_args[*]:-}"
         "$CARGO" nextest run --archive-file "$nextest_run_archive" \
@@ -516,7 +529,25 @@ if [[ "$crash_qualification_only" != "1" ]]; then
             "$CARGO" nextest archive "${workspace_args[@]}" "${feature_args[@]}" "${cargo_jobs_args[@]}" "${nextest_args[@]}" \
                 -E "$(cat "$nextest_archive_shards/plan/shard-$shard.filterset")" \
                 --archive-file "$nextest_archive_shards/shard-$shard/workspace.tar.zst"
+            # The shard's plan travels with its archive, for the check above.
+            cp "$nextest_archive_shards/plan/shard-$shard.binaries" "$nextest_archive_shards/shard-$shard/planned-binaries"
+            chmod 0644 "$nextest_archive_shards/shard-$shard/planned-binaries"
+            verify_args=(--archive "$nextest_archive_shards/shard-$shard/workspace.tar.zst"
+                --planned "$nextest_archive_shards/shard-$shard/planned-binaries")
+            if ((shard == archive_shards)); then
+                : >"$nextest_archive_shards/shard-$shard/planned-rest"
+                chmod 0644 "$nextest_archive_shards/shard-$shard/planned-rest"
+                verify_args+=(--rest)
+            fi
+            python3 -I -B "$shard_tool" verify "${verify_args[@]}" \
+                || { gate_fail "shard $shard's archive does not hold what the plan gave it"; exit 1; }
         done
+        shard_archives=()
+        for ((shard = 1; shard <= archive_shards; shard++)); do
+            shard_archives+=("$nextest_archive_shards/shard-$shard/workspace.tar.zst")
+        done
+        python3 -I -B "$shard_tool" union --binaries "$nextest_archive_shards/plan/binaries.json" "${shard_archives[@]}" \
+            || { gate_fail "the shard archives together do not hold exactly the workspace's test binaries"; exit 1; }
         mkdir -p "$nextest_archive_shards/extras"
         gate_pack_extras "$nextest_archive_shards/extras/workspace.tar.zst.extras.tar"
         exit 0

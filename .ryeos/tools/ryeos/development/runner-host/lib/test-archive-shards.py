@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-01T00:10:43Z:bc459b00e7f90f601391aaddb829afa6ccfff7f12a1e0bd288e58f51889e62d8:L2X5uE0q5bsQacjW7i0hVi0KBINpheWnfkm+YSsCxJ5e/97ORwPLBYDh091Nbe5uiDU2/yE/LXLe2qxnC3BEDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T10:13:23Z:3f589d232eaca6b62e330f7d5d05552746b740aae260bbc55a1a2a9bfbd7dd68:I99yhEacEeHNjvmbbNSs0kVhQtSul9C4uD9qpXDP3xriF7+W2C9oUJGRhuNviGYWMahX4yw9XMlm49Hc+b/2Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -23,6 +23,13 @@ own binaries, and the shard runs every test in it.
             name, so a binary the plan never saw still runs.
   seconds   reads nextest run output and prints per-binary test seconds in the
             form of workspace-test-binary-seconds.yaml
+  verify    reads the binaries an archive actually holds (its
+            binaries-metadata.json, streamed out of the archive without
+            extracting the binaries) and refuses unless it holds every binary
+            its plan names; a named shard (1..N-1) must hold exactly those, the
+            last shard may hold more (binaries the plan never saw)
+  union     refuses unless the shard archives together hold exactly the
+            binaries of the whole-workspace listing
 
 A binary's weight is its measured test seconds (the mean of the measured
 binaries when it has none) plus a download share proportional to its size.
@@ -32,6 +39,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -184,6 +192,49 @@ def write_plan(out_dir: Path, assigned: list[list[str]], where: dict[str, int], 
     (out_dir / "groups.json").write_text(json.dumps(where, sort_keys=True) + "\n")
 
 
+def archive_listing(archive: Path) -> dict:
+    """The binaries-only listing an archive carries, read with tar and zstd."""
+    proc = subprocess.run(
+        ["tar", "--zstd", "-xOf", str(archive), "--wildcards", "--no-anchored", "binaries-metadata.json"],
+        capture_output=True,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        raise Fault(f"{archive}: no binaries-metadata.json could be read ({proc.stderr.decode(errors='replace').strip()[:200]})")
+    try:
+        return json.loads(proc.stdout)
+    except ValueError as error:
+        raise Fault(f"{archive}: binaries-metadata.json is not JSON: {error}") from error
+
+
+def archive_ids(listing: dict) -> set[str]:
+    """The binary ids an archive's listing names; an archive may hold none."""
+    binaries = listing.get("rust-binaries")
+    if not isinstance(binaries, dict):
+        raise Fault("the archive's binaries listing has no rust-binaries map")
+    return set(binaries)
+
+
+def verify_ids(planned: list[str], present: set[str], rest: bool) -> list[str]:
+    """Faults of one shard archive against its plan."""
+    faults = [f"planned binary {b} is missing from the archive" for b in planned if b not in present]
+    if not rest:
+        faults += [f"binary {b} is in the archive but not in this shard's plan" for b in sorted(present - set(planned))]
+    return faults
+
+
+def union_faults(all_ids: set[str], per_archive: dict[str, set[str]]) -> list[str]:
+    held = set().union(*per_archive.values()) if per_archive else set()
+    faults = [f"binary {b} is in no shard archive" for b in sorted(all_ids - held)]
+    faults += [f"binary {b} is in a shard archive but not in the workspace listing" for b in sorted(held - all_ids)]
+    seen: dict[str, str] = {}
+    for name, ids in sorted(per_archive.items()):
+        for b in sorted(ids):
+            if b in seen:
+                faults.append(f"binary {b} is in two shard archives ({seen[b]}, {name})")
+            seen[b] = name
+    return faults
+
+
 def parse_seconds(texts: list[str]) -> dict[str, float]:
     table: dict[str, float] = {}
     for text in texts:
@@ -207,6 +258,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out-dir", required=True)
     s = sub.add_parser("seconds")
     s.add_argument("logs", nargs="+")
+    v = sub.add_parser("verify")
+    v.add_argument("--archive", required=True)
+    v.add_argument("--planned", required=True, help="the shard's planned binaries, one id per line")
+    v.add_argument("--rest", action="store_true", help="the last shard: more than the plan is allowed")
+    u = sub.add_parser("union")
+    u.add_argument("--binaries", required=True, help="binaries-only nextest list JSON of the whole workspace")
+    u.add_argument("archives", nargs="+")
     args = parser.parse_args(argv)
     try:
         if args.command == "groups":
@@ -224,6 +282,23 @@ def main(argv: list[str] | None = None) -> int:
             if not table:
                 raise Fault("no nextest result line in the given output")
             print(yaml.safe_dump({"seconds": {b: round(table[b], 1) for b in sorted(table)}}, sort_keys=True), end="")
+            return 0
+        if args.command == "verify":
+            planned = [l.strip() for l in Path(args.planned).read_text().splitlines() if l.strip()]
+            present = archive_ids(archive_listing(Path(args.archive)))
+            faults = verify_ids(planned, present, args.rest)
+            if faults:
+                raise Fault(f"{args.archive}: " + "; ".join(faults))
+            print(f"verified {args.archive}: holds all {len(planned)} planned binaries"
+                  + (f" ({len(present - set(planned))} more on the last shard)" if args.rest else ", and no other"))
+            return 0
+        if args.command == "union":
+            all_ids = set(test_binaries(json.loads(Path(args.binaries).read_text())))
+            per = {a: archive_ids(archive_listing(Path(a))) for a in args.archives}
+            faults = union_faults(all_ids, per)
+            if faults:
+                raise Fault("; ".join(faults))
+            print(f"verified: the {len(per)} shard archives hold exactly the {len(all_ids)} workspace test binaries")
             return 0
         groups = load_groups()
         paths = test_binaries(json.loads(Path(args.binaries).read_text()))

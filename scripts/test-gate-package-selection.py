@@ -40,7 +40,7 @@ class GatePackageSelection(unittest.TestCase):
     def invoke(self, *args):
         return self.invocations(*args)[-1]
 
-    def invocations(self, *args):
+    def invocations(self, *args, env=None):
         """Every Cargo argument list the gate ran, in order."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -59,13 +59,26 @@ class GatePackageSelection(unittest.TestCase):
                 "elif a[:2]==['nextest','list']:\n"
                 " hit='ryeos-ui::seat' if 'package(ryeos-ui)' in a[a.index('-E')+1] else 'lillux'\n"
                 " print(json.dumps({'rust-suites':{b:{'testcases':{'t':{'filter-match':{'status':'matches' if b==hit else 'mismatch'}}}} for b in ids}}))\n"
+                # An archive holds the binaries its filterset selects, with the
+                # binaries-metadata.json nextest writes; GATE_FAKE_DROP leaves
+                # that binary out, as a broken archive would.
+                "elif a[:2]==['nextest','archive'] and '-E' in a:\n"
+                " import re,subprocess,tempfile,pathlib\n"
+                " e=a[a.index('-E')+1]; named=re.findall(r'binary_id\\(=([^)]*)\\)',e)\n"
+                " held=[b for b in ids if (b not in named if e.startswith('not (') else b in named)]\n"
+                " held=[b for b in held if b!=os.environ.get('GATE_FAKE_DROP')]\n"
+                " out=a[a.index('--archive-file')+1]\n"
+                " with tempfile.TemporaryDirectory() as t:\n"
+                "  m=pathlib.Path(t,'target','nextest'); m.mkdir(parents=True)\n"
+                "  (m/'binaries-metadata.json').write_text(json.dumps({'rust-binaries':{b:{'binary-id':b} for b in held}}))\n"
+                "  subprocess.run(['tar','--zstd','-cf',out,'-C',t,'target'],check=True)\n"
             )
             cargo.chmod(0o700)
             target = root / "target"
             (target / "debug").mkdir(parents=True)
             environment = dict(os.environ, CARGO=str(cargo), GATE_ARGV_LOG=str(log),
                                GATE_BUILD_JOBS="1", GATE_TEST_THREADS="1",
-                               CARGO_TARGET_DIR=str(target))
+                               CARGO_TARGET_DIR=str(target), **(env or {}))
             result = subprocess.run(
                 ["bash", str(gate), *(a.replace("{tmp}", directory) for a in args)],
                 env=environment, capture_output=True, text=True, timeout=10,
@@ -152,6 +165,12 @@ class GatePackageSelection(unittest.TestCase):
         for c in archives:
             self.assertIn("--workspace", c)
             self.assertTrue(c[c.index("--archive-file") + 1].endswith("/workspace.tar.zst"))
+
+    def test_a_shard_archive_missing_a_planned_binary_fails_the_build(self):
+        with self.assertRaises(AssertionError) as caught:
+            self.invocations("--nextest-archive-shards", "{tmp}/shards", "--archive-shards", "3",
+                             env={"GATE_FAKE_DROP": "ryeos-app"})
+        self.assertIn("planned binary ryeos-app is missing", str(caught.exception))
 
     def test_archive_shards_take_no_package_and_need_a_count(self):
         for args in (("--nextest-archive-shards", "{tmp}/s"),
