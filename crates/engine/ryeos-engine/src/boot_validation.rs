@@ -10,8 +10,8 @@
 //!
 //! …and that any kind requiring composition has a registered composer.
 //! (Parser kind identity is implicit from location — descriptors live
-//! at `.ai/<parser-kind-directory>/**/*.yaml` (typically
-//! `.ai/parsers/ryeos/core/...`) and are addressed by canonical refs
+//! at `.ryeos/<parser-kind-directory>/**/*.yaml` (typically
+//! `.ryeos/parsers/ryeos/core/...`) and are addressed by canonical refs
 //! like `parser:ryeos/core/yaml/yaml`. Parsers are their own kind; there
 //! is no discriminator field on the descriptor to verify.)
 //!
@@ -1454,8 +1454,8 @@ composed_value_contract:
         let dup_refs = vec![DuplicateRef {
             canonical_ref: "parser:ryeos/core/yaml/yaml".to_string(),
             paths: vec![
-                std::path::PathBuf::from("/system/.ai/parsers/ryeos/core/yaml/yaml.yaml"),
-                std::path::PathBuf::from("/user/.ai/parsers/ryeos/core/yaml/yaml.yaml"),
+                std::path::PathBuf::from("/system/.ryeos/parsers/ryeos/core/yaml/yaml.yaml"),
+                std::path::PathBuf::from("/user/.ryeos/parsers/ryeos/core/yaml/yaml.yaml"),
             ],
         }];
 

@@ -3397,8 +3397,8 @@ mod predecessor_shape_tests {
     fn the_signed_surface_kind_declares_the_fenced_seat_profile() {
         use ryeos_engine::test_support::{core_bundle_root, live_trust_store, workspace_root};
         let roots = [
-            core_bundle_root().join(".ai/node/engine/kinds"),
-            workspace_root().join("bundles/ryeos-ui/.ai/node/engine/kinds"),
+            core_bundle_root().join(".ryeos/node/engine/kinds"),
+            workspace_root().join("bundles/ryeos-ui/.ryeos/node/engine/kinds"),
         ];
         let kinds =
             ryeos_engine::kind_registry::KindRegistry::load_base(&roots, &live_trust_store())

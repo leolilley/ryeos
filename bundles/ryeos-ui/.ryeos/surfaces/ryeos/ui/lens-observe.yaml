@@ -1,0 +1,31 @@
+# ryeos:signed:2026-12-01T05:03:56Z:ffbac86298226539b70b8ca3a1f677d80eb2da694cee1a9f159d9a535e5881ac:1vkzoN2cCQLvvlHxCuf9DCl+D9jA5d5xvj82XFPKIQmhXW5lrCMmfYHQfi9AE4S3DQMA84JC3DWVWFN/3w4cBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: ryeos-ui-lens-observe
+title: Lens · observe
+version: "1.0.0"
+description: Observation-only single-lens surface for the default terminal launch
+extends: surface:ryeos/ui/lens
+
+capabilities:
+  sources:
+    - ryeos.execute.service.bundle/list
+    - ryeos.execute.service.commands/list
+    - ryeos.execute.service.node/status
+    - ryeos.execute.service.projects/list
+    - ryeos.execute.service.scheduler/list
+    - ryeos.execute.service.threads/list
+    - ryeos.execute.service.ui/ryeos-ui/config/get
+    - ryeos.execute.service.ui/ryeos-ui/coverage/wording
+    - ryeos.execute.service.ui/ryeos-ui/dimension/get
+    - ryeos.execute.service.ui/ryeos-ui/files/read
+    - ryeos.execute.service.ui/ryeos-ui/files/tree
+    - ryeos.execute.service.ui/ryeos-ui/gc/status
+    - ryeos.execute.service.ui/ryeos-ui/items/list
+    - ryeos.execute.service.ui/ryeos-ui/node/activity
+    - ryeos.execute.service.ui/ryeos-ui/node/usage
+    - ryeos.execute.service.ui/ryeos-ui/remotes/list
+    - ryeos.execute.service.ui/ryeos-ui/thread/inspect
+    - ryeos.execute.service.ui/ryeos-ui/thread/tree
+    - ryeos.execute.service.ui/ryeos-ui/timeline/raw
+    - ryeos.execute.service.ui/ryeos-ui/timeline/thread
+    - ryeos.execute.service.ui/ryeos-ui/work/attention
+  affordances: []

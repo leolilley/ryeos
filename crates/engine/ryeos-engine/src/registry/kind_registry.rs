@@ -1,7 +1,7 @@
 //! Unified kind registry — one validated `KindSchema` per kind.
 //!
 //! Loaded from `*.kind-schema.yaml` files under each bundle root's
-//! `.ai/node/engine/kinds/`. Kind schemas are node-tier items; there is
+//! `.ryeos/node/engine/kinds/`. Kind schemas are node-tier items; there is
 //! no project overlay.
 //! This is the single source of truth for kind metadata: directory name,
 //! default executor, file extensions, parsers, signature envelopes, and
@@ -218,7 +218,7 @@ pub enum ExtractionRule {
     PathValue { key: String },
     /// Derive the value from the file's parent directory path relative
     /// to the kind directory. For a file at
-    /// `.ai/knowledge/ryeos/standard/scheduler/scheduler.md` with
+    /// `.ryeos/knowledge/ryeos/standard/scheduler/scheduler.md` with
     /// kind_directory `"knowledge"`, this produces `"ryeos/standard/scheduler"`.
     /// Files at the root of the kind directory produce `""`.
     /// Incompatible with `key:` and `match:` — the value IS the path.
@@ -327,8 +327,8 @@ pub enum MetadataAnchoringError {
 /// hardcode which fields are required or anchored; that is entirely
 /// data-driven.
 ///
-/// `kind_directory` is the kind's `.ai/` subdirectory (e.g. `tools`,
-/// `directives`). `ai_root` is the `.ai/` directory under which the
+/// `kind_directory` is the kind's `.ryeos/` subdirectory (e.g. `tools`,
+/// `directives`). `ai_root` is the `.ryeos/` directory under which the
 /// file lives — the one the resolver picked the file out of (project,
 /// user, or a system bundle). `file_path` is the absolute path to the
 /// item.
@@ -751,7 +751,7 @@ pub struct InProcessTerminatorCapabilities {
 
 /// Closed enum of named in-process handler registries. Single variant in V5.3
 /// — additional registries (parsers, composers) are deferred per
-/// .ai/knowledge/ryeos/future/resolution-pipeline-advanced.md.
+/// .ryeos/knowledge/ryeos/future/resolution-pipeline-advanced.md.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum InProcessRegistryKind {
@@ -2164,7 +2164,7 @@ pub struct EffectiveTrustPolicy {
 /// YAML. One struct per kind — no parallel maps, no split state.
 #[derive(Debug, Clone)]
 pub struct KindSchema {
-    /// The `.ai/` subdirectory name, e.g. `"tools"`, `"directives"`
+    /// The `.ryeos/` subdirectory name, e.g. `"tools"`, `"directives"`
     pub directory: String,
     /// Directory basenames below `directory` that contain auxiliary files,
     /// not canonical items of this kind. Discovery and bundle signing both
@@ -2553,7 +2553,7 @@ impl KindRegistry {
     /// fail.
     ///
     /// Kind schemas are node-tier items (live under
-    /// `<bundle-root>/.ai/node/engine/kinds/`); they do NOT participate
+    /// `<bundle-root>/.ryeos/node/engine/kinds/`); they do NOT participate
     /// in the project + bundle resolution that operator-
     /// edited items use. Multiple roots are supported only because more
     /// than one node bundle may ship kind schemas — there is no
@@ -2851,19 +2851,19 @@ fn load_and_verify_kind_schema(
 
 /// Reverse-map a kind-schema filesystem path to a node item ID.
 ///
-/// Strips the `.ai/node/` prefix and `.kind-schema.yaml` suffix.
-/// Example: `.ai/node/engine/kinds/tool/tool.kind-schema.yaml` →
+/// Strips the `.ryeos/node/` prefix and `.kind-schema.yaml` suffix.
+/// Example: `.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml` →
 /// `engine/kinds/tool/tool`
 fn infer_node_id(yaml_path: &Path) -> String {
     let path_str = yaml_path.to_string_lossy();
-    let needle = ".ai/node/";
+    let needle = ".ryeos/node/";
     if let Some(idx) = path_str.find(needle) {
         let after = &path_str[idx + needle.len()..];
         if let Some(stripped) = after.strip_suffix(".kind-schema.yaml") {
             return stripped.to_string();
         }
     }
-    // Path doesn't contain .ai/node/ — use kind_dir/filename_stem
+    // Path doesn't contain .ryeos/node/ — use kind_dir/filename_stem
     let kind_dir = yaml_path
         .parent()
         .and_then(|p| p.file_name())
@@ -5325,7 +5325,7 @@ formats:
     }
 
     // Removed: `project_overlay_replaces_kind` — kind schemas now live
-    // exclusively as a node kind under `.ai/node/engine/kinds/*`, so
+    // exclusively as a node kind under `.ryeos/node/engine/kinds/*`, so
     // there is no project-tier override path. The shadow semantics
     // (system wins on clash) are covered by `load_schemas_from_dir`'s
     // first-found-wins behavior; an explicit project-overlay-replace
@@ -7443,7 +7443,7 @@ execution:
 
     #[test]
     fn infer_node_id_extracts_path() {
-        let path = Path::new("/home/user/.ai/node/engine/kinds/tool/tool.kind-schema.yaml");
+        let path = Path::new("/home/user/.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml");
         assert_eq!(infer_node_id(path), "engine/kinds/tool/tool");
     }
 
@@ -8081,7 +8081,7 @@ metadata:
         let metadata = apply_extraction_rules(
             &parsed,
             &rules,
-            Path::new("/proj/.ai/graphs/g.yaml"),
+            Path::new("/proj/.ryeos/graphs/g.yaml"),
             "graphs",
         );
         assert_eq!(
@@ -8108,7 +8108,7 @@ metadata:
         let metadata = apply_extraction_rules(
             &parsed,
             &rules,
-            Path::new("/proj/.ai/graphs/g.yaml"),
+            Path::new("/proj/.ryeos/graphs/g.yaml"),
             "graphs",
         );
         assert!(!metadata.extra.contains_key("requires"));
@@ -8160,10 +8160,10 @@ metadata:
 
     #[test]
     fn anchoring_happy_path_root_category() {
-        // File at the root of `.ai/directives/` — category MUST be ""
+        // File at the root of `.ryeos/directives/` — category MUST be ""
         // and `required: true` accepts empty-string as a value.
-        let ai_root = Path::new("/proj/.ai");
-        let file = Path::new("/proj/.ai/directives/hello.md");
+        let ai_root = Path::new("/proj/.ryeos");
+        let file = Path::new("/proj/.ryeos/directives/hello.md");
         let parsed = serde_json::json!({"category": ""});
         let mut rules = HashMap::new();
         rules.insert(
@@ -8186,8 +8186,8 @@ metadata:
 
     #[test]
     fn anchoring_happy_path_with_category() {
-        let ai_root = Path::new("/proj/.ai");
-        let file = Path::new("/proj/.ai/tools/ryeos/core/sign.py");
+        let ai_root = Path::new("/proj/.ryeos");
+        let file = Path::new("/proj/.ryeos/tools/ryeos/core/sign.py");
         let parsed = serde_json::json!({"category": "ryeos/core"});
         let mut rules = HashMap::new();
         rules.insert(
@@ -8210,8 +8210,8 @@ metadata:
 
     #[test]
     fn anchoring_rejects_filename_mismatch() {
-        let ai_root = Path::new("/proj/.ai");
-        let file = Path::new("/proj/.ai/directives/hello.md");
+        let ai_root = Path::new("/proj/.ryeos");
+        let file = Path::new("/proj/.ryeos/directives/hello.md");
         // metadata says "goodbye" but filename is "hello"
         let parsed = serde_json::json!({"name": "goodbye"});
         let mut rules = HashMap::new();
@@ -8237,8 +8237,8 @@ metadata:
 
     #[test]
     fn anchoring_rejects_path_mismatch() {
-        let ai_root = Path::new("/proj/.ai");
-        let file = Path::new("/proj/.ai/tools/ryeos/core/sign.py");
+        let ai_root = Path::new("/proj/.ryeos");
+        let file = Path::new("/proj/.ryeos/tools/ryeos/core/sign.py");
         // metadata says "ryeos/wrong" but path is "ryeos/core"
         let parsed = serde_json::json!({"category": "ryeos/wrong"});
         let mut rules = HashMap::new();
@@ -8265,8 +8265,8 @@ metadata:
 
     #[test]
     fn anchoring_rejects_missing_required() {
-        let ai_root = Path::new("/proj/.ai");
-        let file = Path::new("/proj/.ai/directives/hello.md");
+        let ai_root = Path::new("/proj/.ryeos");
+        let file = Path::new("/proj/.ryeos/directives/hello.md");
         // metadata.name absent
         let parsed = serde_json::json!({});
         let mut rules = HashMap::new();
@@ -8289,9 +8289,9 @@ metadata:
 
     #[test]
     fn anchoring_rejects_outside_kind_directory() {
-        let ai_root = Path::new("/proj/.ai");
-        // File is NOT under .ai/tools
-        let file = Path::new("/proj/.ai/directives/hello.md");
+        let ai_root = Path::new("/proj/.ryeos");
+        // File is NOT under .ryeos/tools
+        let file = Path::new("/proj/.ryeos/directives/hello.md");
         let parsed = serde_json::json!({"category": "anything"});
         let mut rules = HashMap::new();
         rules.insert(
@@ -8313,8 +8313,8 @@ metadata:
 
     #[test]
     fn anchoring_no_required_no_match_passes() {
-        let ai_root = Path::new("/proj/.ai");
-        let file = Path::new("/proj/.ai/directives/hello.md");
+        let ai_root = Path::new("/proj/.ryeos");
+        let file = Path::new("/proj/.ryeos/directives/hello.md");
         let parsed = serde_json::json!({});
         let mut rules = HashMap::new();
         rules.insert(
@@ -8521,7 +8521,7 @@ metadata:
         // augmentation, with a bespoke payload, so it is intentionally not
         // generically dispatchable.
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../../../bundles/knowledge/.ai/node/engine/kinds/knowledge/knowledge.kind-schema.yaml",
+            "../../../bundles/knowledge/.ryeos/node/engine/kinds/knowledge/knowledge.kind-schema.yaml",
         );
         let content = std::fs::read_to_string(&path).expect("read knowledge kind schema");
         let schema = parse_kind_schema_content("knowledge.kind-schema.yaml", &content)

@@ -1,0 +1,74 @@
+# ryeos:signed:2026-12-01T05:03:56Z:4d4a9e700e68fa99538e4b8252a609fce0246648c0ce475a1cd46a567a96ddd2:Fxw4Xtg7r1pLxRN0xEY9ppUMH7g1frEotz/1Bf0Rd21UhbMc8ERYwpJ8M5dRtJ3mcZPpwrLXJfKCqAaeLyQhCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: ryeos-ui-thread-crystal
+title: Thread crystal
+version: "1.0.0"
+description: Focused thread transcript
+
+capabilities:
+  sources:
+    - ryeos.execute.service.node/status
+    - ryeos.execute.service.threads/list
+    - ryeos.execute.service.ui/ryeos-ui/node/activity
+    - ryeos.execute.service.ui/ryeos-ui/thread/inspect
+    - ryeos.execute.service.ui/ryeos-ui/thread/tree
+    - ryeos.execute.service.ui/ryeos-ui/timeline/raw
+    - ryeos.execute.service.ui/ryeos-ui/timeline/thread
+  affordances:
+    - ryeos.execute.service.commands/submit
+    - ryeos.execute.service.threads/input
+    - ryeos.execute.service.worker-executions/resolve-approval
+
+tiling:
+  mode: single_lens
+  master: { side: left, arrange: vertical, ratio: 1.0, count: 1 }
+  stack: { arrange: vertical }
+  insert: end
+
+tiles:
+  - "view:ryeos/thread/transcript"
+
+style:
+  border: hidden
+
+
+library:
+  - group: Inspection
+    views:
+      - view:ryeos/node/status
+  - group: Threads
+    views:
+      - view:ryeos/threads/history
+      - view:ryeos/node/threads/history
+      - view:ryeos/thread/tree
+  - group: Node
+    views:
+      - view:ryeos/node/events
+
+input:
+  route:
+    requires_project: true
+    invoke:
+      type: service
+      ref: service:threads/input
+    bindings:
+      input_parameter: input
+      thread_target_parameter: target
+      interrupt_intent_parameter: intent
+    params:
+      target:
+        kind: fresh
+        item_ref: directive:ryeos/ops/base
+        project_path: "@session:project_root"
+        ref_bindings:
+          model: directive:ryeos/models/general
+
+affordances:
+  - id: view.transcript
+    label: Transcript
+    category: View
+  - id: view.threads
+    label: Threads
+    category: View
+  - id: view.events
+    label: Events
+    category: View

@@ -1,0 +1,63 @@
+# ryeos:signed:2026-12-01T05:03:55Z:f2cf1e1821760cee38a60ef3bb58c23571920a68ad603445e6d11e1a852579e5:3yo+A6TcFWKfmEKU0nzdUSwxae+33qU/lkXeZCf+aICuBYPpT5ppBd4TOTcltDkW6na9IFFos1xGCxQ6dCF0AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "list"
+kind: service
+endpoint: threads.list
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+required_caps: []
+schema:
+  limit: integer?
+  cursor: string?
+  if_revision: string?
+  sort: string?
+  status: string?
+  kind: string?
+  requested_by: string?
+  active: json?
+  facet_key: string?
+  facet_value: string?
+  exclude_item_prefixes: array?
+  project: string?
+  include_exact_id_only: boolean?
+description: "List the threads the caller may read, on the shared read envelope: each row judged against its signed subject, candidates narrowed by the caller's reader, a project named by identity; sort: default (oldest-first) | newest (newest-first) | watch (active-first, then newest)"
+disclosure:
+  principal:
+    - "/rows/*/thread_id"
+    - "/rows/*/chain_root_id"
+    - "/rows/*/kind"
+    - "/rows/*/status"
+    - "/rows/*/item_ref"
+    - "/rows/*/launch_mode"
+    - "/rows/*/current_site_id"
+    - "/rows/*/origin_site_id"
+    - "/rows/*/upstream_thread_id"
+    - "/rows/*/successor_thread_id"
+    - "/rows/*/requested_by"
+    - "/rows/*/created_at"
+    - "/rows/*/updated_at"
+    - "/rows/*/execution"
+    - "/rows/*/pending"
+    - "/rows/*/current_node"
+    - "/schema"
+    - "/as_of"
+    - "/revision"
+    - "/coverage/state"
+    - "/coverage/reason"
+    - "/signers/*/status"
+    - "/not_modified"
+    - "/page/next_cursor"
+    - "/page/total"
+    - "/page/total_basis"
+  free_text:
+    - "/rows/*/title"
+    - "/rows/*/facets"
+    - "/rows/*/follow"
+    - "/rows/*/error"
+    - "/rows/*/project/identity"
+    - "/rows/*/project/name"
+    - "/signers/*/label"
+    - "/signers/*/role"
+  max_items: 2048
+  max_result_bytes: 4194304
