@@ -6213,8 +6213,8 @@ execution:
             .expect_err("ambient project interpreter must not enter a private input root");
         assert!(
             matches!(
-                error.downcast_ref::<EngineError>(),
-                Some(EngineError::InterpreterNotAdmitted {
+                error.downcast_ref::<ryeos_engine::error::EngineError>(),
+                Some(ryeos_engine::error::EngineError::InterpreterNotAdmitted {
                     rule: ryeos_engine::error::InterpreterRule::ProjectInterpreterForPrivateInput,
                     ..
                 })
