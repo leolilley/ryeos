@@ -3279,6 +3279,12 @@ fn project_worker_events(
 /// Execute one opaque integration-owned request across a durable at-most-once
 /// contact boundary. The only privileged command class is the fixed generic
 /// upstream-session recovery control; public route meaning remains opaque.
+/// Stable code for a new bounded route on a session that is not idle: a
+/// terminal session (or one waiting on an approval) never takes another
+/// contacting command, and the refusal comes before any provider-contact
+/// claim is made.
+pub const BOUNDED_ROUTE_SESSION_NOT_IDLE: &str = "bounded_route_session_not_idle";
+
 pub async fn execute_command(
     state: &AppState,
     placement_thread_id: &str,
@@ -3346,7 +3352,10 @@ pub async fn execute_command(
         // A new bounded route is legal only from the approval-free idle
         // boundary; approval resolution uses its separate owner-authorized
         // service and cannot be smuggled through a generic route command.
-        bail!("bounded worker route requires an approval-free idle session");
+        bail!(
+            "{BOUNDED_ROUTE_SESSION_NOT_IDLE}: bounded worker route requires an approval-free idle session; the session is `{}`, and no provider contact is claimed",
+            session.state
+        );
     }
     let session_deadline_at_ms = ensure_hosted_contact_deadline(state, &session)?;
     validate_bounded_command_admission(
