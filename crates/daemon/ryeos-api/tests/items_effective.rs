@@ -115,7 +115,7 @@ async fn same_kind_passes_validation_but_not_found() {
 async fn a_non_operator_key_naming_an_unregistered_path_is_refused_like_a_missing_one() {
     let (_tmp, _state_owner, state) = build_test_state_with_bundles();
     let existing = tempfile::TempDir::new().unwrap();
-    std::fs::create_dir_all(existing.path().join(".ai")).unwrap();
+    std::fs::create_dir_all(existing.path().join(".ryeos")).unwrap();
     let missing = existing.path().join("no-such-project");
     let mut answers = Vec::new();
     for path in [existing.path().to_owned(), missing, "relative/path".into()] {

@@ -1,7 +1,7 @@
 //! Thread locator hints.
 //!
 //! Rebuildable lookup hints: thread_id → chain_root_id
-//! Located at `.ai/state/locators/threads/<thread_id>.json`
+//! Located at `.ryeos/state/locators/threads/<thread_id>.json`
 //!
 //! These are NOT trust anchors — they're just hints for thread → chain lookup.
 //! Verification always goes through the signed chain head ref.
@@ -35,7 +35,7 @@ impl ThreadLocator {
 
 /// Write a thread locator hint to a file.
 ///
-/// Locators are stored at `.ai/state/locators/threads/<thread_id>.json`
+/// Locators are stored at `.ryeos/state/locators/threads/<thread_id>.json`
 pub fn write_locator(
     locators_root: &Path,
     thread_id: &str,

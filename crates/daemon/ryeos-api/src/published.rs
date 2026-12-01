@@ -521,7 +521,7 @@ fn index_sequence(app_root: &Path, entries_digest: &str) -> Result<u64, String> 
 }
 
 /// The bundle manifest's path inside a frozen export.
-const BUNDLE_MANIFEST_PATH: &str = ".ai/manifest.yaml";
+const BUNDLE_MANIFEST_PATH: &str = ".ryeos/manifest.yaml";
 
 type Requires = Arc<Vec<ryeos_engine::bundle_requirement::BundleRequirement>>;
 
