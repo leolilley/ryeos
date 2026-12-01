@@ -451,16 +451,15 @@ async fn a_run_whose_covering_grant_was_revoked_while_stopped_ends_resume_grant_
         "{detail:#}"
     );
     assert_eq!(
-        detail.pointer("/result/error/code").and_then(Value::as_str),
-        Some("resume_grant_revoked"),
-        "the resumed run must end with the typed refusal: {detail:#}"
-    );
-    assert_eq!(
         detail
-            .pointer("/result/error/stage")
+            .pointer("/result/outcome_code")
             .and_then(Value::as_str),
-        Some("resume_covering_grant"),
-        "the refusal comes from the covering-grant re-check: {detail:#}"
+        Some("resume_grant_revoked"),
+        // The launcher reads its own thread at principal tier, which shows
+        // the outcome code but withholds the error record (and its stage).
+        // The code resume_grant_revoked is written only by the covering-grant
+        // re-check before a resume, so it pins the refusal to that check.
+        "the resumed run must end with the typed refusal from the covering-grant re-check: {detail:#}"
     );
     assert_eq!(
         before, after,
