@@ -773,7 +773,9 @@ pub(crate) fn provision_host_delegation(service_label: &str) -> Result<std::path
         .ok_or("cgroup-v2 root is absent")?;
     let root_fd = root.try_clone_descriptor().map_err(display)?;
     require_cgroup2(&root_fd)?;
-    if crate::host_service_manager() == Ok(crate::HostServiceManager::Systemd) {
+    if crate::host_service_manager().map(|probe| probe.manager)
+        == Ok(crate::HostServiceManager::Systemd)
+    {
         // systemd owns the cgroup tree. The service's own unit cgroup is the
         // administrator-owned enclosure, delegated by its unit and created
         // only while the unit runs, so nothing is created here; each start

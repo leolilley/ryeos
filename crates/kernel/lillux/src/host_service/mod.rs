@@ -18,7 +18,9 @@ mod installation;
 mod runit;
 mod systemd;
 
-pub use systemd::{HostServiceManager, HostServiceManagerRefusal, probe_host_service_manager};
+pub use systemd::{
+    HostServiceManager, HostServiceManagerRefusal, HostServiceProbe, probe_host_service_manager,
+};
 
 /// Exact host-selected process image for one supervised service. This is an
 /// administrator-only host-maintenance input, never node policy or a worker
@@ -104,7 +106,7 @@ pub fn discover_host_service(name: &str) -> Result<Option<HostServiceInstallatio
     let systemd = systemd::discover(name)?;
     match (runit, systemd) {
         (Some(_), Some(_)) => anyhow::bail!(
-            "host_service_association_ambiguous: `{name}` is associated with both runit and systemd; refusing to choose"
+            "host_service_association_conflict: `{name}` is associated with both runit and systemd; refusing to choose"
         ),
         (Some(installation), None) | (None, Some(installation)) => Ok(Some(installation)),
         (None, None) => Ok(None),
@@ -112,8 +114,7 @@ pub fn discover_host_service(name: &str) -> Result<Option<HostServiceInstallatio
 }
 
 /// The service manager this host would provision through, or why none.
-pub fn host_service_manager() -> std::result::Result<HostServiceManager, HostServiceManagerRefusal>
-{
+pub fn host_service_manager() -> std::result::Result<HostServiceProbe, HostServiceManagerRefusal> {
     probe_host_service_manager(std::path::Path::new("/"))
 }
 
@@ -129,7 +130,7 @@ pub fn provision_host_service(
     policy: &HostServicePolicy,
 ) -> Result<()> {
     policy.validate()?;
-    match host_service_manager().map_err(anyhow::Error::new)? {
+    match host_service_manager().map_err(anyhow::Error::new)?.manager {
         HostServiceManager::Runit => runit::provision(name, launch),
         HostServiceManager::Systemd => systemd::provision(name, launch, policy),
     }
@@ -167,7 +168,7 @@ pub fn retire_host_service(name: &str, expected: &HostServiceLaunch) -> Result<b
     if systemd::has_records(name)? {
         return systemd::retire(name, expected);
     }
-    match host_service_manager() {
+    match host_service_manager().map(|probe| probe.manager) {
         Ok(HostServiceManager::Systemd) => systemd::retire(name, expected),
         _ => runit::retire(name, expected),
     }

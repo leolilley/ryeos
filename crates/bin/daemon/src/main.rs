@@ -3743,8 +3743,12 @@ fn main() -> Result<()> {
         let node_resources: lillux::ProcessScopeResourceLimits =
             serde_json::from_str(node_resources_json)
                 .context("parse explicit host node resource envelope")?;
-        let manager = lillux::host_service_manager().map_err(anyhow::Error::new)?;
-        println!("service manager: {}", manager.as_str());
+        let probe = lillux::host_service_manager().map_err(anyhow::Error::new)?;
+        println!(
+            "service manager: {} ({})",
+            probe.manager.as_str(),
+            probe.reason
+        );
         let desired = ryeos_node::supervision::provision_host_service(
             app_root,
             account,

@@ -5431,14 +5431,14 @@ fn vault_ceiling_row(
 /// The `host_service_manager` row: the native service manager host setup
 /// would use on this host, found by probing, or why there is none.
 fn host_service_manager_check(
-    probed: std::result::Result<lillux::HostServiceManager, lillux::HostServiceManagerRefusal>,
+    probed: std::result::Result<lillux::HostServiceProbe, lillux::HostServiceManagerRefusal>,
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{OK, WARN};
     match probed {
-        Ok(manager) => check(
+        Ok(probe) => check(
             "host_service_manager",
             OK,
-            serde_json::json!({ "manager": manager.as_str() }),
+            serde_json::json!({ "manager": probe.manager.as_str(), "reason": probe.reason }),
         ),
         Err(refusal) => check(
             "host_service_manager",
@@ -7551,16 +7551,20 @@ mod tests {
     #[test]
     fn doctor_names_the_probed_service_manager_or_why_none() {
         use ryeos_core_tools::actions::doctor::{OK, WARN};
-        let systemd = host_service_manager_check(Ok(lillux::HostServiceManager::Systemd));
+        let systemd = host_service_manager_check(Ok(lillux::HostServiceProbe {
+            manager: lillux::HostServiceManager::Systemd,
+            reason: "systemd is PID 1".to_owned(),
+        }));
         assert_eq!(systemd.status, OK);
         assert_eq!(systemd.detail["manager"], "systemd");
-        let refused = host_service_manager_check(Err(lillux::HostServiceManagerRefusal::Ambiguous));
+        let refused =
+            host_service_manager_check(Err(lillux::HostServiceManagerRefusal::Unsupported));
         assert_eq!(refused.status, WARN);
         assert!(
             refused.detail["error"]
                 .as_str()
                 .unwrap()
-                .starts_with("host_service_manager_ambiguous")
+                .starts_with("host_service_manager_unsupported")
         );
     }
 

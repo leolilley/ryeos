@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T11:14:53Z:c2c7d1ef85cc5d72a53a3162268a5e89a13189a068929166176ed0ef3d24777f:qz6ZtRdkwTkDDoB8nBgRrKU7v99Ey0Yw0+tgOLGNHnwSmypcndsYSCQVGYFggPdm500f2cYdA9MNi6jZBSBpDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T11:17:05Z:18d077e28e78b15067474ebf06c41a2dcba931cd7691795266c8631fc9c7875f:JBYzeB9aHec6Zx0iauzvdHNlgg/BErUByGAJ6TaI6Kkl5y0oSUwsxMfKh0QTIU95MxUg6GuWqU2/bRgWMpDSAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [platform, linux, containers, compatibility, portability, support]
@@ -60,11 +60,11 @@ A standard node on a bare machine runs under a native host service
 
 | Service manager | Support | Requirements |
 |---|---|---|
-| runit (supervising) | Supported | the runit service and activation directories, `svlogd` and `chpst` |
-| systemd (PID 1) | Supported | systemd 254 or newer (`DelegateSubgroup=`), the cgroup-v2 unified hierarchy, and polkit 0.106 or newer, which evaluates `rules.d` rules. Debian 12 (systemd 252) is refused with `systemd_delegate_subgroup_unsupported`. |
-| neither, or both running | Refused | `host_service_manager_unsupported` or `host_service_manager_ambiguous` |
+| runit | Supported | the runit service and activation directories, `svlogd` and `chpst`, and a root-owned `runsvdir` supervising `/etc/runit/runsvdir/default` (directly or through a link). It is chosen even when systemd is PID 1. |
+| systemd (PID 1, no supervising runit) | Supported | systemd 254 or newer (`DelegateSubgroup=`), the cgroup-v2 unified hierarchy, and polkit 0.106 or newer, which evaluates `rules.d` rules. Debian 12 (systemd 252) is refused with `systemd_delegate_subgroup_unsupported`. |
+| neither | Refused | `host_service_manager_unsupported` |
 
-Host setup prints the manager it uses.
+Host setup prints the manager it uses and why.
 
 ## Compatibility boundaries
 

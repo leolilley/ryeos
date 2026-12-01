@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T11:14:53Z:52adf3be161a28ee0da08195797c56dd75160dd1b68ec2abf3b7c821d79ee401:ijkxrvkB+W4pT+0HWEwyoZjRNdP0I98z0+pHQ1yGpyu39fOe7Ouc2aajnYR+pVEa8gFfnixIFDaEDYBjlKH4AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T11:17:05Z:9421779a414f8c2a6d17dd5fab3935c90df9ea223519c1f9aa4525789a1966af:QJGQuF+/3Dat2aphJMxzsxvMR4K9gylvSZiKQYrUk4IWugjlKFilBXpsILBEVGv/lcc0FSlDW81wX+rIQiv7Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -192,10 +192,11 @@ node that runs this way. Afterwards `ryeos start`, `stop` and `status` go
 through the service. `ryeos node host retire --confirm` removes the association
 again; the node must be stopped first.
 
-Host setup probes the host's service manager and prints which one it uses:
-runit where runit supervises, systemd where systemd is PID 1. A host with
-neither is refused (`host_service_manager_unsupported`), and so is a host where
-both are running (`host_service_manager_ambiguous`). Under systemd, setup
+Host setup probes the host's service manager and prints which one it uses and
+why. runit is used when a root-owned `runsvdir` supervises
+`/etc/runit/runsvdir/default`, even on a host whose PID 1 is systemd. Otherwise
+systemd is used when it is PID 1. A host with neither is refused
+(`host_service_manager_unsupported`). Under systemd, setup
 writes an administrator-owned unit that is never enabled, so nothing starts the
 node at boot until `ryeos start`. It also writes one polkit rule that lets only
 your account run `start`, `stop` and `kill` on that unit. Setup is refused when
