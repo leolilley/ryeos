@@ -24,11 +24,6 @@ pub const BUNDLE_SIGNER_REVOKED: &str = "bundle_signer_revoked";
 pub struct BundleRegistrationRefusal {
     pub code: &'static str,
     pub message: String,
-    /// For a bundle left out over a signer without standing: that signer's
-    /// fingerprint and the standing refusal's code (`signer_revoked` when the
-    /// registry revoked the key, `principal_key_revoked` when a principal
-    /// record did). `None` for any other reason.
-    pub signer: Option<SkippedSigner>,
 }
 
 /// The signer behind a [`BUNDLE_SIGNER_REVOKED`] skip.
@@ -115,6 +110,11 @@ pub struct SkippedLaneBundle {
     /// The stable refusal code.
     pub code: &'static str,
     pub message: String,
+    /// For a bundle left out over a signer without standing: that signer's
+    /// fingerprint and the standing refusal's code (`signer_revoked` when the
+    /// registry revoked the key, `principal_key_revoked` when a principal
+    /// record did). `None` for any other reason.
+    pub signer: Option<SkippedSigner>,
 }
 
 impl<'a> BundleBootstrapLoader<'a> {
