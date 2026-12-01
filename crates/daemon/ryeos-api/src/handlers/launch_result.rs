@@ -93,7 +93,7 @@ pub async fn handle(
 }
 
 /// Canonical id of the signed launch result route, defined in
-/// `bundles/core/.ai/node/routes/launch-result.yaml`. Referenced by id so the
+/// `bundles/core/.ryeos/node/routes/launch-result.yaml`. Referenced by id so the
 /// path template lives in exactly one place.
 const LAUNCH_RESULT_ROUTE_ID: &str = "core/launch-result";
 
