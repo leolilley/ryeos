@@ -102,6 +102,39 @@ pub struct StagedBundleApply<'a> {
     pub replace: bool,
 }
 
+/// What the command-registration grant operations judge a request against:
+/// the node's command-registration policy and the bundles it has registered,
+/// with the publisher the node recorded for each.
+#[derive(Debug, Clone)]
+pub struct CommandRegistrationInputs {
+    pub policy: ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority,
+    pub bundles: Vec<ryeos_node_runtime::node_config_source::BundleRecord>,
+}
+
+/// Read [`CommandRegistrationInputs`] from the stopped node's signed policy
+/// generation and bundle registrations.
+pub fn load_command_registration_inputs(app_root: &Path) -> Result<CommandRegistrationInputs> {
+    use anyhow::Context;
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+        .context("load the node signer registry")?;
+    let snapshot = ryeos_node_runtime::node_policy::load_snapshot(
+        app_root,
+        &trust,
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+    )
+    .context("load the verified node policy generation")?;
+    let policy = snapshot
+        .require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()?
+        .clone();
+    let bundles = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+        app_root,
+        trust_store: &trust,
+    }
+    .load_bundle_section()
+    .context("load the node's bundle registrations")?;
+    Ok(CommandRegistrationInputs { policy, bundles })
+}
+
 pub trait OfflineHost {
     /// The image seed this process was started with, if any. Policy
     /// replacement refuses without one.
@@ -115,6 +148,13 @@ pub trait OfflineHost {
         &self,
         app_root: &Path,
     ) -> Result<Option<Box<dyn SchedulerHistoryResetParticipant>>>;
+
+    /// The policy and bundle registrations a command-registration grant is
+    /// judged against. The default reads them from the node's own signed
+    /// state.
+    fn command_registration_inputs(&self, app_root: &Path) -> Result<CommandRegistrationInputs> {
+        load_command_registration_inputs(app_root)
+    }
 
     /// Called as an execution-history reset advances. Interactive callers
     /// render it; the default ignores it.

@@ -53,6 +53,14 @@ pub fn grants_dir(app_root: &Path) -> PathBuf {
         .join(GRANTS_DIR)
 }
 
+/// Whether a tombstone for `grant_id` is on disk.
+pub fn tombstone_exists(app_root: &Path, grant_id: &str) -> bool {
+    grants_dir(app_root)
+        .join(REVOKED_DIR)
+        .join(format!("{grant_id}.json"))
+        .is_file()
+}
+
 fn is_digest(value: &str) -> bool {
     value.len() == 64
         && value
@@ -74,6 +82,15 @@ pub enum GrantRefusal {
          node's command-registration policy requires"
     )]
     CapUnknown { cap: String },
+    #[error(
+        "command_registration_grant_publisher_unknown: bundle `{bundle}` has no recorded \
+         publisher (it is a native or seed bundle, not one pulled from a publication), so a \
+         grant cannot be bound to a publisher; the caps of a native bundle come from the \
+         node's command_registration policy, set at init"
+    )]
+    PublisherUnknown { bundle: String },
+    #[error("command_registration_grant_bundle_not_installed: no bundle `{bundle}` is installed")]
+    BundleNotInstalled { bundle: String },
     #[error("command_registration_grant_store: {0}")]
     Store(String),
     #[error("command_registration_grant_record_invalid: {path}: {reason}")]
@@ -192,6 +209,123 @@ pub fn validate_grant_caps(
         Some(cap) => Err(GrantRefusal::CapUnknown { cap: cap.clone() }),
         None => Ok(()),
     }
+}
+
+/// Every cap a grant may carry, sorted: the caps some claim rule requires.
+pub fn grantable_caps(policy: &CommandRegistrationAuthority) -> Vec<String> {
+    policy
+        .claim_rules
+        .iter()
+        .flat_map(|rule| rule.required_caps.iter().cloned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// `fp:<hex>` of the publisher the node recorded when it registered the
+/// bundle. A bundle that is not installed, or that carries no recorded
+/// publisher (a native or seed bundle), is refused.
+pub fn recorded_publisher(
+    bundles: &[ryeos_node_runtime::node_config_source::BundleRecord],
+    bundle: &str,
+) -> Result<String, GrantRefusal> {
+    let record = bundles
+        .iter()
+        .find(|record| record.name == bundle)
+        .ok_or_else(|| GrantRefusal::BundleNotInstalled {
+            bundle: bundle.to_owned(),
+        })?;
+    match &record.lane {
+        Some(lane) => Ok(format!("fp:{}", lane.publisher_fingerprint)),
+        None => Err(GrantRefusal::PublisherUnknown {
+            bundle: bundle.to_owned(),
+        }),
+    }
+}
+
+/// What an operator asks for when granting.
+pub struct GrantAsk<'a> {
+    pub bundle: &'a str,
+    /// Explicit caps; never inferred from anything the bundle says.
+    pub caps: &'a [String],
+    /// `fp:<hex>` of the operator key that asked.
+    pub granted_by: &'a str,
+    pub request_digest: &'a str,
+    pub request_document_digest: Option<&'a str>,
+}
+
+/// Build a grant for an installed bundle: the publisher is read from the
+/// node's own registration of it, the caps are checked against the policy's
+/// vocabulary, and a fresh nonce is drawn. Nothing is written.
+pub fn build_grant(
+    policy: &CommandRegistrationAuthority,
+    bundles: &[ryeos_node_runtime::node_config_source::BundleRecord],
+    ask: &GrantAsk<'_>,
+) -> Result<CommandRegistrationGrant, GrantRefusal> {
+    use rand::RngCore;
+    let publisher = recorded_publisher(bundles, ask.bundle)?;
+    let caps: Vec<String> = ask
+        .caps
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if caps.is_empty() {
+        return Err(GrantRefusal::Malformed(
+            "a grant names at least one cap".to_owned(),
+        ));
+    }
+    validate_grant_caps(policy, &caps)?;
+    let mut nonce = [0_u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    let grant = CommandRegistrationGrant {
+        schema: GRANT_SCHEMA.to_owned(),
+        nonce: hex::encode(nonce),
+        bundle: ask.bundle.to_owned(),
+        publisher,
+        caps,
+        granted_by: ask.granted_by.to_owned(),
+        request_digest: ask.request_digest.to_owned(),
+        request_document_digest: ask.request_document_digest.map(str::to_owned),
+    };
+    grant.validate_shape()?;
+    Ok(grant)
+}
+
+/// One live grant as a listing shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GrantView {
+    pub grant_id: String,
+    pub grant: CommandRegistrationGrant,
+    /// The bundle's current publisher is not the one the grant was made for
+    /// (or the bundle is gone or has none), so the grant contributes nothing.
+    pub void: bool,
+    /// `command_registration_grant_publisher_changed` when void.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub void_reason: Option<&'static str>,
+}
+
+/// Mark each live grant void or in force against the bundles as installed.
+pub fn describe_grants(
+    policy: &CommandRegistrationAuthority,
+    grants: &[CommandRegistrationGrant],
+    bundles: &[ryeos_node_runtime::node_config_source::BundleRecord],
+) -> Result<Vec<GrantView>, GrantRefusal> {
+    let mut views = Vec::with_capacity(grants.len());
+    for grant in grants {
+        let current = recorded_publisher(bundles, &grant.bundle).ok();
+        let effective = effective_bundle_caps(policy, grants, &grant.bundle, current.as_deref())?;
+        let grant_id = grant.id()?;
+        let void = effective.voided_grant_ids.contains(&grant_id);
+        views.push(GrantView {
+            grant_id,
+            grant: grant.clone(),
+            void,
+            void_reason: void.then_some("command_registration_grant_publisher_changed"),
+        });
+    }
+    Ok(views)
 }
 
 /// What a bundle may register: the policy's caps for it plus the caps of

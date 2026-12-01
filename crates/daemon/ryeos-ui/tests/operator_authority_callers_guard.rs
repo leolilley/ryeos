@@ -17,7 +17,7 @@ mod rust_source_text;
 /// after a test module counts). The seventh is a substring of the third, as the
 /// scan counts text.
 const EXPECTED: &[(&str, usize)] = &[
-    ("require_admitted_operator(", 109),
+    ("require_admitted_operator(", 113),
     ("require_admitted_operator_or_this_node(", 1),
     ("disclosure_class_for(", 12),
     ("admitted_operator_authority_digest(", 11),
@@ -218,6 +218,12 @@ const CALLERS: &[Caller] = &[
         class: "DATA",
         unlocks: "IH-76 stage 2, whether the caller is spared the secret floor: the operator reads thread and event objects and streams unmasked; any other key gets owner-only thread records and secret-masked streams and answers (ThreadRecordGate::for_caller asks require_admitted_operator, caller_floor asks disclosure_class_for); operator-ness only removes the floor, never adds a read",
         test: "secret_floor_gate.rs unit tests (operator, non-operator, fail-closed), the objects_read_scope.rs gate tests, placement_read_floor.rs",
+    },
+    Caller {
+        files: &["crates/daemon/ryeos-api/src/handlers/command_registration.rs"],
+        class: "ACT / DATA",
+        unlocks: "command-registration/grant and /revoke add and withdraw node-signed command-registration grants and swap the live command registry (ACT); /list and /policy read the grants and the grantable vocabulary (DATA); each of the four handlers makes the check its first act, before any state is read or written",
+        test: "a_non_operator_key_is_refused_by_every_service (command_registration.rs): a verified local-client key holding every capability is refused by all four handlers and no grant is written",
     },
     Caller {
         files: &["crates/daemon/ryeos-api/src/handlers/bundle_stage_clear.rs"],

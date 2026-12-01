@@ -49,6 +49,9 @@ pub const FACT_TRUST_REGISTRY: &str = "trust_registry";
 /// Digest of the live project registrations directory.
 pub const FACT_PROJECT_REGISTRATIONS: &str = "project_registrations";
 
+/// Digest of the node-signed command-registration grants and tombstones.
+pub const FACT_COMMAND_REGISTRATION_GRANTS: &str = "command_registration_grants";
+
 /// Every fact the node can report, in report order.
 pub const ALL_FACTS: &[&str] = &[
     FACT_INIT_COMPLETION,
@@ -64,6 +67,7 @@ pub const ALL_FACTS: &[&str] = &[
     FACT_BUNDLE_REGISTRATIONS,
     FACT_TRUST_REGISTRY,
     FACT_PROJECT_REGISTRATIONS,
+    FACT_COMMAND_REGISTRATION_GRANTS,
 ];
 
 /// Facts every request pins, whatever its operation.
@@ -143,6 +147,10 @@ pub fn measure(app_root: &Path, ledger_head: &str) -> NodeFacts {
     facts.insert(
         FACT_PROJECT_REGISTRATIONS.to_owned(),
         tree_digest(&node.join(crate::project_registry::PROJECTS_DIR)),
+    );
+    facts.insert(
+        FACT_COMMAND_REGISTRATION_GRANTS.to_owned(),
+        tree_digest(&node.join("command-registration")),
     );
     facts
 }

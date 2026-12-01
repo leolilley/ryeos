@@ -25,6 +25,7 @@ pub mod cascade;
 pub mod command_hub;
 pub mod command_invocation;
 pub mod command_registration_grant;
+pub mod command_registration_request;
 pub mod command_registry_swap;
 pub mod command_service;
 pub mod dedicated_session_service;

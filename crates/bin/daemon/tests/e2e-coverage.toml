@@ -36,15 +36,19 @@
 [authority]
 paths = [
     "crates/bin/daemon/tests/e2e-coverage.toml",
+    "crates/bin/cli/src/lifecycle_command_registration.rs",
     "crates/bin/cli/src/lifecycle_key_link.rs",
     "crates/bin/cli/src/lifecycle_offline_operation.rs",
     "crates/bin/cli/src/lifecycle_trust.rs",
+    "crates/daemon/ryeos-api/src/handlers/command_registration.rs",
     "crates/daemon/ryeos-api/src/handlers/offline_operations.rs",
     "crates/daemon/ryeos-api/src/handlers/project_owner.rs",
     "crates/daemon/ryeos-api/src/handlers/remote_admit_principal.rs",
     "crates/daemon/ryeos-api/src/handlers/remote_offline_operations.rs",
     "crates/daemon/ryeos-api/src/handlers/trust_list.rs",
     "crates/daemon/ryeos-app/src/bundle_transaction.rs",
+    "crates/daemon/ryeos-app/src/command_registration_grant.rs",
+    "crates/daemon/ryeos-app/src/command_registry_swap.rs",
     "crates/daemon/ryeos-app/src/live_project_path.rs",
     "crates/daemon/ryeos-app/src/operator_authority.rs",
     "crates/daemon/ryeos-app/src/principal.rs",
@@ -152,6 +156,11 @@ paths = ["crates/daemon/ryeos-app/src/cascade.rs"]
 [tests.cli_execute_stream_e2e]
 covers = ["ryeos-cli", "ryeos-client-transport", "ryeos-http-egress"]
 paths = ["crates/daemon/ryeos-api/src/routes/**"]
+
+[tests.command_registration_grant_e2e]
+covers = ["ryeos-api", "ryeos-app", "ryeos-node-runtime", "ryeos-runtime"]
+paths = ["crates/daemon/ryeos-api/src/handlers/command_registration.rs", "crates/daemon/ryeos-app/src/command_registration_grant.rs", "crates/daemon/ryeos-app/src/command_registry_swap.rs"]
+authority = true
 
 [tests.config_schema_validation_e2e]
 covers = ["ryeos-engine", "ryeos-executor"]

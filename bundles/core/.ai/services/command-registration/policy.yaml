@@ -1,0 +1,7 @@
+kind: service
+endpoint: command-registration.policy
+required_caps: ["ryeos.execute.service.command-registration/policy"]
+schema: {}
+description: "Show the command-registration policy's claim rules and the caps they require: the vocabulary a grant may draw from. Only the node's admitted operator may read it."
+# Command registration is an operator act; a principal or unauthenticated caller is shaped to an empty answer.
+disclosure: {}

@@ -21,8 +21,9 @@ use super::bundle_apply;
 use super::contract::{RequestBody, SignedRequest};
 use super::facts::{
     FACT_AUTHORIZED_KEYS, FACT_BUNDLE_REGISTRATIONS, FACT_CAPACITY_ACCOUNT,
-    FACT_EXTERNAL_EXECUTION, FACT_POLICY_GENERATION, FACT_PROJECT_REGISTRATIONS, FACT_REGISTRIES,
-    FACT_REMOTES, FACT_RESTART_INHIBITION, FACT_RUNTIME_SNAPSHOTS, FACT_TRUST_REGISTRY,
+    FACT_COMMAND_REGISTRATION_GRANTS, FACT_EXTERNAL_EXECUTION, FACT_POLICY_GENERATION,
+    FACT_PROJECT_REGISTRATIONS, FACT_REGISTRIES, FACT_REMOTES, FACT_RESTART_INHIBITION,
+    FACT_RUNTIME_SNAPSHOTS, FACT_TRUST_REGISTRY,
 };
 use super::handlers;
 use super::host::OfflineHost;
@@ -1447,6 +1448,62 @@ static OPERATIONS: &[OperationSpec] = &[
             why: "a link that already has a tombstone is reported and not rewritten, so a request that stopped part way finishes the rest",
         },
     },
+    OperationSpec {
+        id: "node.command-registration.grant",
+        authority_bearing: true,
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_BUNDLE_REGISTRATIONS, FACT_COMMAND_REGISTRATION_GRANTS],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::CommandRegistrationGrantArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::command_registration_grant),
+        recovery: Recovery {
+            record: "the node-signed grant document named by its id under the command-registration grants directory",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "the grant id is the digest of the grant body, and writing a grant that is already on disk rewrites the same document",
+        },
+    },
+    OperationSpec {
+        id: "node.command-registration.revoke",
+        authority_bearing: true,
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_COMMAND_REGISTRATION_GRANTS],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::CommandRegistrationRevokeArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::command_registration_revoke),
+        recovery: Recovery {
+            record: "the node-signed tombstone named by the grant id under the grants revoked directory",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a grant that already has a tombstone is reported as already revoked and not rewritten, so a request that stopped part way finishes the rest",
+        },
+    },
 ];
 
 /// Every operation this binary can apply.
@@ -1772,10 +1829,12 @@ mod tests {
             "node.project.unregister",
             "node.key.link",
             "node.key.unlink",
+            "node.command-registration.grant",
+            "node.command-registration.revoke",
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 40);
+        assert_eq!(operations().len(), 42);
     }
 
     #[test]
@@ -1838,6 +1897,8 @@ mod tests {
                 "node.project.unregister",
                 "node.key.link",
                 "node.key.unlink",
+                "node.command-registration.grant",
+                "node.command-registration.revoke",
             ]
         );
     }
@@ -1900,6 +1961,23 @@ mod tests {
     }
 
     #[test]
+    fn the_command_registration_operations_are_local_signer_only_and_authority_bearing() {
+        for id in [
+            "node.command-registration.grant",
+            "node.command-registration.revoke",
+        ] {
+            let spec = lookup(id).unwrap();
+            assert!(spec.local_signer_only && spec.authority_bearing, "{id}");
+            assert!(
+                spec.preconditions
+                    .contains(&FACT_COMMAND_REGISTRATION_GRANTS),
+                "{id}"
+            );
+            assert!(!spec.alone && !spec.daemon_start_only, "{id}");
+        }
+    }
+
+    #[test]
     fn the_registry_operations_bear_authority_like_a_remote_pin_and_pin_the_registries_fact() {
         let remote = lookup("node.remote.pin").unwrap();
         for id in ["node.registry.pin", "node.registry.unpin"] {
@@ -1916,7 +1994,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_signer_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 20);
+        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 22);
     }
 
     #[test]

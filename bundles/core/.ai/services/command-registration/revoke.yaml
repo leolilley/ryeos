@@ -1,0 +1,9 @@
+kind: service
+endpoint: command-registration.revoke
+required_caps: ["ryeos.execute.service.command-registration/revoke"]
+schema:
+  grant_id: string
+  reason: string
+description: "Withdraw one command-registration grant by id with a node-signed tombstone. The command registry is rebuilt and swapped; commands already running keep the registry they started under. Only the node's admitted operator may revoke."
+# Command registration is an operator act; a principal or unauthenticated caller is shaped to an empty answer.
+disclosure: {}

@@ -3506,6 +3506,7 @@ dependencies = [
  "ryeos-bundle-publication-contract",
  "ryeos-engine",
  "ryeos-node-runtime",
+ "ryeos-runtime",
  "ryeos-scheduler",
  "ryeos-state",
  "serde",

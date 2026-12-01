@@ -1907,6 +1907,137 @@ pub(super) fn key_unlink(ctx: &HandlerContext<'_>) -> Result<Value> {
     Ok(serde_json::to_value(outcome)?)
 }
 
+// ── Command-registration grants ──────────────────────────────────────────
+
+/// The grant `node.command-registration.grant` writes. Caps are the
+/// operator's explicit list; the digest of the bundle's request document, when
+/// the operator looked at one, is recorded as evidence only.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandRegistrationGrantArguments {
+    pub bundle: String,
+    pub caps: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_document_digest: Option<String>,
+}
+
+impl CommandRegistrationGrantArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.bundle.is_empty() && !self.bundle.contains(['/', '\\', '\0']),
+            "bundle is not a bundle name"
+        );
+        ensure!(
+            !self.caps.is_empty(),
+            "name at least one cap explicitly; a grant never takes caps from what the bundle asks for"
+        );
+        ensure!(
+            self.caps
+                .iter()
+                .all(|cap| !cap.is_empty() && !cap.contains('\0')),
+            "a cap is a non-empty string"
+        );
+        if let Some(digest) = &self.request_document_digest {
+            ensure!(
+                is_digest(digest),
+                "request_document_digest is not a lowercase SHA-256 digest"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// The withdrawal `node.command-registration.revoke` records.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandRegistrationRevokeArguments {
+    pub grant_id: String,
+    pub reason: String,
+}
+
+impl CommandRegistrationRevokeArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            is_digest(&self.grant_id),
+            "grant_id is not a lowercase SHA-256 digest"
+        );
+        ensure!(
+            !self.reason.trim().is_empty()
+                && self.reason.len()
+                    <= ryeos_app::command_registration_grant::MAX_REVOCATION_REASON_BYTES
+                && !self.reason.contains('\0'),
+            "a reason of 1 to 1024 bytes is required"
+        );
+        Ok(())
+    }
+}
+
+pub(super) fn command_registration_grant(ctx: &HandlerContext<'_>) -> Result<Value> {
+    use ryeos_app::command_registration_grant::{GrantAsk, build_grant, write_grant};
+    let arguments: CommandRegistrationGrantArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let inputs = ctx.host.command_registration_inputs(ctx.app_root)?;
+    let granted_by = operator_public(ctx)?.principal_id();
+    let grant = build_grant(
+        &inputs.policy,
+        &inputs.bundles,
+        &GrantAsk {
+            bundle: &arguments.bundle,
+            caps: &arguments.caps,
+            granted_by: &granted_by,
+            request_digest: ctx.request_digest,
+            request_document_digest: arguments.request_document_digest.as_deref(),
+        },
+    )?;
+    let grant_id = write_grant(ctx.app_root, ctx.node.signing_key(), &grant)?;
+    Ok(json!({
+        "grant_id": grant_id,
+        "bundle": grant.bundle,
+        "publisher": grant.publisher,
+        "caps": grant.caps,
+        "granted_by": grant.granted_by,
+        "takes_effect": "at the node's next start",
+    }))
+}
+
+pub(super) fn command_registration_revoke(ctx: &HandlerContext<'_>) -> Result<Value> {
+    use ryeos_app::command_registration_grant::{load_grants, revoke_grant, tombstone_exists};
+    let arguments: CommandRegistrationRevokeArguments = ctx.arguments()?;
+    arguments.validate()?;
+    let live = load_grants(ctx.app_root, ctx.node.verifying_key())?;
+    let known = live
+        .iter()
+        .any(|grant| grant.id().is_ok_and(|id| id == arguments.grant_id));
+    if !known {
+        // A request that stopped part way finishes without error.
+        if tombstone_exists(ctx.app_root, &arguments.grant_id) {
+            return Ok(json!({
+                "grant_id": arguments.grant_id,
+                "revoked": false,
+                "already_revoked": true,
+            }));
+        }
+        bail!(
+            "command_registry_rebuild_unknown_grant: no live grant `{}`",
+            arguments.grant_id
+        );
+    }
+    let revoked_by = operator_public(ctx)?.principal_id();
+    revoke_grant(
+        ctx.app_root,
+        ctx.node.signing_key(),
+        &arguments.grant_id,
+        &revoked_by,
+        arguments.reason.trim(),
+        &lillux::time::iso8601_now(),
+    )?;
+    Ok(json!({
+        "grant_id": arguments.grant_id,
+        "revoked": true,
+        "takes_effect": "at the node's next start",
+    }))
+}
+
 pub(super) fn remote_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: RemotePinArguments = ctx.arguments()?;
     arguments.validate()?;

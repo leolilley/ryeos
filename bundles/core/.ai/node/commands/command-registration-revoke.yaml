@@ -1,0 +1,15 @@
+tokens:
+- command-registration
+- revoke
+description: Withdraw a command-registration grant
+forms:
+- slots:
+  - field: grant_id
+help:
+  usage: "ryeos command-registration revoke <grant-id> --reason <text>"
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: execute_ref
+  execute: service:command-registration/revoke

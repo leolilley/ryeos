@@ -3359,3 +3359,211 @@ fn every_stop_reason_has_a_typed_log_line() {
         "offline-operations: stopped: handler failed: node.x request abc: boom"
     );
 }
+
+// ── Command-registration grants ──────────────────────────────────────────
+
+const GRANT_OPERATION: &str = "node.command-registration.grant";
+const REVOKE_OPERATION: &str = "node.command-registration.revoke";
+
+/// A host whose policy and bundle registrations are given, standing for the
+/// node's signed policy generation and bundle registrations.
+struct GrantHost {
+    inputs: crate::offline_operation::host::CommandRegistrationInputs,
+}
+
+impl OfflineHost for GrantHost {
+    fn image_seed(&self) -> Option<crate::offline_operation::host::ImageSeed> {
+        None
+    }
+
+    fn scheduler_history_participant(
+        &self,
+        _app_root: &Path,
+    ) -> anyhow::Result<
+        Option<Box<dyn ryeos_app::execution_history_reset::SchedulerHistoryResetParticipant>>,
+    > {
+        Ok(None)
+    }
+
+    fn command_registration_inputs(
+        &self,
+        _app_root: &Path,
+    ) -> anyhow::Result<crate::offline_operation::host::CommandRegistrationInputs> {
+        Ok(self.inputs.clone())
+    }
+}
+
+const LANE_PUBLISHER: &str = "ab";
+
+/// A policy whose one claim rule requires `cap.a` and `cap.b`, and two
+/// bundles: `laned` with a recorded publisher and `native` with none.
+fn grant_host() -> GrantHost {
+    let record = |name: &str, lane| ryeos_node_runtime::node_config_source::BundleRecord {
+        name: name.to_owned(),
+        lane,
+        path: std::path::PathBuf::from(format!("/nonexistent/{name}")),
+        source_file: std::path::PathBuf::from(format!("/nonexistent/{name}.yaml")),
+    };
+    GrantHost {
+        inputs: crate::offline_operation::host::CommandRegistrationInputs {
+            policy: ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority {
+                claim_rules: vec![ryeos_runtime::CommandRegistrationRule {
+                    claim: ryeos_runtime::CommandRegistrationClaimPattern {
+                        kind: "command.root".to_owned(),
+                        value: "demo".to_owned(),
+                    },
+                    required_caps: vec!["cap.a".to_owned(), "cap.b".to_owned()],
+                }],
+                system_source_caps: Vec::new(),
+                bundle_source_caps: Default::default(),
+            },
+            bundles: vec![
+                record(
+                    "laned",
+                    Some(ryeos_engine::trust::BundleLane::publication(
+                        LANE_PUBLISHER.repeat(32),
+                        "cd".repeat(32),
+                        "ef".repeat(32),
+                        "1.0.0",
+                    )),
+                ),
+                record("native", None),
+            ],
+        },
+    }
+}
+
+fn live_grants(
+    fx: &Fixture,
+) -> Vec<ryeos_app::command_registration_grant::CommandRegistrationGrant> {
+    ryeos_app::command_registration_grant::load_grants(fx.path(), fx.node.verifying_key()).unwrap()
+}
+
+fn queue_grant(fx: &Fixture, bundle: &str, caps: &[&str]) {
+    let body = fx.body(GRANT_OPERATION, json!({ "bundle": bundle, "caps": caps }));
+    fx.drop_request(&fx.sign(body));
+}
+
+#[test]
+fn a_command_registration_grant_is_applied_and_written_node_signed() {
+    let fx = fixture();
+    queue_grant(&fx, "laned", &["cap.b", "cap.a"]);
+    let report = apply_pending_offline_operations(fx.path(), &grant_host()).unwrap();
+    assert_eq!(
+        report.applied.len(),
+        1,
+        "{:?} {:?}",
+        report.refused,
+        report.stopped
+    );
+    assert_eq!(report.applied[0].operation, GRANT_OPERATION);
+    let grants = live_grants(&fx);
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].bundle, "laned");
+    assert_eq!(grants[0].caps, vec!["cap.a".to_owned(), "cap.b".to_owned()]);
+    assert_eq!(
+        grants[0].publisher,
+        format!("fp:{}", LANE_PUBLISHER.repeat(32))
+    );
+    assert_eq!(
+        grants[0].granted_by,
+        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(fx.path())
+            .unwrap()
+            .principal_id()
+    );
+}
+
+#[test]
+fn an_unknown_command_registration_cap_is_refused_and_writes_nothing() {
+    let fx = fixture();
+    queue_grant(&fx, "laned", &["cap.unknown"]);
+    let report = apply_pending_offline_operations(fx.path(), &grant_host()).unwrap();
+    assert!(report.applied.is_empty());
+    let Some(StopReason::HandlerFailed { error, .. }) = &report.stopped else {
+        panic!("expected a handler failure: {:?}", report.stopped);
+    };
+    assert!(
+        error.contains("command_registration_cap_unknown"),
+        "{error}"
+    );
+    assert!(live_grants(&fx).is_empty());
+}
+
+#[test]
+fn a_native_bundle_is_refused_a_command_registration_grant() {
+    let fx = fixture();
+    queue_grant(&fx, "native", &["cap.a"]);
+    let report = apply_pending_offline_operations(fx.path(), &grant_host()).unwrap();
+    assert!(report.applied.is_empty());
+    let Some(StopReason::HandlerFailed { error, .. }) = &report.stopped else {
+        panic!("expected a handler failure: {:?}", report.stopped);
+    };
+    assert!(
+        error.contains("command_registration_grant_publisher_unknown"),
+        "{error}"
+    );
+    assert!(error.contains("command_registration policy"), "{error}");
+    assert!(live_grants(&fx).is_empty());
+}
+
+#[test]
+fn a_command_registration_revoke_writes_a_tombstone_and_a_rerun_converges() {
+    let fx = fixture();
+    queue_grant(&fx, "laned", &["cap.a"]);
+    apply_pending_offline_operations(fx.path(), &grant_host()).unwrap();
+    let id = live_grants(&fx)[0].id().unwrap();
+    let revoke = || {
+        let body = fx.body(
+            REVOKE_OPERATION,
+            json!({ "grant_id": id, "reason": "no longer wanted" }),
+        );
+        fx.drop_request(&fx.sign(body));
+        apply_pending_offline_operations(fx.path(), &grant_host()).unwrap()
+    };
+    let first = revoke();
+    assert_eq!(
+        first.applied.len(),
+        1,
+        "{:?} {:?}",
+        first.refused,
+        first.stopped
+    );
+    assert!(live_grants(&fx).is_empty());
+    // A second request for the same grant reports it as already revoked.
+    let second = revoke();
+    assert_eq!(
+        second.applied.len(),
+        1,
+        "{:?} {:?}",
+        second.refused,
+        second.stopped
+    );
+}
+
+#[test]
+fn only_the_local_operator_may_change_command_registration_grants() {
+    for (operation, arguments) in [
+        (
+            GRANT_OPERATION,
+            json!({ "bundle": "laned", "caps": ["cap.a"] }),
+        ),
+        (
+            REVOKE_OPERATION,
+            json!({ "grant_id": "a".repeat(64), "reason": "x" }),
+        ),
+    ] {
+        let fx = fixture();
+        let scope = format!("ryeos.offline.{operation}");
+        let (key, grant) = fx.remote_principal(&[scope.as_str()], SITE, WildcardPolicy::Reject);
+        let mut body = fx.remote_body(&key, &grant, SITE, operation);
+        body.arguments = arguments;
+        fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
+        apply_pending_offline_operations(fx.path(), &grant_host()).unwrap();
+        assert_eq!(
+            fx.only_refusal(),
+            RefusalReason::LocalSignerOnly,
+            "{operation}"
+        );
+        assert!(live_grants(&fx).is_empty());
+    }
+}

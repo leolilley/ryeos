@@ -599,6 +599,10 @@ pub async fn try_dispatch(
             crate::lifecycle_trust::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
+        ("command-registration", Some(verb @ ("grant" | "revoke"))) => {
+            crate::lifecycle_command_registration::run(verb, &argv[2..], console)
+                .map_err(map_local_err)
+        }
         ("key", Some(verb @ ("link-body" | "link-sign" | "link" | "unlink"))) => {
             crate::lifecycle_key_link::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)

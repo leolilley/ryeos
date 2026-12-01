@@ -32,6 +32,7 @@ pub mod bundle_remove;
 pub mod bundle_smoke;
 pub mod bundle_stage_clear;
 pub mod bundle_verify;
+pub mod command_registration;
 pub mod commands_dispatch;
 pub mod commands_get;
 pub mod commands_list;
@@ -362,6 +363,10 @@ pub const ALL: &[ServiceDescriptor] = &[
     bundle_release::STATUS,
     bundle_smoke::DESCRIPTOR,
     bundle_verify::DESCRIPTOR,
+    command_registration::GRANT,
+    command_registration::REVOKE,
+    command_registration::LIST,
+    command_registration::POLICY,
     external_execution_provider_inventory::DESCRIPTOR,
     external_execution_settle_unknown_allocation::DESCRIPTOR,
     external_execution_status::DESCRIPTOR,
