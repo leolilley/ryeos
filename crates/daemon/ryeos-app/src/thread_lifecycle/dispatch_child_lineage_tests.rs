@@ -463,6 +463,7 @@ fn admit_fresh(
                 initial_events: Vec::new(),
                 launch_metadata: None,
             }),
+            parent,
             "follow",
             false,
             json!({"child_thread_id": child, "spawn_reason": "follow"}),
@@ -532,6 +533,7 @@ fn an_admitted_child_has_its_row_link_and_lineage_event_and_a_redrive_adds_nothi
             "T-parent",
             "T-child",
             None,
+            "T-parent",
             "follow",
             false,
             json!({"child_thread_id": "T-child", "spawn_reason": "follow"}),
@@ -627,4 +629,52 @@ fn closed_admission_admits_nothing() {
     ));
     assert_nothing_written(&state, "T-child");
     assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+/// A dispatch replayed from a later thread links the child under that thread,
+/// while its first caller authors the lineage event and is the one checked.
+#[test]
+fn the_link_parent_and_the_event_author_may_differ() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+    running_parent(&state, "T-later");
+    let record = thread_record("T-child");
+    let admitted = state
+        .state_store
+        .admit_child_with_lineage(
+            "T-parent",
+            "T-parent",
+            "T-child",
+            Some(crate::state_store::ChildBirth {
+                thread: &record,
+                initial_events: Vec::new(),
+                launch_metadata: None,
+            }),
+            "T-later",
+            "dispatch",
+            false,
+            json!({"child_thread_id": "T-child", "spawn_reason": "dispatch"}),
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            admitted,
+            crate::state_store::ChildAdmission::Admitted {
+                lineage: ChildLineageAppendOutcome::Appended,
+                ..
+            }
+        ),
+        "{admitted:?}"
+    );
+    assert_eq!(spawned_events(&state, "T-parent").len(), 1);
+    assert!(spawned_events(&state, "T-later").is_empty());
+    assert_eq!(
+        state
+            .state_store
+            .child_link_relation("T-child")
+            .unwrap()
+            .as_deref(),
+        Some("dispatch")
+    );
 }

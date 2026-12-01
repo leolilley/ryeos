@@ -694,7 +694,10 @@ impl StateStore {
 
     /// Admit one child of a running parent: the child's birth (when given),
     /// its link and the parent's signed lineage event, in one store-lock hold
-    /// after one parent check. A parent that cannot admit a child gets
+    /// after one parent check. `parent_thread_id` authors the event and is the
+    /// one checked; `link_parent_thread_id` is the thread the child is linked
+    /// under (the same thread, except a dispatch replayed from a later thread
+    /// of the parent's chain). A parent that cannot admit a child gets
     /// `ParentSettled` and nothing is written, so no child is ever left named
     /// only by its link. Once admitted, the event is recorded even if the link
     /// tombstoned the child for a shutdown that closed admission meanwhile:
@@ -706,6 +709,7 @@ impl StateStore {
         parent_thread_id: &str,
         child_thread_id: &str,
         birth: Option<ChildBirth<'_>>,
+        link_parent_thread_id: &str,
         relation: &str,
         cancel_on_parent_end: bool,
         payload: Value,
@@ -766,7 +770,7 @@ impl StateStore {
         let inherited_stop = self.record_child_link_locked(
             &g,
             &active,
-            parent_thread_id,
+            link_parent_thread_id,
             child_thread_id,
             relation,
             cancel_on_parent_end,

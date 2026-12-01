@@ -4245,6 +4245,76 @@ impl ThreadLifecycleService {
         cancel_on_parent_end: bool,
         lineage_payload: Value,
     ) -> Result<Option<AdmittedChild>> {
+        self.admit_with_lineage(
+            parent_chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            birth,
+            parent_thread_id,
+            relation,
+            cancel_on_parent_end,
+            lineage_payload,
+        )
+    }
+
+    /// Admit the child a runtime's `runtime.dispatch_action` callback reserved:
+    /// its birth, its link under `link_parent_thread_id` (the caller), and the
+    /// lineage event authored by the operation's first caller, read from the
+    /// retained action intent, with the payload
+    /// [`Self::record_dispatch_child_lineage`] writes. `None` means the first
+    /// caller could not admit a child and nothing was written.
+    pub fn admit_dispatch_child(
+        &self,
+        child_thread_id: &str,
+        link_parent_thread_id: &str,
+        birth: ManagedChildBirth<'_>,
+        cancel_on_parent_end: bool,
+    ) -> Result<Option<AdmittedChild>> {
+        let intent = self
+            .state_store
+            .get_runtime_action_intent_by_child(child_thread_id)?
+            .ok_or_else(|| {
+                anyhow!("dispatched child {child_thread_id} has no retained action intent")
+            })?;
+        let parent_thread_id = intent.first_caller_thread_id.as_str();
+        let Some(parent) = self.state_store.get_thread(parent_thread_id)? else {
+            return Ok(None);
+        };
+        // A child born here has no earlier link, so its relation is the one
+        // this admission records.
+        let mut payload = json!({
+            "child_thread_id": child_thread_id,
+            "item_id": birth.request.item_ref,
+            "operation_id": intent.operation_id,
+            "spawn_reason": "dispatch",
+        });
+        if cancel_on_parent_end {
+            payload["cancel_on_parent_end"] = json!(true);
+        }
+        self.admit_with_lineage(
+            &parent.chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            Some(birth),
+            link_parent_thread_id,
+            "dispatch",
+            cancel_on_parent_end,
+            payload,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn admit_with_lineage(
+        &self,
+        parent_chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: Option<ManagedChildBirth<'_>>,
+        link_parent_thread_id: &str,
+        relation: &str,
+        cancel_on_parent_end: bool,
+        lineage_payload: Value,
+    ) -> Result<Option<AdmittedChild>> {
         let record = match &birth {
             Some(birth) => Some(self.managed_root_record(
                 child_thread_id,
@@ -4267,6 +4337,7 @@ impl ThreadLifecycleService {
             parent_thread_id,
             child_thread_id,
             store_birth,
+            link_parent_thread_id,
             relation,
             cancel_on_parent_end,
             lineage_payload,
