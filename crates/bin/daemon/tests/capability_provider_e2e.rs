@@ -27,8 +27,8 @@ use common::fast_fixture::{
     register_core_bundle_at_state, seal_initialized_state, write_harness_bootstrap_config,
 };
 
-const ISOLATION_POLICY: &str = ".ai/node/policies/isolation.yaml";
-const RESTART_INHIBITED: &str = ".ai/state/restart-inhibited.json";
+const ISOLATION_POLICY: &str = ".ryeos/node/policies/isolation.yaml";
+const RESTART_INHIBITED: &str = ".ryeos/state/restart-inhibited.json";
 const READY_LINE: &str = "daemon startup ready";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
 

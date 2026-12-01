@@ -267,7 +267,7 @@ mod tests {
             "execution_protocol":"protocol:ryeos/core/opaque",
             "evaluation_rule":{"schema_version":1,"sample_path":"candidate-strategy.txt",
                 "expected_utf8":"composed external candidate C\n",
-                "integration":{"path":".ai/knowledge/test/external-candidate/integration.md",
+                "integration":{"path":".ryeos/knowledge/test/external-candidate/integration.md",
                     "required_utf8_marker":"# Integration D"}}
         }))
         .unwrap()

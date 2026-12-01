@@ -13,9 +13,9 @@ class AuthorityCalibrationAssets(unittest.TestCase):
     def test_calibration_surface_is_operator_bounded_and_catalog_free(self) -> None:
         handler = (ROOT / "crates/daemon/ryeos-api/src/handlers/bundle_release.rs").read_text()
         contract = (ROOT / "crates/daemon/ryeos-app/src/bundle_publication/calibration.rs").read_text()
-        graph = (ROOT / "bundles/bundle-release/.ai/graphs/ryeos/bundle-release/authority-calibrate.yaml").read_text()
-        service = (ROOT / "bundles/bundle-release/.ai/services/bundle-release/authority-calibrate.yaml").read_text()
-        profile = (ROOT / "bundles/.ai/node/init/profiles/release-authority.yaml").read_text()
+        graph = (ROOT / "bundles/bundle-release/.ryeos/graphs/ryeos/bundle-release/authority-calibrate.yaml").read_text()
+        service = (ROOT / "bundles/bundle-release/.ryeos/services/bundle-release/authority-calibrate.yaml").read_text()
+        profile = (ROOT / "bundles/.ryeos/node/init/profiles/release-authority.yaml").read_text()
 
         self.assertIn("require_local_configured_operator", handler)
         self.assertIn("run_authority_calibration", handler)
@@ -48,7 +48,7 @@ class AuthorityCalibrationAssets(unittest.TestCase):
             "calibration-core-capture-products.yaml",
             "calibration-substrate-build-products.yaml",
         ):
-            recipe = (ROOT / "bundles/bundle-release/.ai/config/bundle-release" / name).read_text()
+            recipe = (ROOT / "bundles/bundle-release/.ryeos/config/bundle-release" / name).read_text()
             self.assertIn("recipe_purpose: authority_calibration_v1", recipe)
             self.assertNotIn("catalog_namespace", recipe)
             self.assertNotIn("publisher", recipe.lower())
@@ -77,7 +77,7 @@ class AuthorityCalibrationAssets(unittest.TestCase):
 
     def test_measurement_requires_authenticated_calibration_coordinates(self) -> None:
         handler = (ROOT / "crates/daemon/ryeos-api/src/handlers/bundle_release.rs").read_text()
-        service = (ROOT / "bundles/bundle-release/.ai/services/bundle-release/authority-measure.yaml").read_text()
+        service = (ROOT / "bundles/bundle-release/.ryeos/services/bundle-release/authority-measure.yaml").read_text()
         self.assertIn("calibration_run_attestation_hash", handler)
         self.assertIn("calibration_attestation.verify_with_key", handler)
         self.assertIn("coordinates differ from the authenticated calibration run", handler)
@@ -97,7 +97,7 @@ class AuthorityCalibrationAssets(unittest.TestCase):
         self.assertNotIn("\n  qualification_owner_principal: string", service)
 
     def test_two_lane_caps_are_declared_at_every_dispatch_boundary(self) -> None:
-        bundle = ROOT / "bundles/bundle-release/.ai"
+        bundle = ROOT / "bundles/bundle-release/.ryeos"
         native_caps = {
             "graphs/ryeos/bundle-release/authority-calibrate.yaml": ["native-build-products", "native-qualification"],
             "services/bundle-release/authority-calibrate.yaml": ["native-build-products", "native-qualification"],
@@ -116,7 +116,7 @@ class AuthorityCalibrationAssets(unittest.TestCase):
                     else descriptor["required_caps"]
                 )
                 self.assertEqual(caps, sorted(set(caps)))
-        profiles = ROOT / "bundles/.ai/node/init/profiles"
+        profiles = ROOT / "bundles/.ryeos/node/init/profiles"
         for path in profiles.glob("*.yaml"):
             with self.subTest(profile=path.name):
                 policy = yaml.safe_load(path.read_text())["policies"]["bundle_publication"]
@@ -127,7 +127,7 @@ class AuthorityCalibrationAssets(unittest.TestCase):
         self.assertEqual(caps, sorted(set(caps)))
 
     def test_calibration_build_capture_consumers_match_portable_and_native_surfaces(self) -> None:
-        bundle = ROOT / "bundles/bundle-release/.ai"
+        bundle = ROOT / "bundles/bundle-release/.ryeos"
         configs = bundle / "config/bundle-release"
         for lane, capture in (("portable", "portable-signed-capture"), ("native", "signed-capture")):
             with self.subTest(lane=lane):

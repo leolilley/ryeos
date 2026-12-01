@@ -293,7 +293,7 @@ mod tests {
         assert!(
             report
                 .path
-                .ends_with(".ai/node/runtime_snapshot_qualification/qualifier.yaml")
+                .ends_with(".ryeos/node/runtime_snapshot_qualification/qualifier.yaml")
         );
         let signed = std::fs::read_to_string(&report.path).unwrap();
         let identity = load_node_identity(node.root.path()).unwrap();
@@ -329,7 +329,7 @@ mod tests {
             !node
                 .root
                 .path()
-                .join(".ai/node/runtime_snapshot_qualification")
+                .join(".ryeos/node/runtime_snapshot_qualification")
                 .exists()
         );
     }
@@ -350,7 +350,7 @@ mod tests {
             !node
                 .root
                 .path()
-                .join(".ai/node/runtime_snapshot_qualification")
+                .join(".ryeos/node/runtime_snapshot_qualification")
                 .exists()
         );
     }
@@ -392,7 +392,7 @@ mod tests {
             !node
                 .root
                 .path()
-                .join(".ai/node/runtime_snapshot_qualification")
+                .join(".ryeos/node/runtime_snapshot_qualification")
                 .exists()
         );
     }

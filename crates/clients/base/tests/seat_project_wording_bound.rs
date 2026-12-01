@@ -10,7 +10,7 @@ use ryeos_client_base::ui::seat_project::{
 use serde_json::{Value, json};
 
 const SHIPPED: &str =
-    include_str!("../../../../bundles/ryeos-ui/.ai/config/ryeos/ui/coverage-wording.yaml");
+    include_str!("../../../../bundles/ryeos-ui/.ryeos/config/ryeos/ui/coverage-wording.yaml");
 
 /// The shipped wording as the daemon serves it: the config body without its
 /// envelope fields, under the wording contract.

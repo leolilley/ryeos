@@ -14,19 +14,19 @@ fn signed_command_selects_node_service_without_a_private_key_tool_bridge() {
     let read = |relative: &str| -> serde_yaml::Value {
         serde_yaml::from_str(&std::fs::read_to_string(core.join(relative)).unwrap()).unwrap()
     };
-    let command = read(".ai/node/commands/authorize-client.yaml");
+    let command = read(".ryeos/node/commands/authorize-client.yaml");
     assert_eq!(
         command["dispatch"]["execute"].as_str(),
         Some("service:identity/authorize-client")
     );
-    let service = read(".ai/services/identity/authorize-client.yaml");
+    let service = read(".ryeos/services/identity/authorize-client.yaml");
     assert_eq!(service["availability"].as_str(), Some("both"));
     assert_eq!(service["state_access"].as_str(), Some("read_only_existing"));
     assert_eq!(service["record_thread"].as_bool(), Some(false));
     assert!(service.get("local_execute").is_none());
     assert!(
         !core
-            .join(".ai/tools/ryeos/core/authorize-client.yaml")
+            .join(".ryeos/tools/ryeos/core/authorize-client.yaml")
             .exists()
     );
     assert!(

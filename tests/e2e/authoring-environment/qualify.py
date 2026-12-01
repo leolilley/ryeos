@@ -14,7 +14,7 @@ import subprocess
 import time
 HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[2]
-PRODUCTION_OWNER = REPOSITORY / ".ai/tools/ryeos/development/authoring-environment-production/lib/production.py"
+PRODUCTION_OWNER = REPOSITORY / ".ryeos/tools/ryeos/development/authoring-environment-production/lib/production.py"
 
 
 class ProbeRefused(RuntimeError):

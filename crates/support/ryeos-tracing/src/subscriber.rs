@@ -66,7 +66,7 @@ impl SubscriberConfig {
     ///
     /// Installs the stderr layer (human-readable) PLUS a second
     /// `fmt::layer().json()` that appends structured ndjson lines to
-    /// `<app_root>/.ai/state/trace-events.ndjson`. The file survives daemon
+    /// `<app_root>/.ryeos/state/trace-events.ndjson`. The file survives daemon
     /// restart so test harnesses can tail across runs, and is size-capped:
     /// past [`TRACE_ROTATE_BYTES`] it rotates to `trace-events.ndjson.1`
     /// (replacing the previous generation), bounding disk usage at ~2× the
@@ -79,8 +79,8 @@ impl SubscriberConfig {
     /// disk in hours. An operator who wants them reads stderr, which still
     /// follows `RUST_LOG`.
     pub fn for_daemon_with_file_sink(state_dir: &Path) -> Self {
-        // Ensure the .ai/state/ directory exists before opening the file.
-        let state_dir_path = state_dir.join(".ai").join("state");
+        // Ensure the .ryeos/state/ directory exists before opening the file.
+        let state_dir_path = state_dir.join(".ryeos").join("state");
         if let Err(e) = std::fs::create_dir_all(&state_dir_path) {
             // Log but continue — the file open below will produce a clearer
             // error if the directory truly can't be created.
@@ -91,7 +91,7 @@ impl SubscriberConfig {
         }
 
         let trace_path = state_dir
-            .join(".ai")
+            .join(".ryeos")
             .join("state")
             .join("trace-events.ndjson");
         let writer = SharedFileWriter::open(&trace_path, TRACE_ROTATE_BYTES)
