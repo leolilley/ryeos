@@ -947,7 +947,7 @@ jobs:
       - name: Prepare the runner
         # The durable-root probe refuses an app root on the root disk, so this
         # also places TMPDIR on a loop-mounted volume.
-        run: ./scripts/ci/prepare-runner.sh
+        run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -1023,7 +1023,7 @@ jobs:
         uses: taiki-e/install-action@e658debeddbabf20b2b866d9235eb08a2375b1ad # nextest
 
       - name: Prepare the runner
-        run: ./scripts/ci/prepare-runner.sh
+        run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -1097,7 +1097,7 @@ jobs:
         uses: taiki-e/install-action@e658debeddbabf20b2b866d9235eb08a2375b1ad # nextest
 
       - name: Prepare the runner
-        run: ./scripts/ci/prepare-runner.sh
+        run: ./scripts/ci/prepare-runner.sh --free-more
 
       - name: Download the refreshed bundle state
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
