@@ -27,15 +27,22 @@ struct StartOutcome {
     elapsed: Duration,
 }
 
-async fn ryeos_start(harness: &DaemonHarness, bind: SocketAddr) -> StartOutcome {
+/// `bind` re-points a stopped node's endpoint first, which the CLI does under
+/// the node's state lock; `None` starts the node as configured.
+async fn ryeos_start(harness: &DaemonHarness, bind: Option<SocketAddr>) -> StartOutcome {
     let started = Instant::now();
-    let run = tokio::process::Command::new(common::ryeos_binary())
+    let mut command = tokio::process::Command::new(common::ryeos_binary());
+    command
         .args(["start", "--app-root"])
-        .arg(&harness.state_path)
-        .arg("--bind")
-        .arg(bind.to_string())
-        .arg("--uds-path")
-        .arg(&harness.uds_path)
+        .arg(&harness.state_path);
+    if let Some(bind) = bind {
+        command
+            .arg("--bind")
+            .arg(bind.to_string())
+            .arg("--uds-path")
+            .arg(&harness.uds_path);
+    }
+    let run = command
         .env("RYEOS_APP_ROOT", &harness.state_path)
         .env("RYEOSD_BIN", common::ryeosd_binary())
         .env("HOME", harness.user_space.path())
@@ -105,9 +112,9 @@ fn held_port() -> (TcpListener, SocketAddr) {
 async fn a_repeated_start_against_a_held_port_is_refused_at_once() {
     let harness = stopped_node().await;
     let (_listener, bind) = held_port();
-    let first = ryeos_start(&harness, bind).await;
+    let first = ryeos_start(&harness, Some(bind)).await;
     assert_refused(&first, "first", "failed to bind");
-    let second = ryeos_start(&harness, bind).await;
+    let second = ryeos_start(&harness, Some(bind)).await;
     assert_refused(&second, "second", "failed to bind");
 }
 
@@ -117,13 +124,10 @@ async fn a_repeated_start_against_a_held_port_is_refused_at_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_repeated_start_whose_daemon_exits_before_its_marker_is_refused_at_once() {
     let harness = stopped_node().await;
-    let (listener, bind) = held_port();
-    // The port is free for the daemon: only the state lock stops it.
-    drop(listener);
     let _state_lock = hold_state_lock(&harness.state_path);
-    let first = ryeos_start(&harness, bind).await;
+    let first = ryeos_start(&harness, None).await;
     assert_refused(&first, "first", "failed to acquire state lock");
-    let second = ryeos_start(&harness, bind).await;
+    let second = ryeos_start(&harness, None).await;
     assert_refused(&second, "second", "failed to acquire state lock");
 }
 
