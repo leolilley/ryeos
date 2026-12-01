@@ -15,6 +15,8 @@
 //!    the binding, and keeps its own code.
 
 use ryeosd::test_support as common;
+#[path = "common/project_apply.rs"]
+mod project_apply;
 #[path = "common/project_push.rs"]
 mod project_push;
 
@@ -226,6 +228,22 @@ async fn post_json_as(
     Ok((status, response.json().await.unwrap_or_else(|_| json!({}))))
 }
 
+const TOOL_CAPABILITY: &str = "ryeos.execute.tool.test/product-reader";
+
+/// An RFC 3339 instant `delay_ms` from now.
+fn fire_at(delay_ms: i64) -> Result<String> {
+    ryeos_effect_contract::rfc3339::format_unix_millis(lillux::time::timestamp_millis() + delay_ms)
+}
+
+/// The policy of a scheduled fire pinned to `snapshot_hash`, read-only.
+fn schedule_policy(snapshot_hash: &str) -> ExecutionPolicy {
+    ExecutionPolicy::local_pinned_snapshot_read_only(
+        ExecutionResponse::Accepted,
+        snapshot_hash.to_owned(),
+    )
+    .exclude_operator_vault()
+}
+
 /// A daemon with one retained product bound to the caller's project, and
 /// the caller's first head of that project pushed.
 struct Scenario {
@@ -397,6 +415,67 @@ impl Scenario {
             "{what}: expected refusal code `{code}`, got {status}: {body}"
         );
         Ok(body)
+    }
+
+    /// Register a one-shot schedule of the consumer pinned to
+    /// `snapshot_hash`, due `delay_ms` from now.
+    async fn register_fire(
+        &self,
+        schedule_id: &str,
+        snapshot_hash: &str,
+        delay_ms: i64,
+    ) -> Result<()> {
+        let registered = service(
+            &self.h,
+            "service:scheduler/register",
+            json!({
+                "schedule_id": schedule_id,
+                "item_ref": TOOL_REF,
+                "ref_bindings": {},
+                "schedule_type": "at",
+                "expression": fire_at(delay_ms)?,
+                "params": {},
+                "timezone": "UTC",
+                "misfire_policy": "skip",
+                "overlap_policy": "skip",
+                "lateness_grace_secs": 60,
+                "enabled": true,
+                "project_root": self.live_path,
+                "capabilities": [TOOL_CAPABILITY],
+                "execution_policy": schedule_policy(snapshot_hash),
+            }),
+        )
+        .await?;
+        ensure!(
+            registered.is_object(),
+            "scheduler/register returned no record: {registered}"
+        );
+        Ok(())
+    }
+
+    /// The first fire of `schedule_id` once it is terminal.
+    async fn terminal_fire(&self, schedule_id: &str) -> Result<Value> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+        loop {
+            let fires = service(
+                &self.h,
+                "service:scheduler/show_fires",
+                json!({"schedule_id": schedule_id}),
+            )
+            .await?;
+            if let Some(fire) = fires["fires"]
+                .as_array()
+                .and_then(|fires| fires.first())
+                .filter(|fire| matches!(fire["status"].as_str(), Some("failed" | "completed")))
+            {
+                return Ok(fire.clone());
+            }
+            ensure!(
+                tokio::time::Instant::now() < deadline,
+                "schedule {schedule_id} never reached a terminal fire: {fires}"
+            );
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 
     async fn project_bindings(&self) -> Result<Value> {
@@ -597,6 +676,101 @@ async fn a_key_with_no_claim_on_the_checkout_never_reaches_the_binding() -> Resu
                 .to_string()
                 .contains("live_project_not_registered_to_caller"),
         "a key with no claim on the checkout must be refused before admission: {status}: {body}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_released_binding_stops_a_sealed_schedule_from_reading_the_product() -> Result<()> {
+    let scenario = Scenario::start(None).await?;
+    // Registered while head1 is the caller's head: sealed with the project.
+    scenario
+        .register_fire("bound-before-release", &scenario.head1, 6_000)
+        .await?;
+    let fire = scenario.terminal_fire("bound-before-release").await?;
+    ensure!(
+        fire["status"] == "completed",
+        "a sealed fire must run the bound Tool: {fire}"
+    );
+
+    // Release the binding: the next sealed fire finds no binding.
+    service(
+        &scenario.h,
+        "service:external-content/release",
+        json!({"binding_subject_id": scenario.binding_subject_id}),
+    )
+    .await?;
+    scenario
+        .register_fire("bound-after-release", &scenario.head1, 6_000)
+        .await?;
+    let fire = scenario.terminal_fire("bound-after-release").await?;
+    ensure!(
+        fire["status"] == "failed" && fire["outcome"] == BINDING_UNAVAILABLE,
+        "a fire after the release must be refused `{BINDING_UNAVAILABLE}`: {fire}"
+    );
+    Ok(())
+}
+
+/// A schedule declared inside a project cannot pin the snapshot that
+/// declares it, so a project-synced snapshot schedule pins an earlier one,
+/// which is not the deployer's current head: no identity is sealed, and its
+/// fire is refused typed instead of reaching any project's binding.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_synced_schedule_pinned_to_an_earlier_snapshot_is_refused_typed() -> Result<()> {
+    let scenario = Scenario::start(None).await?;
+    let declaration = format!(
+        r#"category: schedules
+version: 1.0.0
+schema_version: 1.0.0
+schedules:
+  - schedule_id: synced-earlier-snapshot
+    item_ref: {TOOL_REF}
+    ref_bindings: {{}}
+    schedule_type: at
+    expression: "{expression}"
+    timezone: UTC
+    misfire_policy: skip
+    overlap_policy: skip
+    lateness_grace_secs: 60
+    enabled: true
+    capabilities:
+      - {TOOL_CAPABILITY}
+    execution_policy: {policy}
+    project_root: {live}
+    params: {{}}
+"#,
+        expression = fire_at(20_000)?,
+        policy = serde_json::to_string(&schedule_policy(&scenario.head1))?,
+        live = scenario.live_path,
+    );
+    let path = scenario
+        .source
+        .path()
+        .join(".ryeos/config/schedules/synced.yaml");
+    std::fs::create_dir_all(path.parent().context("declaration parent")?)?;
+    std::fs::write(&path, declaration)?;
+    let captured =
+        project_push::capture_ai_only_snapshot(scenario.source.path(), Some(&scenario.head1))?;
+    let head2 = project_push::push_snapshot(&scenario.h, &scenario.live_path, &captured)
+        .await?
+        .snapshot_hash;
+    let (status, body) =
+        project_apply::apply_snapshot(&scenario.h, &scenario.live_path, &head2, None).await?;
+    ensure!(
+        status.is_success(),
+        "apply-snapshot refused with {status}: {body}"
+    );
+
+    let fire = scenario.terminal_fire("synced-earlier-snapshot").await?;
+    ensure!(
+        fire["status"] == "failed" && fire["outcome"] == IDENTITY_ABSENT,
+        "a project-synced fire of an earlier snapshot must be refused `{IDENTITY_ABSENT}`: {fire}"
+    );
+    // The binding is untouched by the refused fire.
+    let bindings = scenario.project_bindings().await?;
+    ensure!(
+        bindings.to_string().contains(&scenario.binding_subject_id),
+        "the project's binding must remain: {bindings}"
     );
     Ok(())
 }
