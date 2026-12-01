@@ -9649,6 +9649,180 @@ pub const RESUME_PROJECT_NOT_ADMITTED: &str = "resume_project_not_admitted";
 #[error("resume_project_not_admitted: {0}")]
 pub struct ResumeProjectNotAdmitted(pub String);
 
+/// Outcome code of a resumed run whose covering authorized-key grant was
+/// revoked, removed or replaced while the daemon was stopped.
+pub const RESUME_GRANT_REVOKED: &str = "resume_grant_revoked";
+
+/// Outcome code of a resumed run that cannot be rebuilt: its launch record is
+/// missing, or names no covering authority to judge.
+pub const RESUME_REBUILD_FAILED: &str = "resume_rebuild_failed";
+
+/// Why a resumed run may not continue under its covering authority.
+#[derive(Debug, thiserror::Error)]
+pub enum ResumeCoveringRefusal {
+    /// The run records no launch metadata or no covering authority, so there
+    /// is nothing to judge and the run cannot be rebuilt.
+    #[error("resume_rebuild_failed: {0}")]
+    NotRecorded(String),
+    /// The recorded grant is tombstoned, or no longer current on this node.
+    #[error("resume_grant_revoked: {0}")]
+    Revoked(String),
+}
+
+impl ResumeCoveringRefusal {
+    /// The outcome code the thread ends with.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotRecorded(_) => RESUME_REBUILD_FAILED,
+            Self::Revoked(_) => RESUME_GRANT_REVOKED,
+        }
+    }
+
+    /// The reason recorded on the thread.
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::NotRecorded(reason) | Self::Revoked(reason) => reason,
+        }
+    }
+}
+
+/// Judge again, before a run resumes, the authorized-key grant that covered
+/// its launch. The covering authority is the thread's own, or its chain
+/// root's when the thread records none. A run whose caller was not
+/// grant-backed resumes; a grant-backed run resumes only while a current
+/// grant file with the recorded digest is on the node and no node-signed
+/// tombstone names that digest. A lapsed grant still stands: expiry leaves
+/// running work alone. A run that records no launch metadata or no covering
+/// authority is refused as one that cannot be rebuilt, never treated as a
+/// caller that needs no grant.
+pub fn recheck_resumed_covering_grant(
+    state: &AppState,
+    thread_id: &str,
+) -> Result<(), ResumeCoveringRefusal> {
+    let unrecorded = |reason: String| ResumeCoveringRefusal::NotRecorded(reason);
+    let refused = |reason: String| ResumeCoveringRefusal::Revoked(reason);
+    let thread_of = |id: &str| {
+        state
+            .state_store
+            .get_thread(id)
+            .map_err(|error| unrecorded(format!("read thread {id}: {error:#}")))?
+            .ok_or_else(|| unrecorded(format!("thread {id} is not recorded")))
+    };
+    let covering_of = |thread: &ryeos_app::state_store::ThreadDetail| {
+        thread
+            .runtime
+            .launch_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.covering_authority.clone())
+    };
+    let thread = thread_of(thread_id)?;
+    let authority = match covering_of(&thread) {
+        Some(authority) => Some(authority),
+        None if thread.chain_root_id != thread_id => {
+            covering_of(&thread_of(&thread.chain_root_id)?)
+        }
+        None => None,
+    };
+    let Some(digest) = authority
+        .as_ref()
+        .and_then(|authority| authority.grant_digest.clone())
+    else {
+        return judge_resumed_covering_grant(authority.as_ref(), false, false);
+    };
+    let auth_dir = &state.config.authorized_keys_dir;
+    let tombstoned = ryeos_node_runtime::grant_revocation::read_tombstone(
+        &ryeos_node_runtime::grant_revocation::revocations_dir(auth_dir),
+        &digest,
+        &state.identity,
+    )
+    .map_err(|error| refused(format!("could not read the grant revocations to judge the covering grant (the read failed; the grant is not known to be revoked): {error:#}")))?
+    .is_some();
+    let current = ryeos_node_runtime::identity::inspect_authorized_keys(auth_dir, &state.identity)
+        .map_err(|error| refused(format!("could not read the authorized-key grants to judge the covering grant (the read failed; the grant is not known to be revoked): {error:#}")))?
+        .into_iter()
+        .any(|entry| {
+            matches!(
+                &entry.state,
+                ryeos_node_runtime::identity::GrantFileState::Current(grant)
+                    if grant.source_file_hash == digest
+            )
+        });
+    judge_resumed_covering_grant(authority.as_ref(), tombstoned, current)
+}
+
+/// The decision of [`recheck_resumed_covering_grant`] over what it read:
+/// no covering authority refuses; a caller that was not grant-backed
+/// resumes; a grant-backed run resumes only when its grant is current and
+/// not tombstoned.
+fn judge_resumed_covering_grant(
+    authority: Option<&ryeos_app::launch_metadata::CoveringAuthority>,
+    tombstoned: bool,
+    current: bool,
+) -> Result<(), ResumeCoveringRefusal> {
+    let authority = authority.ok_or_else(|| {
+        ResumeCoveringRefusal::NotRecorded("the run records no covering authority".to_owned())
+    })?;
+    let Some(digest) = authority.grant_digest.as_deref() else {
+        return Ok(());
+    };
+    if tombstoned {
+        return Err(ResumeCoveringRefusal::Revoked(format!(
+            "the grant {digest} that covered this run has been revoked"
+        )));
+    }
+    if !current {
+        return Err(ResumeCoveringRefusal::Revoked(format!(
+            "the grant {digest} that covered this run is no longer on this node"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod resumed_covering_grant_tests {
+    use super::judge_resumed_covering_grant;
+    use ryeos_app::launch_metadata::CoveringAuthority;
+
+    fn authority(grant_digest: Option<&str>) -> CoveringAuthority {
+        CoveringAuthority {
+            principal: format!("fp:{}", "a".repeat(64)),
+            grant_digest: grant_digest.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_run_with_no_covering_authority_is_refused_as_unrebuildable() {
+        let refusal = judge_resumed_covering_grant(None, false, true).unwrap_err();
+        assert_eq!(refusal.code(), "resume_rebuild_failed", "{refusal}");
+        assert!(
+            refusal.to_string().starts_with("resume_rebuild_failed:"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.reason().contains("no covering authority"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn a_caller_that_was_not_grant_backed_resumes() {
+        assert!(judge_resumed_covering_grant(Some(&authority(None)), false, false).is_ok());
+    }
+
+    #[test]
+    fn a_grant_backed_run_resumes_only_on_a_current_untombstoned_grant() {
+        let digest = "b".repeat(64);
+        let backed = authority(Some(&digest));
+        assert!(judge_resumed_covering_grant(Some(&backed), false, true).is_ok());
+        let revoked = judge_resumed_covering_grant(Some(&backed), true, true).unwrap_err();
+        assert_eq!(revoked.code(), "resume_grant_revoked");
+        assert!(revoked.reason().contains("has been revoked"), "{revoked}");
+        let gone = judge_resumed_covering_grant(Some(&backed), false, false).unwrap_err();
+        assert_eq!(gone.code(), "resume_grant_revoked");
+        assert!(gone.reason().contains("no longer on this node"), "{gone}");
+    }
+}
+
 /// What a resumed run's re-admission learned about its live root's identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResumeRootIdentity {

@@ -437,8 +437,8 @@ pub(crate) fn verify_publication(
 }
 
 /// [`verify_publication`], with the offer window checked only when `now_secs`
-/// is given. A stage's evidence is verified again at apply without it: the
-/// window governs serving and pulling, and the bytes were verified inside it.
+/// is given. A stage's evidence is verified again at apply without it; apply
+/// then judges the window itself, with its own typed refusal.
 pub(crate) fn verify_publication_at(
     body: &Value,
     node_key: &lillux::crypto::VerifyingKey,
@@ -798,7 +798,8 @@ pub(crate) fn lane_receipt(
     }
     receipt.push_str(
         ". The publisher signed these bytes; nothing authorizes an exact set. The offer \
-         window (not_after) is not checked when a stage is applied.",
+         window holds at apply: a stage applied once the record's not_after has passed is \
+         refused (publication_offer_expired), and the bundle is pulled again.",
     );
     receipt
 }
