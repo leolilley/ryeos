@@ -4209,14 +4209,24 @@ fn accounting_ledger_unavailable(authority_digest: &str) -> DispatchError {
 }
 
 /// The refusal of a launch whose finite hard spend limit meets a sealed
-/// financial authority with no proven spend bound.
-fn hard_spend_bound_ineligible(spend_limit: &str, spend_bound: &str) -> DispatchError {
+/// financial authority with no proven spend bound. It names the route when
+/// the sealed authority does, and the two ways out.
+fn hard_spend_bound_ineligible(
+    spend_limit: &str,
+    spend_bound: &str,
+    route: Option<(&str, &str)>,
+) -> DispatchError {
+    let route = match route {
+        Some((provider, model)) => format!(" (provider `{provider}`, model `{model}`)"),
+        None => String::new(),
+    };
     DispatchError::LaunchPolicyForbidden {
         code: HARD_SPEND_BOUND_INELIGIBLE.to_owned(),
         message: format!(
             "hard spend limit {spend_limit} requires a mechanically proven spend bound; this \
              route's sealed financial authority is `{spend_bound}` and is ineligible for hard \
-             spend"
+             spend. This route{route} has no signed spend tariff; choose a model with one in \
+             `ryeos setup`, or run without spend_usd"
         ),
         binding: None,
     }
@@ -8013,6 +8023,7 @@ async fn run_claimed_thread_row_inner(
             return Err(BuildAndLaunchError::from(hard_spend_bound_ineligible(
                 &hard_limits.spend_usd.to_canonical_string(),
                 authority.spend_bound.as_str(),
+                authority.route_names(),
             )));
         }
         if accounting_scope.is_none() || state.accounting.is_none() {
@@ -13829,7 +13840,7 @@ mod tests {
                 "accounting ledger is unavailable",
             ),
             (
-                hard_spend_bound_ineligible("5", "advisory_only"),
+                hard_spend_bound_ineligible("5", "advisory_only", None),
                 HARD_SPEND_BOUND_INELIGIBLE,
                 "ineligible for hard spend",
             ),
@@ -13848,6 +13859,28 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_finite_limit_on_an_untariffed_route_names_the_route_and_the_fix() {
+        let error = hard_spend_bound_ineligible(
+            "4",
+            "advisory_only",
+            Some(("bundle-default", "some-model")),
+        );
+        assert_eq!(error.code(), HARD_SPEND_BOUND_INELIGIBLE);
+        assert_eq!(error.http_status(), axum::http::StatusCode::FORBIDDEN);
+        let message = error.to_string();
+        for expected in [
+            "hard spend limit 4 requires a mechanically proven spend bound",
+            "provider `bundle-default`, model `some-model`",
+            "this route",
+            "has no signed spend tariff; choose a model with one in `ryeos setup`, or run \
+             without spend_usd",
+        ] {
+            assert!(message.contains(expected), "{expected}: {message}");
+        }
+    }
+
     use crate::execution::limits::{LimitCaps, LimitValues};
 
     fn grant_backed_context(digest: &str) -> ryeos_app::handler_context::HandlerContext {

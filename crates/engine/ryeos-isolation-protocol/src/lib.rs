@@ -8,7 +8,7 @@ use serde::de::{DeserializeOwned, DeserializeSeed, Error as _, MapAccess, SeqAcc
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-pub const ISOLATION_ADAPTER_PROTOCOL: &str = "ryeos.isolation-adapter/v16";
+pub const ISOLATION_ADAPTER_PROTOCOL: &str = "ryeos.isolation-adapter/v17";
 /// Second PID-first status document. The adapter may publish this only after
 /// Lillux's child-owned pre-exec observation; the parent requires EOF after
 /// exactly one document before accepting it.
@@ -31,6 +31,8 @@ pub const MAX_STRING_BYTES: usize = 64 * 1024;
 pub const MAX_DIAGNOSTIC_DETAILS: usize = 128;
 pub const MAX_WORKSPACE_MUTATIONS: usize = 100_000;
 pub const MAX_WORKSPACE_SYMLINK_TARGET_BYTES: usize = 4096;
+/// Bound on the declared mount placeholders of one project workspace.
+pub const MAX_DECLARED_PLACEHOLDERS: usize = 256;
 pub const MAX_JSON_DEPTH: usize = 64;
 
 /// Decode an isolation protocol document while rejecting duplicate object
@@ -160,7 +162,7 @@ impl<'de> Visitor<'de> for StrictJsonValueVisitor {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum IsolationAdapterProtocolVersion {
-    #[serde(rename = "ryeos.isolation-adapter/v16")]
+    #[serde(rename = "ryeos.isolation-adapter/v17")]
     Current,
 }
 
@@ -500,6 +502,12 @@ pub struct IsolationProjectWorkspace {
     /// Exact writable aliases of directories belonging to this retained view.
     /// They are not host-located ordinary mount sources.
     pub writable_descendant_mounts: Vec<IsolationWorkspaceDescendantMount>,
+    /// Workspace-relative destinations of read-only directory mounts beneath
+    /// this view that the backend may create, through the mounted view, when
+    /// absent. Each names exactly one ordinary read-only mount. The same set
+    /// is declared again when the workspace is frozen, so the empty
+    /// placeholders never reach the captured diff.
+    pub declared_placeholders: Vec<String>,
 }
 
 /// One descriptor-proven member of the enclosing workspace. Access is always
@@ -956,6 +964,32 @@ impl IsolationPlan {
                 }
                 used_authorities.insert(descendant.source.clone());
             }
+            validate_declared_placeholders(&workspace.declared_placeholders)?;
+            for placeholder in &workspace.declared_placeholders {
+                let destination =
+                    std::path::Path::new(workspace.destination.as_str()).join(placeholder);
+                if self
+                    .mounts
+                    .iter()
+                    .filter(|mount| {
+                        std::path::Path::new(mount.destination.as_str()) == destination
+                            && mount.access == IsolationMountAccess::ReadOnly
+                    })
+                    .count()
+                    != 1
+                    || workspace
+                        .writable_descendant_mounts
+                        .iter()
+                        .any(|descendant| {
+                            let other = std::path::Path::new(descendant.destination.as_str());
+                            destination.starts_with(other) || other.starts_with(&destination)
+                        })
+                {
+                    return Err(ProtocolValidationError::new(
+                        "declared workspace placeholder must name exactly one read-only mount",
+                    ));
+                }
+            }
             if self
                 .mounts
                 .iter()
@@ -1379,6 +1413,11 @@ pub struct AdapterWorkspaceRequest {
     /// cleanup of a construction which never acquired a bound view.
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub mount_identity: Option<String>,
+    /// Project-relative mount placeholders the launch declared beneath this
+    /// workspace. FreezeAndDiff filters exactly these empty directories and
+    /// the ancestors created for them; anything else at a declared path
+    /// refuses the diff. Always present; empty for Create and Destroy.
+    pub declared_placeholders: Vec<String>,
 }
 
 impl AdapterWorkspaceRequest {
@@ -1414,6 +1453,13 @@ impl AdapterWorkspaceRequest {
             validate_sha256("workspace mount identity", identity)?;
         }
         match self.operation {
+            WorkspaceLifecycleOperation::Create | WorkspaceLifecycleOperation::Destroy
+                if !self.declared_placeholders.is_empty() =>
+            {
+                return Err(ProtocolValidationError::new(
+                    "only workspace diff declares mount placeholders",
+                ));
+            }
             WorkspaceLifecycleOperation::Create => {
                 if self.mount_identity.is_some()
                     || self
@@ -1431,6 +1477,7 @@ impl AdapterWorkspaceRequest {
                         "workspace diff requires a bound mount identity and cannot transfer a new view",
                     ));
                 }
+                validate_declared_placeholders(&self.declared_placeholders)?;
             }
             WorkspaceLifecycleOperation::Destroy => {
                 if self.transfer_fd.is_some() {
@@ -1919,8 +1966,18 @@ pub enum IsolationDiagnosticCode {
     IncompatibleArtifact,
     PlatformUnavailable,
     LaunchRefused,
+    /// A workspace lifecycle operation refused the workspace (for example a
+    /// declared overlay placeholder in the wrong state at freeze).
+    WorkspaceRefused,
     Internal,
 }
+
+/// Detail key of a refused overlay placeholder's closed reason, as named by
+/// Lillux. A diagnostic carrying it carries exactly it and
+/// [`PLACEHOLDER_PATH_DETAIL`], and nothing else.
+pub const PLACEHOLDER_REFUSAL_DETAIL: &str = "placeholder_refusal";
+/// Detail key of a refused overlay placeholder's project-relative path.
+pub const PLACEHOLDER_PATH_DETAIL: &str = "path";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2039,6 +2096,31 @@ fn validate_relative_path(kind: &str, value: &str) -> Result<(), ProtocolValidat
         return Err(ProtocolValidationError::new(format!(
             "{kind} is not a canonical relative path"
         )));
+    }
+    Ok(())
+}
+
+/// A declared placeholder set is canonical relative paths, sorted, unique and
+/// bounded, with no placeholder nested inside another.
+pub fn validate_declared_placeholders(paths: &[String]) -> Result<(), ProtocolValidationError> {
+    if paths.len() > MAX_DECLARED_PLACEHOLDERS {
+        return Err(ProtocolValidationError::new(
+            "too many declared workspace placeholders",
+        ));
+    }
+    for (index, path) in paths.iter().enumerate() {
+        validate_relative_path("declared workspace placeholder", path)?;
+        let path_ref = std::path::Path::new(path);
+        if (index > 0 && paths[index - 1] >= *path)
+            || paths[..index].iter().any(|earlier| {
+                let earlier = std::path::Path::new(earlier);
+                path_ref.starts_with(earlier) || earlier.starts_with(path_ref)
+            })
+        {
+            return Err(ProtocolValidationError::new(
+                "declared workspace placeholders must be sorted, unique and non-nested",
+            ));
+        }
     }
     Ok(())
 }
@@ -2182,6 +2264,7 @@ mod tests {
             view_descriptor_identity: "c".repeat(64),
             destination: IsolationPath::new("/workspace").unwrap(),
             writable_descendant_mounts: Vec::new(),
+            declared_placeholders: Vec::new(),
         });
         plan.validate(&authorities).unwrap();
         authorities.last_mut().unwrap().purpose = IsolationAuthorityPurpose::WorkspaceProject;
@@ -2219,8 +2302,107 @@ mod tests {
                 relative_path: "cache/one".into(),
                 destination: IsolationPath::new("/runtime/cache").unwrap(),
             }],
+            declared_placeholders: Vec::new(),
         });
         (plan, authorities)
+    }
+
+    #[test]
+    fn workspace_placeholders_name_exactly_one_read_only_mount_and_are_required() {
+        let (mut plan, authorities) = workspace_descendant_plan();
+        plan.mounts
+            .iter_mut()
+            .find(|mount| mount.destination.as_str() == "/project")
+            .unwrap()
+            .destination = IsolationPath::new("/workspace/.ryeos/tools/core/evaluate").unwrap();
+        let workspace = plan.project_workspace.as_mut().unwrap();
+        workspace.declared_placeholders = vec![".ryeos/tools/core/evaluate".into()];
+        plan.validate(&authorities).unwrap();
+        for declared in [
+            vec!["missing"],
+            vec![".ryeos/tools/core"],
+            vec!["../outside"],
+            vec![".ryeos/tools/core/evaluate", ".ryeos/tools/core/evaluate"],
+        ] {
+            let mut malformed = plan.clone();
+            malformed
+                .project_workspace
+                .as_mut()
+                .unwrap()
+                .declared_placeholders = declared.iter().map(|path| path.to_string()).collect();
+            assert!(malformed.validate(&authorities).is_err(), "{declared:?}");
+        }
+        let mut missing = serde_json::to_value(&plan).unwrap();
+        missing["project_workspace"]
+            .as_object_mut()
+            .unwrap()
+            .remove("declared_placeholders");
+        assert!(serde_json::from_value::<IsolationPlan>(missing).is_err());
+    }
+
+    #[test]
+    fn previous_protocol_version_requests_and_responses_are_refused() {
+        assert_eq!(ISOLATION_ADAPTER_PROTOCOL, "ryeos.isolation-adapter/v17");
+        let request = workspace_request(WorkspaceLifecycleOperation::FreezeAndDiff);
+        let response = workspace_response(&request);
+        let mut old_request = serde_json::to_value(&request).unwrap();
+        old_request["protocol"] = serde_json::json!("ryeos.isolation-adapter/v16");
+        assert!(serde_json::from_value::<AdapterWorkspaceRequest>(old_request).is_err());
+        let mut old_response = serde_json::to_value(&response).unwrap();
+        old_response["protocol"] = serde_json::json!("ryeos.isolation-adapter/v16");
+        assert!(serde_json::from_value::<AdapterWorkspaceResponse>(old_response).is_err());
+        assert!(
+            serde_json::from_str::<IsolationAdapterProtocolVersion>(
+                r#""ryeos.isolation-adapter/v16""#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn workspace_freeze_request_without_declared_placeholders_is_refused() {
+        let mut request = workspace_request(WorkspaceLifecycleOperation::FreezeAndDiff);
+        request.declared_placeholders = vec![".ryeos/tools/core/evaluate".into()];
+        request.validate().unwrap();
+        let encoded = serde_json::to_value(&request).unwrap();
+        assert_eq!(
+            serde_json::from_value::<AdapterWorkspaceRequest>(encoded.clone()).unwrap(),
+            request
+        );
+        let mut old_shape = encoded.clone();
+        old_shape
+            .as_object_mut()
+            .unwrap()
+            .remove("declared_placeholders");
+        assert!(serde_json::from_value::<AdapterWorkspaceRequest>(old_shape.clone()).is_err());
+        assert!(
+            from_json_slice_strict::<AdapterWorkspaceRequest>(old_shape.to_string().as_bytes())
+                .is_err()
+        );
+        let mut null_set = encoded;
+        null_set["declared_placeholders"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<AdapterWorkspaceRequest>(null_set).is_err());
+        for declared in [
+            vec!["/absolute"],
+            vec!["a/../b"],
+            vec!["b", "a"],
+            vec!["a", "a/b"],
+            vec!["a/b", "a/b-x", "a/b/c"],
+        ] {
+            let mut malformed = request.clone();
+            malformed.declared_placeholders =
+                declared.iter().map(|path| path.to_string()).collect();
+            assert!(malformed.validate().is_err(), "{declared:?}");
+        }
+        for operation in [
+            WorkspaceLifecycleOperation::Create,
+            WorkspaceLifecycleOperation::Destroy,
+        ] {
+            let mut other = workspace_request(operation);
+            other.validate().unwrap();
+            other.declared_placeholders = request.declared_placeholders.clone();
+            assert!(other.validate().is_err(), "{operation:?}");
+        }
     }
 
     #[test]
@@ -2534,8 +2716,8 @@ mod tests {
 
     #[test]
     fn strict_json_rejects_duplicate_keys_at_every_depth() {
-        let top_level = r#"{"protocol":"ryeos.isolation-adapter/v16","protocol":"ryeos.isolation-adapter/v16","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3}}"#;
-        let nested = r#"{"protocol":"ryeos.isolation-adapter/v16","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3,"launcher":4}}"#;
+        let top_level = r#"{"protocol":"ryeos.isolation-adapter/v17","protocol":"ryeos.isolation-adapter/v17","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3}}"#;
+        let nested = r#"{"protocol":"ryeos.isolation-adapter/v17","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3,"launcher":4}}"#;
         for document in [top_level, nested] {
             let error = from_json_str_strict::<AdapterInspectionRequest>(document).unwrap_err();
             assert!(error.to_string().contains("duplicate JSON object key"));
@@ -2544,7 +2726,7 @@ mod tests {
 
     #[test]
     fn strict_json_rejects_unknown_fields_trailing_data_and_excessive_depth() {
-        let unknown = r#"{"protocol":"ryeos.isolation-adapter/v16","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3},"extra":true}"#;
+        let unknown = r#"{"protocol":"ryeos.isolation-adapter/v17","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3},"extra":true}"#;
         assert!(
             from_json_str_strict::<AdapterInspectionRequest>(unknown)
                 .unwrap_err()
@@ -2552,7 +2734,7 @@ mod tests {
                 .contains("unknown field")
         );
 
-        let valid = r#"{"protocol":"ryeos.isolation-adapter/v16","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3}}"#;
+        let valid = r#"{"protocol":"ryeos.isolation-adapter/v17","target":"x86_64-unknown-linux-gnu","backend_id":"example","artifacts":{"launcher":3}}"#;
         assert!(
             from_json_str_strict::<AdapterInspectionRequest>(&format!("{valid} true"))
                 .unwrap_err()
@@ -3358,6 +3540,7 @@ mod tests {
             transfer_fd: (operation == WorkspaceLifecycleOperation::Create).then_some(12),
             mount_identity: (operation != WorkspaceLifecycleOperation::Create)
                 .then(|| "b".repeat(64)),
+            declared_placeholders: Vec::new(),
             authorities: vec![
                 IsolationAuthority {
                     id: IsolationAuthorityId::new("workspace-project").unwrap(),
@@ -3378,7 +3561,7 @@ mod tests {
         let request = workspace_request(WorkspaceLifecycleOperation::Create);
         request.validate().unwrap();
         let encoded = serde_json::to_value(&request).unwrap();
-        assert_eq!(encoded["protocol"], "ryeos.isolation-adapter/v16");
+        assert_eq!(encoded["protocol"], "ryeos.isolation-adapter/v17");
         let purposes = encoded["authorities"]
             .as_array()
             .unwrap()
@@ -3869,7 +4052,7 @@ mod tests {
         let request = original_occupancy_request();
         request.validate().unwrap();
         let value = serde_json::to_value(&request).unwrap();
-        assert_eq!(value["protocol"], "ryeos.isolation-adapter/v16");
+        assert_eq!(value["protocol"], "ryeos.isolation-adapter/v17");
         let mut missing = value.clone();
         missing
             .as_object_mut()

@@ -3699,6 +3699,16 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // Whether a finite spend limit can run on the default (`general`) route.
+    #[cfg(feature = "model-provider-setup")]
+    checks.push(if initialized {
+        crate::doctor_spend_route::check(&config.app_root)
+    } else {
+        crate::doctor_spend_route::not_checked(
+            "this row reads the node's verified routing, and the node is not initialized",
+        )
+    });
+
     // 5. Verified node config + per-bundle doctor. Requires init; degrades to
     //    n/a rather than piling failures onto an uninitialized node.
     if initialized {

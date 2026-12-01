@@ -469,6 +469,10 @@ pub struct WorkspaceLifecycleInvocation<'a> {
     /// Exact accepted creation identity. Absent for Create or proved cleanup
     /// of a construction which never reached a bound view; required for freeze.
     pub mount_identity: Option<&'a str>,
+    /// Project-relative mount placeholders the launch declared beneath the
+    /// workspace view. Only FreezeAndDiff carries any; the backend filters
+    /// exactly these from the captured diff.
+    pub declared_placeholders: &'a [String],
 }
 
 impl std::fmt::Debug for IsolationRuntime {
@@ -1222,6 +1226,7 @@ impl IsolationRuntime {
             base_snapshot,
             project_path,
             mount_identity,
+            declared_placeholders,
         } = invocation;
         if (operation == WorkspaceLifecycleOperation::Create && mount_identity.is_some())
             || (operation == WorkspaceLifecycleOperation::FreezeAndDiff && mount_identity.is_none())
@@ -1239,6 +1244,7 @@ impl IsolationRuntime {
                 base_snapshot,
                 project_path,
                 mount_identity,
+                declared_placeholders,
                 attach_creator,
                 deadline,
             );
@@ -1400,6 +1406,7 @@ impl IsolationRuntime {
                     .transpose()
                     .map_err(|error| refused(format!("inspect workspace view channel: {error}")))?,
                 mount_identity: mount_identity.map(str::to_owned),
+                declared_placeholders: declared_placeholders.to_vec(),
             };
             request
                 .validate()
@@ -1479,6 +1486,9 @@ impl IsolationRuntime {
                 // caller's original deadline covers both creator wait and receive.
                 drop(transfer_child.take());
                 if !result.success {
+                    if let Some(refusal) = decode_workspace_placeholder_refusal(&result.stdout)? {
+                        return Err(refusal);
+                    }
                     return Err(refused(format!(
                         "workspace lifecycle adapter failed: {}",
                         result.stderr.trim()
@@ -5222,6 +5232,10 @@ impl IsolationRuntime {
                     .map_err(|error| refused(error.to_string()))?,
                 });
             }
+            let declared_placeholders = overlay_placeholders_beneath_view(
+                context.external_read_only_mounts,
+                &project_destination,
+            )?;
             Some(IsolationProjectWorkspace {
                 workspace_id: workspace.workspace_id,
                 view,
@@ -5229,6 +5243,7 @@ impl IsolationRuntime {
                 destination: IsolationPath::new(project_destination.to_string_lossy().into_owned())
                     .map_err(|error| refused(error.to_string()))?,
                 writable_descendant_mounts,
+                declared_placeholders,
             })
         } else {
             None
@@ -8205,6 +8220,37 @@ fn expected_mount_preparation_commitments(
         .map_err(|error| refused(format!("compile final-root mount commitments: {error}")))
 }
 
+/// The declared overlay placeholders of one launch beneath its project view.
+/// Only a daemon-declared project-realization mount may become one, and only
+/// at its own coordinate: its destination must equal the view destination
+/// joined with the declared relative path, exactly.
+fn overlay_placeholders_beneath_view(
+    mounts: &[IsolationReadOnlyMountAuthority],
+    project_destination: &Path,
+) -> Result<Vec<String>, EngineError> {
+    let mut declared = Vec::new();
+    for mount in mounts {
+        let Some(relative) = mount.overlay_placeholder() else {
+            continue;
+        };
+        if mount.scope() != IsolationReadOnlyMountScope::ProjectRealization
+            || mount.destination() != project_destination.join(relative)
+        {
+            return Err(refused(format!(
+                "declared overlay placeholder {relative} is not its mount's coordinate beneath the project view"
+            )));
+        }
+        declared.push(relative.to_owned());
+    }
+    declared.sort();
+    if declared.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(refused(
+            "declared overlay placeholders must be unique".to_string(),
+        ));
+    }
+    Ok(declared)
+}
+
 fn refused(reason: String) -> EngineError {
     EngineError::IsolationPolicyRefused { reason }
 }
@@ -8297,14 +8343,200 @@ fn relocate_sources_off_target_slots(
     Ok(())
 }
 
+/// Decode the adapter's typed placeholder refusal document, strictly. Empty
+/// output is no document. A document must be a `workspace_refused` refusal
+/// carrying exactly the closed reason and a canonical project-relative path;
+/// anything else is a protocol refusal, never a default.
+fn decode_workspace_placeholder_refusal(stdout: &str) -> Result<Option<EngineError>, EngineError> {
+    if stdout.trim().is_empty() {
+        return Ok(None);
+    }
+    let invalid = |why: &str| refused(format!("invalid workspace refusal document: {why}"));
+    let document: ryeos_isolation_protocol::LauncherRefusalDocument =
+        ryeos_isolation_protocol::from_json_str_strict(stdout)
+            .map_err(|_| invalid("not a refusal document"))?;
+    let diagnostic = document.refused;
+    if diagnostic.code != ryeos_isolation_protocol::IsolationDiagnosticCode::WorkspaceRefused {
+        return Err(invalid("not a workspace refusal"));
+    }
+    if diagnostic.details.len() != 2 {
+        return Err(invalid("details are not exactly the reason and the path"));
+    }
+    let reason = diagnostic
+        .details
+        .get(ryeos_isolation_protocol::PLACEHOLDER_REFUSAL_DETAIL)
+        .and_then(|name| lillux::LinuxOverlayPlaceholderReason::from_name(name))
+        .ok_or_else(|| invalid("missing or unknown placeholder reason"))?;
+    let path = diagnostic
+        .details
+        .get(ryeos_isolation_protocol::PLACEHOLDER_PATH_DETAIL)
+        .ok_or_else(|| invalid("missing placeholder path"))?;
+    ryeos_state::objects::validate_canonical_project_relative_path(path)
+        .map_err(|_| invalid("placeholder path is not canonical and project-relative"))?;
+    Ok(Some(EngineError::OverlayPlaceholderRefused {
+        reason,
+        path: path.clone(),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
+
+    fn refusal_document(details: &[(&str, &str)], code: &str) -> String {
+        let details: serde_json::Map<String, serde_json::Value> = details
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), serde_json::Value::from(*value)))
+            .collect();
+        serde_json::json!({"refused": {"code": code, "message": "m", "details": details}})
+            .to_string()
+    }
+
+    /// Every closed reason decodes to the typed refusal with its relative
+    /// path; anything else is a protocol refusal, never a default.
+    #[test]
+    fn a_workspace_placeholder_refusal_decodes_strictly() {
+        for reason in lillux::LinuxOverlayPlaceholderReason::ALL {
+            let document = refusal_document(
+                &[
+                    ("placeholder_refusal", reason.as_str()),
+                    ("path", ".ryeos/tools/x"),
+                ],
+                "workspace_refused",
+            );
+            match decode_workspace_placeholder_refusal(&document) {
+                Ok(Some(EngineError::OverlayPlaceholderRefused { reason: got, path })) => {
+                    assert_eq!(got, reason);
+                    assert_eq!(path, ".ryeos/tools/x");
+                }
+                other => panic!("{reason:?}: {other:?}"),
+            }
+        }
+        assert!(matches!(decode_workspace_placeholder_refusal(""), Ok(None)));
+        for (details, code) in [
+            (
+                vec![
+                    ("placeholder_refusal", "lower_counterpart"),
+                    ("path", ".ryeos/x"),
+                ],
+                "workspace_refused",
+            ),
+            (
+                vec![("placeholder_refusal", "lower_present")],
+                "workspace_refused",
+            ),
+            (vec![("path", ".ryeos/x")], "workspace_refused"),
+            (
+                vec![
+                    ("placeholder_refusal", "lower_present"),
+                    ("path", "/var/cache/x"),
+                ],
+                "workspace_refused",
+            ),
+            (
+                vec![("placeholder_refusal", "lower_present"), ("path", "../x")],
+                "workspace_refused",
+            ),
+            (
+                vec![
+                    ("placeholder_refusal", "lower_present"),
+                    ("path", ".ryeos/x"),
+                    ("extra", "y"),
+                ],
+                "workspace_refused",
+            ),
+            (
+                vec![
+                    ("placeholder_refusal", "lower_present"),
+                    ("path", ".ryeos/x"),
+                ],
+                "launch_refused",
+            ),
+        ] {
+            let document = refusal_document(&details, code);
+            assert!(
+                decode_workspace_placeholder_refusal(&document).is_err(),
+                "{document}"
+            );
+        }
+        let duplicated = r#"{"refused":{"code":"workspace_refused","message":"m","details":{"placeholder_refusal":"lower_present","placeholder_refusal":"lower_whiteout","path":".ryeos/x"}}}"#;
+        assert!(decode_workspace_placeholder_refusal(duplicated).is_err());
+    }
     use super::*;
     use ryeos_isolation_protocol::{
         InspectedArtifact, IsolationArtifactRole, IsolationBackendDeclaration,
         IsolationBackendSelection, IsolationCapability,
     };
     use std::collections::BTreeSet;
+
+    #[cfg(unix)]
+    #[test]
+    fn overlay_placeholder_must_be_its_mounts_coordinate_beneath_the_project_view() {
+        const RELATIVE: &str = ".ryeos/tools/ryeos/core/evaluate";
+        let source = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let plain = |destination: PathBuf| {
+            IsolationReadOnlyMountAuthority::new(
+                source.path().to_path_buf(),
+                destination,
+                lillux::PinnedDirectory::open(source.path())
+                    .unwrap()
+                    .unwrap()
+                    .inherited_descriptor_authority()
+                    .unwrap(),
+            )
+        };
+        let declared = |destination: PathBuf, relative: &str| {
+            plain(destination)
+                .declare_overlay_placeholder(relative.to_owned())
+                .unwrap()
+        };
+        assert_eq!(
+            overlay_placeholders_beneath_view(
+                &[
+                    declared(project.path().join(RELATIVE), RELATIVE),
+                    plain(project.path().join(".ryeos/tools/plain")),
+                ],
+                project.path(),
+            )
+            .unwrap(),
+            vec![RELATIVE.to_owned()]
+        );
+        // A shorter relative path is a suffix of the destination, so the
+        // mount accepts the declaration, but it is not the mount's own
+        // coordinate beneath the view: the plan builder refuses it.
+        let suffix = "tools/ryeos/core/evaluate";
+        let error = overlay_placeholders_beneath_view(
+            &[declared(project.path().join(RELATIVE), suffix)],
+            project.path(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains(suffix), "{error}");
+        // The same relative path below another root is not beneath this view.
+        assert!(
+            overlay_placeholders_beneath_view(
+                &[declared(elsewhere.path().join(RELATIVE), RELATIVE)],
+                project.path(),
+            )
+            .is_err()
+        );
+        // A declaration that names no part of the destination never forms.
+        assert!(
+            plain(project.path().join(RELATIVE))
+                .declare_overlay_placeholder(".ryeos/tools/other".to_owned())
+                .is_err()
+        );
+        assert!(
+            overlay_placeholders_beneath_view(
+                &[
+                    declared(project.path().join(RELATIVE), RELATIVE),
+                    declared(project.path().join(RELATIVE), RELATIVE),
+                ],
+                project.path(),
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn target_open_files_stays_the_request_narrowed_by_policy() {
@@ -8424,6 +8656,7 @@ mod tests {
             ],
             transfer_fd: Some(12),
             mount_identity: None,
+            declared_placeholders: Vec::new(),
         };
         let mut response = AdapterWorkspaceResponse {
             protocol: request.protocol,
@@ -12844,6 +13077,7 @@ mod tests {
             base_snapshot: &base_snapshot,
             project_path: &project,
             mount_identity,
+            declared_placeholders: &[],
         };
         assert!(
             runtime
