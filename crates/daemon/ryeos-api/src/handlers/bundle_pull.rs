@@ -145,6 +145,13 @@ pub enum PullRefusal {
          again"
     )]
     PublisherUnpinned { fingerprint: String },
+    #[error(
+        "trust_signer_retired: the bundle is signed by publisher fp:{fingerprint}, which this \
+         node has retired. A retired signer still verifies what this node already holds but \
+         admits nothing new. Ask the publisher for a publication signed by its active key, or \
+         pin that key with `ryeos trust pin --role publisher`"
+    )]
+    PublisherRetired { fingerprint: String },
 }
 
 impl PullRefusal {
@@ -166,6 +173,7 @@ impl PullRefusal {
             Self::FormatUnsupported { .. } => "publication_format_unsupported",
             Self::BlobMismatch(_) => "publication_blob_mismatch",
             Self::PublisherUnpinned { .. } => "publication_publisher_unpinned",
+            Self::PublisherRetired { .. } => "trust_signer_retired",
         }
     }
 
@@ -544,8 +552,9 @@ pub(crate) fn verify_publication_at(
     Ok(VerifiedPublication { served, manifest })
 }
 
-/// Step 4: the manifest's publisher is a signer this node already trusts.
-/// Scope and the rest of admission are left to the install's own preflight.
+/// Step 4: the manifest's publisher is a signer this node already trusts and
+/// has not retired. Scope and the rest of admission are left to the install's
+/// own preflight.
 /// The publisher's fingerprint as 64 hex digits, without any `fp:` prefix.
 pub(crate) fn publisher_fingerprint(manifest: &PublicationManifest) -> &str {
     manifest
@@ -825,6 +834,13 @@ pub(crate) fn check_publisher_pinned(
     manifest: &PublicationManifest,
 ) -> Result<(), PullRefusal> {
     let fingerprint = publisher_fingerprint(manifest);
+    // A pull is a new registration: a retired publisher verifies what the
+    // node already holds, but nothing it signs is admitted afresh.
+    if trust.is_retired(fingerprint) {
+        return Err(PullRefusal::PublisherRetired {
+            fingerprint: fingerprint.to_owned(),
+        });
+    }
     if trust
         .signers()
         .any(|signer| signer.fingerprint == fingerprint)

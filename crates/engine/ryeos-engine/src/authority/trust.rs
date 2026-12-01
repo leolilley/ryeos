@@ -741,6 +741,37 @@ impl TrustStore {
         self.signers.contains_key(fingerprint)
     }
 
+    /// Whether `fingerprint` has a registry record in `retired` status. A
+    /// retired signer still verifies items the node already holds, but a new
+    /// registration (install, staged apply, set update) must refuse it; see
+    /// [`TrustStore::refuse_retired_for_new_registration`].
+    pub fn is_retired(&self, fingerprint: &str) -> bool {
+        self.records
+            .get(fingerprint)
+            .is_some_and(|record| record.status == SignerStatus::Retired)
+    }
+
+    /// The typed refusal for admitting `path`, signed by `fingerprint`, into
+    /// a new registration: `Err(SignerRetired)` when the signer is retired,
+    /// `Ok(())` otherwise. Verification of what is already held does not call
+    /// this.
+    pub fn refuse_retired_for_new_registration(
+        &self,
+        fingerprint: &str,
+        path: &str,
+    ) -> Result<(), TrustError> {
+        match self.records.get(fingerprint) {
+            Some(record) if record.status == SignerStatus::Retired => {
+                Err(TrustError::SignerRetired {
+                    fingerprint: fingerprint.to_string(),
+                    label: record.label.clone(),
+                    path: path.to_string(),
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Look up a signer's verifying key. Revoked signers are absent.
     pub fn get(&self, fingerprint: &str) -> Option<&TrustedSigner> {
         self.signers.get(fingerprint)
@@ -2221,6 +2252,56 @@ mod tests {
         let (class, _) =
             verify_item_signature(&content, &header, &envelope, &store, &bundle_ctx()).unwrap();
         assert_eq!(class, TrustClass::Trusted);
+    }
+
+    #[test]
+    fn retired_publisher_is_refused_for_a_new_registration() {
+        let (_, active_vk, active_fp) = gen_key();
+        let (_, retired_vk, retired_fp) = gen_key3();
+        let (_, node_vk, node_fp) = gen_key2();
+        let store = TrustStore::from_registry(
+            node_vk,
+            vec![
+                publisher_record(&active_vk, SignerStatus::Active),
+                publisher_record(&retired_vk, SignerStatus::Retired),
+            ],
+        )
+        .unwrap();
+
+        assert!(store.is_retired(&retired_fp));
+        assert!(!store.is_retired(&active_fp));
+        assert!(!store.is_retired(&node_fp));
+        assert!(!store.is_retired("unknown"));
+
+        let error = store
+            .refuse_retired_for_new_registration(&retired_fp, ".ai/manifest.yaml")
+            .unwrap_err();
+        assert_eq!(error.code(), "trust_signer_retired");
+        let text = error.to_string();
+        assert!(text.starts_with("trust_signer_retired:"), "{text}");
+        assert!(text.contains(&retired_fp), "{text}");
+        assert!(text.contains(".ai/manifest.yaml"), "{text}");
+        store
+            .refuse_retired_for_new_registration(&active_fp, ".ai/manifest.yaml")
+            .unwrap();
+        store
+            .refuse_retired_for_new_registration(&node_fp, ".ai/manifest.yaml")
+            .unwrap();
+    }
+
+    #[test]
+    fn retired_publisher_still_verifies_an_installed_item() {
+        let (sk, vk, fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let store =
+            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
+                .unwrap();
+        assert!(store.is_retired(&fp));
+        let (content, envelope, header) = signed_with_header(&sk, &fp);
+        let (class, signer) =
+            verify_item_signature(&content, &header, &envelope, &store, &bundle_ctx()).unwrap();
+        assert_eq!(class, TrustClass::Trusted);
+        assert!(signer.is_some());
     }
 
     #[test]

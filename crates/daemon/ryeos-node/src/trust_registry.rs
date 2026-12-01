@@ -34,6 +34,7 @@ pub enum TrustChangeError {
     ScopeInvalid { reason: String },
     SuccessionInvalid { reason: String },
     AuthoringScopeRetired { fingerprint: String },
+    SuccessionFromPublicKey { fingerprint: String },
 }
 
 impl std::fmt::Display for TrustChangeError {
@@ -80,6 +81,13 @@ impl std::fmt::Display for TrustChangeError {
                  `ryeos trust scope {fingerprint}` with no scope flags to restore the \
                  authoring scope"
             ),
+            TrustChangeError::SuccessionFromPublicKey { fingerprint } => write!(
+                f,
+                "trust_succession_from_public_key: signer {fingerprint} is a key whose private \
+                 half is published, so anyone could have signed a succession statement from \
+                 it. Pin the intended key directly with `ryeos trust pin` and retire or revoke \
+                 {fingerprint}"
+            ),
         }
     }
 }
@@ -97,6 +105,7 @@ impl TrustChangeError {
             TrustChangeError::ScopeInvalid { .. } => "trust_scope_invalid",
             TrustChangeError::SuccessionInvalid { .. } => "trust_succession_invalid",
             TrustChangeError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
+            TrustChangeError::SuccessionFromPublicKey { .. } => "trust_succession_from_public_key",
         }
     }
 }
@@ -380,6 +389,12 @@ fn plan(
             })?;
             if old.status == SignerStatus::Revoked {
                 return Err(revoked(old));
+            }
+            if ryeos_engine::trust::is_known_public_key(&old.fingerprint) {
+                return Err(TrustChangeError::SuccessionFromPublicKey {
+                    fingerprint: old.fingerprint.clone(),
+                }
+                .into());
             }
             let parsed = SuccessionStatement::parse_and_verify(statement, old)
                 .map_err(|reason| TrustChangeError::SuccessionInvalid { reason })?;
@@ -845,6 +860,52 @@ mod tests {
         .unwrap();
         let store = TrustStore::load_node_registry(root.path()).unwrap();
         assert_eq!(store.signer(&fp).unwrap().status, SignerStatus::Retired);
+    }
+
+    #[test]
+    fn succeed_from_a_known_public_key_is_refused() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let public = ryeos_engine::test_support::dev_publisher_verifying_key();
+        let public_fp = ryeos_engine::trust::compute_fingerprint(&public);
+        assert!(ryeos_engine::trust::is_known_public_key(&public_fp));
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r1"),
+            &Change::Pin {
+                key: public,
+                label: "dev-publisher".into(),
+                role: SignerRole::Publisher,
+                scope: SignerScope::publisher_default(),
+            },
+        )
+        .unwrap();
+
+        // The statement is never read: the refusal comes first, because
+        // anyone holding the published private half could have signed it.
+        let error = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r2"),
+            &Change::Succeed {
+                old_fingerprint: public_fp.clone(),
+                statement: String::new(),
+            },
+        )
+        .unwrap_err();
+        let refusal = error
+            .downcast_ref::<TrustChangeError>()
+            .expect("typed trust change refusal");
+        assert_eq!(refusal.code(), "trust_succession_from_public_key");
+        assert!(error.to_string().contains(&public_fp), "{error:#}");
+
+        let store = TrustStore::load_node_registry(root.path()).unwrap();
+        assert_eq!(
+            store.signer(&public_fp).unwrap().status,
+            SignerStatus::Active,
+            "a refused succession leaves the old key as it was"
+        );
     }
 
     #[test]

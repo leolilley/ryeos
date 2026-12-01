@@ -157,3 +157,70 @@ pub fn validate_hook_plan_trust(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lillux::crypto::SigningKey;
+    use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
+
+    /// A node store holding one publisher record in `status`, and that
+    /// publisher's fingerprint.
+    fn node_store_with_contributor(status: SignerStatus) -> (TrustStore, String) {
+        let node = SigningKey::from_bytes(&[3; 32]).verifying_key();
+        let contributor = SigningKey::from_bytes(&[4; 32]).verifying_key();
+        let mut record = SignerRecord::new(
+            &contributor,
+            "contributor",
+            SignerRole::Publisher,
+            SignerScope::publisher_default(),
+            status,
+        );
+        record.event = "e".repeat(64);
+        let fingerprint = record.fingerprint.clone();
+        let store = TrustStore::from_registry(node, vec![record]).unwrap();
+        assert_eq!(store.signer(&fingerprint).unwrap().status, status);
+        (store, fingerprint)
+    }
+
+    #[test]
+    fn recovery_passes_with_a_retired_contributor() {
+        let (node, fingerprint) = node_store_with_contributor(SignerStatus::Retired);
+        assert!(node.is_retired(&fingerprint));
+        let project = TrustStore::empty();
+        let trust = CurrentTrust {
+            node: &node,
+            project: &project,
+        };
+        trust
+            .validate(
+                "admitted hook source",
+                ItemSpace::Bundle,
+                TrustClass::TrustedBundle,
+                Some(&fingerprint),
+            )
+            .expect("a retired signer still verifies what the node already holds");
+    }
+
+    #[test]
+    fn recovery_refuses_a_revoked_contributor_record() {
+        let (node, fingerprint) = node_store_with_contributor(SignerStatus::Revoked);
+        let project = TrustStore::empty();
+        let trust = CurrentTrust {
+            node: &node,
+            project: &project,
+        };
+        let error = trust
+            .validate(
+                "admitted hook source",
+                ItemSpace::Bundle,
+                TrustClass::TrustedBundle,
+                Some(&fingerprint),
+            )
+            .expect_err("a revoked signer verifies nothing");
+        assert!(
+            error.to_string().contains("no longer node-trusted"),
+            "{error:#}"
+        );
+    }
+}

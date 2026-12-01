@@ -75,6 +75,19 @@ pub fn node_public_identity_path(app_root: &Path) -> PathBuf {
         .join("public-identity.json")
 }
 
+// ── Known public keys ───────────────────────────────────────────────
+
+/// Fingerprints of keys whose private half is published (the repository's
+/// development publisher key). Anything one of them signs could have been
+/// signed by anyone, so a succession from one is refused and reported.
+pub const KNOWN_PUBLIC_KEYS: &[&str] =
+    &["741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"];
+
+/// Whether `fingerprint` names a key whose private half is published.
+pub fn is_known_public_key(fingerprint: &str) -> bool {
+    KNOWN_PUBLIC_KEYS.contains(&fingerprint)
+}
+
 // ── Typed refusals ──────────────────────────────────────────────────
 
 /// Every registry refusal carries a stable `code()`, names what was seen and
@@ -129,6 +142,17 @@ pub enum TrustError {
          pinned again, so pin a new key instead"
     )]
     SignerRevoked { fingerprint: String, label: String },
+
+    #[error(
+        "trust_signer_retired: {path} is signed by {fingerprint} ({label}), which is retired. \
+         A retired signer still verifies what this node already holds but admits nothing \
+         new. Re-sign with an active key, or pin the successor key with `ryeos trust pin`"
+    )]
+    SignerRetired {
+        fingerprint: String,
+        label: String,
+        path: String,
+    },
 
     #[error(
         "signer_out_of_scope: signer {fingerprint} ({label}) is pinned with scope {scope} \
@@ -200,6 +224,7 @@ impl TrustError {
             TrustError::RecordNameMismatch { .. } => "trust_record_name_mismatch",
             TrustError::RecordSchemaUnsupported { .. } => "trust_record_schema_unsupported",
             TrustError::SignerRevoked { .. } => "trust_signer_revoked",
+            TrustError::SignerRetired { .. } => "trust_signer_retired",
             TrustError::SignerOutOfScope { .. } => "signer_out_of_scope",
             TrustError::EventChainBroken { .. } => "trust_event_chain_broken",
             TrustError::NodeIdentityUnavailable { .. } => "trust_node_identity_unavailable",

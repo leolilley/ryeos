@@ -5440,12 +5440,6 @@ fn host_services_check(
 /// entries from before the cut), unscoped project-space signers other than the
 /// operator and the authoring key, and endorsements whose project this node
 /// neither has a registration for nor holds a head of.
-/// Fingerprints of keys whose private half is published (the repository's
-/// development publisher key). A succession from one of them could have been
-/// signed by anyone.
-const KNOWN_PUBLIC_KEYS: &[&str] =
-    &["741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"];
-
 fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doctor::CheckResult> {
     use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
     let node_key = match ryeos_engine::trust::load_node_verifying_key(app_root) {
@@ -5576,7 +5570,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
                 && event
                     .predecessor
                     .as_deref()
-                    .is_some_and(|predecessor| KNOWN_PUBLIC_KEYS.contains(&predecessor))
+                    .is_some_and(ryeos_engine::trust::is_known_public_key)
         })
         .map(|event| {
             serde_json::json!({
