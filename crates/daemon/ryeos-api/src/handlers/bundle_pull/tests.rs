@@ -424,6 +424,49 @@ fn an_untrusted_publisher_is_refused_with_the_pin_command() {
     assert!(check_publisher_pinned(&trust, &manifest, &publisher_public()).is_ok());
 }
 
+fn pinned_publisher_trust(namespaces: &[&str]) -> TrustStore {
+    let record = ryeos_engine::trust::SignerRecord::new(
+        &publisher_key().verifying_key(),
+        "publisher",
+        ryeos_engine::trust::SignerRole::Publisher,
+        ryeos_engine::trust::SignerScope::publisher_default()
+            .with_publisher_claims(namespaces, &[]),
+        ryeos_engine::trust::SignerStatus::Active,
+    );
+    let mut record = record;
+    record.event = "e".repeat(64);
+    TrustStore::from_registry(node_key().verifying_key(), vec![record]).unwrap()
+}
+
+#[test]
+fn a_bundle_outside_the_publishers_namespaces_is_refused_before_any_blob_moves() {
+    let trust = pinned_publisher_trust(&["other"]);
+    let manifest = manifest_for("demo", BODY);
+    let refusal = check_publisher_namespace(&trust, &manifest).unwrap_err();
+    assert_eq!(refusal.code(), "bundle_namespace_not_claimed");
+    let text = refusal.to_string();
+    assert!(
+        text.contains("`demo`") && text.contains(&publisher_fp()),
+        "{text}"
+    );
+    assert!(text.contains("--namespace <segment>"), "{text}");
+    assert!(check_publisher_namespace(&pinned_publisher_trust(&["demo"]), &manifest).is_ok());
+}
+
+#[test]
+fn the_pull_refusal_prints_the_claim_flags_as_placeholders_only() {
+    let trust = TrustStore::from_registry(node_key().verifying_key(), vec![]).unwrap();
+    let manifest = manifest_for("demo", BODY);
+    let text = check_publisher_pinned(&trust, &manifest, &publisher_public())
+        .unwrap_err()
+        .to_string();
+    assert!(text.contains("--namespace <segment>"), "{text}");
+    assert!(text.contains("--runtime-authority <kind>"), "{text}");
+    // The bundle's own name is data the publication delivered; it never
+    // fills a flag.
+    assert!(!text.contains("--namespace demo"), "{text}");
+}
+
 /// The delivered fingerprint is data: the command the refusal prints carries
 /// the key but only a placeholder for `--publisher`, so it does not run as
 /// printed. The CLI's own parser refuses the placeholder as a fingerprint.

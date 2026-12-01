@@ -25,9 +25,11 @@ use serde::{Deserialize, Serialize};
 use crate::contracts::ItemSpace;
 
 /// Schema identifier of one signer record.
-pub const SIGNER_RECORD_SCHEMA: &str = "ryeos/trust-signer/v2";
-/// The previous record schema, whose project entries were paths.
-pub const SIGNER_RECORD_SCHEMA_V1: &str = "ryeos/trust-signer/v1";
+///
+/// v3 adds the publisher bundle-space claims `scope.namespaces` and
+/// `scope.runtime_authority`. A record of any earlier schema is refused by
+/// name; there is no reader for it, and its signer is re-pinned.
+pub const SIGNER_RECORD_SCHEMA: &str = "ryeos/trust-signer/v3";
 /// Schema identifier of one key event.
 pub const TRUST_EVENT_SCHEMA: &str = "ryeos/trust-event/v1";
 /// Schema identifier of a succession statement.
@@ -318,6 +320,159 @@ pub struct SignerScope {
     /// when `spaces` contains `project`.
     #[serde(default)]
     pub projects: Vec<ProjectScopeEntry>,
+    /// Bundle-id first segments this signer may supply on this node. A
+    /// publisher pin names at least one; there is no wildcard. Empty admits
+    /// no bundle.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub namespaces: Vec<String>,
+    /// Runtime-authority mechanisms a bundle this signer supplies may
+    /// declare. Empty admits none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_authority: Vec<RuntimeAuthorityKind>,
+}
+
+/// A runtime-authority mechanism a bundle manifest may declare and a
+/// publisher pin may admit. A closed set: only mechanical implementations
+/// are listed here, never a bundle or a publisher.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeAuthorityKind {
+    RuntimeVault,
+    BundleEvents,
+    StateHome,
+}
+
+impl RuntimeAuthorityKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RuntimeAuthorityKind::RuntimeVault => "runtime_vault",
+            RuntimeAuthorityKind::BundleEvents => "bundle_events",
+            RuntimeAuthorityKind::StateHome => "state_home",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "runtime_vault" => Some(RuntimeAuthorityKind::RuntimeVault),
+            "bundle_events" => Some(RuntimeAuthorityKind::BundleEvents),
+            "state_home" => Some(RuntimeAuthorityKind::StateHome),
+            _ => None,
+        }
+    }
+}
+
+/// Whether `segment` is a valid bundle-id segment: 1 to 64 characters of
+/// lowercase letters, digits, underscore or hyphen. Never a wildcard.
+pub fn validate_bundle_segment(segment: &str) -> Result<(), String> {
+    if segment.is_empty() || segment.len() > 64 {
+        return Err(format!("namespace `{segment}` must be 1 to 64 characters"));
+    }
+    if !segment
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+    {
+        return Err(format!(
+            "namespace `{segment}` must contain only lowercase letters, digits, underscore or hyphen"
+        ));
+    }
+    Ok(())
+}
+
+/// The first segment of a bundle id: the text before the first `/`. A bundle
+/// id with no `/` is its own first segment.
+pub fn bundle_first_segment(bundle_id: &str) -> &str {
+    bundle_id.split('/').next().unwrap_or(bundle_id)
+}
+
+/// Why a bundle is not admitted under its signing publisher's pin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BundleAdmissionRefusal {
+    /// The bundle id's first segment is not among the pin's namespaces.
+    NamespaceNotClaimed { segment: String },
+    /// The manifest declares runtime-authority kinds the pin does not admit.
+    RuntimeAuthorityNotAdmitted { kinds: Vec<RuntimeAuthorityKind> },
+}
+
+impl BundleAdmissionRefusal {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NamespaceNotClaimed { .. } => "bundle_namespace_not_claimed",
+            Self::RuntimeAuthorityNotAdmitted { .. } => "bundle_runtime_authority_not_admitted",
+        }
+    }
+
+    /// The refusal as an operator reads it, naming the signing publisher
+    /// (`publisher`, a fingerprint) and the cure. The segment and kinds are
+    /// what the bundle declared, shown as data: the cure's flags are
+    /// placeholders the operator fills from their own decision.
+    pub fn message(&self, bundle_id: &str, publisher: &str) -> String {
+        match self {
+            Self::NamespaceNotClaimed { segment } => format!(
+                "bundle_namespace_not_claimed: bundle `{bundle_id}` names the first segment                  `{segment}`, which publisher {publisher} has not been pinned to supply on this                  node. Nothing was installed. If you trust that publisher with a segment you                  have chosen, widen its pin with `ryeos trust scope {publisher}                  --namespace <segment>` (give every segment it should keep)"
+            ),
+            Self::RuntimeAuthorityNotAdmitted { kinds } => {
+                let named = kinds
+                    .iter()
+                    .map(|kind| kind.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "bundle_runtime_authority_not_admitted: bundle `{bundle_id}` declares runtime                      authority [{named}], which publisher {publisher} is not pinned to supply on                      this node. Nothing was installed. If you trust that publisher with it, widen                      its pin with `ryeos trust scope {publisher} --runtime-authority <kind>`                      (give every kind it should keep)"
+                )
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for BundleAdmissionRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NamespaceNotClaimed { segment } => write!(
+                f,
+                "bundle_namespace_not_claimed: the first segment `{segment}` is not in the                  publisher's pinned namespaces"
+            ),
+            Self::RuntimeAuthorityNotAdmitted { kinds } => write!(
+                f,
+                "bundle_runtime_authority_not_admitted: [{}] is not in the publisher's pinned                  runtime authority",
+                kinds
+                    .iter()
+                    .map(|kind| kind.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BundleAdmissionRefusal {}
+
+/// The one decision every bundle install path takes: whether a bundle whose
+/// signing publisher holds `scope` may be installed. The bundle's first id
+/// segment must be one of the pin's `namespaces`, and every runtime-authority
+/// kind its signed manifest declares must be in the pin's `runtime_authority`.
+/// An empty pin admits nothing.
+pub fn admit_bundle_under_pin(
+    scope: &SignerScope,
+    bundle_id: &str,
+    declared_kinds: &[RuntimeAuthorityKind],
+) -> Result<(), BundleAdmissionRefusal> {
+    let segment = bundle_first_segment(bundle_id);
+    if !scope.namespaces.iter().any(|claimed| claimed == segment) {
+        return Err(BundleAdmissionRefusal::NamespaceNotClaimed {
+            segment: segment.to_owned(),
+        });
+    }
+    let mut missing: Vec<RuntimeAuthorityKind> = declared_kinds
+        .iter()
+        .copied()
+        .filter(|kind| !scope.runtime_authority.contains(kind))
+        .collect();
+    missing.sort();
+    missing.dedup();
+    if !missing.is_empty() {
+        return Err(BundleAdmissionRefusal::RuntimeAuthorityNotAdmitted { kinds: missing });
+    }
+    Ok(())
 }
 
 /// One project a scoped signer may sign for.
@@ -393,13 +548,32 @@ impl std::fmt::Display for ProjectScopeEntry {
 }
 
 impl SignerScope {
-    /// Default scope of a publisher: bundle space, every kind.
+    /// The base of a publisher pin: bundle space, every kind, and no claims.
+    /// It admits no bundle until the operator's pin fills in `namespaces`
+    /// (and `runtime_authority`, when the publisher's bundles need it).
     pub fn publisher_default() -> Self {
         Self {
             spaces: vec![SignerSpace::Bundle],
             kinds: vec![ALL_KINDS.to_string()],
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: Vec::new(),
         }
+    }
+
+    /// This scope with the publisher claims `namespaces` and
+    /// `runtime_authority`.
+    pub fn with_publisher_claims(
+        mut self,
+        namespaces: &[&str],
+        runtime_authority: &[RuntimeAuthorityKind],
+    ) -> Self {
+        self.namespaces = namespaces
+            .iter()
+            .map(|segment| (*segment).to_owned())
+            .collect();
+        self.runtime_authority = runtime_authority.to_vec();
+        self
     }
 
     /// Default scope of the operator: project and node space, every kind.
@@ -408,6 +582,8 @@ impl SignerScope {
             spaces: vec![SignerSpace::Project, SignerSpace::Node],
             kinds: vec![ALL_KINDS.to_string()],
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: Vec::new(),
         }
     }
 
@@ -419,16 +595,20 @@ impl SignerScope {
             spaces: vec![SignerSpace::Project],
             kinds: Vec::new(),
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: Vec::new(),
         }
     }
 
-    /// Every space and kind. For fixtures that stand in for a fully
-    /// trusted signer; never a production default.
+    /// Every space and kind, and no bundle claims. For fixtures that stand
+    /// in for a fully trusted signer; never a production default.
     pub fn everywhere() -> Self {
         Self {
             spaces: vec![SignerSpace::Bundle, SignerSpace::Project, SignerSpace::Node],
             kinds: vec![ALL_KINDS.to_string()],
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: Vec::new(),
         }
     }
 
@@ -479,6 +659,18 @@ impl SignerScope {
                 .join(",");
             out.push_str(&format!(", projects: [{projects}]"));
         }
+        if !self.namespaces.is_empty() {
+            out.push_str(&format!(", namespaces: [{}]", self.namespaces.join(",")));
+        }
+        if !self.runtime_authority.is_empty() {
+            let kinds = self
+                .runtime_authority
+                .iter()
+                .map(|kind| kind.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            out.push_str(&format!(", runtime_authority: [{kinds}]"));
+        }
         out.push('}');
         out
     }
@@ -508,6 +700,35 @@ impl SignerScope {
             if !seen_projects.insert(project) {
                 return Err(format!("scope.projects lists `{project}` twice"));
             }
+        }
+        let mut seen_namespaces = std::collections::BTreeSet::new();
+        for namespace in &self.namespaces {
+            validate_bundle_segment(namespace).map_err(|reason| format!("scope.{reason}"))?;
+            if !seen_namespaces.insert(namespace.as_str()) {
+                return Err(format!("scope.namespaces lists `{namespace}` twice"));
+            }
+        }
+        let mut seen_kinds = std::collections::BTreeSet::new();
+        for kind in &self.runtime_authority {
+            if !seen_kinds.insert(*kind) {
+                return Err(format!(
+                    "scope.runtime_authority lists `{}` twice",
+                    kind.as_str()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Structural validity of a publisher pin: [`Self::validate`] and at
+    /// least one namespace. Every writer of a publisher record calls this.
+    pub fn validate_publisher(&self) -> Result<(), String> {
+        self.validate()?;
+        if self.namespaces.is_empty() {
+            return Err(
+                "a publisher pin names at least one namespace (the bundle-id first segments it                  may supply); pass --namespace <segment>"
+                    .to_string(),
+            );
         }
         Ok(())
     }
@@ -750,17 +971,7 @@ pub fn parse_signer_record(
         .and_then(|s| s.as_str())
         .unwrap_or("")
         .to_string();
-    // A v1 record with no project entries means exactly what a v2 one does
-    // (unscoped), so it reads unchanged. A v1 record that lists project entries
-    // names paths, which are no longer a scope: it is refused by name until
-    // the operator re-scopes it.
-    let v1_without_projects = schema == SIGNER_RECORD_SCHEMA_V1
-        && value
-            .get("scope")
-            .and_then(|scope| scope.get("projects"))
-            .and_then(|projects| projects.as_sequence())
-            .is_none_or(|projects| projects.is_empty());
-    if schema != SIGNER_RECORD_SCHEMA && !v1_without_projects {
+    if schema != SIGNER_RECORD_SCHEMA {
         return Err(TrustError::RecordSchemaUnsupported {
             path: path.to_path_buf(),
             seen: schema,

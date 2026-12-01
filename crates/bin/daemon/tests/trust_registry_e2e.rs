@@ -126,9 +126,12 @@ impl StoppedNode {
         spaces: &[&str],
         projects: &[&str],
     ) -> anyhow::Result<Value> {
+        // A publisher pin names the namespaces it may supply; no other role
+        // carries a claim.
+        let namespaces: &[&str] = if role == "publisher" { &["demo"] } else { &[] };
         self.try_apply(
             "node.trust.pin",
-            json!({ "role": role, "expected_fingerprint": fingerprint(key), "spaces": spaces, "kinds": [], "projects": projects }),
+            json!({ "role": role, "expected_fingerprint": fingerprint(key), "spaces": spaces, "kinds": [], "projects": projects, "namespaces": namespaces }),
             &[("signer", trust_document(key).into_bytes())],
         )
     }

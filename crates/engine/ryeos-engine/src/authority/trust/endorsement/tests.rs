@@ -48,6 +48,8 @@ fn record(key: &SigningKey, role: SignerRole, status: SignerStatus) -> SignerRec
             spaces: vec![crate::authority::trust::SignerSpace::Project],
             kinds: vec!["*".to_owned()],
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: Vec::new(),
         },
         SignerRole::Publisher => SignerScope::publisher_default(),
     };

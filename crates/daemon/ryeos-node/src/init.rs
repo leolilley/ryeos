@@ -891,12 +891,17 @@ fn run_init_under_lock_on_storage(
     // in the node-signed registry until the node key is created below. They
     // verify the selected profile from memory until then.
     let official_publisher_vk = decode_official_publisher_pubkey()?;
+    // What the official publisher may supply comes from the seed document in
+    // the source root, never from this binary; a trust file an operator hands
+    // init carries its own claims in the same format.
+    let official_scope = read_official_publisher_scope(&opts.source_dir)?;
     let mut publisher_pins = vec![(official_publisher_vk, "ryeos-official".to_owned())];
+    let mut publisher_scopes = vec![official_scope];
     for trust_file in &opts.trust_files {
-        publisher_pins.push(
-            read_trust_file(trust_file)
-                .with_context(|| format!("read trust file {}", trust_file.display()))?,
-        );
+        let (key, owner, scope) = read_trust_file(trust_file)
+            .with_context(|| format!("read trust file {}", trust_file.display()))?;
+        publisher_pins.push((key, owner));
+        publisher_scopes.push(scope);
     }
     let existing_registry = load_existing_registry(&opts.app_root)?;
     if let Some(registry) = existing_registry.as_ref() {
@@ -1017,12 +1022,13 @@ fn run_init_under_lock_on_storage(
         ryeos_engine::trust::SignerScope,
     )> = publisher_pins
         .iter()
-        .map(|(key, label)| {
+        .zip(publisher_scopes)
+        .map(|((key, label), scope)| {
             (
                 *key,
                 label.clone(),
                 ryeos_engine::trust::SignerRole::Publisher,
-                ryeos_engine::trust::SignerScope::publisher_default(),
+                scope,
             )
         })
         .collect();
@@ -1190,6 +1196,11 @@ fn run_init_under_lock_on_storage(
         order = ?plan.install_order,
         "installation order determined"
     );
+
+    // Every bundle init is about to install must sit inside the pin of the
+    // publisher that signed it. This runs even when `skip_preflight` skips
+    // candidate verification, so no seed bundle bypasses the gate.
+    admit_source_bundles_under_pins(&discovered, &seed_trust_store)?;
 
     // Prove the complete source generation can become the next immutable
     // runtime before the first installed bundle is touched. This privileged
@@ -2836,14 +2847,77 @@ fn decode_official_publisher_pubkey() -> Result<VerifyingKey> {
     Ok(vk)
 }
 
-/// Parse a `PUBLISHER_TRUST.toml` into its key and owner label.
-fn read_trust_file(trust_file: &Path) -> Result<(VerifyingKey, String)> {
+/// File name, below `<source>/.ai/`, of the seed trust document for the
+/// official publisher: a `PUBLISHER_TRUST.toml`-format document whose
+/// `namespaces` and `runtime_authority` are the official publisher's pin.
+pub const OFFICIAL_PUBLISHER_SEED_FILE: &str = "OFFICIAL_PUBLISHER_TRUST.toml";
+
+/// The official publisher's pin scope, read from the seed document in the
+/// source root. The document must name the official key's fingerprint and at
+/// least one namespace; nothing is defaulted when it is missing.
+fn read_official_publisher_scope(source_dir: &Path) -> Result<ryeos_engine::trust::SignerScope> {
+    let path = source_dir
+        .join(ryeos_engine::AI_DIR)
+        .join(OFFICIAL_PUBLISHER_SEED_FILE);
+    let content = fs::read_to_string(&path).with_context(|| {
+        format!(
+            "official_publisher_seed_missing: read the seed trust document {}; it states which \
+             namespaces and runtime authority the official publisher may supply on this node",
+            path.display()
+        )
+    })?;
+    let doc = ryeos_engine::trust::PublisherTrustDoc::parse(&content)
+        .map_err(|e| anyhow!("official publisher seed {}: {e}", path.display()))?;
+    ensure!(
+        doc.fingerprint == OFFICIAL_PUBLISHER_FP,
+        "official publisher seed {} names fingerprint {}, not the official publisher {}",
+        path.display(),
+        doc.fingerprint,
+        OFFICIAL_PUBLISHER_FP
+    );
+    doc.requested_publisher_scope()
+        .map_err(|reason| anyhow!("official publisher seed {}: {reason}", path.display()))
+}
+
+/// Refuse the seed install when a source bundle's signed manifest is not
+/// admitted by the pin of the publisher that signed it.
+fn admit_source_bundles_under_pins(
+    discovered: &[(String, PathBuf)],
+    trust: &TrustStore,
+) -> Result<()> {
+    for (name, source_path) in discovered {
+        let verified = ryeos_bundle::manifest::load_verified_manifest(
+            &source_path.join(ryeos_engine::AI_DIR),
+            name,
+            trust,
+        )
+        .with_context(|| format!("verify the signed manifest of seed bundle `{name}`"))?;
+        ryeos_bundle::manifest::admit_manifest_under_pin(
+            trust,
+            &verified.signer_fingerprint,
+            &verified.manifest,
+        )?;
+    }
+    Ok(())
+}
+
+/// Parse a `PUBLISHER_TRUST.toml` into its key, owner label and the publisher
+/// pin scope its claims describe.
+fn read_trust_file(
+    trust_file: &Path,
+) -> Result<(VerifyingKey, String, ryeos_engine::trust::SignerScope)> {
     let content = fs::read_to_string(trust_file)
         .with_context(|| format!("read trust file {}", trust_file.display()))?;
     let doc =
         ryeos_engine::trust::PublisherTrustDoc::parse(&content).map_err(|e| anyhow!("{e}"))?;
     let vk = doc.decode_verifying_key().map_err(|e| anyhow!("{e}"))?;
-    Ok((vk, doc.owner))
+    let scope = doc.requested_publisher_scope().map_err(|reason| {
+        anyhow!(
+            "trust file {}: {reason}; list the namespaces the publisher may supply",
+            trust_file.display()
+        )
+    })?;
+    Ok((vk, doc.owner, scope))
 }
 
 /// The registry of an already-initialized node, or `None` for a fresh one
@@ -3404,6 +3478,128 @@ mod tests {
         assert!(digest.is_none());
         assert_eq!(first.verifying_key(), reloaded.verifying_key());
         assert_eq!(original, fs::read(&first_path).expect("read preserved key"));
+    }
+
+    fn seed_source(document: Option<&str>) -> tempfile::TempDir {
+        let source = tempfile::tempdir().unwrap();
+        let ai = source.path().join(ryeos_engine::AI_DIR);
+        fs::create_dir_all(&ai).unwrap();
+        if let Some(text) = document {
+            fs::write(ai.join(OFFICIAL_PUBLISHER_SEED_FILE), text).unwrap();
+        }
+        source
+    }
+
+    fn official_seed_text(extra: &str) -> String {
+        format!(
+            "public_key = \"ed25519:{}\"\nfingerprint = \"{OFFICIAL_PUBLISHER_FP}\"\nowner = \"ryeos-official\"\n{extra}",
+            official_publisher_pubkey_b64()
+        )
+    }
+
+    #[test]
+    fn the_official_publishers_pin_comes_from_the_seed_document() {
+        let source = seed_source(Some(&official_seed_text(
+            "namespaces = [\"seed-one\", \"seed-two\"]\nruntime_authority = [\"state_home\"]\n",
+        )));
+        let scope = read_official_publisher_scope(source.path()).unwrap();
+        assert_eq!(scope.namespaces, vec!["seed-one", "seed-two"]);
+        assert_eq!(
+            scope.runtime_authority,
+            vec![ryeos_engine::trust::RuntimeAuthorityKind::StateHome]
+        );
+        assert_eq!(scope.spaces, vec![ryeos_engine::trust::SignerSpace::Bundle]);
+    }
+
+    #[test]
+    fn a_seed_without_namespaces_or_with_the_wrong_key_pins_nothing() {
+        let missing = seed_source(None);
+        let error = format!(
+            "{:#}",
+            read_official_publisher_scope(missing.path()).unwrap_err()
+        );
+        assert!(error.contains("official_publisher_seed_missing"), "{error}");
+
+        let empty = seed_source(Some(&official_seed_text("")));
+        let error = format!(
+            "{:#}",
+            read_official_publisher_scope(empty.path()).unwrap_err()
+        );
+        assert!(error.contains("namespace"), "{error}");
+
+        let other = SigningKey::from_bytes(&[5u8; 32]).verifying_key();
+        let wrong = seed_source(Some(&format!(
+            "public_key = \"ed25519:{}\"\nfingerprint = \"{}\"\nowner = \"x\"\nnamespaces = [\"a\"]\n",
+            base64::engine::general_purpose::STANDARD.encode(other.as_bytes()),
+            compute_fingerprint(&other)
+        )));
+        let error = format!(
+            "{:#}",
+            read_official_publisher_scope(wrong.path()).unwrap_err()
+        );
+        assert!(error.contains("not the official publisher"), "{error}");
+    }
+
+    #[test]
+    fn a_trust_file_pins_the_claims_it_carries_and_none_when_it_carries_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = SigningKey::from_bytes(&[6u8; 32]).verifying_key();
+        let mut doc = ryeos_engine::trust::PublisherTrustDoc {
+            public_key: format!(
+                "ed25519:{}",
+                base64::engine::general_purpose::STANDARD.encode(key.as_bytes())
+            ),
+            fingerprint: compute_fingerprint(&key),
+            owner: "file-publisher".into(),
+            namespaces: vec!["file-ns".into()],
+            runtime_authority: Vec::new(),
+        };
+        let path = dir.path().join("trust.toml");
+        fs::write(&path, doc.to_toml()).unwrap();
+        let (_, owner, scope) = read_trust_file(&path).unwrap();
+        assert_eq!(owner, "file-publisher");
+        assert_eq!(scope.namespaces, vec!["file-ns"]);
+        doc.namespaces.clear();
+        fs::write(&path, doc.to_toml()).unwrap();
+        assert!(read_trust_file(&path).is_err());
+    }
+
+    #[test]
+    fn the_seed_install_refuses_a_bundle_outside_its_publishers_pin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app_root = tmp.path().join("app");
+        fs::create_dir_all(&app_root).unwrap();
+        let publisher = SigningKey::from_bytes(&[8u8; 32]);
+        ryeos_engine::test_support::pin_signer(
+            &app_root,
+            &publisher.verifying_key(),
+            "seed-publisher",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope::publisher_default()
+                .with_publisher_claims(&["claimed"], &[]),
+        );
+        let bundle = |name: &str| {
+            let root = tmp.path().join("source").join(name);
+            fs::create_dir_all(root.join(".ai")).unwrap();
+            let body = format!(
+                "name: {name}\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n"
+            );
+            fs::write(
+                root.join(".ai/manifest.yaml"),
+                lillux::signature::sign_content(&body, &publisher, "#", None),
+            )
+            .unwrap();
+            (name.to_owned(), root)
+        };
+        let trust = TrustStore::load_node_registry(&app_root).unwrap();
+        admit_source_bundles_under_pins(&[bundle("claimed")], &trust).unwrap();
+        let error = format!(
+            "{:#}",
+            admit_source_bundles_under_pins(&[bundle("claimed"), bundle("unclaimed")], &trust)
+                .unwrap_err()
+        );
+        assert!(error.contains("bundle_namespace_not_claimed"), "{error}");
+        assert!(error.contains("`unclaimed`"), "{error}");
     }
 
     #[test]
@@ -4099,7 +4295,7 @@ mod tests {
         assert_eq!(official.role, ryeos_engine::trust::SignerRole::Publisher);
         assert_eq!(
             official.scope,
-            ryeos_engine::trust::SignerScope::publisher_default()
+            read_official_publisher_scope(&workspace_root().join("bundles")).unwrap()
         );
         let node_fp = registry.node_fingerprint().expect("node root");
         assert!(

@@ -297,6 +297,14 @@ pub(crate) async fn stage_entries<S: BlobSource>(
             "the staged bundle's signed manifest does not verify: {error:#}"
         )))
     })?;
+    // The publisher that signed the manifest must be pinned for this bundle's
+    // namespace and the runtime authority it declares; apply checks again.
+    ryeos_bundle::manifest::admit_manifest_under_pin(
+        &state.engine.node_trust_store,
+        &verified_manifest.signer_fingerprint,
+        &verified_manifest.manifest,
+    )
+    .map_err(|error| stage_refusal(staging::StagingRefusal::Invalid(format!("{error:#}"))))?;
     let declared = staging::DeclaredFacets {
         provides_kinds: verified_manifest.manifest.provides_kinds.clone(),
         requires_kinds: verified_manifest.manifest.requires_kinds.clone(),

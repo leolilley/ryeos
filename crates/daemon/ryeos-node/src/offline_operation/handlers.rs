@@ -599,6 +599,14 @@ pub struct TrustPinArguments {
     pub kinds: Vec<String>,
     #[serde(default)]
     pub projects: Vec<String>,
+    /// Bundle-id first segments a publisher pin may supply. Required for the
+    /// publisher role; only what the operator passed, never read from the
+    /// signer document.
+    #[serde(default)]
+    pub namespaces: Vec<String>,
+    /// Runtime-authority mechanisms a publisher pin may admit.
+    #[serde(default)]
+    pub runtime_authority: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -609,6 +617,10 @@ pub struct TrustScopeArguments {
     pub kinds: Vec<String>,
     #[serde(default)]
     pub projects: Vec<String>,
+    #[serde(default)]
+    pub namespaces: Vec<String>,
+    #[serde(default)]
+    pub runtime_authority: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -628,6 +640,8 @@ fn trust_scope(
     spaces: &[String],
     kinds: &[String],
     projects: &[String],
+    namespaces: &[String],
+    runtime_authority: &[String],
 ) -> Result<ryeos_engine::trust::SignerScope> {
     use ryeos_engine::trust::{SignerRole, SignerScope, SignerSpace};
     let mut scope = match role {
@@ -638,6 +652,8 @@ fn trust_scope(
             spaces: vec![SignerSpace::Project],
             kinds: vec![ryeos_engine::trust::ALL_KINDS.to_string()],
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: Vec::new(),
         },
     };
     if !spaces.is_empty() {
@@ -654,10 +670,35 @@ fn trust_scope(
         scope.kinds = kinds.to_vec();
     }
     scope.projects = trust_scope_projects(projects)?;
-    scope
-        .validate()
-        .map_err(|reason| anyhow::anyhow!("trust_scope_invalid: {reason}"))?;
+    scope.namespaces = namespaces.to_vec();
+    scope.runtime_authority = trust_scope_runtime_authority(runtime_authority)?;
+    let checked = if role == SignerRole::Publisher {
+        scope.validate_publisher()
+    } else if namespaces.is_empty() && runtime_authority.is_empty() {
+        scope.validate()
+    } else {
+        Err("namespaces and runtime authority are claims of a publisher pin".to_string())
+    };
+    checked.map_err(|reason| anyhow::anyhow!("trust_scope_invalid: {reason}"))?;
     Ok(scope)
+}
+
+/// Parse runtime-authority kinds from the closed set; anything else is
+/// refused by name.
+fn trust_scope_runtime_authority(
+    kinds: &[String],
+) -> Result<Vec<ryeos_engine::trust::RuntimeAuthorityKind>> {
+    kinds
+        .iter()
+        .map(|kind| {
+            ryeos_engine::trust::RuntimeAuthorityKind::parse(kind).with_context(|| {
+                format!(
+                    "trust_scope_invalid: `{kind}` is not a runtime authority kind \
+                     (runtime_vault, bundle_events, state_home)"
+                )
+            })
+        })
+        .collect()
 }
 
 /// Parse project scope entries: `pid:v1:<owner>/<name>` or `own:<name>`. A path
@@ -679,9 +720,15 @@ fn validate_trust_scope_lists(
     spaces: &[String],
     kinds: &[String],
     projects: &[String],
+    namespaces: &[String],
+    runtime_authority: &[String],
 ) -> Result<()> {
     ensure!(
-        spaces.len() <= 3 && kinds.len() <= 64 && projects.len() <= 256,
+        spaces.len() <= 3
+            && kinds.len() <= 64
+            && projects.len() <= 256
+            && namespaces.len() <= 256
+            && runtime_authority.len() <= 8,
         "scope lists are too long"
     );
     Ok(())
@@ -695,8 +742,22 @@ impl TrustPinArguments {
             is_digest(&self.expected_fingerprint),
             "expected_fingerprint is not 64 lowercase hex digits"
         );
-        validate_trust_scope_lists(&self.spaces, &self.kinds, &self.projects)?;
-        trust_scope(role, &self.spaces, &self.kinds, &self.projects).map(|_| ())
+        validate_trust_scope_lists(
+            &self.spaces,
+            &self.kinds,
+            &self.projects,
+            &self.namespaces,
+            &self.runtime_authority,
+        )?;
+        trust_scope(
+            role,
+            &self.spaces,
+            &self.kinds,
+            &self.projects,
+            &self.namespaces,
+            &self.runtime_authority,
+        )
+        .map(|_| ())
     }
 }
 
@@ -707,7 +768,13 @@ pub const TRUST_PIN_FINGERPRINT_MISMATCH: &str = "trust_pin_fingerprint_mismatch
 impl TrustScopeArguments {
     pub fn validate(&self) -> Result<()> {
         ensure!(is_digest(&self.fingerprint), "fingerprint is not a digest");
-        validate_trust_scope_lists(&self.spaces, &self.kinds, &self.projects)?;
+        validate_trust_scope_lists(
+            &self.spaces,
+            &self.kinds,
+            &self.projects,
+            &self.namespaces,
+            &self.runtime_authority,
+        )?;
         let scope = ryeos_engine::trust::SignerScope {
             spaces: self
                 .spaces
@@ -719,6 +786,8 @@ impl TrustScopeArguments {
                 .collect::<Result<_>>()?,
             kinds: self.kinds.clone(),
             projects: trust_scope_projects(&self.projects)?,
+            namespaces: self.namespaces.clone(),
+            runtime_authority: trust_scope_runtime_authority(&self.runtime_authority)?,
         };
         scope
             .validate()
@@ -771,6 +840,8 @@ pub(super) fn trust_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
         &arguments.spaces,
         &arguments.kinds,
         &arguments.projects,
+        &arguments.namespaces,
+        &arguments.runtime_authority,
     )?;
     let doc = ryeos_engine::trust::PublisherTrustDoc::parse(utf8(
         ctx.inputs.require("signer")?,
@@ -812,6 +883,8 @@ pub(super) fn trust_scope_change(ctx: &HandlerContext<'_>) -> Result<Value> {
             .collect::<Result<_>>()?,
         kinds: arguments.kinds,
         projects: trust_scope_projects(&arguments.projects)?,
+        namespaces: arguments.namespaces,
+        runtime_authority: trust_scope_runtime_authority(&arguments.runtime_authority)?,
     };
     run_trust_change(
         ctx,

@@ -5599,19 +5599,6 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
             }),
         )
     });
-    let v1_records: Vec<&str> = records
-        .iter()
-        .filter(|record| record.schema == ryeos_engine::trust::SIGNER_RECORD_SCHEMA_V1)
-        .map(|record| record.fingerprint.as_str())
-        .collect();
-    rows.push(check(
-        "signer_records_v1",
-        if v1_records.is_empty() { OK } else { WARN },
-        serde_json::json!({
-            "records": v1_records,
-            "note": "pre-cut records with no project entries read unchanged; each is rewritten as v2 the next time it changes, and the v1 reader goes at the next signer-record schema change",
-        }),
-    ));
     let registrations =
         ryeos_node::project_registry::load_registrations(app_root, &node_key).unwrap_or_default();
     let refs_root = ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf())

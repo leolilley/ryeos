@@ -455,6 +455,8 @@ async fn queue_pin(b: &DaemonHarness, publisher: &SigningKey, expected: &str) ->
         ),
         fingerprint: expected.to_owned(),
         owner: "unpinned-demo publisher".to_owned(),
+        namespaces: Vec::new(),
+        runtime_authority: Vec::new(),
     }
     .to_toml()
     .into_bytes();
@@ -472,6 +474,8 @@ async fn queue_pin(b: &DaemonHarness, publisher: &SigningKey, expected: &str) ->
                     spaces: Vec::new(),
                     kinds: Vec::new(),
                     projects: Vec::new(),
+                    namespaces: vec![UNPINNED_BUNDLE.to_owned()],
+                    runtime_authority: Vec::new(),
                 },
             )
             .expect("arguments"),

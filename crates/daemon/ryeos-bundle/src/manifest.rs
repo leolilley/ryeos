@@ -508,6 +508,31 @@ pub fn verify_retained_manifest_bytes(
     })
 }
 
+/// Admit a verified bundle manifest under the pin of the publisher that
+/// signed it. This is the single bridge from a verified manifest to the
+/// engine's `admit_bundle_under_pin`: every install path reaches it through
+/// the manifest check install preflight runs. A signer with no registry
+/// record (the node root) holds no pin and supplies no bundle.
+pub fn admit_manifest_under_pin(
+    trust_store: &TrustStore,
+    signer_fingerprint: &str,
+    manifest: &BundleManifest,
+) -> Result<()> {
+    let record = trust_store.signer(signer_fingerprint).ok_or_else(|| {
+        anyhow::anyhow!(
+            "bundle_namespace_not_claimed: bundle `{}` is signed by {signer_fingerprint}, which \
+             holds no publisher pin on this node. Nothing was installed",
+            manifest.name
+        )
+    })?;
+    ryeos_engine::trust::admit_bundle_under_pin(
+        &record.scope,
+        &manifest.name,
+        &manifest.runtime_authority.declared_pin_kinds(),
+    )
+    .map_err(|refusal| anyhow::anyhow!(refusal.message(&manifest.name, signer_fingerprint)))
+}
+
 pub fn load_verified_manifest(
     ai_dir: &Path,
     expected_name: &str,

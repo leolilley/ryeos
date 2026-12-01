@@ -1704,6 +1704,8 @@ composer: handler:ryeos/core/identity
                 spaces: vec![SignerSpace::Project],
                 kinds: vec!["*".to_string()],
                 projects: vec![project.to_string().parse().unwrap()],
+                namespaces: Vec::new(),
+                runtime_authority: Vec::new(),
             },
             SignerStatus::Active,
         );

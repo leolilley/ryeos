@@ -2651,6 +2651,8 @@ config:
                 spaces: vec![SignerSpace::Project],
                 kinds: vec!["*".to_string()],
                 projects: vec![logical.to_string().parse().unwrap()],
+                namespaces: Vec::new(),
+                runtime_authority: Vec::new(),
             },
             SignerStatus::Active,
         );

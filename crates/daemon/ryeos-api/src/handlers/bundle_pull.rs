@@ -151,7 +151,10 @@ pub enum PullRefusal {
          (data, not a promise): fp:{fingerprint}, and this public key (data): {public_key}. \
          Neither proves who the publisher is. Obtain the publisher's fingerprint from the \
          publisher, out of band, then run `ryeos trust pin --role publisher --key {public_key} \
-         --publisher <fingerprint you obtained from the publisher, out of band>`; the pin is \
+         --publisher <fingerprint you obtained from the publisher, out of band> --namespace \
+         <segment> [--runtime-authority <kind>]`, giving the bundle-id first segments you decide \
+         this publisher may supply on this node and, only if you decide so, the runtime \
+         authority it may declare. Nothing in the publication fills those flags. The pin is \
          refused unless that fingerprint is the key's. On a running node the pin is queued and \
          applies at the next restart. Then pull again"
     )]
@@ -161,6 +164,8 @@ pub enum PullRefusal {
     },
     #[error("publication_publisher_key_mismatch: {0}")]
     PublisherKeyMismatch(String),
+    #[error("{0}")]
+    NamespaceNotClaimed(String),
 }
 
 impl PullRefusal {
@@ -184,6 +189,7 @@ impl PullRefusal {
             Self::RootKindUnsupported { .. } => "publication_root_kind_unsupported",
             Self::PublisherUnpinned { .. } => "publication_publisher_unpinned",
             Self::PublisherKeyMismatch(_) => "publication_publisher_key_mismatch",
+            Self::NamespaceNotClaimed(_) => "bundle_namespace_not_claimed",
         }
     }
 
@@ -850,6 +856,30 @@ fn precheck_pull_name(bundle_name: &str, state: &AppState) -> HandlerResult<()> 
         ));
     }
     Ok(())
+}
+
+/// Refuse, before any blob moves, a bundle whose first id segment the
+/// publisher's pin does not claim. The runtime-authority kinds a bundle
+/// declares live in its signed manifest and are judged at install.
+pub(crate) fn check_publisher_namespace(
+    trust: &TrustStore,
+    manifest: &PublicationManifest,
+) -> Result<(), PullRefusal> {
+    let fingerprint = publisher_fingerprint(manifest);
+    let admitted = match trust.signer(fingerprint) {
+        Some(record) => {
+            ryeos_engine::trust::admit_bundle_under_pin(&record.scope, &manifest.bundle_name, &[])
+        }
+        None => Err(
+            ryeos_engine::trust::BundleAdmissionRefusal::NamespaceNotClaimed {
+                segment: ryeos_engine::trust::bundle_first_segment(&manifest.bundle_name)
+                    .to_owned(),
+            },
+        ),
+    };
+    admitted.map_err(|refusal| {
+        PullRefusal::NamespaceNotClaimed(refusal.message(&manifest.bundle_name, fingerprint))
+    })
 }
 
 pub(crate) fn check_publisher_pinned(
@@ -1604,6 +1634,8 @@ async fn pull_publication(
         &verified.served.record.publisher_public,
     )
     .map_err(refuse)?;
+    check_publisher_namespace(&state.engine.node_trust_store, &verified.manifest)
+        .map_err(refuse)?;
     let response = export_response(&verified.manifest);
     validate_export_response(&response, &bundle_name)
         .map_err(|error| refuse(PullRefusal::BlobMismatch(format!("{error:#}"))))?;

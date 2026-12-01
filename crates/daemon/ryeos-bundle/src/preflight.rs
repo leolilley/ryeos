@@ -810,6 +810,15 @@ fn verify_manifest_signature_inner(
     }
     let effective_bundle_name = expected_bundle_name.unwrap_or(&manifest.name);
 
+    // The publisher that signed this manifest may supply this bundle's
+    // namespace and the runtime authority it declares only if its pin says so.
+    // Every install path verifies the candidate here before anything is copied.
+    crate::manifest::admit_manifest_under_pin(
+        trust_store,
+        &sig_header.signer_fingerprint,
+        &manifest,
+    )?;
+
     let actual_kinds =
         derive_provides_kinds(ai_dir).context("derive actual provides_kinds from kind schemas")?;
     let mut claimed = manifest.provides_kinds.clone();
@@ -1610,6 +1619,24 @@ mod tests {
 
     impl BundleLayout {
         fn new(name: &str) -> Self {
+            Self::pinned(
+                name,
+                &[name],
+                &[
+                    ryeos_engine::trust::RuntimeAuthorityKind::RuntimeVault,
+                    ryeos_engine::trust::RuntimeAuthorityKind::BundleEvents,
+                    ryeos_engine::trust::RuntimeAuthorityKind::StateHome,
+                ],
+            )
+        }
+
+        /// A layout whose publisher pin claims exactly `namespaces` and
+        /// `runtime_authority`.
+        fn pinned(
+            name: &str,
+            namespaces: &[&str],
+            runtime_authority: &[ryeos_engine::trust::RuntimeAuthorityKind],
+        ) -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let source = tmp.path().join(name);
             let ai_dir = source.join(".ai");
@@ -1624,7 +1651,8 @@ mod tests {
                 &signing_key.verifying_key(),
                 "test-publisher",
                 ryeos_engine::trust::SignerRole::Publisher,
-                ryeos_engine::trust::SignerScope::publisher_default(),
+                ryeos_engine::trust::SignerScope::publisher_default()
+                    .with_publisher_claims(namespaces, runtime_authority),
             );
 
             Self {
@@ -1672,6 +1700,8 @@ mod tests {
                 public_key: format!("ed25519:{key_b64}"),
                 fingerprint: ryeos_engine::trust::compute_fingerprint(&vk),
                 owner: owner.to_string(),
+                namespaces: Vec::new(),
+                runtime_authority: Vec::new(),
             };
             fs::write(self.source.join("PUBLISHER_TRUST.toml"), doc.to_toml()).unwrap();
         }
@@ -1881,6 +1911,85 @@ description: "fixed parser handler for preflight tests"
             verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).is_ok(),
             "valid signed manifest should pass"
         );
+    }
+
+    #[test]
+    fn verify_manifest_refuses_a_namespace_the_publisher_does_not_claim() {
+        let layout = BundleLayout::pinned("test-bundle", &["another"], &[]);
+        layout.add_kind_schema("mykind");
+        layout.write_signed_manifest(
+            "name: test-bundle\nversion: '1.0'\nprovides_kinds:\n  - mykind\nrequires_kinds: []\n",
+        );
+        let ts = layout.trust_store();
+        let err = verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("bundle_namespace_not_claimed"), "{msg}");
+        assert!(msg.contains("`test-bundle`"), "{msg}");
+        assert!(msg.contains("--namespace <segment>"), "{msg}");
+    }
+
+    #[test]
+    fn verify_manifest_refuses_runtime_authority_the_pin_does_not_admit() {
+        let layout = BundleLayout::pinned(
+            "test-bundle",
+            &["test-bundle"],
+            &[ryeos_engine::trust::RuntimeAuthorityKind::StateHome],
+        );
+        layout.add_kind_schema("mykind");
+        layout.write_signed_manifest(
+            "name: test-bundle\nversion: '1.0'\nprovides_kinds:\n  - mykind\nrequires_kinds: []\nruntime_authority:\n  bundle_events:\n    - event_kind: demo.event\n      operations: [append]\n",
+        );
+        let ts = layout.trust_store();
+        let err = verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("bundle_runtime_authority_not_admitted"),
+            "{msg}"
+        );
+        assert!(msg.contains("bundle_events"), "{msg}");
+        assert!(!msg.contains("state_home"), "{msg}");
+    }
+
+    #[test]
+    fn verify_manifest_admits_what_the_pin_names() {
+        let layout = BundleLayout::pinned(
+            "test-bundle",
+            &["test-bundle"],
+            &[ryeos_engine::trust::RuntimeAuthorityKind::BundleEvents],
+        );
+        layout.add_kind_schema("mykind");
+        layout.write_signed_manifest(
+            "name: test-bundle\nversion: '1.0'\nprovides_kinds:\n  - mykind\nrequires_kinds: []\nruntime_authority:\n  bundle_events:\n    - event_kind: demo.event\n      operations: [append]\n",
+        );
+        let ts = layout.trust_store();
+        verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).unwrap();
+    }
+
+    #[test]
+    fn verify_manifest_for_a_signer_with_no_pin_is_refused() {
+        // The node's own key signs but holds no publisher record.
+        let layout = BundleLayout::new("test-bundle");
+        let ts = layout.trust_store();
+        let manifest = crate::manifest::BundleManifest {
+            name: "test-bundle".into(),
+            version: "1.0".into(),
+            description: String::new(),
+            provides_kinds: Vec::new(),
+            requires_kinds: Vec::new(),
+            uses_kinds: Vec::new(),
+            requires_bundles: Vec::new(),
+            runtime_authority: Default::default(),
+            smoke: Vec::new(),
+            shadows: Vec::new(),
+            owns_namespaces: Vec::new(),
+            sync_include: Vec::new(),
+            isolation_backends: Vec::new(),
+            external_providers: Vec::new(),
+            external_lifecycle_adapters: Vec::new(),
+        };
+        let node = ts.node_fingerprint().expect("node root");
+        let err = crate::manifest::admit_manifest_under_pin(&ts, &node, &manifest).unwrap_err();
+        assert!(format!("{err:#}").contains("bundle_namespace_not_claimed"));
     }
 
     #[test]
@@ -2904,7 +3013,14 @@ strict_fields: warn
             &key,
             "development-publisher",
             ryeos_engine::trust::SignerRole::Publisher,
-            ryeos_engine::trust::SignerScope::publisher_default(),
+            ryeos_engine::trust::SignerScope::publisher_default().with_publisher_claims(
+                &["core"],
+                &[
+                    ryeos_engine::trust::RuntimeAuthorityKind::RuntimeVault,
+                    ryeos_engine::trust::RuntimeAuthorityKind::BundleEvents,
+                    ryeos_engine::trust::RuntimeAuthorityKind::StateHome,
+                ],
+            ),
         );
         let report = preflight_verify_bundle_report_in_context(
             &core,

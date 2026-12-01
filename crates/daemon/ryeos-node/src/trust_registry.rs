@@ -16,10 +16,10 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow};
 use lillux::crypto::{SigningKey, VerifyingKey};
 use ryeos_engine::trust::{
-    SignerRecord, SignerRole, SignerScope, SignerStatus, SuccessionStatement, TRUST_EVENT_SCHEMA,
-    TrustEvent, TrustEventKind, TrustStore, cross_check_records_against_events, events_dir,
-    key_pinned_at, load_event_chain_timed, load_node_verifying_key, load_signer_records,
-    registry_digest, signers_dir,
+    RuntimeAuthorityKind, SignerRecord, SignerRole, SignerScope, SignerStatus, SuccessionStatement,
+    TRUST_EVENT_SCHEMA, TrustEvent, TrustEventKind, TrustStore, cross_check_records_against_events,
+    events_dir, key_pinned_at, load_event_chain_timed, load_node_verifying_key,
+    load_signer_records, registry_digest, signers_dir,
 };
 use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 
@@ -27,13 +27,39 @@ use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
 #[derive(Debug)]
 pub enum TrustChangeError {
     NodeRunning,
-    Unknown { fingerprint: String },
-    ExistsDifferentScope { fingerprint: String },
-    Retired { fingerprint: String },
-    NodeKey { fingerprint: String },
-    ScopeInvalid { reason: String },
-    SuccessionInvalid { reason: String },
-    AuthoringScopeRetired { fingerprint: String },
+    Unknown {
+        fingerprint: String,
+    },
+    ExistsDifferentScope {
+        fingerprint: String,
+    },
+    Retired {
+        fingerprint: String,
+    },
+    NodeKey {
+        fingerprint: String,
+    },
+    ScopeInvalid {
+        reason: String,
+    },
+    SuccessionInvalid {
+        reason: String,
+    },
+    AuthoringScopeRetired {
+        fingerprint: String,
+    },
+    /// A namespace the change claims is already held by another pinned,
+    /// non-revoked publisher.
+    NamespaceClaimedByOther {
+        segment: String,
+        holder: String,
+    },
+    /// The change removes a namespace or runtime-authority kind that
+    /// installed bundles of this publisher rely on.
+    PinNarrowsInstalled {
+        fingerprint: String,
+        bundles: Vec<String>,
+    },
 }
 
 impl std::fmt::Display for TrustChangeError {
@@ -72,6 +98,23 @@ impl std::fmt::Display for TrustChangeError {
             TrustChangeError::SuccessionInvalid { reason } => {
                 write!(f, "trust_succession_invalid: {reason}")
             }
+            TrustChangeError::NamespaceClaimedByOther { segment, holder } => write!(
+                f,
+                "bundle_namespace_claimed_by_other: namespace `{segment}` is already claimed by \
+                 pinned publisher {holder}. A segment has one publisher on this node; change \
+                 that publisher's pin with `ryeos trust scope {holder} ...` first, or choose \
+                 another segment"
+            ),
+            TrustChangeError::PinNarrowsInstalled {
+                fingerprint,
+                bundles,
+            } => write!(
+                f,
+                "trust_pin_narrows_installed: the change narrows the pin of {fingerprint} while \
+                 installed bundles [{}] fall under the removed scope. Remove those bundles \
+                 first, or keep every namespace and runtime authority they use",
+                bundles.join(", ")
+            ),
             TrustChangeError::AuthoringScopeRetired { fingerprint } => write!(
                 f,
                 "trust_authoring_scope_retired: an authoring key holds only the authoring \
@@ -86,6 +129,16 @@ impl std::fmt::Display for TrustChangeError {
 
 impl std::error::Error for TrustChangeError {}
 
+/// One installed bundle as the narrowing check reads it: the bundle id, the
+/// fingerprint of the publisher that signed its manifest, and the
+/// runtime-authority kinds that manifest declares.
+#[derive(Debug, Clone)]
+pub struct InstalledBundleClaim {
+    pub bundle_id: String,
+    pub signer: String,
+    pub runtime_authority: Vec<RuntimeAuthorityKind>,
+}
+
 impl TrustChangeError {
     pub fn code(&self) -> &'static str {
         match self {
@@ -97,6 +150,8 @@ impl TrustChangeError {
             TrustChangeError::ScopeInvalid { .. } => "trust_scope_invalid",
             TrustChangeError::SuccessionInvalid { .. } => "trust_succession_invalid",
             TrustChangeError::AuthoringScopeRetired { .. } => "trust_authoring_scope_retired",
+            TrustChangeError::NamespaceClaimedByOther { .. } => "bundle_namespace_claimed_by_other",
+            TrustChangeError::PinNarrowsInstalled { .. } => "trust_pin_narrows_installed",
         }
     }
 }
@@ -254,6 +309,81 @@ fn require_valid_scope(scope: &SignerScope) -> Result<(), TrustChangeError> {
         .map_err(|reason| TrustChangeError::ScopeInvalid { reason })
 }
 
+/// A publisher pin names namespaces; no other role carries bundle claims.
+fn require_role_claims(role: SignerRole, scope: &SignerScope) -> Result<(), TrustChangeError> {
+    let checked = if role == SignerRole::Publisher {
+        scope.validate_publisher()
+    } else if scope.namespaces.is_empty() && scope.runtime_authority.is_empty() {
+        Ok(())
+    } else {
+        Err("namespaces and runtime authority are claims of a publisher pin".to_string())
+    };
+    checked.map_err(|reason| TrustChangeError::ScopeInvalid { reason })
+}
+
+/// Refuse a claim on a segment another pinned, non-revoked publisher holds.
+fn require_namespaces_unclaimed(
+    records: &[SignerRecord],
+    fingerprint: &str,
+    scope: &SignerScope,
+) -> Result<(), TrustChangeError> {
+    for segment in &scope.namespaces {
+        if let Some(holder) = records.iter().find(|record| {
+            record.fingerprint != fingerprint
+                && record.role == SignerRole::Publisher
+                && record.status != SignerStatus::Revoked
+                && record.scope.namespaces.contains(segment)
+        }) {
+            return Err(TrustChangeError::NamespaceClaimedByOther {
+                segment: segment.clone(),
+                holder: holder.fingerprint.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a scope that no longer admits an installed bundle the current scope
+/// admits. `installed` is read only when a publisher's scope actually changes.
+fn require_no_installed_narrowing(
+    existing: &SignerRecord,
+    next: &SignerScope,
+    installed: &dyn Fn() -> Result<Vec<InstalledBundleClaim>>,
+) -> Result<(), anyhow::Error> {
+    if existing.role != SignerRole::Publisher {
+        return Ok(());
+    }
+    let mut falling: Vec<String> = installed()?
+        .into_iter()
+        .filter(|bundle| bundle.signer == existing.fingerprint)
+        .filter(|bundle| {
+            ryeos_engine::trust::admit_bundle_under_pin(
+                &existing.scope,
+                &bundle.bundle_id,
+                &bundle.runtime_authority,
+            )
+            .is_ok()
+                && ryeos_engine::trust::admit_bundle_under_pin(
+                    next,
+                    &bundle.bundle_id,
+                    &bundle.runtime_authority,
+                )
+                .is_err()
+        })
+        .map(|bundle| bundle.bundle_id)
+        .collect();
+    falling.sort();
+    falling.dedup();
+    if falling.is_empty() {
+        return Ok(());
+    }
+    Err(TrustChangeError::PinNarrowsInstalled {
+        fingerprint: existing.fingerprint.clone(),
+        bundles: falling,
+    }
+    .into())
+}
+
 fn candidate_fingerprint(key: &VerifyingKey) -> String {
     ryeos_engine::trust::compute_fingerprint(key)
 }
@@ -280,6 +410,7 @@ fn plan(
     change: &Change,
     records: &[SignerRecord],
     node_fingerprint: &str,
+    installed: &dyn Fn() -> Result<Vec<InstalledBundleClaim>>,
 ) -> Result<Vec<Step>, anyhow::Error> {
     let revoked = |r: &SignerRecord| {
         anyhow!(ryeos_engine::trust::TrustError::SignerRevoked {
@@ -295,7 +426,11 @@ fn plan(
             scope,
         } => {
             require_valid_scope(scope)?;
+            require_role_claims(*role, scope)?;
             require_authoring_scope(*role, scope, &candidate_fingerprint(key))?;
+            if *role == SignerRole::Publisher {
+                require_namespaces_unclaimed(records, &candidate_fingerprint(key), scope)?;
+            }
             let candidate =
                 SignerRecord::new(key, label, *role, scope.clone(), SignerStatus::Active);
             if candidate.fingerprint == node_fingerprint {
@@ -320,10 +455,13 @@ fn plan(
                     .into())
                 }
                 Some(existing) if existing.role == *role && existing.scope == *scope => Ok(vec![]),
-                Some(existing) => Err(TrustChangeError::ExistsDifferentScope {
-                    fingerprint: existing.fingerprint.clone(),
+                Some(existing) => {
+                    require_no_installed_narrowing(existing, scope, installed)?;
+                    Err(TrustChangeError::ExistsDifferentScope {
+                        fingerprint: existing.fingerprint.clone(),
+                    }
+                    .into())
                 }
-                .into()),
             }
         }
         Change::Scope { fingerprint, scope } => {
@@ -335,9 +473,14 @@ fn plan(
                 return Err(revoked(existing));
             }
             require_authoring_scope(existing.role, scope, &existing.fingerprint)?;
+            require_role_claims(existing.role, scope)?;
             if existing.scope == *scope {
                 return Ok(vec![]);
             }
+            if existing.role == SignerRole::Publisher {
+                require_namespaces_unclaimed(records, &existing.fingerprint, scope)?;
+            }
+            require_no_installed_narrowing(existing, scope, installed)?;
             Ok(vec![Step {
                 predecessor: None,
                 kind: TrustEventKind::ScopeChanged,
@@ -437,8 +580,62 @@ pub fn apply_change(
     let view = load_view(app_root)?;
     let node_key = load_node_verifying_key(app_root)?;
     let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
-    let steps = plan(change, &view.records, &node_fingerprint)?;
+    let steps = plan(change, &view.records, &node_fingerprint, &|| {
+        installed_bundle_claims(app_root, &node_key, &view.records)
+    })?;
     write_steps(app_root, actor, view, steps)
+}
+
+/// The bundles installed on this node, read the way the node reads them: the
+/// registrations under `node/bundles`, each bundle's signed manifest verified
+/// against the registry as it stands. A node with no registrations has no
+/// installed bundles. A bundle whose manifest no longer verifies runs under
+/// no pin and is left out.
+pub fn installed_bundle_claims(
+    app_root: &Path,
+    node_key: &VerifyingKey,
+    records: &[SignerRecord],
+) -> Result<Vec<InstalledBundleClaim>> {
+    let registrations_dir = app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("bundles");
+    if !registrations_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let trust_store = TrustStore::from_registry(*node_key, records.to_vec())?;
+    let loader = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+        app_root,
+        trust_store: &trust_store,
+    };
+    let registered = match loader.load_registrations() {
+        Ok(registered) => registered,
+        Err(error)
+            if ryeos_node_runtime::bundle_bootstrap::BundleRegistrationRefusal::find(&error)
+                .is_some_and(|refusal| {
+                    refusal.code == ryeos_node_runtime::bundle_bootstrap::BUNDLE_REGISTRATIONS_EMPTY
+                }) =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error).context("read the installed bundle registrations"),
+    };
+    let mut claims = Vec::new();
+    for record in registered {
+        let Ok(verified) = ryeos_bundle::manifest::load_verified_manifest(
+            &record.path.join(ryeos_engine::AI_DIR),
+            &record.name,
+            &trust_store,
+        ) else {
+            continue;
+        };
+        claims.push(InstalledBundleClaim {
+            bundle_id: record.name,
+            signer: verified.signer_fingerprint,
+            runtime_authority: verified.manifest.runtime_authority.declared_pin_kinds(),
+        });
+    }
+    Ok(claims)
 }
 
 /// Record the signers a fresh or re-run `ryeos init` pins. Existing records
@@ -478,6 +675,7 @@ pub fn record_init_signers(
             },
             &view.records,
             &node_fingerprint,
+            &|| Ok(Vec::new()),
         )?;
         let _ = lock;
         let outcome = write_steps(app_root, actor_for_init(actor), view, steps)?;
@@ -609,6 +807,8 @@ mod tests {
             spaces: vec![ryeos_engine::trust::SignerSpace::Project],
             kinds: vec!["*".into()],
             projects: vec![p.parse().unwrap()],
+            namespaces: Vec::new(),
+            runtime_authority: Vec::new(),
         }
     }
 
@@ -646,6 +846,8 @@ mod tests {
             spaces: vec![ryeos_engine::trust::SignerSpace::Project],
             kinds: vec!["knowledge".into()],
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: Vec::new(),
         };
         let error = apply_change(
             root.path(),
@@ -812,6 +1014,7 @@ mod tests {
             },
             &view.records,
             "x",
+            &|| Ok(Vec::new()),
         )
         .unwrap();
         let step = &steps[0];
@@ -869,5 +1072,202 @@ mod tests {
             &SigningKey::from_bytes(&[20u8; 32]).verifying_key(),
         );
         assert_eq!(view.pinned_at(&first), Some(view.signed_at[0].clone()));
+    }
+
+    fn publisher_change(seed: u8, namespaces: &[&str], kinds: &[RuntimeAuthorityKind]) -> Change {
+        Change::Pin {
+            key: SigningKey::from_bytes(&[seed; 32]).verifying_key(),
+            label: "publisher".into(),
+            role: SignerRole::Publisher,
+            scope: SignerScope::publisher_default().with_publisher_claims(namespaces, kinds),
+        }
+    }
+
+    fn fingerprint_of(seed: u8) -> String {
+        ryeos_engine::trust::compute_fingerprint(
+            &SigningKey::from_bytes(&[seed; 32]).verifying_key(),
+        )
+    }
+
+    #[test]
+    fn a_publisher_pin_without_a_namespace_is_refused() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        let error = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r1"),
+            &publisher_change(21, &[], &[]),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<TrustChangeError>()
+                .map(TrustChangeError::code),
+            Some("trust_scope_invalid"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn a_namespace_another_publisher_holds_is_refused_at_pin() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r1"),
+            &publisher_change(21, &["alpha", "beta"], &[]),
+        )
+        .unwrap();
+        let error = apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r2"),
+            &publisher_change(22, &["gamma", "beta"], &[]),
+        )
+        .unwrap_err();
+        let refusal = error.downcast_ref::<TrustChangeError>().expect("typed");
+        assert_eq!(refusal.code(), "bundle_namespace_claimed_by_other");
+        assert!(error.to_string().contains("`beta`"), "{error}");
+        assert!(error.to_string().contains(&fingerprint_of(21)), "{error}");
+        // A segment nobody holds pins fine.
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r3"),
+            &publisher_change(22, &["gamma"], &[]),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_revoked_publishers_namespace_can_be_claimed_again() {
+        let (root, node) = node_setup();
+        let l = lock(root.path());
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r1"),
+            &publisher_change(21, &["alpha"], &[]),
+        )
+        .unwrap();
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r2"),
+            &Change::Revoke {
+                fingerprint: fingerprint_of(21),
+            },
+        )
+        .unwrap();
+        apply_change(
+            root.path(),
+            &l,
+            &actor(&node, "r3"),
+            &publisher_change(22, &["alpha"], &[]),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_narrowing_scope_change_is_refused_and_lists_the_installed_bundles() {
+        let wide = publisher_change(21, &["alpha", "beta"], &[RuntimeAuthorityKind::StateHome]);
+        let Change::Pin {
+            key,
+            label,
+            role,
+            scope,
+        } = wide
+        else {
+            unreachable!()
+        };
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&key);
+        let record = SignerRecord::new(&key, &label, role, scope, SignerStatus::Active);
+        let installed = vec![
+            InstalledBundleClaim {
+                bundle_id: "beta".into(),
+                signer: fingerprint.clone(),
+                runtime_authority: Vec::new(),
+            },
+            InstalledBundleClaim {
+                bundle_id: "alpha".into(),
+                signer: fingerprint.clone(),
+                runtime_authority: vec![RuntimeAuthorityKind::StateHome],
+            },
+            InstalledBundleClaim {
+                bundle_id: "other".into(),
+                signer: "someone-else".into(),
+                runtime_authority: Vec::new(),
+            },
+        ];
+        let narrow = |namespaces: &[&str], kinds: &[RuntimeAuthorityKind]| Change::Scope {
+            fingerprint: fingerprint.clone(),
+            scope: SignerScope::publisher_default().with_publisher_claims(namespaces, kinds),
+        };
+        let run = |change: &Change| {
+            plan(change, std::slice::from_ref(&record), "x", &|| {
+                Ok(installed.clone())
+            })
+        };
+
+        // Dropping `beta` and the state-home kind removes both bundles' cover.
+        let error = run(&narrow(&["alpha"], &[])).unwrap_err();
+        let refusal = error.downcast_ref::<TrustChangeError>().expect("typed");
+        assert_eq!(refusal.code(), "trust_pin_narrows_installed");
+        let TrustChangeError::PinNarrowsInstalled { bundles, .. } = refusal else {
+            unreachable!()
+        };
+        assert_eq!(bundles, &["alpha".to_owned(), "beta".to_owned()]);
+
+        // Keeping everything installed bundles use is not a narrowing.
+        run(&narrow(
+            &["alpha", "beta"],
+            &[RuntimeAuthorityKind::StateHome],
+        ))
+        .unwrap();
+        // Widening is not either.
+        run(&narrow(
+            &["alpha", "beta", "gamma"],
+            &[
+                RuntimeAuthorityKind::StateHome,
+                RuntimeAuthorityKind::BundleEvents,
+            ],
+        ))
+        .unwrap();
+    }
+
+    #[test]
+    fn a_narrowing_re_pin_is_refused_before_the_different_scope_refusal() {
+        let wide = publisher_change(21, &["alpha", "beta"], &[]);
+        let Change::Pin {
+            key,
+            label,
+            role,
+            scope,
+        } = wide
+        else {
+            unreachable!()
+        };
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&key);
+        let record = SignerRecord::new(&key, &label, role, scope, SignerStatus::Active);
+        let installed = vec![InstalledBundleClaim {
+            bundle_id: "beta".into(),
+            signer: fingerprint,
+            runtime_authority: Vec::new(),
+        }];
+        let error = plan(
+            &publisher_change(21, &["alpha"], &[]),
+            std::slice::from_ref(&record),
+            "x",
+            &|| Ok(installed.clone()),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<TrustChangeError>()
+                .map(TrustChangeError::code),
+            Some("trust_pin_narrows_installed")
+        );
     }
 }

@@ -415,6 +415,25 @@ impl ItemAuthorDecl {
 }
 
 impl RuntimeAuthorityDecls {
+    /// The runtime-authority mechanisms this manifest declares that a
+    /// publisher pin must admit: runtime vault, bundle events and state home.
+    /// The other families are bounded by their own flags and caps and are not
+    /// part of the pin's closed set.
+    pub fn declared_pin_kinds(&self) -> Vec<ryeos_engine::trust::RuntimeAuthorityKind> {
+        use ryeos_engine::trust::RuntimeAuthorityKind;
+        let mut kinds = Vec::new();
+        if !self.runtime_vault.is_empty() {
+            kinds.push(RuntimeAuthorityKind::RuntimeVault);
+        }
+        if !self.bundle_events.is_empty() {
+            kinds.push(RuntimeAuthorityKind::BundleEvents);
+        }
+        if self.state_home.is_some() {
+            kinds.push(RuntimeAuthorityKind::StateHome);
+        }
+        kinds
+    }
+
     /// True when the manifest declares no runtime authority in any family.
     pub fn is_empty(&self) -> bool {
         self.bundle_events.is_empty()

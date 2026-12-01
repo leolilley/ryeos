@@ -26,7 +26,7 @@ const DOCUMENT_MAX_BYTES: u64 = 16 * 1024;
 #[command(
     name = "ryeos trust pin",
     about = "Pin a signer key, naming the fingerprint you expect it to have",
-    long_about = "Pins one signer key. You give the key (--from a PUBLISHER_TRUST.toml, or --key as base64) and the fingerprint you expect it to have (--publisher fp:<64 hex>), which you must obtain from the signer out of band: a fingerprint a publication or pull refusal delivered proves nothing about who the signer is. The pin is refused, and nothing is signed, unless the key hashes to that fingerprint. On a stopped node the pin applies now. On a running node it is signed with the node's operator key and queued; it applies at the next restart, and --restart also queues the clearing of a restart inhibition. A publisher defaults to bundle space for every kind; a project author defaults to project space, limited to the --project identities given (pid:v1:<owner>/<name>, or own:<name> for the signer's own key).",
+    long_about = "Pins one signer key. You give the key (--from a PUBLISHER_TRUST.toml, or --key as base64) and the fingerprint you expect it to have (--publisher fp:<64 hex>), which you must obtain from the signer out of band: a fingerprint a publication or pull refusal delivered proves nothing about who the signer is. The pin is refused, and nothing is signed, unless the key hashes to that fingerprint. On a stopped node the pin applies now. On a running node it is signed with the node's operator key and queued; it applies at the next restart, and --restart also queues the clearing of a restart inhibition. A publisher is pinned for bundle space and every kind, and for exactly the bundle-id first segments you give with --namespace (required, repeatable, no wildcard) and the runtime authority you give with --runtime-authority (none unless named); a bundle outside that is refused at install. A claims list in the signer document is shown as data and never applied. A project author defaults to project space, limited to the --project identities given (pid:v1:<owner>/<name>, or own:<name> for the signer's own key).",
     no_binary_name = true,
     group(clap::ArgGroup::new("key_source").required(true).multiple(false).args(["from", "key"]))
 )]
@@ -66,6 +66,18 @@ struct PinArgs {
     #[arg(long = "kind", action = clap::ArgAction::Append)]
     kinds: Vec<String>,
 
+    /// Bundle-id first segment the publisher may supply on this node
+    /// (repeatable). Required for --role publisher; there is no wildcard.
+    /// Only what you pass here is pinned: a signer document's own request is
+    /// shown and never applied.
+    #[arg(long = "namespace", action = clap::ArgAction::Append)]
+    namespaces: Vec<String>,
+
+    /// Runtime authority a publisher's bundles may declare (repeatable):
+    /// runtime_vault, bundle_events or state_home. None by default.
+    #[arg(long = "runtime-authority", action = clap::ArgAction::Append)]
+    runtime_authority: Vec<String>,
+
     /// On a running node, also queue the clearing of a restart inhibition so
     /// the restart that applies the pin may proceed.
     #[arg(long)]
@@ -102,6 +114,16 @@ struct ScopeArgs {
 
     #[arg(long = "project", action = clap::ArgAction::Append)]
     projects: Vec<String>,
+
+    /// Replace the publisher's bundle-id first segments (repeatable); give
+    /// every segment it should keep. Left out keeps the current list.
+    #[arg(long = "namespace", action = clap::ArgAction::Append)]
+    namespaces: Vec<String>,
+
+    /// Replace the publisher's admitted runtime authority (repeatable);
+    /// give every kind it should keep. Left out keeps the current list.
+    #[arg(long = "runtime-authority", action = clap::ArgAction::Append)]
+    runtime_authority: Vec<String>,
 
     /// Clear the project list: the signer may sign for every project.
     #[arg(long, conflicts_with = "projects")]
@@ -231,9 +253,45 @@ pub fn run(verb: &str, argv: &[String], console: &crate::tty::Console) -> Result
     }
 }
 
-/// The signer trust document a pin carries, and the fingerprint its key has,
-/// from `--from` or `--key`.
-fn pin_signer_document(args: &PinArgs) -> Result<(Vec<u8>, String)> {
+/// What a delivered signer document asks for. Shown to the operator as data;
+/// no field of it ever reaches the pin's arguments.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct DeliveredRequest {
+    namespaces: Vec<String>,
+    runtime_authority: Vec<String>,
+}
+
+impl DeliveredRequest {
+    fn from_document(doc: &ryeos_engine::trust::PublisherTrustDoc) -> Self {
+        Self {
+            namespaces: doc.namespaces.clone(),
+            runtime_authority: doc
+                .runtime_authority
+                .iter()
+                .map(|kind| kind.as_str().to_owned())
+                .collect(),
+        }
+    }
+
+    /// The note printed before a pin applies, or `None` when the document
+    /// asks for nothing.
+    fn note(&self) -> Option<String> {
+        if self.namespaces.is_empty() && self.runtime_authority.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "the signer document requests namespaces [{}] and runtime authority [{}]. That is \
+             data the signer wrote, not a decision: nothing of it is pinned. This pin applies \
+             only the --namespace and --runtime-authority you passed\n",
+            self.namespaces.join(", "),
+            self.runtime_authority.join(", ")
+        ))
+    }
+}
+
+/// The signer trust document a pin carries, the fingerprint its key has, and
+/// what the document requests, from `--from` or `--key`.
+fn pin_signer_document(args: &PinArgs) -> Result<(Vec<u8>, String, DeliveredRequest)> {
     use base64::Engine as _;
     if let Some(path) = &args.from {
         let bytes =
@@ -244,7 +302,12 @@ fn pin_signer_document(args: &PinArgs) -> Result<(Vec<u8>, String)> {
         let key = doc
             .decode_verifying_key()
             .map_err(|error| anyhow::anyhow!("{error}"))?;
-        return Ok((bytes, ryeos_engine::trust::compute_fingerprint(&key)));
+        let request = DeliveredRequest::from_document(&doc);
+        return Ok((
+            bytes,
+            ryeos_engine::trust::compute_fingerprint(&key),
+            request,
+        ));
     }
     let given = args.key.as_deref().context("give --from or --key")?;
     let encoded = given.strip_prefix("ed25519:").unwrap_or(given);
@@ -262,8 +325,14 @@ fn pin_signer_document(args: &PinArgs) -> Result<(Vec<u8>, String)> {
         public_key: format!("ed25519:{encoded}"),
         fingerprint: fingerprint.clone(),
         owner: args.label.clone(),
+        namespaces: Vec::new(),
+        runtime_authority: Vec::new(),
     };
-    Ok((document.to_toml().into_bytes(), fingerprint))
+    Ok((
+        document.to_toml().into_bytes(),
+        fingerprint,
+        DeliveredRequest::default(),
+    ))
 }
 
 /// The fingerprint `--publisher` names, refused unless it is the one form
@@ -281,15 +350,18 @@ fn expected_fingerprint(args: &PinArgs) -> Result<String> {
 
 /// Everything about a pin that can be refused before anything is signed or
 /// applied: the expected fingerprint's form, the key, the fingerprint match
-/// and the arguments.
+/// and the arguments. The arguments' claims are exactly the flags passed,
+/// never the signer document's request, which is returned beside them only
+/// to be shown.
 fn prepare_pin(
     args: &PinArgs,
 ) -> Result<(
     ryeos_node::offline_operation::handlers::TrustPinArguments,
     Vec<u8>,
+    DeliveredRequest,
 )> {
     let expected = expected_fingerprint(args)?;
-    let (document, found) = pin_signer_document(args)?;
+    let (document, found, delivered) = pin_signer_document(args)?;
     if found != expected {
         bail!(
             "trust_pin_fingerprint_mismatch: the key has fingerprint fp:{found}, not the \
@@ -302,9 +374,11 @@ fn prepare_pin(
         spaces: args.spaces.clone(),
         kinds: args.kinds.clone(),
         projects: args.projects.clone(),
+        namespaces: args.namespaces.clone(),
+        runtime_authority: args.runtime_authority.clone(),
     };
     arguments.validate()?;
-    Ok((arguments, document))
+    Ok((arguments, document, delivered))
 }
 
 fn run_pin(argv: &[String], console: &crate::tty::Console) -> Result<()> {
@@ -312,7 +386,12 @@ fn run_pin(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         return Ok(());
     };
     let app_root = app_root(args.app_root.clone())?;
-    let (arguments, document) = prepare_pin(&args)?;
+    let (arguments, document, delivered) = prepare_pin(&args)?;
+    if !args.json
+        && let Some(note) = delivered.note()
+    {
+        console.text(&note)?;
+    }
     if refuse_running(&app_root).is_err() {
         return queue_pin(&args, &app_root, arguments, document, console);
     }
@@ -417,6 +496,8 @@ fn run_scope(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         if !(args.spaces.is_empty()
             && args.kinds.is_empty()
             && args.projects.is_empty()
+            && args.namespaces.is_empty()
+            && args.runtime_authority.is_empty()
             && !args.any_project)
         {
             bail!(
@@ -438,6 +519,8 @@ fn run_scope(argv: &[String], console: &crate::tty::Console) -> Result<()> {
                 .collect(),
             kinds: default.kinds,
             projects: Vec::new(),
+            namespaces: Vec::new(),
+            runtime_authority: Vec::new(),
         };
         arguments.validate()?;
         let host = crate::offline_apply::CliHost::new();
@@ -493,11 +576,28 @@ fn run_scope(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         }
         Vec::new()
     };
+    let namespaces = if args.namespaces.is_empty() {
+        current.scope.namespaces.clone()
+    } else {
+        args.namespaces.clone()
+    };
+    let runtime_authority = if args.runtime_authority.is_empty() {
+        current
+            .scope
+            .runtime_authority
+            .iter()
+            .map(|kind| kind.as_str().to_owned())
+            .collect()
+    } else {
+        args.runtime_authority.clone()
+    };
     let arguments = ryeos_node::offline_operation::handlers::TrustScopeArguments {
         fingerprint: args.fingerprint.clone(),
         spaces,
         kinds,
         projects,
+        namespaces,
+        runtime_authority,
     };
     arguments.validate()?;
     let host = crate::offline_apply::CliHost::new();
@@ -707,10 +807,16 @@ mod tests {
             &format!("fp:{fingerprint}"),
             "--key",
             &key,
+            "--namespace",
+            "demo",
+            "--runtime-authority",
+            "state_home",
         ])
         .unwrap();
-        let (arguments, document) = prepare_pin(&args).unwrap();
+        let (arguments, document, _) = prepare_pin(&args).unwrap();
         assert_eq!(arguments.expected_fingerprint, fingerprint);
+        assert_eq!(arguments.namespaces, vec!["demo"]);
+        assert_eq!(arguments.runtime_authority, vec!["state_home"]);
         let doc =
             ryeos_engine::trust::PublisherTrustDoc::parse(std::str::from_utf8(&document).unwrap())
                 .unwrap();
@@ -724,7 +830,7 @@ mod tests {
     fn the_command_a_pull_refusal_prints_does_not_run_as_printed() {
         let (key, _) = key_text(5);
         let printed = format!(
-            "--role publisher --key {key} --publisher <fingerprint you obtained from the publisher, out of band>"
+            "--role publisher --key {key} --publisher <fingerprint you obtained from the publisher, out of band> --namespace <segment> [--runtime-authority <kind>]"
         );
         // As a shell would split it, the placeholder is several words and the
         // parser refuses the extra ones; as one word it is not a fingerprint.
@@ -737,6 +843,8 @@ mod tests {
             key,
             "--publisher".to_owned(),
             "<fingerprint you obtained from the publisher, out of band>".to_owned(),
+            "--namespace".to_owned(),
+            "<segment>".to_owned(),
         ];
         let parsed = PinArgs::try_parse_from(&one_word).unwrap();
         let error = prepare_pin(&parsed).unwrap_err();
@@ -744,5 +852,77 @@ mod tests {
             error.to_string().contains("trust_pin_fingerprint_invalid"),
             "{error:#}"
         );
+    }
+
+    #[test]
+    fn a_publisher_pin_without_a_namespace_is_refused() {
+        let (key, fingerprint) = key_text(5);
+        let args = pin_args(&[
+            "--role",
+            "publisher",
+            "--publisher",
+            &format!("fp:{fingerprint}"),
+            "--key",
+            &key,
+        ])
+        .unwrap();
+        let error = prepare_pin(&args).unwrap_err();
+        assert!(
+            error.to_string().contains("trust_scope_invalid"),
+            "{error:#}"
+        );
+        assert!(error.to_string().contains("--namespace"), "{error:#}");
+    }
+
+    #[test]
+    fn the_flags_are_never_filled_from_a_delivered_document() {
+        use ryeos_engine::trust::{PublisherTrustDoc, RuntimeAuthorityKind};
+        let (key, fingerprint) = key_text(5);
+        let doc = PublisherTrustDoc {
+            public_key: format!("ed25519:{key}"),
+            fingerprint: fingerprint.clone(),
+            owner: "delivered".to_owned(),
+            namespaces: vec!["grabbed".to_owned()],
+            runtime_authority: vec![RuntimeAuthorityKind::StateHome],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("PUBLISHER_TRUST.toml");
+        std::fs::write(&path, doc.to_toml()).unwrap();
+        let from = path.display().to_string();
+        let publisher = format!("fp:{fingerprint}");
+
+        // The operator passes nothing: the delivered request fills nothing in,
+        // so the publisher pin is refused for lack of a namespace.
+        let bare = pin_args(&[
+            "--role",
+            "publisher",
+            "--publisher",
+            &publisher,
+            "--from",
+            &from,
+        ])
+        .unwrap();
+        assert!(prepare_pin(&bare).is_err());
+
+        // The operator passes their own: the pin carries those and the
+        // delivered request is only returned to be shown.
+        let own = pin_args(&[
+            "--role",
+            "publisher",
+            "--publisher",
+            &publisher,
+            "--from",
+            &from,
+            "--namespace",
+            "mine",
+        ])
+        .unwrap();
+        let (arguments, _, delivered) = prepare_pin(&own).unwrap();
+        assert_eq!(arguments.namespaces, vec!["mine"]);
+        assert!(arguments.runtime_authority.is_empty());
+        assert_eq!(delivered.namespaces, vec!["grabbed"]);
+        assert_eq!(delivered.runtime_authority, vec!["state_home"]);
+        let note = delivered.note().expect("a note shows the request");
+        assert!(note.contains("nothing of it is pinned"), "{note}");
     }
 }

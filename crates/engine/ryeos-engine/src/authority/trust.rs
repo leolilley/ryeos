@@ -60,7 +60,15 @@ use crate::error::EngineError;
 /// public_key = "ed25519:<base64>"   # required
 /// fingerprint = "<sha256-hex>"      # required, MUST match public_key
 /// owner = "<label>"                 # required, informational
+/// namespaces = ["<segment>"]        # optional: bundle-id first segments
+/// runtime_authority = ["state_home"] # optional: runtime_vault, bundle_events, state_home
 /// ```
+///
+/// `namespaces` and `runtime_authority` are the claims the document's signer
+/// asks for. A document delivered by a publisher shows them as data and
+/// never applies them: a node pins only what its operator passes. A signed
+/// seed document an installer ships alongside the node is the one source
+/// `ryeos init` reads them from.
 ///
 /// Strict parsing: `deny_unknown_fields`. One parser shared by all
 /// consumers (init, trust pin, publish emit).
@@ -73,6 +81,12 @@ pub struct PublisherTrustDoc {
     pub fingerprint: String,
     /// Informational owner label (e.g. "ryeos-official", "RyeOS Development").
     pub owner: String,
+    /// Bundle-id first segments the signer asks to supply.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub namespaces: Vec<String>,
+    /// Runtime-authority mechanisms the signer asks to supply.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_authority: Vec<RuntimeAuthorityKind>,
 }
 
 impl PublisherTrustDoc {
@@ -117,10 +131,40 @@ impl PublisherTrustDoc {
 
     /// Render to TOML text suitable for writing to disk.
     pub fn to_toml(&self) -> String {
-        format!(
+        let mut text = format!(
             "public_key = \"{}\"\nfingerprint = \"{}\"\nowner = \"{}\"\n",
             self.public_key, self.fingerprint, self.owner,
-        )
+        );
+        if !self.namespaces.is_empty() {
+            let items = self
+                .namespaces
+                .iter()
+                .map(|namespace| format!("\"{namespace}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+            text.push_str(&format!("namespaces = [{items}]\n"));
+        }
+        if !self.runtime_authority.is_empty() {
+            let items = self
+                .runtime_authority
+                .iter()
+                .map(|kind| format!("\"{}\"", kind.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            text.push_str(&format!("runtime_authority = [{items}]\n"));
+        }
+        text
+    }
+
+    /// The pin scope this document asks for, as init applies it from a
+    /// signed seed: a publisher in bundle space with the document's claims.
+    /// Refused when the claims are not a valid publisher pin.
+    pub fn requested_publisher_scope(&self) -> Result<SignerScope, String> {
+        let mut scope = SignerScope::publisher_default();
+        scope.namespaces = self.namespaces.clone();
+        scope.runtime_authority = self.runtime_authority.clone();
+        scope.validate_publisher()?;
+        Ok(scope)
     }
 }
 
@@ -1456,6 +1500,8 @@ mod tests {
                 spaces,
                 kinds: kinds.iter().map(|k| k.to_string()).collect(),
                 projects: projects.iter().map(|p| p.parse().unwrap()).collect(),
+                namespaces: Vec::new(),
+                runtime_authority: Vec::new(),
             },
             status,
         );
@@ -1723,17 +1769,120 @@ mod tests {
         assert_eq!(refused[0].code(), "trust_record_schema_unsupported");
     }
 
+    fn claims(namespaces: &[&str], kinds: &[RuntimeAuthorityKind]) -> SignerScope {
+        SignerScope::publisher_default().with_publisher_claims(namespaces, kinds)
+    }
+
     #[test]
-    fn a_v1_record_without_project_entries_reads_and_one_with_entries_is_refused_alone() {
+    fn a_publisher_scope_needs_a_namespace_and_every_segment_must_be_valid() {
+        assert!(claims(&["demo"], &[]).validate_publisher().is_ok());
+        let none = SignerScope::publisher_default()
+            .validate_publisher()
+            .unwrap_err();
+        assert!(none.contains("--namespace"), "{none}");
+        let long = "x".repeat(65);
+        for bad in ["*", "", "Demo", "a/b", "has space", long.as_str()] {
+            assert!(
+                claims(&[bad], &[]).validate().is_err(),
+                "`{bad}` must not be a namespace"
+            );
+        }
+        assert!(claims(&["a", "a"], &[]).validate().is_err());
+        assert!(
+            claims(
+                &["a"],
+                &[
+                    RuntimeAuthorityKind::StateHome,
+                    RuntimeAuthorityKind::StateHome
+                ]
+            )
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn runtime_authority_is_a_closed_set_in_the_record_text() {
+        let text = "spaces: [bundle]\nkinds: ['*']\nnamespaces: [demo]\nruntime_authority: [runtime_vault, bundle_events, state_home]\n";
+        let scope: SignerScope = serde_yaml::from_str(text).unwrap();
+        assert_eq!(scope.runtime_authority.len(), 3);
+        let unknown = "spaces: [bundle]\nkinds: ['*']\nruntime_authority: [operator_vault]\n";
+        assert!(serde_yaml::from_str::<SignerScope>(unknown).is_err());
+        for kind in [
+            RuntimeAuthorityKind::RuntimeVault,
+            RuntimeAuthorityKind::BundleEvents,
+            RuntimeAuthorityKind::StateHome,
+        ] {
+            assert_eq!(RuntimeAuthorityKind::parse(kind.as_str()), Some(kind));
+        }
+        assert_eq!(RuntimeAuthorityKind::parse("*"), None);
+    }
+
+    #[test]
+    fn admit_bundle_under_pin_judges_the_first_segment_and_the_declared_kinds() {
+        let scope = claims(&["demo"], &[RuntimeAuthorityKind::StateHome]);
+        assert!(admit_bundle_under_pin(&scope, "demo", &[]).is_ok());
+        assert!(admit_bundle_under_pin(&scope, "demo/tools", &[]).is_ok());
+        assert!(admit_bundle_under_pin(&scope, "demo", &[RuntimeAuthorityKind::StateHome]).is_ok());
+
+        let other = admit_bundle_under_pin(&scope, "other/demo", &[]).unwrap_err();
+        assert_eq!(other.code(), "bundle_namespace_not_claimed");
+        assert_eq!(
+            other,
+            BundleAdmissionRefusal::NamespaceNotClaimed {
+                segment: "other".to_owned()
+            }
+        );
+
+        let more = admit_bundle_under_pin(
+            &scope,
+            "demo",
+            &[
+                RuntimeAuthorityKind::StateHome,
+                RuntimeAuthorityKind::RuntimeVault,
+                RuntimeAuthorityKind::BundleEvents,
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(more.code(), "bundle_runtime_authority_not_admitted");
+        let text = more.message("demo", "fp-1");
+        assert!(
+            text.contains("runtime_vault") && text.contains("bundle_events"),
+            "{text}"
+        );
+        assert!(!text.contains("state_home"), "{text}");
+        assert!(
+            text.contains("fp-1") && text.contains("--runtime-authority <kind>"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_empty_pin_admits_nothing_and_a_prefix_is_not_a_segment() {
+        let empty = SignerScope::publisher_default();
+        assert!(admit_bundle_under_pin(&empty, "demo", &[]).is_err());
+        assert!(admit_bundle_under_pin(&SignerScope::everywhere(), "demo", &[]).is_err());
+        let scope = claims(&["demo"], &[]);
+        assert!(admit_bundle_under_pin(&scope, "demonstration", &[]).is_err());
+        assert!(admit_bundle_under_pin(&scope, "", &[]).is_err());
+        let refusal = admit_bundle_under_pin(&scope, "x", &[]).unwrap_err();
+        let text = refusal.message("x", "fp-2");
+        assert!(
+            text.contains("`x`") && text.contains("fp-2") && text.contains("--namespace <segment>")
+        );
+    }
+
+    #[test]
+    fn a_record_of_the_previous_schema_is_refused_by_name_and_alone() {
         let (node_sk, node_vk, _) = gen_key();
         let (_, publisher_vk, _) = gen_key2();
         let author_vk = SigningKey::from_bytes(&[77; 32]).verifying_key();
         let root = tempfile::tempdir().unwrap();
         write_identity(root.path(), &node_vk);
-        let mut unscoped = publisher_record(&publisher_vk, SignerStatus::Active);
-        unscoped.schema = SIGNER_RECORD_SCHEMA_V1.to_string();
-        write_record(root.path(), &unscoped, &node_sk);
-        let mut scoped = record_for(
+        let mut previous = publisher_record(&publisher_vk, SignerStatus::Active);
+        previous.schema = "ryeos/trust-signer/v2".to_string();
+        write_record(root.path(), &previous, &node_sk);
+        let current = record_for(
             &author_vk,
             SignerRole::ProjectAuthor,
             vec![SignerSpace::Project],
@@ -1741,8 +1890,7 @@ mod tests {
             &["own:alpha"],
             SignerStatus::Active,
         );
-        scoped.schema = SIGNER_RECORD_SCHEMA_V1.to_string();
-        write_record(root.path(), &scoped, &node_sk);
+        write_record(root.path(), &current, &node_sk);
         let (records, refused) =
             load_signer_records_reporting(&signers_dir(root.path()), &node_vk).unwrap();
         assert_eq!(
@@ -1750,11 +1898,11 @@ mod tests {
                 .iter()
                 .map(|record| record.fingerprint.as_str())
                 .collect::<Vec<_>>(),
-            vec![unscoped.fingerprint.as_str()]
+            vec![current.fingerprint.as_str()]
         );
         assert_eq!(refused.len(), 1);
         assert_eq!(refused[0].code(), "trust_record_schema_unsupported");
-        assert!(refused[0].to_string().contains(&scoped.file_name()));
+        assert!(refused[0].to_string().contains(&previous.file_name()));
     }
 
     #[test]
@@ -1970,6 +2118,8 @@ mod tests {
             spaces: vec![SignerSpace::Project],
             kinds: vec!["*".to_owned()],
             projects: vec!["own:demo".parse().unwrap()],
+            namespaces: Vec::new(),
+            runtime_authority: Vec::new(),
         };
         let space = SignerSpace::Project;
         assert!(scoped.admits(space, "tool", &stated(signer_text, "demo"), signer));
