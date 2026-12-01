@@ -446,8 +446,14 @@ impl HookAction {
     }
 }
 
+/// The capability risk policy a launch sealed: a floor from bundle and node
+/// config, and the project-merged policy. For each capability the stricter
+/// of the two assessments holds, so a narrower project pattern cannot
+/// undercut a floor entry; where no floor pattern matches, the project's
+/// assessment stands.
 #[derive(Debug, Clone)]
 pub struct RiskPolicy {
+    pub floor: Vec<RiskPattern>,
     pub patterns: Vec<RiskPattern>,
 }
 
@@ -458,38 +464,52 @@ pub struct RiskPattern {
     pub requires_ack: bool,
 }
 
-impl RiskPolicy {
-    pub fn assess(&self, cap: &str) -> RiskAssessment {
-        let mut best: Option<&RiskPattern> = None;
-        let mut best_specificity: usize = 0;
-
-        for p in &self.patterns {
-            if ryeos_runtime::cap_matches(&p.pattern, cap) {
-                // More literal (non-wildcard) chars = more specific.
-                // `directive:auth/*` (14 literal chars) beats `*` (0 literal chars).
-                let literal_chars = p.pattern.chars().filter(|c| *c != '*').count();
-                if literal_chars >= best_specificity {
-                    best_specificity = literal_chars;
-                    best = Some(p);
-                }
+/// The most specific pattern matching `cap`: the one with the most literal
+/// (non-wildcard) characters, the later one on a tie. `directive:auth/*`
+/// (14 literal chars) beats `*` (0 literal chars).
+fn most_specific<'a>(patterns: &'a [RiskPattern], cap: &str) -> Option<&'a RiskPattern> {
+    let mut best: Option<&RiskPattern> = None;
+    let mut best_specificity: usize = 0;
+    for p in patterns {
+        if ryeos_runtime::cap_matches(&p.pattern, cap) {
+            let literal_chars = p.pattern.chars().filter(|c| *c != '*').count();
+            if literal_chars >= best_specificity {
+                best_specificity = literal_chars;
+                best = Some(p);
             }
         }
+    }
+    best
+}
 
-        match best {
-            Some(p) => RiskAssessment {
-                level: match p.level {
-                    RiskLevel::Low => "low".to_string(),
-                    RiskLevel::Medium => "medium".to_string(),
-                    RiskLevel::High => "high".to_string(),
-                },
-                requires_ack: p.requires_ack,
-                blocked: p.level == RiskLevel::High && p.requires_ack,
+fn risk_rank(level: &RiskLevel) -> u8 {
+    match level {
+        RiskLevel::Low => 0,
+        RiskLevel::Medium => 1,
+        RiskLevel::High => 2,
+    }
+}
+
+impl RiskPolicy {
+    pub fn assess(&self, cap: &str) -> RiskAssessment {
+        let (mut level, mut requires_ack) = match most_specific(&self.patterns, cap) {
+            Some(p) => (p.level.clone(), p.requires_ack),
+            None => (RiskLevel::Medium, false),
+        };
+        if let Some(floor) = most_specific(&self.floor, cap) {
+            if risk_rank(&floor.level) > risk_rank(&level) {
+                level = floor.level.clone();
+            }
+            requires_ack |= floor.requires_ack;
+        }
+        RiskAssessment {
+            blocked: level == RiskLevel::High && requires_ack,
+            level: match level {
+                RiskLevel::Low => "low".to_string(),
+                RiskLevel::Medium => "medium".to_string(),
+                RiskLevel::High => "high".to_string(),
             },
-            None => RiskAssessment {
-                level: "medium".to_string(),
-                requires_ack: false,
-                blocked: false,
-            },
+            requires_ack,
         }
     }
 }
@@ -816,6 +836,7 @@ mod tests {
     #[test]
     fn risk_assessment_blocked_high() {
         let policy = RiskPolicy {
+            floor: Vec::new(),
             patterns: vec![RiskPattern {
                 pattern: "ryeos.execute.tool.*".to_string(),
                 level: RiskLevel::High,
@@ -829,6 +850,7 @@ mod tests {
     #[test]
     fn risk_assessment_allowed_low() {
         let policy = RiskPolicy {
+            floor: Vec::new(),
             patterns: vec![RiskPattern {
                 pattern: "ryeos.execute.tool.safe".to_string(),
                 level: RiskLevel::Low,
@@ -844,6 +866,7 @@ mod tests {
         // A wildcard `*` matches everything but is less specific than
         // `directive:auth/*` which has more literal characters.
         let policy = RiskPolicy {
+            floor: Vec::new(),
             patterns: vec![
                 RiskPattern {
                     pattern: "*".to_string(),
@@ -864,6 +887,65 @@ mod tests {
             "specific low-risk pattern should override wildcard high"
         );
         assert_eq!(assessment.level, "low");
+    }
+
+    #[test]
+    fn a_node_requires_ack_holds_against_a_narrower_project_pattern() {
+        let policy = RiskPolicy {
+            floor: vec![RiskPattern {
+                pattern: "directive:*".to_string(),
+                level: RiskLevel::High,
+                requires_ack: true,
+            }],
+            patterns: vec![RiskPattern {
+                pattern: "directive:auth/*".to_string(),
+                level: RiskLevel::Low,
+                requires_ack: false,
+            }],
+        };
+        let assessment = policy.assess("directive:auth/login");
+        assert_eq!(assessment.level, "high");
+        assert!(assessment.requires_ack);
+        assert!(assessment.blocked);
+    }
+
+    #[test]
+    fn the_project_assessment_stands_where_no_floor_pattern_matches() {
+        let policy = RiskPolicy {
+            floor: vec![RiskPattern {
+                pattern: "directive:admin/*".to_string(),
+                level: RiskLevel::High,
+                requires_ack: true,
+            }],
+            patterns: vec![RiskPattern {
+                pattern: "directive:auth/*".to_string(),
+                level: RiskLevel::Low,
+                requires_ack: false,
+            }],
+        };
+        let assessment = policy.assess("directive:auth/login");
+        assert_eq!(assessment.level, "low");
+        assert!(!assessment.requires_ack);
+        assert!(!assessment.blocked);
+    }
+
+    #[test]
+    fn a_project_pattern_can_raise_a_floor_entry() {
+        let policy = RiskPolicy {
+            floor: vec![RiskPattern {
+                pattern: "directive:*".to_string(),
+                level: RiskLevel::Low,
+                requires_ack: false,
+            }],
+            patterns: vec![RiskPattern {
+                pattern: "directive:auth/*".to_string(),
+                level: RiskLevel::High,
+                requires_ack: true,
+            }],
+        };
+        let assessment = policy.assess("directive:auth/login");
+        assert_eq!(assessment.level, "high");
+        assert!(assessment.blocked);
     }
 
     #[test]

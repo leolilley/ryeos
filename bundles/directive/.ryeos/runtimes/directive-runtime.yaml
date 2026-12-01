@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-18T05:09:15Z:70d403ceae003764d2125d594fb78ebd92950d13260ad48386fcd2d244af0b11:nhReEjRDprNNiNQ0mIfFvoVTOYXtQCdyTnI8ww4W9fZoQjPjcSFDjLVskO1OFmxA7HHI8/xzz/P2TfXx+EX+DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T08:34:31Z:712bc7b248eada8539788deb13d15c903117fd0926eba34d20ed2504cee35e12:P8Ivoduj3p+9EEV++B9aFPv3/EmXvg3yybm9jjPQXiurlMQTXSDr+HUdEMkx19bo8EOIT3EvE5u/GUn18BOrCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: runtime
 serves: directive
 default: true
@@ -78,6 +78,74 @@ launch_contract:
         - trusted_bundle
         - trusted_project
         - trusted_node
+    # Each ceiling or floor names the same item as the input above it, from
+    # bundle and node space only, and skips a project file of that item, which
+    # the input above it admits, verifies and merges. Launch preparation clamps
+    # every ceiling field of the project-merged value under it, and the runtime
+    # takes the stricter of the two risk policies, so a project can tighten
+    # these but never relax them.
+    execution_ceiling:
+      kind: item
+      id: ryeos-runtime/execution
+      required: false
+      merge: deep_merge
+      allowed_spaces:
+        - bundle
+        - node
+      allowed_trust:
+        - trusted_bundle
+        - trusted_node
+      other_spaces: skip
+    continuation:
+      kind: item
+      id: ryeos-runtime/continuation
+      required: false
+      merge: deep_merge
+      allowed_spaces:
+        - bundle
+        - project
+        - node
+      allowed_trust:
+        - trusted_bundle
+        - trusted_project
+        - trusted_node
+    continuation_ceiling:
+      kind: item
+      id: ryeos-runtime/continuation
+      required: false
+      merge: deep_merge
+      allowed_spaces:
+        - bundle
+        - node
+      allowed_trust:
+        - trusted_bundle
+        - trusted_node
+      other_spaces: skip
+    capability_risk:
+      kind: item
+      id: ryeos-runtime/capability_risk
+      required: false
+      merge: deep_merge
+      allowed_spaces:
+        - bundle
+        - project
+        - node
+      allowed_trust:
+        - trusted_bundle
+        - trusted_project
+        - trusted_node
+    capability_risk_floor:
+      kind: item
+      id: ryeos-runtime/capability_risk
+      required: false
+      merge: deep_merge
+      allowed_spaces:
+        - bundle
+        - node
+      allowed_trust:
+        - trusted_bundle
+        - trusted_node
+      other_spaces: skip
   execution_dependencies:
     max_dependencies: 1
     allowed_kinds:
@@ -119,6 +187,10 @@ launch_contract:
       - ZEN_API_KEY
   required_runtime_data:
     - provider_snapshot
+    - execution
+    - continuation
+    - capability_risk
+    - capability_risk_floor
   runtime_facts:
     # The record of an operator rebind carries the three facts marked
     # rebind_record, before and after; no other fact is written to it.

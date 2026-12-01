@@ -26,8 +26,6 @@ pub fn abandoned_detached_intent_age(
 pub struct AbandonedDetachedIntents {
     /// Operation ids of the intents deleted.
     pub retired: Vec<String>,
-    /// Child ids whose link carries a spend draw nothing has released.
-    pub draw_bearing_links: Vec<String>,
 }
 
 impl StateStore {
@@ -410,9 +408,8 @@ impl StateStore {
     /// between is never orphaned. A retry of the same operation after this
     /// mints a different child, which is why `max_age` is a long bound.
     ///
-    /// Reports every retired intent, and every one whose child link carries a
-    /// spend draw that nothing has released: this does not release draws; the
-    /// spend unit owns that.
+    /// Reports every retired intent. A child's spend is held and released in
+    /// the accounting ledger, never on its link.
     pub fn retire_abandoned_detached_intents(
         &self,
         now_ms: i64,
@@ -428,12 +425,6 @@ impl StateStore {
         {
             if g.state_db.get_thread(&child_thread_id)?.is_some() {
                 continue;
-            }
-            if let Some(spend) = g.runtime_db.child_link_spend(&child_thread_id)?
-                && spend.draw.is_some()
-                && spend.settled_at_ms.is_none()
-            {
-                report.draw_bearing_links.push(child_thread_id.clone());
             }
             if g.runtime_db
                 .delete_unsealed_released_detached_intent(&operation_id, &child_thread_id)?
