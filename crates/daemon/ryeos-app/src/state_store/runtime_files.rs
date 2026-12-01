@@ -207,10 +207,10 @@ impl ThreadRuntimeAuthority {
         })?;
         let ai_root = app_root
             .open_child_directory(std::ffi::OsStr::new(ryeos_engine::AI_DIR))?
-            .ok_or_else(|| anyhow!("app root has no .ai directory"))?;
+            .ok_or_else(|| anyhow!("app root has no .ryeos directory"))?;
         let configured_runtime_state = ai_root
             .open_child_directory(std::ffi::OsStr::new("state"))?
-            .ok_or_else(|| anyhow!("app root has no .ai/state directory"))?;
+            .ok_or_else(|| anyhow!("app root has no .ryeos/state directory"))?;
         if !configured_runtime_state.is_same_directory(runtime_state)? {
             bail!(
                 "runtime state directory does not belong to captured app root: app_root={}, runtime_state={}",

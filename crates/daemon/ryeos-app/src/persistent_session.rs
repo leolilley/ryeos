@@ -7893,7 +7893,7 @@ mod tests {
         };
 
         let app_root = tempfile::tempdir()?;
-        let policy_dir = app_root.path().join(".ai/test-fixtures");
+        let policy_dir = app_root.path().join(".ryeos/test-fixtures");
         std::fs::create_dir_all(&policy_dir)?;
         std::fs::write(
             policy_dir.join("isolation-policy.yaml"),

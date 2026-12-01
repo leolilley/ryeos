@@ -260,7 +260,7 @@ mod tests {
 
     #[tokio::test]
     async fn handler_internal_failure_body_is_fixed() {
-        let detail = "canonicalize /srv/node/.ai/bundles/x/.ai/tools/x/t.py: no such file";
+        let detail = "canonicalize /srv/node/.ryeos/bundles/x/.ryeos/tools/x/t.py: no such file";
         let response = RouteDispatchError::Internal(detail.to_owned())
             .conceal_handler_detail("probe/anonymous", "tool:x/t")
             .into_response();

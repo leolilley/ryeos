@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 fn item(service: &str) -> Value {
     let root: PathBuf =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles/core/.ai/services");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles/core/.ryeos/services");
     let text = std::fs::read_to_string(root.join(format!("{service}.yaml")))
         .unwrap_or_else(|error| panic!("{service}: {error}"));
     serde_yaml::from_str(&text).unwrap_or_else(|error| panic!("{service}: {error}"))

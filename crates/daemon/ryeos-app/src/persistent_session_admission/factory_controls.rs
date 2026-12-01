@@ -608,7 +608,7 @@ fn temporary_c2_actual_admission_publication_recovery_reads_signed_selected_raw_
         source
             .bundle
             .path()
-            .join(".ai/workers/test/source/startup.json"),
+            .join(".ryeos/workers/test/source/startup.json"),
         b"changed live temporary member",
     )
     .unwrap();

@@ -220,7 +220,7 @@ pub struct TestStateStore {
 
 impl TestStateStore {
     /// Open, creating it if absent, the node Store of `app_root`: State
-    /// under `<app_root>/.ai/state` and Runtime at its `runtime.sqlite3`.
+    /// under `<app_root>/.ryeos/state` and Runtime at its `runtime.sqlite3`.
     pub fn open(
         app_root: &Path,
         signer: Arc<dyn Signer>,

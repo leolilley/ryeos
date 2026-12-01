@@ -1059,4 +1059,30 @@ mod tests {
         assert!(validate_status_policy_source(&files, &policy, false).is_err());
         assert!(validate_status_policy_source(&files, &policy, true).is_err());
     }
+
+    /// The snapshot service (list, show, the parent of a new snapshot) refuses
+    /// a project snapshot head of the superseded layout typed.
+    #[test]
+    fn the_snapshot_service_refuses_a_superseded_layout_head() {
+        let mut superseded = ProjectSnapshot {
+            project_tree_hash: "a".repeat(64),
+            effective_policy_hash: "b".repeat(64),
+            message: None,
+            parent_hashes: Vec::new(),
+            created_at: "2026-11-30T00:00:00Z".to_owned(),
+            source: "test".to_owned(),
+        }
+        .to_value();
+        superseded["schema"] = serde_json::Value::from(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);
+        let root = tempfile::tempdir().unwrap();
+        let cas = CasStore::new(root.path().join("cas"));
+        let hash = cas.store_object(&superseded).unwrap();
+        let error = load_snapshot(&cas, &hash).unwrap_err();
+        assert!(
+            error.chain().any(|cause| cause
+                .downcast_ref::<ryeos_state::objects::ProjectSnapshotLayoutSuperseded>()
+                .is_some()),
+            "{error:#}"
+        );
+    }
 }

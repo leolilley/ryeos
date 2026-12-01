@@ -87,14 +87,14 @@ pub(crate) fn write_required_non_hosted_test_policies(
 ) {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
-        .find(|candidate| candidate.join("bundles/.ai/node/init/profiles").is_dir())
+        .find(|candidate| candidate.join("bundles/.ryeos/node/init/profiles").is_dir())
         .expect("workspace with node init profiles");
-    let seed_path = workspace.join("bundles/.ai/node/init/profiles/hosted-workflow.yaml");
+    let seed_path = workspace.join("bundles/.ryeos/node/init/profiles/hosted-workflow.yaml");
     let signed = std::fs::read_to_string(&seed_path).expect("read hosted-workflow node profile");
     let body = lillux::signature::strip_signature_lines(&signed);
     let seed: ryeos_node_runtime::node_policy::generation::NodeInitProfile =
         serde_yaml::from_str(&body).expect("parse hosted-workflow node profile");
-    let policy_dir = app_root.join(".ai/node/policies");
+    let policy_dir = app_root.join(".ryeos/node/policies");
     std::fs::create_dir_all(&policy_dir).expect("create test node-policy directory");
     for (name, body) in seed.policies() {
         if name == "hosted" {
@@ -156,7 +156,7 @@ allow_loopback_http: true
     }
 
     fn write_node_bootstrap(app_root: &Path, key: &lillux::crypto::SigningKey) {
-        let identity_dir = app_root.join(".ai/node/identity");
+        let identity_dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&identity_dir).unwrap();
         let identity_path = identity_dir.join("private_key.pem");
         std::fs::write(
@@ -175,7 +175,7 @@ allow_loopback_http: true
     #[test]
     fn load_hosted_policy_reads_current_node_policy_generation() {
         let fixture = Fixture::new();
-        let path = fixture.system.join(".ai/node/policies/hosted.yaml");
+        let path = fixture.system.join(".ryeos/node/policies/hosted.yaml");
         fixture.write_policy(&path);
 
         let policy = load_hosted_policy(&fixture.system).expect("policy should load");

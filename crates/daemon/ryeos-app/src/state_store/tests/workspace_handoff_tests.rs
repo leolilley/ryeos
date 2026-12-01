@@ -1635,7 +1635,7 @@ fn replay_object_verification_runs_outside_the_state_mutex() {
 #[test]
 fn predecessor_released_binding_head_requires_explicit_epoch_reset() {
     let tmp = tempdir().unwrap();
-    let runtime_state_dir = tmp.path().join(".ai/state");
+    let runtime_state_dir = tmp.path().join(".ryeos/state");
     let identity =
         ryeos_node_runtime::identity::NodeIdentity::create(&tmp.path().join("node-key.pem"))
             .expect("test node identity");

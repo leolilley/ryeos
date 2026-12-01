@@ -146,7 +146,7 @@ mod tests {
         let root = ryeos_engine::test_support::workspace_root();
         let mut routes = Vec::new();
         for bundle in ["core", "ryeos-ui"] {
-            let dir = root.join("bundles").join(bundle).join(".ai/node/routes");
+            let dir = root.join("bundles").join(bundle).join(".ryeos/node/routes");
             let mut files: Vec<_> = std::fs::read_dir(&dir)
                 .unwrap_or_else(|error| panic!("read {}: {error}", dir.display()))
                 .map(|entry| entry.unwrap().path())
@@ -306,7 +306,7 @@ mod tests {
             let bundle = bundle.unwrap().path();
             let name = bundle.file_name().unwrap().to_string_lossy().into_owned();
             let mut files = Vec::new();
-            walk(&bundle.join(".ai/node/routes"), &mut files);
+            walk(&bundle.join(".ryeos/node/routes"), &mut files);
             for path in files {
                 let raw: RawRouteSpec =
                     serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap())

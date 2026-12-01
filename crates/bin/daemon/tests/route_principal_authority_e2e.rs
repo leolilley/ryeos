@@ -72,7 +72,7 @@ config:
       node_type: return
 "#
     );
-    write_signed(&project.join(".ai/graphs/declares.yaml"), &body, fixture)
+    write_signed(&project.join(".ryeos/graphs/declares.yaml"), &body, fixture)
 }
 
 /// One launch route for `graph:declares` against `project`, with the declared
@@ -109,8 +109,8 @@ fn covering_authority() -> Vec<&'static str> {
 /// authority to the launch profile and the execute capabilities of the tools
 /// and services the graph declares.
 fn plant_route_bundle(state: &Path, project: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
-    let bundle_root = state.join(".ai/bundles").join(BUNDLE);
-    let routes = bundle_root.join(".ai/node/routes");
+    let bundle_root = state.join(".ryeos/bundles").join(BUNDLE);
+    let routes = bundle_root.join(".ryeos/node/routes");
     for auth in ["none", "hmac"] {
         let covering = covering_authority();
         let mut unbacked = covering_authority();
@@ -130,7 +130,7 @@ fn plant_route_bundle(state: &Path, project: &Path, fixture: &FastFixture) -> an
         }
     }
     write_signed(
-        &bundle_root.join(".ai/manifest.yaml"),
+        &bundle_root.join(".ryeos/manifest.yaml"),
         &format!(
             "name: {BUNDLE}\nversion: 1.0.0\ndescription: synthetic daemon integration fixture\nprovides_kinds: []\nrequires_kinds:\n  - handler\n  - parser\n  - runtime\nuses_kinds: []\nruntime_authority:\n  operator_vault: true\n  route_capabilities:\n    - ryeos.read.project.live\n    - ryeos.write.project.live\n    - ryeos.execute.graph.*\n    - ryeos.execute.tool.*\n    - ryeos.execute.service.*\n"
         ),

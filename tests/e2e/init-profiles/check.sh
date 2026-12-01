@@ -43,9 +43,9 @@ while (($#)); do
         *) usage ;;
     esac
 done
-[[ -x "$ryeos_bin" && -d "$source_dir/.ai" && -f "$trust_file" && -d "$verify_root" ]] || usage
+[[ -x "$ryeos_bin" && -d "$source_dir/.ryeos" && -f "$trust_file" && -d "$verify_root" ]] || usage
 
-profile_dir="$source_dir/.ai/node/init/profiles"
+profile_dir="$source_dir/.ryeos/node/init/profiles"
 [[ -d "$profile_dir" ]] || {
     ryeos_term_fail "source has no node init profiles: $profile_dir"
     exit 2

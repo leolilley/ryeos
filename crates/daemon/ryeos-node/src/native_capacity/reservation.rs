@@ -3675,7 +3675,7 @@ mod tests {
     fn shipped_profiles_satisfy_reservation_floors() {
         use ryeos_node_runtime::node_policy::sections::native_capacity::NodeNativeCapacityPolicy;
         let profiles = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/.ai/node/init/profiles");
+            .join("../../../bundles/.ryeos/node/init/profiles");
         let mut entries = std::fs::read_dir(&profiles)
             .unwrap()
             .map(|entry| entry.unwrap().path())

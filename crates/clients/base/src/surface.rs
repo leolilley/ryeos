@@ -1392,7 +1392,7 @@ tiles = ["view:ryeos/threads/list"]
     fn bundled_base_surface_loads() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../..")
-            .join("bundles/ryeos-ui/.ai/surfaces/ryeos/ui/base.yaml");
+            .join("bundles/ryeos-ui/.ryeos/surfaces/ryeos/ui/base.yaml");
         assert!(path.exists(), "bundled surface missing at {path:?}");
         let content = std::fs::read_to_string(path).unwrap();
         let spec: SurfaceSpec = serde_yaml::from_str(&content)
@@ -1455,7 +1455,7 @@ tiles = ["view:ryeos/threads/list"]
     fn bundled_workbench_surface_loads_with_bound_view() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../..")
-            .join("bundles/ryeos-ui/.ai/surfaces/ryeos/ui/workbench.yaml");
+            .join("bundles/ryeos-ui/.ryeos/surfaces/ryeos/ui/workbench.yaml");
         assert!(
             path.exists(),
             "bundled workbench surface missing at {path:?}"
@@ -1603,7 +1603,7 @@ id = "test"
             "trusted": true,
             "trust_class": "trusted_bundle",
             "root_trust_class": "trusted_bundle",
-            "source": { "path": "/usr/lib/ryeos/.ai/surfaces/ryeos/ui/base.yaml" },
+            "source": { "path": "/usr/lib/ryeos/.ryeos/surfaces/ryeos/ui/base.yaml" },
             "provenance": provenance_json("surface:ryeos/ui/base", []),
             "composed_value": {
                 "name": "base",
@@ -1662,7 +1662,7 @@ id = "test"
             "trusted": true,
             "trust_class": "trusted_bundle",
             "root_trust_class": "trusted_bundle",
-            "source": { "path": "/usr/lib/ryeos/.ai/surfaces/ryeos/ui/base.yaml" },
+            "source": { "path": "/usr/lib/ryeos/.ryeos/surfaces/ryeos/ui/base.yaml" },
             "provenance": provenance_json("surface:ryeos/ui/base", []),
             "composed_value": {
                 "name": "base",
@@ -1713,7 +1713,7 @@ id = "test"
             "trusted": false,
             "trust_class": "unsigned",
             "root_trust_class": "unsigned",
-            "source": { "path": "/usr/lib/ryeos/.ai/surfaces/ryeos/ui/graph.yaml" },
+            "source": { "path": "/usr/lib/ryeos/.ryeos/surfaces/ryeos/ui/graph.yaml" },
             "provenance": provenance_json("surface:ryeos/ui/graph", []),
             "composed_value": {
                 "name": "graph",
@@ -1744,7 +1744,7 @@ id = "test"
             "trusted": true,
             "trust_class": "trusted_bundle",
             "root_trust_class": "trusted_bundle",
-            "source": { "path": "/usr/lib/ryeos/.ai/surfaces/ryeos/ui/bad.yaml" },
+            "source": { "path": "/usr/lib/ryeos/.ryeos/surfaces/ryeos/ui/bad.yaml" },
             "provenance": provenance_json("surface:ryeos/ui/bad", []),
             "composed_value": { "garbage": true },
             "derived": {},
@@ -1770,7 +1770,7 @@ id = "test"
             "trusted": true,
             "trust_class": "trusted_bundle",
             "root_trust_class": "trusted_bundle",
-            "source": { "path": "/usr/lib/ryeos/.ai/surfaces/ryeos/ui/old.yaml" },
+            "source": { "path": "/usr/lib/ryeos/.ryeos/surfaces/ryeos/ui/old.yaml" },
             "provenance": provenance_json("surface:ryeos/ui/old", []),
             "composed_value": {
                 "name": "old",
@@ -1804,7 +1804,7 @@ id = "test"
             "trusted": true,
             "trust_class": "trusted_bundle",
             "root_trust_class": "trusted_bundle",
-            "source": { "path": "/usr/lib/ryeos/.ai/surfaces/ryeos/ui/old.yaml" },
+            "source": { "path": "/usr/lib/ryeos/.ryeos/surfaces/ryeos/ui/old.yaml" },
             "provenance": provenance_json("surface:ryeos/ui/old", []),
             "composed_value": {
                 "name": "old",
@@ -1834,7 +1834,7 @@ id = "test"
             "trusted": true,
             "trust_class": "trusted_bundle",
             "root_trust_class": "trusted_bundle",
-            "source": { "path": "/usr/lib/ryeos/.ai/surfaces/ryeos/ui/bad-provenance.yaml" },
+            "source": { "path": "/usr/lib/ryeos/.ryeos/surfaces/ryeos/ui/bad-provenance.yaml" },
             "provenance": ["old-string-list-is-invalid"],
             "composed_value": {
                 "name": "bad-provenance",
@@ -1865,7 +1865,7 @@ id = "test"
             "trusted": true,
             "trust_class": "trusted_project",
             "root_trust_class": "trusted_project",
-            "source": { "path": "/home/user/.ai/surfaces/my/custom.yaml" },
+            "source": { "path": "/home/user/.ryeos/surfaces/my/custom.yaml" },
             "provenance": provenance_json(
                 "surface:my/custom",
                 ["surface:ryeos/ui/base"]

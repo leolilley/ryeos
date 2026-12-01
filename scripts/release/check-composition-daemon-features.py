@@ -66,7 +66,7 @@ def tracked_service_dirs(root):
                            cwd=root, check=True).stdout.split("\n")
     found = set()
     for path in files:
-        match = re.match(r"bundles/([^/]+)/\.ai/services/([^/]+)/", path)
+        match = re.match(r"bundles/([^/]+)/\.ryeos/services/([^/]+)/", path)
         if match:
             found.add((match.group(1), match.group(2)))
     return found
