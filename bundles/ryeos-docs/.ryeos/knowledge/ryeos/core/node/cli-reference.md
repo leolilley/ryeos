@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T11:37:23Z:c6d9190be373a1003e9f45d57fa1c334400342bd89fb802d880ac36a2cdc0d0f:55aKEwGsISz/iWRwopf98IPxZ3jAgkOHSsxnCi+P1vuMeYhvSGl3sHlV1dr1JIAuVFA9QCAUieSaKsfUY84XDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T18:04:51Z:e9d085f87fae009b46494929a7701b2b2f27296549fc3d5d0afa0e8cf99bc378:+zhyQAc7F8OEKF1EoDGOiIW9d1gxiqReZ/pW6Nl8h0SY8vCXSzssNe7NPORcpqPZVpJlvbNYHdUEMUiGain8Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -558,6 +558,13 @@ signed `sealed_vault_names` policy does not list. Such a name is operator-only,
 so it warns and names the fix, `ryeos node policy-apply sealed_vault_names
 <source.yaml>`. It reads names only, through the read-only vault open, and
 reports a vault it cannot read (a pending rewrap) as a warning.
+
+Its `stream_running_texts` row lists the running texts the signed
+`event_storage` policy declares: the records that carry one text streamed in
+pieces, which the secret floor holds back across records for a caller that is
+not the operator. A list that lacks a shipped entry still loads; the row warns,
+names each missing entry, and names the fix, `ryeos node policy-apply
+event_storage <source.yaml>`.
 
 Its `ui_browser_sessions` row checks that the signed browser-session policy is
 present and valid (schema 5: session lifetime, idle timeout, launch-token

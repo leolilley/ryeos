@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:4bd2c817ceb6bf6182624b0baf9903a33ab7313b619056b1e23336dfbda26698:pFq14VutjE+OHgcRYxpL/acfg94P/J0Xdc72DmruRfq7cPXcCZZn9I62fw//PjgOqTPrJ8RHacuSL/MyJuxUDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T18:04:51Z:19960f111b26870943f3ec114031f2f9549170704d534497cb7f03776ff26250:ik41BDuiIYA6uS0lKgY1oDcI/mp6Qq9z28zwmmFVHkrtvZOMuNQbmjAUgdUbU2F9lj5VkxLa0KpVcMFY/ovOAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core/state
@@ -100,13 +100,23 @@ Every shipped init profile carries this mapping:
 
 ```yaml
 event_storage:
-  schema: 1
+  schema: 2
   classes:
     cognition_reasoning: ephemeral
     graph_foreach_iteration: journal_only
     observation: journal_only
     stream_snapshot: ephemeral
     token_delta: ephemeral
+  running_texts:
+    - event_type: cognition_out
+      text: /delta
+      key: [/turn]
+    - event_type: cognition_out
+      text: /tool_use_partial/delta
+      key: [/tool_use_partial/id]
+    - event_type: cognition_in
+      text: /content_chunk
+      key: [/content_hash]
 ```
 
 The split follows what each event would lose:
@@ -117,6 +127,15 @@ The split follows what each event would lose:
 - `observation` and `graph_foreach_iteration` are journal-only (API storage
   class `journal_only`, durability `journal`). Nothing else keeps what they
   carry, so they are stored in CAS without being indexed.
+
+`running_texts` names the records that carry one text streamed in pieces:
+model text, tool-call arguments and a large input sent in chunks. Records of
+the same thread with equal values at every `key` pointer are pieces of the
+same text. The secret floor reads this list for streams served to a caller
+that is not the operator (see [Secrets](../../standard/secrets.md)). An entry
+must name a runtime event type, once per text pointer; a pointer into a
+payload the runtime defines as one struct must name one of its fields. A
+list missing a shipped entry loads, and doctor reports it.
 
 An operator may choose `ephemeral`, `journal_only` or `indexed` for each
 progressive event with `ryeos node policy-apply event_storage`. A node whose

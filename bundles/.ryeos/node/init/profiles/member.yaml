@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:03:47Z:3822870a38e636db54bdebc270f8ed3aa2eb3f4f40ef6e0b723f0ffa7c867fb5:CFQGAsdVx244m7yiI6ImZEWgeVJ6nR46+ZR2ByByhrF2IEm0GYhwZI65eLZfooLkQgIMgGEgeHXLNof00Nd7Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:03:35Z:a6d8db2732c037ebe467f887949c1f25b8ca348b181c225a55e96e05b2875d39:U++SNEbh+qikLxJD40EsWmav0PYPAkKNVYEjAHHO1KXisr7TSnELXwKdnH8TYa2Kaijk9g+ophz+t/rfg6AXCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -460,13 +460,23 @@ policies:
   # Storage class of each progressive runtime event. Every other event is
   # always indexed; only these may be ephemeral or journal_only.
   event_storage:
-    schema: 1
+    schema: 2
     classes:
       cognition_reasoning: ephemeral
       graph_foreach_iteration: journal_only
       observation: journal_only
       stream_snapshot: ephemeral
       token_delta: ephemeral
+    running_texts:
+      - event_type: cognition_out
+        text: /delta
+        key: [/turn]
+      - event_type: cognition_out
+        text: /tool_use_partial/delta
+        key: [/tool_use_partial/id]
+      - event_type: cognition_in
+        text: /content_chunk
+        key: [/content_hash]
   ingest_ignore:
     schema: 2
     patterns:

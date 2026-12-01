@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:03:48Z:bd38e898a6a60809768113385f7b3e05dfe36347a9e7791203f7c17a798152a7:ruSccclVV8xGC/5npJm/YkAtkgrgdPbFcYiCzdWemNUZcygnhLv+j57Rq7RZnoohwE17a24+ZbKzbP3eDNvuDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:03:35Z:054e594e4f8e26ccd03c9048497e5ace969b36be0b046ed2b9bb0e1cbe4e9482:aDWDy0iT5VPZ6bvClUyqRWFWn14X5AE18jgKX3OY/K3QIaQg744kmLyWOOiEU4f9rwSu9vc+U3rO70bwvK/JAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -504,13 +504,23 @@ policies:
   # Storage class of each progressive runtime event. Every other event is
   # always indexed; only these may be ephemeral or journal_only.
   event_storage:
-    schema: 1
+    schema: 2
     classes:
       cognition_reasoning: ephemeral
       graph_foreach_iteration: journal_only
       observation: journal_only
       stream_snapshot: ephemeral
       token_delta: ephemeral
+    running_texts:
+      - event_type: cognition_out
+        text: /delta
+        key: [/turn]
+      - event_type: cognition_out
+        text: /tool_use_partial/delta
+        key: [/tool_use_partial/id]
+      - event_type: cognition_in
+        text: /content_chunk
+        key: [/content_hash]
   ingest_ignore:
     schema: 2
     patterns:

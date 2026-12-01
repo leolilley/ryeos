@@ -3414,6 +3414,9 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     // node, so their count is not available here.
     checks.push(ui_browser_sessions_check(&config.app_root, initialized));
 
+    // The running texts the secret floor holds back across records.
+    checks.push(stream_running_texts_check(&config.app_root, initialized));
+
     // Vault names the signed ceilings do not list are operator-only.
     checks.push(vault_names_without_ceiling_check(
         &config.app_root,
@@ -5507,6 +5510,80 @@ fn ui_browser_sessions_check(
             )
         }
     }
+}
+
+/// Doctor row `stream_running_texts`: the running texts the node's signed
+/// `event_storage` policy declares. A list that lacks a shipped entry loads,
+/// and the secret floor then masks that text's records one by one, so a
+/// secret split across two of them is not seen; the row warns and names each.
+fn stream_running_texts_check(
+    app_root: &std::path::Path,
+    initialized: bool,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{FAIL, NA};
+    use ryeos_node_runtime::node_policy::sections::event_storage::EventStoragePolicy;
+    const NAME: &str = "stream_running_texts";
+    if !initialized {
+        return check(NAME, NA, serde_json::json!({ "note": "not initialized" }));
+    }
+    let loaded = (|| -> Result<EventStoragePolicy> {
+        let isolation =
+            ryeos_node_runtime::engine_init::load_locked_registered_definition_isolation(app_root)?;
+        let node_trust = isolation
+            .registered_generation_node_trust()
+            .context("retained isolation generation omitted node trust")?;
+        let policy = crate::node_descriptors::load_verified_policy_snapshot_with_trust(
+            app_root, node_trust,
+        )?;
+        Ok(policy.require::<EventStoragePolicy>()?.clone())
+    })();
+    match loaded {
+        Ok(policy) => stream_running_texts_row(&policy),
+        Err(error) => {
+            let error = ryeos_node::name_policy_generation_cure(app_root, error);
+            if let Some(detail) = stale_section_schema_detail(&error) {
+                return check(NAME, FAIL, detail);
+            }
+            check(
+                NAME,
+                FAIL,
+                serde_json::json!({
+                    "error": format!("{error:#}"),
+                    "fix": "the node policy generation has no valid `event_storage` section; with the node stopped, run `ryeos node reset policy-generation` from a profile that carries it, then run `ryeos node doctor` again",
+                }),
+            )
+        }
+    }
+}
+
+/// The row for a node's declared running texts against the shipped list.
+fn stream_running_texts_row(
+    policy: &ryeos_node_runtime::node_policy::sections::event_storage::EventStoragePolicy,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    let declared: Vec<String> = policy
+        .running_texts()
+        .iter()
+        .map(|entry| format!("{} {}", entry.event_type, entry.text))
+        .collect();
+    let missing = policy.missing_shipped_running_texts();
+    if missing.is_empty() {
+        return check(
+            "stream_running_texts",
+            OK,
+            serde_json::json!({ "declared": declared }),
+        );
+    }
+    check(
+        "stream_running_texts",
+        WARN,
+        serde_json::json!({
+            "declared": declared,
+            "missing": missing,
+            "note": "a secret split across two records of a missing text reaches a caller that is not the operator; each record is still masked on its own",
+            "fix": "add the missing entries to `running_texts` with `ryeos node policy-apply event_storage`",
+        }),
+    )
 }
 
 /// Doctor row `vault_names_without_ceiling`: the sealed vault names that the
@@ -8292,6 +8369,45 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         assert_eq!(
             vault_names_without_ceiling_check(directory.path(), false).status,
+            NA
+        );
+    }
+
+    #[test]
+    fn doctor_passes_the_shipped_running_texts_and_warns_on_a_missing_one() {
+        use ryeos_core_tools::actions::doctor::{NA, OK, WARN};
+        use ryeos_node_runtime::node_policy::sections::event_storage::EventStoragePolicy;
+        let directory = tempfile::tempdir().unwrap();
+        let app_root = directory.path().join("state");
+        ryeos_node::run_init(&doctor_init_options(&app_root, false)).expect("initialize the node");
+        assert_eq!(stream_running_texts_check(&app_root, true).status, OK);
+
+        let partial: EventStoragePolicy = serde_json::from_value(serde_json::json!({
+            "schema": 2,
+            "classes": {
+                "cognition_reasoning": "ephemeral",
+                "graph_foreach_iteration": "journal_only",
+                "observation": "journal_only",
+                "stream_snapshot": "ephemeral",
+                "token_delta": "ephemeral",
+            },
+            "running_texts": [
+                {"event_type": "cognition_out", "text": "/delta", "key": ["/turn"]},
+            ],
+        }))
+        .unwrap();
+        partial.validate().unwrap();
+        let row = stream_running_texts_row(&partial);
+        assert_eq!(row.status, WARN);
+        assert_eq!(
+            row.detail["missing"],
+            serde_json::json!([
+                "cognition_out /tool_use_partial/delta",
+                "cognition_in /content_chunk"
+            ])
+        );
+        assert_eq!(
+            stream_running_texts_check(directory.path(), false).status,
             NA
         );
     }

@@ -3578,6 +3578,51 @@ fn inject_system_prompt(body: &mut Value, system: &str, provider: &ProviderConfi
 mod tests {
     use super::*;
 
+    /// Whether one record matches one running-text entry: the same event
+    /// type, a string at its text pointer, and a value at each key pointer.
+    fn matches_running_text(
+        entry: &ryeos_node_runtime::node_policy::sections::event_storage::RunningTextEntry,
+        event_type: RuntimeEventType,
+        payload: &Value,
+    ) -> bool {
+        entry.event_type == event_type.as_str()
+            && payload.pointer(&entry.text).is_some_and(Value::is_string)
+            && entry
+                .key
+                .iter()
+                .all(|key| payload.pointer(key).is_some_and(|value| !value.is_null()))
+    }
+
+    #[test]
+    fn every_streamed_text_record_matches_a_shipped_running_text() {
+        let shipped =
+            ryeos_node_runtime::node_policy::sections::event_storage::shipped_running_texts();
+        let matching = |event_type: RuntimeEventType, payload: &Value| {
+            shipped
+                .iter()
+                .filter(|entry| matches_running_text(entry, event_type, payload))
+                .count()
+        };
+
+        let mut buffer = ProgressiveEventBuffer::default();
+        buffer.push_text(1, "first piece");
+        buffer.push_tool_use_partial(1, &Some("call-1".to_owned()), "write", "{\"a\":", 7);
+        assert_eq!(buffer.events.len(), 2);
+        for (event_type, payload) in &buffer.events {
+            assert_eq!(matching(*event_type, payload), 1, "{payload}");
+        }
+
+        let content = "x".repeat(ryeos_runtime::MAX_RUNTIME_EVENT_PAYLOAD_BYTES * 2);
+        let chunks = ryeos_runtime::events::encode_cognition_in_payloads(
+            &ryeos_runtime::cognition::CognitionInput::text("launch", content),
+        )
+        .expect("a large single-text input splits into chunks");
+        assert!(chunks.len() > 1, "the input must arrive in pieces");
+        for chunk in &chunks {
+            assert_eq!(matching(RuntimeEventType::CognitionIn, chunk), 1, "{chunk}");
+        }
+    }
+
     #[test]
     fn a_status_body_is_cut_at_a_character_boundary_within_the_bound() {
         let body = "é".repeat(STATUS_BODY_MAX_BYTES);

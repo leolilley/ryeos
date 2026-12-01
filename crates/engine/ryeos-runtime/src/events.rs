@@ -152,6 +152,30 @@ pub struct CognitionInChunk {
     pub content_chunk: String,
 }
 
+/// The top-level payload fields of an event type whose payload the runtime
+/// defines as one struct, read from that struct, so a policy can check its
+/// JSON pointers into the payload at load. `None` when the runtime defines no
+/// single shape for the type. For `cognition_in`, the shape is the chunk: the
+/// only form whose text arrives in pieces.
+pub fn defined_payload_fields(event_type: RuntimeEventType) -> Option<Vec<String>> {
+    let sample = match event_type {
+        RuntimeEventType::CognitionIn => serde_json::to_value(CognitionInChunk {
+            schema_version: 1,
+            origin: String::new(),
+            kind: Some(String::new()),
+            ack: Some(String::new()),
+            pinned: true,
+            content_hash: String::new(),
+            chunk_index: 0,
+            chunk_count: 1,
+            content_chunk: String::new(),
+        })
+        .ok()?,
+        _ => return None,
+    };
+    Some(sample.as_object()?.keys().cloned().collect())
+}
+
 /// Result of folding one `cognition_in` payload.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CognitionInAssembly {
