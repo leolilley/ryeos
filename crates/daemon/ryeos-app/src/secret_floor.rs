@@ -69,6 +69,12 @@ impl SecretFloor {
         ryeos_runtime::workload_client::value_contains_secret(value, &self.values)
     }
 
+    /// Every text form of the floor's secrets the mask replaces, longest
+    /// first, for a stream that masks text it assembles across records.
+    pub fn needles(&self) -> Vec<String> {
+        ryeos_runtime::workload_client::secret_floor_needles(&self.values)
+    }
+
     /// Replace every occurrence of a floor secret in `value` with the fixed
     /// marker; whether anything was replaced.
     pub fn mask(&self, value: &mut Value) -> bool {

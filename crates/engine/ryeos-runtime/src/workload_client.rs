@@ -964,6 +964,33 @@ pub fn mask_secrets_in_place<S: AsRef<str>>(value: &mut Value, secrets: &[S]) ->
     mask_value(value, &needles)
 }
 
+/// Every text form of every secret [`mask_secrets_in_place`] masks, longest
+/// first, for a caller that masks text it assembles itself.
+pub fn secret_floor_needles<S: AsRef<str>>(secrets: &[S]) -> Vec<String> {
+    let mut needles: Vec<String> = secrets
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|secret| secret.len() >= MIN_COLLECT_SECRET_FLOOR_BYTES)
+        .flat_map(secret_text_forms)
+        .collect();
+    needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    needles.dedup();
+    needles
+}
+
+/// Replace every needle in every string and object key of `value` with
+/// [`SECRET_FLOOR_MARKER`]; whether anything was replaced. The needles come
+/// from [`secret_floor_needles`].
+pub fn mask_value_with(value: &mut Value, needles: &[String]) -> bool {
+    mask_value(value, needles)
+}
+
+/// `text` with every needle replaced by [`SECRET_FLOOR_MARKER`], or `None`
+/// when it holds none. The needles come from [`secret_floor_needles`].
+pub fn mask_text_with(text: &str, needles: &[String]) -> Option<String> {
+    mask_text(text, needles)
+}
+
 fn mask_text(text: &str, needles: &[String]) -> Option<String> {
     if !needles.iter().any(|needle| text.contains(needle.as_str())) {
         return None;
