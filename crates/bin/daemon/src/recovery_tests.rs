@@ -3538,13 +3538,17 @@ fn seed_session_with_live_worker(
     foreign_namespace: bool,
 ) -> LiveWorkerProcess {
     seed_dedicated_session_root(state, thread_id, project);
-    let mut command = std::process::Command::new("sleep");
-    command
-        .arg("30")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let mut child = lillux::child_group::spawn_in_own_group(&mut command).unwrap();
+    let mut child =
+        lillux::child_group::spawn_in_own_group(lillux::child_group::GroupChildRequest {
+            program: "sleep".into(),
+            args: vec!["30".into()],
+            env: vec![("PATH".into(), std::env::var_os("PATH").unwrap_or_default())],
+            cwd: std::env::temp_dir(),
+            stdin: lillux::child_group::GroupChildStdio::Null,
+            stdout: lillux::child_group::GroupChildStdio::Null,
+            stderr: lillux::child_group::GroupChildStdio::Null,
+        })
+        .unwrap();
     let pid = child.id();
     let mut identity = ryeos_app::process::capture_execution_process_identity(
         i64::from(pid),
