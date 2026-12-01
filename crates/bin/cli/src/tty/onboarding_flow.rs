@@ -110,11 +110,48 @@ pub(crate) async fn run(console: &Console, options: OnboardingOptions) -> Result
     render_completion(console, &journal)?;
     if open_tui {
         let ryeos = std::env::current_exe().context("locate ryeos executable")?;
-        let status = std::process::Command::new(ryeos)
-            .arg("tui")
-            .env("RYEOS_APP_ROOT", &options.init.app_root)
-            .status()
-            .context("launch ryeos tui")?;
+        let cmd = ryeos
+            .to_str()
+            .with_context(|| {
+                format!(
+                    "the ryeos executable path is not UTF-8: {}",
+                    ryeos.display()
+                )
+            })?
+            .to_owned();
+        let app_root = options
+            .init
+            .app_root
+            .to_str()
+            .with_context(|| {
+                format!(
+                    "the app root is not UTF-8: {}",
+                    options.init.app_root.display()
+                )
+            })?
+            .to_owned();
+        // The terminal interface gets this process's environment, as a child
+        // would by default, plus the app root it opens. It runs in this
+        // session so it keeps the terminal.
+        let mut envs: Vec<(String, String)> = std::env::vars_os()
+            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+            .filter(|(key, _)| key != "RYEOS_APP_ROOT")
+            .collect();
+        envs.push(("RYEOS_APP_ROOT".to_owned(), app_root));
+        let status = lillux::run_in_caller_session(lillux::SubprocessRequest {
+            cmd,
+            argv0: None,
+            args: vec!["tui".to_owned()],
+            cwd: None,
+            envs,
+            stdin_data: None,
+            timeout: 0.0,
+            limits: None,
+            inherited_fds: Vec::new(),
+            inherited_fd_mappings: Vec::new(),
+            supervised_status: None,
+        })
+        .context("launch ryeos tui")?;
         if !status.success() {
             bail!("ryeos tui exited with {status}");
         }
