@@ -637,6 +637,7 @@ impl RuntimeArchive {
                 store_budget_bytes: 2 * round(self.expanded_bytes),
                 minimum_free_bytes: 64 * mib,
                 max_attempts: 2,
+                offline_only_activation_refs: Vec::new(),
             },
         }
     }
