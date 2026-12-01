@@ -2,6 +2,7 @@
 #if defined(__linux__) && SQLITE_OS_UNIX && !defined(SQLITE_OMIT_WAL)
 #include <stdio.h>
 #include <stdatomic.h>
+#include <sched.h>
 /* Original signed native arena. Allocator, VFS and shared-memory callbacks
    allocate no host bookkeeping and never call Rust. The only call into Rust is
    the installed commit verifier, made from the commit gate while this
@@ -98,24 +99,83 @@ static _Atomic int ryeosNativeProcessPid=0;
 static _Atomic unsigned int ryeosNativeProcessReaders=0;
 static _Atomic int ryeosNativeProcessClosing=0,ryeosNativeProcessGuardReady=0;
 static _Atomic(RyeosNativeArena*) ryeosNativeProcessMarker=0;
+/* An inherited (forked) process is refused at once: the pid comparison runs
+   first on every pass, so a child forked while its parent was releasing the
+   arena, which inherits closing set, still fails it and never waits.
+   A thread of the owning process that meets another thread's arena release
+   is not refused: it waits for that release to end and re-runs the whole
+   check. It holds no reader count while it waits, and release never waits for
+   a reader that has not counted itself (it backs off if one has), so the
+   releasing thread always finishes: it either unmaps the arena and clears the
+   marker, after which the check passes on the cleared marker, or reverts and
+   leaves the marker valid. Either way it clears closing without waiting on
+   anyone, which is why the wait needs no timeout. Install never opens such a
+   window: it publishes the marker only once the arena is complete and
+   guarded, so a check meets either no marker or a whole one. */
 SQLITE_API int ryeos_native_process_matches(void){
-  int pid=(int)getpid(),expected=0,original;
+  int pid=(int)getpid(),expected,original;
   RyeosNativeArena *marker;int valid;
-  original=atomic_load(&ryeosNativeProcessPid);
-  if(!original){
-    atomic_compare_exchange_strong(&ryeosNativeProcessPid,&expected,pid);
+  for(;;){
+    expected=0;
     original=atomic_load(&ryeosNativeProcessPid);
+    if(!original){
+      atomic_compare_exchange_strong(&ryeosNativeProcessPid,&expected,pid);
+      original=atomic_load(&ryeosNativeProcessPid);
+    }
+    if(original!=pid)return 0;
+    if(atomic_load(&ryeosNativeProcessClosing)){sched_yield();continue;}
+    atomic_fetch_add(&ryeosNativeProcessReaders,1);
+    if(atomic_load(&ryeosNativeProcessClosing)){
+      atomic_fetch_sub(&ryeosNativeProcessReaders,1);sched_yield();continue;
+    }
+    marker=atomic_load(&ryeosNativeProcessMarker);
+    valid=!marker || (atomic_load(&ryeosNativeProcessGuardReady)
+      && marker->magic==RYEOS_NATIVE_MAGIC);
+    atomic_fetch_sub(&ryeosNativeProcessReaders,1);return valid;
   }
-  if(original!=pid || atomic_load(&ryeosNativeProcessClosing))return 0;
-  atomic_fetch_add(&ryeosNativeProcessReaders,1);
-  if(atomic_load(&ryeosNativeProcessClosing)){
-    atomic_fetch_sub(&ryeosNativeProcessReaders,1);return 0;
-  }
-  marker=atomic_load(&ryeosNativeProcessMarker);
-  valid=!marker || (atomic_load(&ryeosNativeProcessGuardReady)
-    && marker->magic==RYEOS_NATIVE_MAGIC);
-  atomic_fetch_sub(&ryeosNativeProcessReaders,1);return valid;
 }
+#ifdef RYEOS_NATIVE_TEST_HOOKS
+/* Test builds only: hold or end the release window without an arena, so a
+   test can observe the check inside it, and make the next install's
+   wipe-on-fork request fail, so a test can observe that refusal. Never
+   compiled into a release. */
+SQLITE_API void ryeos_native_test_hold_closing(int held){
+  atomic_store(&ryeosNativeProcessClosing,held?1:0);
+}
+static _Atomic int ryeosNativeTestFailWipe=0;
+SQLITE_API void ryeos_native_test_fail_wipe_on_fork(int fail){
+  atomic_store(&ryeosNativeTestFailWipe,fail?1:0);
+}
+#define RYEOS_NATIVE_WIPE_FAILS() atomic_load(&ryeosNativeTestFailWipe)
+/* Hold one thread's install after its header is written and before the
+   marker is published, so a test can check, and fork, inside that gap. Only
+   the thread that armed the pause is held, so a concurrent test's install is
+   never caught. Another thread ends the pause by disarming it. */
+static _Atomic int ryeosNativeTestPauseArmed=0,ryeosNativeTestPaused=0;
+static pthread_t ryeosNativeTestPauseThread;
+SQLITE_API void ryeos_native_test_pause_install(int armed){
+  if(armed){
+    ryeosNativeTestPauseThread=pthread_self();
+    atomic_store(&ryeosNativeTestPaused,0);
+    atomic_store(&ryeosNativeTestPauseArmed,1);
+  }else{
+    atomic_store(&ryeosNativeTestPauseArmed,0);
+  }
+}
+SQLITE_API int ryeos_native_test_install_paused(void){
+  return atomic_load(&ryeosNativeTestPaused);
+}
+static void ryeosNativeTestInstallPause(void){
+  if(!atomic_load(&ryeosNativeTestPauseArmed)
+      || !pthread_equal(pthread_self(),ryeosNativeTestPauseThread))return;
+  atomic_store(&ryeosNativeTestPaused,1);
+  while(atomic_load(&ryeosNativeTestPauseArmed))sched_yield();
+}
+#define RYEOS_NATIVE_INSTALL_PAUSE() ryeosNativeTestInstallPause()
+#else
+#define RYEOS_NATIVE_WIPE_FAILS() 0
+#define RYEOS_NATIVE_INSTALL_PAUSE() ((void)0)
+#endif
 static int ryeosNativeCharge(RyeosNativeArena *a,uint64_t steps,int cleanup){
   if(!ryeos_native_process_matches()){return 0;}
   _Atomic uint64_t *counter; uint64_t previous,limit,next;
@@ -429,15 +489,24 @@ SQLITE_API int ryeos_native_arena_create(const RyeosNativeBudget *budget,void **
   if(a==MAP_FAILED){atomic_store(&ryeosNativeInstall,0);return SQLITE_NOMEM;}
   /* Actual mapping immediately visible to the caller even on later failure. */
   *out=a;
-  atomic_store(&ryeosNativeProcessMarker,a);
-  atomic_store(&ryeosNativeProcessGuardReady,0);
   memset(a,0,sizeof(*a));a->magic=RYEOS_NATIVE_MAGIC;a->mappingBytes=mapping;
+  RYEOS_NATIVE_INSTALL_PAUSE();
   /* This page is already charged in the original mapping. Unsupported
-     kernels retain the actual mapping and refuse; never fall back. */
-  if(madvise(a,(size_t)page,MADV_WIPEONFORK)!=0){
+     kernels retain the actual mapping and refuse; never fall back: the marker
+     is published with the guard not ready, so every later check refuses. */
+  if(RYEOS_NATIVE_WIPE_FAILS() || madvise(a,(size_t)page,MADV_WIPEONFORK)!=0){
+    atomic_store(&ryeosNativeProcessGuardReady,0);
+    atomic_store(&ryeosNativeProcessMarker,a);
     atomic_store(&ryeosNativeOwner,a);return SQLITE_ERROR;
   }
+  /* The marker is published only now, after the header is written and the
+     page is wiped on fork, so a check by another thread of this process sees
+     either no marker (no arena yet, as before the install began) or a
+     complete, guarded one, and is never refused in between. A child forked
+     before this point is refused by the pid comparison, which this install's
+     own entry check has already recorded. */
   atomic_store(&ryeosNativeProcessGuardReady,1);
+  atomic_store(&ryeosNativeProcessMarker,a);
   a->startOffset=offset;a->budget=(RyeosNativeBudget*)budget;
   a->sharedLimit=budget->storageBytes-RYEOS_NATIVE_CONTROL-mapping;
   if(pthread_mutex_init(&a->mutex,0)!=0){atomic_store(&ryeosNativeOwner,a);return SQLITE_ERROR;}
@@ -586,9 +655,12 @@ SQLITE_API int ryeos_native_arena_release(void *handle){
   mapping=a->mappingBytes;
   atomic_store(&a->verifier,(RyeosNativeVerifier)0);
   atomic_store(&ryeosNativeProcessClosing,1);
-  if(atomic_load(&ryeosNativeProcessReaders)){
-    atomic_store(&ryeosNativeProcessClosing,0);goto done;
-  }
+  /* Wait for checks already counted to leave before unmapping. A check that
+     starts now sees closing set and never counts itself, so the count only
+     falls. A counted check holds no lock and runs only atomics and one marker
+     read before it leaves, and none takes the owner mutex this release holds,
+     so the wait is bounded by those few instructions and needs no timeout. */
+  while(atomic_load(&ryeosNativeProcessReaders))sched_yield();
   if(munmap(a,(size_t)mapping)!=0){
     atomic_store(&ryeosNativeProcessClosing,0);rc=SQLITE_IOERR;goto done;
   }

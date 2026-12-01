@@ -353,6 +353,10 @@ paths = ["crates/daemon/ryeos-app/src/scheduled_execution_authority.rs"]
 covers = ["lillux", "ryeos-external-candidate-supervisor", "ryeos-external-execution", "ryeos-external-execution-contract", "ryeos-node-runtime", "ryeos-state"]
 paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/external_*.rs", "crates/daemon/ryeos-app/src/leased_session_rig.rs", "crates/daemon/ryeos-app/src/persistent_session*"]
 
+[tests.snapshot_launch_identity_e2e]
+covers = ["ryeos-executor"]
+paths = ["crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs"]
+
 [tests.interpreter_rule_e2e]
 covers = ["ryeos-executor"]
 paths = ["crates/engine/ryeos-engine/src/authority/isolation.rs", "crates/engine/ryeos-engine/src/error.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/direct_execution.rs"]
@@ -496,6 +500,9 @@ paths = ["crates/engine/ryeos-engine/src/launch/**"]
 [tests.restart_resume_retry_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/accounting_anchor.rs", "crates/daemon/ryeos-app/src/accounting_db/**", "crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
+
+[tests.resume_grant_revoked_e2e]
+covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-http-egress", "ryeos-node-runtime", "ryeos-provider-contract", "ryeos-runtime"]
 
 [tests.root_admission_e2e]
 covers = ["ryeos-executor", "ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]
