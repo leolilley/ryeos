@@ -126,7 +126,7 @@ ryeos_node_init_profile_file_names() {
 ryeos_node_init_profile_policy_names() {
   local profile_file="$1"
   sed -n '/^policies:/,$p' "$profile_file" \
-    | sed -nE 's/^  ([^[:space:]][^:]*):.*$/\1/p'
+    | sed -nE 's/^  ([^[:space:]#][^:]*):.*$/\1/p'
 }
 
 # The source-root init namespace is a closed authority catalog. Profiles are
