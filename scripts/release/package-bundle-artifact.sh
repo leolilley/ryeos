@@ -65,8 +65,8 @@ done
     ryeos_term_fail "source date epoch must be a non-negative integer"
     exit 2
 }
-[[ -d "$source_dir/.ai" ]] || {
-    ryeos_term_fail "source root is missing .ai/: $source_dir"
+[[ -d "$source_dir/.ryeos" ]] || {
+    ryeos_term_fail "source root is missing .ryeos/: $source_dir"
     exit 2
 }
 [[ -x "$ryeos_bin" ]] || {
@@ -159,13 +159,13 @@ assert_official_trust_metadata() {
     }
 }
 
-assert_official_trust_metadata "$source_dir/.ai/PUBLISHER_TRUST.toml"
+assert_official_trust_metadata "$source_dir/.ryeos/PUBLISHER_TRUST.toml"
 
-ryeos_validate_node_init_root "$source_dir/.ai/node/init" || {
+ryeos_validate_node_init_root "$source_dir/.ryeos/node/init" || {
     ryeos_term_fail "source-root node init namespace is not closed"
     exit 2
 }
-node_init_profile_dir="$source_dir/.ai/node/init/profiles"
+node_init_profile_dir="$source_dir/.ryeos/node/init/profiles"
 [[ -d "$node_init_profile_dir" && ! -L "$node_init_profile_dir" ]] || {
     ryeos_term_fail "source root is missing a safe node init-profile directory"
     exit 2
@@ -210,13 +210,13 @@ trap 'cleanup "$?"' EXIT
 archive_root="ryeos-bundles-${version}-${arch}"
 stage="$tmp/$archive_root"
 mkdir -p "$stage"
-cp -a "$source_dir/.ai" "$stage/.ai"
+cp -a "$source_dir/.ryeos" "$stage/.ryeos"
 
 while IFS= read -r bundle; do
     [[ -n "$bundle" ]] || continue
     bundle_source="$source_dir/$bundle"
-    [[ -d "$bundle_source/.ai" ]] || {
-        ryeos_term_fail "release archive bundle set is missing $bundle/.ai"
+    [[ -d "$bundle_source/.ryeos" ]] || {
+        ryeos_term_fail "release archive bundle set is missing $bundle/.ryeos"
         exit 2
     }
     # populate publishes one shared trust doc at the source root (asserted

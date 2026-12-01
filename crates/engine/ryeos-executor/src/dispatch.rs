@@ -7183,8 +7183,8 @@ mod tests {
             canonical_ref: "tool:demo/x".to_string(),
             space: "project (project)".to_string(),
             candidates: vec![
-                std::path::PathBuf::from(".ai/tools/demo/x.py"),
-                std::path::PathBuf::from(".ai/tools/demo/x.yaml"),
+                std::path::PathBuf::from(".ryeos/tools/demo/x.py"),
+                std::path::PathBuf::from(".ryeos/tools/demo/x.yaml"),
             ],
         })
         .context("admitted root resolution failed");
@@ -7199,7 +7199,7 @@ mod tests {
                 assert_eq!(space, "project (project)");
                 assert_eq!(
                     candidates,
-                    vec![".ai/tools/demo/x.py", ".ai/tools/demo/x.yaml"]
+                    vec![".ryeos/tools/demo/x.py", ".ryeos/tools/demo/x.yaml"]
                 );
             }
             other => panic!("expected ambiguous_item_formats, got {other:?}"),
@@ -7213,7 +7213,7 @@ mod tests {
             namespace: "ryeos/core".to_string(),
             bundle: "core".to_string(),
             project_path: std::path::PathBuf::from(
-                ".ai/tools/ryeos/core/runtimes/python/function.yaml",
+                ".ryeos/tools/ryeos/core/runtimes/python/function.yaml",
             ),
         };
         let direct = reserved_namespace_shadow_error(&error).expect("typed refusal");
@@ -7233,7 +7233,7 @@ mod tests {
                 assert_eq!(bundle, "core");
                 assert_eq!(
                     project_path,
-                    ".ai/tools/ryeos/core/runtimes/python/function.yaml"
+                    ".ryeos/tools/ryeos/core/runtimes/python/function.yaml"
                 );
             }
             other => panic!("expected reserved_namespace_shadow, got {other:?}"),
@@ -7584,7 +7584,7 @@ metadata:
         authority: ryeos_engine::contracts::SubjectResolutionAuthority,
         source_bytes: &[u8],
     ) -> VerifiedItem {
-        let source_path = project_root.join(".ai/services/example/status.yaml");
+        let source_path = project_root.join(".ryeos/services/example/status.yaml");
         fs::create_dir_all(source_path.parent().unwrap()).unwrap();
         fs::write(&source_path, source_bytes).unwrap();
         let canonical_ref = CanonicalRef::parse("service:example/status").unwrap();
@@ -9300,7 +9300,7 @@ requires:
         let metadata = ryeos_engine::kind_registry::apply_extraction_rules(
             &parsed,
             &schema.extraction_rules,
-            std::path::Path::new("/proj/.ai/tools/example-bundle/play.yaml"),
+            std::path::Path::new("/proj/.ryeos/tools/example-bundle/play.yaml"),
             schema.directory.as_str(),
         );
         assert!(
@@ -9361,10 +9361,10 @@ requires:
             label: Some(trust_doc.owner.clone()),
         }]);
         let schema_roots = [
-            root.join("bundles/core/.ai/node/engine/kinds"),
-            root.join("bundles/knowledge/.ai/node/engine/kinds"),
-            root.join("bundles/directive/.ai/node/engine/kinds"),
-            root.join("bundles/graph/.ai/node/engine/kinds"),
+            root.join("bundles/core/.ryeos/node/engine/kinds"),
+            root.join("bundles/knowledge/.ryeos/node/engine/kinds"),
+            root.join("bundles/directive/.ryeos/node/engine/kinds"),
+            root.join("bundles/graph/.ryeos/node/engine/kinds"),
         ];
         let kinds =
             KindRegistry::load_base(&schema_roots, &ts).expect("repo kind schemas load cleanly");
@@ -9489,7 +9489,7 @@ requires:
     fn the_tool_kind_lists_no_permissions_block() {
         let schema = std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../bundles/core/.ai/node/engine/kinds/tool/tool.kind-schema.yaml"),
+                .join("../../../bundles/core/.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml"),
         )
         .unwrap();
         let schema: serde_yaml::Value = serde_yaml::from_str(&schema).unwrap();

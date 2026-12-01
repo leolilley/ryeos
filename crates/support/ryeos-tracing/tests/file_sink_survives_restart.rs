@@ -12,7 +12,7 @@ use std::process::Command;
 fn init_node_once(tmp: &tempfile::TempDir) -> (std::path::PathBuf, std::path::PathBuf) {
     let state_dir = tmp.path().to_path_buf();
     let trace_path = state_dir
-        .join(".ai")
+        .join(".ryeos")
         .join("state")
         .join("trace-events.ndjson");
 

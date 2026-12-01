@@ -9114,7 +9114,7 @@ mod tests {
         let root = ResolvedAncestor {
             requested_id: "example".to_string(),
             resolved_ref: "directive:example".to_string(),
-            source_path: workspace.join(".ai/directives/example.md"),
+            source_path: workspace.join(".ryeos/directives/example.md"),
             source_space: ItemSpace::Project,
             source_root: ItemSourceRoot::Project,
             trust_class: ResolutionTrustClass::TrustedProject,
@@ -9147,7 +9147,7 @@ mod tests {
         let root = ResolvedAncestor {
             requested_id: "augmentation-runtime".to_string(),
             resolved_ref: "runtime:augmentation-runtime".to_string(),
-            source_path: PathBuf::from("/bundle/.ai/runtimes/augmentation-runtime.yaml"),
+            source_path: PathBuf::from("/bundle/.ryeos/runtimes/augmentation-runtime.yaml"),
             source_space,
             source_root: match source_space {
                 ItemSpace::Project => ItemSourceRoot::Project,
@@ -9548,7 +9548,7 @@ mod tests {
                 ),
                 canonical_ref: CanonicalRef::parse("service:items/effective").unwrap(),
                 kind: "service".to_string(),
-                source_path: PathBuf::from("/bundle/.ai/services/items/effective.yaml"),
+                source_path: PathBuf::from("/bundle/.ryeos/services/items/effective.yaml"),
                 source_space: ItemSpace::Bundle,
                 source_root: ItemSourceRoot::Bundle {
                     name: "fixture".to_owned(),
