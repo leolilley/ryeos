@@ -152,9 +152,9 @@ mod tests {
     fn the_probe_accepts_every_registration_set_the_validator_accepts() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        std::fs::create_dir_all(root.join(".ai/node/identity")).unwrap();
+        std::fs::create_dir_all(root.join(".ryeos/node/identity")).unwrap();
         let identity = ryeos_node_runtime::identity::NodeIdentity::create(
-            &root.join(".ai/node/identity/private_key.pem"),
+            &root.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
@@ -164,11 +164,11 @@ mod tests {
                 label: None,
             },
         ]);
-        let registrations = root.join(".ai/node/bundles");
+        let registrations = root.join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         // One registration, then two, each accepted by the validator.
         for name in ["core", "extra"] {
-            let bundle = root.join(".ai/bundles").join(name);
+            let bundle = root.join(".ryeos/bundles").join(name);
             std::fs::create_dir_all(&bundle).unwrap();
             let body =
                 serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle }))
@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn signed_registration_is_initialized() {
         let tmp = tempfile::tempdir().unwrap();
-        let bundles = tmp.path().join(".ai/node/bundles");
+        let bundles = tmp.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&bundles).unwrap();
         std::fs::write(
             bundles.join("core.yaml"),

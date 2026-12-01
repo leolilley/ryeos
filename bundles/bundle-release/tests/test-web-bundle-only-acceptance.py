@@ -10,8 +10,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = ROOT / "tests/fixtures/native-bundle-publication/web-bundle-only-release.json"
-GRAPH = ROOT / "bundles/bundle-release/.ai/graphs/ryeos/bundle-release/publish.yaml"
-BUILD = ROOT / "bundles/bundle-release/.ai/tools/ryeos/bundle-release/lib/native-build.py"
+GRAPH = ROOT / "bundles/bundle-release/.ryeos/graphs/ryeos/bundle-release/publish.yaml"
+BUILD = ROOT / "bundles/bundle-release/.ryeos/tools/ryeos/bundle-release/lib/native-build.py"
 INSPECTOR = ROOT / "scripts/release/inspect-native-bundle-input.py"
 CONSUMER = ROOT / "crates/daemon/ryeos-app/src/bundle_publication/consumer.rs"
 RELEASE_HANDLER = ROOT / "crates/daemon/ryeos-api/src/handlers/bundle_release.rs"
@@ -105,8 +105,8 @@ class WebBundleOnlyAcceptance(unittest.TestCase):
         offsets = [graph.index(operation) for operation in expected]
         self.assertEqual(offsets, sorted(offsets))
         self.assertNotIn("service:bundle-catalog/stage-local", graph)
-        upload = (ROOT / "bundles/bundle-source/.ai/services/bundle-catalog/upload.yaml").read_text()
-        publish = (ROOT / "bundles/bundle-source/.ai/services/bundle-catalog/publish.yaml").read_text()
+        upload = (ROOT / "bundles/bundle-source/.ryeos/services/bundle-catalog/upload.yaml").read_text()
+        publish = (ROOT / "bundles/bundle-source/.ryeos/services/bundle-catalog/publish.yaml").read_text()
         self.assertIn("expected_catalog_head: string?", upload)
         self.assertIn("upload_session_id: string", publish)
         self.assertIn("expected_catalog_head: string?", publish)

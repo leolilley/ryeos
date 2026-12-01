@@ -27,7 +27,7 @@ candidate = request["candidate_snapshot_hash"]
 base = request["base_snapshot_hash"]
 accepted = candidate != base and (project / "candidate-strategy.txt").read_text() == "composed external candidate C\n"
 if request.get("expect_integration"):
-    integration = project / ".ai/knowledge/test/external-candidate/integration.md"
+    integration = project / ".ryeos/knowledge/test/external-candidate/integration.md"
     accepted = accepted and integration.is_file() and "# Integration D" in integration.read_text()
 print(json.dumps({"schema_version": 1, "candidate_snapshot_hash": candidate,
                   "base_snapshot_hash": base, "accepted": accepted,
@@ -37,7 +37,7 @@ print(json.dumps({"schema_version": 1, "candidate_snapshot_hash": candidate,
     );
     let signing_key = identity.signing_key();
     BTreeMap::from([(
-        ".ai/tools/test/external-candidate/evaluate.py".into(),
+        ".ryeos/tools/test/external-candidate/evaluate.py".into(),
         (
             lillux::signature::sign_content(&evaluator, signing_key, "#", None).into_bytes(),
             ryeos_state::objects::ProjectFile::REGULAR_MODE,

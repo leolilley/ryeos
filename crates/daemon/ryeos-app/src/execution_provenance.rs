@@ -243,7 +243,7 @@ pub fn isolation_live_access_authority_for_project(
                     .open_child_directory(std::ffi::OsStr::new(ryeos_engine::AI_DIR))?
                     .ok_or_else(|| {
                         anyhow::anyhow!(
-                            "live project authority root has no real descriptor-relative .ai directory"
+                            "live project authority root has no real descriptor-relative .ryeos directory"
                         )
                     })?;
                 drop(ai);

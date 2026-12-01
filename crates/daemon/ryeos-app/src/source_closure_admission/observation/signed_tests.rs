@@ -31,7 +31,7 @@ impl Fixture {
         let root = tempfile::tempdir()?;
         let (store_owner, state) = crate::state::test_support::build(root.path())?;
         let bundle = root.path().join("fixture-bundle");
-        let source = bundle.join(".ai/workers/fixture/lib/session");
+        let source = bundle.join(".ryeos/workers/fixture/lib/session");
         let profile = json!({
             "schema_version": ryeos_state::objects::STRUCTURED_SESSION_PROFILE_SCHEMA_VERSION,
             "transport":"stdio_jsonrpc", "http_sse":null,
@@ -141,7 +141,7 @@ external_content:
     }
 
     fn worker_path(&self) -> PathBuf {
-        self.bundle.join(".ai/workers/fixture/session.yaml")
+        self.bundle.join(".ryeos/workers/fixture/session.yaml")
     }
 
     fn write_worker(&self) -> anyhow::Result<()> {
@@ -165,11 +165,14 @@ external_content:
             verifying_key: key,
             label: Some("source observation fixture".into()),
         }]);
-        let mut kind_roots = vec![self.kind_root.clone(), core.join(".ai/node/engine/kinds")];
+        let mut kind_roots = vec![
+            self.kind_root.clone(),
+            core.join(".ryeos/node/engine/kinds"),
+        ];
         kind_roots.extend(
             workflow
                 .iter()
-                .map(|root| root.join(".ai/node/engine/kinds")),
+                .map(|root| root.join(".ryeos/node/engine/kinds")),
         );
         let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_roots, &trust)?;
         let (parsers, _) =
@@ -210,7 +213,7 @@ external_content:
     fn change_signed_kind(&mut self) -> anyhow::Result<()> {
         let original = fs::read_to_string(
             ryeos_engine::test_support::core_bundle_root()
-                .join(".ai/node/engine/kinds/worker/worker.kind-schema.yaml"),
+                .join(".ryeos/node/engine/kinds/worker/worker.kind-schema.yaml"),
         )?;
         let (_, body) = original
             .split_once('\n')
@@ -390,14 +393,14 @@ fn signed_observer_binds_worker_and_kind_and_refuses_untrusted_or_changed_source
     fs::write(
         fixture
             .bundle
-            .join(".ai/workers/fixture/lib/session/baseline.conf"),
+            .join(".ryeos/workers/fixture/lib/session/baseline.conf"),
         b"fixture=changed\n",
     )?;
     assert!(observe_bundle_structured_source(&fixture.state, WORKER).is_err());
     fs::write(
         fixture
             .bundle
-            .join(".ai/workers/fixture/lib/session/baseline.conf"),
+            .join(".ryeos/workers/fixture/lib/session/baseline.conf"),
         b"fixture=true\n",
     )?;
     fs::write(fixture.worker_path(), &fixture.worker_body)?;

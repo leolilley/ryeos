@@ -255,7 +255,7 @@ fn string_matching<'a>(value: &'a Value, wanted: &str) -> Option<&'a str> {
 
 fn reporter_source(name: &str) -> String {
     let path = common::workspace_root()
-        .join("bundles/core/.ai/tools/ryeos/core/reporter")
+        .join("bundles/core/.ryeos/tools/ryeos/core/reporter")
         .join(name);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
@@ -273,7 +273,7 @@ async fn reporter_revisions_run_on_one_unchanged_native_set() {
     let native = NativeSet {
         interpreter: interpreter.clone(),
         script: common::workspace_root().join("scripts/release/inspect-core-native-set.py"),
-        core_root: h.state_path.join(".ai/bundles/core"),
+        core_root: h.state_path.join(".ryeos/bundles/core"),
         binaries: vec![
             ("daemon".to_string(), common::ryeosd_binary()),
             ("cli".to_string(), common::ryeos_binary()),
@@ -295,12 +295,12 @@ async fn reporter_revisions_run_on_one_unchanged_native_set() {
     // doctor in its sandbox, which grants a tool its project and the bundle
     // roots and nothing else, so a subject elsewhere on the host is invisible
     // to it. The subject is a directory of the project, not the project root,
-    // so the project's own `.ai` stays empty and valid.
+    // so the project's own `.ryeos` stays empty and valid.
     let project = h.user_space.path().join("f4-doctor-project");
-    std::fs::create_dir_all(project.join(".ai")).expect("create doctor project");
+    std::fs::create_dir_all(project.join(".ryeos")).expect("create doctor project");
     let project = project.canonicalize().expect("resolve doctor project");
     let subject = project.join("f4-doctor-subject");
-    let subject_ai = subject.join(".ai");
+    let subject_ai = subject.join(".ryeos");
     std::fs::create_dir_all(&subject_ai).expect("create doctor subject");
     std::fs::write(subject_ai.join("manifest.source.yaml"), MALFORMED_MANIFEST)
         .expect("write malformed manifest");
@@ -341,7 +341,7 @@ async fn reporter_revisions_run_on_one_unchanged_native_set() {
     // project path. They get their own empty project so the doctor's subject
     // path, which their parameters carry, is not the root they run in.
     let reporter_project = h.user_space.path().join("f4-reporter-project");
-    std::fs::create_dir_all(reporter_project.join(".ai")).expect("create reporter project");
+    std::fs::create_dir_all(reporter_project.join(".ryeos")).expect("create reporter project");
     let reporter_project = reporter_project
         .canonicalize()
         .expect("resolve reporter project");
@@ -490,10 +490,10 @@ async fn reporter_revisions_run_on_one_unchanged_native_set() {
     assert_ne!(tampered, signed, "tamper must change the signed bytes");
     let copy_project = |name: &str, bytes: &str| -> PathBuf {
         let project = h.user_space.path().join(format!("f4-{name}-project"));
-        let tools = project.join(".ai/tools/f4/reporter");
+        let tools = project.join(".ryeos/tools/f4/reporter");
         std::fs::create_dir_all(&tools).expect("create project tools");
         std::fs::write(
-            project.join(".ai/manifest.source.yaml"),
+            project.join(".ryeos/manifest.source.yaml"),
             format!("name: f4-{name}-project\nversion: \"0.1.0\"\n"),
         )
         .expect("write project manifest");

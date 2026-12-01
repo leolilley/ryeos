@@ -384,11 +384,11 @@ mod controls {
 
     #[test]
     fn item_directory_selection_is_exactly_the_owner_directory() {
-        let selected = Path::new(".ai/tools/ryeos/development/runtime/runtime.yaml");
+        let selected = Path::new(".ryeos/tools/ryeos/development/runtime/runtime.yaml");
         let (prefix, entry) = item_directory_selection(selected).unwrap();
-        assert_eq!(prefix, Path::new(".ai/tools/ryeos/development/runtime"));
+        assert_eq!(prefix, Path::new(".ryeos/tools/ryeos/development/runtime"));
         assert_eq!(entry, "runtime.yaml");
-        assert!(!Path::new(".ai/tools/ryeos/development/sibling/tool.py").starts_with(prefix));
+        assert!(!Path::new(".ryeos/tools/ryeos/development/sibling/tool.py").starts_with(prefix));
         assert_eq!(
             item_directory_binding_root(
                 "tool:ryeos/development/authoring-environment-production/runtime"
@@ -402,8 +402,12 @@ mod controls {
     #[test]
     fn absent_extension_candidate_is_not_a_read_failure() {
         let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join(".ai/tools/test")).unwrap();
-        std::fs::write(root.path().join(".ai/tools/test/item.yaml"), b"descriptor").unwrap();
+        std::fs::create_dir_all(root.path().join(".ryeos/tools/test")).unwrap();
+        std::fs::write(
+            root.path().join(".ryeos/tools/test/item.yaml"),
+            b"descriptor",
+        )
+        .unwrap();
         let ignore =
             ryeos_state::ignore::IgnoreMatcher::from_config(&ryeos_state::ignore::IgnoreConfig {
                 patterns: Vec::new(),
@@ -412,19 +416,19 @@ mod controls {
         let source = DirectorySourceContent::new(root.path(), "test".into(), &ignore).unwrap();
         assert_eq!(
             source
-                .read_file(Path::new(".ai/tools/test/item.py"), 32)
+                .read_file(Path::new(".ryeos/tools/test/item.py"), 32)
                 .unwrap(),
             None
         );
         assert_eq!(
             source
-                .read_file(Path::new(".ai/tools/test/item.yaml"), 32)
+                .read_file(Path::new(".ryeos/tools/test/item.yaml"), 32)
                 .unwrap(),
             Some(b"descriptor".to_vec())
         );
         assert!(
             source
-                .read_file(Path::new(".ai/tools/test/item.yaml"), 2)
+                .read_file(Path::new(".ryeos/tools/test/item.yaml"), 2)
                 .is_err()
         );
         assert!(source.read_file(Path::new("../outside"), 32).is_err());
@@ -434,8 +438,9 @@ mod controls {
     #[test]
     fn unsafe_extension_candidate_is_not_treated_as_absent() {
         let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join(".ai/tools/test")).unwrap();
-        std::os::unix::fs::symlink("missing", root.path().join(".ai/tools/test/item.py")).unwrap();
+        std::fs::create_dir_all(root.path().join(".ryeos/tools/test")).unwrap();
+        std::os::unix::fs::symlink("missing", root.path().join(".ryeos/tools/test/item.py"))
+            .unwrap();
         let ignore =
             ryeos_state::ignore::IgnoreMatcher::from_config(&ryeos_state::ignore::IgnoreConfig {
                 patterns: Vec::new(),
@@ -444,7 +449,7 @@ mod controls {
         let source = DirectorySourceContent::new(root.path(), "test".into(), &ignore).unwrap();
         assert!(
             source
-                .read_file(Path::new(".ai/tools/test/item.py"), 32)
+                .read_file(Path::new(".ryeos/tools/test/item.py"), 32)
                 .is_err()
         );
     }
