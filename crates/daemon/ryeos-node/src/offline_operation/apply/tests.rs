@@ -2733,7 +2733,11 @@ mod principal_pins {
         std::fs::write(&pin_file, &saved).unwrap();
         assert!(pins_on_disk(&fx).is_empty());
         let registry = TrustStore::load_node_registry(fx.path()).unwrap();
-        assert!(registry.owner_for(&fingerprint(&key(2))).is_err());
+        // The key no longer speaks for the withdrawn principal; with no pin or
+        // link it is its own solo principal again.
+        let owner = registry.owner_for(&fingerprint(&key(2))).unwrap();
+        assert_ne!(owner.principal.to_string(), record.principal);
+        assert_eq!(owner.via, ryeos_engine::trust::OwnerVia::Solo);
     }
 
     #[test]
