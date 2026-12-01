@@ -158,6 +158,7 @@ const OPERATOR_ONLY: &[&str] = &[
     "external-content/rebind",
     "external-content/receive-product",
     "external-content/release",
+    "external-content/release-qualification-acceptance",
     "external-content/run-product-qualification-worker",
     "external-content/runtime-snapshot",
     "external-content/runtime-snapshot-qualification",

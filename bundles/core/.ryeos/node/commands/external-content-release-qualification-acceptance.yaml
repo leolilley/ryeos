@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-01T19:36:31Z:b22ad241db123941aa37adc5a5eb5b6dae234d8545b225311ceb833d9663e7fe:eZAsXwg6euc4IQI50MPrIlsZn2kDBfu5ECU9S7F4YlUZGY5ftnGAo9Nigk1hjMWmWbkQP4Qtfn7V8YprmEcTBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [external-content, release-qualification-acceptance]
+description: Release an accepted remote qualification coordinate so no profile generation admits it again
+forms:
+  - slots:
+      - field: coordinate_id
+      - field: attester_principal
+      - field: origin_site_id
+dispatch:
+  kind: execute_ref
+  execute: service:external-content/release-qualification-acceptance

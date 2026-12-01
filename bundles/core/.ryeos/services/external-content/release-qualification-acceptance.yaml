@@ -1,0 +1,11 @@
+# ryeos:signed:2026-12-01T19:36:31Z:95ac2a4d04534a7018e597c91c9f6a2faac889cc19f72d82ac7b3de6b0727529:A/keqaJli6F7O2H7YsdV8ivXrUJbh+GXbK8FY2BADoJ3rk8HbEpigfqc3ZfrRTJlIDcXHM/ZrrmHKKOBIGviDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: external-content.release-qualification-acceptance
+required_caps: ["ryeos.execute.service.external-content/release-qualification-acceptance"]
+schema:
+  coordinate_id: string
+  attester_principal: string
+  origin_site_id: string
+description: "Release one accepted remote qualification coordinate from one attester and origin site: writes the node-signed tombstone that stops any later profile generation admitting that testimony again, recorded with the releasing operator's fp: principal and the release time. Only an operator acceptance can admit it again. Idempotent: an already released key returns the existing tombstone and writes nothing. Returns {key, tombstone, reused_existing}"
+# Local configured operator only (the handler refuses any other caller); the answer is the tombstone the operator just wrote.
+disclosure: {}

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T18:16:02Z:3c27e75d793dbc1e4a05645d923699edd967d9587a1157c0fbf630151e83f845:+qm6FQ/CmDun2E+KlbxcUPJsrqU0efI55/yyX/cLweYJnqgBITRtg3qpse4XRp12da+GUNVn12qqPzlhvCCKCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T19:36:44Z:32e70f2f083afb66976af50a80a7d37b270aa1a2628b65d73304533fc9b05c1b:85EIeaw0lRHWIGb+c8CPGfRbwbXox8YNy1uC12Q2PeqqHHO1Llf0ZW0fYDLgWBgM0Dv3w+79+8PQFZJASskdBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "remote-qualification-testimony"
@@ -279,7 +279,9 @@ head. If the origin refuses the export because the qualification is stale or
 expired, re-qualify there first. Then re-sign any placement binding or product
 selection that named the old acceptance hash.
 
-An operator release of an acceptance writes a tombstone
+An operator release of an acceptance
+(`ryeos external-content release-qualification-acceptance <coordinate-id> <attester-principal> <origin-site-id>`,
+idempotent) writes a tombstone
 (`remote-qualification-acceptance-tombstones-v1`) keyed by coordinate, attester
 and origin site. No later profile generation re-admits a released coordinate
 from that attester and origin site; only an operator acceptance can.

@@ -37,10 +37,12 @@ use ryeos_state::external_content::products::qualification::{
 };
 use ryeos_state::external_content::products::qualification_testimony::{
     MAX_REMOTE_QUALIFICATION_ACCEPTANCE_EVIDENCE_BYTES,
+    MAX_REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_BYTES,
     MAX_REMOTE_QUALIFICATION_TESTIMONY_AGE_SECONDS, QualificationLane,
     REMOTE_QUALIFICATION_ACCEPTANCE_CLAIM, REMOTE_QUALIFICATION_ACCEPTANCE_EVIDENCE_SCHEMA,
     REMOTE_QUALIFICATION_ACCEPTANCE_POLICY,
     REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_HEAD_NAMESPACE,
+    REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_SCHEMA,
     REMOTE_QUALIFICATION_TESTIMONY_HEAD_NAMESPACE, RemoteQualificationAcceptanceEvidence,
     RemoteQualificationAcceptanceIssuer, RemoteQualificationAcceptancePolicy,
     RemoteQualificationAcceptanceSuperseded, RemoteQualificationAcceptanceTombstone,
@@ -876,6 +878,104 @@ fn require_no_release_tombstone(state: &AppState, tombstone_key: &str) -> anyhow
         "an operator released this remote qualification coordinate from this attester and origin site; only an operator acceptance can admit it again"
     );
     Ok(())
+}
+
+/// What [`release_acceptance`] recorded.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AcceptanceRelease {
+    /// The tombstone head key for the coordinate, attester and origin site.
+    pub key: String,
+    pub tombstone: RemoteQualificationAcceptanceTombstone,
+    /// True when the key was already released: the existing tombstone is
+    /// returned and nothing was written.
+    pub reused_existing: bool,
+}
+
+/// Blocking. Release a coordinate from one attester and origin site: write the
+/// node-signed tombstone head that [`require_no_release_tombstone`] reads, so
+/// no later profile generation admits that testimony again. `operator` is the
+/// authenticated operator's `fp:` principal. Releasing an already released key
+/// returns the existing tombstone and writes nothing.
+pub fn release_acceptance(
+    state: &AppState,
+    operator: &str,
+    coordinate_id: &str,
+    attester_principal: &str,
+    origin_site_id: &str,
+    now: &str,
+) -> anyhow::Result<AcceptanceRelease> {
+    let key = RemoteQualificationAcceptanceTombstone::key(
+        coordinate_id,
+        attester_principal,
+        origin_site_id,
+    )?;
+    let candidate = RemoteQualificationAcceptanceTombstone {
+        schema: REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_SCHEMA.into(),
+        coordinate_id: coordinate_id.to_owned(),
+        attester_principal: attester_principal.to_owned(),
+        origin_site_id: origin_site_id.to_owned(),
+        released_by: operator.to_owned(),
+        released_at: now.to_owned(),
+    };
+    candidate.validate()?;
+    let authority = state.state_store.pinned_state_authority()?;
+    let guard = authority.acquire_shared_guard()?;
+    let signer = crate::state_store::NodeIdentitySigner::from_identity(&state.identity);
+    let _permit = state
+        .write_barrier
+        .acquire_with_timeout(crate::write_barrier::ONLINE_WRITE_PERMIT_TIMEOUT)
+        .map_err(|error| {
+            anyhow::anyhow!("cannot acquire remote qualification release permit: {error:#}")
+        })?;
+    let existing = ryeos_state::immutable_testimony::read_immutable_attestation_head(
+        &authority,
+        REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_HEAD_NAMESPACE,
+        &key,
+        &guard,
+    )?;
+    if let Some(head) = existing {
+        ensure!(
+            head.signer == state.identity.fingerprint(),
+            "remote qualification release head is signed by a different node"
+        );
+        let value = load_exact_cas_object_with_cas(
+            &authority.cas_store()?,
+            &head.target_hash,
+            MAX_REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_BYTES as u64,
+        )?;
+        let tombstone = RemoteQualificationAcceptanceTombstone::from_value(&value)?;
+        ensure!(
+            RemoteQualificationAcceptanceTombstone::key(
+                &tombstone.coordinate_id,
+                &tombstone.attester_principal,
+                &tombstone.origin_site_id,
+            )? == key,
+            "remote qualification release head names a tombstone for another key"
+        );
+        return Ok(AcceptanceRelease {
+            key,
+            tombstone,
+            reused_existing: true,
+        });
+    }
+    let stored = authority
+        .cas_store()?
+        .put_object(&serde_json::to_value(&candidate)?)
+        .context("store remote qualification release tombstone")?;
+    state.state_store.with_state_db(|db| {
+        db.write_generic_head_ref(
+            REMOTE_QUALIFICATION_ACCEPTANCE_TOMBSTONE_HEAD_NAMESPACE,
+            &key,
+            &stored.hash,
+            &signer,
+            &guard,
+        )
+    })?;
+    Ok(AcceptanceRelease {
+        key,
+        tombstone: candidate,
+        reused_existing: false,
+    })
 }
 
 /// Digests a profile entry pins for the policies a testimony is judged under.
@@ -2748,6 +2848,43 @@ mod tests {
                 })
                 .unwrap();
         }
+        let error = accept_testimony_under_profile(
+            &state,
+            f.testimony,
+            "fp:deliverer",
+            "2026-10-22T00:00:00Z",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("released"), "{error:#}");
+    }
+
+    #[test]
+    fn releasing_an_acceptance_writes_once_and_then_refuses_the_profile_path() {
+        let (f, entry) = profile_fixture();
+        let root = tempfile::tempdir().unwrap();
+        let (_owner, mut state) = crate::state::test_support::build(root.path()).unwrap();
+        apply_profile(&mut state, vec![entry.clone()]);
+        let coordinate = f.evidence.verify().unwrap().coordinate_id;
+        let operator = format!("fp:{}", f.attester.fingerprint());
+        let release = |now: &str| {
+            release_acceptance(
+                &state,
+                &operator,
+                &coordinate,
+                &entry.attester.principal,
+                &entry.attester.origin_site_id,
+                now,
+            )
+            .unwrap()
+        };
+        let first = release("2026-10-22T00:00:00Z");
+        assert!(!first.reused_existing);
+        assert_eq!(first.tombstone.released_by, operator);
+        require_no_release_tombstone(&state, &first.key).unwrap_err();
+        let second = release("2026-10-23T00:00:00Z");
+        assert!(second.reused_existing);
+        assert_eq!(second.tombstone, first.tombstone);
+        assert_eq!(second.key, first.key);
         let error = accept_testimony_under_profile(
             &state,
             f.testimony,

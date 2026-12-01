@@ -55,6 +55,7 @@ pub mod external_content_product_receive;
 pub mod external_content_products;
 pub mod external_content_rebind;
 pub mod external_content_release;
+pub mod external_content_release_qualification_acceptance;
 pub mod external_content_scrub;
 pub mod external_content_unregister;
 pub mod external_execution_candidate_program;
@@ -279,6 +280,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     external_content_rebind::BINDINGS_DESCRIPTOR,
     external_content_rebind::REBIND_DESCRIPTOR,
     external_content_release::DESCRIPTOR,
+    external_content_release_qualification_acceptance::DESCRIPTOR,
     external_content_scrub::DESCRIPTOR,
     external_content_unregister::DESCRIPTOR,
     external_execution_candidate_program::DESCRIPTOR,
