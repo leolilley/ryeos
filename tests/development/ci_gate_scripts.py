@@ -1072,6 +1072,12 @@ class UnsignedItems(unittest.TestCase):
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/sccache-scope.yaml":
             "data under the tool kind's excluded lib/; its only reader, sccache-scope.py beside it, "
             "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-archive-groups.yaml":
+            "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/workspace-test-binary-seconds.yaml":
+            "data under the tool kind's excluded lib/; its only reader, test-archive-shards.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
     }
 
     # path -> owner (and the row that decides it).
@@ -1374,7 +1380,7 @@ class ProductionSpawns(unittest.TestCase):
         ("crates/host-adapters/modal-guest-launcher/src/main.rs", "let status = std::process::Command::new(program)"):
             "the guest launcher runs its owner as a child; the crate takes no fork-sensitive lock",
         ("crates/tools/browser-tools/src/browser.rs", "let mut command = Command::new(node_path);"):
-            "the node runner: the action's session flock is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC (std OpenOptions)",
+            "the node runner: the action's session lock (Lillux's exact exclusive file lock) is held across the spawn and never re-taken in the gap; its descriptor is O_CLOEXEC, so this child drops it at exec",
         ("crates/tools/session-exec/src/main.rs", "let error = std::process::Command::new(&target).args(arguments).exec();"):
             "exec in place, no fork",
     }

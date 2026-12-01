@@ -298,18 +298,20 @@ fn replacement_guard(
 /// registration's requirements come from its installed verified manifest, and
 /// one whose manifest does not verify requires nothing (it is not running).
 /// A publication-lane bundle must also find each bundle it requires
-/// installed at a satisfying version, and each kind it requires or uses be one
-/// `kind_known` admits.
+/// installed at a satisfying version. Its kinds are judged again only for an
+/// update, against `node_kind` (a first install's kinds were judged at the
+/// pull).
 fn lane_requirement_guard(
     app_root: &Path,
     trust_store: &TrustStore,
     name: &str,
     staging: &Path,
     laned: bool,
-    kind_known: &dyn Fn(&str) -> bool,
+    node_kind: Option<&dyn Fn(&str) -> ryeos_bundle::requirements::NodeKind>,
 ) -> Result<()> {
     use ryeos_bundle::requirements::{
-        Installed, Registered, refuse_native_requiring_laned, refuse_unmet_requirements,
+        Installed, Registered, refuse_native_requiring_laned, refuse_unmet_bundle_requirements,
+        refuse_unmet_requirements,
     };
     let staged = ryeos_bundle::manifest::load_verified_manifest(
         &staging.join(ryeos_engine::AI_DIR),
@@ -378,9 +380,13 @@ fn lane_requirement_guard(
     // was installed or planned before it; at install each must be installed,
     // at a satisfying version. The kinds were judged at the pull against the
     // running node; a first install does not judge them again, and an update
-    // does (`kind_known`).
+    // does (`node_kind`).
     if laned {
-        refuse_unmet_requirements(&staged, &installed, kind_known).map_err(|refusal| {
+        match node_kind {
+            Some(node_kind) => refuse_unmet_requirements(&staged, &installed, node_kind),
+            None => refuse_unmet_bundle_requirements(&staged, &installed),
+        }
+        .map_err(|refusal| {
             anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
                 refusal.code(),
                 409,
@@ -472,13 +478,18 @@ pub fn install_with_checks(
     let refuse_replace = |name: &str, laned: bool| {
         replacement_guard(authority.app_root, authority.node_trust_store, name, laned)
     };
-    let kinds_known_at_install = |_: &str| true;
-    let kinds_known_now = |kind: &str| authority.kinds.contains(kind);
-    let kind_known: &dyn Fn(&str) -> bool = if checks.update.is_some() {
-        &kinds_known_now
-    } else {
-        &kinds_known_at_install
+    let kinds_now = |kind: &str| match authority.kinds.get(kind) {
+        Some(schema) => ryeos_bundle::requirements::NodeKind::Known {
+            version: schema.version.clone(),
+        },
+        None => ryeos_bundle::requirements::NodeKind::Unknown,
     };
+    let node_kind: Option<&dyn Fn(&str) -> ryeos_bundle::requirements::NodeKind> =
+        if checks.update.is_some() {
+            Some(&kinds_now)
+        } else {
+            None
+        };
     let refuse_lane_requirement = |staging: &Path, laned: bool| {
         lane_requirement_guard(
             authority.app_root,
@@ -486,7 +497,7 @@ pub fn install_with_checks(
             &req.name,
             staging,
             laned,
-            kind_known,
+            node_kind,
         )?;
         if checks.update.is_some() {
             super::lane_update::refuse_update_target(
@@ -3058,7 +3069,7 @@ mod tests {
         write_manifest(&src, "demo", requires, identity.signing_key());
         fs::write(src.join("new.txt"), b"new").unwrap();
         let guard = |staging: &Path, laned: bool| {
-            lane_requirement_guard(tmp, trust, "demo", staging, laned, &|_| true)
+            lane_requirement_guard(tmp, trust, "demo", staging, laned, None)
         };
         install_core(
             &Request {
@@ -3448,7 +3459,7 @@ mod tests {
             super::super::lane_update::judge_lane_update(tmp, trust, name, lane, allow)
         };
         let requirements = |staging: &Path, laned: bool| {
-            lane_requirement_guard(tmp, trust, "demo", staging, laned, &|_| true)?;
+            lane_requirement_guard(tmp, trust, "demo", staging, laned, None)?;
             super::super::lane_update::refuse_update_target(tmp, trust, "demo", staging)
         };
         install_core(

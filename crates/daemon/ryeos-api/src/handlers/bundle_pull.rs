@@ -683,7 +683,7 @@ async fn check_lane_before_fetch(
         )))
     })?;
     refuse_unmet_for_pull(&manifest, installed, earlier, &|kind| {
-        state.engine.kinds.contains(kind)
+        node_kind(&state.engine.kinds, kind)
     })
     .map_err(LaneCheckError::Unmet)?;
     // A publication-lane bundle never takes a name a native bundle requires.
@@ -701,7 +701,9 @@ async fn check_lane_before_fetch(
 /// The bundle's required bundles and kinds against what this node has. A
 /// bundle staged earlier in the same plan is applied before this one, so it
 /// counts as present at the version and with the kinds its manifest gave.
-/// `kind_known` answers for the node's own kind registry. The pull of an update
+/// `node_kind` answers for the node's own kind registry; a kind only a bundle
+/// staged earlier provides is present without a known version, so it meets a
+/// bare-name requirement and no versioned one. The pull of an update
 /// runs the same check as a first pull: the node's own copy of the bundle is
 /// among `installed` at its old version, and the target's requirements are met
 /// by the other bundles.
@@ -709,7 +711,7 @@ fn refuse_unmet_for_pull(
     manifest: &ryeos_bundle::manifest::BundleManifest,
     mut installed: std::collections::BTreeMap<String, ryeos_bundle::requirements::Installed>,
     earlier: &[Earlier],
-    kind_known: &dyn Fn(&str) -> bool,
+    node_kind: &dyn Fn(&str) -> ryeos_bundle::requirements::NodeKind,
 ) -> Result<(), ryeos_bundle::requirements::UnmetRequirement> {
     for staged in earlier {
         installed.insert(
@@ -720,13 +722,19 @@ fn refuse_unmet_for_pull(
         );
     }
     ryeos_bundle::requirements::refuse_unmet_requirements(manifest, &installed, &|kind| {
-        kind_known(kind)
-            || earlier.iter().any(|staged| {
-                staged
-                    .provides_kinds
-                    .iter()
-                    .any(|provided| provided == kind)
-            })
+        match node_kind(kind) {
+            ryeos_bundle::requirements::NodeKind::Unknown
+                if earlier.iter().any(|staged| {
+                    staged
+                        .provides_kinds
+                        .iter()
+                        .any(|provided| provided == kind)
+                }) =>
+            {
+                ryeos_bundle::requirements::NodeKind::Known { version: None }
+            }
+            found => found,
+        }
     })
 }
 
@@ -751,6 +759,20 @@ fn refuse_unadmitted_manifest_signer(
         Err(PullRefusal::PublisherUnpinned {
             fingerprint: header.signer_fingerprint,
         })
+    }
+}
+
+/// What this node's kind registry has for `kind`: unknown, or known with the
+/// version its kind schema declares.
+fn node_kind(
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+    kind: &str,
+) -> ryeos_bundle::requirements::NodeKind {
+    match kinds.get(kind) {
+        Some(schema) => ryeos_bundle::requirements::NodeKind::Known {
+            version: schema.version.clone(),
+        },
+        None => ryeos_bundle::requirements::NodeKind::Unknown,
     }
 }
 

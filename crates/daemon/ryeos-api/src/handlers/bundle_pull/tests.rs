@@ -1360,10 +1360,10 @@ fn parsed_manifest(requires_kinds: &str) -> ryeos_bundle::manifest::BundleManife
 }
 
 #[test]
-fn an_update_needing_a_kind_this_node_lacks_is_refused_before_any_blob() {
+fn an_update_needing_a_kind_this_node_cannot_meet_is_refused_before_any_blob() {
+    use ryeos_bundle::requirements::NodeKind;
     // The installed bundle is itself on the node at its old version; the
-    // target's required kind is judged as for a first pull. Kind versions are
-    // not on this branch, so the refusal is the kind-name form.
+    // target's required kinds are judged as for a first pull.
     let installed: std::collections::BTreeMap<_, _> = [(
         "demo".to_owned(),
         ryeos_bundle::requirements::Installed::Admitted {
@@ -1371,22 +1371,44 @@ fn an_update_needing_a_kind_this_node_lacks_is_refused_before_any_blob() {
         },
     )]
     .into();
-    let manifest = parsed_manifest("[workflow]");
-    let refusal = refuse_unmet_for_pull(&manifest, installed.clone(), &[], &|_| false)
+    let unknown = |_: &str| NodeKind::Unknown;
+    let at = |version: &'static str| {
+        move |_: &str| NodeKind::Known {
+            version: Some(version.to_owned()),
+        }
+    };
+
+    // A kind the node does not know.
+    let by_name = parsed_manifest("[workflow]");
+    let refusal = refuse_unmet_for_pull(&by_name, installed.clone(), &[], &unknown)
         .expect_err("the kind is unknown");
     assert_eq!(refusal.code(), ryeos_bundle::requirements::MISSING_KIND);
-    // The node's own kind registry meeting it admits the update, and so does
-    // a bundle staged earlier in the plan that provides it.
-    refuse_unmet_for_pull(&manifest, installed.clone(), &[], &|kind| {
-        kind == "workflow"
-    })
-    .unwrap();
+
+    // A kind version the node's schema does not admit.
+    let versioned = parsed_manifest("[workflow@^2.0.0]");
+    let refusal = refuse_unmet_for_pull(&versioned, installed.clone(), &[], &at("1.4.0"))
+        .expect_err("the version is not admitted");
+    assert_eq!(
+        refusal.code(),
+        ryeos_bundle::requirements::KIND_VERSION_UNSATISFIABLE
+    );
+    refuse_unmet_for_pull(&versioned, installed.clone(), &[], &at("2.1.0")).unwrap();
+
+    // A bundle staged earlier that provides the kind meets the bare name, and
+    // never a versioned requirement, since its schema's version is not known
+    // until it is installed.
     let earlier = [Earlier {
         name: "kinds".to_owned(),
         version: "1.0.0".to_owned(),
         provides_kinds: vec!["workflow".to_owned()],
     }];
-    refuse_unmet_for_pull(&manifest, installed, &earlier, &|_| false).unwrap();
+    refuse_unmet_for_pull(&by_name, installed.clone(), &earlier, &unknown).unwrap();
+    let refusal = refuse_unmet_for_pull(&versioned, installed, &earlier, &unknown)
+        .expect_err("an unknown version meets no versioned requirement");
+    assert_eq!(
+        refusal.code(),
+        ryeos_bundle::requirements::KIND_VERSION_UNSATISFIABLE
+    );
 }
 
 #[test]
