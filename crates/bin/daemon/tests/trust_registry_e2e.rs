@@ -435,6 +435,122 @@ fn retired_signer_still_verifies_existing_items() {
     );
 }
 
+/// Write the node-signed `ui_program_authority` policy member listing
+/// `listed` as first-party publishers, replacing any earlier one. This is the
+/// signed member a policy-generation replacement publishes, written directly
+/// because the stopped-node fixture has no substrate identity for a full
+/// replacement.
+fn publish_first_party_publishers(node: &StoppedNode, listed: &[&str]) {
+    let directory = ryeos_node_runtime::node_policy::generation::policy_directory(node.path());
+    std::fs::create_dir_all(&directory).expect("policy directory");
+    let body = format!(
+        "schema: 1\nfirst_party_publishers: {}\nprogram_sources: []\n",
+        serde_json::to_string(listed).expect("publisher list")
+    );
+    std::fs::write(
+        directory.join("ui_program_authority.yaml"),
+        lillux::signature::sign_content(&body, node.identity.signing_key(), "#", None),
+    )
+    .expect("signed policy member");
+}
+
+/// The publishers whose UI holds node tier now, judged exactly as a UI
+/// launch judges them: the applied policy's listed fingerprints that the
+/// node's signer registry holds active.
+fn node_tier_publishers(node: &StoppedNode) -> std::collections::BTreeSet<String> {
+    let policy =
+        ryeos_node_runtime::node_policy::sections::ui_program_authority::UiProgramAuthorityPolicy::load_offline(
+            node.path(),
+            &node.identity,
+        )
+        .expect("applied ui_program_authority policy");
+    let registry = node.registry();
+    ryeos_ui::compiled_binding::active_node_ui_publishers(
+        &policy.first_party_publishers,
+        |listed| registry.is_active_signer(listed),
+    )
+}
+
+/// Whether a ryeos-ui item signed by `key` holds node tier: the fingerprint
+/// of its verified signature is among the publishers that do.
+fn ui_item_holds_node_tier(node: &StoppedNode, key: &SigningKey) -> bool {
+    let (content, header) = signed_by(key);
+    assert_eq!(
+        verify(
+            &node.registry(),
+            &content,
+            &header,
+            &SignerContext::bundle("ui")
+        )
+        .expect("the bundle item verifies"),
+        TrustClass::Trusted,
+        "a stopped publisher's item still verifies, as a program's"
+    );
+    node_tier_publishers(node).contains(&header.signer_fingerprint)
+}
+
+#[test]
+fn retiring_the_dev_publisher_after_the_official_one_is_listed_withdraws_no_tier() {
+    let node = StoppedNode::new();
+    let dev = author_key();
+    let official = author_key();
+    node.pin(&dev, "publisher", &[], &[]).expect("pin dev");
+    node.pin(&official, "publisher", &[], &[])
+        .expect("pin official");
+    publish_first_party_publishers(&node, &[&fingerprint(&dev)]);
+    assert!(ui_item_holds_node_tier(&node, &dev));
+    assert!(!ui_item_holds_node_tier(&node, &official));
+
+    // The official ryeos-ui is installed and the policy moves to list the
+    // official key, not the dev key, before the dev key is retired.
+    publish_first_party_publishers(&node, &[&fingerprint(&official)]);
+    assert!(ui_item_holds_node_tier(&node, &official));
+
+    let result = node.apply(
+        "node.trust.retire",
+        json!({ "fingerprint": fingerprint(&dev) }),
+        &[],
+    );
+
+    assert_eq!(result["first_party_tier_withdrawn"], json!([]));
+    assert_eq!(
+        node.registry().signer(&fingerprint(&dev)).unwrap().status,
+        SignerStatus::Retired
+    );
+    assert!(
+        ui_item_holds_node_tier(&node, &official),
+        "the official ryeos-ui keeps node tier"
+    );
+    assert!(!ui_item_holds_node_tier(&node, &dev));
+}
+
+#[test]
+fn retiring_the_listed_dev_publisher_first_loses_node_tier_and_says_so() {
+    let node = StoppedNode::new();
+    let dev = author_key();
+    node.pin(&dev, "publisher", &[], &[]).expect("pin dev");
+    publish_first_party_publishers(&node, &[&fingerprint(&dev)]);
+    assert!(ui_item_holds_node_tier(&node, &dev));
+
+    let result = node.apply(
+        "node.trust.retire",
+        json!({ "fingerprint": fingerprint(&dev) }),
+        &[],
+    );
+
+    assert_eq!(
+        result["first_party_tier_withdrawn"],
+        json!([fingerprint(&dev)])
+    );
+    assert_eq!(
+        node.registry().signer(&fingerprint(&dev)).unwrap().status,
+        SignerStatus::Retired
+    );
+    // The policy still lists the key; its signer no longer holds the tier,
+    // so the dev-signed ryeos-ui's views open at the program tier.
+    assert!(!ui_item_holds_node_tier(&node, &dev));
+}
+
 #[test]
 fn revoked_signer_verifies_nothing_and_cannot_be_pinned_again() {
     let node = StoppedNode::new();

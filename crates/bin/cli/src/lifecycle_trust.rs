@@ -186,6 +186,19 @@ fn report(
             record["status"].as_str().unwrap_or("?"),
         ))?;
     }
+    if let Some(withdrawn) = result["first_party_tier_withdrawn"].as_array() {
+        for fingerprint in withdrawn {
+            console.text(&format!(
+                "node tier withdrawn from first-party publisher {}\n",
+                fingerprint.as_str().unwrap_or("?")
+            ))?;
+        }
+    }
+    if let Some(unread) = result["first_party_tier_unread"].as_str() {
+        console.text(&format!(
+            "first-party publisher policy could not be read, so tier withdrawal is unknown: {unread}\n"
+        ))?;
+    }
     console.text(&format!(
         "registry digest {}\n",
         result["registry_digest"].as_str().unwrap_or("?")
