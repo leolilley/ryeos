@@ -731,14 +731,14 @@ mod tests {
             }],
         };
         let exact = TestProjectContent::default()
-            .with_file(".ai/config/execution/execution.yaml", policy_bytes);
+            .with_file(".ryeos/config/execution/execution.yaml", policy_bytes);
         assert!(proof.revalidate_under_authority(
             &roots,
             Some((&project_root, &exact as &dyn AuthoritativeProjectContent)),
         ));
 
         let changed = TestProjectContent::default().with_file(
-            ".ai/config/execution/execution.yaml",
+            ".ryeos/config/execution/execution.yaml",
             b"defaults:\n  timeout: 31\n",
         );
         assert!(!proof.revalidate_under_authority(
@@ -757,7 +757,7 @@ mod tests {
     #[test]
     fn execution_policy_proof_classifies_node_change_as_mutable() {
         let root = tempfile::tempdir().unwrap();
-        let ai_root = root.path().join(".ai");
+        let ai_root = root.path().join(".ryeos");
         let relative = PathBuf::from("config/execution/execution.yaml");
         let absolute = ai_root.join(&relative);
         std::fs::create_dir_all(absolute.parent().unwrap()).unwrap();
@@ -823,7 +823,7 @@ mod tests {
             &value,
             &item_ref,
             Some(PathBuf::from(
-                "/project/.ai/config/execution/execution.yaml",
+                "/project/.ryeos/config/execution/execution.yaml",
             )),
             Some(ItemSpace::Project),
         )

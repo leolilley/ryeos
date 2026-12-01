@@ -9735,6 +9735,170 @@ mod tests {
     }
 
     #[test]
+    fn the_epoch_cut_discard_retires_a_head_at_a_superseded_thread_snapshot_and_gc_passes() {
+        let signer = TestSigner::default();
+        let (dir, db) = open_temp_trusted(&signer);
+        db.create_chain(
+            "T-root",
+            test_root_snapshot("directive:system/test"),
+            &signer,
+        )
+        .unwrap();
+        // An epoch-149 store: the head's chain state links a thread snapshot
+        // of the superseded schema 13, which no current reader decodes.
+        let old_snapshot_hash = {
+            let heads = crate::refs::list_verified_chain_heads_in_directory(
+                &db._refs_directory,
+                test_trust_store().as_ref(),
+            )
+            .unwrap();
+            let head = heads.iter().find(|head| head.name == "T-root").unwrap();
+            let cas = db.pinned_authority().unwrap().cas_store().unwrap();
+            let mut chain_state: crate::objects::ChainState =
+                serde_json::from_value(cas.get_object(&head.target_hash).unwrap().unwrap())
+                    .unwrap();
+            let entry = chain_state.threads.get_mut("T-root").unwrap();
+            let mut old_snapshot = cas.get_object(&entry.snapshot_hash).unwrap().unwrap();
+            old_snapshot["schema"] = serde_json::Value::from(13_u32);
+            assert!(
+                crate::objects::ThreadSnapshot::from_current_value(old_snapshot.clone()).is_err(),
+                "a schema-13 thread snapshot is refused by the current reader"
+            );
+            let old_hash = cas.store_object(&old_snapshot).unwrap();
+            entry.snapshot_hash = old_hash.clone();
+            let state_hash = cas
+                .store_object(&serde_json::to_value(&chain_state).unwrap())
+                .unwrap();
+            crate::refs::write_generic_head_ref_unchecked(
+                &dir.path().join("refs"),
+                "chains",
+                "T-root",
+                &state_hash,
+                &signer,
+            )
+            .unwrap();
+            old_hash
+        };
+        let old_selected = db.selected_projection_path().to_path_buf();
+        drop(db);
+        // Retirement evidence the reset must remove with the heads.
+        {
+            let store = RecoveryStore::from_runtime_state_dir(dir.path()).unwrap();
+            let guard = crate::recovery::CasMutationGuard::acquire_exclusive(dir.path()).unwrap();
+            let refs = dir.path().join("refs");
+            let owner = crate::chain::ChainLock::acquire(&refs, "T-owner").unwrap();
+            let holder = crate::chain::ChainLock::acquire(&refs, "T-holder").unwrap();
+            store
+                .publish_retired_chain_fence(&guard, &owner, "T-owner", &"ab".repeat(32))
+                .unwrap();
+            store
+                .publish_evidence_obligation_then(
+                    &guard,
+                    &owner,
+                    &holder,
+                    "T-owner",
+                    "T-holder",
+                    || Ok(()),
+                )
+                .unwrap();
+        }
+        let operation = crate::recovery::ThreadHistoryDiscardOperationRef {
+            operation_id: "a".repeat(32),
+            sha256: "b".repeat(64),
+        };
+        {
+            let directory = lillux::PinnedDirectory::open(dir.path()).unwrap().unwrap();
+            let namespace = directory.lock_exclusive().unwrap();
+            let mut db =
+                TestOfflineState::open_for_rebuild(dir.path(), &namespace, test_trust_store())
+                    .unwrap();
+            let authority = db.pinned_authority().unwrap();
+            let guard = authority.acquire_exclusive_guard(true).unwrap();
+            let preview = db
+                .discard_authoritative_thread_history_admitted(&guard, true)
+                .unwrap();
+            assert_eq!(preview.chain_heads, 1);
+            assert_eq!(preview.retirement_fences, 1);
+            assert_eq!(preview.evidence_obligations, 1);
+            assert!(preview.chain_ref_artifacts >= 2);
+            assert!(old_selected.is_file());
+            assert!(
+                db.discard_authoritative_thread_history_admitted(&guard, false)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("intent was not durably published")
+            );
+            db.begin_thread_history_discard_admitted(&guard, &operation)
+                .unwrap();
+            drop(guard);
+            db.close().unwrap();
+        }
+
+        // Ordinary startup takes the namespace lock itself, so it runs with
+        // no offline store open, as after a process died mid-reset.
+        let startup_error = TestState::open(dir.path(), test_trust_store())
+            .err()
+            .expect("ordinary startup must refuse an incomplete discard");
+        assert!(
+            startup_error
+                .to_string()
+                .contains("offline execution-history reset is incomplete"),
+            "unexpected startup error: {startup_error:#}"
+        );
+
+        {
+            let directory = lillux::PinnedDirectory::open(dir.path()).unwrap().unwrap();
+            let namespace = directory.lock_exclusive().unwrap();
+            let mut db =
+                TestOfflineState::open_for_rebuild(dir.path(), &namespace, test_trust_store())
+                    .unwrap();
+            let authority = db.pinned_authority().unwrap();
+            let guard = authority.acquire_exclusive_guard(true).unwrap();
+            let report = db
+                .discard_authoritative_thread_history_admitted(&guard, false)
+                .unwrap();
+            let rebuilt = report.rebuilt_projection.as_ref().unwrap();
+            assert_eq!(report.retirement_fences, 1);
+            assert_eq!(report.evidence_obligations, 1);
+            let recovery = RecoveryStore::from_runtime_state_dir(dir.path()).unwrap();
+            assert_eq!(
+                recovery.retired_chain_fence("T-owner").unwrap(),
+                crate::RetiredChainFence::Absent
+            );
+            assert_eq!(rebuilt.chains_rebuilt, 0);
+            assert_eq!(rebuilt.threads_restored, 0);
+            assert!(report.superseded_projection_instances >= 1);
+            assert!(!old_selected.exists());
+            assert!(db.get_thread("T-root").unwrap().is_none());
+
+            // The acknowledgement follows the State's close, as the reset
+            // acknowledges through a closed State: an open State still holds
+            // its projection lease, which refuses the unscoped marker read.
+            db.close().unwrap();
+            RecoveryStore::from_runtime_state_dir(dir.path())
+                .unwrap()
+                .finish_thread_history_discard(&guard, &operation)
+                .unwrap();
+            drop(guard);
+        }
+        let reopened = TestState::open(dir.path(), test_trust_store()).unwrap();
+        assert!(reopened.get_thread("T-root").unwrap().is_none());
+        // Nothing left reaches the superseded snapshot: GC marks from the
+        // remaining roots without decoding it and passes.
+        let authority = reopened.pinned_authority().unwrap();
+        let guard = authority.acquire_exclusive_guard(true).unwrap();
+        crate::gc::run_gc_with_pinned_authority(
+            &authority,
+            &guard,
+            Some(&signer),
+            &crate::gc::GcParams::default(),
+            &crate::gc::AdditionalCasRoots::default(),
+        )
+        .expect("GC after the epoch-cut discard passes over a superseded snapshot");
+        let _ = old_snapshot_hash;
+    }
+
+    #[test]
     fn explicit_project_cutover_retires_principal_and_deployed_heads() {
         let signer = TestSigner::default();
         let (_dir, db) = open_temp_trusted(&signer);

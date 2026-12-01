@@ -21,7 +21,7 @@ REQUEST = (
 SOURCE_CONTRACT = (
     BUNDLE / "authoring/contracts/qwen3-4b-bf16-model-source-v1.json"
 )
-WORKER_SOURCE = BUNDLE / ".ai/workers/local-inference/lib/local-tinygrad"
+WORKER_SOURCE = BUNDLE / ".ryeos/workers/local-inference/lib/local-tinygrad"
 sys.path.insert(0, str(WORKER_SOURCE))
 from model_contract import load_model_profiles  # noqa: E402
 

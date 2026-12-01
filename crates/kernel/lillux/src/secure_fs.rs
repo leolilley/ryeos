@@ -10189,9 +10189,13 @@ mod tests {
 
         fn tree() -> tempfile::TempDir {
             let temporary = tempfile::tempdir().unwrap();
-            std::fs::create_dir_all(temporary.path().join(".ai/tools/core")).unwrap();
+            std::fs::create_dir_all(temporary.path().join(".ryeos/tools/core")).unwrap();
             std::fs::write(temporary.path().join("README.md"), b"candidate").unwrap();
-            std::fs::write(temporary.path().join(".ai/tools/core/run.py"), b"print(1)").unwrap();
+            std::fs::write(
+                temporary.path().join(".ryeos/tools/core/run.py"),
+                b"print(1)",
+            )
+            .unwrap();
             std::os::unix::fs::symlink("README.md", temporary.path().join("link")).unwrap();
             temporary
         }
@@ -10233,8 +10237,8 @@ mod tests {
                 "new.txt",
             );
             changed(
-                &|root| std::fs::remove_file(root.join(".ai/tools/core/run.py")).unwrap(),
-                ".ai/tools/core/run.py",
+                &|root| std::fs::remove_file(root.join(".ryeos/tools/core/run.py")).unwrap(),
+                ".ryeos/tools/core/run.py",
             );
             changed(
                 &|root| {
@@ -10250,7 +10254,7 @@ mod tests {
             changed(
                 &|root| {
                     std::fs::remove_file(root.join("link")).unwrap();
-                    std::os::unix::fs::symlink(".ai", root.join("link")).unwrap();
+                    std::os::unix::fs::symlink(".ryeos", root.join("link")).unwrap();
                 },
                 "link",
             );
@@ -10264,8 +10268,8 @@ mod tests {
                 "src/wrote.txt",
             );
             changed(
-                &|root| std::fs::write(root.join(".ai/tools/core/new.py"), b"x").unwrap(),
-                ".ai/tools/core/new.py",
+                &|root| std::fs::write(root.join(".ryeos/tools/core/new.py"), b"x").unwrap(),
+                ".ryeos/tools/core/new.py",
             );
             // With no file or symlink changed, the directory is named.
             changed(
@@ -10276,12 +10280,12 @@ mod tests {
                 &|root| {
                     use std::os::unix::fs::PermissionsExt as _;
                     std::fs::set_permissions(
-                        root.join(".ai/tools"),
+                        root.join(".ryeos/tools"),
                         std::fs::Permissions::from_mode(0o700),
                     )
                     .unwrap()
                 },
-                ".ai/tools",
+                ".ryeos/tools",
             );
         }
 

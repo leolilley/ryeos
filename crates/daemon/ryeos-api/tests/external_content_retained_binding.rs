@@ -311,11 +311,11 @@ fn fixture_bundle_engine(
     let core = ryeos_engine::test_support::core_bundle_root();
     let workflow = ryeos_engine::test_support::workflow_bundle_roots();
     let ui = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui");
-    let mut kind_roots = vec![core.join(".ai/node/engine/kinds")];
+    let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         workflow
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
     let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_roots, &trust).unwrap();
     let mut roots = vec![core];
@@ -360,7 +360,7 @@ fn write_managed_activation_fixture_bundle(
     publisher: &NodeIdentity,
     manifest_hash: &str,
 ) {
-    let ai = bundle_root.join(".ai");
+    let ai = bundle_root.join(".ryeos");
     std::fs::create_dir_all(ai.join("tools/test")).unwrap();
     let manifest = r#"name: f05-fixture
 version: "0.1.0"
@@ -714,7 +714,7 @@ fn portable_content_uses_the_admitted_project_generation_for_preview_and_launch(
         root: ResolvedAncestor {
             requested_id: "test/environment".into(),
             resolved_ref: "config:test/environment".into(),
-            source_path: "/fixture/.ai/config/test/environment.yaml".into(),
+            source_path: "/fixture/.ryeos/config/test/environment.yaml".into(),
             source_space: ItemSpace::Project,
             source_root: ItemSourceRoot::Project,
             trust_class: TrustClass::TrustedProject,
@@ -1224,7 +1224,7 @@ fn project_consumer(manifest_hash: &str) -> ryeos_engine::resolution::Resolution
         root: ResolvedAncestor {
             requested_id: "test/environment".into(),
             resolved_ref: "config:test/environment".into(),
-            source_path: "/fixture/.ai/config/test/environment.yaml".into(),
+            source_path: "/fixture/.ryeos/config/test/environment.yaml".into(),
             source_space: ItemSpace::Project,
             source_root: ItemSourceRoot::Project,
             trust_class: TrustClass::TrustedProject,

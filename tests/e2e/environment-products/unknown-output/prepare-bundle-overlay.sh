@@ -23,10 +23,10 @@ fi
 python3 "$fixture_root/check-static-elf.py" "$binary"
 mkdir -p -- "$destination"
 cp -a -- "$fixture_root/bundle-overlay/." "$destination/"
-mkdir -p -- "$destination/.ai/bin/$triple"
+mkdir -p -- "$destination/.ryeos/bin/$triple"
 install -m 0555 -- "$binary" \
-  "$destination/.ai/bin/$triple/fixture-dynamic-product-verifier"
-sha256sum -- "$destination/.ai/bin/$triple/fixture-dynamic-product-verifier"
+  "$destination/.ryeos/bin/$triple/fixture-dynamic-product-verifier"
+sha256sum -- "$destination/.ryeos/bin/$triple/fixture-dynamic-product-verifier"
 printf '%s\n' \
   "prepared unsigned unknown-output Bundle overlay at $destination" \
   'normal Bundle population/signing, installation, and execution were not run'

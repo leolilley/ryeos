@@ -18,7 +18,7 @@ use ryeos_executor::executor::ServiceAvailability;
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub schedule_id: String,
-    /// Also delete the on-disk fire-history dir (`.ai/state/schedules/<id>/`).
+    /// Also delete the on-disk fire-history dir (`.ryeos/state/schedules/<id>/`).
     /// Off by default (history is kept for audit), but the history dir blocks
     /// re-registering the same `schedule_id`, so set this when you intend to
     /// recreate the schedule cleanly instead of hand-deleting files.

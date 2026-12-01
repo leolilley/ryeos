@@ -1539,7 +1539,7 @@ mod tests {
 
         fn write_node_policy_generation(&self) {
             let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../bundles/.ai/node/init/profiles/standard.yaml");
+                .join("../../../bundles/.ryeos/node/init/profiles/standard.yaml");
             let raw = std::fs::read_to_string(&source).unwrap();
             let body = lillux::signature::strip_signature_lines(&raw);
             let profile: ryeos_node_runtime::node_policy::generation::NodeInitProfile =
@@ -1725,7 +1725,7 @@ mod tests {
             );
         }
 
-        /// Sign node documents (under `<system>/.ai/node/`) with the node key
+        /// Sign node documents (under `<system>/.ryeos/node/`) with the node key
         /// and everything else with the fixture publisher key.
         fn write_signed(&self, path: &Path, body: &str) {
             let node_dir = self.system.join(ryeos_engine::AI_DIR).join("node");
@@ -2073,7 +2073,7 @@ else:
         // rather than correctly failing the earlier source-authority gate.
         let policy_path = fixture
             .system
-            .join(".ai/node/policies/command_registration.yaml");
+            .join(".ryeos/node/policies/command_registration.yaml");
         let raw = std::fs::read_to_string(&policy_path).unwrap();
         let mut policy: Value =
             serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw)).unwrap();

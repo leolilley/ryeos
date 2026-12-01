@@ -7,7 +7,7 @@
 //! grant carries `ryeos.use.bundle-state.<bundle>/<namespace>`:
 //!
 //!   * with the caller cap for `ns1`, a tool's write lands under
-//!     `<app_root>/.ai/state/bundle-state/<bundle>/ns1/`;
+//!     `<app_root>/.ryeos/state/bundle-state/<bundle>/ns1/`;
 //!   * the same caller asking for `ns2` is refused with
 //!     `bundle_state_namespace_denied`, naming the cap that cures it;
 //!   * an item of a bundle whose manifest declares no state home is refused with
@@ -88,10 +88,10 @@ fn plant_bundle(
     tools: &[(&str, String)],
     fixture: &FastFixture,
 ) -> anyhow::Result<()> {
-    let root = state.join(".ai/bundles").join(bundle);
+    let root = state.join(".ryeos/bundles").join(bundle);
     for (name, body) in tools {
         write_signed(
-            &root.join(format!(".ai/tools/{bundle}/{name}.yaml")),
+            &root.join(format!(".ryeos/tools/{bundle}/{name}.yaml")),
             body,
             fixture,
         )?;
@@ -102,7 +102,7 @@ fn plant_bundle(
         ""
     };
     write_signed(
-        &root.join(".ai/manifest.yaml"),
+        &root.join(".ryeos/manifest.yaml"),
         &format!(
             "name: {bundle}\nversion: 1.0.0\ndescription: state home fixture\nprovides_kinds: []\nrequires_kinds:\n  - handler\n  - parser\n  - runtime\nuses_kinds: []\n{authority}"
         ),
@@ -144,7 +144,7 @@ async fn start(callers: Vec<(SigningKey, Vec<String>)>) -> (DaemonHarness, FastF
                                  printf 'SIBLING=%s:visible;' \"$sibling\"; \
                                else printf 'SIBLING=%s:hidden;' \"$sibling\"; fi; \
                              done; \
-                             if [ -n \"$RYEOS_APP_ROOT\" ] && [ -e \"$RYEOS_APP_ROOT/.ai/node/identity\" ]; then \
+                             if [ -n \"$RYEOS_APP_ROOT\" ] && [ -e \"$RYEOS_APP_ROOT/.ryeos/node/identity\" ]; then \
                                printf 'APP_ROOT=visible'; else printf 'APP_ROOT=hidden'; fi",
                         ),
                     ),
@@ -204,7 +204,7 @@ async fn execute_as(
 
 fn namespace_dir(h: &DaemonHarness, bundle: &str, namespace: &str) -> PathBuf {
     h.state_path
-        .join(".ai/state/bundle-state")
+        .join(".ryeos/state/bundle-state")
         .join(bundle)
         .join(namespace)
 }
@@ -312,7 +312,7 @@ async fn an_invalid_namespace_is_refused_before_any_directory_exists() {
     }
     assert!(
         !h.state_path
-            .join(".ai/state/bundle-state")
+            .join(".ryeos/state/bundle-state")
             .join(BUNDLE)
             .exists()
     );

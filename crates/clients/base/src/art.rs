@@ -128,7 +128,7 @@ impl PictureBinding {
         Ok(())
     }
 
-    /// Path of the signed record under a bundle's `.ai`, as the picture index
+    /// Path of the signed record under a bundle's `.ryeos`, as the picture index
     /// names it: `pictures/<id>.yaml`. `None` for a malformed binding.
     pub fn record_path(&self) -> Option<String> {
         self.validate().ok()?;

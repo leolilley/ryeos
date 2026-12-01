@@ -12,7 +12,7 @@ import types
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-LIB = ROOT / ".ai/tools/ryeos/development/supervised-smoke/lib/supervised_smoke.py"
+LIB = ROOT / ".ryeos/tools/ryeos/development/supervised-smoke/lib/supervised_smoke.py"
 spec = importlib.util.spec_from_file_location("supervised_smoke", LIB)
 smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
