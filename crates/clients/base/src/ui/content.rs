@@ -297,6 +297,23 @@ pub struct ViewPresentation {
     pub background: Option<ViewBackgroundPresentation>,
     #[serde(default)]
     pub position: Option<ViewPositionPresentation>,
+    /// How a text view's lines appear. Absent means all at once.
+    #[serde(default)]
+    pub reveal: Option<ViewRevealPresentation>,
+    /// The pace of a paced reveal. The client clamps it.
+    #[serde(default)]
+    pub chars_per_second: Option<u32>,
+}
+
+/// How a text view's lines appear: all at once, or a character at a time at
+/// a pace. A paced reveal is drawing only: the text is complete from the
+/// first frame for assistive technology and copying, any key or press shows
+/// it all, and reduced motion or a client that does not animate shows it all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewRevealPresentation {
+    All,
+    Paced,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

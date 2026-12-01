@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T15:39:04Z:4569b8da1ce58ea5665fe17c703da667a2a86588d84dc36b64ee649791cd8459:HsIZy2k9xjpHusSkkltP4daUFVM5/wwfZNHPk7kcLJ+Zfz+bxTaWkfqLfRaGt3/vXcWSujPNXX4E1eZPPtjpCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T16:32:01Z:3b9bdc343d67a9d4ada78134b4390067ada373661481166bd78863039e2814a9:qkSBSBElSauXzJNSe9F7QwQzW5PC4wT95lXYm7q5FKqPnIhK7hH+oX5CzO+o1C0o09ph0+eqLVmfmJWGE1nNDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/view"
 version: "1.3.0"
 # A project file may not take the ref of a view an installed bundle
@@ -204,6 +204,13 @@ composed_value_contract:
             prim: string
             enum: [transparent]
           position: { type: single, prim: mapping }
+          # A text view's lines appear all at once (the default) or paced, a
+          # character at a time; the client clamps chars_per_second.
+          reveal:
+            type: single
+            prim: string
+            enum: [all, paced]
+          chars_per_second: { type: single, prim: integer }
     facet:
       type: single
       prim: string

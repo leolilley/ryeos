@@ -789,8 +789,14 @@ pub enum RyeOsViewVm {
     },
     Text {
         title: String,
+        /// The complete lines, whatever the reveal: assistive technology and
+        /// copying read these from the first frame.
         lines: Vec<RyeOsTextLineVm>,
         position: RyeOsTextPositionVm,
+        /// A paced reveal, for a renderer that animates. Absent means all at
+        /// once.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reveal: Option<RyeOsTextRevealVm>,
     },
     /// Bounded textual document content projected from an admitted source.
     /// The view definition names the response fields; this primitive does not
@@ -961,6 +967,55 @@ pub enum RyeOsViewVm {
 pub struct RyeOsTextLineVm {
     pub text: String,
     pub tone: RyeOsTone,
+}
+
+/// A paced reveal of a text view's lines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RyeOsTextRevealVm {
+    /// The pace, already clamped to [`REVEAL_MIN_CHARS_PER_SECOND`] ..=
+    /// [`REVEAL_MAX_CHARS_PER_SECOND`].
+    pub chars_per_second: u32,
+    /// The same for the same view instance and the same text, and different
+    /// when either changes: a renderer restarts the reveal only on a new key,
+    /// so redrawing the same text never starts it again.
+    pub key: String,
+}
+
+/// The pace of a paced reveal that names none.
+pub const REVEAL_DEFAULT_CHARS_PER_SECOND: u32 = 40;
+/// The slowest pace a reveal runs at, whatever the view asks.
+pub const REVEAL_MIN_CHARS_PER_SECOND: u32 = 5;
+/// The fastest pace a reveal runs at, whatever the view asks.
+pub const REVEAL_MAX_CHARS_PER_SECOND: u32 = 400;
+
+/// How many characters of a paced reveal show `elapsed_ms` after it started.
+pub fn revealed_char_count(total_chars: usize, chars_per_second: u32, elapsed_ms: u64) -> usize {
+    let shown = u128::from(elapsed_ms) * u128::from(chars_per_second) / 1000;
+    usize::try_from(shown).map_or(total_chars, |shown| shown.min(total_chars))
+}
+
+/// The first `count` characters of `lines`, line by line: whole lines while
+/// the count lasts, then the part of the line it ends in. Tones carry over.
+pub fn revealed_lines(lines: &[RyeOsTextLineVm], count: usize) -> Vec<RyeOsTextLineVm> {
+    let mut left = count;
+    let mut out = Vec::new();
+    for line in lines {
+        if left == 0 {
+            break;
+        }
+        let length = line.text.chars().count();
+        let text = if length <= left {
+            line.text.clone()
+        } else {
+            line.text.chars().take(left).collect()
+        };
+        left = left.saturating_sub(length);
+        out.push(RyeOsTextLineVm {
+            text,
+            tone: line.tone,
+        });
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -1940,10 +1995,12 @@ fn bound_view_vm_keyed(
     if binding.widget == "text"
         && let Some(lines) = static_text_lines(binding)
     {
+        let reveal = text_reveal(binding, instance_key, &lines);
         return RyeOsViewVm::Text {
             title,
             lines,
             position: text_position(binding),
+            reveal,
         };
     }
     match (binding.widget.as_str(), response) {
@@ -3252,6 +3309,38 @@ fn view_has_transparent_background(
                 super::content::ViewBackgroundPresentation::Transparent
             )
         })
+}
+
+/// The paced reveal a text view asks for, with its pace clamped and a key
+/// naming this instance and these exact lines.
+fn text_reveal(
+    binding: &super::content::ViewBinding,
+    instance_key: &RyeOsViewInstanceKey,
+    lines: &[RyeOsTextLineVm],
+) -> Option<RyeOsTextRevealVm> {
+    use sha2::{Digest, Sha256};
+    if binding.presentation.reveal != Some(super::content::ViewRevealPresentation::Paced) {
+        return None;
+    }
+    let chars_per_second = binding
+        .presentation
+        .chars_per_second
+        .unwrap_or(REVEAL_DEFAULT_CHARS_PER_SECOND)
+        .clamp(REVEAL_MIN_CHARS_PER_SECOND, REVEAL_MAX_CHARS_PER_SECOND);
+    let mut digest = Sha256::new();
+    digest.update(instance_key.as_str().as_bytes());
+    for line in lines {
+        digest.update([0]);
+        digest.update(line.text.as_bytes());
+    }
+    Some(RyeOsTextRevealVm {
+        chars_per_second,
+        key: digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    })
 }
 
 fn text_position(binding: &super::content::ViewBinding) -> RyeOsTextPositionVm {
@@ -7263,6 +7352,110 @@ mod tests {
         let mut core = test_support_core(session);
         core.focused_input = Some(input_tile_key(&core));
         core
+    }
+
+    fn text_view_of(view: serde_json::Value) -> RyeOsViewVm {
+        let core = input_session(view);
+        let vm = build_view_model(&core);
+        let Some(RyeOsLayoutNodeVm::Tile { view, .. }) =
+            vm.view_set.as_ref().and_then(|set| set.root.as_ref())
+        else {
+            panic!("one tile")
+        };
+        view.as_ref().clone()
+    }
+
+    #[test]
+    fn a_paced_text_view_carries_every_line_and_a_clamped_pace() {
+        let paced = |chars_per_second: Option<u32>, lines: serde_json::Value| {
+            let mut presentation = json!({ "reveal": "paced" });
+            if let Some(pace) = chars_per_second {
+                presentation["chars_per_second"] = json!(pace);
+            }
+            text_view_of(json!({
+                "widget": "text",
+                "presentation": presentation,
+                "body": { "lines": lines }
+            }))
+        };
+        let RyeOsViewVm::Text { lines, reveal, .. } =
+            paced(Some(20), json!(["Hello.", "Who goes there?"]))
+        else {
+            panic!("a text view")
+        };
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Hello.", "Who goes there?"],
+            "every line, whatever the reveal"
+        );
+        let reveal = reveal.expect("paced");
+        assert_eq!(reveal.chars_per_second, 20);
+
+        for (asked, clamped) in [
+            (Some(0), REVEAL_MIN_CHARS_PER_SECOND),
+            (Some(100_000), REVEAL_MAX_CHARS_PER_SECOND),
+            (None, REVEAL_DEFAULT_CHARS_PER_SECOND),
+        ] {
+            let RyeOsViewVm::Text { reveal, .. } = paced(asked, json!(["Hello."])) else {
+                panic!("a text view")
+            };
+            assert_eq!(reveal.unwrap().chars_per_second, clamped, "{asked:?}");
+        }
+
+        let key = |lines| match paced(Some(20), lines) {
+            RyeOsViewVm::Text { reveal, .. } => reveal.unwrap().key,
+            _ => panic!("a text view"),
+        };
+        assert_eq!(
+            key(json!(["Hello."])),
+            key(json!(["Hello."])),
+            "the same text keeps its key, so redrawing never restarts it"
+        );
+        assert_ne!(key(json!(["Hello."])), key(json!(["Goodbye."])));
+
+        for presentation in [json!({}), json!({ "reveal": "all" })] {
+            let RyeOsViewVm::Text { reveal, .. } = text_view_of(json!({
+                "widget": "text",
+                "presentation": presentation,
+                "body": { "lines": ["Hello."] }
+            })) else {
+                panic!("a text view")
+            };
+            assert_eq!(reveal, None);
+        }
+    }
+
+    #[test]
+    fn a_paced_reveal_shows_the_prefix_its_clock_has_reached() {
+        let lines = vec![
+            RyeOsTextLineVm {
+                text: "Hello.".into(),
+                tone: RyeOsTone::Neutral,
+            },
+            RyeOsTextLineVm {
+                text: "Who goes there?".into(),
+                tone: RyeOsTone::Accent,
+            },
+        ];
+        let total: usize = lines.iter().map(|line| line.text.chars().count()).sum();
+        assert_eq!(revealed_char_count(total, 20, 0), 0);
+        assert_eq!(revealed_char_count(total, 20, 400), 8);
+        assert_eq!(revealed_char_count(total, 20, 60_000), total);
+        assert_eq!(revealed_char_count(total, 20, u64::MAX), total);
+
+        let shown = revealed_lines(&lines, 8);
+        assert_eq!(
+            shown
+                .iter()
+                .map(|line| (line.text.as_str(), line.tone))
+                .collect::<Vec<_>>(),
+            [("Hello.", RyeOsTone::Neutral), ("Wh", RyeOsTone::Accent)]
+        );
+        assert!(revealed_lines(&lines, 0).is_empty());
+        assert_eq!(revealed_lines(&lines, total), lines);
     }
 
     #[test]

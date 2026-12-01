@@ -465,6 +465,49 @@ mod tests {
     use ryeos_client_base::ui::view_model::build_view_model;
     use serde_json::json;
 
+    #[test]
+    fn a_paced_text_view_draws_every_line_at_once() {
+        use ryeos_client_base::ui::view_model::{
+            RyeOsTextLineVm, RyeOsTextPositionVm, RyeOsTextRevealVm, RyeOsTone,
+        };
+        let view = RyeOsViewVm::Text {
+            title: "Scene".into(),
+            lines: vec![
+                RyeOsTextLineVm {
+                    text: "Hello.".into(),
+                    tone: RyeOsTone::Neutral,
+                },
+                RyeOsTextLineVm {
+                    text: "Who goes there?".into(),
+                    tone: RyeOsTone::Neutral,
+                },
+            ],
+            position: RyeOsTextPositionVm { x: 0.0, y: 0.0 },
+            reveal: Some(RyeOsTextRevealVm {
+                chars_per_second: 5,
+                key: "k".into(),
+            }),
+        };
+        let mut surface = TextSurface::new(30, 4);
+        draw_view(
+            &mut surface,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 30,
+                h: 4,
+            },
+            &view,
+            0,
+        );
+        let screen: String = (0..4)
+            .map(|y| (0..30).map(|x| surface.get(x, y).rune).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(screen.contains("Hello."), "{screen}");
+        assert!(screen.contains("Who goes there?"), "{screen}");
+    }
+
     // Characterization tests: these pin the CURRENT terminal split policy
     // so Phase B (the shared resolver) cannot silently change the TUI.
     #[test]
