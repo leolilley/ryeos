@@ -441,7 +441,7 @@ mod tests {
     fn import_commands_bind_both_sources_through_the_generic_contract() {
         let service: serde_json::Value = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/services/external-content/import.yaml"
+            "/../../../bundles/core/.ryeos/services/external-content/import.yaml"
         )))
         .unwrap();
         let contract =
@@ -454,7 +454,7 @@ mod tests {
             (
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../bundles/core/.ai/node/commands/external-content-import.yaml"
+                    "/../../../bundles/core/.ryeos/node/commands/external-content-import.yaml"
                 )),
                 vec![
                     "exports".to_owned(),
@@ -468,7 +468,7 @@ mod tests {
             (
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../bundles/core/.ai/node/commands/external-content-import-result.yaml"
+                    "/../../../bundles/core/.ryeos/node/commands/external-content-import-result.yaml"
                 )),
                 vec![
                     "T-root".to_owned(),

@@ -628,7 +628,7 @@ fn restart(
     // The app's own identity keys, and the operator key its fixture plays the CLI
     // with, are minted afresh for the new app.
     std::fs::remove_dir_all(root.join("identity")).unwrap();
-    std::fs::remove_dir_all(root.join(".ai/node/operator")).unwrap();
+    std::fs::remove_dir_all(root.join(".ryeos/node/operator")).unwrap();
     let mut state = crate::state::test_support::build_with_store(root, store, lifetime).unwrap();
     with_budget_and_counting_vault(&mut state, budget);
     (store_owner, state)

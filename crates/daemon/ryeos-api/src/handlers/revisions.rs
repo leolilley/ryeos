@@ -274,11 +274,11 @@ mod tests {
         let text = match name {
             "list" => include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/services/revisions/list.yaml"
+                "/../../../bundles/core/.ryeos/services/revisions/list.yaml"
             )),
             _ => include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/services/revisions/get.yaml"
+                "/../../../bundles/core/.ryeos/services/revisions/get.yaml"
             )),
         };
         serde_yaml::from_str(text).unwrap()

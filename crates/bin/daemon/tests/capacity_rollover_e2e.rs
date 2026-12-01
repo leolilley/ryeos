@@ -52,7 +52,7 @@ fn sealed_core_root() -> (
 fn operator_key(app_root: &Path) -> SigningKey {
     let pem = String::from_utf8(
         lillux::read_regular_file_bounded_no_follow(
-            &app_root.join(".ai/node/operator/signing/private_key.pem"),
+            &app_root.join(".ryeos/node/operator/signing/private_key.pem"),
             32 * 1024,
         )
         .expect("read operator key"),
@@ -82,7 +82,7 @@ fn a_torn_account_is_repaired_and_a_torn_anchor_is_renewed_from_the_account_reco
     let (_node_dir, app_root, _user_dir, _fixture) = sealed_core_root();
     let operator = operator_key(&app_root);
     let lock = StateLock::acquire(&default_lock_path(&app_root)).expect("stopped node lock");
-    let directory = app_root.join(".ai/node/native-capacity");
+    let directory = app_root.join(".ryeos/node/native-capacity");
     let original = std::fs::read(directory.join("account")).expect("read account");
 
     // A flipped byte: no write the redo model produces leaves this account.
@@ -113,7 +113,7 @@ fn a_torn_account_is_repaired_and_a_torn_anchor_is_renewed_from_the_account_reco
     assert!(report.repaired);
     assert_eq!(std::fs::read(directory.join("account")).unwrap(), original);
     assert_eq!(
-        read_capacity_repairs(&app_root.join(".ai/state"))
+        read_capacity_repairs(&app_root.join(".ryeos/state"))
             .expect("read repair evidence")
             .len(),
         1
@@ -187,9 +187,10 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
     assert_eq!(renewed.last_operation, "operator_reissue");
     assert_eq!(renewed.sequence, fresh.sequence);
 
-    let document_path = app_root.join(".ai/config/onboarding/native-capacity-reissuance.json");
+    let document_path = app_root.join(".ryeos/config/onboarding/native-capacity-reissuance.json");
     let document = std::fs::read(&document_path).expect("published re-issuance document");
-    let evidence = read_capacity_reissuances(&app_root.join(".ai/state")).expect("read evidence");
+    let evidence =
+        read_capacity_reissuances(&app_root.join(".ryeos/state")).expect("read evidence");
     assert_eq!(evidence.len(), 1);
     assert_eq!(evidence[0].document_digest, first.document_digest);
     assert_eq!((evidence[0].from_epoch, evidence[0].to_epoch), (1, 2));
@@ -202,7 +203,7 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
     assert_eq!(again.document_digest, first.document_digest);
     assert_eq!(std::fs::read(&document_path).unwrap(), document);
     assert_eq!(
-        read_capacity_reissuances(&app_root.join(".ai/state"))
+        read_capacity_reissuances(&app_root.join(".ryeos/state"))
             .unwrap()
             .len(),
         1
@@ -224,7 +225,7 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
         2
     );
     assert_eq!(
-        read_capacity_reissuances(&app_root.join(".ai/state"))
+        read_capacity_reissuances(&app_root.join(".ryeos/state"))
             .unwrap()
             .len(),
         1
@@ -288,7 +289,7 @@ fn reissue_is_refused_while_another_owner_holds_the_state_lock() {
     );
     assert!(
         !app_root
-            .join(".ai/config/onboarding/native-capacity-reissuance.json")
+            .join(".ryeos/config/onboarding/native-capacity-reissuance.json")
             .exists()
     );
     assert_eq!(
@@ -331,7 +332,7 @@ async fn reissue_is_refused_while_the_daemon_runs() {
     );
     assert!(
         !app_root
-            .join(".ai/config/onboarding/native-capacity-reissuance.json")
+            .join(".ryeos/config/onboarding/native-capacity-reissuance.json")
             .exists()
     );
     let summary = inspect_capacity_account(&app_root)
@@ -350,7 +351,7 @@ async fn reissue_is_refused_while_the_daemon_runs() {
 /// one incarnation (connection tickets bind first), re-signed by the fixture
 /// node key before the init completion seals the generation.
 fn fund_one_incarnation(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
-    let path = state_path.join(".ai/node/policies/native_capacity.yaml");
+    let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
     let mut policy: serde_yaml::Value = serde_yaml::from_str(&body)?;
@@ -439,7 +440,7 @@ async fn start_refuses_a_spent_epoch_before_launch_until_reissue() {
 /// the generation. The window must still exceed the drain margin plus the
 /// cleanup occupancy the reservation requires (60 s each).
 fn shorten_service_window(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
-    let path = state_path.join(".ai/node/policies/native_capacity.yaml");
+    let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
     let mut policy: serde_yaml::Value = serde_yaml::from_str(&body)?;
@@ -578,7 +579,7 @@ fn reanchor_moves_the_account_only_through_the_operator_signed_document() {
     ryeos_node::init::verify_init_completion(&moved)
         .expect("the resealed completion verifies")
         .expect("completed");
-    let evidence = read_capacity_reanchors(&moved.join(".ai/state")).expect("read evidence");
+    let evidence = read_capacity_reanchors(&moved.join(".ryeos/state")).expect("read evidence");
     assert_eq!(evidence.len(), 1);
     assert_eq!(evidence[0].document_digest, document_digest);
     assert_eq!(evidence[0].command, COMMAND);
@@ -599,7 +600,7 @@ fn reanchor_moves_the_account_only_through_the_operator_signed_document() {
     // Boot accepts the new place only through the signed document: a changed
     // byte, or an absent document, is refused.
     let document_path = moved.join(format!(
-        ".ai/config/onboarding/native-capacity-reanchor.{document_digest}.json"
+        ".ryeos/config/onboarding/native-capacity-reanchor.{document_digest}.json"
     ));
     let signed = std::fs::read(&document_path).expect("published document");
     let mut tampered = String::from_utf8(signed.clone()).unwrap();

@@ -39,7 +39,7 @@ mod rust_source_text;
 // ── Helpers (signing setup uses the fast fixture's publisher key) ──────
 
 /// Install one signed runtime YAML and its complete signed binary provenance
-/// at `<root>/.ai/runtimes/<name>.yaml`. `root` must be a registered bundle
+/// at `<root>/.ryeos/runtimes/<name>.yaml`. `root` must be a registered bundle
 /// root so `RuntimeRegistry::build_from_bundles` picks it up. Admission tests
 /// that intentionally author a malformed ref use
 /// [`install_runtime_with_binary_ref`] directly.
@@ -81,7 +81,7 @@ fn install_runtime_with_binary_ref(
     binary_ref: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let runtimes_dir = root.join(".ai/runtimes");
+    let runtimes_dir = root.join(".ryeos/runtimes");
     std::fs::create_dir_all(&runtimes_dir)?;
     let body = format!(
         r#"kind: runtime
@@ -274,7 +274,7 @@ int main(void) {{
         &binary,
         signer,
     )?;
-    let runtimes_dir = root.join(".ai/runtimes");
+    let runtimes_dir = root.join(".ryeos/runtimes");
     std::fs::create_dir_all(&runtimes_dir)?;
     let body = format!(
         r#"kind: runtime
@@ -441,14 +441,14 @@ fn plant_conflicting_rotated_recovery_source(
 }
 
 /// Install a minimal kind schema for `kind` at
-/// `<root>/.ai/node/engine/kinds/<kind>/` so the engine's
+/// `<root>/.ryeos/node/engine/kinds/<kind>/` so the engine's
 /// RuntimeRegistry boot validation (ε.2) accepts a runtime that serves
 /// it. `root` must be a registered bundle root. The schema declares an
 /// executable kind that delegates to the
 /// runtime registry — exactly the contract a synth `install_runtime`
 /// line implies.
 fn install_kind_schema(root: &Path, kind: &str, signer: &SigningKey) -> anyhow::Result<()> {
-    let kinds_dir = root.join(format!(".ai/node/engine/kinds/{kind}"));
+    let kinds_dir = root.join(format!(".ryeos/node/engine/kinds/{kind}"));
     std::fs::create_dir_all(&kinds_dir)?;
     let body = format!(
         r##"category: "engine/kinds/{kind}"
@@ -566,7 +566,7 @@ async fn e2e_direct_runtime_routes_through_native_dispatch() {
     //
     // The plant below registers the workflow bundles alongside core via
     // `common::fast_fixture::register_workflow_bundles` — the signed
-    // `.ai/node/bundles/<name>.yaml` registration writer — so the engine
+    // `.ryeos/node/bundles/<name>.yaml` registration writer — so the engine
     // walks `bundles/core` (kinds) and the workflow bundles (binaries). This case deliberately plants a
     // *synthetic* runtime whose binary and executor manifest live in a separate
     // synthetic bundle so its provenance cannot mutate or impersonate the
@@ -575,7 +575,7 @@ async fn e2e_direct_runtime_routes_through_native_dispatch() {
     // end-to-end, is covered by tests 5 / 5c / 5d below.
     let plant = |state: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         common::fast_fixture::register_workflow_bundles(state, fixture)?;
-        let bundle_root = state.join(".ai/bundles/runtime-e2e-direct");
+        let bundle_root = state.join(".ryeos/bundles/runtime-e2e-direct");
         std::fs::create_dir_all(&bundle_root)?;
         install_kind_schema(&bundle_root, "e2e_kind", &fixture.publisher)?;
         install_runtime(
@@ -636,10 +636,10 @@ async fn e2e_rotated_native_resume_reconstruction_failure_retains_launch_failure
     let planted_release = release.clone();
     let plant = move |state: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         common::fast_fixture::register_workflow_bundles(state, fixture)?;
-        let bundle_root = state.join(".ai/bundles/runtime-e2e-rotated-recovery");
+        let bundle_root = state.join(".ryeos/bundles/runtime-e2e-rotated-recovery");
         std::fs::create_dir_all(&bundle_root)?;
         install_kind_schema(&bundle_root, "e2e_recovery_kind", &fixture.publisher)?;
-        let items = bundle_root.join(".ai/e2e_recovery_kind_items");
+        let items = bundle_root.join(".ryeos/e2e_recovery_kind_items");
         std::fs::create_dir_all(&items)?;
         std::fs::write(
             items.join("rotated-recovery.yaml"),
@@ -664,7 +664,7 @@ async fn e2e_rotated_native_resume_reconstruction_failure_retains_launch_failure
 
     let admitted_item = h
         .state_path
-        .join(".ai/bundles/runtime-e2e-rotated-recovery/.ai/e2e_recovery_kind_items/rotated-recovery.yaml");
+        .join(".ryeos/bundles/runtime-e2e-rotated-recovery/.ryeos/e2e_recovery_kind_items/rotated-recovery.yaml");
     let execute = h.post_execute(
         "e2e_recovery_kind:rotated-recovery",
         ".",
@@ -895,7 +895,7 @@ async fn e2e_multi_default_conflict_aborts_startup() {
     // discovery hint and is expected to exist before verified boot finishes.
     let plant = |state: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         common::fast_fixture::register_workflow_bundles(state, fixture)?;
-        let bundle_root = state.join(".ai/bundles/runtime-e2e-default-conflict");
+        let bundle_root = state.join(".ryeos/bundles/runtime-e2e-default-conflict");
         std::fs::create_dir_all(&bundle_root)?;
         install_kind_schema(&bundle_root, "dup_kind", &fixture.publisher)?;
         install_runtime(
@@ -974,7 +974,7 @@ async fn e2e_directive_via_registry_does_not_require_runtime_execute() {
     // YAML so engine resolution succeeds and the dispatch loop reaches
     // the kind-schema delegation → runtime:directive-runtime hop.
     let project = tempfile::tempdir().expect("project tempdir");
-    let dir = project.path().join(".ai/directives/e2e_b1");
+    let dir = project.path().join(".ryeos/directives/e2e_b1");
     std::fs::create_dir_all(&dir).expect("create project directive dir");
     let body = r#"---
 name: flow
@@ -1020,7 +1020,7 @@ inputs: []
 async fn e2e_malformed_runtime_binary_ref_is_rejected_at_boot_admission() {
     let plant = |state: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
         common::fast_fixture::register_workflow_bundles(state, fixture)?;
-        let bundle_root = state.join(".ai/bundles/runtime-e2e-malformed-ref");
+        let bundle_root = state.join(".ryeos/bundles/runtime-e2e-malformed-ref");
         std::fs::create_dir_all(&bundle_root)?;
         install_kind_schema(&bundle_root, "p15_kind", &fixture.publisher)?;
         // Keep every other executor-provenance link valid so `badshape` is the
@@ -1098,7 +1098,7 @@ async fn e2e_indirect_directive_audit_records_subject_not_runtime() {
             "fixture-audit-model-config",
             fixture,
             |bundle_root| {
-                let config_root = bundle_root.join(".ai/config/ryeos-runtime");
+                let config_root = bundle_root.join(".ryeos/config/ryeos-runtime");
                 let provider_dir = config_root.join("model-providers");
                 std::fs::create_dir_all(&provider_dir)?;
                 let provider = r#"family: chat_completions
@@ -1137,7 +1137,7 @@ pricing:
     // YAML so engine resolution succeeds and the dispatch loop reaches
     // the real directive runtime via the registry hop.
     let project = tempfile::tempdir().expect("project tempdir");
-    let routing_dir = project.path().join(".ai/config/ryeos-runtime");
+    let routing_dir = project.path().join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&routing_dir).expect("create project routing dir");
     let routing = r#"tiers:
   general:
@@ -1150,7 +1150,7 @@ pricing:
         lillux::signature::sign_content(routing, &fixture.publisher, "#", None),
     )
     .expect("write project model routing");
-    let dir = project.path().join(".ai/directives/p16");
+    let dir = project.path().join(".ryeos/directives/p16");
     std::fs::create_dir_all(&dir).expect("create project directive dir");
     let body = r#"---
 name: flow
@@ -1276,7 +1276,7 @@ async fn e2e_indirect_graph_records_graph_thread_profile() {
 
     // Synth graph item planted in the PROJECT tier.
     let project = tempfile::tempdir().expect("project tempdir");
-    let dir = project.path().join(".ai/graphs/p4");
+    let dir = project.path().join(".ryeos/graphs/p4");
     std::fs::create_dir_all(&dir).expect("create project graph dir");
     let body = r#"version: "1.0.0"
 category: "p4"
@@ -1384,7 +1384,7 @@ async fn e2e_graph_validate_is_threadless_and_never_enters_the_runtime() {
         .expect("start daemon");
 
     let project = tempfile::tempdir().expect("project tempdir");
-    let dir = project.path().join(".ai/graphs/validate_only");
+    let dir = project.path().join(".ryeos/graphs/validate_only");
     std::fs::create_dir_all(&dir).expect("create project graph dir");
     let body = r#"version: "1.0.0"
 category: validate_only

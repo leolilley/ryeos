@@ -229,7 +229,7 @@ mod tests {
 
     fn project() -> (tempfile::TempDir, String) {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".ai")).unwrap();
+        std::fs::create_dir_all(dir.path().join(".ryeos")).unwrap();
         let canonical = std::fs::canonicalize(dir.path()).unwrap();
         let key = canonical.to_str().unwrap().to_owned();
         (dir, key)

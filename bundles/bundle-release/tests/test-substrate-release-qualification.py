@@ -13,7 +13,7 @@ from unittest.mock import patch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-ASSET = ROOT / "bundles/bundle-release/.ai"
+ASSET = ROOT / "bundles/bundle-release/.ryeos"
 VERIFIER = ASSET / "tools/ryeos/bundle-release/lib/substrate-qualify.py"
 
 
@@ -53,9 +53,9 @@ class SubstrateQualificationTests(unittest.TestCase):
 
     def make_product(self, directory, value=None):
         product = Path(directory) / "substrate-release"
-        (product / ".ai").mkdir(parents=True)
+        (product / ".ryeos").mkdir(parents=True)
         encoded = json.dumps(value or receipt(), sort_keys=True, separators=(",", ":")).encode()
-        (product / ".ai/substrate-release.json").write_bytes(encoded)
+        (product / ".ryeos/substrate-release.json").write_bytes(encoded)
         return product
 
     def test_assets_close_the_fixed_coordinates(self):
@@ -125,7 +125,7 @@ class SubstrateQualificationTests(unittest.TestCase):
     def test_noncanonical_receipt_bytes_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             product = self.make_product(directory)
-            (product / ".ai/substrate-release.json").write_text(json.dumps(receipt(), indent=2))
+            (product / ".ryeos/substrate-release.json").write_text(json.dumps(receipt(), indent=2))
             with self.assertRaisesRegex(SystemExit, "canonical JSON"):
                 self.run_verifier(product)
 
@@ -145,13 +145,13 @@ class SubstrateQualificationTests(unittest.TestCase):
     def test_executable_receipt_and_links_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             product = self.make_product(directory)
-            receipt_path = product / ".ai/substrate-release.json"
+            receipt_path = product / ".ryeos/substrate-release.json"
             receipt_path.chmod(stat.S_IMODE(receipt_path.stat().st_mode) | 0o111)
             with self.assertRaisesRegex(SystemExit, "executable"):
                 self.run_verifier(product)
         with tempfile.TemporaryDirectory() as directory:
             product = self.make_product(directory)
-            (product / "alias").symlink_to(".ai/substrate-release.json")
+            (product / "alias").symlink_to(".ryeos/substrate-release.json")
             with self.assertRaisesRegex(SystemExit, "symbolic link"):
                 self.run_verifier(product)
 
