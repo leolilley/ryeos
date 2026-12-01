@@ -607,7 +607,7 @@ paths = ["crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/
 
 [tests.worker_live_session_e2e]
 covers = ["lillux", "ryeos-session-exec", "ryeos-structured-session"]
-paths = ["crates/daemon/ryeos-api/src/handlers/project_apply_published.rs", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/live_checkout.rs", "crates/daemon/ryeos-app/src/live_project_path.rs", "crates/daemon/ryeos-app/src/live_session_record.rs", "crates/daemon/ryeos-app/src/runtime_db/live_checkout_lock.rs", "crates/daemon/ryeos-app/src/workspace_removal.rs", "crates/engine/ryeos-executor/src/execution/persistent_session.rs"]
+paths = ["crates/bin/daemon/src/reconcile.rs", "crates/daemon/ryeos-api/src/handlers/project_apply_published.rs", "crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/live_checkout.rs", "crates/daemon/ryeos-app/src/live_project_path.rs", "crates/daemon/ryeos-app/src/live_session_record.rs", "crates/daemon/ryeos-app/src/runtime_db/live_checkout_lock.rs", "crates/daemon/ryeos-app/src/temp_dir_guard.rs", "crates/daemon/ryeos-app/src/workspace_removal.rs", "crates/engine/ryeos-executor/src/execution/persistent_session.rs"]
 
 [full_ci.crash]
 reason = "the crash qualification build compiles the crash-qualification cut points and runs the crash phases"

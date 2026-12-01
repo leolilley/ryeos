@@ -144,6 +144,12 @@ pub fn reconcile_stranded_holds(state: &AppState) -> Result<usize> {
 pub const LIVE_SESSION_REQUIRES_OPERATOR: &str = "live_session_requires_operator";
 /// Typed refusal code: the root's capabilities do not hold live write.
 pub const LIVE_SESSION_REQUIRES_LIVE_WRITE: &str = "live_session_requires_live_write";
+/// Typed refusal code: a live session's admitted program carries evidence
+/// attachments, which would be written into the operator's checkout.
+pub const LIVE_SESSION_EVIDENCE_REFUSED: &str = "live_session_evidence_refused";
+/// Typed refusal code: a live session's environment declares runtime-view
+/// directories, which would be created inside the operator's checkout.
+pub const LIVE_SESSION_RUNTIME_VIEW_REFUSED: &str = "live_session_runtime_view_refused";
 /// The session record written when a live session publishes nothing.
 pub const ENDED_LIVE: &str = "ended_live";
 

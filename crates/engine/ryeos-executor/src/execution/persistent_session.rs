@@ -4009,10 +4009,34 @@ fn spawn_capsule_process_held(
         .then(super::external_content::private_materialization_budget)
         .transpose()?;
     let private_runtime_view;
+    let mut admitted_input_lifeline = None;
     let realization_workspace = if state.isolation.is_enforced()
         || session_protocol.process_mode == PersistentSessionProcessMode::PooledRequests
     {
         workspace
+    } else if live_access.is_some() {
+        // A live session's workspace is the operator's own checkout, and
+        // nothing of RyeOS's may be written there. Its runtime inputs go to a
+        // node-owned admitted-input root instead, held for the session's life
+        // and reclaimed by reconciliation after a crash. The process working
+        // directory and workspace authority stay the checkout.
+        let placement = placement_thread_id
+            .context("a live worker session has no placement thread for its runtime inputs")?;
+        let (admitted_root, lifeline) = ryeos_app::temp_dir_guard::create_admitted_input_workspace(
+            &state.config.runtime_root().cache(),
+            placement,
+        )?;
+        lifeline
+            .owned_scratch_root()?
+            .require_owner_private_directory()
+            .context("a live session's admitted-input root is not node-owned mode 0700")?;
+        ensure!(
+            !admitted_root.starts_with(workspace) && !workspace.starts_with(&admitted_root),
+            "a live session's admitted-input root overlaps its checkout"
+        );
+        private_runtime_view = create_node_owned_runtime_view(&admitted_root)?;
+        admitted_input_lifeline = Some(lifeline);
+        private_runtime_view.path()
     } else {
         private_runtime_view = create_node_owned_runtime_view(workspace)?;
         private_runtime_view.path()
@@ -4269,6 +4293,9 @@ fn spawn_capsule_process_held(
     if let Some(view) = workspace_view {
         lifelines.push(Box::new(view.clone()));
     }
+    if let Some(lifeline) = admitted_input_lifeline {
+        lifelines.push(Box::new(lifeline));
+    }
     lifelines.extend(
         leases
             .into_iter()
@@ -4467,6 +4494,49 @@ fn spawn_capsule_process_held(
     })
 }
 
+/// Evidence reaches a session at a project-relative address inside its
+/// workspace. A live session's workspace is the operator's own checkout, so
+/// evidence there would be written into that checkout: refuse it, typed,
+/// before any filesystem effect.
+fn refuse_live_session_evidence(exact: &PersistentSessionExactProgram) -> Result<()> {
+    if exact.evidence_attachments.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "{}: a live worker session takes no evidence attachments; they would be written into \
+         the operator's checkout",
+        ryeos_app::live_checkout::LIVE_SESSION_EVIDENCE_REFUSED
+    )
+}
+
+/// A runtime-view directory is a node-owned directory created inside the
+/// session's workspace. A live session's workspace is the operator's own
+/// checkout, so such a view would be written into that checkout: refuse it,
+/// typed, before any filesystem effect, whatever the host class.
+fn refuse_live_session_runtime_views(
+    process_environment: &BTreeMap<String, ryeos_state::objects::SessionProcessEnvironmentValue>,
+) -> Result<()> {
+    let names = process_environment
+        .iter()
+        .filter(|(_, value)| {
+            matches!(
+                value,
+                ryeos_state::objects::SessionProcessEnvironmentValue::RuntimeViewDirectory { .. }
+            )
+        })
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "{}: a live worker session takes no runtime-view directories ({}); they would be \
+         created inside the operator's checkout",
+        ryeos_app::live_checkout::LIVE_SESSION_RUNTIME_VIEW_REFUSED,
+        names.join(", ")
+    )
+}
+
 /// Start one session-owned process from an already-admitted capsule and
 /// already-ready durable workspace. The exact held identity is committed
 /// before Lillux authorizes child execution. The caller holds the existing
@@ -4489,6 +4559,10 @@ pub fn start_exclusive_capsule(
     validate_capsule_current_trust(&state.engine, &capsule)?;
     let exact = retained_exact_program(&capsule)?;
     validate_exact_evidence_attachments(&exact)?;
+    if live_checkout.is_some() {
+        refuse_live_session_evidence(&exact)?;
+        refuse_live_session_runtime_views(&capsule.process_environment)?;
+    }
     let session_protocol = retained_session_protocol(&state.engine, &capsule)?;
     if capsule.external_candidate.is_none() {
         // Recovery of an admitted capsule is not current node permission.
@@ -5691,6 +5765,61 @@ mod tests {
         assert!(validate_evidence_destination("evidence", "evidence").is_err());
         assert!(validate_evidence_destination("evidence", "other/result.json").is_err());
         assert!(validate_evidence_destination("evidence", "evidence/../secret").is_err());
+    }
+
+    /// A live session's program with evidence is refused typed by the check
+    /// `start_exclusive_capsule` runs before any reservation, scope or
+    /// directory exists; the same program without evidence passes it.
+    #[test]
+    fn a_live_session_with_evidence_is_refused_typed_before_any_effect() {
+        let mut exact = retained_program_fixture("/fixture/session.yaml", 'a');
+        refuse_live_session_evidence(&exact).unwrap();
+        let mut binding = PreparedEvidenceAttachment {
+            binding_id: "report".to_owned(),
+            bundle_id: "fixture".to_owned(),
+            event_kind: "report".to_owned(),
+            chain_id: "chain-1".to_owned(),
+            event_hash: "a".repeat(64),
+            attachment_name: "result.json".to_owned(),
+            blob_hash: "b".repeat(64),
+            size_bytes: 7,
+            media_type: Some("application/json".to_owned()),
+            target: "worker".to_owned(),
+            destination_path: "evidence/result.json".to_owned(),
+            access: ryeos_handler_protocol::EvidenceAttachmentAccessWire::ReadOnly,
+            manifest_hash: "c".repeat(64),
+            binding_digest: String::new(),
+        };
+        binding.binding_digest = binding.reproduce_binding_digest().unwrap();
+        exact.evidence_attachments.push(binding);
+        let error = refuse_live_session_evidence(&exact).unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .starts_with(ryeos_app::live_checkout::LIVE_SESSION_EVIDENCE_REFUSED),
+            "{error:#}"
+        );
+    }
+
+    /// A live session whose environment declares a runtime-view directory is
+    /// refused typed before any effect; literal values alone pass.
+    #[test]
+    fn a_live_session_with_a_runtime_view_is_refused_typed() {
+        use ryeos_state::objects::SessionProcessEnvironmentValue;
+        let mut environment = BTreeMap::new();
+        refuse_live_session_runtime_views(&environment).unwrap();
+        environment.insert(
+            "TMPDIR".to_owned(),
+            SessionProcessEnvironmentValue::RuntimeViewDirectory {
+                relative_path: "scratch".to_owned(),
+            },
+        );
+        let error = refuse_live_session_runtime_views(&environment).unwrap_err();
+        let text = format!("{error:#}");
+        assert!(
+            text.starts_with(ryeos_app::live_checkout::LIVE_SESSION_RUNTIME_VIEW_REFUSED)
+                && text.contains("TMPDIR"),
+            "{text}"
+        );
     }
 
     #[test]

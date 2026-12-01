@@ -3,7 +3,7 @@
 //! A signed worker execution with `project_mode: live` opens a session whose
 //! workspace is the operator's registered checkout itself, mounted as the
 //! same descriptor-rooted live view a live run gets. These tests prove, on a
-//! real daemon with isolation disabled:
+//! real daemon with isolation disabled (and, where named, enforced):
 //!
 //! - the session runs on the registered checkout (the worker's workspace is
 //!   the checkout, and its write lands there);
@@ -18,7 +18,11 @@
 //!   unmeasured and unattributed, the enclosure and, unenforced, the
 //!   statement that the worker ran as the node's user) and publishes nothing;
 //! - a changed signed `.ryeos/` item is recorded as no longer signed;
-//! - no remover, reconcile or reset touches the checkout.
+//! - no remover, reconcile or reset touches the checkout;
+//! - a session that itself writes nothing leaves the checkout byte-identical
+//!   on both host classes: RyeOS's runtime inputs never land there; with
+//!   isolation disabled they sit in a node-owned admitted-input root, which
+//!   the session holds and reconciliation reclaims after a kill.
 //!
 //! The session worker is a script that speaks the structured-session protocol
 //! and reports its workspace into a directory owned by the test, outside the
@@ -60,25 +64,31 @@ const SECRET_VALUE: &str = "live-session-probe-value-0123456789";
 const HELD: &str = "live_checkout_held";
 const STATEMENT: &str = "this worker ran as the node's user against your checkout";
 
-/// Session worker. It reports its workspace and working directory, writes one
-/// marker into the checkout's `.ryeos/knowledge`, then speaks the
-/// structured-session protocol.
+/// Session worker. It reports its workspace, working directory and arguments,
+/// writes one marker into the checkout's `.ryeos/knowledge` (unless the test
+/// placed the quiet flag beside its report), then speaks the
+/// structured-session protocol. Under enforced isolation the test's report
+/// directory is outside the sandbox: the worker then neither reports nor
+/// writes the marker.
 const SESSION_WORKER_SCRIPT: &str = r##"#!/usr/bin/python3
-import json, os, struct
+import json, os, struct, sys
 REPORT = '@@REPORT@@'
+reachable = os.path.isdir(os.path.dirname(REPORT))
 workspace = os.environ.get('RYEOS_WORKSPACE', '')
-report = {'workspace': workspace, 'cwd': os.getcwd()}
-try:
-    os.makedirs(os.path.join(workspace, '.ryeos', 'knowledge'), exist_ok=True)
-    with open(os.path.join(workspace, '.ryeos', 'knowledge', 'live-marker.md'), 'w', encoding='utf-8') as marker:
-        marker.write('written by the live session worker\n')
-    report['marker_written'] = True
-except OSError as error:
-    report['marker_error'] = str(error)
-temporary = REPORT + '.tmp'
-with open(temporary, 'w', encoding='utf-8') as out:
-    json.dump(report, out)
-os.replace(temporary, REPORT)
+report = {'workspace': workspace, 'cwd': os.getcwd(), 'argv': sys.argv}
+if reachable and not os.path.exists(REPORT + '.quiet'):
+    try:
+        os.makedirs(os.path.join(workspace, '.ryeos', 'knowledge'), exist_ok=True)
+        with open(os.path.join(workspace, '.ryeos', 'knowledge', 'live-marker.md'), 'w', encoding='utf-8') as marker:
+            marker.write('written by the live session worker\n')
+        report['marker_written'] = True
+    except OSError as error:
+        report['marker_error'] = str(error)
+if reachable:
+    temporary = REPORT + '.tmp'
+    with open(temporary, 'w', encoding='utf-8') as out:
+        json.dump(report, out)
+    os.replace(temporary, REPORT)
 
 fd = int(os.environ['RYEOS_SESSION_FD'])
 boot = os.environ['RYEOS_SESSION_BOOT_IDENTITY']
@@ -484,6 +494,22 @@ impl Node {
         self.reports.path().join("report.json")
     }
 
+    /// Placed before launch, the worker writes nothing into the checkout.
+    fn quiet_worker(&self) -> Result<()> {
+        std::fs::write(self.reports.path().join("report.json.quiet"), b"")?;
+        Ok(())
+    }
+
+    /// The node-owned admitted-input root of the session rooted at
+    /// `chain_root_id`, under the node's execution cache.
+    fn admitted_input_root(&self, chain_root_id: &str) -> PathBuf {
+        self.daemon
+            .state_path
+            .join(ryeos_engine::AI_DIR)
+            .join("state/cache/executions")
+            .join(format!("admitted-input-{chain_root_id}"))
+    }
+
     fn checkout(&self) -> PathBuf {
         self.checkout
             .path()
@@ -509,7 +535,30 @@ fn plant_checkout(signer: &SigningKey) -> Result<tempfile::TempDir> {
     Ok(checkout)
 }
 
+/// The host class a node runs under. The harness selects it by the authored
+/// profile it initializes: Standard declares `local_unconfined`, whose
+/// isolation is disabled; Development declares `local`, whose isolation is
+/// enforced. The node's signed isolation policy is checked after start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostClass {
+    Disabled,
+    Enforced,
+}
+
+impl HostClass {
+    fn isolation_mode(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Enforced => "enforce",
+        }
+    }
+}
+
 async fn start_node(other: Option<OtherKey>) -> Result<Node> {
+    start_node_on(HostClass::Disabled, other).await
+}
+
+async fn start_node_on(class: HostClass, other: Option<OtherKey>) -> Result<Node> {
     let reports = common::process_scopes::tempdir()?;
     let report_path = reports.path().join("report.json");
     let plant = move |state_path: &Path,
@@ -536,7 +585,15 @@ async fn start_node(other: Option<OtherKey>) -> Result<Node> {
         }
         Ok(())
     };
-    let (daemon, fixture) = DaemonHarness::start_fast_with(plant, |_| {}).await?;
+    let (daemon, fixture) = match class {
+        HostClass::Disabled => DaemonHarness::start_fast_with(plant, |_| {}).await?,
+        HostClass::Enforced => DaemonHarness::start_fast_development_with(plant, |_| {}).await?,
+    };
+    let mode = common::fast_fixture::node_isolation_mode(&daemon.state_path)?;
+    anyhow::ensure!(
+        mode == class.isolation_mode(),
+        "the {class:?} node runs isolation mode {mode}"
+    );
     let operator = daemon
         .user_key
         .clone()
@@ -763,6 +820,145 @@ fn assert_checkout_intact(checkout: &Path) {
         b"the person's own work\n"
     );
     assert!(checkout.join(".ryeos/manifest.yaml").is_file());
+}
+
+/// Every entry under `root`, keyed by relative path: its full mode (type and
+/// permission bits) and a file's sha256, a link's target, or `directory`.
+fn checkout_tree(root: &Path) -> Result<BTreeMap<PathBuf, (u32, String)>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut tree = BTreeMap::new();
+    tree.insert(
+        PathBuf::new(),
+        (
+            std::fs::symlink_metadata(root)?.permissions().mode(),
+            "directory".to_owned(),
+        ),
+    );
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory)? {
+            let path = entry?.path();
+            let metadata = std::fs::symlink_metadata(&path)?;
+            let content = if metadata.file_type().is_symlink() {
+                format!("link:{}", std::fs::read_link(&path)?.display())
+            } else if metadata.is_dir() {
+                pending.push(path.clone());
+                "directory".to_owned()
+            } else {
+                lillux::sha256_hex(&std::fs::read(&path)?)
+            };
+            tree.insert(
+                path.strip_prefix(root)?.to_path_buf(),
+                (metadata.permissions().mode(), content),
+            );
+        }
+    }
+    Ok(tree)
+}
+
+/// Wait until `path` no longer exists.
+async fn wait_until_absent(path: &Path) -> Result<()> {
+    for _ in 0..240 {
+        if std::fs::symlink_metadata(path).is_err() {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    anyhow::bail!("{} was never reclaimed", path.display())
+}
+
+/// A stub live session that itself writes nothing leaves the checkout
+/// byte-identical while it runs and after it ends; the worker started, so its
+/// admitted source and realizations resolved. With isolation disabled the
+/// worker reports its source entry: outside the checkout, in the session's
+/// node-owned admitted-input root, which the session's end releases.
+/// Enforced isolation delivers the entry into the sandbox namespace and
+/// needs no such root.
+async fn assert_live_session_writes_nothing(class: HostClass, launch_id: &str) -> Result<()> {
+    let mut node = start_node_on(class, None).await?;
+    node.quiet_worker()?;
+    let checkout = node.checkout();
+    let before = checkout_tree(&checkout)?;
+    let Some(session) = running_session(&mut node, launch_id).await? else {
+        return Ok(());
+    };
+    let admitted = node.admitted_input_root(&session);
+    if class == HostClass::Disabled {
+        assert_disabled_source_entry(&node, &checkout, &admitted).await?;
+    } else {
+        assert!(
+            !admitted.exists(),
+            "an enforced live session needs no admitted-input root: {}",
+            admitted.display()
+        );
+    }
+    assert_eq!(
+        checkout_tree(&checkout)?,
+        before,
+        "the running live session changed the checkout"
+    );
+    terminate(&node.daemon, &session).await?;
+    live_record(&node.daemon, &session).await?;
+    wait_until_absent(&admitted).await?;
+    assert_eq!(
+        checkout_tree(&checkout)?,
+        before,
+        "the ended live session changed the checkout"
+    );
+    Ok(())
+}
+
+/// The disabled-isolation worker's report: its workspace is the checkout and
+/// its source entry lies in the node-owned, mode-0700 admitted-input root.
+async fn assert_disabled_source_entry(node: &Node, checkout: &Path, admitted: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let report = read_report(&node.report_path()).await?;
+    assert_eq!(
+        report["workspace"],
+        json!(checkout.display().to_string()),
+        "{report:#}"
+    );
+    assert!(report.get("marker_written").is_none(), "{report:#}");
+    let entries: Vec<PathBuf> = report["argv"]
+        .as_array()
+        .context("the worker reports its arguments")?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|argument| argument.ends_with("profile.json"))
+        .map(PathBuf::from)
+        .collect();
+    anyhow::ensure!(
+        !entries.is_empty(),
+        "the worker received no admitted source entry: {report:#}"
+    );
+    let admitted = admitted.canonicalize()?;
+    let metadata = std::fs::metadata(&admitted)?;
+    assert_eq!(
+        metadata.permissions().mode() & 0o7777,
+        0o700,
+        "{}",
+        admitted.display()
+    );
+    assert_eq!(
+        std::os::unix::fs::MetadataExt::uid(&metadata),
+        std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&node.daemon.state_path)?),
+        "the admitted-input root is not owned by the node's account"
+    );
+    for entry in &entries {
+        assert!(
+            !entry.starts_with(checkout),
+            "the source entry {} was delivered inside the checkout",
+            entry.display()
+        );
+        let entry = entry.canonicalize()?;
+        assert!(
+            entry.starts_with(&admitted) && entry.is_file(),
+            "the source entry {} is not in the admitted-input root {}",
+            entry.display(),
+            admitted.display()
+        );
+    }
+    Ok(())
 }
 
 async fn read_report(path: &Path) -> Result<Value> {
@@ -1232,5 +1428,56 @@ async fn a_request_without_live_mode_admission_is_refused_before_any_mount() -> 
     assert!(!node.report_path().exists(), "no worker may start");
     assert!(!checkout.join(".ryeos/knowledge/live-marker.md").exists());
     assert_checkout_intact(&checkout);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_live_session_writes_nothing_into_the_checkout() -> Result<()> {
+    assert_live_session_writes_nothing(HostClass::Disabled, "L-writes-nothing-0000000000000001")
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_enforced_live_session_writes_nothing_into_the_checkout() -> Result<()> {
+    assert_live_session_writes_nothing(HostClass::Enforced, "L-writes-nothing-enforced-000001")
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_killed_live_sessions_input_workspace_is_reclaimed() -> Result<()> {
+    let mut node = start_node(None).await?;
+    node.quiet_worker()?;
+    let Some(session) = running_session(&mut node, "L-reclaimed-00000000000000000001").await?
+    else {
+        return Ok(());
+    };
+    let admitted = node.admitted_input_root(&session);
+    assert!(
+        admitted.is_dir(),
+        "the running live session holds its admitted-input root {}",
+        admitted.display()
+    );
+    // A killed daemon drops no lifeline: the root is left behind for
+    // reconciliation, never for the checkout.
+    node.daemon.kill_daemon().await?;
+    assert!(admitted.is_dir(), "{}", admitted.display());
+    node.daemon.respawn_with(|_| {}).await?;
+    terminate(&node.daemon, &session).await?;
+    live_record(&node.daemon, &session).await?;
+    wait_until_absent(&admitted).await?;
+    let executions = admitted.parent().context("admitted root has a parent")?;
+    if executions.exists() {
+        for entry in std::fs::read_dir(executions)? {
+            let name = entry?.file_name();
+            assert_ne!(
+                name.to_string_lossy(),
+                format!("admitted-input-{session}"),
+                "the killed session's admitted-input root remains"
+            );
+        }
+    }
+    let checkout = node.checkout();
+    assert_checkout_intact(&checkout);
+    assert!(!checkout.join(".ryeos/cache").exists());
     Ok(())
 }
