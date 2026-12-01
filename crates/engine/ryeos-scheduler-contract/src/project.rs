@@ -44,11 +44,6 @@ pub struct ProjectScheduleDeployRequest {
     pub project_key: String,
     pub snapshot_hash: String,
     pub caller: Arc<dyn ProjectScheduleCaller>,
-    /// The caller's own project identity for `snapshot_hash`, established by
-    /// the node only while that snapshot is the caller's current head for the
-    /// name it declares. A schedule pinned to exactly this snapshot is sealed
-    /// with it; no other schedule is.
-    pub sealed_project: Option<ryeos_state::project_identity::ProjectIdentity>,
 }
 
 pub type ProjectScheduleFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
