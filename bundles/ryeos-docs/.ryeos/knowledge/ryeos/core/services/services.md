@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:03:56Z:3632ef283a31d1934b37cfd7bb609d106bf575749222bb272d694ae8b8f3167d:C4Qycuw8TSt/bQQokyLy3BDW7CGDYEKGKhmeBxous4GMnqtjwkTJpR4cu/bh6gMbdUa/x78nAZKtsdEq/8RmCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T07:50:50Z:0da5fcfe88e6d293b227ddf7d93bf950c6914cfb3cd16ae4d358ae1c8af857d5:Lw6Ir4dKMjGeNHVcJQbEFc+JqgsgYZDHrvhNuRkpit+2n4NPhNg6p0Yn4+dPrczg3pIXVVHXz7gBMMIpAD/4Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -480,6 +480,11 @@ Worker candidate disposition uses four such exact-coordinate services:
   ref.
 - `service:worker-executions/start-candidate-integration` launches a signed,
   namespace-bounded authoring wrapper in an isolated retained candidate CoW.
+  `ryeos worker session integrate` drives it with the shipped
+  `tool:ryeos/core/integrate/accept-candidate-tree`, which takes no parameters
+  and writes nothing, so the integrated generation must equal the candidate.
+  The daemon refuses the whole integration if any path the candidate changed is
+  in the node's control floor or under `.ryeos/`.
 - `service:worker-executions/publish` re-verifies the accepted evaluation and,
   for bounded candidates, the integration plus final re-evaluation before a
   serialized project-HEAD compare-and-swap. A HEAD that moved off the admitted

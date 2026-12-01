@@ -445,6 +445,25 @@ async fn compiled_project_sources_query_only_the_canonical_session_project() {
     std::fs::create_dir(&second).expect("create second project");
     create_project_thread(&state, "T-first", &first);
     create_project_thread(&state, "T-second", &second);
+    // The core thread list finds a stated seat's threads through the
+    // checkouts the node's registry holds for its project, so the fixture
+    // key registers the first checkout; the second stays unregistered.
+    let canonical_first = first.canonicalize().expect("canonical first project");
+    let first_identity = test_state::fixture_project_identity(&canonical_first);
+    std::fs::create_dir_all(canonical_first.join(".ryeos")).expect("create the checkout's .ryeos");
+    std::fs::write(
+        canonical_first.join(ryeos_state::project_identity::PROJECT_DECLARATION_PATH),
+        format!("name: {}\n", first_identity.name()),
+    )
+    .expect("declare the project name");
+    ryeos_node::project_registry::register(&ryeos_node::project_registry::RegistrationChange {
+        app_root: &state.config.app_root,
+        node: &state.identity,
+        request_digest: &"0".repeat(64),
+        path: &canonical_first,
+        identity: &first_identity,
+    })
+    .expect("register the first checkout");
     let session = compiled_project_session(&state, &first);
     let state = Arc::new(state);
     let ctx = HandlerContext::new(
@@ -703,7 +722,8 @@ async fn compiled_browser_dispatch_keeps_equivalent_paths_and_live_projects_isol
 
     let state = Arc::new(state);
     // The thread source takes no project location from the browser: the
-    // seat's sealed project is the only scope, and a path is refused.
+    // seat's sealed project is the only scope, and the view binds no path
+    // parameter, so dispatch refuses one before any read runs.
     let refused = dispatch_project_threads(
         state.clone(),
         first_context.clone(),
@@ -714,8 +734,8 @@ async fn compiled_browser_dispatch_keeps_equivalent_paths_and_live_projects_isol
     .await
     .expect_err("a browser-supplied project path is refused");
     assert!(
-        format!("{refused:#}").contains("project_path"),
-        "the refusal names the parameter: {refused:#}"
+        format!("{refused:#}").contains("absent from the signed binding"),
+        "a parameter the binding does not name is refused: {refused:#}"
     );
     let first_result = dispatch_project_threads(
         state.clone(),

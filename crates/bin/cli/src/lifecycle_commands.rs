@@ -286,6 +286,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "bundle-staging", "apply-plan"],
+        summary: "Queue the signed request that activates the stages of a pull's plan, in order, at the node's next start",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["registry", "add"],
         summary: "Queue the signed request that pins a registry at the node's next start",
         category: "maintenance",
@@ -588,6 +593,13 @@ pub async fn try_dispatch(
         }
         ("node", Some("bundle-staging")) if argv.get(2).map(String::as_str) == Some("apply") => {
             crate::lifecycle_bundle_staging::run_apply(&argv[3..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("bundle-staging"))
+            if argv.get(2).map(String::as_str) == Some("apply-plan") =>
+        {
+            crate::lifecycle_bundle_staging::run_apply_plan(&argv[3..], console)
                 .map_err(map_local_err)?;
             Ok(true)
         }

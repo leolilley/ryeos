@@ -1823,7 +1823,7 @@ mod tests {
         core.data.sources.insert(
             crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "threads")
                 .encode(),
-            serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "rows": [ { "thread_id": "T-ab" }, { "thread_id": "T-cd" } ]}),
+            serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [ { "thread_id": "T-ab" }, { "thread_id": "T-cd" } ]}),
         );
         core.data.sources.insert(
             crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key, "bundles").encode(),
@@ -1923,7 +1923,7 @@ mod tests {
         core.data.sources.insert(
             crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key.clone(), "threads")
                 .encode(),
-            serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "rows": [ { "thread_id": "T-ab" }, { "thread_id": "T-cd" } ]}),
+            serde_json::json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [ { "thread_id": "T-ab" }, { "thread_id": "T-cd" } ]}),
         );
         core.data.sources.insert(
             crate::ui::source_key::RyeOsSourceInstanceKey::named(instance_key, "bundles").encode(),

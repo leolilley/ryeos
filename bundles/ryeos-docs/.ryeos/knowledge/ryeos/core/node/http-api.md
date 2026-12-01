@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:03:56Z:0710711c8462ce651020921d3e8181456fa8fc31773983154ca79ca7e3b91048:Lj8QYvO5OFquCruw5VGPEp5UlPv+UGkog3e8E5xKn6s+wDpqCQO14tN+780YbgPCQopzLzhagWRHuxsgAt6PDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T07:50:50Z:0710711c8462ce651020921d3e8181456fa8fc31773983154ca79ca7e3b91048:Lj8QYvO5OFquCruw5VGPEp5UlPv+UGkog3e8E5xKn6s+wDpqCQO14tN+780YbgPCQopzLzhagWRHuxsgAt6PDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
