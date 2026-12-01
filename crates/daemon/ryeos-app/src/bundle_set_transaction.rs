@@ -1040,7 +1040,7 @@ fn materialize_new_candidates(
 
 /// Back up and replace the live trees. The old tree is copied into the
 /// transaction root before the live path changes; the new one is published
-/// through a sibling in `.ai/bundles`, so the live path names a complete old
+/// through a sibling in `.ryeos/bundles`, so the live path names a complete old
 /// tree, a complete new tree, or (for a removal) nothing.
 fn activate_trees(app_root: &Path, journal: &BundleSetJournal) -> anyhow::Result<()> {
     for action in &journal.actions {
@@ -1382,9 +1382,9 @@ fn recovery_path(app_root: &Path, relative: &str) -> anyhow::Result<PathBuf> {
 // Publication across directories.
 //
 // A transaction's staged generations and backups live in its own root,
-// `.ai/transactions/bundle-set/<id>/`, but they are published to
-// `.ai/bundles/<name>`, `.ai/node/bundles/<name>.yaml` and
-// `.ai/node/active-bundle-selection.json`. lillux renames durably only between
+// `.ryeos/transactions/bundle-set/<id>/`, but they are published to
+// `.ryeos/bundles/<name>`, `.ryeos/node/bundles/<name>.yaml` and
+// `.ryeos/node/active-bundle-selection.json`. lillux renames durably only between
 // siblings, because flushing one directory does not make a rename between two
 // directories durable. So nothing here renames across directories: each entry
 // is copied to a sibling in its destination's directory, flushed and verified
@@ -1999,25 +1999,25 @@ mod tests {
         assert_eq!(store.load().unwrap().unwrap(), predecessor(&journal));
     }
 
-    // Filesystem fixtures in the real layout: live trees in `.ai/bundles`,
-    // registrations in `.ai/node/bundles`, the transaction's generations in
-    // `.ai/transactions/bundle-set/<id>`, and the caller's prepared sources in
-    // `.ai/transactions/bundle-set-prepared/<id>` as the remote update writes
+    // Filesystem fixtures in the real layout: live trees in `.ryeos/bundles`,
+    // registrations in `.ryeos/node/bundles`, the transaction's generations in
+    // `.ryeos/transactions/bundle-set/<id>`, and the caller's prepared sources in
+    // `.ryeos/transactions/bundle-set-prepared/<id>` as the remote update writes
     // them. Every one of those is in a different directory from its target.
 
     fn live_tree(app_root: &Path, name: &str) -> PathBuf {
-        app_root.join(".ai/bundles").join(name)
+        app_root.join(".ryeos/bundles").join(name)
     }
 
     fn live_registration(app_root: &Path, name: &str) -> PathBuf {
         app_root
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{name}.yaml"))
     }
 
     fn transaction_entry(app_root: &Path, transaction_id: &str, relative: &str) -> PathBuf {
         app_root
-            .join(".ai/transactions/bundle-set")
+            .join(".ryeos/transactions/bundle-set")
             .join(transaction_id)
             .join(relative)
     }
@@ -2025,8 +2025,8 @@ mod tests {
     /// Write a small bundle tree with nested files, an executable and a
     /// symlink, all of which the tree digest covers. Returns its digest.
     fn write_tree(root: &Path, marker: &str) -> String {
-        std::fs::create_dir_all(root.join(".ai/knowledge")).unwrap();
-        std::fs::write(root.join(".ai/knowledge/item.md"), marker).unwrap();
+        std::fs::create_dir_all(root.join(".ryeos/knowledge")).unwrap();
+        std::fs::write(root.join(".ryeos/knowledge/item.md"), marker).unwrap();
         std::fs::write(root.join("bundle.yaml"), format!("marker: {marker}\n")).unwrap();
         #[cfg(unix)]
         {
@@ -2034,7 +2034,7 @@ mod tests {
             let tool = root.join("tool.sh");
             std::fs::write(&tool, format!("#!/bin/sh\necho {marker}\n")).unwrap();
             std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-            std::os::unix::fs::symlink(".ai/knowledge/item.md", root.join("link")).unwrap();
+            std::os::unix::fs::symlink(".ryeos/knowledge/item.md", root.join("link")).unwrap();
         }
         crate::bundle_transaction::tree_digest(root).unwrap()
     }
@@ -2079,7 +2079,7 @@ mod tests {
             new,
             "the transaction keeps its generation until the journal is consumed"
         );
-        assert!(leftovers(&app.join(".ai/bundles")).is_empty());
+        assert!(leftovers(&app.join(".ryeos/bundles")).is_empty());
 
         // Repeating the step is a no-op, as recovery requires.
         install_exact_tree(&staging, &live, &new, &tx).unwrap();
@@ -2097,7 +2097,7 @@ mod tests {
 
         install_exact_tree(&staging, &live, &new, &tx).unwrap();
         assert_eq!(crate::bundle_transaction::tree_digest(&live).unwrap(), new);
-        assert!(leftovers(&app.join(".ai/bundles")).is_empty());
+        assert!(leftovers(&app.join(".ryeos/bundles")).is_empty());
     }
 
     #[test]
@@ -2117,7 +2117,7 @@ mod tests {
                 .contains("tree digest mismatch")
         );
         assert_eq!(crate::bundle_transaction::tree_digest(&live).unwrap(), old);
-        assert!(leftovers(&app.join(".ai/bundles")).is_empty());
+        assert!(leftovers(&app.join(".ryeos/bundles")).is_empty());
     }
 
     #[test]
@@ -2134,7 +2134,7 @@ mod tests {
         install_exact_file(&staging, &live, &new).unwrap();
         assert_eq!(std::fs::read(&live).unwrap(), b"registration: new\n");
         assert!(staging.is_file());
-        assert!(leftovers(&app.join(".ai/node/bundles")).is_empty());
+        assert!(leftovers(&app.join(".ryeos/node/bundles")).is_empty());
         install_exact_file(&staging, &live, &new).unwrap();
 
         let added = live_registration(app, "fresh");
@@ -2161,7 +2161,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let app = root.path();
         let tx = hash('a');
-        let source = app.join(".ai/transactions/bundle-set-prepared/x/knowledge.tree");
+        let source = app.join(".ryeos/transactions/bundle-set-prepared/x/knowledge.tree");
         let expected = write_tree(&source, "new");
         let target = transaction_entry(app, &tx, "new/trees/knowledge");
         write_tree(&target, "foreign");
@@ -2181,7 +2181,7 @@ mod tests {
             expected
         );
 
-        let registration_source = app.join(".ai/transactions/bundle-set-prepared/x/k.yaml");
+        let registration_source = app.join(".ryeos/transactions/bundle-set-prepared/x/k.yaml");
         let registration = write_file(&registration_source, b"registration: new\n");
         let registration_target = transaction_entry(app, &tx, "new/registrations/k.yaml");
         write_file(&registration_target, b"registration: foreign\n");
@@ -2381,7 +2381,7 @@ mod tests {
                 }
             }
         }
-        for directory in [".ai/bundles", ".ai/node/bundles", ".ai/node"] {
+        for directory in [".ryeos/bundles", ".ryeos/node/bundles", ".ryeos/node"] {
             assert!(
                 leftovers(&app.join(directory)).is_empty(),
                 "{directory} holds publication leftovers"

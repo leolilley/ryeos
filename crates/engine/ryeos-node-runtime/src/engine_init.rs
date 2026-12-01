@@ -2,8 +2,8 @@
 //!
 //! Constructs a `ryeos_engine::engine::Engine` at daemon startup using
 //! only registered bundle roots — NOT the app_root itself.
-//! Model B: bundles live under `<app_root>/.ai/bundles/{name}/`,
-//! each registered at `<app_root>/.ai/node/bundles/{name}.yaml`.
+//! Model B: bundles live under `<app_root>/.ryeos/bundles/{name}/`,
+//! each registered at `<app_root>/.ryeos/node/bundles/{name}.yaml`.
 //! The engine crate is kind-agnostic — all kind definitions come from
 //! `*.kind-schema.yaml` files found under `{AI_DIR}/node/engine/kinds/`.
 

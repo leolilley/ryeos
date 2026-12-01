@@ -13,7 +13,7 @@ import unittest
 
 
 def protocol():
-    source = Path(__file__).parents[2] / ".ai/workers/local-inference/lib/local-tinygrad/session.py"
+    source = Path(__file__).parents[2] / ".ryeos/workers/local-inference/lib/local-tinygrad/session.py"
     tree = ast.parse(source.read_text())
     names = {"_read_exact", "_strict_object", "_reject_json_constant", "_strict_json_loads",
              "_read_frame", "_write_frame", "RequestInbox", "main"}

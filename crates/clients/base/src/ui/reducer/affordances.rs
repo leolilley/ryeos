@@ -1773,7 +1773,7 @@ mod tests {
     #[test]
     fn actual_threads_list_watch_affordance_inspects_exact_execution() {
         let binding: serde_json::Value = serde_yaml::from_str(include_str!(
-            "../../../../../../bundles/ryeos-ui/.ai/views/ryeos/threads/list.yaml"
+            "../../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/threads/list.yaml"
         ))
         .unwrap();
         let session = session_with_surface(serde_json::json!({
@@ -1834,11 +1834,11 @@ mod tests {
     #[test]
     fn shipped_comparison_actions_merge_operands_and_fetch_only_when_complete() {
         let history: serde_json::Value = serde_yaml::from_str(include_str!(
-            "../../../../../../bundles/ryeos-ui/.ai/views/ryeos/threads/history.yaml"
+            "../../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/threads/history.yaml"
         ))
         .unwrap();
         let comparison: serde_json::Value = serde_yaml::from_str(include_str!(
-            "../../../../../../bundles/ryeos-ui/.ai/views/ryeos/runs/comparison.yaml"
+            "../../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/runs/comparison.yaml"
         ))
         .unwrap();
         let mut core = authored_affordance_core(&[
@@ -1904,7 +1904,7 @@ mod tests {
         // (`service:ui/ryeos-ui/thread/cancel`, `service:threads/cancel`) must be
         // gone from every affordance in the view.
         let binding: crate::ui::content::ViewBinding = serde_yaml::from_str(include_str!(
-            "../../../../../../bundles/ryeos-ui/.ai/views/ryeos/threads/list.yaml"
+            "../../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/threads/list.yaml"
         ))
         .unwrap();
 

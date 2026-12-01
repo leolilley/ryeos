@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Populate bundles/*/.ai/bin/<triple>/ from selected freshly built packages and
+# Populate bundles/*/.ryeos/bin/<triple>/ from selected freshly built packages and
 # retained exact artifact generations, then publish the selected bundle set.
 #
 # Use this whenever bundle bin/ contents are missing or stale:
@@ -167,7 +167,7 @@ sign_seed_yaml() {
 }
 
 write_seed_trust_doc() {
-  local target="$ROOT/bundles/.ai/PUBLISHER_TRUST.toml"
+  local target="$ROOT/bundles/.ryeos/PUBLISHER_TRUST.toml"
   local tmp
   tmp="$(mktemp "${target}.tmp.XXXXXX")"
   cat > "$tmp" <<EOF
@@ -264,7 +264,7 @@ LOCAL_INFERENCE="$ROOT/bundles/local-inference"
 ENV_QUALIFICATION="$ROOT/bundles/environment-qualification"
 RELEASE_BUNDLE="$ROOT/bundles/bundle-release"
 BUNDLE_SOURCE="$ROOT/bundles/bundle-source"
-SOURCE_ROOT_AI="$ROOT/bundles/.ai"
+SOURCE_ROOT_AI="$ROOT/bundles/.ryeos"
 INIT_SEED="$SOURCE_ROOT_AI/node/init"
 PUBLISHER_PUBKEY_RAW_B64="$(publisher_pubkey_raw_b64)"
 PUBLISHER_FP="$(publisher_fingerprint)"
@@ -321,7 +321,7 @@ payload_source_path() {
   if package_selected "$package"; then
     payload_build_path "$binary" "$build_class"
   else
-    printf '%s\n' "$ROOT/bundles/$bundle/.ai/bin/$TRIPLE/$binary"
+    printf '%s\n' "$ROOT/bundles/$bundle/.ryeos/bin/$TRIPLE/$binary"
   fi
 }
 
@@ -379,19 +379,19 @@ require_static_payload() {
 prepare_bundle_trees() {
   local bundle_dir
   for bundle_dir in "${BUNDLE_DIRS[@]}"; do
-    rm -rf "$bundle_dir/.ai/bin"
-    rm -rf "$bundle_dir/.ai/objects"
-    rm -rf "$bundle_dir/.ai/refs"
+    rm -rf "$bundle_dir/.ryeos/bin"
+    rm -rf "$bundle_dir/.ryeos/objects"
+    rm -rf "$bundle_dir/.ryeos/refs"
     rm -f  "$bundle_dir/PUBLISHER_TRUST.toml"
   done
   if [[ "$BUNDLE_SET" == "standard" || "$BUNDLE_SET" == "development" || "$BUNDLE_SET" == "release-authority" || "$BUNDLE_SET" == "release-artifacts" ]]; then
-    rm -rf "$LOCAL_INFERENCE/.ai/bin"
-    rm -rf "$LOCAL_INFERENCE/.ai/objects"
-    rm -rf "$LOCAL_INFERENCE/.ai/refs"
+    rm -rf "$LOCAL_INFERENCE/.ryeos/bin"
+    rm -rf "$LOCAL_INFERENCE/.ryeos/objects"
+    rm -rf "$LOCAL_INFERENCE/.ryeos/refs"
     rm -f  "$LOCAL_INFERENCE/PUBLISHER_TRUST.toml"
   fi
   for bundle_dir in "${BUNDLE_DIRS[@]}"; do
-    mkdir -p "$bundle_dir/.ai/bin/$TRIPLE"
+    mkdir -p "$bundle_dir/.ryeos/bin/$TRIPLE"
   done
 }
 
@@ -738,12 +738,12 @@ ryeos_term_update "installing exact bundle payload closure" "$BUNDLE_SET"
 while IFS=$'\t' read -r payload_bundle payload_binary _payload_package _payload_class; do
   install -Dm755 \
     "$PAYLOAD_STAGE/$payload_bundle/$payload_binary" \
-    "$ROOT/bundles/$payload_bundle/.ai/bin/$TRIPLE/$payload_binary"
+    "$ROOT/bundles/$payload_bundle/.ryeos/bin/$TRIPLE/$payload_binary"
 done < <(staged_payload_records_for_set)
 while IFS=$'\t' read -r shared_bundle shared_binary; do
   install -Dm755 \
     "$PAYLOAD_STAGE/$shared_bundle/$shared_binary" \
-    "$ROOT/bundles/$shared_bundle/.ai/bin/$TRIPLE/$shared_binary"
+    "$ROOT/bundles/$shared_bundle/.ryeos/bin/$TRIPLE/$shared_binary"
 done < <(shared_payload_tool records --bundle-set "$BUNDLE_SET")
 
 # ── Publish ──────────────────────────────────────────────────────────
@@ -759,9 +759,9 @@ write_seed_trust_doc
 # a lifecycle-local CLI verb on `next` and would otherwise route through a
 # daemon/initialized-node dispatch path during Docker builds.
 SIGN_APP_ROOT="$(mktemp -d)"
-mkdir -p "$SIGN_APP_ROOT/.ai/node/operator/signing"
-cp "$KEY" "$SIGN_APP_ROOT/.ai/node/operator/signing/private_key.pem"
-chmod 0600 "$SIGN_APP_ROOT/.ai/node/operator/signing/private_key.pem"
+mkdir -p "$SIGN_APP_ROOT/.ryeos/node/operator/signing"
+cp "$KEY" "$SIGN_APP_ROOT/.ryeos/node/operator/signing/private_key.pem"
+chmod 0600 "$SIGN_APP_ROOT/.ryeos/node/operator/signing/private_key.pem"
 
 ryeos_term_update "publishing core bundle" "signed manifests"
 RYEOS_APP_ROOT="$SIGN_APP_ROOT" "$PAYLOAD_STAGE/core/ryeos-core-tools" build "$CORE" \

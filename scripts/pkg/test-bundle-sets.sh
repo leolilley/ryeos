@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T02:37:16Z:d92ae4a5d204175a9f33fa9d33a89d63baaf65d348eeb3d3b5f5f04c5c1d1cff:Ka8gmnIXbZxfWL7tOiJ62Z1jo3XdZNIVs+ZilYTCNjzn8YpB4Z17HQFAYzXeD8Yky57QfpyrjOdwS6Lk49jcBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:42:26Z:737c2bbc1f70a65ee27b0b67ebff002a13b336398f6501045009bdb3edbb289a:gSMWNhXj2nVnXrHYVE2mYPRKnQzqlldaZslpF7FYW7Au4MllBJ/UzAsyoj0Td3ygFUPE3c8JPbxJykTx5UXyDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -237,10 +237,10 @@ render_fixture="$ROOT/crates/host-adapters/render-sandbox-adapter/fixtures"
 for profile in provider-spec.json snapshot-production-spec.json settings.schema.json; do
   cmp -s "$render_specs/$profile" "$render_fixture/$profile"
   profile_hash="$(sha256sum "$render_specs/$profile" | cut -d' ' -f1)"
-  grep -Fq -- "$profile_hash" "$ROOT/bundles/render-sandbox/.ai/manifest.source.yaml"
+  grep -Fq -- "$profile_hash" "$ROOT/bundles/render-sandbox/.ryeos/manifest.source.yaml"
 done
 # Both package layouts must retain bundle-owned runtime specifications, not
-# just .ai metadata. Otherwise init can succeed but the daemon cannot open the
+# just .ryeos metadata. Otherwise init can succeed but the daemon cannot open the
 # exact provider spec named by the installed signed manifest.
 grep -Fq 'sudo cp -a "$bundle_dir/specs" "$share_dir/$name/specs"' \
   "$ROOT/scripts/pkg/install-local-direct.sh"
@@ -268,9 +268,9 @@ assert_rejected ryeos_bundle_set_names hosted-node
 [[ "$(ryeos_node_init_profile_bundle_set release-authority)" == "release-authority" ]]
 assert_rejected ryeos_node_init_profile_bundle_set release-artifacts
 assert_rejected ryeos_node_init_profile_bundle_set unknown
-node_init_profile_dir="$ROOT/bundles/.ai/node/init/profiles"
+node_init_profile_dir="$ROOT/bundles/.ryeos/node/init/profiles"
 [[ -d "$node_init_profile_dir" && ! -L "$node_init_profile_dir" ]]
-ryeos_validate_node_init_root "$ROOT/bundles/.ai/node/init"
+ryeos_validate_node_init_root "$ROOT/bundles/.ryeos/node/init"
 [[ -z "$(find "$node_init_profile_dir" -mindepth 1 -maxdepth 1 ! -type f -print -quit)" ]]
 [[ -z "$(find "$node_init_profile_dir" -mindepth 1 -maxdepth 1 -type f -links +1 -print -quit)" ]]
 expected_node_init_profiles="$(ryeos_node_init_profile_file_names | sort)"
@@ -396,10 +396,10 @@ mkdir -p \
   "$scope_tmp/repo/scripts/lib" \
   "$scope_tmp/repo/scripts/pkg" \
   "$scope_tmp/repo/scripts/release" \
-  "$scope_tmp/repo/bundles/bundle-release/.ai/config/bundle-release" \
-  "$scope_tmp/repo/bundles/.ai" \
-  "$scope_tmp/repo/bundles/core/.ai/refs" \
-  "$scope_tmp/repo/bundles/.ai/node/init/profiles" \
+  "$scope_tmp/repo/bundles/bundle-release/.ryeos/config/bundle-release" \
+  "$scope_tmp/repo/bundles/.ryeos" \
+  "$scope_tmp/repo/bundles/core/.ryeos/refs" \
+  "$scope_tmp/repo/bundles/.ryeos/node/init/profiles" \
   "$scope_tmp/target"
 cp "$ROOT/scripts/populate-bundles.sh" "$scope_tmp/repo/scripts/populate-bundles.sh"
 cp "$ROOT/scripts/lib/ryeos-terminal.sh" "$scope_tmp/repo/scripts/lib/ryeos-terminal.sh"
@@ -408,10 +408,10 @@ cp "$ROOT/scripts/pkg/bundle-features.py" "$scope_tmp/repo/scripts/pkg/bundle-fe
 cp "$ROOT/scripts/release/bundle-payload-ownership.py" "$scope_tmp/repo/scripts/release/bundle-payload-ownership.py"
 cp "$ROOT/scripts/release/shared-static-payloads.py" "$scope_tmp/repo/scripts/release/shared-static-payloads.py"
 cp "$ROOT/scripts/release/shared-static-payloads.yaml" "$scope_tmp/repo/scripts/release/shared-static-payloads.yaml"
-cp "$ROOT/bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml" "$scope_tmp/repo/bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml"
-cp "$ROOT/bundles/.ai/PUBLISHER_TRUST.toml" "$scope_tmp/repo/bundles/.ai/PUBLISHER_TRUST.toml"
-cp "$node_init_profile_dir"/*.yaml "$scope_tmp/repo/bundles/.ai/node/init/profiles/"
-touch "$scope_tmp/repo/bundles/core/.ai/refs/sentinel"
+cp "$ROOT/bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml" "$scope_tmp/repo/bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml"
+cp "$ROOT/bundles/.ryeos/PUBLISHER_TRUST.toml" "$scope_tmp/repo/bundles/.ryeos/PUBLISHER_TRUST.toml"
+cp "$node_init_profile_dir"/*.yaml "$scope_tmp/repo/bundles/.ryeos/node/init/profiles/"
+touch "$scope_tmp/repo/bundles/core/.ryeos/refs/sentinel"
 openssl genpkey -algorithm ED25519 -out "$scope_tmp/publisher.pem" 2>/dev/null
 
 set +e
@@ -442,7 +442,7 @@ assert_rejected grep -Fq -- '-p ryeos-structured-session' <<<"$daemon_scope_outp
 grep -Fq -- \
   "$scope_tmp/target/release/ryeos-core-tools" \
   <<<"$daemon_scope_output"
-test -f "$scope_tmp/repo/bundles/core/.ai/refs/sentinel"
+test -f "$scope_tmp/repo/bundles/core/.ryeos/refs/sentinel"
 
 # A focused node rebuild must preserve the smaller distribution selection,
 # even though the daemon's implicit CLI/core-tools companions are included.
@@ -464,7 +464,7 @@ grep -Fq -- 'build --release --locked -p ryeosd -p ryeos-cli -p ryeos-core-tools
   <<<"$reduced_daemon_output"
 assert_rejected grep -Fq -- 'scheduling' <<<"$reduced_daemon_output"
 assert_rejected grep -Fq -- 'model-provider-setup' <<<"$reduced_daemon_output"
-test -f "$scope_tmp/repo/bundles/core/.ai/refs/sentinel"
+test -f "$scope_tmp/repo/bundles/core/.ryeos/refs/sentinel"
 
 # The controller carries neither the directive provider setup nor the
 # scheduler, so its rebuild selects no host features.
@@ -531,9 +531,9 @@ for package_case in "${static_package_cases[@]}"; do
       <<<"$static_scope_output"
   done
   grep -Fxq -- \
-    "    - $scope_tmp/repo/bundles/core/.ai/bin/x86_64-unknown-linux-gnu/ryeos-core-tools" \
+    "    - $scope_tmp/repo/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu/ryeos-core-tools" \
     <<<"$static_scope_output"
-  test -f "$scope_tmp/repo/bundles/core/.ai/refs/sentinel"
+  test -f "$scope_tmp/repo/bundles/core/.ryeos/refs/sentinel"
 done
 
 # Multiple selected static packages must share one Cargo invocation. This
@@ -554,7 +554,7 @@ set -e
 [[ "$combined_static_status" -eq 2 ]]
 [[ "$(sed -n '/^build /p' <<<"$combined_static_output")" \
   == 'build --release --locked --target x86_64-unknown-linux-gnu -p ryeos-session-exec -p ryeos-structured-session -p ryeos-external-candidate-connector' ]]
-test -f "$scope_tmp/repo/bundles/core/.ai/refs/sentinel"
+test -f "$scope_tmp/repo/bundles/core/.ryeos/refs/sentinel"
 
 # Stage retained payloads for the widest set, so every set checked below
 # (including those carrying render-sandbox, which standard does not) finds
@@ -610,7 +610,7 @@ cat > "$scope_tmp/probes/rm" <<'EOF'
 set -euo pipefail
 for argument in "$@"; do
   case "$argument" in
-    "$TEST_SCOPE_REPO"/bundles/*/.ai/bin)
+    "$TEST_SCOPE_REPO"/bundles/*/.ryeos/bin)
       printf '%s\n' 'invalid payload reached destructive bundle preparation' >&2
       exit 87
       ;;
@@ -646,7 +646,7 @@ assert_bridge_rejected_before_publication() {
   if [[ "$status" -ne 2 ]] \
       || ! grep -Fq '/ryeos-structured-session-bridge' "$scope_tmp/elf-observations" \
       || grep -Fq 'invalid payload reached destructive bundle preparation' <<<"$output" \
-      || [[ ! -f "$scope_tmp/repo/bundles/core/.ai/refs/sentinel" ]]; then
+      || [[ ! -f "$scope_tmp/repo/bundles/core/.ryeos/refs/sentinel" ]]; then
     printf 'static payload gate failed: set=%s bridge=%s status=%s\n%s\n' \
       "$bundle_set" "$elf_kind" "$status" "$output" >&2
     static_failures=$((static_failures + 1))
@@ -662,7 +662,7 @@ assert_bridge_rejected_before_publication hosted-workflow inspection-failure
 # Let the real inspector reject an executable text file, rather than equating
 # lack of INTERP/NEEDED output with proof that inspection succeeded.
 printf '%s\n' 'not an ELF executable' \
-  > "$scope_tmp/repo/bundles/core/.ai/bin/x86_64-unknown-linux-gnu/ryeos-structured-session-bridge"
+  > "$scope_tmp/repo/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu/ryeos-structured-session-bridge"
 assert_bridge_rejected_before_publication hosted-workflow invalid
 if (( static_failures > 0 )); then
   printf 'static payload gate regressions: %s\n' "$static_failures" >&2

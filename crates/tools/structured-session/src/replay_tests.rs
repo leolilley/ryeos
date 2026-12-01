@@ -57,7 +57,7 @@ fn load_transcript(text: &str) -> Transcript {
 
 fn codex_profile_with_child(script: &str) -> StructuredSessionProfile {
     let mut profile: StructuredSessionProfile = serde_json::from_str(include_str!(
-        "../../../../bundles/codex/.ai/workers/codex/lib/hosted/structured-session.profile.json"
+        "../../../../bundles/codex/.ryeos/workers/codex/lib/hosted/structured-session.profile.json"
     ))
     .expect("production Codex profile decodes");
     profile.workload_args = vec!["-c".to_owned(), script.to_owned()];
@@ -70,7 +70,7 @@ fn codex_profile() -> StructuredSessionProfile {
 
 fn codex_schemas() -> HashMap<String, Value> {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../bundles/codex/.ai/workers/codex/lib/hosted/schema");
+        .join("../../../bundles/codex/.ryeos/workers/codex/lib/hosted/schema");
     std::fs::read_dir(directory)
         .expect("Codex schema directory")
         .map(|entry| {

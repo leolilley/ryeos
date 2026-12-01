@@ -686,7 +686,7 @@ async fn an_authorized_remote_bundle_install_stages_and_registers_nothing() -> R
     pair.delegate(&u1, &[VAULT_LIST, BUNDLE_EXPORT, OBJECTS_GET])
         .await?;
     let bundle = STAGED_BUNDLE;
-    let journal = pair.origin.state_path.join(".ai/state/node-journal");
+    let journal = pair.origin.state_path.join(".ryeos/state/node-journal");
     let journal_before = listing(&journal);
 
     let (status, body) = pair
@@ -713,7 +713,7 @@ async fn an_authorized_remote_bundle_install_stages_and_registers_nothing() -> R
         !pair
             .origin
             .state_path
-            .join(".ai/bundles")
+            .join(".ryeos/bundles")
             .join(bundle)
             .exists(),
         "a staged install put a bundle in the bundle root"
@@ -722,7 +722,7 @@ async fn an_authorized_remote_bundle_install_stages_and_registers_nothing() -> R
         !pair
             .origin
             .state_path
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{bundle}.yaml"))
             .exists(),
         "a staged install registered a bundle"
@@ -735,7 +735,7 @@ async fn an_authorized_remote_bundle_install_stages_and_registers_nothing() -> R
     assert!(
         pair.origin
             .state_path
-            .join(".ai/state/bundle-staging")
+            .join(".ryeos/state/bundle-staging")
             .join(&digest)
             .join("stage.record")
             .is_file()

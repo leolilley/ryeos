@@ -372,7 +372,7 @@ mod tests {
         let error = anyhow::Error::from(
             ryeos_app::runtime_item_author_service::AuthorItemRefusal::UpsertOverUnauthoredItem {
                 item_ref: "knowledge:notes/x".to_string(),
-                path: "/p/.ai/knowledge/notes/x.md".to_string(),
+                path: "/p/.ryeos/knowledge/notes/x.md".to_string(),
             },
         );
         let response = rpc_result(43, Err(error));

@@ -17,7 +17,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::objects::ProjectSnapshot;
+use crate::objects::{ProjectSnapshot, ProjectSnapshotHistory};
 use crate::refs;
 use crate::signer::Signer;
 
@@ -226,6 +226,14 @@ fn compact_single_project(
         }
     }
 
+    // Step 3b: the layout cut is a compaction boundary. A kept snapshot of the
+    // superseded layout is never rewritten (no writer of that layout survives
+    // the cut), so its parents must survive unchanged: every ancestor of a
+    // kept superseded snapshot is kept too. A superseded run is still dropped
+    // whole once no kept snapshot reaches it, and the first current-layout
+    // snapshot above it is then rewritten without it.
+    keep_ancestors_of_kept_superseded(&all_snapshots, &mut keep, &mut removed);
+
     if removed.is_empty() {
         return Ok(ProjectCompactionResult {
             snapshots_removed: 0,
@@ -268,13 +276,22 @@ fn compact_single_project(
         if new_parents == snap.parent_hashes {
             continue; // No change needed
         }
+        // Step 3b keeps every ancestor of a kept superseded snapshot, and a
+        // superseded snapshot's parents are themselves superseded, so they
+        // are never rewritten either: reaching here is an internal fault.
+        let Some(current) = snap.current.as_ref() else {
+            anyhow::bail!(
+                "compaction: superseded-layout snapshot {snap_hash} would be rewritten; \
+                 the layout cut forbids it"
+            );
+        };
 
         // Rewrite only the already strictly loaded schema-4 object. This
         // prevents compaction from copying unvalidated fields into a newly
         // authoritative object. Dry-run performs this exact rewrite and hash
         // propagation too, so descendant rewrites and the would-be final HEAD
         // are classified identically; it suppresses publication only.
-        let mut rewritten = snap.snapshot.clone();
+        let mut rewritten = current.clone();
         rewritten.parent_hashes = new_parents;
         let value = rewritten.to_value();
         ProjectSnapshot::from_value(&value)
@@ -354,7 +371,41 @@ struct SnapshotInfo {
     source: String,
     parent_hashes: Vec<String>,
     created_at: String,
-    snapshot: ProjectSnapshot,
+    /// The strictly loaded snapshot when it is of the current layout, the
+    /// only form compaction rewrites; `None` for a superseded-layout head,
+    /// which compaction keeps byte-identical or removes whole.
+    current: Option<ProjectSnapshot>,
+}
+
+impl SnapshotInfo {
+    fn is_superseded_layout(&self) -> bool {
+        self.current.is_none()
+    }
+}
+
+/// Keep every ancestor of each kept superseded-layout snapshot, moving it out
+/// of `removed`.
+fn keep_ancestors_of_kept_superseded(
+    all_snapshots: &[SnapshotInfo],
+    keep: &mut HashSet<String>,
+    removed: &mut HashSet<String>,
+) {
+    let mut pending: Vec<String> = all_snapshots
+        .iter()
+        .filter(|snap| snap.is_superseded_layout() && keep.contains(&snap.hash))
+        .map(|snap| snap.hash.clone())
+        .collect();
+    while let Some(hash) = pending.pop() {
+        let Some(snap) = all_snapshots.iter().find(|snap| snap.hash == hash) else {
+            continue;
+        };
+        for parent in &snap.parent_hashes {
+            if removed.remove(parent) || !keep.contains(parent) {
+                keep.insert(parent.clone());
+                pending.push(parent.clone());
+            }
+        }
+    }
 }
 
 fn walk_dag_with_cas(
@@ -372,15 +423,15 @@ fn walk_dag_with_cas(
         }
         visited.insert(hash.clone());
 
-        let snapshot = load_project_snapshot_with_cas(cas, &hash)?;
-        let parent_hashes = snapshot.parent_hashes.clone();
+        let (history, current) = load_project_snapshot_history_with_cas(cas, &hash)?;
+        let parent_hashes = history.parent_hashes.clone();
 
         snapshots.push(SnapshotInfo {
             hash: hash.clone(),
-            source: snapshot.source.clone(),
+            source: history.source,
             parent_hashes: parent_hashes.clone(),
-            created_at: snapshot.created_at.clone(),
-            snapshot,
+            created_at: history.created_at,
+            current,
         });
 
         // Follow parents
@@ -403,24 +454,48 @@ fn load_project_snapshot(cas_root: &Path, requested_hash: &str) -> Result<Projec
     load_project_snapshot_with_cas(&cas, requested_hash)
 }
 
+#[cfg(test)]
 fn load_project_snapshot_with_cas(
     cas: &lillux::CasStore,
     requested_hash: &str,
 ) -> Result<ProjectSnapshot> {
+    match load_project_snapshot_history_with_cas(cas, requested_hash)? {
+        (_, Some(current)) => Ok(current),
+        (history, None) => Err(crate::objects::ProjectSnapshotLayoutSuperseded {
+            schema: history.schema,
+        }
+        .into()),
+    }
+}
+
+/// Load one project snapshot as history (either layout), plus its strict
+/// current-layout form when it has one. Compaction rewrites only that form.
+fn load_project_snapshot_history_with_cas(
+    cas: &lillux::CasStore,
+    requested_hash: &str,
+) -> Result<(ProjectSnapshotHistory, Option<ProjectSnapshot>)> {
     let value = cas
         .get_object(requested_hash)
         .with_context(|| format!("compaction: load snapshot {requested_hash}"))?
         .ok_or_else(|| anyhow::anyhow!("compaction: snapshot {requested_hash} is missing"))?;
-    let snapshot = ProjectSnapshot::from_value(&value)
+    let history = ProjectSnapshotHistory::from_value(&value)
         .with_context(|| format!("compaction: invalid snapshot {requested_hash}"))?;
-    if snapshot
+    if history
         .parent_hashes
         .iter()
         .any(|parent| parent == requested_hash)
     {
         anyhow::bail!("compaction: project snapshot {requested_hash} references itself");
     }
-    Ok(snapshot)
+    let current = if history.is_superseded_layout() {
+        None
+    } else {
+        Some(
+            ProjectSnapshot::from_value(&value)
+                .with_context(|| format!("compaction: invalid snapshot {requested_hash}"))?,
+        )
+    };
+    Ok((history, current))
 }
 
 /// Validate the complete discovered DAG before applying retention. A cycle
@@ -680,7 +755,7 @@ mod tests {
             source: snapshot.source.clone(),
             parent_hashes: snapshot.parent_hashes.clone(),
             created_at: snapshot.created_at.clone(),
-            snapshot,
+            current: Some(snapshot),
         }
     }
 
@@ -749,6 +824,190 @@ mod tests {
             snapshot_info("b", "manual", &["a"], "2026-07-14T00:00:01Z"),
         ];
         assert!(ensure_snapshot_dag_is_acyclic(&cyclic).is_err());
+    }
+
+    /// A head of the superseded layout, as a node held it before the cut.
+    fn write_superseded_snapshot_with_time(
+        cas_root: &Path,
+        label: &str,
+        parents: &[&str],
+        created_at: &str,
+    ) -> String {
+        let mut value = ProjectSnapshot {
+            project_tree_hash: make_hash(&format!("tree-{label}")),
+            effective_policy_hash: make_hash(&format!("policy-{label}")),
+            message: None,
+            parent_hashes: parents.iter().map(|parent| (*parent).to_string()).collect(),
+            created_at: created_at.to_string(),
+            source: "fold_back".to_string(),
+        }
+        .to_value();
+        value["schema"] = serde_json::json!(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);
+        write_object(cas_root, &value)
+    }
+
+    fn head_target(refs_root: &Path, trust_store: &refs::TrustStore) -> String {
+        refs::read_verified_project_head_ref(
+            refs_root,
+            "fp:test-principal",
+            "test-project",
+            trust_store,
+        )
+        .unwrap()
+        .unwrap()
+        .target_hash
+    }
+
+    #[test]
+    fn a_kept_superseded_snapshot_keeps_its_bytes_hash_and_ancestors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cas_root = tmp.path().join("objects");
+        let refs_root = tmp.path().join("refs");
+        fs::create_dir_all(&cas_root).unwrap();
+        fs::create_dir_all(&refs_root).unwrap();
+        let (signer, trust_store) = test_signer_and_trust();
+        // old1 <- old2 <- old3 (superseded) <- new4 <- head (current)
+        let old1 =
+            write_superseded_snapshot_with_time(&cas_root, "old1", &[], "2026-04-01T00:00:00Z");
+        let old2 = write_superseded_snapshot_with_time(
+            &cas_root,
+            "old2",
+            &[&old1],
+            "2026-04-02T00:00:00Z",
+        );
+        let old3 = write_superseded_snapshot_with_time(
+            &cas_root,
+            "old3",
+            &[&old2],
+            "2026-04-03T00:00:00Z",
+        );
+        let new4 = write_project_snapshot_with_time(
+            &cas_root,
+            "new4",
+            "fold_back",
+            &[&old3],
+            "2026-04-04T00:00:00Z",
+        );
+        let head = write_project_snapshot_with_time(
+            &cas_root,
+            "head",
+            "fold_back",
+            &[&new4],
+            "2026-04-05T00:00:00Z",
+        );
+        write_project_head(
+            &refs_root,
+            "fp:test-principal",
+            "test-project",
+            &head,
+            &signer,
+            &trust_store,
+        );
+        let old3_bytes =
+            fs::read(lillux::shard_path(&cas_root, "objects", &old3, ".json")).unwrap();
+
+        // Retention alone would keep head, new4 and old3 and prune old1, old2.
+        let policy = RetentionPolicy {
+            manual_pushes: 10,
+            auto_snapshots: 2,
+        };
+        let result =
+            compact_projects(&cas_root, &refs_root, &trust_store, &signer, &policy, false).unwrap();
+
+        assert_eq!(
+            result.snapshots_removed, 0,
+            "old3's ancestors are kept with it"
+        );
+        assert_eq!(result.snapshots_rewritten, 0);
+        assert_eq!(head_target(&refs_root, &trust_store), head);
+        assert_eq!(
+            fs::read(lillux::shard_path(&cas_root, "objects", &old3, ".json")).unwrap(),
+            old3_bytes,
+            "a superseded-layout snapshot is never rewritten"
+        );
+        let cas = lillux::CasStore::new(cas_root.clone());
+        let refused = load_project_snapshot_with_cas(&cas, &old3).unwrap_err();
+        assert!(
+            refused
+                .downcast_ref::<crate::objects::ProjectSnapshotLayoutSuperseded>()
+                .is_some(),
+            "a launch reader still refuses the kept superseded head: {refused:#}"
+        );
+    }
+
+    #[test]
+    fn a_superseded_run_no_kept_snapshot_reaches_is_dropped_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cas_root = tmp.path().join("objects");
+        let refs_root = tmp.path().join("refs");
+        fs::create_dir_all(&cas_root).unwrap();
+        fs::create_dir_all(&refs_root).unwrap();
+        let (signer, trust_store) = test_signer_and_trust();
+        // old1 <- old2 (superseded) <- new3 <- new4 <- head (current)
+        let old1 =
+            write_superseded_snapshot_with_time(&cas_root, "old1", &[], "2026-04-01T00:00:00Z");
+        let old2 = write_superseded_snapshot_with_time(
+            &cas_root,
+            "old2",
+            &[&old1],
+            "2026-04-02T00:00:00Z",
+        );
+        let new3 = write_project_snapshot_with_time(
+            &cas_root,
+            "new3",
+            "fold_back",
+            &[&old2],
+            "2026-04-03T00:00:00Z",
+        );
+        let new4 = write_project_snapshot_with_time(
+            &cas_root,
+            "new4",
+            "fold_back",
+            &[&new3],
+            "2026-04-04T00:00:00Z",
+        );
+        let head = write_project_snapshot_with_time(
+            &cas_root,
+            "head",
+            "fold_back",
+            &[&new4],
+            "2026-04-05T00:00:00Z",
+        );
+        write_project_head(
+            &refs_root,
+            "fp:test-principal",
+            "test-project",
+            &head,
+            &signer,
+            &trust_store,
+        );
+
+        // Keep head, new4 and new3: the superseded run below new3 goes whole.
+        let policy = RetentionPolicy {
+            manual_pushes: 10,
+            auto_snapshots: 2,
+        };
+        let result =
+            compact_projects(&cas_root, &refs_root, &trust_store, &signer, &policy, false).unwrap();
+
+        assert_eq!(result.snapshots_removed, 2);
+        let new_head = head_target(&refs_root, &trust_store);
+        assert_ne!(new_head, head);
+        let cas = lillux::CasStore::new(cas_root.clone());
+        let mut hash = new_head;
+        let mut chain = Vec::new();
+        loop {
+            let snapshot = load_project_snapshot_with_cas(&cas, &hash)
+                .expect("every surviving snapshot is current-layout");
+            chain.push(hash.clone());
+            match snapshot.parent_hashes.as_slice() {
+                [] => break,
+                [parent] => hash = parent.clone(),
+                parents => panic!("unexpected parents {parents:?}"),
+            }
+        }
+        assert_eq!(chain.len(), 3, "head, new4 and the rewritten new3");
+        assert!(!chain.contains(&old1) && !chain.contains(&old2));
     }
 
     #[test]

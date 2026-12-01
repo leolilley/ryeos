@@ -1,7 +1,7 @@
 //! `bundle.remove` — remove a bundle via node-config deletion.
 //!
-//! Deletes the signed `kind: node` item at `<app_root>/.ai/node/bundles/<name>.yaml`
-//! and the bundle directory at `<app_root>/.ai/bundles/<name>/`.
+//! Deletes the signed `kind: node` item at `<app_root>/.ryeos/node/bundles/<name>.yaml`
+//! and the bundle directory at `<app_root>/.ryeos/bundles/<name>/`.
 //!
 //! Stopped-node only: the daemon must be stopped (engine reload not implemented).
 
@@ -21,7 +21,7 @@ use ryeos_executor::executor::ServiceAvailability;
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    /// Bundle name (directory under `<app_root>/.ai/bundles/`).
+    /// Bundle name (directory under `<app_root>/.ryeos/bundles/`).
     pub name: String,
 }
 
@@ -76,7 +76,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     let config_item_path = state
         .config
         .app_root
-        .join(".ai")
+        .join(".ryeos")
         .join("node")
         .join("bundles")
         .join(format!("{}.yaml", req.name));
@@ -85,7 +85,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     let bundle_dir = state
         .config
         .app_root
-        .join(".ai")
+        .join(".ryeos")
         .join("bundles")
         .join(&req.name);
 

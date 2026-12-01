@@ -29,7 +29,7 @@ use ryeos_executor::executor::ServiceAvailability;
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    /// Bundle source directory containing `.ai/` (absolute).
+    /// Bundle source directory containing `.ryeos/` (absolute).
     pub source: String,
     /// Keep the temporary state root even when every entry passes.
     #[serde(default)]
@@ -78,10 +78,10 @@ pub async fn handle(
         std::path::Path::new(&req.source),
     )?
     .canonical;
-    let ai_dir = source.join(".ai");
+    let ai_dir = source.join(".ryeos");
     if !ai_dir.is_dir() {
         return Err(HandlerError::BadRequest(format!(
-            "'{}' is not a bundle source (no .ai/ directory)",
+            "'{}' is not a bundle source (no .ryeos/ directory)",
             source.display()
         )));
     }

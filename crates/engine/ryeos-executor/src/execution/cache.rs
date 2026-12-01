@@ -1576,7 +1576,7 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let hash = snapshot_hash();
         let cache = MaterializationCache::source_closures(
-            root.path().join(".ai/state/cache/source-closures"),
+            root.path().join(".ryeos/state/cache/source-closures"),
         );
         write_regular(&cache.cache_dir(&hash).join("input"), b"retained");
         let store = open_custody_store(root.path());
@@ -1612,10 +1612,12 @@ pub(super) mod tests {
     fn source_retirement_refuses_a_different_pin_owner_namespace() {
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
-        let cache_a =
-            MaterializationCache::source_closures(a.path().join(".ai/state/cache/source-closures"));
-        let cache_b =
-            MaterializationCache::source_closures(b.path().join(".ai/state/cache/source-closures"));
+        let cache_a = MaterializationCache::source_closures(
+            a.path().join(".ryeos/state/cache/source-closures"),
+        );
+        let cache_b = MaterializationCache::source_closures(
+            b.path().join(".ryeos/state/cache/source-closures"),
+        );
         let hash = snapshot_hash();
         write_regular(&cache_b.cache_dir(&hash).join("input"), b"B generation");
         let construction = cache_b.generation_build_lock(&hash).unwrap();

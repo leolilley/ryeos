@@ -42,7 +42,7 @@ while (($#)); do
     esac
 done
 
-[[ -f "$release_contract" && -d "$bundle_source/.ai" && -x "$ryeos_bin" ]] || usage
+[[ -f "$release_contract" && -d "$bundle_source/.ryeos" && -x "$ryeos_bin" ]] || usage
 [[ -z "$trust_file" || -f "$trust_file" ]] || usage
 [[ -d "$qualification_parent" ]] || usage
 [[ "$minimum_free_bytes" =~ ^[1-9][0-9]*$ ]] || usage
@@ -127,17 +127,17 @@ mkdir -p "$policy_root" "$home_root" "$project_root"
 # bundle selection contract or a lasting node/workload root.
 qualification_source="$qualification_root/source"
 mkdir -p "$qualification_source"
-cp -a "$bundle_source/.ai" "$qualification_source/.ai"
+cp -a "$bundle_source/.ryeos" "$qualification_source/.ryeos"
 # shellcheck source=scripts/pkg/bundle-sets.sh
 source "$repository_root/scripts/pkg/bundle-sets.sh"
 while IFS= read -r bundle_name; do
-    [[ -d "$bundle_source/$bundle_name/.ai" ]] || {
-        echo "standard qualification source is missing $bundle_name/.ai" >&2
+    [[ -d "$bundle_source/$bundle_name/.ryeos" ]] || {
+        echo "standard qualification source is missing $bundle_name/.ryeos" >&2
         exit 2
     }
     mkdir -p "$qualification_source/$bundle_name"
-    cp -a "$bundle_source/$bundle_name/.ai" \
-        "$qualification_source/$bundle_name/.ai"
+    cp -a "$bundle_source/$bundle_name/.ryeos" \
+        "$qualification_source/$bundle_name/.ryeos"
     if [[ -f "$bundle_source/$bundle_name/PUBLISHER_TRUST.toml" ]]; then
         cp -a "$bundle_source/$bundle_name/PUBLISHER_TRUST.toml" \
             "$qualification_source/$bundle_name/PUBLISHER_TRUST.toml"
@@ -243,10 +243,10 @@ from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
-(root / ".ai/tools/qualification").mkdir(parents=True)
-(root / ".ai/directives/qualification").mkdir(parents=True)
-(root / ".ai/graphs/qualification").mkdir(parents=True)
-(root / ".ai/config/ryeos-runtime").mkdir(parents=True)
+(root / ".ryeos/tools/qualification").mkdir(parents=True)
+(root / ".ryeos/directives/qualification").mkdir(parents=True)
+(root / ".ryeos/graphs/qualification").mkdir(parents=True)
+(root / ".ryeos/config/ryeos-runtime").mkdir(parents=True)
 (root / "qualification-input.txt").write_text(
     "RYEOS-LOCAL-INPUT-v1\n", encoding="utf-8"
 )
@@ -335,17 +335,17 @@ def execute(params: dict, project_path: str) -> dict:
 ''',
 }
 for name, content in tools.items():
-    (root / ".ai/tools/qualification" / name).write_text(content, encoding="utf-8")
+    (root / ".ryeos/tools/qualification" / name).write_text(content, encoding="utf-8")
 
 # The directive runtime already owns bounded in-message tool concurrency through
 # its typed project-over-bundle config. Width one is required here because the
 # mutation and verification deliberately share the directive's private project
 # generation; result ordering alone would not establish mutation ordering.
-(root / ".ai/config/ryeos-runtime/execution.yaml").write_text(
+(root / ".ryeos/config/ryeos-runtime/execution.yaml").write_text(
     'category: "ryeos-runtime"\ntool_concurrency: 1\n', encoding="utf-8"
 )
 
-(root / ".ai/directives/qualification/live_tool_loop.md").write_text(
+(root / ".ryeos/directives/qualification/live_tool_loop.md").write_text(
     '''---
 description: "Bounded live Qwen fixture for directive-native RyeOS tool execution."
 version: "1.0.0"
@@ -388,7 +388,7 @@ Do not simulate, describe, reorder, repeat, or skip a function call.
     encoding="utf-8",
 )
 
-(root / ".ai/graphs/qualification/live_tool_follow.yaml").write_text(
+(root / ".ryeos/graphs/qualification/live_tool_follow.yaml").write_text(
     '''category: qualification
 version: "1.0.0"
 requires:
@@ -427,7 +427,7 @@ snapshot_persistent_session_policy() {
     local evidence_file="$2"
     local expected_body="${3:-}"
     local export_body="${4:-}"
-    python3 - "$node_root/.ai/node/policies/persistent_sessions.yaml" \
+    python3 - "$node_root/.ryeos/node/policies/persistent_sessions.yaml" \
         "$phase" "$evidence_file" "$expected_body" "$export_body" <<'PY'
 import hashlib
 import json
@@ -510,7 +510,7 @@ if [[ -n "$archive_root" ]]; then
         > "$qualification_root/external-content-policy-result.json"
 fi
 
-python3 - "$node_root/.ai/node/policies/external_content.yaml" \
+python3 - "$node_root/.ryeos/node/policies/external_content.yaml" \
     "$qualification_root/external-policy-evidence.json" \
     "$minimum_free_bytes" <<'PY'
 import json
@@ -543,7 +543,7 @@ Path(sys.argv[2]).write_text(
 )
 PY
 
-cache_root="$node_root/.ai/state/cache/managed-external-content/archives"
+cache_root="$node_root/.ryeos/state/cache/managed-external-content/archives"
 [[ ! -e "$cache_root" ]] || {
     echo "fresh qualification node unexpectedly has a managed acquisition cache" >&2
     exit 1
@@ -667,7 +667,7 @@ wait_activation_terminal() {
     # This bounded read-only observer belongs only to the disposable release
     # qualifier. RyeOS itself owns activation through the durable sync-job
     # recovery loop and does not poll its status table as a runtime controller.
-    python3 - "$node_root/.ai/state/operational.sqlite3" \
+    python3 - "$node_root/.ryeos/state/operational.sqlite3" \
         "$job_id" "$evidence_file" <<'PY'
 import json
 from pathlib import Path
@@ -912,14 +912,14 @@ if validation_mode not in ("exact-profiles", "state-only"):
     raise SystemExit(f"unknown provider-bank snapshot mode: {validation_mode}")
 expected_count = 2
 qualification_root = Path(sys.argv[4])
-accounting_path = node / ".ai/state/accounting.sqlite3"
-operational_path = node / ".ai/state/operational.sqlite3"
+accounting_path = node / ".ryeos/state/accounting.sqlite3"
+operational_path = node / ".ryeos/state/operational.sqlite3"
 generation = json.loads(
-    (node / ".ai/state/recovery/thread-projection/generation.json").read_text(
+    (node / ".ryeos/state/recovery/thread-projection/generation.json").read_text(
         encoding="utf-8"
     )
 )
-projection_path = node / ".ai/state" / generation["projection_file"]
+projection_path = node / ".ryeos/state" / generation["projection_file"]
 
 def rows(path, query, parameters=()):
     connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
@@ -948,7 +948,7 @@ def cas_object(digest):
     if not isinstance(digest, str) or len(digest) != 64:
         raise SystemExit(f"invalid retained object digest: {digest!r}")
     path = (
-        node / ".ai/state/objects/objects" / digest[:2] / digest[2:4]
+        node / ".ryeos/state/objects/objects" / digest[:2] / digest[2:4]
         / f"{digest}.json"
     )
     return json.loads(path.read_text(encoding="utf-8"))
@@ -1970,11 +1970,11 @@ node = Path(sys.argv[1])
 root = Path(sys.argv[2])
 direct_thread, graph_parent, graph_child, graph_successor = sys.argv[3:7]
 generation = json.loads(
-    (node / ".ai/state/recovery/thread-projection/generation.json").read_text(
+    (node / ".ryeos/state/recovery/thread-projection/generation.json").read_text(
         encoding="utf-8"
     )
 )
-projection_path = node / ".ai/state" / generation["projection_file"]
+projection_path = node / ".ryeos/state" / generation["projection_file"]
 connection = sqlite3.connect(f"file:{projection_path}?mode=ro", uri=True)
 connection.row_factory = sqlite3.Row
 

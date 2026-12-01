@@ -52,7 +52,7 @@ def load_shared(root: Path, path=None):
 def declared_binaries(root: Path):
     """(bundle, role, binary) for every executable a bundle manifest names."""
     found = []
-    for manifest in sorted(root.glob("bundles/*/.ai/manifest.source.yaml")):
+    for manifest in sorted(root.glob("bundles/*/.ryeos/manifest.source.yaml")):
         bundle = manifest.parents[1].name
         document = yaml.safe_load(manifest.read_text()) or {}
         for adapter in document.get("external_lifecycle_adapters") or []:
@@ -156,7 +156,7 @@ def verify(root: Path, record, triple):
     """Every installed copy and its signed item-source blob carries the recorded digest."""
     for binary, info in sorted(record.items()):
         for bundle in [info["owner"], *info["consumers"]]:
-            installed = root / "bundles" / bundle / ".ai/bin" / triple / binary
+            installed = root / "bundles" / bundle / ".ryeos/bin" / triple / binary
             if not installed.is_file():
                 raise Refused(f"{bundle} has no installed {binary}")
             if sha256_file(installed) != info["sha256"]:
