@@ -5,7 +5,9 @@
 //! adapter makes itself carries `kind: adapter_generated`: the `cancelled`
 //! answer to a permission still pending when its turn is cancelled, a turn
 //! end the adapter emits at cancel, a refusal of a tool message it cannot
-//! map, and the answer to a resume the adapter declares loaded. The digest is
+//! map, the answer to a resume the adapter declares loaded, the immediate
+//! acknowledgement of a first-generation prompt, and a turn end it emits
+//! when the tool exits or its output breaks mid-turn. The digest is
 //! always the capture digest the launch handed down.
 //!
 //! Downward, the bridge's requests reach the tool with the adapter's own
@@ -41,6 +43,16 @@ pub const ADAPTER_REFUSED_METHOD: &str = "acp.adapter_refused";
 pub const CANCEL_TIMEOUT_CODE: &str = "cancel_timeout";
 /// The code on a turn end the adapter emits at once under `interrupt`.
 pub const CANCEL_INTERRUPT_CODE: &str = "cancel_interrupt";
+/// The code on a turn end the adapter emits when the tool exits mid-turn.
+pub const TOOL_EXITED_CODE: &str = "tool_exited_mid_turn";
+/// The code on a turn end the adapter emits when the tool's output breaks
+/// mid-turn (an unreadable or malformed line).
+pub const TOOL_STREAM_BROKEN_CODE: &str = "tool_stream_broken";
+/// Method under which the first generation's real prompt response passes up.
+/// The bridge's prompt request is answered at once with an acknowledgement,
+/// so a turn never holds the bridge's route call open; the turn ends on this
+/// notification instead.
+pub const PROMPT_RESPONSE_METHOD: &str = "acp.prompt_response";
 
 /// One input to the state machine.
 pub enum Input {
@@ -48,7 +60,7 @@ pub enum Input {
     BridgeClosed,
     Tool(Value),
     ToolClosed,
-    Fault(String),
+    Fault(Side, String),
 }
 
 #[derive(Clone, Copy)]
@@ -74,7 +86,7 @@ pub fn spawn_reader(
             {
                 Ok(read) => read,
                 Err(error) => {
-                    let _ = inputs.send(Input::Fault(format!("read input: {error}")));
+                    let _ = inputs.send(Input::Fault(side, format!("read input: {error}")));
                     return;
                 }
             };
@@ -86,7 +98,10 @@ pub fn spawn_reader(
                 return;
             }
             if line.len() > MAX_LINE_BYTES {
-                let _ = inputs.send(Input::Fault("an input line exceeds its bound".to_owned()));
+                let _ = inputs.send(Input::Fault(
+                    side,
+                    "an input line exceeds its bound".to_owned(),
+                ));
                 return;
             }
             while matches!(line.last(), Some(b'\n' | b'\r')) {
@@ -100,6 +115,7 @@ pub fn spawn_reader(
                 Ok(message) if message.is_object() => message,
                 _ => {
                     let _ = inputs.send(Input::Fault(
+                        side,
                         match side {
                             Side::Bridge => "the bridge sent a line that is not a JSON object",
                             Side::Tool => "the tool sent a line that is not a JSON object",
@@ -231,8 +247,17 @@ impl Relay {
                 Ok(Input::Bridge(message)) => self.from_bridge(message)?,
                 Ok(Input::Tool(message)) => self.from_tool(message)?,
                 Ok(Input::BridgeClosed) => Flow::Finished,
-                Ok(Input::ToolClosed) => return Err("the tool closed its output".to_owned()),
-                Ok(Input::Fault(error)) => return Err(error),
+                Ok(Input::ToolClosed) => {
+                    // The turn still ends under the bridge's id, in the
+                    // adapter's word, before the adapter stops.
+                    self.end_turn_by_adapter(TOOL_EXITED_CODE)?;
+                    return Err("the tool closed its output".to_owned());
+                }
+                Ok(Input::Fault(Side::Tool, error)) => {
+                    self.end_turn_by_adapter(TOOL_STREAM_BROKEN_CODE)?;
+                    return Err(error);
+                }
+                Ok(Input::Fault(Side::Bridge, error)) => return Err(error),
                 Err(RecvTimeoutError::Timeout) => Flow::Continue,
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err("both inputs closed without a close".to_owned());
@@ -394,6 +419,17 @@ impl Relay {
                 // turn.
                 self.drop_next_idle = false;
                 let tool_id = self.forward_request(id.clone(), method, params)?;
+                if self.generation == Some(Generation::V1) {
+                    // The first generation answers the prompt only at the
+                    // turn's end. The bridge's request is acknowledged now,
+                    // with nothing a turn-end rule can read, so the bridge
+                    // can dispatch a cancel while the turn runs; the tool's
+                    // own answer passes up later as a notification.
+                    if let Some(down) = self.down.get_mut(&tool_id) {
+                        down.answered = true;
+                    }
+                    self.up(json!({"id": id, "result": {}}), Testimony::AdapterGenerated)?;
+                }
                 self.turn = Some(Turn {
                     session_id,
                     bridge_id: id,
@@ -505,6 +541,20 @@ impl Relay {
         };
         let end = json!({"stopReason": "cancelled", "adapterCode": code});
         let v2 = self.generation == Some(Generation::V2);
+        if self.generation == Some(Generation::V1) {
+            // The bridge's prompt was acknowledged at once; the end passes up
+            // where the tool's own end would have, in the adapter's word.
+            if turn.response_pending {
+                self.drop_response.insert(turn.tool_id);
+            }
+            return self.up(
+                json!({
+                    "method": PROMPT_RESPONSE_METHOD,
+                    "params": {"sessionId": turn.session_id, "outcome": "result", "result": end},
+                }),
+                Testimony::AdapterGenerated,
+            );
+        }
         if turn.response_pending {
             if let Some(down) = self.down.get_mut(&turn.tool_id) {
                 down.answered = true;
@@ -583,6 +633,12 @@ impl Relay {
         let Some(down) = self.down.remove(&tool_id) else {
             return self.refuse_tool_message("", "the response names an id the adapter never sent");
         };
+        if down.method == "session/prompt"
+            && self.generation == Some(Generation::V1)
+            && !self.drop_response.remove(&tool_id)
+        {
+            return self.relay_v1_prompt_response(tool_id, message);
+        }
         if self.drop_response.remove(&tool_id) || down.answered {
             if self
                 .replay
@@ -654,6 +710,35 @@ impl Relay {
             "toolExecutableSha256": self.data.tool_sha256,
             "authMethod": auth_method,
         }))
+    }
+
+    /// Pass the first generation's prompt response up as the tool's own
+    /// word: its result or error unchanged, under the turn's session.
+    fn relay_v1_prompt_response(&mut self, tool_id: u64, message: &Value) -> Result<(), String> {
+        let session_id = self
+            .turn
+            .as_ref()
+            .filter(|turn| turn.tool_id == tool_id)
+            .map(|turn| turn.session_id.clone());
+        let Some(session_id) = session_id else {
+            // The turn already ended in the adapter's word.
+            return Ok(());
+        };
+        let params = match (message.get("result"), message.get("error")) {
+            (_, Some(error)) => {
+                json!({"sessionId": session_id, "outcome": "error", "error": error})
+            }
+            (result, None) => json!({
+                "sessionId": session_id,
+                "outcome": "result",
+                "result": result.cloned().unwrap_or(Value::Null),
+            }),
+        };
+        self.prompt_answered(tool_id)?;
+        self.up(
+            json!({"method": PROMPT_RESPONSE_METHOD, "params": params}),
+            Testimony::WorkerAsserted,
+        )
     }
 
     fn prompt_answered(&mut self, tool_id: u64) -> Result<(), String> {

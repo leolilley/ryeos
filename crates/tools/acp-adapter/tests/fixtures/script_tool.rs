@@ -7,6 +7,7 @@
 //! - `{"expect": M}`: read until a message with method `M`; keep its id.
 //! - `{"reply": M, "result": V}`: answer the kept id of `M` with `V`.
 //! - `{"send": MESSAGE}`: write `MESSAGE`.
+//! - `{"send_raw": TEXT}`: write `TEXT` as one line, JSON or not.
 //! - `{"expect_response": ID}`: read until the response with id `ID`.
 //! - `{"sleep_ms": N}`: wait.
 //! - `{"spawn_sleeper": true}`: start a copy of this program (named by
@@ -69,6 +70,9 @@ fn main() {
             write(&mut output, json!({"id": id, "result": step["result"]}));
         } else if let Some(message) = step.get("send") {
             write(&mut output, message.clone());
+        } else if let Some(text) = step.get("send_raw").and_then(Value::as_str) {
+            writeln!(output, "{text}").expect("write");
+            output.flush().expect("flush");
         } else if let Some(id) = step.get("expect_response") {
             loop {
                 let Some(message) = next(&mut log) else {

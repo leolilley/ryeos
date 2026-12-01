@@ -180,6 +180,23 @@ fn prompt(session: &mut Session, id: u64) {
     }));
 }
 
+/// Send a first-generation prompt and take its acknowledgement: the
+/// adapter's own, empty, so no turn-end rule can read anything in it.
+fn prompt_v1(session: &mut Session, id: u64) {
+    prompt(session, id);
+    let ack = session.recv();
+    assert_eq!(ack["id"], id, "{ack}");
+    assert_eq!(ack["result"], json!({}), "{ack}");
+    assert_adapter_generated(&ack);
+}
+
+/// The first generation's turn end, passed up as a notification: its result.
+fn v1_end(message: &Value) -> &Value {
+    assert_eq!(message["method"], "acp.prompt_response", "{message}");
+    assert_eq!(message["params"]["sessionId"], "s1", "{message}");
+    &message["params"]["result"]
+}
+
 fn update(kind: &str, extra: Value) -> Value {
     let mut update = json!({"sessionUpdate": kind});
     for (name, value) in extra.as_object().unwrap() {
@@ -284,14 +301,14 @@ fn every_relayed_event_is_worker_asserted_with_the_adapter_digest() {
     ]);
     let mut session = Session::start(json!(script), default_args());
     open(&mut session);
-    prompt(&mut session, 3);
+    prompt_v1(&mut session, 3);
     let chunk = session.recv();
     let call = session.recv();
     let permission = session.recv();
     assert_eq!(permission["method"], "session/request_permission");
     session.send(json!({"id": 7, "result": {"outcome": {"outcome": "selected", "optionId": "a"}}}));
     let end = session.recv();
-    assert_eq!(end["id"], 3);
+    assert_eq!(v1_end(&end)["stopReason"], "end_turn");
     for message in [&chunk, &call, &permission, &end] {
         assert_worker_asserted(message);
     }
@@ -319,7 +336,7 @@ fn an_answer_the_adapter_makes_at_cancel_is_adapter_generated() {
     ]);
     let mut session = Session::start(json!(script), default_args());
     open(&mut session);
-    prompt(&mut session, 3);
+    prompt_v1(&mut session, 3);
     let permission = session.recv();
     assert_worker_asserted(&permission);
     session.send(json!({"method": "session/cancel", "params": {"sessionId": "s1"}}));
@@ -329,8 +346,7 @@ fn an_answer_the_adapter_makes_at_cancel_is_adapter_generated() {
     assert_eq!(answered["params"]["outcome"], "cancelled");
     assert_adapter_generated(&answered);
     let end = session.recv();
-    assert_eq!(end["id"], 3);
-    assert_eq!(end["result"]["stopReason"], "cancelled");
+    assert_eq!(v1_end(&end)["stopReason"], "cancelled");
     // The tool's own end is the tool's word.
     assert_worker_asserted(&end);
     // A late decision on the answered request is dropped, never sent twice.
@@ -355,16 +371,15 @@ fn a_v1_and_a_v2_turn_end_both_close_the_bridge_turn() {
     ]);
     let mut session = Session::start(json!(script), default_args());
     open(&mut session);
-    prompt(&mut session, 3);
+    prompt_v1(&mut session, 3);
     let first = session.recv();
-    assert_eq!(
-        (first["id"].clone(), first["result"]["stopReason"].clone()),
-        (json!(3), json!("end_turn"))
-    );
-    prompt(&mut session, 4);
+    assert_eq!(v1_end(&first)["stopReason"], "end_turn");
+    assert_worker_asserted(&first);
+    // The acknowledgement of a second prompt is not a refusal: the first
+    // turn ended.
+    prompt_v1(&mut session, 4);
     let second = session.recv();
-    assert_eq!(second["id"], 4);
-    assert!(second.get("error").is_none(), "{second}");
+    assert_eq!(v1_end(&second)["stopReason"], "end_turn");
     assert!(session.finish().0);
 
     // Second generation: the prompt returns early and the idle state ends
@@ -410,7 +425,7 @@ fn an_unknown_session_update_kind_is_recorded_not_refused() {
     ]);
     let mut session = Session::start(json!(script), default_args());
     open(&mut session);
-    prompt(&mut session, 3);
+    prompt_v1(&mut session, 3);
     let unknown = session.recv();
     assert_eq!(unknown["method"], "acp.update_unknown", "{unknown}");
     assert_eq!(unknown["params"]["kind"], "vendor_widget");
@@ -423,7 +438,7 @@ fn an_unknown_session_update_kind_is_recorded_not_refused() {
         "agent_message_chunk"
     );
     let end = session.recv();
-    assert_eq!(end["id"], 3);
+    assert_eq!(v1_end(&end)["stopReason"], "end_turn");
     assert!(session.finish().0);
 }
 
@@ -442,17 +457,19 @@ fn cancel_behaviours_follow_the_tool_bundles_data() {
     ]);
     let mut session = Session::start(json!(script), args("interrupt", 5_000, &["session_resume"]));
     open(&mut session);
-    prompt(&mut session, 3);
+    prompt_v1(&mut session, 3);
     session.send(json!({"method": "session/cancel", "params": {"sessionId": "s1"}}));
     let end = session.recv();
-    assert_eq!(end["id"], 3);
-    assert_eq!(end["result"]["adapterCode"], "cancel_interrupt");
+    assert_eq!(v1_end(&end)["adapterCode"], "cancel_interrupt");
     assert_adapter_generated(&end);
     std::thread::sleep(Duration::from_millis(400));
-    prompt(&mut session, 4);
+    prompt_v1(&mut session, 4);
     let next = session.recv();
-    assert_eq!(next["id"], 4, "the tool's late end was relayed: {next}");
-    assert_eq!(next["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        v1_end(&next)["stopReason"],
+        "end_turn",
+        "the tool's late end was relayed: {next}"
+    );
     assert!(session.finish().0);
 
     // wait_for_prompt and queue_then_cancel against a tool that never shows
@@ -466,13 +483,13 @@ fn cancel_behaviours_follow_the_tool_bundles_data() {
         ]);
         let mut session = Session::start(json!(script), args(behaviour, 300, &["session_resume"]));
         open(&mut session);
-        prompt(&mut session, 3);
+        prompt_v1(&mut session, 3);
         session.send(json!({"method": "session/cancel", "params": {"sessionId": "s1"}}));
         let end = session.recv();
-        assert_eq!(end["id"], 3, "{behaviour}: {end}");
         assert_eq!(
-            end["result"]["adapterCode"], "cancel_timeout",
-            "{behaviour}"
+            v1_end(&end)["adapterCode"],
+            "cancel_timeout",
+            "{behaviour}: {end}"
         );
         assert_adapter_generated(&end);
         let (clean, log, _) = session.finish();
@@ -501,7 +518,7 @@ fn cancel_behaviours_follow_the_tool_bundles_data() {
         args("queue_then_cancel", 5_000, &["session_resume"]),
     );
     open(&mut session);
-    prompt(&mut session, 3);
+    prompt_v1(&mut session, 3);
     session.send(json!({"method": "session/cancel", "params": {"sessionId": "s1"}}));
     let chunk = session.recv();
     assert_eq!(
@@ -509,7 +526,7 @@ fn cancel_behaviours_follow_the_tool_bundles_data() {
         "agent_message_chunk"
     );
     let end = session.recv();
-    assert_eq!(end["result"]["stopReason"], "cancelled");
+    assert_eq!(v1_end(&end)["stopReason"], "cancelled");
     assert_worker_asserted(&end);
     assert!(session.finish().0);
 }
@@ -594,7 +611,7 @@ fn a_cancel_timeout_leaves_nothing_running() {
         args("wait_for_prompt", 300, &["session_resume"]),
     );
     open(&mut session);
-    prompt(&mut session, 3);
+    prompt_v1(&mut session, 3);
     let pid_file = session.dir.path().join("sleeper.pid");
     let deadline = Instant::now() + WAIT;
     let pids = loop {
@@ -611,7 +628,7 @@ fn a_cancel_timeout_leaves_nothing_running() {
     };
     session.send(json!({"method": "session/cancel", "params": {"sessionId": "s1"}}));
     let end = session.recv();
-    assert_eq!(end["result"]["adapterCode"], "cancel_timeout");
+    assert_eq!(v1_end(&end)["adapterCode"], "cancel_timeout");
     assert_adapter_generated(&end);
     let (clean, _, _) = session.finish();
     assert!(!clean);
@@ -628,4 +645,143 @@ fn a_cancel_timeout_leaves_nothing_running() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn the_v1_prompt_acknowledgement_never_ends_the_turn() {
+    let mut script = opening(v1_init());
+    script.extend([
+        json!({"expect": "session/prompt"}),
+        json!({"sleep_ms": 300}),
+        json!({"reply": "session/prompt", "result": {"stopReason": "end_turn"}}),
+        json!({"expect": "session/prompt"}),
+        json!({"reply": "session/prompt", "result": {"stopReason": "end_turn"}}),
+    ]);
+    let mut session = Session::start(json!(script), default_args());
+    open(&mut session);
+    prompt(&mut session, 3);
+    let ack = session.recv();
+    // Only the id, an empty result and the adapter's testimony: no stop
+    // reason, no content, nothing a turn-end rule can read.
+    let mut keys: Vec<&str> = ack
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["id", "result", "testimony"], "{ack}");
+    assert_eq!(ack["result"], json!({}));
+    assert_adapter_generated(&ack);
+    // The turn is still running after the acknowledgement: a second prompt
+    // is refused until the tool's own end arrives.
+    prompt(&mut session, 4);
+    let refused = session.recv();
+    assert_eq!(refused["id"], 4);
+    assert!(refused.get("error").is_some(), "{refused}");
+    assert_adapter_generated(&refused);
+    let end = session.recv();
+    assert_eq!(v1_end(&end)["stopReason"], "end_turn");
+    prompt_v1(&mut session, 5);
+    assert_eq!(v1_end(&session.recv())["stopReason"], "end_turn");
+    assert!(session.finish().0);
+}
+
+#[test]
+fn the_relayed_v1_prompt_response_is_the_tools_own_and_worker_asserted() {
+    let body = json!({
+        "stopReason": "max_tokens",
+        "usage": {"inputTokens": 3, "outputTokens": 5},
+        "_meta": {"vendor": {"nested": [1, 2]}}
+    });
+    let mut script = opening(v1_init());
+    script.extend([
+        json!({"expect": "session/prompt"}),
+        json!({"reply": "session/prompt", "result": body.clone()}),
+        json!({"expect": "session/prompt"}),
+        // The adapter's ids run initialize 1, session/new 2, then one per
+        // prompt: the second prompt is 4.
+        json!({"send": {"id": 4, "error": {"code": -32000, "message": "model refused", "data": {"k": 1}}}}),
+    ]);
+    let mut session = Session::start(json!(script), default_args());
+    open(&mut session);
+    prompt_v1(&mut session, 3);
+    let end = session.recv();
+    assert_eq!(end["params"]["outcome"], "result");
+    assert_eq!(v1_end(&end), &body);
+    assert_worker_asserted(&end);
+    prompt_v1(&mut session, 5);
+    let failed = session.recv();
+    assert_eq!(failed["method"], "acp.prompt_response");
+    assert_eq!(failed["params"]["outcome"], "error");
+    assert_eq!(
+        failed["params"]["error"],
+        json!({"code": -32000, "message": "model refused", "data": {"k": 1}})
+    );
+    assert_worker_asserted(&failed);
+    assert!(session.finish().0);
+}
+
+#[test]
+fn a_v1_tool_that_exits_mid_turn_ends_the_turn_adapter_generated() {
+    for (step, code) in [
+        (json!({"exit": 0}), "tool_exited_mid_turn"),
+        (
+            json!({"send_raw": "this is not a message"}),
+            "tool_stream_broken",
+        ),
+    ] {
+        let mut script = opening(v1_init());
+        script.extend([
+            json!({"expect": "session/prompt"}),
+            step,
+            json!({"ignore_input": true}),
+        ]);
+        let mut session = Session::start(json!(script), default_args());
+        open(&mut session);
+        prompt_v1(&mut session, 3);
+        let end = session.recv();
+        assert_eq!(v1_end(&end)["adapterCode"], code, "{end}");
+        assert_eq!(v1_end(&end)["stopReason"], "cancelled");
+        assert_adapter_generated(&end);
+        assert!(session.output_closed(), "{code}");
+        let (clean, _, _) = session.finish();
+        assert!(!clean, "{code}: the adapter stops with its tool");
+    }
+}
+
+#[test]
+fn a_cancel_during_a_v1_turn_reaches_the_tool() {
+    let mut script = opening(v1_init());
+    script.extend([
+        json!({"expect": "session/prompt"}),
+        json!({"expect": "session/cancel"}),
+        json!({"reply": "session/prompt", "result": {"stopReason": "cancelled"}}),
+    ]);
+    let mut session = Session::start(json!(script), default_args());
+    open(&mut session);
+    prompt_v1(&mut session, 3);
+    // The prompt was acknowledged, so the bridge is free to dispatch its
+    // cancel route while the turn runs; the adapter answers that request
+    // itself and applies the declared behaviour.
+    session.send(json!({"id": 6, "method": "session/cancel", "params": {"sessionId": "s1"}}));
+    let answered = session.recv();
+    assert_eq!(answered["id"], 6);
+    assert_eq!(answered["result"], json!({}));
+    assert_adapter_generated(&answered);
+    let end = session.recv();
+    assert_eq!(v1_end(&end)["stopReason"], "cancelled");
+    assert_worker_asserted(&end);
+    let (clean, log, _) = session.finish();
+    assert!(clean);
+    let cancels: Vec<&Value> = log
+        .iter()
+        .filter(|line| line["method"] == "session/cancel")
+        .collect();
+    assert_eq!(cancels.len(), 1, "{log:?}");
+    assert_eq!(cancels[0]["params"]["sessionId"], "s1");
+    assert!(
+        cancels[0].get("id").is_none(),
+        "a cancel is a notification to the tool"
+    );
 }

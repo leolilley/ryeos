@@ -175,6 +175,9 @@ struct StructuredWorkload {
     /// The workload's initialize response carried relay testimony: from then
     /// on every workload message must carry it.
     relayed: bool,
+    /// How long one route call may wait for its response. Always
+    /// `ROUTE_CALL_TIMEOUT` outside tests.
+    route_call_timeout: Duration,
 }
 
 #[derive(Default)]
@@ -3785,6 +3788,7 @@ impl StructuredWorkload {
             response_bytes: 0,
             workload_capture_digest: None,
             relayed: false,
+            route_call_timeout: ROUTE_CALL_TIMEOUT,
         })
     }
 
@@ -4162,7 +4166,7 @@ impl StructuredWorkload {
             self.held_turn.hold(turn);
             turn_id
         });
-        let response = self.call_raw(method, params, ROUTE_CALL_TIMEOUT);
+        let response = self.call_raw(method, params, self.route_call_timeout);
         self.active_progress_notifications.clear();
         let response = match response {
             Ok(response) => response,
@@ -11237,20 +11241,24 @@ server.serve_forever()
             answered.expires_server_request.as_deref(),
             Some("/message/params/requestId")
         );
-        // Both turn ends are rules: the first generation's on the prompt
-        // route's response, the second's on the idle state notification.
+        // The prompt route only starts the turn: the first generation's
+        // prompt is acknowledged at once, and both generations' ends are
+        // notification rules, disjoint by method.
         let prompt = profile
             .routes
             .iter()
             .find(|route| route.id == "session.prompt")
             .unwrap();
-        assert!(prompt.observations.len() > 1);
-        assert!(
+        assert_eq!(prompt.observations.len(), 1);
+        let ends = |method: &str| {
             profile
                 .notifications
                 .iter()
-                .any(|rule| rule.event_type == "turn.completed" && rule.observations.len() == 1)
-        );
+                .filter(|rule| rule.method == method && rule.observations.len() == 1)
+                .count()
+        };
+        assert_eq!(ends("session/update"), 1);
+        assert_eq!(ends("acp.prompt_response"), 6);
     }
 
     #[test]
@@ -11428,5 +11436,67 @@ server.serve_forever()
             .unwrap();
         assert_eq!(answered["resolved"], false);
         assert_eq!(answered["outcome"], "expired");
+    }
+
+    #[test]
+    fn a_v1_turn_longer_than_the_route_call_timeout_does_not_fail() {
+        let end_rule = json!({
+            "method":"acp.prompt_response",
+            "when":[
+                {"pointer":"/message/params/outcome","equals":"result"},
+                {"pointer":"/message/params/result/stopReason","equals":"end_turn"}
+            ],
+            "schema":"any.json",
+            "event_type":"acp.prompt_response",
+            "durable":true,
+            "payload":{"op":"object","fields":{"turn_id":bridge_turn_id()}},
+            "observations":[turn_end_edge()],
+            "ceremony_clear":false
+        });
+        let fixture_for = |script: &str| {
+            let mut value = turn_profile_value(script);
+            value["notifications"]
+                .as_array_mut()
+                .unwrap()
+                .push(end_rule.clone());
+            let profile: StructuredSessionProfile = serde_json::from_value(value).unwrap();
+            validate_structured_session_profile(&profile).unwrap();
+            let mut fixture = TurnFixture::start(
+                profile,
+                HashMap::from([("any.json".to_owned(), json!({"type":"object"}))]),
+            );
+            fixture.workload.route_call_timeout = Duration::from_millis(300);
+            fixture
+        };
+
+        // The adapter's shape: the prompt is acknowledged at once and the
+        // turn ends, well after the route-call timeout, on the relayed
+        // response notification.
+        let mut fixture = fixture_for(
+            r#"IFS= read -r a; printf '%s\n' '{"id":1,"result":{}}'; sleep 1; printf '%s\n' '{"method":"acp.prompt_response","params":{"sessionId":"s1","outcome":"result","result":{"stopReason":"end_turn"}}}'; IFS= read -r c"#,
+        );
+        fixture.start_turn().unwrap();
+        let minted = fixture.held_turn().unwrap();
+        let deadline = MonotonicDeadline::after(Duration::from_secs(10));
+        while fixture.held_turn().is_some() {
+            assert!(
+                !deadline.has_elapsed(),
+                "the relayed end never closed the turn"
+            );
+            lillux::time::sleep(Duration::from_millis(20));
+            fixture.workload.drain_incoming().unwrap();
+        }
+        let ended = fixture.events_of("acp.prompt_response");
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0]["payload"]["turn_id"], minted.as_str());
+        fixture.finish();
+
+        // The shape it replaces: a prompt answered only at the turn's end
+        // fails the route call once the turn outlasts the timeout.
+        let mut fixture = fixture_for(
+            r#"IFS= read -r a; sleep 1; printf '%s\n' '{"id":1,"result":{"stopReason":"end_turn"}}'; IFS= read -r c"#,
+        );
+        assert!(fixture.start_turn().is_err());
+        fixture.finish();
     }
 }

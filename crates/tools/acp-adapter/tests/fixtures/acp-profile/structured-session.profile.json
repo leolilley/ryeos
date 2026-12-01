@@ -142,156 +142,6 @@
               }
             }
           }
-        },
-        {
-          "when": [
-            {
-              "pointer": "/response/result/stopReason",
-              "equals": "cancelled"
-            }
-          ],
-          "value": {
-            "op": "object",
-            "fields": {
-              "kind": {
-                "op": "literal",
-                "value": "state"
-              },
-              "expected": {
-                "op": "literal",
-                "value": "turn_running"
-              },
-              "next": {
-                "op": "literal",
-                "value": "idle"
-              },
-              "completed_turn_id": {
-                "op": "pointer",
-                "pointer": "/bridge/turn_id",
-                "max_string_bytes": 256
-              }
-            }
-          }
-        },
-        {
-          "when": [
-            {
-              "pointer": "/response/result/stopReason",
-              "equals": "end_turn"
-            }
-          ],
-          "value": {
-            "op": "object",
-            "fields": {
-              "kind": {
-                "op": "literal",
-                "value": "state"
-              },
-              "expected": {
-                "op": "literal",
-                "value": "turn_running"
-              },
-              "next": {
-                "op": "literal",
-                "value": "idle"
-              },
-              "completed_turn_id": {
-                "op": "pointer",
-                "pointer": "/bridge/turn_id",
-                "max_string_bytes": 256
-              }
-            }
-          }
-        },
-        {
-          "when": [
-            {
-              "pointer": "/response/result/stopReason",
-              "equals": "max_tokens"
-            }
-          ],
-          "value": {
-            "op": "object",
-            "fields": {
-              "kind": {
-                "op": "literal",
-                "value": "state"
-              },
-              "expected": {
-                "op": "literal",
-                "value": "turn_running"
-              },
-              "next": {
-                "op": "literal",
-                "value": "idle"
-              },
-              "completed_turn_id": {
-                "op": "pointer",
-                "pointer": "/bridge/turn_id",
-                "max_string_bytes": 256
-              }
-            }
-          }
-        },
-        {
-          "when": [
-            {
-              "pointer": "/response/result/stopReason",
-              "equals": "max_turn_requests"
-            }
-          ],
-          "value": {
-            "op": "object",
-            "fields": {
-              "kind": {
-                "op": "literal",
-                "value": "state"
-              },
-              "expected": {
-                "op": "literal",
-                "value": "turn_running"
-              },
-              "next": {
-                "op": "literal",
-                "value": "idle"
-              },
-              "completed_turn_id": {
-                "op": "pointer",
-                "pointer": "/bridge/turn_id",
-                "max_string_bytes": 256
-              }
-            }
-          }
-        },
-        {
-          "when": [
-            {
-              "pointer": "/response/result/stopReason",
-              "equals": "refusal"
-            }
-          ],
-          "value": {
-            "op": "object",
-            "fields": {
-              "kind": {
-                "op": "literal",
-                "value": "state"
-              },
-              "expected": {
-                "op": "literal",
-                "value": "turn_running"
-              },
-              "next": {
-                "op": "literal",
-                "value": "idle"
-              },
-              "completed_turn_id": {
-                "op": "pointer",
-                "pointer": "/bridge/turn_id",
-                "max_string_bytes": 256
-              }
-            }
-          }
         }
       ],
       "result_retention": "ephemeral",
@@ -440,6 +290,410 @@
           "equals": "idle"
         }
       ]
+    },
+    {
+      "method": "acp.prompt_response",
+      "when": [
+        {
+          "pointer": "/message/params/outcome",
+          "equals": "result"
+        },
+        {
+          "pointer": "/message/params/result/stopReason",
+          "equals": "cancelled"
+        }
+      ],
+      "schema": "schema/SessionMessage.json",
+      "upstream_session_pointer": "/message/params/sessionId",
+      "event_type": "turn.completed",
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "session_id": {
+            "op": "pointer",
+            "pointer": "/message/params/sessionId",
+            "max_string_bytes": 256
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "result": {
+            "op": "pointer",
+            "pointer": "/message/params/result",
+            "max_string_bytes": 262144
+          }
+        }
+      },
+      "observations": [
+        {
+          "when": [],
+          "value": {
+            "op": "object",
+            "fields": {
+              "kind": {
+                "op": "literal",
+                "value": "state"
+              },
+              "expected": {
+                "op": "literal",
+                "value": "turn_running"
+              },
+              "next": {
+                "op": "literal",
+                "value": "idle"
+              },
+              "completed_turn_id": {
+                "op": "pointer",
+                "pointer": "/bridge/turn_id",
+                "max_string_bytes": 256
+              }
+            }
+          }
+        }
+      ],
+      "ceremony_clear": false,
+      "result": false,
+      "result_cost": null,
+      "result_status": null
+    },
+    {
+      "method": "acp.prompt_response",
+      "when": [
+        {
+          "pointer": "/message/params/outcome",
+          "equals": "result"
+        },
+        {
+          "pointer": "/message/params/result/stopReason",
+          "equals": "end_turn"
+        }
+      ],
+      "schema": "schema/SessionMessage.json",
+      "upstream_session_pointer": "/message/params/sessionId",
+      "event_type": "turn.completed",
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "session_id": {
+            "op": "pointer",
+            "pointer": "/message/params/sessionId",
+            "max_string_bytes": 256
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "result": {
+            "op": "pointer",
+            "pointer": "/message/params/result",
+            "max_string_bytes": 262144
+          }
+        }
+      },
+      "observations": [
+        {
+          "when": [],
+          "value": {
+            "op": "object",
+            "fields": {
+              "kind": {
+                "op": "literal",
+                "value": "state"
+              },
+              "expected": {
+                "op": "literal",
+                "value": "turn_running"
+              },
+              "next": {
+                "op": "literal",
+                "value": "idle"
+              },
+              "completed_turn_id": {
+                "op": "pointer",
+                "pointer": "/bridge/turn_id",
+                "max_string_bytes": 256
+              }
+            }
+          }
+        }
+      ],
+      "ceremony_clear": false,
+      "result": false,
+      "result_cost": null,
+      "result_status": null
+    },
+    {
+      "method": "acp.prompt_response",
+      "when": [
+        {
+          "pointer": "/message/params/outcome",
+          "equals": "result"
+        },
+        {
+          "pointer": "/message/params/result/stopReason",
+          "equals": "max_tokens"
+        }
+      ],
+      "schema": "schema/SessionMessage.json",
+      "upstream_session_pointer": "/message/params/sessionId",
+      "event_type": "turn.completed",
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "session_id": {
+            "op": "pointer",
+            "pointer": "/message/params/sessionId",
+            "max_string_bytes": 256
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "result": {
+            "op": "pointer",
+            "pointer": "/message/params/result",
+            "max_string_bytes": 262144
+          }
+        }
+      },
+      "observations": [
+        {
+          "when": [],
+          "value": {
+            "op": "object",
+            "fields": {
+              "kind": {
+                "op": "literal",
+                "value": "state"
+              },
+              "expected": {
+                "op": "literal",
+                "value": "turn_running"
+              },
+              "next": {
+                "op": "literal",
+                "value": "idle"
+              },
+              "completed_turn_id": {
+                "op": "pointer",
+                "pointer": "/bridge/turn_id",
+                "max_string_bytes": 256
+              }
+            }
+          }
+        }
+      ],
+      "ceremony_clear": false,
+      "result": false,
+      "result_cost": null,
+      "result_status": null
+    },
+    {
+      "method": "acp.prompt_response",
+      "when": [
+        {
+          "pointer": "/message/params/outcome",
+          "equals": "result"
+        },
+        {
+          "pointer": "/message/params/result/stopReason",
+          "equals": "max_turn_requests"
+        }
+      ],
+      "schema": "schema/SessionMessage.json",
+      "upstream_session_pointer": "/message/params/sessionId",
+      "event_type": "turn.completed",
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "session_id": {
+            "op": "pointer",
+            "pointer": "/message/params/sessionId",
+            "max_string_bytes": 256
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "result": {
+            "op": "pointer",
+            "pointer": "/message/params/result",
+            "max_string_bytes": 262144
+          }
+        }
+      },
+      "observations": [
+        {
+          "when": [],
+          "value": {
+            "op": "object",
+            "fields": {
+              "kind": {
+                "op": "literal",
+                "value": "state"
+              },
+              "expected": {
+                "op": "literal",
+                "value": "turn_running"
+              },
+              "next": {
+                "op": "literal",
+                "value": "idle"
+              },
+              "completed_turn_id": {
+                "op": "pointer",
+                "pointer": "/bridge/turn_id",
+                "max_string_bytes": 256
+              }
+            }
+          }
+        }
+      ],
+      "ceremony_clear": false,
+      "result": false,
+      "result_cost": null,
+      "result_status": null
+    },
+    {
+      "method": "acp.prompt_response",
+      "when": [
+        {
+          "pointer": "/message/params/outcome",
+          "equals": "result"
+        },
+        {
+          "pointer": "/message/params/result/stopReason",
+          "equals": "refusal"
+        }
+      ],
+      "schema": "schema/SessionMessage.json",
+      "upstream_session_pointer": "/message/params/sessionId",
+      "event_type": "turn.completed",
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "session_id": {
+            "op": "pointer",
+            "pointer": "/message/params/sessionId",
+            "max_string_bytes": 256
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "result": {
+            "op": "pointer",
+            "pointer": "/message/params/result",
+            "max_string_bytes": 262144
+          }
+        }
+      },
+      "observations": [
+        {
+          "when": [],
+          "value": {
+            "op": "object",
+            "fields": {
+              "kind": {
+                "op": "literal",
+                "value": "state"
+              },
+              "expected": {
+                "op": "literal",
+                "value": "turn_running"
+              },
+              "next": {
+                "op": "literal",
+                "value": "idle"
+              },
+              "completed_turn_id": {
+                "op": "pointer",
+                "pointer": "/bridge/turn_id",
+                "max_string_bytes": 256
+              }
+            }
+          }
+        }
+      ],
+      "ceremony_clear": false,
+      "result": false,
+      "result_cost": null,
+      "result_status": null
+    },
+    {
+      "method": "acp.prompt_response",
+      "when": [
+        {
+          "pointer": "/message/params/outcome",
+          "equals": "error"
+        }
+      ],
+      "schema": "schema/SessionMessage.json",
+      "upstream_session_pointer": "/message/params/sessionId",
+      "event_type": "turn.completed",
+      "durable": true,
+      "payload": {
+        "op": "object",
+        "fields": {
+          "session_id": {
+            "op": "pointer",
+            "pointer": "/message/params/sessionId",
+            "max_string_bytes": 256
+          },
+          "turn_id": {
+            "op": "pointer",
+            "pointer": "/bridge/turn_id",
+            "max_string_bytes": 256
+          },
+          "error": {
+            "op": "pointer",
+            "pointer": "/message/params/error",
+            "max_string_bytes": 262144
+          }
+        }
+      },
+      "observations": [
+        {
+          "when": [],
+          "value": {
+            "op": "object",
+            "fields": {
+              "kind": {
+                "op": "literal",
+                "value": "state"
+              },
+              "expected": {
+                "op": "literal",
+                "value": "turn_running"
+              },
+              "next": {
+                "op": "literal",
+                "value": "idle"
+              },
+              "completed_turn_id": {
+                "op": "pointer",
+                "pointer": "/bridge/turn_id",
+                "max_string_bytes": 256
+              }
+            }
+          }
+        }
+      ],
+      "ceremony_clear": false,
+      "result": false,
+      "result_cost": null,
+      "result_status": null
     },
     {
       "method": "session/update",
