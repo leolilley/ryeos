@@ -11,8 +11,8 @@ fn node_key() -> SigningKey {
 
 fn app_root() -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("tempdir");
-    std::fs::create_dir_all(root.path().join(".ai/node")).unwrap();
-    std::fs::create_dir_all(root.path().join(".ai/state")).unwrap();
+    std::fs::create_dir_all(root.path().join(".ryeos/node")).unwrap();
+    std::fs::create_dir_all(root.path().join(".ryeos/state")).unwrap();
     root
 }
 
@@ -382,9 +382,9 @@ fn racing_indexes_on_one_registry_lose_no_update() {
 }
 
 fn node_identity(root: &Path) -> ryeos_node_runtime::identity::NodeIdentity {
-    std::fs::create_dir_all(root.join(".ai/node/identity")).unwrap();
+    std::fs::create_dir_all(root.join(".ryeos/node/identity")).unwrap();
     ryeos_node_runtime::identity::NodeIdentity::create(
-        &root.join(".ai/node/identity/private_key.pem"),
+        &root.join(".ryeos/node/identity/private_key.pem"),
     )
     .unwrap()
 }

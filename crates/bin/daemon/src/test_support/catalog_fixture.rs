@@ -315,7 +315,7 @@ pub fn plant_catalog_authority(
         .validate()
         .context("the catalog authority is refused by the bundle_publication policy")?;
 
-    let path = state_path.join(".ai/node/policies/bundle_publication.yaml");
+    let path = state_path.join(".ryeos/node/policies/bundle_publication.yaml");
     ensure!(
         path.is_file(),
         "the profile wrote no bundle_publication policy member at {}",
@@ -537,7 +537,7 @@ fn build_catalog(spec: &TestCatalogSpec<'_>) -> Result<BuiltCatalog> {
     let output_manifest = objects.put(manifest("output", &output_blob))?;
     let item_source = objects.put(json!({
         "kind": "item_source",
-        "item_ref": ".ai/manifest.yaml",
+        "item_ref": ".ryeos/manifest.yaml",
         "content_blob_hash": lillux::sha256_hex(&output_blob),
         "integrity": format!("ed25519:{publisher}"),
         "signature_info": null,

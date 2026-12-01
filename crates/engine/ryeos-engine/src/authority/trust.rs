@@ -1,7 +1,7 @@
 //! Item signer trust store and signature verification.
 //!
 //! The trust store is built from the node-owned signer registry
-//! (`<app_root>/.ai/node/trust/`, see [`registry`]) plus the node key, which
+//! (`<app_root>/.ryeos/node/trust/`, see [`registry`]) plus the node key, which
 //! is the implicit root of trust. Trust is node state: it is never read from
 //! a project, a bundle, or an operator config directory, and the only way to
 //! add a signer is a node-signed registry record written by the trust
@@ -509,7 +509,7 @@ impl TrustStore {
         })
     }
 
-    /// Load the node's signer registry from `<app_root>/.ai/node/trust/signers/`.
+    /// Load the node's signer registry from `<app_root>/.ryeos/node/trust/signers/`.
     ///
     /// The node key comes from the node's public identity. Every record must
     /// verify under it; an unsigned, self-signed, cross-signed, edited,
@@ -1509,7 +1509,7 @@ mod tests {
     }
 
     fn write_identity(app_root: &Path, node_vk: &VerifyingKey) {
-        let dir = app_root.join(".ai/node/identity");
+        let dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&dir).unwrap();
         let doc = serde_json::json!({
             "kind": "identity/v1",

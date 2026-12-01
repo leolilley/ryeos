@@ -37,15 +37,15 @@ pub const BOOT_THEME: &str = "night";
 const EMBEDDED_THEMES: [(&str, &str); 3] = [
     (
         "night",
-        include_str!("../../../../bundles/ryeos-ui/.ai/themes/ryeos/night.yaml"),
+        include_str!("../../../../bundles/ryeos-ui/.ryeos/themes/ryeos/night.yaml"),
     ),
     (
         "paper",
-        include_str!("../../../../bundles/ryeos-ui/.ai/themes/ryeos/paper.yaml"),
+        include_str!("../../../../bundles/ryeos-ui/.ryeos/themes/ryeos/paper.yaml"),
     ),
     (
         "gruvbox",
-        include_str!("../../../../bundles/ryeos-ui/.ai/themes/ryeos/gruvbox.yaml"),
+        include_str!("../../../../bundles/ryeos-ui/.ryeos/themes/ryeos/gruvbox.yaml"),
     ),
 ];
 

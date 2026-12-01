@@ -12,12 +12,12 @@ INSPECT = ROOT / "scripts/release/inspect-core-native-set.py"
 
 
 def make_tree(base):
-    bin_dir = base / "bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+    bin_dir = base / "bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
     bin_dir.mkdir(parents=True)
     for name in ("alpha", "beta"):
         (bin_dir / name).write_bytes(f"binary-{name}".encode())
         (bin_dir / f"{name}.item_source.json").write_text(f'{{"item_ref":"{name}"}}')
-    ai = base / "bundles/core/.ai"
+    ai = base / "bundles/core/.ryeos"
     (ai / "manifest.yaml").write_text("# ryeos:signed:1\nname: core\n")
     (ai / "manifest.source.yaml").write_text("name: core\n")
     (ai / "tools").mkdir()
@@ -107,7 +107,7 @@ class CoreNativeSetTests(unittest.TestCase):
 
     def test_tool_files_outside_bin_do_not_change_digest(self):
         first = self.record()
-        ai = self.base / "bundles/core/.ai"
+        ai = self.base / "bundles/core/.ryeos"
         (ai / "tools/t.yaml").write_text("a: 2\n")
         (ai / "tools/t.py").write_text("print(2)\n")
         (ai / "tools/new.yaml").write_text("b: 1\n")
@@ -116,7 +116,7 @@ class CoreNativeSetTests(unittest.TestCase):
 
     def test_manifest_resign_is_not_a_change_but_edit_is(self):
         self.record()
-        manifest = self.base / "bundles/core/.ai/manifest.yaml"
+        manifest = self.base / "bundles/core/.ryeos/manifest.yaml"
         manifest.write_text("# ryeos:signed:2\nname: core\n")
         self.assertEqual(self.compare().returncode, 0)
         manifest.write_text("# ryeos:signed:2\nname: core2\n")
@@ -140,7 +140,7 @@ class CoreNativeSetTests(unittest.TestCase):
         self.assertIn("orphan.item_source.json", result.stderr)
 
     def test_symlinked_bin_dir_refused(self):
-        bin_root = self.base / "bundles/core/.ai/bin"
+        bin_root = self.base / "bundles/core/.ryeos/bin"
         moved = self.base / "elsewhere"
         bin_root.rename(moved)
         bin_root.symlink_to(moved)

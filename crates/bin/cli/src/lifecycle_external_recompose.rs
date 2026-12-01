@@ -42,7 +42,7 @@ struct RecomposeArgs {
     #[arg(long)]
     dry_run: bool,
 
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 

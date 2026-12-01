@@ -27,7 +27,7 @@ pub fn verify(
         .context("returned capsule")?;
     ensure!(thread["chain_root_id"] == id, "ordinary root changed chain");
     let capsule = ryeos_state::objects::AdmittedLaunchCapsule::from_current_value(
-        lillux::CasStore::new(state.join(".ai/state/objects"))
+        lillux::CasStore::new(state.join(".ryeos/state/objects"))
             .get_object(capsule_hash)?
             .context("retained capsule")?,
     )?;
@@ -55,7 +55,7 @@ pub fn verify(
         "ordinary result added artifacts or cost"
     );
     let db = rusqlite::Connection::open_with_flags(
-        state.join(".ai/state/runtime.sqlite3"),
+        state.join(".ryeos/state/runtime.sqlite3"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )?;
     let (phase, reservation, occurrence): (String, String, String) = db.query_row(

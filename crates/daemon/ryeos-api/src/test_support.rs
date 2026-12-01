@@ -169,13 +169,13 @@ fn build_live_bundle_engine() -> ryeos_engine::engine::Engine {
     let workflow_bundles = ryeos_engine::test_support::workflow_bundle_roots();
     let ryeos_ui_bundle = ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui");
 
-    let mut kind_roots = vec![core_bundle.join(".ai/node/engine/kinds")];
+    let mut kind_roots = vec![core_bundle.join(".ryeos/node/engine/kinds")];
     kind_roots.extend(
         workflow_bundles
             .iter()
-            .map(|root| root.join(".ai/node/engine/kinds")),
+            .map(|root| root.join(".ryeos/node/engine/kinds")),
     );
-    kind_roots.push(ryeos_ui_bundle.join(".ai/node/engine/kinds"));
+    kind_roots.push(ryeos_ui_bundle.join(".ryeos/node/engine/kinds"));
     let kinds =
         KindRegistry::load_base(&kind_roots, &trust_store).expect("load live kind registry");
 
@@ -450,7 +450,7 @@ pub fn admit_key_into_class(
     let vk = key.verifying_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
     let hash = lillux::cas::sha256_hex(format!("test-admission-{fp}").as_bytes());
-    let dir = state.config.app_root.join(".ai/node/admission/tokens");
+    let dir = state.config.app_root.join(".ryeos/node/admission/tokens");
     std::fs::create_dir_all(&dir).expect("admission token directory");
     let body = format!(
         "version = {}\ntoken_hash = \"{hash}\"\nscopes = [\"ryeos.fetch.item.read\"]\nexpires_at_unix = 4102444800\nclass = \"local_client\"\nmembership_class = \"{class}\"\n",

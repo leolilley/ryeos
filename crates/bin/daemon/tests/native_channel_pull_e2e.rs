@@ -243,10 +243,10 @@ async fn native_pull_resolves_a_channel_and_stages_the_closure_keylessly() {
     )
     .await;
     let source = format!("{SET}@{CHANNEL}");
-    let puller_cas = lillux::CasStore::new(puller.state_path.join(".ai/state/objects"));
+    let puller_cas = lillux::CasStore::new(puller.state_path.join(".ryeos/state/objects"));
     let high_water = puller
         .state_path
-        .join(".ai/state/registry-channels")
+        .join(".ryeos/state/registry-channels")
         .join(&registry_node)
         .join(NAMESPACE)
         .join(SET)

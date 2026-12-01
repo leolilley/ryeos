@@ -2484,7 +2484,7 @@ fn current_guard_file_for_pinned_runtime(
 /// unlink left behind, at node start only. The caller holds the node's
 /// exclusive state lock, so no process is using these directories and the
 /// pid in a leftover's name is never consulted. Covered: the
-/// pending-transition directory and every directory under `<app>/.ai/node`
+/// pending-transition directory and every directory under `<app>/.ryeos/node`
 /// (node-config sections, schedule sources, project registrations). Each
 /// leftover's name records the file it came from: it is renamed back (what
 /// the failing path would have done), or removed when a byte-identical file
@@ -2503,14 +2503,14 @@ pub fn settle_quarantine_leftovers_at_node_start(
 }
 
 /// The node-config half of start settlement: every directory under
-/// `<app>/.ai/node`. The caller holds the node's exclusive state lock and
+/// `<app>/.ryeos/node`. The caller holds the node's exclusive state lock and
 /// calls this before the first read of node configuration, so a section that
 /// a failed removal left in quarantine is back in place before the policy is
 /// composed.
 pub fn settle_node_config_quarantine_leftovers(
     app_root: &Path,
 ) -> Result<lillux::QuarantineSettlement> {
-    match lillux::PinnedDirectory::open(&app_root.join(".ai").join("node"))? {
+    match lillux::PinnedDirectory::open(&app_root.join(".ryeos").join("node"))? {
         Some(node) => Ok(node.settle_quarantine_leftovers_tree(MAX_RECOVERY_RECORD_BYTES)?),
         None => Ok(lillux::QuarantineSettlement::default()),
     }
@@ -5515,7 +5515,7 @@ mod tests {
         let runtime = tempfile::tempdir().unwrap();
         let _store = RecoveryStore::from_runtime_state_dir(runtime.path()).unwrap();
         let app = tempfile::tempdir().unwrap();
-        let node = app.path().join(".ai/node");
+        let node = app.path().join(".ryeos/node");
         let cases = [
             ("schedules", "nightly.yaml"),
             ("external-execution", "binding-one.yaml"),

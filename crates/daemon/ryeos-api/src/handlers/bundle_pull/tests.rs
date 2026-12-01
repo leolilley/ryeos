@@ -1484,7 +1484,7 @@ mod native {
 
     fn app_root() -> tempfile::TempDir {
         let root = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(root.path().join(".ai/state")).unwrap();
+        std::fs::create_dir_all(root.path().join(".ryeos/state")).unwrap();
         root
     }
 
@@ -1765,7 +1765,7 @@ mod native {
         assert_eq!(
             file,
             root.path().join(format!(
-                ".ai/state/registry-channels/{}/{NAMESPACE}/{SET}/{CHANNEL}.json",
+                ".ryeos/state/registry-channels/{}/{NAMESPACE}/{SET}/{CHANNEL}.json",
                 node_fp()
             ))
         );
@@ -1814,7 +1814,7 @@ mod native {
             .await
             .unwrap();
         assert_eq!(tree(root.path()), before, "resolving wrote to the app root");
-        assert!(!root.path().join(".ai/state/registry-channels").exists());
+        assert!(!root.path().join(".ryeos/state/registry-channels").exists());
 
         let answer = receipt(
             "native_channel_resolved",
@@ -1979,7 +1979,7 @@ mod native {
         assert!(ChannelKey::new(&node_fp(), "..", SET, CHANNEL).is_err());
         assert_eq!(
             tree(root.path()),
-            BTreeSet::from([".ai".to_owned(), ".ai/state".to_owned()])
+            BTreeSet::from([".ryeos".to_owned(), ".ryeos/state".to_owned()])
         );
     }
 }

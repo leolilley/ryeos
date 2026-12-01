@@ -10,14 +10,14 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-GRAPH = ROOT / "bundles/bundle-release/.ai/graphs/ryeos/bundle-release/publish.yaml"
-SERVICES = ROOT / "bundles/bundle-release/.ai/services/bundle-release"
-NATIVE_QUALIFIER = ROOT / "bundles/bundle-release/.ai/tools/ryeos/bundle-release/lib/native-qualify.py"
+GRAPH = ROOT / "bundles/bundle-release/.ryeos/graphs/ryeos/bundle-release/publish.yaml"
+SERVICES = ROOT / "bundles/bundle-release/.ryeos/services/bundle-release"
+NATIVE_QUALIFIER = ROOT / "bundles/bundle-release/.ryeos/tools/ryeos/bundle-release/lib/native-qualify.py"
 
 
 class NativeBundleProducerSurfaceTests(unittest.TestCase):
     def test_admitted_cow_source_link_count_is_not_product_link_policy(self):
-        tool_dir = ROOT / "bundles/bundle-release/.ai/tools/ryeos/bundle-release/lib"
+        tool_dir = ROOT / "bundles/bundle-release/.ryeos/tools/ryeos/bundle-release/lib"
         for name in ("native-build.py", "core-seed-build.py"):
             body = (tool_dir / name).read_text()
             self.assertNotIn("st_nlink", body, name)
@@ -29,8 +29,8 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
     def test_native_qualifier_requires_an_executable_payload(self):
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory)
-            (tree / ".ai/bin").mkdir(parents=True)
-            (tree / ".ai/manifest.yaml").write_text(
+            (tree / ".ryeos/bin").mkdir(parents=True)
+            (tree / ".ryeos/manifest.yaml").write_text(
                 '# ryeos:signed:unit-test\n{"name":"native-fixture"}\n',
                 encoding="utf-8",
             )
@@ -49,10 +49,10 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
             }
             # Simulated admission only; live node acceptance is separate.
             with patch("pathlib.Path", side_effect=realized_path), patch("sys.stdin", io.StringIO("{}")), patch("sys.stdout", evidence), patch.dict(os.environ, environment):
-                with self.assertRaisesRegex(SystemExit, "no executable .ai/bin payload"):
+                with self.assertRaisesRegex(SystemExit, "no executable .ryeos/bin payload"):
                     runpy.run_path(str(NATIVE_QUALIFIER), run_name="__main__")
 
-            binary = tree / ".ai/bin/native-fixture"
+            binary = tree / ".ryeos/bin/native-fixture"
             binary.write_bytes(b"#!/bin/sh\nexit 0\n")
             binary.chmod(0o755)
             evidence = io.StringIO()
@@ -64,7 +64,7 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
 
     def test_tool_invocation_schemas_are_inventory_not_runtime_blocks(self):
         tool_kind = (
-            ROOT / "bundles/core/.ai/node/engine/kinds/tool/tool.kind-schema.yaml"
+            ROOT / "bundles/core/.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml"
         ).read_text()
         ignored = tool_kind[tool_kind.index("  ignored_keys:") :]
         self.assertIn("    - input_schema", ignored)
@@ -72,7 +72,7 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
         for name in ("native-build", "core-seed-build"):
             tool = (
                 ROOT
-                / "bundles/bundle-release/.ai/tools/ryeos/bundle-release"
+                / "bundles/bundle-release/.ryeos/tools/ryeos/bundle-release"
                 / f"{name}.yaml"
             ).read_text()
             self.assertIn("input_schema:", tool)
@@ -119,13 +119,13 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
         self.assertIn("ctx.require_verified()", handler)
         self.assertIn("authenticated_principal: ctx.fingerprint", handler)
         self.assertNotIn("authenticated_principal: req.", handler)
-        descriptor = ROOT / "bundles/bundle-source/.ai/services/bundle-catalog/publish.yaml"
+        descriptor = ROOT / "bundles/bundle-source/.ryeos/services/bundle-catalog/publish.yaml"
         self.assertTrue(descriptor.is_file())
         self.assertIn("expected_catalog_head: string?", descriptor.read_text())
 
     def test_default_topology_uses_remote_upload_not_local_staging(self):
         graph = GRAPH.read_text()
-        profile = (ROOT / "bundles/.ai/node/init/profiles/release-authority.yaml").read_text()
+        profile = (ROOT / "bundles/.ryeos/node/init/profiles/release-authority.yaml").read_text()
         operations = (ROOT / "deploy/bundle-source-operations.md").read_text()
         self.assertNotIn("service:bundle-catalog/stage-local", graph)
         self.assertIn("service:bundle-release/catalog-remote-publish", graph)
@@ -137,7 +137,7 @@ class NativeBundleProducerSurfaceTests(unittest.TestCase):
 
     def test_release_authority_enforces_isolation_for_captured_builds(self):
         profile = (
-            ROOT / "bundles/.ai/node/init/profiles/release-authority.yaml"
+            ROOT / "bundles/.ryeos/node/init/profiles/release-authority.yaml"
         ).read_text()
         isolation = profile[profile.index("  isolation:") : profile.index("  ingest_ignore:")]
         self.assertIn("      mode: enforce", isolation)

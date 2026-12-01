@@ -802,7 +802,7 @@ mod tests {
                 root: crate::resolution::ResolvedAncestor {
                     requested_id: "directive:my/agent".to_string(),
                     resolved_ref: "directive:my/agent".to_string(),
-                    source_path: PathBuf::from("/project/.ai/directives/my/agent.directive.md"),
+                    source_path: PathBuf::from("/project/.ryeos/directives/my/agent.directive.md"),
                     source_space: crate::contracts::ItemSpace::Project,
                     source_root: crate::contracts::ItemSourceRoot::Project,
                     trust_class: crate::resolution::TrustClass::Unsigned,
@@ -1171,7 +1171,7 @@ cost:
             root: crate::resolution::ResolvedAncestor {
                 requested_id: "directive:test".to_string(),
                 resolved_ref: "directive:test".to_string(),
-                source_path: PathBuf::from("/project/.ai/directives/test.directive.md"),
+                source_path: PathBuf::from("/project/.ryeos/directives/test.directive.md"),
                 source_space: crate::contracts::ItemSpace::Project,
                 source_root: crate::contracts::ItemSourceRoot::Project,
                 trust_class: crate::resolution::TrustClass::Unsigned,

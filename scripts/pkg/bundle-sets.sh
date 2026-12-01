@@ -93,7 +93,7 @@ ryeos_bundle_set_cargo_features() {
 }
 
 # Exact publisher-authored node init-profile inventory carried by the shared
-# source-root `.ai`. Keep this closed rather than discovering arbitrary YAML:
+# source-root `.ryeos`. Keep this closed rather than discovering arbitrary YAML:
 # anything named here becomes selectable authority after publisher signing.
 ryeos_node_init_profile_names() {
   printf '%s\n' central-host standard standard-central-auth local-inference hosted-node hosted-workflow bundle-source core core-scheduling core-workflow core-knowledge hosted-controller contained-workflow development release-authority member
@@ -253,7 +253,7 @@ ryeos_bundle_set_host_support_bins() {
 # Prints the difference and returns 1 when they do not match.
 ryeos_node_init_generation_matches() {
   local profile_file="$1" app_root="$2"
-  local policy_directory="$app_root/.ai/node/policies" expected actual
+  local policy_directory="$app_root/.ryeos/node/policies" expected actual
   [[ -d "$policy_directory" && ! -L "$policy_directory" ]] || {
     printf 'no safe policy generation under %s\n' "$app_root" >&2
     return 1
@@ -294,7 +294,7 @@ ryeos_node_init_generation_matches() {
 ryeos_init_every_profile() {
   local ryeos_bin="$1" source_dir="$2" work="$3" substrate_digest="$4"
   local trust_file="$5" missing_mode="$6"
-  local profile_dir="$source_dir/.ai/node/init/profiles"
+  local profile_dir="$source_dir/.ryeos/node/init/profiles"
   local pairs profile host_class bundles bundle missing label app_root log
   local passed=0 host_refused=0 skipped=0 failed=0 n=0
   local -a trust_args=()
@@ -321,7 +321,7 @@ PY
     label="$profile/$host_class"
     missing=""
     for bundle in $bundles; do
-      [[ -d "$source_dir/$bundle/.ai" ]] || missing+=" $bundle"
+      [[ -d "$source_dir/$bundle/.ryeos" ]] || missing+=" $bundle"
     done
     if [[ -n "$missing" ]]; then
       if [[ "$missing_mode" == skip ]]; then

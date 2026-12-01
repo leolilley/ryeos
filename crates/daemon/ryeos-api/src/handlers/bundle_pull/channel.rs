@@ -220,7 +220,7 @@ pub(super) fn validate_segment(what: &str, segment: &str) -> Result<(), PullRefu
 }
 
 /// Where one channel's high-water lives:
-/// `<app_root>/.ai/state/registry-channels/<registry node>/<namespace>/<set>/<channel>.json`.
+/// `<app_root>/.ryeos/state/registry-channels/<registry node>/<namespace>/<set>/<channel>.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ChannelKey {
     registry_node: String,
@@ -386,7 +386,7 @@ pub(super) fn check_not_rolled_back(
 /// at the stored sequence is refused (`catalog_channel_equivocation_refused`):
 /// one sequence names one coordinate. The file is mode 0600 and written
 /// atomically; each directory above it is created with mode 0700 when absent.
-/// `.ai/state` must already exist.
+/// `.ryeos/state` must already exist.
 pub(super) fn advance_channel_high_water(
     app_root: &Path,
     key: &ChannelKey,
