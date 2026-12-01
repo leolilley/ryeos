@@ -26,7 +26,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -55,7 +55,7 @@ pricing:
 }
 
 fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -69,7 +69,7 @@ fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
 }
 
 fn plant_directive(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let path = root.join(".ai/directives/test/stop_facts.md");
+    let path = root.join(".ryeos/directives/test/stop_facts.md");
     std::fs::create_dir_all(path.parent().expect("directive parent dir"))?;
     let body = r#"---
 name: stop_facts
@@ -95,7 +95,7 @@ Call the stopprobe tool.
 
 /// A tool that records its pid, then hangs for ten minutes.
 fn plant_hanging_tool(root: &Path, pid_file: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/tools/stopprobe");
+    let dir = root.join(".ryeos/tools/stopprobe");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"#!/usr/bin/env python3

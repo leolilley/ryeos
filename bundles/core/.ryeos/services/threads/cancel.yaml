@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T03:35:35Z:ec30831140be5b62d81fadcef009ed301dd4a13b3cf260299003b45e457b15c2:5M9jMI48GHNDdunugotostKugzfnQz6c8OiiS0BdO9uehgA4usE9PG1nXoTKE3mEsGvD+9/ySBCa5gGXQZybAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:43:28Z:ec30831140be5b62d81fadcef009ed301dd4a13b3cf260299003b45e457b15c2:5M9jMI48GHNDdunugotostKugzfnQz6c8OiiS0BdO9uehgA4usE9PG1nXoTKE3mEsGvD+9/ySBCa5gGXQZybAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: threads.cancel
 required_caps: ["ryeos.execute.service.threads/cancel"]
