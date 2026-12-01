@@ -19,7 +19,7 @@ import time
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / ".ai/tools/ryeos/development/registry-production/lib"))
+sys.path.insert(0, str(ROOT / ".ryeos/tools/ryeos/development/registry-production/lib"))
 from registry_inputs import assemble, bounded_file, validate_config, validate_url
 
 class Fetcher:

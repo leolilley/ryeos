@@ -1,7 +1,7 @@
 //! Item signer trust store and signature verification.
 //!
 //! The trust store is built from the node-owned signer registry
-//! (`<app_root>/.ai/node/trust/`, see [`registry`]) plus the node key, which
+//! (`<app_root>/.ryeos/node/trust/`, see [`registry`]) plus the node key, which
 //! is the implicit root of trust. Trust is node state: it is never read from
 //! a project, a bundle, or an operator config directory, and the only way to
 //! add a signer is a node-signed registry record written by the trust
@@ -517,7 +517,7 @@ impl TrustStore {
         })
     }
 
-    /// Load the node's signer registry from `<app_root>/.ai/node/trust/signers/`.
+    /// Load the node's signer registry from `<app_root>/.ryeos/node/trust/signers/`.
     ///
     /// The node key comes from the node's public identity. Every record must
     /// verify under it; an unsigned, self-signed, cross-signed, edited,
@@ -1629,7 +1629,7 @@ mod tests {
     }
 
     fn write_identity(app_root: &Path, node_vk: &VerifyingKey) {
-        let dir = app_root.join(".ai/node/identity");
+        let dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&dir).unwrap();
         let doc = serde_json::json!({
             "kind": "identity/v1",
@@ -2374,18 +2374,18 @@ mod tests {
         assert!(!store.is_retired("unknown"));
 
         let error = store
-            .refuse_retired_for_new_registration(&retired_fp, ".ai/manifest.yaml")
+            .refuse_retired_for_new_registration(&retired_fp, ".ryeos/manifest.yaml")
             .unwrap_err();
         assert_eq!(error.code(), "trust_signer_retired");
         let text = error.to_string();
         assert!(text.starts_with("trust_signer_retired:"), "{text}");
         assert!(text.contains(&retired_fp), "{text}");
-        assert!(text.contains(".ai/manifest.yaml"), "{text}");
+        assert!(text.contains(".ryeos/manifest.yaml"), "{text}");
         store
-            .refuse_retired_for_new_registration(&active_fp, ".ai/manifest.yaml")
+            .refuse_retired_for_new_registration(&active_fp, ".ryeos/manifest.yaml")
             .unwrap();
         store
-            .refuse_retired_for_new_registration(&node_fp, ".ai/manifest.yaml")
+            .refuse_retired_for_new_registration(&node_fp, ".ryeos/manifest.yaml")
             .unwrap();
     }
 
@@ -2400,7 +2400,7 @@ mod tests {
             logical_project: LogicalProject::Absent(LogicalProjectAbsence::Projectless),
             canonical_ref: crate::canonical_ref::CanonicalRef::parse("tool:test/held").unwrap(),
             kind: "tool".to_string(),
-            source_path: PathBuf::from("/bundle/.ai/tools/test/held.py"),
+            source_path: PathBuf::from("/bundle/.ryeos/tools/test/held.py"),
             source_space: crate::contracts::ItemSpace::Bundle,
             source_root: crate::contracts::ItemSourceRoot::Bundle {
                 name: "core".to_string(),

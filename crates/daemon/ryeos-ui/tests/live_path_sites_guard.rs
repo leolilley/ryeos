@@ -394,7 +394,10 @@ fn every_shipped_route_names_its_project_path_as_a_plain_literal() {
     let root = ryeos_engine::test_support::workspace_root();
     let mut files = Vec::new();
     for bundle in std::fs::read_dir(root.join("bundles")).unwrap() {
-        route_files(&bundle.unwrap().path().join(".ai/node/routes"), &mut files);
+        route_files(
+            &bundle.unwrap().path().join(".ryeos/node/routes"),
+            &mut files,
+        );
     }
     assert!(files.len() > 20, "the sweep found {} routes", files.len());
     let mut interpolated = Vec::new();

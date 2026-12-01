@@ -18,10 +18,10 @@ const PROJECT_PATH =
 const RYEOSD_URL = process.env.RYEOSD_URL ?? "http://127.0.0.1:7400";
 const KEY_PATH =
   process.env.RYEOS_CLI_KEY_PATH ??
-  path.join(APP_ROOT, ".ai/node/operator/signing/private_key.pem");
+  path.join(APP_ROOT, ".ryeos/node/operator/signing/private_key.pem");
 const DAEMON_LOG = path.join(
   APP_ROOT,
-  ".ai/state/ryeosd-start.stderr.log",
+  ".ryeos/state/ryeosd-start.stderr.log",
 );
 const DEFAULT_OUTPUT_DIR = path.resolve(
   path.join(
@@ -59,7 +59,7 @@ const BUILTIN_MODELS = {
   zai_flash: {
     id: "glm-4.7-flash",
     directive_ref: "directive:test/latency/zai_flash",
-    fixture_path: ".ai/directives/test/latency/zai_flash.md",
+    fixture_path: ".ryeos/directives/test/latency/zai_flash.md",
   },
 };
 let externalModels = {};

@@ -20,7 +20,7 @@ async fn a_daemon_journals_its_starts_and_handled_exits() {
         .expect("the node starts again");
     harness.stop_gracefully().await.expect("final stop");
 
-    let node = NodeIdentity::load(&app_root.join(".ai/node/identity/private_key.pem"))
+    let node = NodeIdentity::load(&app_root.join(".ryeos/node/identity/private_key.pem"))
         .expect("load the node identity");
     let read = NodeJournal::for_app_root(&app_root, node)
         .read()

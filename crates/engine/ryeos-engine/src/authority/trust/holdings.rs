@@ -9,7 +9,7 @@
 //! because the retired key's private half may since have become public.
 //!
 //! ```text
-//! <app_root>/.ai/node/trust/holdings/<fingerprint>.yaml
+//! <app_root>/.ryeos/node/trust/holdings/<fingerprint>.yaml
 //! ```
 //!
 //! A retired signer whose record is missing, unreadable or not signed by the
@@ -35,7 +35,7 @@ pub const HOLDINGS_DIR: &str = "holdings";
 /// this admits well over two hundred thousand held files.
 pub const MAX_HOLDINGS_BYTES: u64 = 16 * 1024 * 1024;
 
-/// `<app_root>/.ai/node/trust/holdings`.
+/// `<app_root>/.ryeos/node/trust/holdings`.
 pub fn holdings_dir(app_root: &Path) -> PathBuf {
     app_root
         .join(crate::AI_DIR)

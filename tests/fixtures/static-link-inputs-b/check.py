@@ -21,10 +21,10 @@ import yaml
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 OVERLAY = HERE / "overlay"
-CONTRACT = Path(".ai/config/development/ryeos/static-link-inputs.yaml")
-INTENT = Path("bundles/environment-qualification/.ai/config/development/ryeos/static-link-contract-intent.yaml")
-POLICY = Path("bundles/environment-qualification/.ai/config/ryeos/environments/qualification/static-link-inputs.yaml")
-TOOL = Path(".ai/tools/ryeos/development/static-link-inputs/assemble.py")
+CONTRACT = Path(".ryeos/config/development/ryeos/static-link-inputs.yaml")
+INTENT = Path("bundles/environment-qualification/.ryeos/config/development/ryeos/static-link-contract-intent.yaml")
+POLICY = Path("bundles/environment-qualification/.ryeos/config/ryeos/environments/qualification/static-link-inputs.yaml")
+TOOL = Path(".ryeos/tools/ryeos/development/static-link-inputs/assemble.py")
 MEMBER = "usr/lib/x86_64-linux-gnu/libmcheck.a"
 MEMBER_DIGEST = "c735a6c71d4e69b0a069ff3430c8c5e0ffccc3b201854d792644506feaaec5f1"
 A_MANIFEST = "e16652fd10ff718182fe2b09fd8a4c913fc8c994baacf833e3e6a29a69750ebf"
@@ -131,7 +131,7 @@ def check(realization):
     expected["inputs"][MEMBER] = {"source": "/" + MEMBER, "bytes": 1360, "mode": 0o644,
                                    "sha256": MEMBER_DIGEST}
     require(b_contract == expected, "B contract changes more than its version and real member")
-    parser_path = REPO / ".ai/tools/ryeos/development/static-link-inputs/lib/inputs.py"
+    parser_path = REPO / ".ryeos/tools/ryeos/development/static-link-inputs/lib/inputs.py"
     spec = importlib.util.spec_from_file_location("static_input_contract", parser_path)
     parser = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(parser)
@@ -178,7 +178,7 @@ def check(realization):
         producer = load_module("static_input_producer_b_check", REPO / TOOL)
         verifier = load_module(
             "static_input_verifier_b_check",
-            REPO / "bundles/environment-qualification/.ai/tools/ryeos/environments/qualification/static-link-inputs.py")
+            REPO / "bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification/static-link-inputs.py")
         producer.SOURCE = realization
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)

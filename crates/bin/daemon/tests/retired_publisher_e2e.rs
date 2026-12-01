@@ -33,10 +33,10 @@ const HELD_BUNDLE: &str = "retiring-items";
 const SUCCESSOR_BUNDLE: &str = "successor-items";
 /// The item `HELD_BUNDLE` ships.
 const HELD_REF: &str = "knowledge:retiring/held/note";
-const HELD_PATH: &str = ".ai/knowledge/retiring/held/note.md";
+const HELD_PATH: &str = ".ryeos/knowledge/retiring/held/note.md";
 /// The item planted in the installed `HELD_BUNDLE` after retirement.
 const PLANTED_REF: &str = "knowledge:retiring/held/planted";
-const PLANTED_PATH: &str = ".ai/knowledge/retiring/held/planted.md";
+const PLANTED_PATH: &str = ".ryeos/knowledge/retiring/held/planted.md";
 
 /// The test publisher: pinned active, then retired.
 fn publisher_key() -> SigningKey {
@@ -107,7 +107,7 @@ fn bundle_source(
     let source = tempfile::tempdir().context("bundle source tempdir")?;
     lillux::tree_entry::test_support::set_mode(source.path(), 0o755)?;
     write_new_file(
-        &source.path().join(".ai/manifest.yaml"),
+        &source.path().join(".ryeos/manifest.yaml"),
         signed_manifest(key, name).as_bytes(),
         0o644,
     )?;
@@ -261,7 +261,7 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
         String::from_utf8_lossy(&installed.stdout),
         String::from_utf8_lossy(&installed.stderr)
     );
-    let bundle_root = app_root.join(".ai/bundles").join(HELD_BUNDLE);
+    let bundle_root = app_root.join(".ryeos/bundles").join(HELD_BUNDLE);
     let held_item = bundle_root.join(HELD_PATH);
     assert!(
         held_item.is_file(),
@@ -313,7 +313,7 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
     assert!(
         holdings
             .digests
-            .contains(&whole_file_digest(&bundle_root.join(".ai/manifest.yaml"))?),
+            .contains(&whole_file_digest(&bundle_root.join(".ryeos/manifest.yaml"))?),
         "the installed manifest is held"
     );
 
@@ -369,7 +369,7 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
     let successor_source = bundle_source(
         &publisher,
         SUCCESSOR_BUNDLE,
-        ".ai/knowledge/successor/items/note.md",
+        ".ryeos/knowledge/successor/items/note.md",
         "successor/items",
     )?;
     let refused = install(&h, SUCCESSOR_BUNDLE, successor_source.path()).await?;
@@ -384,12 +384,12 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
         "install names the retired signer refusal:\n{stderr}"
     );
     assert!(
-        !app_root.join(".ai/bundles").join(SUCCESSOR_BUNDLE).exists(),
+        !app_root.join(".ryeos/bundles").join(SUCCESSOR_BUNDLE).exists(),
         "the refused bundle was not installed"
     );
     assert!(
         !app_root
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{SUCCESSOR_BUNDLE}.yaml"))
             .exists(),
         "the refused bundle was not registered"

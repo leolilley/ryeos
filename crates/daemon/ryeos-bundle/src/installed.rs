@@ -24,7 +24,7 @@ pub struct RegisteredBundle {
 
 /// Planner inputs for validated registrations.
 ///
-/// For each, the bundle's `.ai/manifest.yaml` must be a regular, signed,
+/// For each, the bundle's `.ryeos/manifest.yaml` must be a regular, signed,
 /// trusted file whose `provides_kinds` equals the kinds the tree provides. A
 /// manifest signed by a retired signer loads only when it is content the node
 /// held when that signer was retired.
@@ -114,12 +114,12 @@ mod tests {
 
         fn write_bundle(&self, name: &str) -> RegisteredBundle {
             let bundle = self.root.join("bundles").join(name);
-            fs::create_dir_all(bundle.join(".ai")).unwrap();
+            fs::create_dir_all(bundle.join(".ryeos")).unwrap();
             let manifest = format!(
                 "name: {name}\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n"
             );
             let signed = lillux::signature::sign_content(&manifest, &self.key, "#", None);
-            fs::write(bundle.join(".ai/manifest.yaml"), signed).unwrap();
+            fs::write(bundle.join(".ryeos/manifest.yaml"), signed).unwrap();
             RegisteredBundle {
                 name: name.to_string(),
                 registration_path: self.root.join(format!("{name}.yaml")),
@@ -144,7 +144,7 @@ mod tests {
         let layout = Layout::new();
         let core = layout.write_bundle("core");
         fs::write(
-            core.bundle_root.join(".ai/manifest.yaml"),
+            core.bundle_root.join(".ryeos/manifest.yaml"),
             "name: core\nversion: '1.0'\nprovides_kinds: []\n",
         )
         .unwrap();
@@ -156,8 +156,8 @@ mod tests {
     fn a_symlinked_manifest_is_refused() {
         let layout = Layout::new();
         let core = layout.write_bundle("core");
-        let manifest = core.bundle_root.join(".ai/manifest.yaml");
-        let target = core.bundle_root.join(".ai/manifest-real.yaml");
+        let manifest = core.bundle_root.join(".ryeos/manifest.yaml");
+        let target = core.bundle_root.join(".ryeos/manifest-real.yaml");
         fs::rename(&manifest, &target).unwrap();
         lillux::tree_entry::test_support::make_symlink(&target, &manifest).unwrap();
         let error = plan_inputs_from_registrations(&[core], &layout.trust).unwrap_err();
@@ -168,7 +168,7 @@ mod tests {
     fn a_manifest_that_misdeclares_the_provided_kinds_is_refused() {
         let layout = Layout::new();
         let core = layout.write_bundle("core");
-        let schema_dir = core.bundle_root.join(".ai/node/engine/kinds/extra");
+        let schema_dir = core.bundle_root.join(".ryeos/node/engine/kinds/extra");
         fs::create_dir_all(&schema_dir).unwrap();
         fs::write(
             schema_dir.join("extra.kind-schema.yaml"),

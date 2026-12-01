@@ -1,7 +1,7 @@
 //! The only writer of the node signer registry.
 //!
-//! Records live in `<app_root>/.ai/node/trust/signers/<fingerprint>.yaml` and
-//! key events in `<app_root>/.ai/node/trust/events/`. Every file is signed
+//! Records live in `<app_root>/.ryeos/node/trust/signers/<fingerprint>.yaml` and
+//! key events in `<app_root>/.ryeos/node/trust/events/`. Every file is signed
 //! with the node key. A caller proves it holds the node state lock by passing
 //! it; nothing else in the process writes these directories.
 //!
@@ -12,7 +12,7 @@
 //!
 //! A step that retires a signer (`retire`, or `succeed` retiring the old key)
 //! first writes that signer's holdings record under
-//! `<app_root>/.ai/node/trust/holdings/`: the digests of everything it signed
+//! `<app_root>/.ryeos/node/trust/holdings/`: the digests of everything it signed
 //! that the node holds at that moment, which is all a retired key verifies
 //! from then on. The record is written before the retiring event, so a
 //! retirement whose holdings cannot be recorded is not made.
@@ -726,7 +726,7 @@ mod tests {
     fn node_setup() -> (tempfile::TempDir, SigningKey) {
         use base64::Engine as _;
         let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join(".ai/node/identity");
+        let dir = root.path().join(".ryeos/node/identity");
         std::fs::create_dir_all(&dir).unwrap();
         let node = lillux::crypto::create_signing_key(&dir.join("private_key.pem")).unwrap();
         let node_vk = node.verifying_key();
@@ -1117,7 +1117,7 @@ composed_value_contract:
         let body =
             serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle })).unwrap();
         write_fixture(
-            &root.join(".ai/node/bundles").join(format!("{name}.yaml")),
+            &root.join(".ryeos/node/bundles").join(format!("{name}.yaml")),
             lillux::signature::sign_content(&body, node, "#", None).as_bytes(),
         );
     }
@@ -1242,10 +1242,10 @@ composed_value_contract:
         .unwrap();
 
         let held = holdings_of(root.path(), &fp);
-        assert!(digests_of(&registered.join(".ai/items/one.yaml")).is_subset(&held));
+        assert!(digests_of(&registered.join(".ryeos/items/one.yaml")).is_subset(&held));
         for outside in [
-            stray.join(".ai/manifest.yaml"),
-            stray.join(".ai/items/one.yaml"),
+            stray.join(".ryeos/manifest.yaml"),
+            stray.join(".ryeos/items/one.yaml"),
             loose,
         ] {
             assert!(
@@ -1284,7 +1284,7 @@ composed_value_contract:
 
         let store = TrustStore::load_node_registry(root.path()).unwrap();
         assert!(store.is_retired(&old_fp));
-        let item = bundle.join(".ai/items/one.yaml");
+        let item = bundle.join(".ryeos/items/one.yaml");
         assert!(digests_of(&item).is_subset(&holdings_of(root.path(), &old_fp)));
         assert!(store.retired_holds(&old_fp, &whole_digest(&item)));
         let new_fp = ryeos_engine::trust::compute_fingerprint(&new.verifying_key());
@@ -1314,7 +1314,7 @@ composed_value_contract:
             },
         )
         .unwrap();
-        let item = whole_digest(&bundle.join(".ai/items/one.yaml"));
+        let item = whole_digest(&bundle.join(".ryeos/items/one.yaml"));
         let record = ryeos_engine::trust::holdings_dir(root.path()).join(format!("{fp}.yaml"));
         assert!(
             TrustStore::load_node_registry(root.path())

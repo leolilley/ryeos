@@ -33,7 +33,7 @@ const MAX_INPUT_BYTES: u64 = 256 * 1024;
     no_binary_name = true
 )]
 struct ExternalComposeArgs {
-    /// Binding id (the file stem under `.ai/node/external_execution/`).
+    /// Binding id (the file stem under `.ryeos/node/external_execution/`).
     #[arg(long)]
     id: String,
 
@@ -96,7 +96,7 @@ struct ExternalComposeArgs {
     #[arg(long)]
     limits: Option<PathBuf>,
 
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -372,7 +372,7 @@ mod tests {
         // that cannot be built never reaches the lock.
         let error = run_external_compose(&args, &console()).unwrap_err();
         assert!(format!("{error:#}").contains("settings"), "{error:#}");
-        assert!(!root.path().join(".ai/node/external_execution").exists());
+        assert!(!root.path().join(".ryeos/node/external_execution").exists());
         drop(held);
     }
 
@@ -515,7 +515,7 @@ mod tests {
     fn banner_names_the_generation_and_the_provision_command_without_a_secret() {
         let report = ComposeReport {
             id: "operator".into(),
-            path: PathBuf::from("/srv/node/.ai/node/external_execution/operator.yaml"),
+            path: PathBuf::from("/srv/node/.ryeos/node/external_execution/operator.yaml"),
             backend: "test-backend".into(),
             account: "acct".into(),
             capacity_group: "candidate-workers".into(),

@@ -483,7 +483,7 @@ fn preflight_verify_bundle_in_context_inner(
     let ai_dir = source_path.join(ryeos_engine::AI_DIR);
     validate_regular_tree(&ai_dir).with_context(|| {
         format!(
-            "preflight: source has an invalid .ai control tree at {}",
+            "preflight: source has an invalid .ryeos control tree at {}",
             source_path.display()
         )
     })?;
@@ -942,7 +942,7 @@ fn verify_manifest_signature_inner(
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             bail!(
-                "bundle '{}' has no regular signed .ai/manifest.yaml; installable bundles require a published manifest",
+                "bundle '{}' has no regular signed .ryeos/manifest.yaml; installable bundles require a published manifest",
                 expected_bundle_name.unwrap_or("<declared>")
             )
         }
@@ -1369,7 +1369,7 @@ fn collect_node_config_failures(
 
         if !matches!(section, "routes" | "commands") {
             failures.push(format!(
-                "{}: bundles may contribute only '.ai/node/engine/kinds', '.ai/node/routes', or '.ai/node/commands'; namespace '.ai/node/{}' is node-owned or unsupported",
+                "{}: bundles may contribute only '.ryeos/node/engine/kinds', '.ryeos/node/routes', or '.ryeos/node/commands'; namespace '.ryeos/node/{}' is node-owned or unsupported",
                 rel.display(),
                 section
             ));
@@ -1731,7 +1731,7 @@ mod tests {
     #[test]
     fn preflight_accepts_shipped_core_command_contracts() {
         let root =
-            ryeos_engine::test_support::workspace_root().join("bundles/core/.ai/node/commands");
+            ryeos_engine::test_support::workspace_root().join("bundles/core/.ryeos/node/commands");
         let mut checked = 0;
         for entry in std::fs::read_dir(&root).unwrap() {
             let path = entry.unwrap().path();
@@ -1750,7 +1750,7 @@ mod tests {
     #[test]
     fn preflight_uses_current_project_contract_for_shipped_remote_commands() {
         let root =
-            ryeos_engine::test_support::workspace_root().join("bundles/core/.ai/node/commands");
+            ryeos_engine::test_support::workspace_root().join("bundles/core/.ryeos/node/commands");
         for name in ["remote-execute", "remote-doctor"] {
             let path = root.join(format!("{name}.yaml"));
             let body: serde_json::Value =
@@ -1776,11 +1776,11 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
             .find(|p| {
-                p.join("bundles/core/.ai/node/commands/execute.yaml")
+                p.join("bundles/core/.ryeos/node/commands/execute.yaml")
                     .is_file()
             })
             .expect("workspace root")
-            .join("bundles/core/.ai/node/commands/execute.yaml");
+            .join("bundles/core/.ryeos/node/commands/execute.yaml");
         let raw = std::fs::read_to_string(&path).expect("read execute.yaml");
         let body: String = raw
             .lines()
@@ -1824,11 +1824,11 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
             .find(|p| {
-                p.join("bundles/core/.ai/node/commands/vault-set.yaml")
+                p.join("bundles/core/.ryeos/node/commands/vault-set.yaml")
                     .is_file()
             })
             .expect("workspace root")
-            .join("bundles/core/.ai/node/commands/vault-set.yaml");
+            .join("bundles/core/.ryeos/node/commands/vault-set.yaml");
         let raw = std::fs::read_to_string(&path).expect("read vault-set.yaml");
         let body: String = raw
             .lines()
@@ -1853,7 +1853,7 @@ mod tests {
         fn new(name: &str) -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let source = tmp.path().join(name);
-            let ai_dir = source.join(".ai");
+            let ai_dir = source.join(".ryeos");
             fs::create_dir_all(&ai_dir).unwrap();
             let signing_key = SigningKey::generate(&mut OsRng);
 

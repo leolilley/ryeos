@@ -1,7 +1,7 @@
 # Locked registry production qualification
 
 Canonical selection, checksum verification and local-registry assembly belong
-to `.ai/tools/ryeos/development/registry-production/lib/registry_inputs.py`.
+to `.ryeos/tools/ryeos/development/registry-production/lib/registry_inputs.py`.
 The signed offline Tool and explicit first-bootstrap HTTPS entry call that same
 implementation. Only the external entry owns curl/PyYAML, TLS/resolver and
 network dependencies; its transport tests remain beside it.
