@@ -1505,6 +1505,7 @@ mod tests {
                     ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                     ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
                     ryeos_node_runtime::node_policy::shipped_approval_ceiling_record(),
+                    ryeos_node_runtime::node_policy::shipped_candidate_integration_record(),
                     Arc::new(
                         ryeos_engine::history_policy::ResolvedNodeThreadHistoryPolicy::test_policy(
                         ),
@@ -1821,12 +1822,15 @@ mod tests {
         let (_tmp, _store_owner, mut state) = build_test_state();
         // Start the node 1 ms before the whole second one second ago, so the
         // start second is two whole seconds back while only one whole second
-        // has elapsed past the current second's start.
+        // has elapsed past the current second's start. The monotonic clock is
+        // read before the wall clock: any delay between the two reads then
+        // moves the derived start earlier, never across into the next second.
+        let monotonic = Instant::now();
         let wall = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let since_start = std::time::Duration::from_secs(1)
             + std::time::Duration::from_nanos(u64::from(wall.subsec_nanos()))
             + std::time::Duration::from_millis(1);
-        state.started_at = Instant::now()
+        state.started_at = monotonic
             .checked_sub(since_start)
             .expect("the clock reaches back two seconds");
         let start_second = (wall - since_start).as_secs();

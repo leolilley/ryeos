@@ -1099,6 +1099,7 @@ fn build_test_state() -> (
                 ryeos_node_runtime::node_policy::shipped_event_storage_record(),
                 ryeos_node_runtime::node_policy::shipped_thread_attachments_record(),
                 ryeos_node_runtime::node_policy::shipped_approval_ceiling_record(),
+                ryeos_node_runtime::node_policy::shipped_candidate_integration_record(),
                 Arc::new(
                     ryeos_engine::history_policy::ResolvedNodeThreadHistoryPolicy::test_policy(),
                 ),
@@ -1294,6 +1295,49 @@ async fn shared_recovery_dispatch_settles_only_the_unreconstructable_target() {
             .status,
         "created"
     );
+}
+
+#[tokio::test]
+async fn a_resume_whose_launch_record_names_no_covering_authority_settles_as_rebuild_failed() {
+    let (_tmpdir, _state_owner, state) = build_test_state();
+    let thread = "T-no-covering-authority";
+    state
+        .state_store
+        .create_thread_for_test(&thread_record(
+            thread,
+            None,
+            ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+        ))
+        .unwrap();
+    state.state_store.mark_thread_running(thread, None).unwrap();
+    // A launch record exists, but it names no covering authority to judge.
+    state
+        .state_store
+        .seed_launch_metadata(
+            thread,
+            &RuntimeLaunchMetadata::default()
+                .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::DirectItemExecutor)
+                .with_resume_context(projectless_resume()),
+        )
+        .unwrap();
+
+    super::dispatch_resume_intents(&state, vec![resume_intent(thread)])
+        .await
+        .unwrap();
+
+    let detail = state.state_store.get_thread(thread).unwrap().unwrap();
+    assert_eq!(detail.status, "failed");
+    let result = state
+        .state_store
+        .get_thread_result(thread)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        result.outcome_code.as_deref(),
+        Some(ryeos_executor::execution::runner::RESUME_REBUILD_FAILED)
+    );
+    super::ensure_recovery_targets_classified(&state, &BTreeSet::from([thread.to_string()]))
+        .unwrap();
 }
 
 #[tokio::test]
@@ -1775,6 +1819,242 @@ fn seed_waiting_follow_child(state: &AppState, follow_key: &str, parent: &str, c
 
     db.seed_launch_metadata(child, &pending_follow_child_metadata(parent))
         .unwrap();
+}
+
+// ── Why a launch-window member was tombstoned ───────────────────────────
+//
+// Real: the StateStore and its follow-waiter, child-link, stop and window
+// tables. Substituted: these states hold no spend ledger, so the shared-budget
+// refusal of a settled tip is judged by the test; every other fact the cause
+// reads is the durable one.
+
+/// Seed `parent` suspended on a `waiting` follow waiter whose slots name
+/// `children` in order, each a `created` detached root linked to `parent` as
+/// a follow child.
+fn seed_waiting_cohort(state: &AppState, follow_key: &str, parent: &str, children: &[&str]) {
+    let db = &state.state_store;
+    let sealed = ryeos_app::thread_lifecycle::SealedRootExecutionRequest::storage_test_fixture();
+    db.create_thread_for_test(&thread_record(
+        parent,
+        None,
+        ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+    ))
+    .unwrap();
+    db.reserve_follow(&ryeos_app::runtime_db::NewFollowWaiter {
+        follow_key: follow_key.to_string(),
+        parent_thread_id: parent.to_string(),
+        parent_chain_root_id: parent.to_string(),
+        follow_node: "n".to_string(),
+        graph_run_id: "g".to_string(),
+        step_count: 0,
+        frontier_id: None,
+        fanout: true,
+        expected_children: children.len() as u32,
+        child_project_authority: None,
+    })
+    .unwrap();
+    let spec_hash = ryeos_app::runtime_db::follow_child_spec_hash(
+        sealed.item_ref(),
+        &BTreeMap::new(),
+        &Vec::new(),
+        &serde_json::json!(null),
+        None,
+    )
+    .unwrap();
+    for (index, child) in children.iter().enumerate() {
+        db.create_thread_for_test(&thread_record(
+            child,
+            None,
+            ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+        ))
+        .unwrap();
+        db.set_follow_child(
+            follow_key,
+            index as u32,
+            sealed.item_ref(),
+            &spec_hash,
+            child,
+            child,
+            &sealed,
+        )
+        .unwrap();
+        db.record_child_link(parent, child, "follow").unwrap();
+    }
+    db.set_follow_parent_successor(follow_key, &format!("S-{parent}"))
+        .unwrap();
+    db.mark_follow_waiting(follow_key).unwrap();
+}
+
+/// Settle `thread_id` as a failed member, as a refused reservation does.
+fn fail_member(state: &AppState, thread_id: &str) {
+    state
+        .state_store
+        .finalize_thread(
+            thread_id,
+            &FinalizeThreadRecord {
+                status: "failed".to_string(),
+                outcome_code: Some("failed".to_string()),
+                result_json: None,
+                error_json: None,
+                artifacts: Vec::new(),
+                final_cost: None,
+                managed_envelope: None,
+                result_project_snapshot_hash: None,
+                result_workspace_output_capture_hash: None,
+            },
+        )
+        .unwrap();
+}
+
+/// The cause of `member`'s tombstone, with `refused` the only settled tip the
+/// shared execution budget refused.
+fn cause_with_refused(
+    state: &AppState,
+    member: &str,
+    refused: &'static str,
+) -> ryeos_app::cascade::TombstoneCause {
+    let thread = state.state_store.get_thread(member).unwrap().unwrap();
+    ryeos_app::cascade::tombstone_cause_with_refusal_judge(state, &thread, &|_, tip| {
+        Ok(tip.thread_id == refused)
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_member_whose_sibling_the_shared_budget_refused_is_budget_exhausted() {
+    let (_tmpdir, _state_owner, state) = build_test_state();
+    seed_waiting_cohort(
+        &state,
+        "wk-cause-refused",
+        "T-cause-parent",
+        &["T-cause-refused", "T-cause-member"],
+    );
+    fail_member(&state, "T-cause-refused");
+
+    assert_eq!(
+        cause_with_refused(&state, "T-cause-member", "T-cause-refused"),
+        ryeos_app::cascade::TombstoneCause::BudgetExhausted
+    );
+    // Without a ledger recording the refusal, the shipped judge proves no
+    // budget halt and keeps the ancestor-cancel cause.
+    let member = state
+        .state_store
+        .get_thread("T-cause-member")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        ryeos_app::cascade::tombstone_cause(&state, &member).unwrap(),
+        ryeos_app::cascade::TombstoneCause::AncestorCancelled
+    );
+}
+
+#[test]
+fn a_stopped_ancestor_keeps_the_ancestor_cancel_cause_over_a_refused_sibling() {
+    let (_tmpdir, _state_owner, state) = build_test_state();
+    seed_waiting_cohort(
+        &state,
+        "wk-cause-stopped",
+        "T-stop-parent",
+        &["T-stop-refused", "T-stop-member"],
+    );
+    fail_member(&state, "T-stop-refused");
+    state
+        .state_store
+        .request_thread_stop(
+            "T-stop-parent",
+            ryeos_app::state_store::StopIntent::Cancel,
+            ryeos_app::state_store::StopOrigin::Explicit,
+        )
+        .unwrap();
+
+    assert_eq!(
+        cause_with_refused(&state, "T-stop-member", "T-stop-refused"),
+        ryeos_app::cascade::TombstoneCause::AncestorCancelled
+    );
+}
+
+#[test]
+fn a_member_with_no_refused_sibling_is_ancestor_cancelled() {
+    let (_tmpdir, _state_owner, state) = build_test_state();
+    seed_waiting_cohort(
+        &state,
+        "wk-cause-none",
+        "T-none-parent",
+        &["T-none-failed", "T-none-member", "T-none-queued"],
+    );
+    // A sibling failed for another reason, and one never settled.
+    fail_member(&state, "T-none-failed");
+
+    assert_eq!(
+        cause_with_refused(&state, "T-none-member", "T-not-a-sibling"),
+        ryeos_app::cascade::TombstoneCause::AncestorCancelled
+    );
+    // The member's own refusal is not a sibling's.
+    fail_member(&state, "T-none-queued");
+    assert_eq!(
+        cause_with_refused(&state, "T-none-queued", "T-none-queued"),
+        ryeos_app::cascade::TombstoneCause::AncestorCancelled
+    );
+}
+
+/// A member tombstoned by a budget halt while its launch claim was live is
+/// left alone by unowned settlement and finalized by its launcher, under that
+/// claim, as budget exhausted.
+#[test]
+fn a_claimed_member_of_a_halted_window_is_finalized_budget_exhausted_by_its_launcher() {
+    let (_tmpdir, _state_owner, state) = build_test_state();
+    let db = &state.state_store;
+    let member = "T-claimed-member";
+    seed_waiting_cohort(
+        &state,
+        "wk-claimed",
+        "T-claimed-parent",
+        &["T-claimed-refused", member],
+    );
+    db.launch_window_enqueue(
+        member,
+        "follow:wk-claimed",
+        1,
+        None,
+        lillux::time::timestamp_millis(),
+    )
+    .unwrap();
+    db.claim_thread_launch(member, "claim-member", "test-generation")
+        .unwrap();
+    assert_eq!(
+        db.launch_window_cancel_members(&[member.to_string()], lillux::time::timestamp_millis())
+            .unwrap(),
+        vec![member.to_string()]
+    );
+    fail_member(&state, "T-claimed-refused");
+
+    // Unowned settlement never finalizes a row whose launch claim is live.
+    assert_eq!(
+        ryeos_app::cascade::settle_tombstoned_member(&state, member).unwrap(),
+        None
+    );
+    assert_eq!(db.get_thread(member).unwrap().unwrap().status, "created");
+    assert!(db.launch_window_is_cancelled(member).unwrap());
+
+    // The launcher's decision: the cause read back, then its own finalize.
+    let cause = cause_with_refused(&state, member, "T-claimed-refused");
+    assert_eq!(cause, ryeos_app::cascade::TombstoneCause::BudgetExhausted);
+    let owner = db.get_launch_claim(member).unwrap().unwrap().claimed_by;
+    ryeos_app::cascade::finalize_tombstoned_launch(&state, member, &owner, cause).unwrap();
+
+    assert_eq!(db.get_thread(member).unwrap().unwrap().status, "cancelled");
+    let result = db.get_thread_result(member).unwrap().unwrap();
+    assert_eq!(
+        result.outcome_code.as_deref(),
+        Some(ryeos_app::cascade::BUDGET_EXHAUSTED_OUTCOME_CODE)
+    );
+    let failure: ryeos_runtime::RuntimeFailure =
+        serde_json::from_value(result.error.expect("typed failure")).unwrap();
+    assert_eq!(
+        failure.code,
+        ryeos_app::cascade::BUDGET_EXHAUSTED_OUTCOME_CODE
+    );
+    assert_eq!(failure.diagnostic_locator.thread_id, member);
 }
 
 /// The complete pre-launch authority of a fresh detached follow child under
@@ -3301,13 +3581,17 @@ fn seed_session_with_live_worker(
     foreign_namespace: bool,
 ) -> LiveWorkerProcess {
     seed_dedicated_session_root(state, thread_id, project);
-    let mut command = std::process::Command::new("sleep");
-    command
-        .arg("30")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let mut child = lillux::child_group::spawn_in_own_group(&mut command).unwrap();
+    let mut child =
+        lillux::child_group::spawn_in_own_group(lillux::child_group::GroupChildRequest {
+            program: "sleep".into(),
+            args: vec!["30".into()],
+            env: vec![("PATH".into(), std::env::var_os("PATH").unwrap_or_default())],
+            cwd: std::env::temp_dir(),
+            stdin: lillux::child_group::GroupChildStdio::Null,
+            stdout: lillux::child_group::GroupChildStdio::Null,
+            stderr: lillux::child_group::GroupChildStdio::Null,
+        })
+        .unwrap();
     let pid = child.id();
     let mut identity = ryeos_app::process::capture_execution_process_identity(
         i64::from(pid),

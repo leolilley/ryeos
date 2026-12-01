@@ -1308,16 +1308,19 @@ async fn a_node_crosses_a_runtime_epoch_cut_and_an_operational_schema_cut_togeth
     Ok(())
 }
 
-/// X-61's epoch cut (149 to 150) through the real CLI: a node that ran a
-/// thread under epoch 149 is reset, the old thread is gone, and GC passes
+/// The epoch cut through the real CLI: a node that ran a thread under the
+/// predecessor epoch is reset, the old thread is gone, and GC passes
 /// online (`ryeos maintenance gc`) and offline (`ryeosd run-service`) over
 /// what remains, so no history walker meets the superseded thread snapshot,
 /// worker restore or launch capsule schemas. Reaching the old thread again
-/// answers not found.
+/// answers not found. It was written for the control-directory cut (149 to
+/// 150); the same reset path serves every later cut, so the build only has
+/// to include that cut.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> Result<()> {
     let (mut h, _fixture) = DaemonHarness::start_fast_core_only_prepared().await?;
-    // A real thread under epoch 149: a core tool launched and run to its end.
+    // A real thread under the predecessor epoch: a core tool launched and run
+    // to its end.
     let (status, body) = h
         .post_json(
             "/execute/launch",
@@ -1364,8 +1367,8 @@ async fn the_control_directory_epoch_cut_resets_old_threads_and_gc_passes() -> R
     let runtime = runtime_dir(&h);
     let current_epoch = ryeos_app::runtime_db::RuntimeDb::current_operator_schema_epoch();
     anyhow::ensure!(
-        current_epoch == 150,
-        "this cut moves the runtime epoch to 150"
+        current_epoch >= 150,
+        "the build includes the control-directory cut (150)"
     );
     stamp_predecessor(
         &runtime.join("runtime.sqlite3"),
