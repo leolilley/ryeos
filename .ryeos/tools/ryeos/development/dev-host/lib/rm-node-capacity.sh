@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T05:42:35Z:b42b66304bfd8593e9996104c98647e3fd3bd32331da97c43e0370f8bca590ec:keHYnI9jZ/EfXfnDI4nxFylqFwMFnsLgSW7YrCO/5rBecXm7bIlnwSE0fK16S/A1YSRQ0R+zfuRcNJGR8ZvbAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T06:56:17Z:faa2f75eda462100042eefb087d4677529209cf4ad67739e715c05a21166732b:D+TYkcWHbJIN2qXcgNwZMtPVMJAqR0r0E7cQWFYGVn3g0ESk4NAKu1CRz1G/AwVrCJPCZ3VBjPr8dGIqktybAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -41,6 +41,8 @@ done
 [[ -n $node_root ]] || { echo "rm-node-capacity: --node-root DIR is required: the directory that holds each track's folder" >&2; exit 2; }
 [[ $node_root == /* && $node_root != / && -d $node_root && -O $node_root ]] || { echo "rm-node-capacity: --node-root must be an existing absolute directory owned by you, got $node_root" >&2; exit 2; }
 node_root="${node_root%/}"
+root_mode="$(stat -c %a -- "$node_root")"
+(( (8#$root_mode & 8#022) == 0 )) || { echo "rm-node-capacity: --node-root must not be writable by group or others (mode $root_mode): $node_root" >&2; exit 2; }
 [[ $below =~ ^[0-9]+$ ]] || { echo "rm-node-capacity: --below must be a whole number" >&2; exit 2; }
 base="$node_root/$track"
 app_root="$base/app"

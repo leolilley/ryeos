@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T05:42:35Z:5cf3ee3875ea2618537598d002ec06b333b939f995d8cc26777a94fecec4a328:W8gb9Zda/INrCRyfADt6JXBMQuxIujSwowXZP4Of4TGAJ0hJjKaLt+6ZBmyGBbiwzMxZd2n3GmHqHRq0QPhAAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T06:56:17Z:0ac6e72167c5b925b9f72c0b83dd6137e37f3aa93c30d56bae16dac0f7fcb8b6:3LgGaIcOBJwuiG+eV3iFnw81+IEK3ymBY6tVQYt0Zo+uMqaRlliioQbvJC33QC4T8GWPS4VcxOjQC3hqhgDWDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -93,6 +93,11 @@ done
 refused "up with a relative fetch" RM_NODE_FETCH env RM_NODE_FETCH=fetch.sh "${up_base[@]}" --node-root "$r" --node-table "$t"
 refused "up with a group-writable fetch" RM_NODE_FETCH env RM_NODE_FETCH="$gw" "${up_base[@]}" --node-root "$r" --node-table "$t"
 refused "up with a fetch not yours" RM_NODE_FETCH env RM_NODE_FETCH=/bin/true "${up_base[@]}" --node-root "$r" --node-table "$t"
+gr="$w/group-root"; mkdir -m 0775 "$gr"; chmod 0775 "$gr"
+refused "up with a group-writable root" --node-root "${up[@]}" --node-root "$gr" --node-table "$t"
+refused "down with a group-writable root" --node-root "${down[@]}" --node-root "$gr" --node-table "$t"
+refused "capacity with a group-writable root" --node-root "$here/rm-node-capacity.sh" t-ok --node-root "$gr"
+[[ -z "$(ls -A "$gr")" ]] || { echo "FAIL a refused helper touched the group-writable root"; fail=1; }
 [[ -z "$(ls -A "$r")" ]] || { echo "FAIL a refused helper touched the node root"; fail=1; }
 
 [[ $fail == 0 ]] && echo "test-rm-node-table: ok" || exit 1

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T05:42:35Z:5a3682860344053b6e181818338fbaab789714f54f1c963efd04059da5b513c7:fOpL3PRDTP9jdgFsFxSbkmDsqwQSJXYjtEWXE1erZyulqtVceglc7qwNVg3fX9aDE1R3juYtwfZts7zoD7l9CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T06:56:17Z:3b4bbbb04e7dbb41b174a4b41fcc048fafc7559a585d780df24fb31cdd694262:DDHhSuhIgL8xndyk9KTLZMR+i2BfdwAYnGjUXGIymrbs/sY5DwhGp+hFf7c82gsu05FreloWNPLgv8AtQNVPAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -46,6 +46,8 @@ done
 [[ -n $node_root ]] || { echo "rm-node-down: --node-root DIR is required: the directory that holds each track's folder" >&2; exit 2; }
 [[ $node_root == /* && $node_root != / && -d $node_root && -O $node_root ]] || { echo "rm-node-down: --node-root must be an existing absolute directory owned by you, got $node_root" >&2; exit 2; }
 node_root="${node_root%/}"
+root_mode="$(stat -c %a -- "$node_root")"
+(( (8#$root_mode & 8#022) == 0 )) || { echo "rm-node-down: --node-root must not be writable by group or others (mode $root_mode): $node_root" >&2; exit 2; }
 
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=rm-node-table.sh

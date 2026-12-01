@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T05:42:35Z:86c861c8185dfbe1ea991c0ca7785842b129baa30f3752b3c76f0d2a0271d8db:MXtrIZ569muZWUkP7qQomeusryiXMYDW8BMgPXs3GQDHhky0zKLhHod9ikF9JDaaVdL2D0a7QB29AETKtVqZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T06:56:17Z:6bd98c8749f6f28ec1002f0ad336d180f13919f0cfaf43cf67c365336e16bf4a:RxC8Mcd0VM1z2n+AvEz/632aDCRbfUnjJxI+sT2vON1DS7c2oYZGiS0kXoGHEV6nCzrX06etULoHjLEQrt/tDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -65,6 +65,8 @@ done
 [[ -n $node_root ]] || { echo "rm-node-up: --node-root DIR is required: the directory that holds each track's folder" >&2; exit 2; }
 [[ $node_root == /* && $node_root != / && -d $node_root && -O $node_root ]] || { echo "rm-node-up: --node-root must be an existing absolute directory owned by you, got $node_root" >&2; exit 2; }
 node_root="${node_root%/}"
+root_mode="$(stat -c %a -- "$node_root")"
+(( (8#$root_mode & 8#022) == 0 )) || { echo "rm-node-up: --node-root must not be writable by group or others (mode $root_mode): $node_root" >&2; exit 2; }
 (( memory <= 1073741824 && processes <= 512 )) || { echo "rm-node-up: ceilings above 1 GiB / 512 processes are refused; the machine is shared" >&2; exit 2; }
 
 here="$(cd "$(dirname "$0")" && pwd)"
