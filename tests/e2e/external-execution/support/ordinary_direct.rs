@@ -168,7 +168,7 @@ pub fn install_before_start(
     });
     let settings_digest = lillux::sha256_hex(lillux::canonical_json(&settings)?.as_bytes());
     write_signed_new(
-        &state_path.join(format!(".ai/node/external_execution/{BINDING_ID}.yaml")),
+        &state_path.join(format!(".ryeos/node/external_execution/{BINDING_ID}.yaml")),
         &json!({
             "kind":"node", "schema":17,
             "protocol":ryeos_state::external_execution::admission::PROTOCOL,
@@ -254,7 +254,7 @@ pub fn write_recorded_consumer(
 ) -> Result<()> {
     write_consumer_with_effects(project, fixture, captured, ConsumerEffects::Recorded)?;
     write_signed_new(
-        &project.join(".ai/graphs/fixtures/ordinary-direct/recorded.yaml"),
+        &project.join(".ryeos/graphs/fixtures/ordinary-direct/recorded.yaml"),
         &recorded_graph_definition(),
         &fixture.publisher,
     )
@@ -280,14 +280,14 @@ fn write_consumer_with_effects(
     // Scope this override to the consumer, before its public snapshot capture;
     // neither producer defaults nor the protected endpoint ceiling change.
     write_signed_new(
-        &project.join(".ai/config/execution/execution.yaml"),
+        &project.join(".ryeos/config/execution/execution.yaml"),
         &ordinary_execution_policy(),
         &fixture.publisher,
     )?;
     // Source policy belongs to the signed executor chain, not its root caller.
     // The resolver projects this policy onto the root Tool's source entry.
     write_signed_new(
-        &project.join(".ai/tools/fixtures/ordinary-direct/runtime.yaml"),
+        &project.join(".ryeos/tools/fixtures/ordinary-direct/runtime.yaml"),
         &json!({
             "category":"fixtures/ordinary-direct","name":"runtime","version":"1.0.0",
             "description":"Ordinary exact realization interpreter fixture",
@@ -303,7 +303,7 @@ fn write_consumer_with_effects(
         &fixture.publisher,
     )?;
     write_signed_new(
-        &project.join(".ai/tools/fixtures/ordinary-direct/run.yaml"),
+        &project.join(".ryeos/tools/fixtures/ordinary-direct/run.yaml"),
         &json!({
             "category":"fixtures/ordinary-direct","name":"run","version":"1.0.0",
             "description":"Public direct placement admission fixture",

@@ -31,7 +31,7 @@ fn write_public_bundle_source_with_auth(
         )
     };
     let src = tempfile::tempdir().expect("src tempdir");
-    let routes = src.path().join(".ai/node/routes/public");
+    let routes = src.path().join(".ryeos/node/routes/public");
     std::fs::create_dir_all(&routes).unwrap();
     let route = format!(
         "id: public/front\npath: /front\nmethods:\n  - GET\nauth: {auth}\nlimits:\n  body_bytes_max: 0\nresponse:\n  mode: static\n  status: 200\n  content_type: \"text/plain; charset=utf-8\"\n  body_b64: {}\npublic: true\n",
@@ -41,7 +41,7 @@ fn write_public_bundle_source_with_auth(
     let manifest = format!(
         "name: {BUNDLE}\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds:\n  - config\nuses_kinds: []\n"
     );
-    std::fs::write(src.path().join(".ai/manifest.yaml"), sign(&manifest)).unwrap();
+    std::fs::write(src.path().join(".ryeos/manifest.yaml"), sign(&manifest)).unwrap();
     src
 }
 
@@ -75,13 +75,17 @@ async fn a_bundle_with_a_public_route_the_policy_does_not_name_is_refused() {
     assert!(
         !harness
             .app_root
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{BUNDLE}.yaml"))
             .exists(),
         "a refused install registered the bundle"
     );
     assert!(
-        !harness.app_root.join(".ai/bundles").join(BUNDLE).exists(),
+        !harness
+            .app_root
+            .join(".ryeos/bundles")
+            .join(BUNDLE)
+            .exists(),
         "a refused install left the bundle in the bundle root"
     );
 }
@@ -116,7 +120,7 @@ async fn a_bundle_whose_public_route_is_keyed_is_refused_by_name() {
     assert!(
         !harness
             .app_root
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{BUNDLE}.yaml"))
             .exists(),
         "a refused install registered the bundle"

@@ -669,8 +669,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
 
         let reader = BundleRegistryReadLock::acquire(root.path()).unwrap();
-        assert!(root.path().join(".ai/.bundles.lock").is_file());
-        assert!(!root.path().join(".ai/bundles").exists());
+        assert!(root.path().join(".ryeos/.bundles.lock").is_file());
+        assert!(!root.path().join(".ryeos/bundles").exists());
         drop(reader);
 
         drop(BundleRegistryMutationLock::acquire(root.path()).unwrap());
@@ -681,8 +681,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let key = SigningKey::generate(&mut OsRng);
         let tx = BundleTransaction::acquire(root.path(), "demo").unwrap();
-        let staging = root.path().join(".ai/bundles/.demo.staging");
-        std::fs::create_dir_all(staging.join(".ai")).unwrap();
+        let staging = root.path().join(".ryeos/bundles/.demo.staging");
+        std::fs::create_dir_all(staging.join(".ryeos")).unwrap();
         let registration = serde_json::json!({ "kind": "node", "path": tx.target() });
         tx.begin_present(BundleOperation::Install, &staging, registration)
             .unwrap();
@@ -694,7 +694,7 @@ mod tests {
             reconcile_all_bundle_transactions(root.path(), &key).unwrap(),
             vec!["demo"]
         );
-        assert!(root.path().join(".ai/node/bundles/demo.yaml").is_file());
+        assert!(root.path().join(".ryeos/node/bundles/demo.yaml").is_file());
     }
 
     /// A node with a native bundle `base` and a laned bundle `pulled` whose
@@ -706,9 +706,9 @@ mod tests {
         ryeos_node_runtime::identity::NodeIdentity,
         ryeos_engine::trust::TrustStore,
     ) {
-        std::fs::create_dir_all(root.join(".ai/node/identity")).unwrap();
+        std::fs::create_dir_all(root.join(".ryeos/node/identity")).unwrap();
         let identity = ryeos_node_runtime::identity::NodeIdentity::create(
-            &root.join(".ai/node/identity/private_key.pem"),
+            &root.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
@@ -718,7 +718,7 @@ mod tests {
                 label: None,
             },
         ]);
-        let registrations = root.join(".ai/node/bundles");
+        let registrations = root.join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         let lane = ryeos_engine::trust::BundleLane::publication(
             "a".repeat(64),
@@ -727,7 +727,7 @@ mod tests {
             "1.0.0",
         );
         for (name, lane) in [("base", None), ("pulled", Some(lane))] {
-            let dir = root.join(".ai/bundles").join(name);
+            let dir = root.join(".ryeos/bundles").join(name);
             std::fs::create_dir_all(&dir).unwrap();
             let mut body = serde_json::json!({ "kind": "node", "path": dir });
             if let Some(lane) = lane {

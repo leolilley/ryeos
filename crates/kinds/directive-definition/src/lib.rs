@@ -3395,7 +3395,7 @@ mod shipped_provider_config_tests {
     #[test]
     fn deepseek_config_deserializes_and_validates_for_every_shipped_model() {
         let value: serde_json::Value = serde_yaml::from_str(include_str!(
-            "../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/deepseek.yaml"
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/deepseek.yaml"
         ))
         .expect("shipped DeepSeek provider YAML");
         let provider: ProviderConfig =
@@ -3416,21 +3416,21 @@ mod shipped_provider_config_tests {
                 .expect("shipped provider config")
         };
         let deepseek = load(include_str!(
-            "../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/deepseek.yaml"
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/deepseek.yaml"
         ));
         assert_eq!(
             deepseek.effective_request_url("deepseek-v4-pro").as_deref(),
             Some("https://api.deepseek.com/chat/completions")
         );
         let anthropic = load(include_str!(
-            "../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/anthropic.yaml"
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/anthropic.yaml"
         ));
         assert_eq!(
             anthropic.effective_request_url("claude-x").as_deref(),
             Some("https://api.anthropic.com/v1/messages")
         );
         let google = load(include_str!(
-            "../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/google.yaml"
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/google.yaml"
         ));
         assert_eq!(
             google.effective_request_url("gemini-x").as_deref(),
@@ -3443,7 +3443,7 @@ mod shipped_provider_config_tests {
     #[test]
     fn admitted_local_worker_is_recorded_only_until_qualification_exists() {
         let value: serde_json::Value = serde_yaml::from_str(include_str!(
-            "../../../../bundles/local-inference/.ai/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-4096.yaml"
+            "../../../../bundles/local-inference/.ryeos/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-4096.yaml"
         ))
         .expect("shipped local worker provider YAML");
         let provider: ProviderConfig =
@@ -3471,57 +3471,60 @@ mod shipped_model_binding_tests {
     const BINDINGS: &[(&str, &str)] = &[
         (
             "general",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/general.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/general.md"),
         ),
         (
             "fast",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/fast.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/fast.md"),
         ),
         (
             "high",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/high.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/high.md"),
         ),
         (
             "orchestrator",
             include_str!(
-                "../../../../bundles/directive/.ai/directives/ryeos/models/orchestrator.md"
+                "../../../../bundles/directive/.ryeos/directives/ryeos/models/orchestrator.md"
             ),
         ),
         (
             "max",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/max.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/max.md"),
         ),
         (
             "code",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/code.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/code.md"),
         ),
         (
             "code_max",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/code_max.md"),
+            include_str!(
+                "../../../../bundles/directive/.ryeos/directives/ryeos/models/code_max.md"
+            ),
         ),
         (
             "cheap",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/cheap.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/cheap.md"),
         ),
         (
             "free",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/free.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/free.md"),
         ),
         (
             "vision",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/vision.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/vision.md"),
         ),
         (
             "vision_fast",
             include_str!(
-                "../../../../bundles/directive/.ai/directives/ryeos/models/vision_fast.md"
+                "../../../../bundles/directive/.ryeos/directives/ryeos/models/vision_fast.md"
             ),
         ),
     ];
     const OPS_BASE: &str =
-        include_str!("../../../../bundles/directive/.ai/directives/ryeos/ops/base.md");
-    const ROUTING: &str =
-        include_str!("../../../../bundles/directive/.ai/config/ryeos-runtime/model_routing.yaml");
+        include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/ops/base.md");
+    const ROUTING: &str = include_str!(
+        "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model_routing.yaml"
+    );
     const DEFAULT_TIER: &str = "general";
 
     /// The frontmatter mapping of a signed directive document.
@@ -3604,7 +3607,7 @@ mod shipped_model_binding_tests {
             config_item(
                 &config_id,
                 include_str!(
-                    "../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/zen.yaml"
+                    "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/zen.yaml"
                 ),
             ),
         )]);

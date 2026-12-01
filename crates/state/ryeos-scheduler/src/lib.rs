@@ -1,8 +1,8 @@
 //! ryeos-scheduler — internal timer module for ryeosd.
 //!
 //! Owns exactly one problem: *when to fire*. Schedule specs are signed
-//! node-config YAML at `.ai/node/schedules/`. Fire history is append-only
-//! JSONL at `.ai/state/schedules/`. The projection DB (`scheduler.sqlite3`)
+//! node-config YAML at `.ryeos/node/schedules/`. Fire history is append-only
+//! JSONL at `.ryeos/state/schedules/`. The projection DB (`scheduler.sqlite3`)
 //! is rebuildable from CAS.
 //!
 //! The scheduler receives everything it needs from the daemon through the
@@ -56,7 +56,7 @@ use tokio::sync::RwLock;
 /// The scheduler defines what it needs; the daemon satisfies the interface.
 /// Uses generic parameters (not `dyn`) for zero-cost abstraction.
 pub trait SchedulerContext: Send + Sync + 'static {
-    /// The app rootectory (`.ai` lives here).
+    /// The app rootectory (`.ryeos` lives here).
     fn app_root(&self) -> &Path;
 
     /// The scheduler projection database.

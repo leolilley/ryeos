@@ -482,7 +482,7 @@ impl OriginalPushedHeadRef {
 /// resume runs against the project version that was current at the
 /// time the checkpoint was written, NOT the current head of the
 /// working directory. See
-/// `.ai/knowledge/ryeos/future/native-resume-snapshot-pinning.md`.
+/// `.ryeos/knowledge/ryeos/future/native-resume-snapshot-pinning.md`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResumeContext {

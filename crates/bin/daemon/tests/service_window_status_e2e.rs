@@ -22,7 +22,7 @@ const CLEANUP_OCCUPANCY_MS: u64 = 60_000;
 const DRAIN_MARGIN_MS: u64 = 60_000;
 
 fn set_service_window(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
-    let path = state_path.join(".ai/node/policies/native_capacity.yaml");
+    let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
     let mut policy: serde_yaml::Value = serde_yaml::from_str(&body)?;

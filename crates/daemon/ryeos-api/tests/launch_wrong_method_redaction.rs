@@ -16,7 +16,7 @@ use ryeos_engine::route_raw::RawRouteSpec;
 
 const ROUTE_YAML: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../bundles/ryeos-ui/.ai/node/routes/ui/launch/launch.yaml"
+    "/../../../bundles/ryeos-ui/.ryeos/node/routes/ui/launch/launch.yaml"
 );
 
 const TOKEN: &str = "one-time-secret-token-9f3a";
