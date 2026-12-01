@@ -5554,9 +5554,10 @@ fn ui_first_party_publishers_check(
 }
 
 /// The `ui_first_party_publishers` row for a policy and the node's signer
-/// records: OK when every listed publisher is an active signer, a warning
-/// naming each one that is retired, revoked or unknown, and a warning when
-/// the list is empty.
+/// records: OK when every listed publisher is an active signer whose private
+/// half is not published; a warning naming each one that is retired, revoked
+/// or unknown, and each one whose private half is published; and a warning
+/// when the list is empty.
 fn first_party_publishers_row(
     policy: &ryeos_node_runtime::node_policy::sections::ui_program_authority::UiProgramAuthorityPolicy,
     records: &[ryeos_engine::trust::SignerRecord],
@@ -5590,24 +5591,37 @@ fn first_party_publishers_row(
             Some(serde_json::json!({ "fingerprint": fingerprint, "status": status }))
         })
         .collect();
-    if inactive.is_empty() {
-        check(
+    let known_public: Vec<&String> = policy
+        .first_party_publishers
+        .iter()
+        .filter(|fingerprint| KNOWN_PUBLIC_KEYS.contains(&fingerprint.as_str()))
+        .collect();
+    if inactive.is_empty() && known_public.is_empty() {
+        return check(
             NAME,
             OK,
             serde_json::json!({ "listed": policy.first_party_publishers.len() }),
-        )
-    } else {
-        check(
-            NAME,
-            WARN,
-            serde_json::json!({
-                "listed": policy.first_party_publishers.len(),
-                "inactive": inactive,
-                "note": "a listed publisher that is retired, revoked or untrusted gives its UI no node authority: its views open as a program's",
-                "fix": "replace the ui_program_authority section's first_party_publishers through a policy-generation replacement, listing the publisher's current active key",
-            }),
-        )
+        );
     }
+    let mut detail = serde_json::json!({ "listed": policy.first_party_publishers.len() });
+    let mut notes = Vec::new();
+    if !inactive.is_empty() {
+        detail["inactive"] = serde_json::json!(inactive);
+        notes.push(
+            "a listed publisher that is retired, revoked or untrusted gives its UI no node authority: every view it signed opens as a program's, including views of bundles installed before it was retired",
+        );
+    }
+    if !known_public.is_empty() {
+        detail["known_public"] = serde_json::json!(known_public);
+        notes.push(
+            "a listed publisher's private half is published, so anything signed with that key that an operator installs gets node UI authority",
+        );
+    }
+    detail["note"] = serde_json::json!(notes.join("; "));
+    detail["fix"] = serde_json::json!(
+        "replace the ui_program_authority section's first_party_publishers through a policy-generation replacement, listing only the publisher's current active key, never a key whose private half is published"
+    );
+    check(NAME, WARN, detail)
 }
 
 /// Doctor row `vault_names_without_ceiling`: the sealed vault names that the
@@ -7540,6 +7554,21 @@ mod tests {
         assert_eq!(
             first_party_publishers_row(&policy(Vec::new()), &records).status,
             WARN
+        );
+        let published = KNOWN_PUBLIC_KEYS[0].to_owned();
+        let row = first_party_publishers_row(
+            &policy(vec![records[0].fingerprint.clone(), published.clone()]),
+            &records,
+        );
+        assert_eq!(row.status, WARN);
+        assert_eq!(row.detail["known_public"], serde_json::json!([published]));
+        assert!(
+            row.detail["note"]
+                .as_str()
+                .unwrap()
+                .contains("private half is published"),
+            "{}",
+            row.detail
         );
     }
 
