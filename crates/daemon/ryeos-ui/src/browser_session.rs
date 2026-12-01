@@ -892,7 +892,6 @@ impl BrowserSessionStore {
             principal_id,
             granted_caps: ctx.granted_caps,
             user_principal_id: ctx.user_principal_id,
-            bound_key: ctx.bound_key,
             // Only a key-bound session keeps a recorded owner: its key is
             // re-checked live on every request, so the owner cannot outlive it.
             owner: if ctx.bound_key.is_some() {
@@ -900,6 +899,7 @@ impl BrowserSessionStore {
             } else {
                 None
             },
+            bound_key: ctx.bound_key,
             root_attachment_id: attachment_id.clone(),
             attachments: HashMap::from([(attachment_id, attachment.clone())]),
             pending_transfer_attachments: HashMap::new(),
