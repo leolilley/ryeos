@@ -4906,7 +4906,7 @@ mod tests {
             None,
             None,
             &Value::Null,
-            &["kept warning".to_string()],
+            &[],
         );
         state
             .state_store
@@ -4955,13 +4955,21 @@ mod tests {
             .terminal_envelope
             .as_ref()
             .expect("recovered waiter must carry a terminal envelope");
+        // A waiter stores the compact form of the child's terminal (child,
+        // status, the followed item's projected return, cost), never warnings or
+        // outputs. The recovered envelope must be exactly that form of the
+        // persisted canonical envelope, whole: what the finalize callback stores.
+        let expected = ryeos_runtime::envelope::encode_follow_terminal_envelope(
+            "T-Ccanon",
+            ryeos_runtime::envelope::RuntimeResultStatus::Completed,
+            json!({ "verdict": "rejected" }),
+            None,
+        )
+        .unwrap();
         assert_eq!(
-            env["success"],
-            json!(true),
-            "recovery degraded a canonical envelope: {env}"
+            env, &expected,
+            "recovery did not store the persisted canonical envelope's compact form"
         );
-        assert_eq!(env["child_thread_id"], json!("T-Ccanon"));
-        assert_eq!(env["result"], json!({ "verdict": "rejected" }));
     }
 
     #[test]
