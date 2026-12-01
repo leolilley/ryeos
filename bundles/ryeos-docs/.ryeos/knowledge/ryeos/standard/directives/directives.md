@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T22:48:38Z:f894aba2ea380ee207e61cdf291fc69ce73c3fc9ba2cb412bc04d59c927b3d4e:gEr4fDSX3XwaXonvx8c9Lb0kVSWu76H0YjrDPuF1uFsonKn0Q0u+lApy1qU2YjG2AxmwDHLLhl2CRLup2liACA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T06:29:48Z:ae9c024cc892ebe3eba14032469c7647a4918f29f834cfc149650104fd426151:NlLIRG/MHGVB95YE7akuZxctWVNHKzxbbuDbgsfYCBnGnG5S8B5rc+ffWRJM9Kh5THO6P6VcLXwSaNJizOjbDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, directives, workflows, prompts]
 version: "2.1.0"
@@ -536,4 +536,6 @@ corrections run out.
 
 A reply with no tool call and no text is retried silently unless the provider entry
 declares `empty_replies`: the runtime then takes a corrected turn, and fails with
-`empty_reply_retries_exhausted` when the corrections run out.
+`empty_reply_retries_exhausted` when the corrections run out, or with
+`empty_reply_repeated` when two empty replies in a row both recorded zero output
+tokens.

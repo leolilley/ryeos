@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:b9ecb0a416b096c0d67a9c7eea164d01b76fbb9462f72734b10a71381d19d0a1:hSfYUiet+fyydwzAxV8jtY5sC8r4v/n3xMUF0dqHj9Sf+2D9F486gsydNW69gQZR1xbbTP5vbbEmcQTjYf/DAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T06:29:48Z:26a56e63aa9b54b2b55521e7af16168a2cd6cc73d6f8156ddb1d53b9e93f04e9:+cEDO5r0PR3vkE4GGLaTPrcTGFa1wlX9kc3r8LZ2bY+BDjPyR4Q5Txv5oLmeAm80neBJvcX5lQLxMQ4HkG07DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/standard
@@ -441,6 +441,7 @@ whole. It is absent by default, and an entry without it behaves as before.
 empty_replies:
   max_consecutive: 2
   message: "Your last reply was empty. Call a tool or give your answer."
+  reasoning_only_message: "You reasoned but gave no answer. Call a tool or answer."
 ```
 
 A reply is empty when it has no tool call and no text beyond whitespace, and it
@@ -451,19 +452,29 @@ provider withheld is left as it is today, never nudged past), to a cancelled,
 interrupted or cut stream, or to a finish reason the runtime does not recognise.
 
 The runtime drops the empty reply from the conversation sent next, records the
-entry's `message` as a harness input of kind
+correction as a harness input of kind
 `empty_reply_turn_<turn>_streak_<n>` (the record names the turn it corrects, and
 readers show it as runtime-authored, never as a user message), and takes another
-turn. The dropped reply stays in the durable record with its reasoning parts. A
-reply that is not empty resets the streak. After `max_consecutive` corrections in
-a row, or when no turn is left, the run fails with `empty_reply_retries_exhausted`.
+turn. The correction is the entry's `reasoning_only_message` when the reply held
+reasoning and the entry declares one, and its `message` otherwise; both count
+toward one streak and one bound. The dropped reply stays in the durable record
+with its reasoning parts. The correction is sent until a later reply answers it;
+from then on it stays in the record but is left out of every later request, live
+and after a resume, decided by the input's recorded kind. A reply that is not
+empty resets the streak. After `max_consecutive` corrections in a row, or when no
+turn is left, the run fails with `empty_reply_retries_exhausted`. Two empty
+replies in a row that both recorded zero output tokens end the run earlier, with
+`empty_reply_repeated`: the run's model and a normal stop are the same for both,
+so another correction would get the same reply. A pair that differs is corrected
+as before.
 Each correction adds a run warning (`empty reply corrected: turn <turn>, <n> in a
 row`), so a run that succeeded after several nudges does not look clean. The
 streak resets, so the per-streak bound does not cap the empty replies in a whole
 run; the turn and spend limits do.
 
-Both fields are required: `max_consecutive` from 1 to 8, and a message of 1 to
-4096 bytes without control characters. A value of 0 or above 8 is refused when
+`max_consecutive` and `message` are required: `max_consecutive` from 1 to 8, and
+a message of 1 to 4096 bytes without control characters. `reasoning_only_message`
+is optional and bounded like `message`. A value of 0 or above 8 is refused when
 the config loads. The popped replies leave no digest, so with the policy active
 the idle loop guard does not see the corrected empty replies. The two settings
 are not coupled: a `max_consecutive` above 5 is looser than the idle guard's

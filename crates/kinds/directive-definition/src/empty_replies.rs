@@ -21,6 +21,10 @@ pub struct EmptyRepliesPolicy {
     pub max_consecutive: u32,
     /// The message sent to the model in place of the empty reply.
     pub message: String,
+    /// The message sent in place of a reply that held only reasoning. Absent:
+    /// such a reply gets `message`. Both count toward one bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_only_message: Option<String>,
 }
 
 impl EmptyRepliesPolicy {
@@ -30,16 +34,35 @@ impl EmptyRepliesPolicy {
                 "provider config{context}: empty_replies.max_consecutive must be 1-{EMPTY_REPLIES_MAX_CONSECUTIVE}"
             );
         }
-        if self.message.trim().is_empty()
-            || self.message.len() > EMPTY_REPLIES_MAX_MESSAGE_BYTES
-            || self.message.chars().any(char::is_control)
-        {
+        if !valid_message(&self.message) {
             bail!(
                 "provider config{context}: empty_replies.message must be 1-{EMPTY_REPLIES_MAX_MESSAGE_BYTES} bytes without control characters"
             );
         }
+        if let Some(message) = &self.reasoning_only_message
+            && !valid_message(message)
+        {
+            bail!(
+                "provider config{context}: empty_replies.reasoning_only_message must be 1-{EMPTY_REPLIES_MAX_MESSAGE_BYTES} bytes without control characters"
+            );
+        }
         Ok(())
     }
+
+    /// The correction for an empty reply: the reasoning-only message when the
+    /// reply held reasoning and one is declared, otherwise `message`.
+    pub fn message_for(&self, reasoning_only: bool) -> &str {
+        match &self.reasoning_only_message {
+            Some(message) if reasoning_only => message,
+            _ => &self.message,
+        }
+    }
+}
+
+fn valid_message(message: &str) -> bool {
+    !message.trim().is_empty()
+        && message.len() <= EMPTY_REPLIES_MAX_MESSAGE_BYTES
+        && !message.chars().any(char::is_control)
 }
 
 #[cfg(test)]
@@ -50,7 +73,38 @@ mod tests {
         EmptyRepliesPolicy {
             max_consecutive: 2,
             message: "Call a tool or give your answer.".to_string(),
+            reasoning_only_message: None,
         }
+    }
+
+    #[test]
+    fn the_reasoning_only_message_is_bounded_like_the_message() {
+        let mut p = policy();
+        for bad in [
+            String::new(),
+            "   ".to_string(),
+            "a".repeat(4097),
+            "a\u{7}b".to_string(),
+        ] {
+            p.reasoning_only_message = Some(bad);
+            let error = p.validate("").unwrap_err().to_string();
+            assert!(
+                error.contains("empty_replies.reasoning_only_message"),
+                "{error}"
+            );
+        }
+        p.reasoning_only_message = Some("You reasoned but gave no answer.".to_string());
+        assert!(p.validate("").is_ok());
+    }
+
+    #[test]
+    fn a_reasoning_only_reply_gets_its_own_message_when_one_is_declared() {
+        let mut p = policy();
+        assert_eq!(p.message_for(true), p.message);
+        assert_eq!(p.message_for(false), p.message);
+        p.reasoning_only_message = Some("You reasoned but gave no answer.".to_string());
+        assert_eq!(p.message_for(true), "You reasoned but gave no answer.");
+        assert_eq!(p.message_for(false), p.message);
     }
 
     #[test]

@@ -1258,6 +1258,16 @@ pub fn is_empty_reply(message: &ProviderMessage) -> bool {
     !message.has_tool_calls() && message.text().is_none_or(|text| text.trim().is_empty())
 }
 
+/// Whether an empty reply holds reasoning: the model thought and then gave
+/// nothing to act on.
+pub fn is_reasoning_only_reply(message: &ProviderMessage) -> bool {
+    is_empty_reply(message)
+        && message
+            .parts
+            .iter()
+            .any(|part| matches!(part, Part::Reasoning(_)))
+}
+
 /// Normalize a provider-specific finish reason string to a canonical enum.
 /// Case-insensitive: Gemini sends uppercase `"STOP"`, another provider sends
 /// lowercase `"end_turn"`, a third sends lowercase `"stop"`.

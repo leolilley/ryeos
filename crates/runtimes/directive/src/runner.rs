@@ -380,6 +380,10 @@ const MALFORMED_REPLY_ERROR_CODE: &str = "malformed_reply_retries_exhausted";
 /// Code that starts the failure text of a run whose empty replies the
 /// provider's signed policy could not correct.
 const EMPTY_REPLY_ERROR_CODE: &str = "empty_reply_retries_exhausted";
+/// Code that starts the failure text of a run whose empty replies repeated
+/// identically (zero output tokens, a normal stop, the run's one model) before
+/// the policy's bound was spent.
+const EMPTY_REPLY_REPEATED_CODE: &str = "empty_reply_repeated";
 /// The run ended because a signed finish check rejected the finish and its
 /// bound was spent.
 const FINISH_CHECK_EXHAUSTED_CODE: &str = "finish_check_retries_exhausted";
@@ -978,6 +982,15 @@ pub struct Runner {
     /// empty-reply correction applies only then: a content-filter, unknown or
     /// output-limit finish is a different condition and is never nudged past.
     last_reply_stopped: bool,
+    /// Whether the latest recorded reply recorded zero output tokens.
+    last_reply_zero_output: bool,
+    /// Whether the newest empty reply the run corrected recorded zero output
+    /// tokens: a second such empty in a row ends the run early.
+    last_empty_zero_output: bool,
+    /// Whether the conversation may carry an empty-reply correction no later
+    /// reply has answered. While it does, each turn rebuilds the conversation
+    /// through the record's fold, which leaves an answered correction out.
+    carried_empty_correction: bool,
     resume_disposition: ResumeDisposition,
     resume_active_provider_turn: Option<u32>,
     /// The provider turn a restart cut. Set on resume of an unfinished
@@ -2165,6 +2178,9 @@ impl Runner {
             finish_check_rejections: 0,
             notices_given: 0,
             last_reply_stopped: false,
+            last_reply_zero_output: false,
+            last_empty_zero_output: false,
+            carried_empty_correction: false,
             resume_disposition: ResumeDisposition::ContinueProvider,
             resume_active_provider_turn: None,
             restart_cut_turn: None,
@@ -2245,6 +2261,9 @@ impl Runner {
         let delegates_outstanding = resume.delegates_outstanding.clone();
         let delegate_notices_given = resume.delegate_notices_given;
         let last_final_stopped = resume.last_final_stopped;
+        let last_final_zero_output = resume.last_final_zero_output;
+        let last_corrected_empty_zero_output = resume.last_corrected_empty_zero_output;
+        let carried_empty_correction = resume.carried_empty_correction;
         let last_turn_coordinate = resume.last_turn_coordinate;
         let compaction_memo = resume.compaction.clone();
         let refused_code = resume.refused_code.clone();
@@ -2376,6 +2395,9 @@ impl Runner {
         runner.delegates_outstanding = delegates_outstanding;
         runner.delegate_notices_given = delegate_notices_given;
         runner.last_reply_stopped = last_final_stopped;
+        runner.last_reply_zero_output = last_final_zero_output;
+        runner.last_empty_zero_output = last_corrected_empty_zero_output;
+        runner.carried_empty_correction = carried_empty_correction;
         runner.return_nudge_sent = recovered_return_nudge_seen(
             &runner.messages,
             &runner.return_nudge,
@@ -2825,6 +2847,38 @@ impl Runner {
             truncated: false,
         });
         Ok(true)
+    }
+
+    /// Replace the conversation with the fold over the record, keeping the
+    /// system message, as a compaction does. Used while an empty-reply
+    /// correction is carried, so live and resumed conversations stay one fold.
+    async fn rebuild_conversation_from_record(&mut self) -> Result<(), String> {
+        let images = self
+            .provider_config
+            .image_input
+            .as_ref()
+            .and_then(|image_input| image_input.accepts.clone());
+        let rebuilt = crate::resume::load_resume_state(
+            &self.callback,
+            &self.thread_id,
+            crate::resume::CarryPolicy {
+                carry_turns: u32::MAX,
+                start_tokens: u64::MAX,
+                ceiling_tokens: u64::MAX,
+            },
+            crate::resume::ResumeMode::NativeSameThread,
+            images.as_ref(),
+        )
+        .await
+        .map_err(|error| format!("resume-critical conversation rebuild failed: {error:#}"))?;
+        let system = self
+            .messages
+            .first()
+            .filter(|message| message.role() == "system")
+            .cloned();
+        self.messages = system.into_iter().chain(rebuilt.messages).collect();
+        self.carried_empty_correction = rebuilt.carried_empty_correction;
+        Ok(())
     }
 
     /// Write the compaction record and make the conversation the fold over it.
@@ -3585,6 +3639,17 @@ impl Runner {
                             state = State::RecoveryRequired { error };
                             continue;
                         }
+                    }
+                    // While an empty-reply correction is carried, the turn's
+                    // conversation is the record's fold, which leaves out a
+                    // correction a later reply answered. Last, so every input
+                    // folded above is in the record.
+                    if self.resume_active_provider_turn.is_none()
+                        && self.carried_empty_correction
+                        && let Err(error) = self.rebuild_conversation_from_record().await
+                    {
+                        state = State::RecoveryRequired { error };
+                        continue;
                     }
                     State::CallingProvider
                 }
@@ -4720,6 +4785,8 @@ impl Runner {
                             self.last_reply_stopped = crate::directive::normalize_finish_reason(
                                 resp.finish_reason.as_deref(),
                             ) == FinishReason::Stop;
+                            self.last_reply_zero_output =
+                                token_counts.is_some_and(|(_, output)| output == 0);
                             self.messages.push(resp.message.clone());
                             if resp.message.has_tool_calls() {
                                 block_at_directive_recovery_test_cut(
@@ -5503,24 +5570,30 @@ impl Runner {
                                     max_consecutive = policy.max_consecutive,
                                     "provider reply is empty"
                                 );
-                                let outcome = if streak <= policy.max_consecutive
-                                    && self.can_start_another_turn()
-                                {
-                                    "corrected"
-                                } else {
-                                    "failed"
-                                };
+                                // Two empties in a row, both with zero output
+                                // tokens, from the run's one model and both
+                                // normal stops (only those reach here): another
+                                // correction would get the same nothing.
+                                let repeated = streak >= 2
+                                    && self.last_empty_zero_output
+                                    && self.last_reply_zero_output;
+                                let correct = !repeated
+                                    && streak <= policy.max_consecutive
+                                    && self.can_start_another_turn();
+                                let outcome = if correct { "corrected" } else { "failed" };
                                 self.observe_turn_incomplete(turn, "empty_reply", outcome, streak)
                                     .await;
-                                if streak <= policy.max_consecutive && self.can_start_another_turn()
-                                {
-                                    let input = ryeos_runtime::CognitionInput::text(
-                                        "harness",
-                                        &policy.message,
-                                    )
-                                    .with_kind(
-                                        ryeos_runtime::cognition::empty_reply_kind(turn, streak),
-                                    );
+                                if correct {
+                                    let message = policy
+                                        .message_for(crate::directive::is_reasoning_only_reply(
+                                            &msg,
+                                        ))
+                                        .to_string();
+                                    let input =
+                                        ryeos_runtime::CognitionInput::text("harness", &message)
+                                            .with_kind(ryeos_runtime::cognition::empty_reply_kind(
+                                                turn, streak,
+                                            ));
                                     if let Err(e) = self.callback.emit_cognition_input(&input).await
                                     {
                                         State::RecoveryRequired {
@@ -5530,12 +5603,20 @@ impl Runner {
                                         }
                                     } else {
                                         self.messages.pop();
-                                        self.messages.push(ProviderMessage::user(policy.message));
+                                        self.messages.push(ProviderMessage::user(message));
                                         self.consecutive_empty_replies = streak;
+                                        self.last_empty_zero_output = self.last_reply_zero_output;
+                                        self.carried_empty_correction = true;
                                         warnings.push(format!(
                                             "empty reply corrected: turn {turn}, {streak} in a row"
                                         ));
                                         State::CheckingLimits
+                                    }
+                                } else if repeated {
+                                    State::Errored {
+                                        error: format!(
+                                            "{EMPTY_REPLY_REPEATED_CODE}: turn {turn}: the provider's reply was empty with zero output tokens {streak} times in a row; another correction would get the same reply"
+                                        ),
                                     }
                                 } else {
                                     State::Errored {
@@ -11665,6 +11746,85 @@ mod tests {
 
     fn conversation_turns(runner: &Runner) -> usize {
         crate::loop_guards::digests_from_messages(&runner.messages).len()
+    }
+
+    /// The conversation a fresh process would resume from this record.
+    async fn resumed_messages(runner: &Runner) -> Vec<ProviderMessage> {
+        crate::resume::load_resume_state(
+            &runner.callback,
+            "T-test",
+            crate::resume::CarryPolicy {
+                carry_turns: u32::MAX,
+                start_tokens: u64::MAX,
+                ceiling_tokens: u64::MAX,
+            },
+            crate::resume::ResumeMode::NativeSameThread,
+            None,
+        )
+        .await
+        .unwrap()
+        .messages
+    }
+
+    /// The live conversation while an empty-reply correction is carried is
+    /// the same bytes a resume rebuilds, before the correction is answered
+    /// and after, when both leave it out.
+    #[tokio::test]
+    async fn a_carried_empty_correction_gives_the_same_conversation_live_and_resumed() {
+        let store = Arc::new(EventStore::default());
+        let mut runner = ledger_runner_with_policy(store.clone(), make_policy());
+        store.push_input(&ryeos_runtime::CognitionInput::text("launch", "THE TASK").pinned());
+        runner.messages.push(ProviderMessage::user("THE TASK"));
+        // Turn 1: an empty reply, corrected. The live run drops the reply and
+        // carries the correction.
+        store.push("cognition_in", json!({"turn": 1, "purpose": "turn"}));
+        store.push(
+            "cognition_out",
+            json!({
+                "turn": 1,
+                "parts": [{"type": "reasoning", "text": "thinking"}],
+                "finish": "stop",
+                "provider_accounting": {"replayed_from": "ab".repeat(32)},
+            }),
+        );
+        let correction = ryeos_runtime::CognitionInput::text("harness", "Answer or call.")
+            .with_kind(ryeos_runtime::cognition::empty_reply_kind(1, 1));
+        runner
+            .callback
+            .emit_cognition_input(&correction)
+            .await
+            .unwrap();
+        runner
+            .messages
+            .push(ProviderMessage::user("Answer or call."));
+        runner.carried_empty_correction = true;
+
+        let live = runner.messages.clone();
+        runner.rebuild_conversation_from_record().await.unwrap();
+        assert_eq!(runner.messages, live, "an unanswered correction is carried");
+        assert!(runner.carried_empty_correction);
+        assert_eq!(
+            serde_json::to_vec(&runner.messages).unwrap(),
+            serde_json::to_vec(&resumed_messages(&runner).await).unwrap()
+        );
+
+        // Turn 2 answers it: from now on neither the live run nor a resume
+        // carries the correction.
+        record_same_turn(&store, &mut runner, 2);
+        runner.rebuild_conversation_from_record().await.unwrap();
+        assert!(!runner.carried_empty_correction);
+        assert!(
+            runner
+                .messages
+                .iter()
+                .all(|message| message.text().is_none_or(|text| text != "Answer or call.")),
+            "{:?}",
+            runner.messages
+        );
+        assert_eq!(
+            serde_json::to_vec(&runner.messages).unwrap(),
+            serde_json::to_vec(&resumed_messages(&runner).await).unwrap()
+        );
     }
 
     #[tokio::test]

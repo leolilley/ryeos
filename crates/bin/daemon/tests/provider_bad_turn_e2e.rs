@@ -679,6 +679,137 @@ async fn an_empty_reply_is_corrected_and_the_next_reply_finishes() {
     assert!(record.contains("the real answer"), "{record}");
 }
 
+/// An empty reply with zero output tokens: reasoning only, a normal stop.
+fn zero_output_empty_step(repeat: u32) -> String {
+    format!(
+        "  - repeat: {repeat}\n    reasoning: \"EMPTY_REPLY_REASONING\"\n    usage: {{ prompt_tokens: 10, completion_tokens: 0 }}\n"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answered_empty_correction_is_left_out_of_later_requests() {
+    let script = format!(
+        "steps:\n{}  - tool_calls:\n      - {{ id: \"call_noop\", name: noop_noop, arguments: {{}} }}\n  - text: \"done\"\n",
+        empty_step(1)
+    );
+    let rig = start_rig(
+        &script,
+        RigOptions {
+            exec_yaml: Some(execution("")),
+            provider_top_extra: empty_policy(2),
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    let (thread_id, status) = run_to_terminal(&rig).await;
+    assert_eq!(status, "completed");
+
+    let bodies = rig.stub.request_bodies().await;
+    assert_eq!(bodies.len(), 3);
+    let second = bodies[1]["messages"].to_string();
+    assert!(
+        second.contains("Call a tool or give your answer."),
+        "the unanswered correction is sent: {second}"
+    );
+    let third = bodies[2]["messages"].to_string();
+    assert!(
+        !third.contains("Call a tool or give your answer."),
+        "the answered correction is not carried: {third}"
+    );
+    assert!(!third.contains("EMPTY_REPLY_REASONING"), "{third}");
+
+    // The correction stays in the signed record.
+    let events = chain_event_list(&rig.h, &thread_id).await;
+    assert_eq!(empty_reply_inputs(&events).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_zero_output_empties_in_a_row_end_typed_before_the_bound() {
+    let script = format!("steps:\n{}", zero_output_empty_step(5));
+    let rig = start_rig(
+        &script,
+        RigOptions {
+            exec_yaml: Some(execution("")),
+            provider_top_extra: empty_policy(4),
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    let (thread_id, status) = run_to_terminal(&rig).await;
+    assert_eq!(status, "failed");
+    assert_eq!(
+        rig.stub.requests().await.len(),
+        2,
+        "ended before the bound of 4"
+    );
+    let record = thread_record(&rig, &thread_id).await;
+    assert!(record.contains("empty_reply_repeated"), "{record}");
+    let events = chain_event_list(&rig.h, &thread_id).await;
+    assert_eq!(empty_reply_inputs(&events).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pair_of_empties_that_differ_is_still_corrected() {
+    // The first empty reports output tokens, the second none.
+    let script = format!(
+        "steps:\n{}{}  - text: \"the real answer\"\n",
+        empty_step(1),
+        zero_output_empty_step(1)
+    );
+    let rig = start_rig(
+        &script,
+        RigOptions {
+            exec_yaml: Some(execution("")),
+            provider_top_extra: empty_policy(4),
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    let (_thread_id, status) = run_to_terminal(&rig).await;
+    assert_eq!(status, "completed");
+    assert_eq!(rig.stub.requests().await.len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reasoning_only_reply_gets_the_policys_reasoning_message() {
+    let script = "steps:\n  - reasoning: \"EMPTY_REPLY_REASONING\"\n  - text: \"   \"\n  - text: \"the real answer\"\n";
+    let rig = start_rig(
+        script,
+        RigOptions {
+            exec_yaml: Some(execution("")),
+            provider_top_extra: format!(
+                "{}  reasoning_only_message: \"You reasoned but gave no answer.\"\n",
+                empty_policy(4)
+            ),
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    let (_thread_id, status) = run_to_terminal(&rig).await;
+    assert_eq!(status, "completed");
+    let bodies = rig.stub.request_bodies().await;
+    assert_eq!(bodies.len(), 3);
+    let second = bodies[1]["messages"].to_string();
+    assert!(
+        second.contains("You reasoned but gave no answer."),
+        "{second}"
+    );
+    assert!(
+        !second.contains("Call a tool or give your answer."),
+        "{second}"
+    );
+    // A whitespace reply holds no reasoning: it gets the policy's message.
+    let third = bodies[2]["messages"].to_string();
+    assert!(
+        third.contains("Call a tool or give your answer."),
+        "{third}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn exhausted_empty_corrections_fail_typed() {
     let script = format!("steps:\n{}", empty_step(5));

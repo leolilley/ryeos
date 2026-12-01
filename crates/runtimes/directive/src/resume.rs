@@ -73,6 +73,16 @@ pub struct ResumeState {
     /// Whether the newest final turn of this exact native thread ended at a
     /// normal stop finish.
     pub last_final_stopped: bool,
+    /// Whether the newest final turn of this exact native thread recorded zero
+    /// output tokens. Unknown usage is not zero.
+    pub last_final_zero_output: bool,
+    /// Whether the newest empty reply an empty-reply correction names recorded
+    /// zero output tokens.
+    pub last_corrected_empty_zero_output: bool,
+    /// Whether the conversation may still carry an empty-reply correction no
+    /// later reply has answered: the run rebuilds its conversation through the
+    /// fold until none is carried.
+    pub carried_empty_correction: bool,
     /// The latest frame recorded on the path: what the model was given besides
     /// the conversation. `None` when the path recorded none.
     pub frame: Option<CognitionFramePayload>,
@@ -383,6 +393,9 @@ pub async fn load_resume_state(
     // notices of delegates its predecessor started.
     let (delegates_outstanding, delegate_notices_given) = recover_delegates(&events)?;
     let last_final_stopped = last_final_stopped(&events[own_start..])?;
+    let last_final_zero_output = last_final_zero_output(&events[own_start..])?;
+    let last_corrected_empty_zero_output = last_corrected_empty_zero_output(&events[own_start..])?;
+    let carried_empty_correction = unanswered_empty_correction(&events)?;
     let frame = latest_frame(&events)?;
     let (messages, wrap_up_delivered, loop_warned, start_over_ceiling, guard_prefix, guard_history) =
         match anchor.as_ref() {
@@ -506,6 +519,9 @@ pub async fn load_resume_state(
         delegates_outstanding,
         delegate_notices_given,
         last_final_stopped,
+        last_final_zero_output,
+        last_corrected_empty_zero_output,
+        carried_empty_correction,
         frame,
         wrap_up_delivered,
         loop_warned,
@@ -1213,6 +1229,74 @@ fn last_final_stopped(events: &[ReplayedEventRecord]) -> Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// Whether a final turn recorded zero output tokens. A turn with no recorded
+/// usage is not zero: usage is recorded only when both counts are known.
+fn final_zero_output(event: &ReplayedEventRecord) -> bool {
+    event
+        .payload
+        .get("usage")
+        .and_then(|usage| usage.get("output_tokens"))
+        .and_then(Value::as_u64)
+        == Some(0)
+}
+
+/// Whether the newest final turn recorded zero output tokens.
+fn last_final_zero_output(events: &[ReplayedEventRecord]) -> Result<bool> {
+    for event in events.iter().rev() {
+        if final_cognition_turn(event)?.is_some() {
+            return Ok(final_zero_output(event));
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the newest empty reply an empty-reply correction names recorded
+/// zero output tokens.
+fn last_corrected_empty_zero_output(events: &[ReplayedEventRecord]) -> Result<bool> {
+    let corrected = corrected_replies(events)?;
+    for (index, event) in events.iter().enumerate().rev() {
+        if corrected.contains(&index) && final_is_correctable_empty(event)? {
+            return Ok(final_zero_output(event));
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a harness input kind is an empty-reply correction.
+fn is_empty_correction_kind(kind: Option<&str>) -> bool {
+    kind.and_then(ryeos_runtime::cognition::reply_correction_of_kind)
+        .is_some_and(|(which, _, _)| which == ryeos_runtime::cognition::ReplyCorrection::Empty)
+}
+
+/// The index of the newest `cognition_out` the fold carries as a message: a
+/// final reply that is not a stream fragment, a compaction summary, a refusal,
+/// or a reply a correction removed.
+fn last_carried_reply(
+    events: &[ReplayedEventRecord],
+    corrected: &std::collections::HashSet<usize>,
+) -> Option<usize> {
+    events.iter().enumerate().rev().find_map(|(index, event)| {
+        (event.event_type == "cognition_out"
+            && !is_stream_fragment(event)
+            && !is_compaction_summary_turn(event)
+            && !is_refusal_final(event)
+            && !corrected.contains(&index))
+        .then_some(index)
+    })
+}
+
+/// Whether an empty-reply correction input is recorded after the newest reply
+/// the fold carries, so the conversation still carries it.
+fn unanswered_empty_correction(events: &[ReplayedEventRecord]) -> Result<bool> {
+    let corrected = corrected_replies(events)?;
+    let last_reply = last_carried_reply(events, &corrected);
+    Ok(events.iter().enumerate().any(|(index, event)| {
+        event.event_type == "cognition_in"
+            && is_empty_correction_kind(event.payload.get("kind").and_then(Value::as_str))
+            && last_reply.is_none_or(|last| last < index)
+    }))
 }
 
 fn trailing_malformed_replies(events: &[ReplayedEventRecord]) -> Result<u32> {
@@ -2407,6 +2491,9 @@ pub(crate) fn fold_messages_anchored(
     let mut messages = Vec::new();
     let mut cognition_in = ryeos_runtime::CognitionInAssembler::default();
     let corrected = corrected_replies(events)?;
+    // An empty-reply correction is carried only until a later reply answers
+    // it; it stays in the record. Decided by the input's recorded kind.
+    let last_reply = last_carried_reply(events, &corrected);
     let unpinned = |message: ProviderMessage| FoldedMessage {
         message,
         pinned: false,
@@ -2429,6 +2516,8 @@ pub(crate) fn fold_messages_anchored(
             "cognition_in" => {
                 if let ryeos_runtime::CognitionInAssembly::Complete(input) =
                     cognition_in.push(&event.payload)?
+                    && !(is_empty_correction_kind(input.kind.as_deref())
+                        && last_reply.is_some_and(|last| last > index))
                 {
                     messages.extend(
                         crate::launch_records::input_messages(&input)
@@ -5208,15 +5297,14 @@ mod tests {
             empty_correction(1, 1),
             event("cognition_out", out(2, "the answer")),
         ];
-        assert_eq!(
-            texts_of(&events),
-            vec!["Do task", "answer or call", "the answer"]
-        );
+        // The later reply answered the correction, so the fold carries
+        // neither the empty reply nor the correction.
+        assert_eq!(texts_of(&events), vec!["Do task", "the answer"]);
 
         // A whitespace-only text reply is empty too.
         let mut spaced = events.clone();
         spaced[1] = event("cognition_out", out(1, "  \n "));
-        assert_eq!(texts_of(&spaced).len(), 3);
+        assert_eq!(texts_of(&spaced).len(), 2);
 
         // A correction naming another turn removes nothing.
         let other = vec![
@@ -5248,6 +5336,68 @@ mod tests {
                 "{finish}"
             );
         }
+    }
+
+    #[test]
+    fn an_empty_reply_correction_is_carried_until_a_later_reply_answers_it() {
+        let event = |event_type: &str, payload: Value| ReplayedEventRecord {
+            event_type: event_type.to_string(),
+            payload,
+            chain_seq: 0,
+        };
+        let unanswered = vec![
+            event("cognition_in", input("Do task")),
+            reasoning_only(1, "stop"),
+            empty_correction(1, 1),
+        ];
+        assert_eq!(texts_of(&unanswered), vec!["Do task", "answer or call"]);
+        assert!(unanswered_empty_correction(&unanswered).unwrap());
+
+        // Two corrections in a row, then an answer: both are left out.
+        let answered = vec![
+            event("cognition_in", input("Do task")),
+            reasoning_only(1, "stop"),
+            empty_correction(1, 1),
+            reasoning_only(2, "stop"),
+            empty_correction(2, 2),
+            event("cognition_out", out(3, "the answer")),
+        ];
+        assert_eq!(texts_of(&answered), vec!["Do task", "the answer"]);
+        assert!(!unanswered_empty_correction(&answered).unwrap());
+
+        // Any other harness input stays, answered or not; only the kind
+        // decides, never the text.
+        let mut other_input = answered.clone();
+        other_input.insert(
+            3,
+            input_of_kind(ryeos_runtime::cognition::notice_kind(2, 1)),
+        );
+        assert!(texts_of(&other_input).contains(&"signed text".to_string()));
+        let mut same_text = answered.clone();
+        same_text[2] = event("cognition_in", input("answer or call"));
+        assert!(texts_of(&same_text).contains(&"answer or call".to_string()));
+    }
+
+    #[test]
+    fn zero_output_is_read_from_recorded_usage_only() {
+        let with_usage = |turn: u32, output: u64| ReplayedEventRecord {
+            event_type: "cognition_out".to_string(),
+            payload: json!({
+                "turn": turn,
+                "parts": [{"type": "reasoning", "text": "thinking"}],
+                "finish": "stop",
+                "usage": {"input_tokens": 10, "output_tokens": output},
+            }),
+            chain_seq: 0,
+        };
+        assert!(last_final_zero_output(&[with_usage(1, 0)]).unwrap());
+        assert!(!last_final_zero_output(&[with_usage(1, 3)]).unwrap());
+        // No recorded usage is not zero.
+        assert!(!last_final_zero_output(&[reasoning_only(1, "stop")]).unwrap());
+
+        let events = [with_usage(1, 0), empty_correction(1, 1), with_usage(2, 5)];
+        assert!(last_corrected_empty_zero_output(&events).unwrap());
+        assert!(!last_final_zero_output(&events).unwrap());
     }
 
     #[test]
