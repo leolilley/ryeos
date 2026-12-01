@@ -10,10 +10,11 @@ use ryeos_client_base::ui::content::ColumnRole;
 use ryeos_client_base::ui::timeline::RyeOsTimelineEntryVm;
 
 use ryeos_client_base::ui::view_model::{
-    RyeOsInputVm, RyeOsRowDetailVm, RyeOsRowVm, RyeOsSectionVm, RyeOsSourceStatusVm,
-    RyeOsTableHierarchyVm, RyeOsTableRowVm, RyeOsTextLineVm, RyeOsTextRevealVm, RyeOsTileIntentVm,
-    RyeOsTimelineDockActionVm, RyeOsTimelineDockVm, RyeOsTimelineLaneVm, RyeOsTone,
-    RyeOsViewHeadingVm, RyeOsViewSupplementVm, RyeOsViewTabVm, RyeOsViewVm,
+    RyeOsConsentStateVm, RyeOsConsentVm, RyeOsInputVm, RyeOsRowDetailVm, RyeOsRowVm,
+    RyeOsSectionVm, RyeOsSourceStatusVm, RyeOsTableHierarchyVm, RyeOsTableRowVm, RyeOsTextLineVm,
+    RyeOsTextRevealVm, RyeOsTileIntentVm, RyeOsTimelineDockActionVm, RyeOsTimelineDockVm,
+    RyeOsTimelineLaneVm, RyeOsTone, RyeOsViewHeadingVm, RyeOsViewSupplementVm, RyeOsViewTabVm,
+    RyeOsViewVm,
 };
 use ryeos_client_base::ui::{
     RyeOsKey, RyeOsKeyEvent, RyeOsKeyModifiers, RyeOsUiEvent, RyeOsUiIntent,
@@ -651,6 +652,7 @@ fn body_in(
             None => el(),
         },
         RyeOsViewVm::Field { field } => crate::field::view(field, instance, local),
+        RyeOsViewVm::Consent { consent } => consent_view(instance, consent),
     }
 }
 
@@ -1123,6 +1125,208 @@ fn text_view(
     if running && let Some(reveal) = reveal {
         let key = reveal.key.clone();
         body = body.on_press(move |app: &mut App| app.local.skip_reveal(&key));
+    }
+    body
+}
+
+/// A value a bundle authored, drawn as quoted data: escapes keep a quote,
+/// line break or control character inside the value from reading as another
+/// field or line.
+pub(crate) fn quoted(value: &str) -> String {
+    format!("{value:?}")
+}
+
+/// Authored values as one quoted list, or a dash when there are none.
+fn quoted_list(values: &[String]) -> String {
+    if values.is_empty() {
+        return "\u{2014}".to_owned();
+    }
+    values
+        .iter()
+        .map(|value| quoted(value))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A program's consent: the daemon's description of the program, each value
+/// beside the label the node's wording gives it. Authored values are quoted;
+/// the consent command is plain selectable text, copied by the reader alone;
+/// withdrawing is an ordinary press.
+fn consent_view(instance: &RyeOsViewInstanceKey, consent: &RyeOsConsentVm) -> El {
+    let p = Palette::get();
+    let t = Tokens::get();
+    let labels = &consent.labels;
+    let state_tone = match consent.state {
+        RyeOsConsentStateVm::Current => RyeOsTone::Good,
+        RyeOsConsentStateVm::Stale { .. } => RyeOsTone::Warn,
+        RyeOsConsentStateVm::None => RyeOsTone::Neutral,
+    };
+    let heading = |words: &str| {
+        text(words.to_owned())
+            .font(theme::medium(theme::TYPE_CELL))
+            .color(t.ink_body())
+            .wrap()
+            .w_full()
+            .pt(L.px.list.text_gap)
+    };
+    let mut body = col()
+        .key(format!("consent:{instance:?}"))
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .px(L.px.list.text_px)
+        .py(L.px.list.text_py)
+        .gap(L.px.list.text_gap)
+        .label(consent.title.clone())
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(
+            text(consent.title.clone())
+                .font(theme::ui(L.px.type_scale.s13))
+                .color(p.text)
+                .wrap()
+                .w_full(),
+        );
+    let mut state = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(L.px.list.tone_dot_gap)
+        .center_y()
+        .role("status")
+        .label(consent.state_line.clone());
+    if let Some(dot) = tone_dot(t.tone(state_tone), L.px.list.tone_dot) {
+        state = state.child(dot);
+    }
+    body = body.child(
+        state.child(
+            text(consent.state_line.clone())
+                .font(theme::TYPE_CELL)
+                .color(t.ink_body())
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        ),
+    );
+    if let Some(reason) = &consent.reason_line {
+        body = body.child(
+            text(reason.clone())
+                .font(theme::TYPE_SMALL)
+                .color(t.ink_dim())
+                .wrap()
+                .w_full(),
+        );
+    }
+    let first_party = if consent.first_party { "yes" } else { "no" };
+    body = body.child(pair_block(
+        &[
+            (labels.bundle.as_str(), quoted(&consent.bundle), None),
+            (
+                labels.signer_fingerprint.as_str(),
+                consent.signer_fingerprint.clone(),
+                None,
+            ),
+            (
+                labels.first_party.as_str(),
+                first_party.to_owned(),
+                consent
+                    .first_party
+                    .then(|| t.tone(RyeOsTone::Good))
+                    .flatten(),
+            ),
+            (
+                labels.manifest_digest.as_str(),
+                consent.manifest_digest.clone(),
+                None,
+            ),
+            (
+                labels.consent_digest.as_str(),
+                consent.consent_digest.clone(),
+                None,
+            ),
+        ],
+        Pairs::Panel,
+    ));
+    if !consent.runtime_authority.is_empty() {
+        let pairs: Vec<(String, String)> = consent
+            .runtime_authority
+            .iter()
+            .map(|entry| (quoted(&entry.family), quoted(&entry.entry)))
+            .collect();
+        let pairs: Vec<(&str, String, Option<Color>)> = pairs
+            .iter()
+            .map(|(family, entry)| (family.as_str(), entry.clone(), None))
+            .collect();
+        body = body
+            .child(heading(&labels.runtime_authority))
+            .child(pair_block(&pairs, Pairs::Panel));
+    }
+    if !consent.services.is_empty() {
+        let pairs: Vec<(String, String)> = consent
+            .services
+            .iter()
+            .map(|service| (quoted(&service.name), quoted_list(&service.caps)))
+            .collect();
+        let pairs: Vec<(&str, String, Option<Color>)> = pairs
+            .iter()
+            .map(|(name, caps)| (name.as_str(), caps.clone(), None))
+            .collect();
+        body = body
+            .child(heading(&labels.services))
+            .child(pair_block(&pairs, Pairs::Panel));
+    }
+    let mut views: Vec<(&str, String, Option<Color>)> = Vec::new();
+    if !consent.view_reads.is_empty() {
+        views.push((
+            labels.view_reads.as_str(),
+            quoted_list(&consent.view_reads),
+            None,
+        ));
+    }
+    if !consent.view_acts.is_empty() {
+        views.push((
+            labels.view_acts.as_str(),
+            quoted_list(&consent.view_acts),
+            None,
+        ));
+    }
+    if !views.is_empty() {
+        body = body.child(pair_block(&views, Pairs::Panel));
+    }
+    if let Some(command) = &consent.command {
+        body = body.child(heading(&labels.command)).child(
+            text(command.clone())
+                .font(theme::data(L.px.type_scale.s12))
+                .color(p.text)
+                .wrap_anywhere()
+                .selectable(true)
+                .w_full()
+                .padding(L.px.list.text_gap)
+                .border(1.0, p.line_strong)
+                .label(format!("{}: {command}", labels.command)),
+        );
+    }
+    if let Some(intent) = &consent.withdraw {
+        let intent = intent.clone();
+        body = body.child(
+            row().w_full().pt(L.px.list.text_gap).child(
+                text(labels.withdraw.clone())
+                    .font(theme::TYPE_CELL)
+                    .color(t.ink_body())
+                    .px(L.px.state.required_choice_px)
+                    .py(L.px.state.required_choice_py)
+                    .border(1.0, t.control_border_strong())
+                    .hover(p.plane_selected)
+                    .radius(theme::RADIUS_BUTTON)
+                    .role("button")
+                    .label(labels.withdraw.clone())
+                    .on_press(move |app: &mut App| {
+                        app.ui(RyeOsUiEvent::Activate {
+                            intent: intent.clone(),
+                        });
+                    }),
+            ),
+        );
     }
     body
 }
@@ -3381,5 +3585,76 @@ mod tests {
         ));
         assert!(says(&rt, "T-ab"));
         assert!(says(&rt, "running"));
+    }
+
+    // ---- Consent ----
+
+    fn consent(state: Value, withdraw: bool) -> RyeOsViewVm {
+        use ryeos_client_base::ui::RyeOsUiIntent;
+        use ryeos_client_base::ui::view_model::project_consent;
+        let withdraw = withdraw.then(|| RyeOsUiIntent::InvokeAffordance {
+            instance_key: instance(),
+            view_ref: "view:demo/consent".to_owned(),
+            affordance_id: "consent_withdraw".to_owned(),
+            record: json!({}),
+        });
+        let consent = project_consent(
+            &json!({
+                "document": {
+                    "bundle": "demo-world",
+                    "publisher_fingerprint": "fp:0123",
+                    "runtime_authority": {"bundle_events": ["line\nfake: field"]},
+                    "services": [{"service": "say", "required_caps": ["cap.one"]}],
+                },
+                "consent_digest": "a".repeat(64),
+                "manifest_digest": "m".repeat(8),
+                "first_party": false,
+                "consent": state,
+                "wording": {"labels": {"bundle": "Program", "withdraw": "Withdraw consent",
+                    "command": "To consent, run this"}},
+            }),
+            withdraw,
+        );
+        RyeOsViewVm::Consent {
+            consent: Box::new(consent),
+        }
+    }
+
+    fn command() -> String {
+        format!("ryeos ui consent demo-world --confirm {}", "a".repeat(64))
+    }
+
+    /// With no consent the widget draws each authored value quoted beside its
+    /// label and the command as text, and offers no withdraw.
+    #[test]
+    fn a_consent_view_without_consent_shows_the_command_and_no_withdraw() {
+        let rt = drawn(consent(json!({"state": "none"}), true));
+        assert!(says(&rt, "\"demo-world\""), "{:?}", texts(&rt));
+        assert!(says(&rt, "\"line\\nfake: field\""), "{:?}", texts(&rt));
+        assert!(says(&rt, "\"cap.one\""), "{:?}", texts(&rt));
+        assert!(says(&rt, &command()), "{:?}", texts(&rt));
+        assert!(!texts(&rt).iter().any(|text| text == "Withdraw consent"));
+    }
+
+    /// Current consent draws no command and offers withdraw as a button.
+    #[test]
+    fn a_current_consent_offers_withdraw_and_no_command() {
+        let rt = drawn(consent(json!({"state": "current"}), true));
+        assert!(!says(&rt, &command()), "{:?}", texts(&rt));
+        let (_, focusable) = find(&rt, "Withdraw consent");
+        assert!(focusable);
+    }
+
+    /// Stale consent says why, shows the command again and still offers
+    /// withdraw.
+    #[test]
+    fn a_stale_consent_says_why_and_shows_the_command() {
+        let rt = drawn(consent(
+            json!({"state": "stale", "reason": "manifest_changed"}),
+            true,
+        ));
+        assert!(says(&rt, "manifest_changed"), "{:?}", texts(&rt));
+        assert!(says(&rt, &command()), "{:?}", texts(&rt));
+        find(&rt, "Withdraw consent");
     }
 }

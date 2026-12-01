@@ -25,7 +25,8 @@ mod widgets;
 use ryeos_client_base::layout::Rect;
 use ryeos_client_base::text_surface::{Border, Style, TextSurface};
 use ryeos_client_base::ui::view_model::{
-    RyeOsEdgeVm, RyeOsLayoutNodeVm, RyeOsSplitAxisVm, RyeOsTextLineVm, RyeOsViewModel, RyeOsViewVm,
+    RyeOsConsentVm, RyeOsEdgeVm, RyeOsLayoutNodeVm, RyeOsSplitAxisVm, RyeOsTextLineVm,
+    RyeOsViewModel, RyeOsViewVm,
 };
 
 use crate::render_text;
@@ -407,6 +408,7 @@ fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeOsViewVm, now_
             lines.push(title.clone());
             lines.push(message.clone());
         }
+        RyeOsViewVm::Consent { consent } => lines = consent_lines(consent),
         RyeOsViewVm::RequiredSubject {
             title,
             input,
@@ -426,6 +428,87 @@ fn draw_view(surface: &mut TextSurface, mut rect: Rect, view: &RyeOsViewVm, now_
         }
     }
     draw_lines(surface, rect, &lines);
+}
+
+/// A program's consent as lines: each value beside its label, authored values
+/// quoted (escapes keep a quote or line break inside a value from reading as
+/// another line), the consent command on a line of its own. Withdrawing is a
+/// press the terminal does not offer; the web client and the command line do.
+fn consent_lines(consent: &RyeOsConsentVm) -> Vec<String> {
+    let quoted = |value: &str| format!("{value:?}");
+    let quoted_list = |values: &[String]| {
+        if values.is_empty() {
+            "\u{2014}".to_string()
+        } else {
+            values
+                .iter()
+                .map(|value| quoted(value))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    let labels = &consent.labels;
+    let mut lines = vec![consent.title.clone(), consent.state_line.clone()];
+    if let Some(reason) = &consent.reason_line {
+        lines.push(reason.clone());
+    }
+    lines.push(format!("{}: {}", labels.bundle, quoted(&consent.bundle)));
+    lines.push(format!(
+        "{}: {}",
+        labels.signer_fingerprint, consent.signer_fingerprint
+    ));
+    lines.push(format!(
+        "{}: {}",
+        labels.first_party,
+        if consent.first_party { "yes" } else { "no" }
+    ));
+    lines.push(format!(
+        "{}: {}",
+        labels.manifest_digest, consent.manifest_digest
+    ));
+    lines.push(format!(
+        "{}: {}",
+        labels.consent_digest, consent.consent_digest
+    ));
+    if !consent.runtime_authority.is_empty() {
+        lines.push(format!("{}:", labels.runtime_authority));
+        for entry in &consent.runtime_authority {
+            lines.push(format!(
+                "  {}: {}",
+                quoted(&entry.family),
+                quoted(&entry.entry)
+            ));
+        }
+    }
+    if !consent.services.is_empty() {
+        lines.push(format!("{}:", labels.services));
+        for service in &consent.services {
+            lines.push(format!(
+                "  {}: {}",
+                quoted(&service.name),
+                quoted_list(&service.caps)
+            ));
+        }
+    }
+    if !consent.view_reads.is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            labels.view_reads,
+            quoted_list(&consent.view_reads)
+        ));
+    }
+    if !consent.view_acts.is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            labels.view_acts,
+            quoted_list(&consent.view_acts)
+        ));
+    }
+    if let Some(command) = &consent.command {
+        lines.push(format!("{}:", labels.command));
+        lines.push(format!("  {command}"));
+    }
+    lines
 }
 
 fn draw_text_view(
@@ -464,6 +547,52 @@ mod tests {
     use ryeos_client_base::ui::model::{BrowserSession, BrowserViewport, RyeOsCore};
     use ryeos_client_base::ui::view_model::build_view_model;
     use serde_json::json;
+
+    #[test]
+    fn a_consent_view_quotes_every_authored_value_and_shows_the_command() {
+        use ryeos_client_base::ui::view_model::{RyeOsConsentStateVm, project_consent};
+        let digest = "a".repeat(64);
+        let consent = project_consent(
+            &json!({
+                "document": {
+                    "bundle": "demo-world",
+                    "publisher_fingerprint": "fp:0123",
+                    "runtime_authority": {"bundle_events": ["line\nfake: field"]},
+                    "services": [{"service": "say \"hi\"", "required_caps": ["cap.one"]}],
+                },
+                "consent_digest": digest,
+                "manifest_digest": "m".repeat(8),
+                "first_party": false,
+                "consent": {"state": "stale", "reason": "manifest_changed"},
+                "wording": {"labels": {"bundle": "Program"}, "reasons": {"manifest_changed": "It changed."}},
+            }),
+            None,
+        );
+        assert!(matches!(consent.state, RyeOsConsentStateVm::Stale { .. }));
+        let lines = consent_lines(&consent);
+        assert!(
+            lines.contains(&"Program: \"demo-world\"".to_string()),
+            "{lines:#?}"
+        );
+        assert!(lines.contains(&"It changed.".to_string()), "{lines:#?}");
+        // An authored line break stays inside its quoted value.
+        assert!(
+            lines.contains(&"  \"bundle_events\": \"line\\nfake: field\"".to_string()),
+            "{lines:#?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.starts_with("fake:")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.contains(&"  \"say \\\"hi\\\"\": \"cap.one\"".to_string()),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.contains(&format!("  ryeos ui consent demo-world --confirm {digest}")),
+            "{lines:#?}"
+        );
+    }
 
     #[test]
     fn a_paced_text_view_draws_every_line_at_once() {
