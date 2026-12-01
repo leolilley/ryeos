@@ -973,7 +973,7 @@ jobs:
       - name: Prepare the runner
         # The gate links one large debug test binary per crate; the hosted
         # image's preinstalled SDKs take the space those binaries need.
-        run: ./scripts/ci/prepare-runner.sh --no-scratch
+        run: ./scripts/ci/prepare-runner.sh --no-scratch --free-more
 
       - name: Build the workspace test archives, one per shard
         # Compiles every test binary once, exactly as the single-runner gate
@@ -986,6 +986,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/test-archive"
           ./scripts/gate.sh --nextest-archive-shards "$RUNNER_TEMP/test-archive" --archive-shards 8
           du -sh "$RUNNER_TEMP"/test-archive/shard-*/workspace.tar.zst
+
+      - name: Disk left after building the archives
+        # Pass or fail: the build target and the per-shard archives on /, for
+        # sizing the job's headroom.
+        if: ${{ always() }}
+        run: |
+          df -h /
+          du -sh "${CARGO_TARGET_DIR:-target}" "$RUNNER_TEMP/test-archive" 2>/dev/null || true
+          { echo "### Disk after the workspace test archives"; echo '```'; df -h /; du -sh "${CARGO_TARGET_DIR:-target}" "$RUNNER_TEMP/test-archive" 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Name the shard each consumer group's binaries are on
         id: groups
