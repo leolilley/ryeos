@@ -13,6 +13,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::DaemonHarness;
+use common::fast_fixture::write_authorized_key_with_scopes;
 use lillux::crypto::SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use ryeos_state::project_identity::LogicalProject;
@@ -228,4 +229,97 @@ async fn a_snapshot_schedule_fires_as_the_project_it_was_registered_under() {
         panic!("the fire must run as the project sealed at registration: {thread:#}");
     };
     assert_eq!(identity.name().as_str(), "identity-project");
+}
+
+/// A request signed by `key` instead of the harness's own client key.
+async fn post_json_as(
+    h: &DaemonHarness,
+    key: &SigningKey,
+    route: &str,
+    body: &Value,
+) -> (reqwest::StatusCode, Value) {
+    let bytes = serde_json::to_vec(body).expect("encode request");
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}{}", h.bind, route))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(key, node_key, "POST", route, &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.expect("send request");
+    let status = response.status();
+    (status, response.json().await.unwrap_or_else(|_| json!({})))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_principals_head_states_no_identity_for_the_launcher() {
+    let other = SigningKey::from_bytes(&[0x5au8; 32]);
+    let other_for_plant = other.clone();
+    let (h, fixture) = DaemonHarness::start_fast_with(
+        move |state, _, fixture| {
+            write_authorized_key_with_scopes(
+                state,
+                &other_for_plant,
+                &fixture.node,
+                &["ryeos.execute.*"],
+            )
+        },
+        |_| {},
+    )
+    .await
+    .expect("start daemon with a second key");
+
+    let source = tempfile::tempdir().expect("source tempdir");
+    std::fs::create_dir_all(source.path().join(".ryeos")).expect("source .ryeos");
+    std::fs::write(source.path().join(".ryeos/manifest.yaml"), MANIFEST).expect("source manifest");
+    plant_tool(source.path(), &fixture.publisher, "first");
+    let live = tempfile::tempdir().expect("live tempdir");
+    std::fs::create_dir_all(live.path().join(".ryeos")).expect("live .ryeos");
+    std::fs::write(live.path().join(".ryeos/manifest.yaml"), MANIFEST).expect("live manifest");
+    let live_path = live
+        .path()
+        .canonicalize()
+        .expect("canonical live")
+        .to_str()
+        .expect("utf-8 live")
+        .to_owned();
+    // The harness key's head: another principal's, from the second key's view.
+    let pushed = project_push::capture_ai_only_snapshot(source.path(), None).expect("capture");
+    let pushed = project_push::push_snapshot(&h, &live_path, &pushed)
+        .await
+        .expect("push the first principal's head");
+
+    let (status, body) = post_json_as(
+        &h,
+        &other,
+        "/execute",
+        &json!({
+            "item_ref": "tool:identity/noop",
+            "ref_bindings": {},
+            "project_path": live_path,
+            "parameters": {},
+            "execution_policy": ExecutionPolicy::local_pinned_snapshot_read_only(
+                ExecutionResponse::Wait,
+                pushed.snapshot_hash.clone(),
+            )
+            .exclude_operator_vault(),
+        }),
+    )
+    .await;
+    // The launch may be refused for other reasons; it must never run as the
+    // first principal's project.
+    if status.is_success() {
+        assert!(
+            matches!(signer_project(&body), LogicalProject::Absent(_)),
+            "another principal's head must state no identity: {body:#}"
+        );
+    } else {
+        assert!(
+            !body.to_string().contains("\"stated\""),
+            "a refused launch names no identity: {status}: {body:#}"
+        );
+    }
 }
