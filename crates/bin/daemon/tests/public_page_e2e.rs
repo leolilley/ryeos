@@ -21,11 +21,11 @@ use serde_json::json;
 
 const FRONT: &str = "public/front";
 
-const FRONT_ITEM: &str = ".ai/node/routes/public/front.yaml";
+const FRONT_ITEM: &str = ".ryeos/node/routes/public/front.yaml";
 
 /// A synthetic bundle carrying the shipped, signed page route item unchanged.
 fn plant_shipped_page(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
-    let bundle = state_path.join(".ai/bundles/public-page-fixture");
+    let bundle = state_path.join(".ryeos/bundles/public-page-fixture");
     let item = bundle.join(FRONT_ITEM);
     std::fs::create_dir_all(item.parent().expect("the item has a parent"))?;
     std::fs::copy(
@@ -36,7 +36,7 @@ fn plant_shipped_page(state_path: &Path, fixture: &FastFixture) -> anyhow::Resul
     )?;
     let manifest = "name: public-page-fixture\nversion: 1.0.0\ndescription: the shipped public page route\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n";
     std::fs::write(
-        bundle.join(".ai/manifest.yaml"),
+        bundle.join(".ryeos/manifest.yaml"),
         lillux::signature::sign_content_at(
             manifest,
             &fixture.publisher,
@@ -54,7 +54,7 @@ fn name_front_route(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> 
         "routes": { FRONT: { "daily_bytes": 1_048_576, "concurrent_max": 8 } },
     }))?;
     std::fs::write(
-        state_path.join(".ai/node/policies/public_routes.yaml"),
+        state_path.join(".ryeos/node/policies/public_routes.yaml"),
         lillux::signature::sign_content(&body, node, "#", None),
     )?;
     Ok(())

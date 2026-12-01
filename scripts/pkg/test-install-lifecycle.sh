@@ -252,13 +252,13 @@ printf 'installer supervised upgrade boundary: passed\n'
     state_root="$test_dir/policy-node"
     invoking_user="$(/usr/bin/id -un)"
     id() { /usr/bin/id "$@"; }
-    mkdir -p "$target_dir" "$state_root/.ai/node/policies"
+    mkdir -p "$target_dir" "$state_root/.ryeos/node/policies"
     cat > "$target_dir/ryeosd" <<EOF
 #!/bin/sh
 printf '%s\\n' "\$@" > "$test_dir/policy-argv"
 EOF
     chmod +x "$target_dir/ryeosd"
-    policy_generation_path="$state_root/.ai/node/policies"
+    policy_generation_path="$state_root/.ryeos/node/policies"
     preflight_existing_node_policy "$policy_generation_path" 0 core render-sandbox
     [[ "$(<"$test_dir/policy-argv")" == $'init-policy-preflight\n--app-root\n'"$state_root"$'\n--active-bundle\ncore\n--active-bundle\nrender-sandbox' ]]
     preflight_existing_node_policy "$policy_generation_path" 1 core render-sandbox

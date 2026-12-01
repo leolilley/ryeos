@@ -65,10 +65,10 @@ def main():
     if not args.verifier_binary.is_file() or args.verifier_binary.is_symlink():
         parser.error("verifier_binary must be one regular non-symlink file")
 
-    producer = ROOT / "project/.ai/tools/test/produce-dynamic.yaml"
-    verifier = ROOT / "bundle-overlay/.ai/tools/test/verify-dynamic-products.yaml"
-    probe = ROOT / "bundle-overlay/.ai/tools/test/probe-dynamic-products.yaml"
-    graph = ROOT / "bundle-overlay/.ai/graphs/test/verify-dynamic-products.yaml"
+    producer = ROOT / "project/.ryeos/tools/test/produce-dynamic.yaml"
+    verifier = ROOT / "bundle-overlay/.ryeos/tools/test/verify-dynamic-products.yaml"
+    probe = ROOT / "bundle-overlay/.ryeos/tools/test/probe-dynamic-products.yaml"
+    graph = ROOT / "bundle-overlay/.ryeos/graphs/test/verify-dynamic-products.yaml"
     source_before = check_tool_sources(verifier, probe)
     binary_before = args.verifier_binary.read_bytes()
     ELF.check(args.verifier_binary)
@@ -78,7 +78,7 @@ def main():
     if "item_id: tool:test/probe-dynamic-products" not in graph_text:
         raise SystemExit("Graph no longer calls the exact installed probe")
 
-    workflow = (ROOT / "project/.ai/graphs/test/dynamic-qualification-workflow.yaml").read_text()
+    workflow = (ROOT / "project/.ryeos/graphs/test/dynamic-qualification-workflow.yaml").read_text()
     assert 'thread_id: "${execution.thread_id}"' in workflow
     assert 'verifier_thread_id: "${dispatch.child_thread_id}"' in workflow
     assert 'verifier_chain_root_id: "${result.thread.chain_root_id}"' in workflow
@@ -139,7 +139,7 @@ def main():
     if {path: path.read_bytes() for path in source_before} != source_before:
         raise SystemExit("fixture Tool source changed while one verifier was exercised")
     assert results[0]["subject_manifest_hash"] != results[1]["subject_manifest_hash"]
-    for path in (ROOT / "project/.ai").rglob("*.yaml"):
+    for path in (ROOT / "project/.ryeos").rglob("*.yaml"):
         assert "expected_manifest_hash:" not in path.read_text()
     print("two unknown manifests, one static verifier, and mismatched-slot refusal checked")
     print("No Cargo, signing, RyeOS admission, node, capture, composition, or qualification was run")

@@ -403,7 +403,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let profile: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../bundles/codex/.ai/workers/codex/lib/hosted/external-authoring.profile.json"
+            "../../../../bundles/codex/.ryeos/workers/codex/lib/hosted/external-authoring.profile.json"
         ))
         .unwrap();
         let requirement: ExternalCandidateRequirement =

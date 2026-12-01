@@ -1,0 +1,74 @@
+# ryeos:signed:2026-12-01T05:42:57Z:c27a9c5abc7f3143c2480c98f77b8dfd7af6c322426e2d2cc6bc968c6f803f0e:MKQDBVlcy02Wln/kUWBbKPb1c93f1GwtvMdgxe2rsulesY+2iRF4btGZg+mhK3khsGtcHNrWUf5Pxwzw7oEjBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- execute
+description: "Execute an item (tool, directive, service, graph). On a terminal, streams the live execution log then prints the final result; --no-stream/--json print only the buffered JSON result (also the default when piped), and --stream forces streaming even when piped."
+forms:
+- slots:
+  - field: item_ref
+    matcher: canonical_ref
+dispatch:
+  kind: direct_execute_item_ref
+  item_ref_arg: item_ref
+  validate_only: false
+  availability: both
+project:
+  resolution: optional
+  default: discover_upward_ai
+  no_project_flag: true
+  request_project_path: true
+parameter_binding:
+  mode: tail_object
+  input_flag: input
+  single_json_object_arg: true
+  flag_key_normalization: hyphen_to_underscore
+control_flags:
+- flag: async
+  help: "Accepted/background launch for root-executable refs; retains a launch_id before submission and returns the authoritative thread_id after handoff"
+  binding: launch_mode_accepted
+- flag: stream
+  help: "Force the live execution stream on (even when piped)"
+  binding: stream_on
+- flag: no-stream
+  help: "Print the buffered JSON result instead of the live stream"
+  binding: stream_off
+  aliases:
+  - json
+- flag: debug-raw
+  help: "Attach a debug block (resolved cmd/args/env keys + raw stdio) to the result"
+  binding: debug_raw
+- flag: pin-project
+  help: "Capture the complete project at admission and execute from a retained daemon-owned copy-on-write generation"
+  binding: pin_project_at_admission
+- flag: current-head
+  help: "Execute from the current principal project HEAD in a retained daemon-owned copy-on-write generation"
+  binding: pin_current_head_at_admission
+- flag: project-snapshot
+  help: "Execute from this exact published project snapshot as a read-only pinned realization"
+  binding: project_snapshot
+- flag: live-project
+  help: "Demand the live project: refuse the launch (live_project_unavailable_to_sourced_runtime) when the tool would run from a private admitted-input root instead, as a python or bash script tool does"
+  binding: live_project
+- flag: retain-child-results
+  help: "Give project-backed child roots independent copy-on-write generations retained for explicit owner disposition"
+  binding: retain_child_results
+- flag: no-operator-vault
+  help: "Do not expose the operator vault through the execution's project-environment authority"
+  binding: exclude_operator_vault
+- flag: method
+  help: "Method selector for method-dispatch kinds (e.g. knowledge query); sets call.method"
+  binding: call_method
+- flag: args
+  help: "Method args as a JSON object; sets call.args"
+  binding: call_args
+- flag: state-root
+  help: "Place runtime state (thread state, transcripts) under this path instead of the project; resolution still runs against the project source"
+  binding: state_root
+- flag: ref-binding
+  help: "Bind a secondary execution ref as name=canonical-ref; repeat for multiple bindings"
+  binding: ref_binding
+- flag: product-selections
+  help: "Select exact product witnesses with a typed JSON list targeting the root or named content dependencies"
+  binding: product_selections
+- flag: site
+  help: "Run on another node's site (a configured remote's site id); projectless runs only, with --no-project. Naming this node's own site runs here"
+  binding: target_site

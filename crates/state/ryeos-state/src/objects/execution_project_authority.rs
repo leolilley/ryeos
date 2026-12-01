@@ -1685,7 +1685,7 @@ mod tests {
             intent: LiveProjectIntent::Default,
             authorized_write_namespaces: Vec::new(),
             confinement: LiveFilesystemConfinement::DescriptorRootedFixedParents {
-                denied_control_paths: vec![".ai".to_string()],
+                denied_control_paths: vec![".ryeos".to_string()],
                 symlink_policy: LiveSymlinkPolicy::AdmittedExecutionNamespace,
             },
         };

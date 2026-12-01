@@ -14,8 +14,8 @@ fn registry_files_are_owner_only_under_a_permissive_umask() {
     let previous = lillux::set_process_umask_for_test(0o002);
     let root = tempfile::tempdir().expect("tempdir");
     let mode = |path: &std::path::Path| lillux::permission_mode_for_test(path).expect("mode");
-    std::fs::create_dir_all(root.path().join(".ai/node")).unwrap();
-    std::fs::create_dir_all(root.path().join(".ai/state")).unwrap();
+    std::fs::create_dir_all(root.path().join(".ryeos/node")).unwrap();
+    std::fs::create_dir_all(root.path().join(".ryeos/state")).unwrap();
 
     let key = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
     write_registry_pin(

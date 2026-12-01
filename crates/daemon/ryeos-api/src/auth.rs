@@ -2681,7 +2681,7 @@ mod tests {
         extra: &str,
     ) -> String {
         let hash = lillux::cas::sha256_hex(token.as_bytes());
-        let dir = state.config.app_root.join(".ai/node/admission/tokens");
+        let dir = state.config.app_root.join(".ryeos/node/admission/tokens");
         std::fs::create_dir_all(&dir).unwrap();
         let body = format!(
             "version = {version}\ntoken_hash = \"{}\"\nscopes = [\"ryeos.fetch.item.read\"]\nexpires_at_unix = 4102444800\nclass = \"local_client\"\n{extra}",
@@ -2937,7 +2937,7 @@ mod tests {
         let version = token_format_version();
         let record_path = |token: &str| {
             state.config.app_root.join(format!(
-                ".ai/node/admission/tokens/{}.claimed",
+                ".ryeos/node/admission/tokens/{}.claimed",
                 lillux::cas::sha256_hex(token.as_bytes())
             ))
         };
