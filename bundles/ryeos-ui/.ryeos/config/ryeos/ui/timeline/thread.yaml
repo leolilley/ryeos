@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T18:52:10Z:a2bed30ce5df754d4364b8fceeffa641f7d6e8df76b10b04f3d9d924449898a4:GbGgBPyCGoXrYZD/znZnCg/SRJTRG0mbUMM41+wn9NGn6jtRGRvMD5rX7JaggJ8lVNZhR0AIUzvoEjXgSYlwDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:05:42Z:5ec86de72e6efbc5e6240c3c5bebeee0460240af9e37638da7dfe1f69865e79c:tG9HYOsSTdcrrhVvWkwacBdxP+TtmEzqYpjhZuZK3HQ8z9BrP7GAN1gwqfKotE2KYzFXQeEBmdg33mDgGMXABQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -35,6 +35,7 @@ events:
   # Bookkeeping that contributes no entry, declared deliberately.
   thread_created: [{drop: true}]
   thread_started: [{drop: true}]
+  job_attested: [{drop: true}]  # the node's signed record of who launched the thread; read with `ryeos thread verify-attestation`, not watched
   as_launched_resolution: [{drop: true}]
   as_launched_ref_bindings: [{drop: true}]
   process_input_root_selected: [{drop: true}]

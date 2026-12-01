@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-27T16:17:51Z:0bd772a5d02bcf5d3867102186b28c55b173afe447fb04ae6853366334519258:xMwu9yw0qZuhGZ7o93BXWqMjxzG/oQEJ1ivBR2A+XLBRIPvE9lXtQyJUfWx1S3LpBxxhC3D0lBw+o6pyABbYBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T06:56:17Z:6bd98c8749f6f28ec1002f0ad336d180f13919f0cfaf43cf67c365336e16bf4a:RxC8Mcd0VM1z2n+AvEz/632aDCRbfUnjJxI+sT2vON1DS7c2oYZGiS0kXoGHEV6nCzrX06etULoHjLEQrt/tDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -7,15 +7,19 @@
 # rm-node-up.sh: take one `Remote node build` CI run to a started roadmap node
 # with a clean `ryeos node doctor`, through the restricted sudoer only.
 #
-#   rm-node-up.sh <track> <profile> <host-class> <run-id> <bind> [options]
+#   rm-node-up.sh <track> <profile> <host-class> <run-id> <bind> --node-root DIR --node-table PATH [options]
+#     --node-root DIR    the directory that holds each track's folder (required);
+#                        the node's app root is DIR/<track>/app
+#     --node-table PATH  the node table (required): an absolute path to a file you own
+#                        that group and others cannot write
 #     --memory-bytes N   enclosing memory ceiling for `host setup` (default 1073741824)
 #     --processes M      task ceiling for `host setup` (default 512)
 #     --scopes yes|no    whether the host class requires process scopes, so one root
-#                        `host setup` runs (required; G-4's table says which)
-#     --throwaway        confirms, never replaces, the G-4 check: a build whose manifest
+#                        `host setup` runs (required; the node table says which)
+#     --throwaway        confirms, never replaces, the node table's check: a build whose manifest
 #                        says build_profile other than release (a test build carries the
-#                        Claude Code stub driver; an absent or unknown value is refused) installs only when the track's own G-4
-#                        row exists, says yes in its Throwaway cell and names that profile
+#                        Claude Code stub driver; an absent or unknown value is refused) installs only when the track's own
+#                        node table row exists, says yes in its Throwaway cell and names that profile
 #                        in its Build profile cell, and this flag is also given
 #     --bundle-trust     also pass each staged bundle's PUBLISHER_TRUST.toml that
 #                        names the development key's fingerprint and nothing else
@@ -23,22 +27,26 @@
 # Steps, each skipped when the node's lifecycle log already records it, so a
 # restart resumes: staged, installed, initialised, provisioned (only when the
 # class needs process scopes), started, doctor. The stage id is `r<run-id>`.
-# The lifecycle log is /home/leo/ryeos-rm/<track>/lifecycle.log.
+# The lifecycle log is <node-root>/<track>/lifecycle.log.
 #
 # The environment hazard: `ryeos` resolves its node from $RYEOS_APP_ROOT and
 # the user's own data directory when no root is given. This helper exports
 # RYEOS_APP_ROOT to the node's app root and passes --app-root to every command
-# that takes it. It refuses any app root outside /home/leo/ryeos-rm/<track>/app
-# and any bind that is not on 127.0.0.1. Never run it for a build that did not
-# come from `fetch-ci-build.sh` with a recorded run id.
+# that takes it. It refuses a bind that is not on 127.0.0.1; the app root's
+# admission is the installed root rules' check, which this passes through. Never run it for a build that did not
+# come from `fetch-ci-build.sh` with a recorded run id. That is the sibling
+# helper in this folder; RM_NODE_FETCH names another, which must be an absolute
+# path to a file you own that group and others cannot write.
 set -euo pipefail
 
 usage() { sed -n '/^#   rm-node-up.sh/,/^# class needs/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 5 ]] || usage
 track=$1 profile=$2 class=$3 run=$4 bind=$5; shift 5
-memory=1073741824 processes=512 bundle_trust=0 throwaway=0 scopes=
+memory=1073741824 processes=512 bundle_trust=0 throwaway=0 scopes= node_root= node_table=
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --node-root) node_root=${2:?}; shift 2 ;;
+        --node-table) node_table=${2:?}; shift 2 ;;
         --memory-bytes) memory=${2:?}; shift 2 ;;
         --processes) processes=${2:?}; shift 2 ;;
         --scopes) scopes=${2:?}; shift 2 ;;
@@ -53,19 +61,28 @@ done
 [[ $run =~ ^[0-9]+$ ]] || { echo "rm-node-up: the run id must be a number" >&2; exit 2; }
 [[ $bind =~ ^127\.0\.0\.1:[0-9]{1,5}$ ]] || { echo "rm-node-up: the bind must be 127.0.0.1:<port>, got $bind" >&2; exit 2; }
 [[ $memory =~ ^[1-9][0-9]*$ && $processes =~ ^[1-9][0-9]*$ ]] || { echo "rm-node-up: ceilings must be positive integers" >&2; exit 2; }
-[[ $scopes == yes || $scopes == no ]] || { echo "rm-node-up: --scopes yes|no is required: say whether the class's process scopes are required (G-4's table)" >&2; exit 2; }
+[[ $scopes == yes || $scopes == no ]] || { echo "rm-node-up: --scopes yes|no is required: say whether the class's process scopes are required (the node table says)" >&2; exit 2; }
+[[ -n $node_root ]] || { echo "rm-node-up: --node-root DIR is required: the directory that holds each track's folder" >&2; exit 2; }
+[[ $node_root == /* && $node_root != / && -d $node_root && -O $node_root ]] || { echo "rm-node-up: --node-root must be an existing absolute directory owned by you, got $node_root" >&2; exit 2; }
+node_root="${node_root%/}"
+root_mode="$(stat -c %a -- "$node_root")"
+(( (8#$root_mode & 8#022) == 0 )) || { echo "rm-node-up: --node-root must not be writable by group or others (mode $root_mode): $node_root" >&2; exit 2; }
 (( memory <= 1073741824 && processes <= 512 )) || { echo "rm-node-up: ceilings above 1 GiB / 512 processes are refused; the machine is shared" >&2; exit 2; }
 
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=rm-node-table.sh
+. "$here/rm-node-table.sh"
+[[ -n $node_table ]] || { echo "rm-node-up: --node-table PATH is required: the node table that records each track" >&2; exit 2; }
+private_file "rm-node-up: --node-table" "$node_table" || exit 2
+fetch="${RM_NODE_FETCH:-$here/fetch-ci-build.sh}"
+[[ -z ${RM_NODE_FETCH:-} ]] || private_file "rm-node-up: RM_NODE_FETCH" "$fetch" || exit 2
 root="$(cd "$here/../../../../../.." && pwd)"
 stage_id="r$run"
 prefix="/opt/ryeos-rm-$track"
-base="/home/leo/ryeos-rm/$track"
+base="$node_root/$track"
 app_root="$base/app"
 log="$base/lifecycle.log"
 ryeos="$prefix/bin/ryeos"
-fetch="${RM_NODE_FETCH:-/home/leo/projects/ryeos-next/.tmp/ryeos-full-public-20261126/sudoer/fetch-ci-build.sh}"
-[[ $app_root == "/home/leo/ryeos-rm/$track/app" ]] || { echo "rm-node-up: unexpected app root" >&2; exit 2; }
 
 mkdir -p "$base"
 chmod 0755 "$base"
@@ -113,16 +130,13 @@ case $build_profile in
     *) echo "rm-node-up: refusing: unknown build_profile '$build_profile' in $manifest" >&2; exit 3 ;;
 esac
 if [[ $build_profile != release ]]; then
-    # The track's own G-4 row decides, as data: it must exist, be marked
+    # The track's own node table row decides, as data: it must exist, be marked
     # throwaway, and name this build profile in its Build profile cell (the last
     # cell). --throwaway is a second confirmation, never the only check.
-    table="${RM_NODE_G4_TABLE:-/home/leo/projects/ryeos-next/.tmp/ryeos-full-public-20261126/10-running-unattended.md}"
-    # shellcheck source=rm-node-g4.sh
-    . "$here/rm-node-g4.sh"
-    row_throwaway="$(g4_cell "$table" "$track" "Throwaway")" || { echo "rm-node-up: refusing: run $run is a '$build_profile' build and track $track has no row (or no Throwaway column) in G-4's table ($table)" >&2; exit 3; }
-    [[ $row_throwaway == yes ]] || { echo "rm-node-up: refusing: run $run is a '$build_profile' build and the G-4 row for $track does not say yes in its Throwaway cell" >&2; exit 3; }
-    row_profile="$(g4_cell "$table" "$track" "Build profile")" || exit 3
-    [[ $row_profile == "$build_profile" ]] || { echo "rm-node-up: refusing: the G-4 row for $track says build profile '$row_profile', the build is '$build_profile'" >&2; exit 3; }
+    row_throwaway="$(node_table_cell "$node_table" "$track" "Throwaway")" || { echo "rm-node-up: refusing: run $run is a '$build_profile' build and track $track has no usable row in the node table ($node_table)" >&2; exit 3; }
+    [[ $row_throwaway == yes ]] || { echo "rm-node-up: refusing: run $run is a '$build_profile' build and the node table row for $track does not say yes in its Throwaway cell" >&2; exit 3; }
+    row_profile="$(node_table_cell "$node_table" "$track" "Build profile")" || exit 3
+    [[ $row_profile == "$build_profile" ]] || { echo "rm-node-up: refusing: the node table row for $track says build profile '$row_profile', the build is '$build_profile'" >&2; exit 3; }
     [[ $throwaway == 1 ]] || { echo "rm-node-up: a '$build_profile' build also needs --throwaway as the caller's confirmation" >&2; exit 2; }
 fi
 done_step "profile-$build_profile" || mark "profile-$build_profile"
