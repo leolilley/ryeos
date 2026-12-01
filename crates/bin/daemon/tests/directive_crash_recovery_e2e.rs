@@ -23,6 +23,9 @@ use lillux::crypto::SigningKey;
 use rusqlite::OptionalExtension as _;
 use serde_json::{Value, json};
 
+#[path = "common/stub_rig.rs"]
+mod stub_rig;
+
 const DIRECTIVE_REF: &str = "directive:test/recovery";
 const TOOL_NAME: &str = "marker_marker";
 const DIRECTIVE_RETURN_NAME: &str = "directive_return";
@@ -269,13 +272,17 @@ async fn projection_events(
     harness.existing_thread_events(thread_id).await
 }
 
-/// The directive root thread, by item ref, through `service:threads/list`.
-async fn root_thread_id(harness: &DaemonHarness) -> anyhow::Result<Option<String>> {
+/// The chain root thread of `item_ref`, through `service:threads/list`. A
+/// continuation successor shares the item ref but is not a chain root.
+async fn root_thread_id_of(
+    harness: &DaemonHarness,
+    item_ref: &str,
+) -> anyhow::Result<Option<String>> {
     Ok(harness
         .list_threads(500)
         .await?
         .into_iter()
-        .find(|thread| thread.item_ref == DIRECTIVE_REF)
+        .find(|thread| thread.item_ref == item_ref && thread.thread_id == thread.chain_root_id)
         .map(|thread| thread.thread_id))
 }
 
@@ -417,10 +424,20 @@ async fn start_execute_request(
     harness: &DaemonHarness,
     project_path: &Path,
 ) -> tokio::task::JoinHandle<Result<(u16, String), String>> {
+    start_execute_request_for(harness, DIRECTIVE_REF, project_path).await
+}
+
+/// Start a restart-recoverable execute of the directive `item_ref` in the
+/// background.
+async fn start_execute_request_for(
+    harness: &DaemonHarness,
+    item_ref: &str,
+    project_path: &Path,
+) -> tokio::task::JoinHandle<Result<(u16, String), String>> {
     let url = format!("http://{}/execute", harness.bind);
     let body = json!({
-        "item_ref": DIRECTIVE_REF,
-        "ref_bindings": {"model": DIRECTIVE_REF},
+        "item_ref": item_ref,
+        "ref_bindings": {"model": item_ref},
         "project_path": project_path.to_str().expect("UTF-8 project path"),
         "parameters": {"name": "recovery"},
         "execution_policy": {
@@ -469,13 +486,21 @@ async fn await_root_thread(
     harness: &mut DaemonHarness,
     request: &mut tokio::task::JoinHandle<Result<(u16, String), String>>,
 ) -> String {
+    await_root_thread_of(harness, DIRECTIVE_REF, request).await
+}
+
+async fn await_root_thread_of(
+    harness: &mut DaemonHarness,
+    item_ref: &str,
+    request: &mut tokio::task::JoinHandle<Result<(u16, String), String>>,
+) -> String {
     // The first execute on a cold node builds the request engine, verifies
     // the bundle set and runs the directive's augmentation subprocess, which
     // a slow debug host can stretch well past half a minute.
     let deadline = Instant::now() + Duration::from_secs(120);
     let mut last_read_error = None;
     loop {
-        match root_thread_id(harness).await {
+        match root_thread_id_of(harness, item_ref).await {
             Ok(Some(thread_id)) => return thread_id,
             Ok(None) => {}
             Err(error) => last_read_error = Some(format!("{error:#}")),
@@ -1885,4 +1910,407 @@ async fn orderly_stop_during_a_successor_launch_closes_clean_and_the_successor_r
         .kill_daemon()
         .await
         .expect("stop the recovered daemon before the test ends");
+}
+
+/// One scripted model turn of the continuation run: a call of the counted
+/// `bulk` tool, whose 600-byte numbered result fills the context window.
+const BULK_TURN: &str =
+    "    tool_calls:\n      - { id: \"call_{n}\", name: bulk_bulk, arguments: {} }\n";
+
+/// How many times the `bulk` tool has run in the rig, from its locked counter.
+fn bulk_executions(rig: &stub_rig::Rig) -> usize {
+    std::fs::read_to_string(rig.aux.path().join("bulk.count"))
+        .ok()
+        .and_then(|count| count.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// The threads of one chain, as `(thread_id, status)`.
+async fn chain_statuses(harness: &DaemonHarness, chain_root_id: &str) -> Vec<(String, String)> {
+    harness
+        .list_threads(500)
+        .await
+        .map(|listed| {
+            listed
+                .into_iter()
+                .filter(|thread| thread.chain_root_id == chain_root_id)
+                .map(|thread| (thread.thread_id, thread.status))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether a provider request carries a tool message holding `needle`.
+fn request_has_tool_result(body: &Value, needle: &str) -> bool {
+    body.get("messages")
+        .and_then(Value::as_array)
+        .is_some_and(|messages| {
+            messages.iter().any(|message| {
+                message.get("role").and_then(Value::as_str) == Some("tool")
+                    && message
+                        .get("content")
+                        .is_some_and(|content| content.to_string().contains(needle))
+            })
+        })
+}
+
+/// A run whose first thread reaches the context threshold and continues. The
+/// daemon is killed in the successor after its continuation is committed and
+/// before its first model request. The restarted node resumes the successor:
+/// it makes that request once, from the carried start that holds the
+/// predecessor's settled tool result, and no tool runs twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_continuation_committed_before_its_first_request_resumes_once() {
+    const STAGE: &str = "continuation_committed";
+    // Enough tool turns that the 2000-token window's threshold is crossed,
+    // and the run continues, well before the model answers.
+    const TOOL_TURNS: usize = 40;
+    let script = format!("steps:\n  - repeat: {TOOL_TURNS}\n{BULK_TURN}  - text: done\n");
+    let mut rig = stub_rig::start_rig(
+        &script,
+        stub_rig::RigOptions {
+            context_window: 2000,
+            header_extra: "continuation:\n  carry_turns: 2\n",
+            limits: Some((300, 300)),
+            phase_cut: Some(STAGE),
+            // The run must reach the cut inside one daemon incarnation.
+            long_service_window: true,
+            ..stub_rig::RigOptions::default()
+        },
+    )
+    .await
+    .expect("start the continuation rig");
+
+    let mut execute_request =
+        start_execute_request_for(&rig.h, stub_rig::DIRECTIVE_REF, rig.project.path()).await;
+    let root_thread_id =
+        await_root_thread_of(&mut rig.h, stub_rig::DIRECTIVE_REF, &mut execute_request).await;
+    // The gate's own wait is short; first wait for the successor to exist.
+    let deadline = Instant::now() + Duration::from_secs(240);
+    while chain_statuses(&rig.h, &root_thread_id).await.len() < 2 {
+        if Instant::now() >= deadline {
+            let stderr = rig.h.drain_stderr_nonblocking().await;
+            panic!(
+                "the run never continued; requests={}\n--- daemon stderr ---\n{stderr}",
+                rig.stub.requests().await.len()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    if let Err(error) = rig
+        .phase_gate
+        .as_mut()
+        .expect("the rig has a phase gate")
+        .wait_reached()
+        .await
+    {
+        let stderr = rig.h.drain_stderr_nonblocking().await;
+        panic!("the successor did not report {STAGE}: {error:#}\n--- daemon stderr ---\n{stderr}");
+    }
+    let before = rig.stub.requests().await.len();
+    let ran_before = bulk_executions(&rig);
+    rig.h
+        .kill_daemon()
+        .await
+        .expect("kill the daemon at the cut");
+    execute_request.abort();
+    assert!(before >= 1, "the first thread made model requests");
+    assert_eq!(
+        ran_before, before,
+        "every request before the continuation proposed one tool call that settled before it"
+    );
+
+    rig.h
+        .respawn_with(|_| {})
+        .await
+        .expect("respawn the daemon without the cut");
+    let deadline = Instant::now() + Duration::from_secs(600);
+    let mut stable = 0u32;
+    let chain = loop {
+        if rig
+            .h
+            .child
+            .try_wait()
+            .map(|status| status.is_some())
+            .unwrap_or(false)
+        {
+            rig.h
+                .respawn_with(|_| {})
+                .await
+                .expect("respawn the daemon after its service window ended");
+            stable = 0;
+        }
+        let chain = chain_statuses(&rig.h, &root_thread_id).await;
+        let settled = !chain.is_empty()
+            && chain
+                .iter()
+                .all(|(_, status)| stub_rig::TERMINAL.contains(&status.as_str()))
+            && chain.iter().any(|(_, status)| status != "continued");
+        stable = if settled { stable + 1 } else { 0 };
+        if stable >= 4 {
+            break chain;
+        }
+        if Instant::now() >= deadline {
+            let stderr = rig.h.drain_stderr_nonblocking().await;
+            panic!("the chain did not settle: {chain:?}\n--- daemon stderr ---\n{stderr}");
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    let bodies: Vec<Value> = rig
+        .stub
+        .requests()
+        .await
+        .into_iter()
+        .map(|request| request.body)
+        .collect();
+    let ran = bulk_executions(&rig);
+    rig.h
+        .kill_daemon()
+        .await
+        .expect("stop the recovered daemon before evidence inspection");
+
+    assert!(chain.len() >= 2, "the run continued: {chain:?}");
+    assert_eq!(
+        chain
+            .iter()
+            .filter(|(_, status)| status == "completed")
+            .count(),
+        1,
+        "the chain ends in one completed thread: {chain:?}"
+    );
+    assert!(
+        chain
+            .iter()
+            .all(|(_, status)| status == "completed" || status == "continued"),
+        "every other thread of the chain continued: {chain:?}"
+    );
+    assert_eq!(
+        bodies.len(),
+        TOOL_TURNS + 1,
+        "each scripted reply was asked for exactly once, the successor's first request included"
+    );
+    assert_eq!(ran, TOOL_TURNS, "no tool ran twice across the crash");
+    // The successor's first request carries the predecessor's last settled
+    // tool result, and the request after it is the next turn, not a repeat.
+    let last_result = format!("{ran_before:08}");
+    assert!(
+        request_has_tool_result(&bodies[before], &last_result),
+        "the successor's first request must carry the settled result {last_result}; body={:#?}",
+        bodies[before]
+    );
+    let next_result = format!("{:08}", ran_before + 1);
+    assert!(
+        request_has_tool_result(&bodies[before + 1], &next_result)
+            && bodies[before + 1] != bodies[before],
+        "the request after the successor's first is the next turn; body={:#?}",
+        bodies[before + 1]
+    );
+}
+
+/// Wait until the daemon announces the parked in-process cut on stderr.
+async fn await_crash_cut_line(harness: &mut DaemonHarness, site_and_boundary: &str) {
+    let marker = format!(
+        "{}{site_and_boundary}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let stderr = harness.drain_stderr_nonblocking().await;
+        if stderr.lines().any(|line| line == marker) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "daemon did not reach the {site_and_boundary} cut within 120s\n--- daemon stderr ---\n{stderr}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A graph suspends at a follow node while its followed directive runs. The
+/// daemon is killed after the directive's terminal is stored on the follow
+/// waiter and before it reaches the graph. The restarted node delivers it
+/// once: the graph resumes past the follow node once with the child's result,
+/// and the child is neither run again nor asked for again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_followed_child_terminal_is_delivered_once_after_a_crash() {
+    const CUT: &str = "terminal_marked";
+    let mock = MockProvider::start(vec![
+        MockResponse::ToolCall {
+            id: "marker-call".to_string(),
+            name: TOOL_NAME.to_string(),
+            arguments: "{}".to_string(),
+        },
+        MockResponse::Text("recovery complete".to_string()),
+    ])
+    .await;
+    let mock_url = mock.base_url.clone();
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            register_workflow_bundles(state_path, fixture)?;
+            register_recorded_mock_provider_bundle(state_path, &mock_url, fixture)?;
+            plant_vault_with_zen_key(state_path)
+        };
+    let log_env = |command: &mut tokio::process::Command| {
+        command.env(
+            "RUST_LOG",
+            std::env::var("RUST_LOG")
+                .unwrap_or_else(|_| "info,ryeos_directive_runtime=debug,ryeosd=debug".into()),
+        );
+    };
+    let (mut harness, fixture) = DaemonHarness::start_fast_with(plant, |command| {
+        log_env(command);
+        command.env(ryeos_app::env_contract::FOLLOW_DELIVERY_TEST_CUT_ENV, CUT);
+    })
+    .await
+    .expect("start daemon with the follow-delivery cut");
+
+    let project = tempfile::tempdir().expect("project tempdir");
+    let marker_dir = tempfile::tempdir().expect("marker tempdir");
+    let marker_path = marker_dir.path().join("executions.log");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_recovery_directive(project.path(), &fixture.publisher, 2, false)
+        .expect("plant directive");
+    plant_marker_tool(
+        project.path(),
+        &marker_path,
+        Duration::ZERO,
+        &fixture.publisher,
+    )
+    .expect("plant marker tool");
+    plant_follow_parent_graph(project.path(), &fixture.publisher).expect("plant parent graph");
+
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(120),
+        harness.post_execute(
+            "graph:follow_parent",
+            project.path().to_str().expect("UTF-8 project path"),
+            json!({}),
+        ),
+    )
+    .await
+    .expect("the parent graph suspends at its follow node")
+    .expect("post the parent graph");
+    assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+    assert_eq!(
+        body["result"]["status"], "continued",
+        "the parent suspends at the follow node; body={body:#}"
+    );
+
+    await_crash_cut_line(&mut harness, &format!("follow_delivery:{CUT}")).await;
+    let delivered_before = harness
+        .principal_events()
+        .await
+        .iter()
+        .filter(|(_, event_type, payload)| {
+            event_type == "graph_step_completed"
+                && payload.get("node").and_then(Value::as_str) == Some("fetch")
+        })
+        .count();
+    harness.kill_daemon().await.expect("kill daemon at the cut");
+    assert_eq!(
+        delivered_before, 0,
+        "nothing reached the graph before the cut"
+    );
+    assert_eq!(
+        marker_execution_count(&marker_path),
+        1,
+        "the child ran its tool once before the cut"
+    );
+
+    harness
+        .respawn_with(log_env)
+        .await
+        .expect("respawn daemon without the cut");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let events = loop {
+        let events = harness.principal_events().await;
+        if events
+            .iter()
+            .any(|(_, event_type, _)| event_type == "graph_completed")
+        {
+            break events;
+        }
+        if Instant::now() >= deadline {
+            let stderr = harness.drain_stderr_nonblocking().await;
+            panic!(
+                "the graph did not resume to completion; events={events:#?}\n--- daemon stderr ---\n{stderr}"
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    // Let any second delivery that recovery might make land before counting.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let events = {
+        let later = harness.principal_events().await;
+        if later.len() >= events.len() {
+            later
+        } else {
+            events
+        }
+    };
+    harness
+        .kill_daemon()
+        .await
+        .expect("stop recovered daemon before evidence inspection");
+
+    let count = |event_type: &str, node: Option<&str>| {
+        events
+            .iter()
+            .filter(|(_, kind, payload)| {
+                kind == event_type
+                    && node.is_none_or(|node| {
+                        payload.get("node").and_then(Value::as_str) == Some(node)
+                    })
+            })
+            .count()
+    };
+    assert_eq!(
+        count("graph_follow_suspended", Some("fetch")),
+        1,
+        "the graph suspended once and never re-suspended; events={events:#?}"
+    );
+    let fetch_completions = events
+        .iter()
+        .filter(|(_, kind, payload)| {
+            kind == "graph_step_completed"
+                && payload.get("node").and_then(Value::as_str) == Some("fetch")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        fetch_completions.len(),
+        1,
+        "the child's terminal reached the graph exactly once; events={events:#?}"
+    );
+    assert_eq!(
+        fetch_completions[0].2.get("status").and_then(Value::as_str),
+        Some("ok"),
+        "the delivered terminal carried the child's settled result; events={events:#?}"
+    );
+    assert_eq!(
+        count("graph_completed", None),
+        1,
+        "the graph completed once; events={events:#?}"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|(_, kind, payload)| {
+                kind == "thread_created"
+                    && payload.get("item_ref").and_then(Value::as_str) == Some(DIRECTIVE_REF)
+            })
+            .count(),
+        1,
+        "the followed child was born once; events={events:#?}"
+    );
+    assert_eq!(
+        marker_execution_count(&marker_path),
+        1,
+        "the followed child's tool ran once"
+    );
+    assert_eq!(
+        mock.captured_bodies().await.len(),
+        2,
+        "the followed child asked the model only its two turns"
+    );
 }

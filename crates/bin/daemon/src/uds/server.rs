@@ -5998,6 +5998,72 @@ mod tests {
         assert_eq!(live.payload, json!({"turn": 1}));
     }
 
+    /// Every phase a runtime can report at a crash-qualification cut. Each is
+    /// named here so a production daemon is shown to refuse it.
+    #[cfg(not(feature = "crash-qualification-test-support"))]
+    const RUNTIME_TEST_PHASES: &[&str] = &[
+        "provider_effect_settled",
+        "provider_retry_settled",
+        "tool_proposal_recorded",
+        "tool_settled",
+        "tool_observation_recorded",
+        "final_cognition_recorded",
+        "directive_return_recorded",
+        "failed_directive_return_recorded",
+        "tool_limit_refusal_start_recorded",
+        "compaction_started",
+        "compaction_recorded",
+        "compaction_summary_recorded",
+        "continuation_committed",
+        "successor_launch_started",
+    ];
+
+    /// A production daemon serves no test phase cut: a runtime holding a
+    /// valid callback on a running thread that reports any phase is refused
+    /// with an unknown method, and nothing parks.
+    #[cfg(not(feature = "crash-qualification-test-support"))]
+    #[test]
+    fn a_production_daemon_refuses_every_runtime_test_phase() {
+        on_daemon_worker_stack(a_production_daemon_refuses_every_runtime_test_phase_body);
+    }
+
+    #[cfg(not(feature = "crash-qualification-test-support"))]
+    async fn a_production_daemon_refuses_every_runtime_test_phase_body() {
+        let (_tmp, _state_owner, state) = setup_app_state();
+        create_running_test_thread(&state, "T-phase-cut");
+        let cbt = generate_test_callback(
+            &state,
+            "T-phase-cut",
+            std::path::PathBuf::from("/test"),
+            std::time::Duration::from_secs(300),
+            Vec::new(),
+            test_provenance(&state, "/test"),
+            "0".repeat(64),
+        );
+        for phase in RUNTIME_TEST_PHASES {
+            let resp = dispatch(
+                rpc(
+                    "runtime.test_phase_cut",
+                    json!({
+                        "callback_token": cbt.token,
+                        "thread_id": "T-phase-cut",
+                        "phase": phase,
+                    }),
+                ),
+                &state,
+            )
+            .await;
+            assert!(resp.result.is_none(), "{phase} must not be served");
+            let error = rpc_err(&resp);
+            assert!(
+                error
+                    .message
+                    .contains("unknown runtime method: runtime.test_phase_cut"),
+                "{phase}: {error:?}"
+            );
+        }
+    }
+
     #[test]
     fn ephemeral_append_event_bridges_without_replay_persistence() {
         on_daemon_worker_stack(ephemeral_append_event_bridges_without_replay_persistence_body);

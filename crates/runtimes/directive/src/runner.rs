@@ -78,7 +78,7 @@ const CONTINUATION_LOG_REASON: &str = "context_window";
 /// exact cut.
 const DIRECTIVE_TEST_BLOCK_AT_ENV: &str = "RYEOS_DIRECTIVE_TEST_BLOCK_AT";
 
-async fn block_at_directive_recovery_test_cut(callback: &CallbackClient, stage: &str) {
+pub(crate) async fn block_at_directive_recovery_test_cut(callback: &CallbackClient, stage: &str) {
     if !ryeos_runtime::CheckpointWriter::is_resume()
         && std::env::var(DIRECTIVE_TEST_BLOCK_AT_ENV).ok().as_deref() == Some(stage)
     {

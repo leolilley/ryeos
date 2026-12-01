@@ -624,10 +624,13 @@ paths = [
     "crates/daemon/ryeos-app/src/env_contract.rs",
     "crates/daemon/ryeos-scheduler-service/src/retirement_attempt.rs",
     "crates/daemon/ryeos-scheduler-service/src/retirement_journal.rs",
+    "crates/engine/ryeos-executor/src/execution/launch.rs",
     "crates/engine/ryeos-runtime/src/callback.rs",
     "crates/engine/ryeos-runtime/src/callback_client.rs",
     "crates/kernel/lillux/src/secure_fs.rs",
     "crates/kernel/lillux/src/test_hooks.rs",
+    "crates/runtimes/directive/src/main.rs",
+    "crates/runtimes/directive/src/runner.rs",
     "scripts/gate.sh",
 ]
 

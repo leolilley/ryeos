@@ -698,6 +698,15 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
                 .emit_launch_records(frame_to_record.as_ref(), &inputs, &key)
                 .await?;
         }
+        // A successor's continuation is committed: the daemon has linked it
+        // to its predecessor and launched it, and any frame or follow-up
+        // stimulus it records is written. Its first act (a model request, or
+        // the compaction its start requires) has not happened yet. A
+        // same-thread resume is not a continuation and never reaches this
+        // boundary.
+        if !same_thread_resume {
+            runner::block_at_directive_recovery_test_cut(&callback, "continuation_committed").await;
+        }
         resume_state
             .messages
             .extend(launch_records::messages_of(&inputs));

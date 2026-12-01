@@ -99,6 +99,15 @@ pub const SCHEDULER_RESET_TEST_CUT_ENV: &str = "RYEOS_SCHEDULER_RESET_TEST_CUT";
 #[cfg(feature = "crash-qualification-test-support")]
 pub const DETACHED_BIRTH_TEST_CUT_ENV: &str = "RYEOS_DETACHED_BIRTH_TEST_CUT";
 
+/// Test-only crash-cut selector for delivering a followed child's terminal to
+/// its suspended parent: the boundary after the terminal is stored on the
+/// ready waiter and the parent's resume successor is claimed, before the
+/// terminal is spliced into that successor and it launches. Read in-process by
+/// the daemon itself; never forwarded into any spawned child environment and
+/// absent from production builds.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const FOLLOW_DELIVERY_TEST_CUT_ENV: &str = "RYEOS_FOLLOW_DELIVERY_TEST_CUT";
+
 /// Line prefix a process writes to stderr when it parks at a selected
 /// test-only crash cut, followed by `<site>:<boundary>`. The qualification
 /// harness waits for this line and then SIGKILLs the parked process.
@@ -658,6 +667,7 @@ mod tests {
                 (PROJECT_APPLY_TEST_CUT_ENV, "ref_published"),
                 (SCHEDULER_RESET_TEST_CUT_ENV, "purge_armed:main"),
                 (DETACHED_BIRTH_TEST_CUT_ENV, "sealed_unborn"),
+                (FOLLOW_DELIVERY_TEST_CUT_ENV, "terminal_marked"),
             ]))
             .unwrap()
             .build();
@@ -665,6 +675,7 @@ mod tests {
         assert!(!map.contains_key(PROJECT_APPLY_TEST_CUT_ENV));
         assert!(!map.contains_key(SCHEDULER_RESET_TEST_CUT_ENV));
         assert!(!map.contains_key(DETACHED_BIRTH_TEST_CUT_ENV));
+        assert!(!map.contains_key(FOLLOW_DELIVERY_TEST_CUT_ENV));
     }
 
     #[test]
