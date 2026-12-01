@@ -2091,6 +2091,13 @@ composer: handler:ryeos/core/identity
         {
             *merge = ConfigMergeMode::FirstMatch;
         }
+        // The sibling refuses other spaces, so it must admit the node layer
+        // it now sees, by space and by trust class.
+        if let Some(LaunchConfigInputDecl::Item { allowed_trust, .. }) =
+            declarations.get_mut("scoped")
+        {
+            allowed_trust.push(TrustClass::TrustedNode);
+        }
         let parsers = crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors();
         let set = load_launch_config_snapshots_with_proof_under_project_authority(
             &declarations,
