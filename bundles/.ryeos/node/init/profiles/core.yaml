@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T18:19:03Z:81bde92e876f64371cb03b643b6ce856708d5eaa5adb2e09f0c51b9602ebc29b:opCtIQH+OEKNwUmdEE+xVDEXYCHChNEeI289gmkfgafq7zIcaQ+BzrkSLmnKEpszS0ofM/iXkM1gGidSJMIoBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T19:40:52Z:6386786854d3c7eab058ca7dfa19396c77a782d380881333a0adea4530486f0a:svq0evWANn5yPCRB8MBf8TBdRO41wAiMqnCoOoJqr8iEjbbRGeZPvSxB+/2xxxcix9BmzLxhJUpMkczrxev5BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -546,6 +546,11 @@ policies:
   runtime_products:
     schema: 1
     entries: []
+    host_interpreters:
+      - runtime_item_ref: tool:ryeos/core/runtimes/python/function
+        slot_id: python
+      - runtime_item_ref: tool:ryeos/core/runtimes/python/script
+        slot_id: python
   read_disclosure:
     schema: 1
     reads:

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T18:19:03Z:634102e8a813316292c79fa306b93e8ea6aeb9ff34839dae5bd1f09ac8a74422:oncTSZUGyF48FqA/9wa5Lpls+HBPbJwkpLP8ZK2Tvf8kdWqr1D/7Gy8bEe4SQQ27IfA+sqDJYPgBoEfFET0PCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T19:40:52Z:92c208de0956fc9ff046bb4931a7dfbfcc351d25ce50d68acedd1afb0d0409af:0q15OLVIpgDDxOiSlG6gZ/uj4xwDnhAnaH/r6eQoWULVR8WPighKOW2mxsN/VBb+tscDkkwr+iHcBUO3NnEmCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -590,6 +590,11 @@ policies:
   runtime_products:
     schema: 1
     entries: []
+    host_interpreters:
+      - runtime_item_ref: tool:ryeos/core/runtimes/python/function
+        slot_id: python
+      - runtime_item_ref: tool:ryeos/core/runtimes/python/script
+        slot_id: python
   read_disclosure:
     schema: 1
     reads:

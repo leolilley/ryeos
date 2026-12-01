@@ -2666,7 +2666,11 @@ mod tests {
     }
 
     fn profile_policy(entries: Vec<RuntimeProductEntry>) -> RuntimeProductsPolicy {
-        RuntimeProductsPolicy { schema: 1, entries }
+        RuntimeProductsPolicy {
+            schema: 1,
+            entries,
+            host_interpreters: Vec::new(),
+        }
     }
 
     /// Apply a node policy generation whose runtime_products names `entries`.

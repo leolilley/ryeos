@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T18:19:03Z:e692efe64772fad3bf59ba3e0b79057815661f20e75ea63ceb4ebec12bf62eb5:dvN58rFoa+9J6HzmL2NA/SiBOQu1fBqOZNN2CWqVYrS1EVxZ23QJBzoBsk+PEodDRwC85ry9bxUDKnyBVF3NAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T19:40:52Z:e9dbd20358675f66df8fbd242fca078d34ad1b426a82ca51b1b7dd7e223eac9a:EY3qYc7n64RF/6nDqXo5K+22Vs0d3m4Twu7pcxDNcSfpoXV4GuWxH9/mFVVg+S+YkvRYjtvG4GcgLsseaT3iCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -598,6 +598,11 @@ policies:
   runtime_products:
     schema: 1
     entries: []
+    host_interpreters:
+      - runtime_item_ref: tool:ryeos/core/runtimes/python/function
+        slot_id: python
+      - runtime_item_ref: tool:ryeos/core/runtimes/python/script
+        slot_id: python
   read_disclosure:
     schema: 1
     reads:

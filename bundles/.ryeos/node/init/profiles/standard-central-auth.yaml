@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T18:19:03Z:b9c164c74285ec96f5caae8edf6f31c8a0b7cc1781ebc0abf52d4b69ad731a3e:t1YjU2GkTJXNNfwJyZOq3KSRHRIw5KmH1nsm9tsWL7oR6kFHiccNjN21EUN0mHZG7hCtVGzZs1Sk3HdfhfxVAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T19:40:52Z:9bc0ecd02af11036c0420bde7006c6a1facbd2ff3daaaaa17937e6f3c323f49c:Y2uTPJKEfgMj+sBHI6iln9s61G8Z0+hHdERRSChM3YQ9HW7k0hxa6mkpbdGGsgxyUDVG8COdxb1JLkNvdSO1Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -571,6 +571,11 @@ policies:
   runtime_products:
     schema: 1
     entries: []
+    host_interpreters:
+      - runtime_item_ref: tool:ryeos/core/runtimes/python/function
+        slot_id: python
+      - runtime_item_ref: tool:ryeos/core/runtimes/python/script
+        slot_id: python
   read_disclosure:
     schema: 1
     reads:

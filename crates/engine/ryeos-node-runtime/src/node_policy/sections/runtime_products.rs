@@ -33,7 +33,35 @@ const RUNTIME_ITEM_KIND: &str = "tool";
 #[serde(deny_unknown_fields)]
 pub struct RuntimeProductsPolicy {
     pub schema: u32,
+    /// Slots filled by an exact remote-qualified product.
     pub entries: Vec<RuntimeProductEntry>,
+    /// Slots the profile explicitly leaves to the host's own interpreter.
+    pub host_interpreters: Vec<HostInterpreterLine>,
+}
+
+/// A runtime slot the signed profile leaves to the host interpreter. This is
+/// a capability the operator signed, not a fallback: it is unpinned, shown as
+/// such, and the interpreter resolves exactly as the runtime's own
+/// configuration names it, with no new path from the environment or the
+/// project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostInterpreterLine {
+    /// Canonical unsuffixed ref of the runtime that declares the slot.
+    pub runtime_item_ref: String,
+    /// The runtime's product slot id.
+    pub slot_id: String,
+}
+
+/// Where a runtime slot's interpreter comes from, as the profile states it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotSource<'a> {
+    /// An exact remote-qualified product.
+    Entry(&'a RuntimeProductEntry),
+    /// The host's own interpreter, by the profile's explicit line.
+    HostInterpreter,
+    /// The profile states neither; a launch of the runtime refuses.
+    Unstated,
 }
 
 /// One bundle runtime product slot and the exact remote-qualified product the
@@ -81,6 +109,7 @@ impl RuntimeProductsPolicy {
         Self {
             schema: 1,
             entries: Vec::new(),
+            host_interpreters: Vec::new(),
         }
     }
 
@@ -102,7 +131,46 @@ impl RuntimeProductsPolicy {
                 );
             }
         }
+        if self.host_interpreters.len() > MAX_ENTRIES {
+            bail!("node runtime_products policy names more than {MAX_ENTRIES} host interpreters");
+        }
+        let mut host = BTreeSet::new();
+        for line in &self.host_interpreters {
+            validate_runtime_slot(&line.runtime_item_ref, &line.slot_id)?;
+            let key = (line.runtime_item_ref.as_str(), line.slot_id.as_str());
+            if !host.insert(key) {
+                bail!(
+                    "node runtime_products policy names host interpreter `{}` of `{}` twice",
+                    line.slot_id,
+                    line.runtime_item_ref
+                );
+            }
+            // Each slot states exactly one source.
+            if slots.contains(&key) {
+                bail!(
+                    "node runtime_products policy states both an entry and a host interpreter \
+                     for slot `{}` of `{}`",
+                    line.slot_id,
+                    line.runtime_item_ref
+                );
+            }
+        }
         Ok(())
+    }
+
+    /// The source this profile states for one runtime's slot.
+    pub fn slot_source(&self, runtime_item_ref: &str, slot_id: &str) -> SlotSource<'_> {
+        if let Some(entry) = self.entry_for(runtime_item_ref, slot_id) {
+            return SlotSource::Entry(entry);
+        }
+        if self
+            .host_interpreters
+            .iter()
+            .any(|line| line.runtime_item_ref == runtime_item_ref && line.slot_id == slot_id)
+        {
+            return SlotSource::HostInterpreter;
+        }
+        SlotSource::Unstated
     }
 
     /// The entry for one runtime's product slot, if the policy names it.
@@ -175,6 +243,16 @@ impl RuntimeProductEntry {
         )?;
         Ok(())
     }
+}
+
+fn validate_runtime_slot(runtime_item_ref: &str, slot_id: &str) -> anyhow::Result<()> {
+    validate_canonical_unsuffixed_ref("runtime product runtime", runtime_item_ref)?;
+    let runtime = CanonicalRef::parse(runtime_item_ref)
+        .context("runtime product runtime ref does not parse")?;
+    if runtime.kind != RUNTIME_ITEM_KIND {
+        bail!("runtime product runtime `{runtime_item_ref}` must be a `{RUNTIME_ITEM_KIND}` item");
+    }
+    validate_name(slot_id).context("runtime product slot id")
 }
 
 fn validate_config_ref(label: &str, value: &str) -> anyhow::Result<()> {
@@ -255,7 +333,11 @@ mod tests {
     }
 
     fn policy(entries: Vec<Value>) -> Value {
-        serde_json::json!({"schema": 1, "entries": entries})
+        serde_json::json!({"schema": 1, "entries": entries, "host_interpreters": []})
+    }
+
+    fn host_line(runtime: &str, slot: &str) -> Value {
+        serde_json::json!({"runtime_item_ref": runtime, "slot_id": slot})
     }
 
     #[test]
@@ -379,6 +461,43 @@ mod tests {
         assert!(parse(policy(vec![attester])).is_err());
         assert!(parse(serde_json::json!({"schema": 1, "entries": [], "extra": 1})).is_err());
         assert!(parse(serde_json::json!({"schema": 2, "entries": []})).is_err());
+    }
+
+    #[test]
+    fn each_slot_states_exactly_one_source() {
+        let runtime = "tool:ryeos/core/runtimes/python/function";
+        // A host line alone is a stated source.
+        let mut body = policy(Vec::new());
+        body["host_interpreters"] = serde_json::json!([host_line(runtime, "python")]);
+        let compiled = parse(body).unwrap();
+        assert_eq!(
+            compiled.slot_source(runtime, "python"),
+            SlotSource::HostInterpreter
+        );
+        // An unstated slot is reported, never defaulted.
+        assert_eq!(compiled.slot_source(runtime, "other"), SlotSource::Unstated);
+        // An entry alone is a stated source.
+        let compiled = parse(policy(vec![entry("python")])).unwrap();
+        assert!(matches!(
+            compiled.slot_source(runtime, "python"),
+            SlotSource::Entry(_)
+        ));
+        // Both for one slot is refused.
+        let mut both = policy(vec![entry("python")]);
+        both["host_interpreters"] = serde_json::json!([host_line(runtime, "python")]);
+        assert!(parse(both).is_err());
+        // The same host line twice, a non-tool runtime and a missing field are refused.
+        let mut twice = policy(Vec::new());
+        twice["host_interpreters"] =
+            serde_json::json!([host_line(runtime, "python"), host_line(runtime, "python")]);
+        assert!(parse(twice).is_err());
+        let mut bad = policy(Vec::new());
+        bad["host_interpreters"] = serde_json::json!([host_line(
+            "config:ryeos/core/runtimes/python/function",
+            "python"
+        )]);
+        assert!(parse(bad).is_err());
+        assert!(parse(serde_json::json!({"schema": 1, "entries": []})).is_err());
     }
 
     #[test]

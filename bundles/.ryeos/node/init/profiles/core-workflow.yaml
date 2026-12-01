@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T18:19:03Z:576d504f715f96dc2228543b2cda9f53ac90deab7fd1c2ab19559dc31fcd7020:C9PGK/zm4elOROJxSfAHmN11jEsd/l6lb1E2UTLBUl7DQl1CgckMdGr2PQ6ZJisx7sYMQXDJfCGtIojbt0weDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T19:40:52Z:046f97f219456e2296fbe6c6a39cc90b9d5f059b51e7f54baf64b8637a738198:ngqoYQpPQliVJ7edqURrd7zWaoqVMy4pIRya3JEgqTCzxufxbEJXyICrfC61v9NqBwB7nEqvMQC7c8+r19wZAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -549,6 +549,11 @@ policies:
   runtime_products:
     schema: 1
     entries: []
+    host_interpreters:
+      - runtime_item_ref: tool:ryeos/core/runtimes/python/function
+        slot_id: python
+      - runtime_item_ref: tool:ryeos/core/runtimes/python/script
+        slot_id: python
   read_disclosure:
     schema: 1
     reads:

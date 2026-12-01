@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T18:19:03Z:3060fc28f7389686fca76ef80a8e8ab7244513f9267d30f0a2dc4c92dac72cca:ck11ieyeNKVjoxkqP6uGihXDZuDJNGFeQDaHNJIrABFmgbpmVa9J9LytMDtUiBySWbWDEY+xxmCY70SQA+k3DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T19:40:52Z:c44ff807bc9bd339ca8d509f5bc3502d3be4762ca216b9e618e4b74ea0f8e623:MlMy7RoE5yXFAFHhGiDQhOiWFf/xYeH/8VDyJv+phpHqyc/ncddvzv2g4b3R4pYW+2SUqNPw+nivy18Tfv2nCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -549,6 +549,11 @@ policies:
   runtime_products:
     schema: 1
     entries: []
+    host_interpreters:
+      - runtime_item_ref: tool:ryeos/core/runtimes/python/function
+        slot_id: python
+      - runtime_item_ref: tool:ryeos/core/runtimes/python/script
+        slot_id: python
   read_disclosure:
     schema: 1
     reads:
