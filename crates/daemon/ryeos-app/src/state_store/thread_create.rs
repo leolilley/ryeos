@@ -700,7 +700,7 @@ impl StateStore {
         // Initial facet events are subject to the same collection/key/value
         // limits as ordinary appends. The new thread is not projected yet, so
         // the validator correctly evaluates this batch against an empty set.
-        validate_facet_event_admission(&g, &thread.thread_id, &initial_events)?;
+        validate_facet_event_admission(g, &thread.thread_id, &initial_events)?;
         let mut payload = json!({
             "kind": &thread.kind,
             "item_ref": &thread.item_ref,
@@ -766,7 +766,7 @@ impl StateStore {
                     .runtime_db
                     .set_launch_metadata(&thread.thread_id, launch_metadata)
             {
-                let _ = self.delete_thread_runtime_locked(&g, &thread.thread_id);
+                let _ = self.delete_thread_runtime_locked(g, &thread.thread_id);
                 return Err(error);
             }
         }
@@ -795,7 +795,7 @@ impl StateStore {
             Ok(committed) => committed_value(committed),
             Err(error) => {
                 match read_exact_committed_root(
-                    &g,
+                    g,
                     &thread.chain_root_id,
                     ExpectedRootCommit {
                         birth_snapshot: &expected_birth_snapshot,
@@ -888,7 +888,7 @@ impl StateStore {
                     Ok(RootCommitReadback::ProvenAbsent) => {}
                 }
                 let _selected_exclusion = self.selected_mutation_permit(
-                    &g,
+                    g,
                     SelectedMutationOperation::DeleteThread(&thread.thread_id),
                 )?;
                 if let Err(settle_error) = g.runtime_db.fail_launch_planning(&thread.thread_id) {
@@ -900,7 +900,7 @@ impl StateStore {
                 }
                 let cleanup = if is_in_process_launch {
                     g.runtime_db
-                        .discard_pending_in_process_handler_birth(&self.selected_mutation_permit(&g, SelectedMutationOperation::DiscardBirth(&thread.thread_id))?, &thread.thread_id)
+                        .discard_pending_in_process_handler_birth(&self.selected_mutation_permit(g, SelectedMutationOperation::DiscardBirth(&thread.thread_id))?, &thread.thread_id)
                         .and_then(|deleted| {
                             if deleted {
                                 Ok(())
@@ -911,7 +911,7 @@ impl StateStore {
                             }
                         })
                 } else {
-                    self.delete_thread_runtime_locked(&g, &thread.thread_id)
+                    self.delete_thread_runtime_locked(g, &thread.thread_id)
                         .map(|_| ())
                 };
                 if let Err(cleanup_error) = cleanup {
