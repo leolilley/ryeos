@@ -1561,7 +1561,7 @@ mod tests {
         let canonical = CanonicalRef::parse("graph:a/b").unwrap();
         let cap = lillux::QUARANTINE_ORIGINAL_NAME_MAX;
         let ext = ".yaml";
-        let dir = Path::new("/p/.ai/graphs/a");
+        let dir = Path::new("/p/.ryeos/graphs/a");
         let at_cap = dir.join(format!("{}{ext}", "x".repeat(cap - ext.len())));
         require_item_name_within_cap(&canonical, &at_cap).unwrap();
         let over = dir.join(format!("{}{ext}", "x".repeat(cap - ext.len() + 1)));
@@ -1595,7 +1595,7 @@ mod tests {
     fn remove_and_chain_refusals_keep_their_typed_codes() {
         let remove_unguarded = AuthorItemRefusal::RemoveRequiresExpectedDigest {
             item_ref: "graph:a/b".to_owned(),
-            path: "/p/.ai/graphs/a/b.yaml".to_owned(),
+            path: "/p/.ryeos/graphs/a/b.yaml".to_owned(),
             incumbent_digest: "d".to_owned(),
         };
         assert_eq!(
@@ -1605,7 +1605,7 @@ mod tests {
         assert!(remove_unguarded.to_string().contains("expected_digest `d`"));
         let remove_operator_item = AuthorItemRefusal::RemoveOverUnauthoredItem {
             item_ref: "graph:a/b".to_owned(),
-            path: "/p/.ai/graphs/a/b.yaml".to_owned(),
+            path: "/p/.ryeos/graphs/a/b.yaml".to_owned(),
         };
         assert_eq!(
             remove_operator_item.code(),
@@ -1711,7 +1711,7 @@ mod tests {
         assert!(
             !disposable
                 .path()
-                .join(".ai/knowledge/arc/games/test/model.md")
+                .join(".ryeos/knowledge/arc/games/test/model.md")
                 .exists()
         );
 

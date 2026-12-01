@@ -34,7 +34,11 @@ pub(crate) fn not_checked(note: &str) -> CheckResult {
 /// The row for an initialized node, read from its verified records.
 pub(crate) fn check(app_root: &Path) -> CheckResult {
     match crate::setup::discover_verified_providers(app_root) {
-        Ok(catalog) => from_records(catalog.routing.as_ref(), &catalog.configs),
+        Ok(catalog) => from_records(
+            catalog.routing.as_ref(),
+            &catalog.configs,
+            &catalog.warnings,
+        ),
         Err(error) => row(
             WARN,
             json!({
@@ -49,6 +53,7 @@ pub(crate) fn check(app_root: &Path) -> CheckResult {
 fn from_records(
     routing: Option<&ModelRoutingConfig>,
     configs: &BTreeMap<String, ProviderConfig>,
+    warnings: &[String],
 ) -> CheckResult {
     let Some(route) = routing.and_then(|routing| routing.tiers.get(ryeos_node::DEFAULT_MODEL_TIER))
     else {
@@ -70,6 +75,11 @@ fn from_records(
                 "model": route.model,
                 "note": "the general tier routes to a provider with no verified provider record",
                 "fix": "run `ryeos setup` to choose a verified provider and model",
+                // Why the record did not verify, when the catalog said so.
+                "reasons": warnings
+                    .iter()
+                    .filter(|warning| warning.contains(&format!("'{}'", route.provider)))
+                    .collect::<Vec<_>>(),
             }),
         );
     };
@@ -156,7 +166,7 @@ body_template: {{model: "{{model}}", messages: "{{messages}}", stream: "{{stream
 
     #[test]
     fn a_tariffed_default_route_is_ok() {
-        let check = from_records(Some(&routing("tariffed", "priced-1")), &configs());
+        let check = from_records(Some(&routing("tariffed", "priced-1")), &configs(), &[]);
         assert_eq!(check.status, OK);
         assert_eq!(check.detail["finite_spend"], "supported");
         assert_eq!(
@@ -167,7 +177,7 @@ body_template: {{model: "{{model}}", messages: "{{messages}}", stream: "{{stream
 
     #[test]
     fn an_untariffed_default_route_warns_and_names_the_route() {
-        let check = from_records(Some(&routing("plain", "model-1")), &configs());
+        let check = from_records(Some(&routing("plain", "model-1")), &configs(), &[]);
         assert_eq!(check.status, WARN);
         assert_eq!(check.detail["code"], "default_route_finite_spend_refused");
         assert_eq!(check.detail["finite_spend"], "refused");
@@ -187,10 +197,10 @@ body_template: {{model: "{{model}}", messages: "{{messages}}", stream: "{{stream
 
     #[test]
     fn a_missing_or_unverified_default_route_warns() {
-        let missing = from_records(None, &configs());
+        let missing = from_records(None, &configs(), &[]);
         assert_eq!(missing.status, WARN);
         assert_eq!(missing.detail["code"], "default_route_missing");
-        let unverified = from_records(Some(&routing("absent", "model-1")), &configs());
+        let unverified = from_records(Some(&routing("absent", "model-1")), &configs(), &[]);
         assert_eq!(unverified.status, WARN);
         assert_eq!(
             unverified.detail["code"],

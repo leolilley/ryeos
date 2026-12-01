@@ -458,13 +458,13 @@ mod tests {
         (
             "qwen3-0.6b-cpu-2048",
             include_str!(
-                "../../../../bundles/directive/.ai/config/ryeos-runtime/setup-offers/qwen3-0.6b-cpu-2048.yaml"
+                "../../../../bundles/directive/.ryeos/config/ryeos-runtime/setup-offers/qwen3-0.6b-cpu-2048.yaml"
             ),
         ),
         (
             "qwen3-0.6b-cpu-4096",
             include_str!(
-                "../../../../bundles/directive/.ai/config/ryeos-runtime/setup-offers/qwen3-0.6b-cpu-4096.yaml"
+                "../../../../bundles/directive/.ryeos/config/ryeos-runtime/setup-offers/qwen3-0.6b-cpu-4096.yaml"
             ),
         ),
     ];
@@ -473,24 +473,24 @@ mod tests {
     /// provider record, the activation config.
     fn offered_bundle_records(offer_id: &str) -> (&'static str, &'static str, &'static str) {
         const MANIFEST: &str =
-            include_str!("../../../../bundles/local-inference/.ai/manifest.yaml");
+            include_str!("../../../../bundles/local-inference/.ryeos/manifest.yaml");
         match offer_id {
             "qwen3-0.6b-cpu-2048" => (
                 MANIFEST,
                 include_str!(
-                    "../../../../bundles/local-inference/.ai/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-2048.yaml"
+                    "../../../../bundles/local-inference/.ryeos/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-2048.yaml"
                 ),
                 include_str!(
-                    "../../../../bundles/local-inference/.ai/config/ryeos-runtime/qwen3-0.6b-cpu-2048-activation.yaml"
+                    "../../../../bundles/local-inference/.ryeos/config/ryeos-runtime/qwen3-0.6b-cpu-2048-activation.yaml"
                 ),
             ),
             "qwen3-0.6b-cpu-4096" => (
                 MANIFEST,
                 include_str!(
-                    "../../../../bundles/local-inference/.ai/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-4096.yaml"
+                    "../../../../bundles/local-inference/.ryeos/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-4096.yaml"
                 ),
                 include_str!(
-                    "../../../../bundles/local-inference/.ai/config/ryeos-runtime/qwen3-0.6b-cpu-4096-activation.yaml"
+                    "../../../../bundles/local-inference/.ryeos/config/ryeos-runtime/qwen3-0.6b-cpu-4096-activation.yaml"
                 ),
             ),
             other => panic!("add the offered bundle's records for offer `{other}`"),
@@ -507,16 +507,16 @@ mod tests {
     }
 
     const STANDARD_PROFILE: &str =
-        include_str!("../../../../bundles/.ai/node/init/profiles/standard.yaml");
+        include_str!("../../../../bundles/.ryeos/node/init/profiles/standard.yaml");
     const OFFERED_PROFILE: &str =
-        include_str!("../../../../bundles/.ai/node/init/profiles/local-inference.yaml");
+        include_str!("../../../../bundles/.ryeos/node/init/profiles/local-inference.yaml");
 
     #[test]
     fn every_shipped_offer_equals_the_offered_bundle_records() {
         // The shipped offers are exactly the ones checked here.
         let shipped: BTreeSet<String> = std::fs::read_dir(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/directive/.ai/config/ryeos-runtime/setup-offers"
+            "/../../../bundles/directive/.ryeos/config/ryeos-runtime/setup-offers"
         ))
         .expect("offer directory")
         .map(|entry| {

@@ -114,7 +114,7 @@ fn assert_refused(output: &Output, codes: &[&str]) {
 }
 
 fn nothing_staged_or_installed(b: &DaemonHarness) {
-    let staging = b.state_path.join(".ai/state/bundle-staging");
+    let staging = b.state_path.join(".ryeos/state/bundle-staging");
     let stages: Vec<String> = std::fs::read_dir(&staging)
         .map(|read| {
             read.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -124,7 +124,7 @@ fn nothing_staged_or_installed(b: &DaemonHarness) {
     assert!(stages.is_empty(), "something was staged: {stages:?}");
     assert!(
         !b.state_path
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{FIXTURE}.yaml"))
             .exists(),
         "the fixture bundle was registered"
@@ -133,7 +133,7 @@ fn nothing_staged_or_installed(b: &DaemonHarness) {
 
 fn route_path(b: &DaemonHarness) -> std::path::PathBuf {
     b.state_path
-        .join(".ai/config/ryeos-runtime/model_routing.yaml")
+        .join(".ryeos/config/ryeos-runtime/model_routing.yaml")
 }
 
 // ── The archive and its loopback TLS server ────────────────────────
@@ -298,7 +298,7 @@ fn install_bundle(
     name: &str,
     files: &[(&str, String)],
 ) -> anyhow::Result<()> {
-    let root = state_path.join(".ai/bundles").join(name);
+    let root = state_path.join(".ryeos/bundles").join(name);
     for (relative, body) in files {
         let path = root.join(relative);
         std::fs::create_dir_all(path.parent().expect("a file under the bundle"))?;
@@ -314,7 +314,7 @@ fn install_bundle(
         )?;
     }
     set_fixture_bundle_modes(&root)?;
-    let registrations = state_path.join(".ai/node/bundles");
+    let registrations = state_path.join(".ryeos/node/bundles");
     std::fs::create_dir_all(&registrations)?;
     std::fs::write(
         registrations.join(format!("{name}.yaml")),
@@ -340,7 +340,7 @@ fn manifest(name: &str) -> String {
 /// such worker exists here; nothing in this test runs it.
 fn provider_record() -> anyhow::Result<String> {
     let shipped = std::fs::read_to_string(common::workspace_root().join(
-        "bundles/local-inference/.ai/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-2048.yaml",
+        "bundles/local-inference/.ryeos/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-2048.yaml",
     ))?;
     let body = lillux::signature::strip_signature_lines(&shipped);
     anyhow::ensure!(body.contains("worker:local-inference/qwen3-0.6b-cpu-2048"));
@@ -403,14 +403,14 @@ external_content:
         fixture,
         FIXTURE,
         &[
-            (".ai/manifest.yaml", manifest(FIXTURE)),
+            (".ryeos/manifest.yaml", manifest(FIXTURE)),
             (
-                ".ai/config/ryeos-runtime/setup-local-fixture-activation.yaml",
+                ".ryeos/config/ryeos-runtime/setup-local-fixture-activation.yaml",
                 activation,
             ),
-            (".ai/config/setup-local-fixture/content.yaml", consumer),
+            (".ryeos/config/setup-local-fixture/content.yaml", consumer),
             (
-                ".ai/config/ryeos-runtime/model-providers/setup-local-fixture.yaml",
+                ".ryeos/config/ryeos-runtime/model-providers/setup-local-fixture.yaml",
                 provider_record()?,
             ),
         ],
@@ -455,13 +455,13 @@ activation:
         publisher = fixture.publisher_fp(),
         sha256 = archive.sha256,
     );
-    let offer_path = format!(".ai/config/ryeos-runtime/setup-offers/{OFFER_ID}.yaml");
+    let offer_path = format!(".ryeos/config/ryeos-runtime/setup-offers/{OFFER_ID}.yaml");
     install_bundle(
         state_path,
         fixture,
         OFFER_BUNDLE,
         &[
-            (".ai/manifest.yaml", manifest(OFFER_BUNDLE)),
+            (".ryeos/manifest.yaml", manifest(OFFER_BUNDLE)),
             (offer_path.as_str(), offer),
         ],
     )
@@ -477,7 +477,7 @@ fn rewrite_policy_member(
     edit: impl FnOnce(&mut Value) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let path = state_path
-        .join(".ai/node/policies")
+        .join(".ryeos/node/policies")
         .join(format!("{member}.yaml"));
     anyhow::ensure!(path.is_file(), "the profile wrote no {member} member");
     let source = std::fs::read_to_string(&path)?;
@@ -685,7 +685,7 @@ async fn setup_local_pulls_applies_and_activates_a_test_support_offer_before_rou
     // route names the offered model.
     assert!(
         b.state_path
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{FIXTURE}.yaml"))
             .is_file(),
         "the restart did not apply the staged bundle"

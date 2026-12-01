@@ -37,7 +37,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 }
 
 fn plant(project: &Path, signer: &SigningKey, name: &str, body: &str) {
-    let dir = project.join(".ai/graphs");
+    let dir = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir).expect("graphs dir");
     let signed = lillux::signature::sign_content(body, signer, "#", None);
     std::fs::write(dir.join(format!("{name}.yaml")), signed).expect("write graph");

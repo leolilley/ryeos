@@ -1540,14 +1540,14 @@ mod tests {
     use super::*;
 
     const OFFER: &str = include_str!(
-        "../../../../bundles/directive/.ai/config/ryeos-runtime/setup-offers/qwen3-0.6b-cpu-2048.yaml"
+        "../../../../bundles/directive/.ryeos/config/ryeos-runtime/setup-offers/qwen3-0.6b-cpu-2048.yaml"
     );
     const ACTIVATION: &str = include_str!(
-        "../../../../bundles/local-inference/.ai/config/ryeos-runtime/qwen3-0.6b-cpu-2048-activation.yaml"
+        "../../../../bundles/local-inference/.ryeos/config/ryeos-runtime/qwen3-0.6b-cpu-2048-activation.yaml"
     );
-    const MANIFEST: &str = include_str!("../../../../bundles/local-inference/.ai/manifest.yaml");
+    const MANIFEST: &str = include_str!("../../../../bundles/local-inference/.ryeos/manifest.yaml");
     const OFFER_4096: &str = include_str!(
-        "../../../../bundles/directive/.ai/config/ryeos-runtime/setup-offers/qwen3-0.6b-cpu-4096.yaml"
+        "../../../../bundles/directive/.ryeos/config/ryeos-runtime/setup-offers/qwen3-0.6b-cpu-4096.yaml"
     );
 
     fn offer() -> SetupOffer {
@@ -1816,7 +1816,9 @@ mod tests {
 
         let moved = ACTIVATION.replacen("https://github.com/", "https://releases.openai.com/", 1);
         let tree = pulled_tree(&moved);
-        let before = std::fs::read_dir(tree.path().join(".ai")).unwrap().count();
+        let before = std::fs::read_dir(tree.path().join(".ryeos"))
+            .unwrap()
+            .count();
         let refusal = check_pulled_tree(&offer, tree.path()).unwrap_err();
         assert_eq!(refusal.code(), "setup_unnamed_fetch");
         assert!(
@@ -1825,7 +1827,9 @@ mod tests {
         );
         // The check reads the tree and writes nothing beside it.
         assert_eq!(
-            std::fs::read_dir(tree.path().join(".ai")).unwrap().count(),
+            std::fs::read_dir(tree.path().join(".ryeos"))
+                .unwrap()
+                .count(),
             before
         );
         // The step stays at queueing the apply: nothing was queued.
@@ -2369,7 +2373,7 @@ mod tests {
         ));
     }
 
-    /// The kind that owns each `.ai` item directory, with its activation,
+    /// The kind that owns each `.ryeos` item directory, with its activation,
     /// read from every kind schema the workspace bundles ship: the data the
     /// node's kind registry answers the lane check from.
     fn shipped_kind_lookup()
@@ -2377,7 +2381,7 @@ mod tests {
         let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
         let mut lookup = std::collections::BTreeMap::new();
         for bundle in std::fs::read_dir(&bundles).unwrap() {
-            let kinds = bundle.unwrap().path().join(".ai/node/engine/kinds");
+            let kinds = bundle.unwrap().path().join(".ryeos/node/engine/kinds");
             let Ok(entries) = std::fs::read_dir(&kinds) else {
                 continue;
             };
@@ -2446,10 +2450,10 @@ mod tests {
             kinds: needed_kinds.clone(),
             facets: Vec::new(),
         };
-        for path in walk(&root.join(".ai")) {
+        for path in walk(&root.join(".ryeos")) {
             let relative = format!(
-                ".ai/{}",
-                path.strip_prefix(root.join(".ai")).unwrap().display()
+                ".ryeos/{}",
+                path.strip_prefix(root.join(".ryeos")).unwrap().display()
             );
             let context = ryeos_bundle::lane::LaneContext {
                 kind_in_directory: &kind_in_directory,
@@ -2461,10 +2465,10 @@ mod tests {
         }
         // Without the lift, the lane refuses the bundle.
         let unlifted = ryeos_bundle::lane::LaneGrants::invoked_only();
-        let refused = walk(&root.join(".ai")).into_iter().any(|path| {
+        let refused = walk(&root.join(".ryeos")).into_iter().any(|path| {
             let relative = format!(
-                ".ai/{}",
-                path.strip_prefix(root.join(".ai")).unwrap().display()
+                ".ryeos/{}",
+                path.strip_prefix(root.join(".ryeos")).unwrap().display()
             );
             ryeos_bundle::lane::refuse_lane_path(
                 &relative,

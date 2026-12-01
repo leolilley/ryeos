@@ -103,7 +103,7 @@ fn verified_records_retain_original_identity_coordinates_and_protected_environme
     assert_eq!(verified.binding_hash(), binding.digest().unwrap());
     assert_eq!(verified.content_manifest_hash(), manifest.digest().unwrap());
     assert_eq!(verified.logical_entry(), "run.py");
-    assert_eq!(verified.logical_project_mount(), ".ai/tools/test");
+    assert_eq!(verified.logical_project_mount(), ".ryeos/tools/test");
     assert_eq!(
         verified.runtime_relative_mount(),
         format!("source-closures/{}", binding.digest().unwrap())

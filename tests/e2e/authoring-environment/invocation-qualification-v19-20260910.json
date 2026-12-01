@@ -130,7 +130,7 @@
         "error": {
           "exit_code": 1,
           "stderr": "",
-          "stdout": "Diff in /tmp/ryeos-codex-placement.kiyBnLrn/target-node/.ai/state/cache/snapshots/21bc55eeba6b3f2606b9ad907bc2d4b6b8a1349d30cd9a3b31d6490aa93063a3/crates/qualification/sample.rs:1:\n-pub fn value()->u32{2}\n+pub fn value() -> u32 {\n+    2\n+}\n \n"
+          "stdout": "Diff in /tmp/ryeos-codex-placement.kiyBnLrn/target-node/.ryeos/state/cache/snapshots/21bc55eeba6b3f2606b9ad907bc2d4b6b8a1349d30cd9a3b31d6490aa93063a3/crates/qualification/sample.rs:1:\n-pub fn value()->u32{2}\n+pub fn value() -> u32 {\n+    2\n+}\n \n"
         },
         "metadata": null,
         "outcome_code": "exit:1",

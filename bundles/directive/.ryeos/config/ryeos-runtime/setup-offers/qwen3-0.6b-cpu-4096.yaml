@@ -1,0 +1,45 @@
+# ryeos:signed:2026-12-01T11:29:46Z:f41c6f7e268db48096107f672c59c626bdfec9e4900af66eb29afae99cc3ba89:Ju+jk6neY8kJEubgp5yuzYHGJK0OxkhlStdzDBfm/K+uWUphmI9+9XLV23rAgCmSGLvuy/GJtOVDvWAaJVu3Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "ryeos-runtime/setup-offers"
+schema: ryeos.setup_offer.v1
+# What setup offers: a model that runs on this machine, carried by a
+# bundle this node may not hold yet. Every fetch setup would make is
+# named here, and the pulled bundle's own activation config must name
+# exactly the same archives, or setup stops before activating.
+display_name: "Qwen3 0.6B CPU / nproc 4096"
+bundle:
+  name: local-inference
+  version: "0.1.0"
+  publisher_fingerprint: "741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"
+provider:
+  id: qwen3-0.6b-cpu-4096
+  model: qwen3-0.6b
+  context_window: 2048
+  signed_free: true
+host_classes: [local, local_unconfined]
+# The node-loaded kinds the offered bundle carries, which a node's signed
+# publication_lane policy must lift for it before setup will fetch anything.
+lane_lifts:
+  kinds: [config, worker]
+  facets: []
+activation:
+  config_ref: "config:ryeos-runtime/qwen3-0.6b-cpu-4096-activation"
+  archives:
+    - id: runtime_archive
+      url: "https://github.com/leolilley/ryeos/releases/download/local-inference-qwen3-0.6b-v1/ryeos-local-inference-qwen3-0.6b-runtime-v1.tar.gz"
+      bytes: 24389591
+      sha256: "7d6239902fb584ef27aee8c97f5e9a0e66409750611f74d7e16235ddd4278eef"
+    - id: tinygrad_archive
+      url: "https://github.com/leolilley/ryeos/releases/download/local-inference-qwen3-0.6b-v1/ryeos-local-inference-qwen3-0.6b-tinygrad-v1.tar.gz"
+      bytes: 2616072
+      sha256: "accc141e942323c8b865c776b5c1425792e86a1c4981fdf4d711d80db2ac5780"
+    - id: toolchain_archive
+      url: "https://github.com/leolilley/ryeos/releases/download/local-inference-qwen3-0.6b-v1/ryeos-local-inference-qwen3-0.6b-toolchain-v1.tar.gz"
+      bytes: 105775834
+      sha256: "5ca0c1141b4400505e46305ba3e620d316aecf17d758e3be406c26da914ebb55"
+    - id: model_archive
+      url: "https://github.com/leolilley/ryeos/releases/download/local-inference-qwen3-0.6b-v1/ryeos-local-inference-qwen3-0.6b-model-v1.tar.gz"
+      bytes: 1196656785
+      sha256: "fe0ace6724a2d8e83f3f051a3b5d8c4c792cdf2108c26be1b6bcca7bfb2d9e20"
+  # GitHub release downloads redirect to this host; the node policy
+  # admits it, and every archive digest still decides.
+  redirect_hosts: [release-assets.githubusercontent.com]

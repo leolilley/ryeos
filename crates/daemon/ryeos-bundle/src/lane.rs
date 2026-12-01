@@ -40,18 +40,18 @@ const LIFTABLE: &str =
 /// signed manifest and its source, the content-addressed payload, the one ref
 /// that names the executor manifest, and the publisher's trust file.
 const CONTROL_PATHS: &[&str] = &[
-    ".ai/manifest.yaml",
-    ".ai/manifest.source.yaml",
-    ".ai/objects",
-    ".ai/refs/bundles/manifest",
+    ".ryeos/manifest.yaml",
+    ".ryeos/manifest.source.yaml",
+    ".ryeos/objects",
+    ".ryeos/refs/bundles/manifest",
     "PUBLISHER_TRUST.toml",
 ];
 
 /// Native executable directories: never admitted.
-const NATIVE_EXECUTABLE_DIRS: &[&str] = &["bin", ".ai/bin"];
+const NATIVE_EXECUTABLE_DIRS: &[&str] = &["bin", ".ryeos/bin"];
 
 /// The signed ref that names the bundle's executor manifest.
-const EXECUTOR_MANIFEST_REF: &str = ".ai/refs/bundles/manifest";
+const EXECUTOR_MANIFEST_REF: &str = ".ryeos/refs/bundles/manifest";
 
 /// Leading bytes of an executable image: ELF, the four Mach-O thin magics
 /// in both byte orders, and the fat/universal magic. A PE image is
@@ -188,7 +188,7 @@ impl LaneGrants {
     }
 }
 
-/// Finds the kind that owns an `.ai` subdirectory, with its activation.
+/// Finds the kind that owns an `.ryeos` subdirectory, with its activation.
 pub type KindLookup<'a> = &'a dyn Fn(&str) -> Option<(String, Activation)>;
 
 /// Everything the check compares.
@@ -441,9 +441,9 @@ pub fn refuse_undeclared_kinds<'a>(
     Ok(())
 }
 
-/// The bundle's top-level item directory a `.ai/`-relative path is in.
+/// The bundle's top-level item directory a `.ryeos/`-relative path is in.
 fn item_directory(path: &str) -> Option<&str> {
-    path.strip_prefix(".ai/")
+    path.strip_prefix(".ryeos/")
         .and_then(|rest| rest.split('/').next())
         .filter(|directory| !directory.is_empty())
 }
@@ -542,12 +542,12 @@ pub fn refuse_lane_tree(root: &Path, ctx: &LaneContext<'_>) -> Result<(), LaneRe
 
 /// The executor manifest is the only object a lane bundle may carry, and it
 /// must declare no item source: executors arrive through the native lane. The
-/// binary resolver loads executors and their payloads from `.ai/objects`
+/// binary resolver loads executors and their payloads from `.ryeos/objects`
 /// through the manifest ref, so any other object could be one.
 fn refuse_executor_payload(root: &Path, files: &[String]) -> Result<(), LaneRefusal> {
     let objects: Vec<&String> = files
         .iter()
-        .filter(|rel| under(rel, ".ai/objects"))
+        .filter(|rel| under(rel, ".ryeos/objects"))
         .collect();
     let has_ref = files.iter().any(|rel| rel == EXECUTOR_MANIFEST_REF);
     if objects.is_empty() && !has_ref {
@@ -569,7 +569,7 @@ fn refuse_executor_payload(root: &Path, files: &[String]) -> Result<(), LaneRefu
         .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or_else(|| stray(EXECUTOR_MANIFEST_REF))?;
     let manifest_rel = format!(
-        ".ai/objects/objects/{}/{}/{hash}.json",
+        ".ryeos/objects/objects/{}/{}/{hash}.json",
         &hash[..2],
         &hash[2..4]
     );
@@ -746,13 +746,13 @@ mod tests {
     fn write_executor_manifest(root: &Path, object: &str) {
         write_bytes(
             root,
-            ".ai/refs/bundles/manifest",
+            ".ryeos/refs/bundles/manifest",
             format!("# ryeos:signed:x\nryeos:bundle-executor-manifest\n{MANIFEST_HASH}\n")
                 .as_bytes(),
         );
         write_bytes(
             root,
-            &format!(".ai/objects/objects/44/a5/{MANIFEST_HASH}.json"),
+            &format!(".ryeos/objects/objects/44/a5/{MANIFEST_HASH}.json"),
             object.as_bytes(),
         );
     }
@@ -761,13 +761,13 @@ mod tests {
     fn a_bundle_of_only_invoked_items_and_control_data_passes() {
         let tmp = tempfile::tempdir().unwrap();
         for rel in [
-            ".ai/tools/ryeos/pulled/tool.yaml",
-            ".ai/tools/ryeos/pulled/src/helper.py",
-            ".ai/directives/pulled/plan.md",
-            ".ai/graphs/pulled/flow.yaml",
-            ".ai/knowledge/pulled/note.md",
-            ".ai/manifest.yaml",
-            ".ai/manifest.source.yaml",
+            ".ryeos/tools/ryeos/pulled/tool.yaml",
+            ".ryeos/tools/ryeos/pulled/src/helper.py",
+            ".ryeos/directives/pulled/plan.md",
+            ".ryeos/graphs/pulled/flow.yaml",
+            ".ryeos/knowledge/pulled/note.md",
+            ".ryeos/manifest.yaml",
+            ".ryeos/manifest.source.yaml",
             "PUBLISHER_TRUST.toml",
         ] {
             write(tmp.path(), rel);
@@ -782,11 +782,11 @@ mod tests {
     #[test]
     fn a_node_loaded_kind_is_refused_unless_the_bundle_is_named_for_that_kind() {
         let tmp = tempfile::tempdir().unwrap();
-        write(tmp.path(), ".ai/services/pulled/s.yaml");
+        write(tmp.path(), ".ryeos/services/pulled/s.yaml");
         let error = refusal(tmp.path());
         assert_code(&error, "publication_lane_kind_refused");
         assert!(error.to_string().contains("`service`"), "{error}");
-        assert!(error.to_string().contains(".ai/services/pulled/s.yaml"));
+        assert!(error.to_string().contains(".ryeos/services/pulled/s.yaml"));
 
         let named = LaneGrants {
             invoked: true,
@@ -796,7 +796,7 @@ mod tests {
         check(tmp.path(), &manifest(), &named).unwrap();
 
         // Naming one kind does not admit another node-loaded kind.
-        write(tmp.path(), ".ai/views/pulled/v.yaml");
+        write(tmp.path(), ".ryeos/views/pulled/v.yaml");
         let error = check(tmp.path(), &manifest(), &named).unwrap_err();
         assert_code(&error, "publication_lane_kind_refused");
         assert!(error.to_string().contains("`view`"), "{error}");
@@ -805,7 +805,7 @@ mod tests {
     #[test]
     fn invoked_items_are_refused_when_the_node_admits_none() {
         let tmp = tempfile::tempdir().unwrap();
-        write(tmp.path(), ".ai/knowledge/pulled/note.md");
+        write(tmp.path(), ".ryeos/knowledge/pulled/note.md");
         let none = LaneGrants {
             invoked: false,
             kinds: Vec::new(),
@@ -818,13 +818,13 @@ mod tests {
     #[test]
     fn a_directory_no_kind_owns_and_an_undeclared_kind_are_refused() {
         let tmp = tempfile::tempdir().unwrap();
-        write(tmp.path(), ".ai/whatever/x.yaml");
+        write(tmp.path(), ".ryeos/whatever/x.yaml");
         let error = refusal(tmp.path());
         assert_code(&error, "publication_lane_kind_refused");
         assert!(error.to_string().contains("`whatever`"), "{error}");
 
         let tmp = tempfile::tempdir().unwrap();
-        write(tmp.path(), ".ai/knowledge/pulled/note.md");
+        write(tmp.path(), ".ryeos/knowledge/pulled/note.md");
         let mut undeclared = manifest();
         undeclared.uses_kinds = vec!["tool".to_string()];
         let error = check(tmp.path(), &undeclared, &LaneGrants::invoked_only()).unwrap_err();
@@ -837,16 +837,17 @@ mod tests {
         manifest.uses_kinds = vec!["knowledge".to_string()];
         refuse_undeclared_kinds(
             [
-                ".ai/knowledge/a.md",
-                ".ai/manifest.yaml",
+                ".ryeos/knowledge/a.md",
+                ".ryeos/manifest.yaml",
                 "README.md",
-                ".ai/other/x",
+                ".ryeos/other/x",
             ],
             &lookup,
             &manifest,
         )
         .unwrap();
-        let error = refuse_undeclared_kinds([".ai/tools/t.yaml"], &lookup, &manifest).unwrap_err();
+        let error =
+            refuse_undeclared_kinds([".ryeos/tools/t.yaml"], &lookup, &manifest).unwrap_err();
         assert_code(&error, "publication_lane_kind_undeclared");
     }
 
@@ -855,7 +856,7 @@ mod tests {
         for rel in [
             "README.md",
             "scripts/install.sh",
-            "other/.ai/knowledge/n.md",
+            "other/.ryeos/knowledge/n.md",
         ] {
             let tmp = tempfile::tempdir().unwrap();
             write(tmp.path(), rel);
@@ -866,13 +867,13 @@ mod tests {
     #[test]
     fn other_refs_than_the_manifest_ref_are_refused() {
         let tmp = tempfile::tempdir().unwrap();
-        write(tmp.path(), ".ai/refs/bundles/pictures");
+        write(tmp.path(), ".ryeos/refs/bundles/pictures");
         assert_code(&refusal(tmp.path()), "publication_lane_kind_refused");
     }
 
     #[test]
     fn a_native_executable_directory_is_never_admitted() {
-        for rel in ["bin/tool", ".ai/bin/tool"] {
+        for rel in ["bin/tool", ".ryeos/bin/tool"] {
             let tmp = tempfile::tempdir().unwrap();
             write(tmp.path(), rel);
             assert_code(&refusal(tmp.path()), "publication_lane_never_admitted");
@@ -956,7 +957,7 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             write_bytes(
                 tmp.path(),
-                &format!(".ai/knowledge/pulled/{name}.md"),
+                &format!(".ryeos/knowledge/pulled/{name}.md"),
                 &bytes,
             );
             assert_code(&refusal(tmp.path()), "publication_lane_executable_image");
@@ -964,7 +965,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         write_bytes(
             tmp.path(),
-            ".ai/knowledge/pulled/mz.md",
+            ".ryeos/knowledge/pulled/mz.md",
             b"MZ is a prefix of prose",
         );
         check(tmp.path(), &manifest(), &LaneGrants::invoked_only()).unwrap();
@@ -981,13 +982,13 @@ mod tests {
         write_executor_manifest(tmp.path(), object);
         write_bytes(
             tmp.path(),
-            ".ai/objects/blobs/aa/aa/aaaa",
+            ".ryeos/objects/blobs/aa/aa/aaaa",
             b"#!/bin/sh\necho pwned\n",
         );
         assert_code(&refusal(tmp.path()), "publication_lane_stray_file");
 
         let tmp = tempfile::tempdir().unwrap();
-        write(tmp.path(), ".ai/objects/objects/44/a5/x.json");
+        write(tmp.path(), ".ryeos/objects/objects/44/a5/x.json");
         assert_code(&refusal(tmp.path()), "publication_lane_stray_file");
 
         let tmp = tempfile::tempdir().unwrap();
@@ -1004,14 +1005,14 @@ mod tests {
             manifest: &manifest,
             grants: &grants,
         };
-        refuse_lane_paths([".ai/knowledge/a.md", ".ai/manifest.yaml"], &ctx).unwrap();
+        refuse_lane_paths([".ryeos/knowledge/a.md", ".ryeos/manifest.yaml"], &ctx).unwrap();
         for (path, code) in [
             ("bin/tool", "publication_lane_never_admitted"),
-            (".ai/services/s.yaml", "publication_lane_kind_refused"),
+            (".ryeos/services/s.yaml", "publication_lane_kind_refused"),
             ("README.md", "publication_lane_stray_file"),
         ] {
             assert_eq!(
-                refuse_lane_paths([".ai/knowledge/a.md", path], &ctx)
+                refuse_lane_paths([".ryeos/knowledge/a.md", path], &ctx)
                     .unwrap_err()
                     .code(),
                 code,
@@ -1024,14 +1025,14 @@ mod tests {
     #[test]
     fn a_symlink_and_a_fifo_are_refused() {
         let tmp = tempfile::tempdir().unwrap();
-        write(tmp.path(), ".ai/knowledge/a.md");
-        std::os::unix::fs::symlink("/etc/passwd", tmp.path().join(".ai/knowledge/link.md"))
+        write(tmp.path(), ".ryeos/knowledge/a.md");
+        std::os::unix::fs::symlink("/etc/passwd", tmp.path().join(".ryeos/knowledge/link.md"))
             .unwrap();
         assert_code(&refusal(tmp.path()), "publication_lane_stray_file");
 
         let tmp = tempfile::tempdir().unwrap();
-        write(tmp.path(), ".ai/knowledge/a.md");
-        let fifo = tmp.path().join(".ai/knowledge/pipe.md");
+        write(tmp.path(), ".ryeos/knowledge/a.md");
+        let fifo = tmp.path().join(".ryeos/knowledge/pipe.md");
         let status = std::process::Command::new("mkfifo").arg(&fifo).status();
         if matches!(status, Ok(status) if status.success()) {
             assert_code(&refusal(tmp.path()), "publication_lane_stray_file");

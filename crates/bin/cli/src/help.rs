@@ -1029,7 +1029,7 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
         ),
         "sign" => (
             "ryeos sign",
-            "Sign RyeOS items by canonical ref, glob, or .ai path",
+            "Sign RyeOS items by canonical ref, glob, or .ryeos path",
             "ryeos sign <item_ref_or_glob_or_path> [...more] [OPTIONS]",
         ),
         "external-content product publish" => (
@@ -1214,7 +1214,7 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
         "sign" => &[
             (
                 "--project <DIR>",
-                "Project root (parent of .ai/); default: cwd",
+                "Project root (parent of .ryeos/); default: cwd",
             ),
             ("--source <SOURCE>", "Item source; default: project"),
         ],

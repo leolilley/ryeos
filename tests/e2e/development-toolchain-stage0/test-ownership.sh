@@ -6,8 +6,8 @@ export LC_ALL=C
 
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 acquire="$root/scripts/release/acquire-development-toolchain-stage0.sh"
-producer="$root/.ai/tools/ryeos/development/stage0-platform-production/lib/produce.sh"
-contract="$root/.ai/tools/ryeos/development/stage0-platform-production/lib/contract.sh"
+producer="$root/.ryeos/tools/ryeos/development/stage0-platform-production/lib/produce.sh"
+contract="$root/.ryeos/tools/ryeos/development/stage0-platform-production/lib/contract.sh"
 dockerfile="$root/Dockerfile.development-realizations"
 
 for source in "$acquire" "$producer" "$contract"; do
@@ -27,7 +27,7 @@ grep -Fq 'acquire-development-toolchain-stage0.sh' "$dockerfile"
 grep -Fq 'stage0-platform-production/lib/produce.sh' "$dockerfile"
 grep -Fq -- '--input-root /publisher/acquired' "$dockerfile"
 if rg -n 'produce-development-toolchain-stage0\.sh' \
-    "$root/Dockerfile.development-realizations" "$root/.ai" \
+    "$root/Dockerfile.development-realizations" "$root/.ryeos" \
     "$root/scripts" "$root/tests/e2e/development-toolchain-stage0"; then
     echo 'retired combined Stage0 producer still has an active caller' >&2
     exit 1

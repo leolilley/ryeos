@@ -167,7 +167,7 @@ pub fn validate_bundle_name(name: &str) -> Result<()> {
 }
 
 /// The names of the bundles the node has registered, from the registration
-/// files under `.ai/node/bundles`. A node with none has an empty set.
+/// files under `.ryeos/node/bundles`. A node with none has an empty set.
 pub fn installed_bundle_names(app_root: &Path) -> Result<BTreeSet<String>> {
     let directory = app_root.join(ryeos_engine::AI_DIR).join("node/bundles");
     let entries = match std::fs::read_dir(&directory) {
@@ -863,7 +863,7 @@ mod tests {
     fn installed_names_come_from_the_registration_files() {
         let dir = tempfile::tempdir().unwrap();
         assert!(installed_bundle_names(dir.path()).unwrap().is_empty());
-        let registrations = dir.path().join(".ai/node/bundles");
+        let registrations = dir.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         std::fs::write(registrations.join("core.yaml"), b"x").unwrap();
         std::fs::write(registrations.join("site-2.yaml"), b"x").unwrap();

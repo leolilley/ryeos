@@ -27,8 +27,8 @@ fn emitted_cases() -> Vec<(&'static str, Value, &'static str)> {
     vec![
         (
             "node registration",
-            json!({ "kind": "node", "path": "/var/lib/node/.ai/bundles/core" }),
-            "kind: node\npath: /var/lib/node/.ai/bundles/core\n",
+            json!({ "kind": "node", "path": "/var/lib/node/.ryeos/bundles/core" }),
+            "kind: node\npath: /var/lib/node/.ryeos/bundles/core\n",
         ),
         (
             "map keys are written sorted, not in insertion order",
