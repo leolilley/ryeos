@@ -166,6 +166,40 @@ pub enum PullRefusal {
     PublisherKeyMismatch(String),
     #[error("{0}")]
     NamespaceNotClaimed(String),
+    /// The one answer for a channel this node cannot use: the registry lists
+    /// no such channel, or what it lists is not signed by the catalog
+    /// publisher this node's policy names. Nothing in the text says which.
+    #[error(
+        "catalog_channel_unknown: this registry publishes no channel `{name}@{version}` that          this node can rely on. Nothing was staged"
+    )]
+    ChannelUnknown { name: String, version: String },
+    #[error(
+        "catalog_channel_expired: the channel pointer's not_after has passed. Nothing was staged"
+    )]
+    ChannelExpired,
+    #[error(
+        "catalog_channel_rollback_refused: registry node fp:{registry_node} served the pointer          for `{set_name}@{channel}` in catalog `{namespace}` at sequence {served}, below the          {seen} this node has already seen for it. Nothing was staged"
+    )]
+    ChannelRollback {
+        registry_node: String,
+        namespace: String,
+        set_name: String,
+        channel: String,
+        served: u64,
+        seen: u64,
+    },
+    #[error(
+        "index_name_ambiguous: the index lists both a bundle export and a catalog channel          pointer for `{name}@{version}`; the pull does not choose between them. Nothing was          staged"
+    )]
+    NameAmbiguous { name: String, version: String },
+    /// The channel's closure did not verify as the exact coordinate the
+    /// pointer names, or does not fit the bounds a closure may have.
+    #[error("{code}: {detail}")]
+    Coordinate { code: &'static str, detail: String },
+    #[error("catalog_channel_high_water_unusable: {0}")]
+    ChannelHighWater(String),
+    #[error("catalog_channel_stage_failed: {0}")]
+    ChannelStage(String),
 }
 
 impl PullRefusal {
@@ -190,6 +224,13 @@ impl PullRefusal {
             Self::PublisherUnpinned { .. } => "publication_publisher_unpinned",
             Self::PublisherKeyMismatch(_) => "publication_publisher_key_mismatch",
             Self::NamespaceNotClaimed(_) => "bundle_namespace_not_claimed",
+            Self::ChannelUnknown { .. } => "catalog_channel_unknown",
+            Self::ChannelExpired => "catalog_channel_expired",
+            Self::ChannelRollback { .. } => "catalog_channel_rollback_refused",
+            Self::NameAmbiguous { .. } => "index_name_ambiguous",
+            Self::Coordinate { code, .. } => *code,
+            Self::ChannelHighWater(_) => "catalog_channel_high_water_unusable",
+            Self::ChannelStage(_) => "catalog_channel_stage_failed",
         }
     }
 
@@ -197,6 +238,7 @@ impl PullRefusal {
         match self {
             Self::Malformed(_) | Self::InsecureUrl(_) | Self::RequestForm(_) => 400,
             Self::FetchFailed(_) => 502,
+            Self::ChannelHighWater(_) | Self::ChannelStage(_) => 500,
             _ => 422,
         }
     }
@@ -453,6 +495,41 @@ fn shape_refusal(what: &str, error: PublicationRefusal) -> PullRefusal {
     }
 }
 
+/// The checks every served record passes, whatever its root kind: the record
+/// hashes to the pinned hash, names the pinned node, carries a node
+/// countersignature that verifies under the node key, and, when `now_secs` is
+/// given, has not passed `not_after`.
+pub(crate) fn verify_served_record(
+    served: &ServedPublication,
+    node_key: &lillux::crypto::VerifyingKey,
+    pins: &Pins,
+    now_secs: Option<u64>,
+) -> Result<(), PullRefusal> {
+    let record = &served.record;
+    let recomputed = record
+        .body_hash()
+        .map_err(|error| PullRefusal::Malformed(format!("the record: {error}")))?;
+    if served.record_hash != pins.expect || recomputed != pins.expect {
+        return Err(PullRefusal::HashMismatch(format!(
+            "the record hashes to {recomputed} and the node calls it {}; --expect is {}",
+            served.record_hash, pins.expect
+        )));
+    }
+    if record.node_fingerprint != pins.node {
+        return Err(PullRefusal::NodeMismatch(format!(
+            "the record is for node fp:{}, not the pinned fp:{}",
+            record.node_fingerprint, pins.node
+        )));
+    }
+    served
+        .verify(node_key)
+        .map_err(|_| PullRefusal::SignatureInvalid)?;
+    if now_secs.is_some_and(|now| record.not_after_secs() <= now) {
+        return Err(PullRefusal::Expired);
+    }
+    Ok(())
+}
+
 /// Steps 2 and 3: the describe answer against the pins and the node key.
 pub(crate) fn verify_publication(
     body: &Value,
@@ -496,27 +573,7 @@ pub(crate) fn verify_publication_at(
         .bundle_export_manifest_hash()
         .map_err(|error| shape_refusal("the record", error))?;
 
-    let recomputed = record
-        .body_hash()
-        .map_err(|error| malformed("the record", &error))?;
-    if served.record_hash != pins.expect || recomputed != pins.expect {
-        return Err(PullRefusal::HashMismatch(format!(
-            "the record hashes to {recomputed} and the node calls it {}; --expect is {}",
-            served.record_hash, pins.expect
-        )));
-    }
-    if record.node_fingerprint != pins.node {
-        return Err(PullRefusal::NodeMismatch(format!(
-            "the record is for node fp:{}, not the pinned fp:{}",
-            record.node_fingerprint, pins.node
-        )));
-    }
-    served
-        .verify(node_key)
-        .map_err(|_| PullRefusal::SignatureInvalid)?;
-    if now_secs.is_some_and(|now| record.not_after_secs() <= now) {
-        return Err(PullRefusal::Expired);
-    }
+    verify_served_record(&served, node_key, pins, now_secs)?;
 
     let canonical = lillux::canonical_json(
         &serde_json::to_value(&manifest).map_err(|error| malformed("the manifest", &error))?,
@@ -645,13 +702,13 @@ async fn check_lane_before_fetch(
     grants: &ryeos_bundle::lane::LaneGrants,
     state: &AppState,
 ) -> Result<ryeos_bundle::manifest::BundleManifest, LaneCheckError> {
-    const MANIFEST_PATH: &str = ".ai/manifest.yaml";
+    const MANIFEST_PATH: &str = ".ryeos/manifest.yaml";
     let entry = entries
         .iter()
         .find(|entry| entry.path == MANIFEST_PATH)
         .ok_or_else(|| {
             LaneCheckError::Pull(PullRefusal::ManifestMismatch(
-                "the publication has no .ai/manifest.yaml".into(),
+                "the publication has no .ryeos/manifest.yaml".into(),
             ))
         })?;
     let mut blobs = source
@@ -1259,6 +1316,11 @@ pub struct Request {
     /// own network.
     #[serde(default)]
     pub allow_internal: bool,
+    /// Name form, for a channel: run the resolution and print the exact
+    /// coordinate, and write nothing (no object into the content store, no
+    /// high-water). A bundle pull and a link pull refuse it.
+    #[serde(default)]
+    pub resolve_only: bool,
 }
 
 enum Form<'a> {
@@ -1445,6 +1507,7 @@ async fn resolve_through_registry(
     bundle: &str,
     version: &str,
     allow_internal: bool,
+    admit: bool,
 ) -> HandlerResult<RegistryResolved> {
     let refuse = PullRefusal::into_handler_error;
     if !(1..=64).contains(&bundle.len()) || !(1..=64).contains(&version.len()) {
@@ -1484,11 +1547,18 @@ async fn resolve_through_registry(
     index
         .verify(&node_key, lillux::time::unix_secs_now())
         .map_err(index_refusal)?;
+    // The index's sequence is judged against the registry's high-water and
+    // admitted, unless the caller writes nothing (a resolve-only pull), which
+    // gets the same refusals and changes nothing.
     let digest = index.body.entries_digest().map_err(index_refusal)?;
-    crate::registry_pin::admit_index(app_root, registry, index.body.sequence, &digest)
-        .map_err(registry_refusal)?;
+    let judge = if admit {
+        crate::registry_pin::admit_index
+    } else {
+        crate::registry_pin::check_index
+    };
+    judge(app_root, registry, index.body.sequence, &digest).map_err(registry_refusal)?;
 
-    let entry = resolve_bundle_entry(&index, bundle, version)?;
+    let entry = select_entry(&index, bundle, version)?;
     let target = entry_target(&origin, &entry, allow_internal)?;
     let pins = Pins::parse(&pin.node_fingerprint, &entry.record_hash).map_err(refuse)?;
     Ok(RegistryResolved {
@@ -1501,6 +1571,46 @@ async fn resolve_through_registry(
             entry,
         },
     })
+}
+
+/// The one entry `name@version` names in a verified index: a bundle export,
+/// or a catalog channel pointer for the set `name` and its `channel`. An index
+/// that lists both for one name and label is refused rather than guessed at.
+/// A name that matches neither answers the one channel refusal, so an unknown
+/// set and an unpublished channel read alike; a bundle that exists under other
+/// versions keeps its own refusal naming them.
+fn select_entry(index: &ServedIndex, name: &str, version: &str) -> HandlerResult<IndexEntry> {
+    // A root kind this pull does not fetch is refused by name, before any
+    // other answer could stand in for it.
+    if let Some(entry) = index.body.entries.iter().find(|entry| {
+        entry.name == name
+            && entry.version == version
+            && entry.root_kind == PublicationRootKind::QualifiedProduct
+    }) {
+        return Err(PullRefusal::RootKindUnsupported {
+            found: entry.root_kind,
+            supported: PublicationRootKind::BundleExport,
+        }
+        .into_handler_error());
+    }
+    let pointer = index.resolve_channel_pointer(name, version);
+    match (index.resolve(name, version), pointer) {
+        (Ok(_), Some(_)) => Err(PullRefusal::NameAmbiguous {
+            name: name.to_owned(),
+            version: version.to_owned(),
+        }
+        .into_handler_error()),
+        (Ok(_), None) => resolve_bundle_entry(index, name, version),
+        (Err(_), Some(entry)) => Ok(entry.clone()),
+        (Err(ryeos_engine::trust::ResolveRefusal::UnknownName(_)), None) => {
+            Err(PullRefusal::ChannelUnknown {
+                name: name.to_owned(),
+                version: version.to_owned(),
+            }
+            .into_handler_error())
+        }
+        (Err(error), None) => Err(coded(error.code(), 422, error.to_string())),
+    }
 }
 
 /// The one bundle-export entry `bundle@version` names in a verified index.
@@ -1550,6 +1660,11 @@ pub async fn handle(
 
     match req.form().map_err(refuse)? {
         Form::Link { url, node, expect } => {
+            if req.resolve_only {
+                return Err(refuse(PullRefusal::RequestForm(
+                    "resolve_only applies to a <set>@<channel> pull by name, not to a link".into(),
+                )));
+            }
             let pins = Pins::parse(node, expect).map_err(refuse)?;
             let target = parse_target(url, req.allow_internal).map_err(refuse)?;
             let http = PublicHttp::new(req.allow_internal).map_err(refuse)?;
@@ -1573,8 +1688,26 @@ pub async fn handle(
                 bundle,
                 version,
                 req.allow_internal,
+                !req.resolve_only,
             )
             .await?;
+            if resolved.indexed.entry.root_kind == PublicationRootKind::CatalogChannelPointer {
+                return channel::pull_channel(
+                    http,
+                    resolved.key_doc,
+                    resolved.pins,
+                    resolved.target,
+                    resolved.indexed,
+                    req.resolve_only,
+                    &state,
+                )
+                .await;
+            }
+            if req.resolve_only {
+                return Err(refuse(PullRefusal::RequestForm(
+                    "resolve_only applies to a catalog channel; this name is a bundle".into(),
+                )));
+            }
             pull_publication(
                 http,
                 resolved.key_doc,
@@ -1766,6 +1899,9 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
         })
     },
 };
+
+mod channel;
+pub(crate) use channel::staged_channel_roots;
 
 #[cfg(test)]
 mod tests;

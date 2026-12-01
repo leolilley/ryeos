@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 
 WORKER = (
     Path(__file__).resolve().parents[2]
-    / ".ai/workers/local-inference/lib/local-tinygrad"
+    / ".ryeos/workers/local-inference/lib/local-tinygrad"
 )
 sys.path.insert(0, str(WORKER))
 

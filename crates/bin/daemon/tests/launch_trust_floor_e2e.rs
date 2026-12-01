@@ -21,7 +21,7 @@ description: planted service that names another handler
 ";
 
 fn plant_project_health_service(project: &Path, signer: Option<&SigningKey>) {
-    let dir = project.join(".ai/services/health");
+    let dir = project.join(".ryeos/services/health");
     std::fs::create_dir_all(&dir).expect("create project services dir");
     let content = match signer {
         Some(signer) => lillux::signature::sign_content(PLANTED_HEALTH_SERVICE, signer, "#", None),
@@ -83,7 +83,7 @@ async fn a_signed_project_service_cannot_replace_a_bundle_service_either() {
 async fn a_project_only_service_is_not_found() {
     let (h, _fixture) = DaemonHarness::start_fast().await.expect("start daemon");
     let project = tempfile::tempdir().expect("project tempdir");
-    let dir = project.path().join(".ai/services/planted");
+    let dir = project.path().join(".ryeos/services/planted");
     std::fs::create_dir_all(&dir).expect("create project services dir");
     std::fs::write(
         dir.join("configure.yaml"),
@@ -121,7 +121,7 @@ config:
 const LAUNCH_ID: &str = "L-0123456789abcdef0123456789abcdee";
 
 fn plant_gap_echo(project: &Path, signer: Option<&SigningKey>) {
-    let dir = project.join(".ai/tools/gap");
+    let dir = project.join(".ryeos/tools/gap");
     std::fs::create_dir_all(&dir).expect("create project tools dir");
     let content = match signer {
         Some(signer) => lillux::signature::sign_content(GAP_ECHO_TOOL, signer, "#", None),
@@ -246,7 +246,7 @@ fn plant_project_pin(project: &Path, key: &SigningKey, signer: &SigningKey) {
         runtime_authority: std::collections::BTreeMap::new(),
     }
     .to_toml();
-    let dir = project.join(".ai/config/keys/trusted");
+    let dir = project.join(".ryeos/config/keys/trusted");
     std::fs::create_dir_all(&dir).expect("create project trust dir");
     std::fs::write(
         dir.join(format!("{fingerprint}.toml")),
@@ -287,7 +287,7 @@ fn write_launch_trust_policy(
 ) -> anyhow::Result<()> {
     let signed = lillux::signature::sign_content(body, node, "#", None);
     std::fs::write(
-        state_path.join(".ai/node/policies/launch_trust.yaml"),
+        state_path.join(".ryeos/node/policies/launch_trust.yaml"),
         signed,
     )?;
     Ok(())
@@ -374,7 +374,7 @@ async fn a_narrow_caller_cannot_reach_another_handler_through_a_planted_service(
         .await
         .expect("start daemon with a narrow caller");
     let project = tempfile::tempdir().expect("project tempdir");
-    let dir = project.path().join(".ai/services/health");
+    let dir = project.path().join(".ryeos/services/health");
     std::fs::create_dir_all(&dir).expect("create project services dir");
     std::fs::write(
         dir.join("status.yaml"),
@@ -415,7 +415,7 @@ async fn two_formats_of_one_tool_name_are_refused_with_candidates() {
     let project = tempfile::tempdir().expect("project tempdir");
     plant_gap_echo(project.path(), Some(&fixture.user));
     let signed = lillux::signature::sign_content(GAP_ECHO_TOOL, &fixture.user, "#", None);
-    std::fs::write(project.path().join(".ai/tools/gap/echo.json"), signed)
+    std::fs::write(project.path().join(".ryeos/tools/gap/echo.json"), signed)
         .expect("write second format of the gap echo tool");
 
     let (status, body) = execute_gap_echo(&h, project.path()).await;
@@ -432,11 +432,11 @@ async fn two_formats_of_one_tool_name_are_refused_with_candidates() {
     );
     let candidates = body["details"]["candidates"].to_string();
     assert!(
-        candidates.contains(".ai/tools/gap/echo.yaml"),
+        candidates.contains(".ryeos/tools/gap/echo.yaml"),
         "body={body:#}"
     );
     assert!(
-        candidates.contains(".ai/tools/gap/echo.json"),
+        candidates.contains(".ryeos/tools/gap/echo.json"),
         "body={body:#}"
     );
     assert!(
@@ -474,7 +474,9 @@ async fn project_copy_of_core_python_runtime_is_refused() {
     let (h, fixture) = DaemonHarness::start_fast().await.expect("start daemon");
     let project = tempfile::tempdir().expect("project tempdir");
 
-    let runtime_dir = project.path().join(".ai/tools/ryeos/core/runtimes/python");
+    let runtime_dir = project
+        .path()
+        .join(".ryeos/tools/ryeos/core/runtimes/python");
     std::fs::create_dir_all(&runtime_dir).expect("create project runtime dir");
     std::fs::write(
         runtime_dir.join("function.yaml"),
@@ -482,7 +484,7 @@ async fn project_copy_of_core_python_runtime_is_refused() {
     )
     .expect("write project runtime copy");
 
-    let tool_dir = project.path().join(".ai/tools/gap");
+    let tool_dir = project.path().join(".ryeos/tools/gap");
     std::fs::create_dir_all(&tool_dir).expect("create project tools dir");
     std::fs::write(
         tool_dir.join("pyconsumer.yaml"),
@@ -513,7 +515,7 @@ async fn project_copy_of_core_python_runtime_is_refused() {
     );
     let text = body.to_string();
     assert!(
-        text.contains(".ai/tools/ryeos/core/runtimes/python/function.yaml"),
+        text.contains(".ryeos/tools/ryeos/core/runtimes/python/function.yaml"),
         "the refusal names the project file: {body:#}"
     );
     assert!(

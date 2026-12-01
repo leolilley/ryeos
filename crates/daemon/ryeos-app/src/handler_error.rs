@@ -296,8 +296,8 @@ mod project_shadow_tests {
             canonical_ref: "surface:shared/root".to_owned(),
             kind: "surface".to_owned(),
             bundle: "shipper".to_owned(),
-            project_path: "/project/.ai/surfaces/shared/root.yaml".into(),
-            bundle_path: "/bundles/shipper/.ai/surfaces/shared/root.yaml".into(),
+            project_path: "/project/.ryeos/surfaces/shared/root.yaml".into(),
+            bundle_path: "/bundles/shipper/.ryeos/surfaces/shared/root.yaml".into(),
         }
     }
 
@@ -320,7 +320,7 @@ mod project_shadow_tests {
                     assert_eq!(body["bundle"], "shipper");
                     assert_eq!(
                         body["project_path"],
-                        "/project/.ai/surfaces/shared/root.yaml"
+                        "/project/.ryeos/surfaces/shared/root.yaml"
                     );
                     let message = body["error"].as_str().expect("message");
                     assert!(message.contains("surface:shared/root"), "{message}");

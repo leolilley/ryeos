@@ -1,6 +1,6 @@
 # GNU CUDA graph-free compatibility product — unsigned source
 
-Its descriptors live under `authoring/drafts/` (outside the signed `.ai/` tree, see
+Its descriptors live under `authoring/drafts/` (outside the signed `.ryeos/` tree, see
 `authoring/drafts/README.md`). So does the unqualified Modal user-driver chain
 (the driver products recipe, driver qualification policy, production graph,
 normalizer and closure verifier tools).

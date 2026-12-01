@@ -1,6 +1,6 @@
 //! Node-owned signer registry: record format, key events, typed refusals.
 //!
-//! The registry lives under `<app_root>/.ai/node/trust/`:
+//! The registry lives under `<app_root>/.ryeos/node/trust/`:
 //!
 //! ```text
 //! signers/<fingerprint>.yaml       one node-signed record per signer
@@ -38,7 +38,7 @@ pub const SUCCESSION_SCHEMA: &str = "ryeos/trust-succession/v1";
 /// Kind wildcard: the signer may sign items of every kind.
 pub const ALL_KINDS: &str = "*";
 
-/// Path of the registry below `<app_root>/.ai`.
+/// Path of the registry below `<app_root>/.ryeos`.
 pub const NODE_TRUST_DIR: &str = "node/trust";
 /// Records directory below [`NODE_TRUST_DIR`].
 pub const SIGNERS_DIR: &str = "signers";
@@ -53,7 +53,7 @@ pub const MAX_TRUST_TRAVERSAL_ENTRIES: usize = MAX_TRUST_DOCUMENTS * 2;
 pub const MAX_TRUST_TRAVERSAL_DEPTH: usize = 2;
 pub const MAX_TRUST_EVENTS: usize = 65_536;
 
-/// `<app_root>/.ai/node/trust/signers`.
+/// `<app_root>/.ryeos/node/trust/signers`.
 pub fn signers_dir(app_root: &Path) -> PathBuf {
     app_root
         .join(crate::AI_DIR)
@@ -61,7 +61,7 @@ pub fn signers_dir(app_root: &Path) -> PathBuf {
         .join(SIGNERS_DIR)
 }
 
-/// `<app_root>/.ai/node/trust/events`.
+/// `<app_root>/.ryeos/node/trust/events`.
 pub fn events_dir(app_root: &Path) -> PathBuf {
     app_root
         .join(crate::AI_DIR)
@@ -69,7 +69,7 @@ pub fn events_dir(app_root: &Path) -> PathBuf {
         .join(EVENTS_DIR)
 }
 
-/// `<app_root>/.ai/node/identity/public-identity.json`.
+/// `<app_root>/.ryeos/node/identity/public-identity.json`.
 pub fn node_public_identity_path(app_root: &Path) -> PathBuf {
     app_root
         .join(crate::AI_DIR)

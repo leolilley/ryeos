@@ -1441,14 +1441,14 @@ mod tests {
             mount_id: mount,
         };
         PrivateDirectoryFacts {
-            path: "/data/app/.ai/state/private-artifact-homes".to_owned(),
+            path: "/data/app/.ryeos/state/private-artifact-homes".to_owned(),
             anchor: "/data/app".to_owned(),
             process_uid: Some(1000),
             chain: vec![
                 step("/data/app", 0o755, 40),
-                step("/data/app/.ai", 0o755, 40),
-                step("/data/app/.ai/state", 0o755, 40),
-                step("/data/app/.ai/state/private-artifact-homes", mode, mount),
+                step("/data/app/.ryeos", 0o755, 40),
+                step("/data/app/.ryeos/state", 0o755, 40),
+                step("/data/app/.ryeos/state/private-artifact-homes", mode, mount),
             ],
             walk_refusal: None,
         }
@@ -2324,7 +2324,7 @@ mod tests {
         NodeCapabilityReport,
     ) {
         let app_root = tempfile::tempdir().unwrap();
-        let identity_dir = app_root.path().join(".ai/node/identity");
+        let identity_dir = app_root.path().join(".ryeos/node/identity");
         std::fs::create_dir_all(&identity_dir).unwrap();
         let node = ryeos_node_runtime::identity::NodeIdentity::create(
             &identity_dir.join("private_key.pem"),

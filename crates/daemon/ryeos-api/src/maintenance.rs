@@ -648,9 +648,15 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
     // serves, or a channel pointer and the catalog publication closure it
     // names. A store or pointer that cannot be read fails the pass rather
     // than risk collecting one.
-    let publication_roots =
+    let mut publication_roots =
         crate::published::live_publication_roots(state, lillux::time::unix_secs_now())
             .context("read the live publications' roots before CAS sweep")?;
+    // A native pull's staged closure stays reachable until a later admitted
+    // pointer for its channel replaces it.
+    publication_roots.objects.extend(
+        crate::handlers::bundle_pull::staged_channel_roots(&state.config.app_root)
+            .context("read the staged channel roots before CAS sweep")?,
+    );
     let (guard_ready_tx, guard_ready_rx) =
         tokio::sync::oneshot::channel::<std::result::Result<(), String>>();
     let (command_tx, command_rx) = std::sync::mpsc::sync_channel(1);

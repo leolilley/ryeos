@@ -309,6 +309,12 @@ pub struct PublishRequest {
     pub record: PublicationRecord,
     /// Base64 operator signature over the record.
     pub signature: String,
+    /// For a catalog channel pointer record: the pointer document's canonical
+    /// bytes, base64. They must hash to the record's `pointer_hash`; the node
+    /// stores them and then judges the pointer as it judges one already in its
+    /// store. Refused on a bundle-export record.
+    #[serde(default)]
+    pub pointer: Option<String>,
 }
 
 pub async fn publish(
@@ -326,9 +332,17 @@ pub async fn publish(
 
     match &record.root {
         PublicationRoot::BundleExport { manifest_hash } => {
+            if req.pointer.is_some() {
+                return Err(refusal_error(&PublicationRefusal::Malformed(
+                    "a bundle-export record carries no pointer document".to_owned(),
+                )));
+            }
             check_bundle_export(&state, &record, manifest_hash)?;
         }
         PublicationRoot::CatalogChannelPointer { pointer_hash } => {
+            if let Some(encoded) = &req.pointer {
+                store_supplied_pointer(&state, pointer_hash, encoded)?;
+            }
             check_channel_pointer(
                 &state,
                 &record,
@@ -336,6 +350,14 @@ pub async fn publish(
                 &|namespace: &str| applied_catalog_publisher(&state, namespace),
                 lillux::time::unix_secs_now(),
             )?;
+        }
+        // This node records and lists no qualified-product publication: the
+        // product's closure and its testimony are not judged here.
+        PublicationRoot::QualifiedProduct { .. } => {
+            return Err(refusal_error(&PublicationRefusal::RootKindUnsupported {
+                found: record.root_kind(),
+                supported: ryeos_engine::trust::PublicationRootKind::BundleExport,
+            }));
         }
     }
 
@@ -364,6 +386,53 @@ pub async fn publish(
         "path": format!("/published/{}", stored.record.id),
         "report": refresh_report(&state),
     }))
+}
+
+/// Store the pointer document the publish request carries, once its bytes are
+/// within the pointer bound and hash to the record's `pointer_hash`. The
+/// signature and the closure are judged afterwards by `check_channel_pointer`;
+/// if that refuses, the stored blob is rooted by nothing and the next sweep
+/// may collect it.
+fn store_supplied_pointer(
+    state: &AppState,
+    pointer_hash: &str,
+    encoded: &str,
+) -> HandlerResult<()> {
+    use base64::Engine as _;
+    if encoded.len() > MAX_CATALOG_CHANNEL_POINTER_BYTES.div_ceil(3) * 4 {
+        return Err(ryeos_app::handler_error::typed_refusal(
+            PUBLICATION_POINTER_INVALID,
+            422,
+            format!("the pointer document exceeds {MAX_CATALOG_CHANNEL_POINTER_BYTES} bytes"),
+        ));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|error| {
+            refusal_error(&PublicationRefusal::Malformed(format!(
+                "the pointer document is not base64: {error}"
+            )))
+        })?;
+    if bytes.len() > MAX_CATALOG_CHANNEL_POINTER_BYTES {
+        return Err(ryeos_app::handler_error::typed_refusal(
+            PUBLICATION_POINTER_INVALID,
+            422,
+            format!("the pointer document exceeds {MAX_CATALOG_CHANNEL_POINTER_BYTES} bytes"),
+        ));
+    }
+    if lillux::sha256_hex(&bytes) != pointer_hash {
+        return Err(refusal_error(&PublicationRefusal::Malformed(
+            "the pointer document does not hash to the record's pointer_hash".to_owned(),
+        )));
+    }
+    let stored = crate::published::with_cas(state, |cas| cas.store_blob(&bytes))
+        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    if stored != pointer_hash {
+        return Err(HandlerError::Internal(
+            "the pointer document was stored under another hash".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// A bundle-export record must name a manifest this node froze, for this
@@ -646,14 +715,10 @@ pub async fn list(
             "status": status,
             "retired": retired,
         });
-        // Each root kind reports its own hash under its own name.
-        let (hash_field, hash) = match &record.root {
-            PublicationRoot::BundleExport { manifest_hash } => ("manifest_hash", manifest_hash),
-            PublicationRoot::CatalogChannelPointer { pointer_hash } => {
-                ("pointer_hash", pointer_hash)
-            }
-        };
-        row[hash_field] = json!(hash);
+        // Each root kind reports its own hashes under their own names.
+        for (hash_field, hash) in record.root.hashes() {
+            row[hash_field] = json!(hash);
+        }
         publications.push(row);
     }
     Ok(json!({ "publications": publications }))
@@ -748,6 +813,31 @@ mod tests {
             body["pointer_code"],
             json!("catalog_channel_pointer_signature_invalid")
         );
+    }
+
+    #[test]
+    fn a_pointer_carried_in_the_request_is_stored_only_when_it_hashes_to_the_record() {
+        use base64::Engine as _;
+        let node = Node::new();
+        let catalog = node.store_catalog_closure();
+        let pointer = node.pointer(&catalog, &catalog_publisher(), 1);
+        let bytes = pointer.canonical_bytes().unwrap();
+        let hash = lillux::sha256_hex(&bytes);
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+
+        // Bytes that do not hash to the record's pointer_hash are refused and
+        // nothing is stored.
+        let (code, status, _) =
+            code_of(store_supplied_pointer(&node.state, &"1".repeat(64), &encoded).unwrap_err());
+        assert_eq!((code.as_str(), status), ("publication_malformed", 400));
+        assert!(!node.has_blob(&hash));
+
+        // The right bytes are stored, and the record then passes the same
+        // checks as a pointer already in the store.
+        store_supplied_pointer(&node.state, &hash, &encoded).unwrap();
+        assert!(node.has_blob(&hash));
+        let record = node.pointer_record('a', &hash);
+        check(&node, &record, &hash).unwrap();
     }
 
     #[test]

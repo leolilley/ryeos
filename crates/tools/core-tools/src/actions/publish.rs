@@ -8,8 +8,8 @@
 //!   Phase 1:  Bootstrap-sign kind schemas + parser/handler descriptors.
 //!             Idempotent: skips files already validly signed.
 //!   Phase 2:  Rebuild CAS manifest (objects, refs, item_source sidecars)
-//!             when the bundle owns `.ai/bin` binaries.
-//!   Phase 3:  Generate + sign bundle manifest (.ai/manifest.yaml).
+//!             when the bundle owns `.ryeos/bin` binaries.
+//!   Phase 3:  Generate + sign bundle manifest (.ryeos/manifest.yaml).
 //!             Source-unit validation resolves bundle runtime authority, so
 //!             the candidate manifest must belong to the current publisher.
 //!   Phase 4:  Sign every other signable item (full engine validation).
@@ -35,7 +35,7 @@ use ryeos_engine::trust::TrustStore;
 
 #[derive(Debug)]
 pub struct PublishOptions {
-    /// Bundle source root (the directory containing `.ai/`).
+    /// Bundle source root (the directory containing `.ryeos/`).
     pub bundle_source: PathBuf,
     /// Registry/dependency roots supplying kind schemas + parsers for sign-items.
     ///
@@ -56,7 +56,7 @@ pub struct PublishOptions {
     /// Effective bundle id the generated manifest must carry — the first
     /// bare-id segment of the bundle's item refs (runtime authority requires
     /// `manifest.name` to equal it). `None` uses the identity declared by
-    /// `.ai/manifest.source.yaml`.
+    /// `.ryeos/manifest.source.yaml`.
     pub name: Option<String>,
     /// If `true`, items that fail to sign in Phase 3 are reported and skipped
     /// instead of aborting the publish — the run continues to manifest
@@ -87,7 +87,7 @@ pub struct PublishReport {
     pub binary_rebuild_skipped: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binary_rebuild_skip_reason: Option<String>,
-    /// Path to the generated + signed `.ai/manifest.yaml`.
+    /// Path to the generated + signed `.ryeos/manifest.yaml`.
     pub manifest_generated: PathBuf,
     /// Whether the manifest was actually rewritten.
     pub manifest_changed: bool,
@@ -150,7 +150,7 @@ fn run_publish_in_place(
     }
     let ai_dir = bundle_source.join(ryeos_engine::AI_DIR);
     if !ai_dir.is_dir() {
-        bail!("bundle_source has no .ai/ at {}", ai_dir.display());
+        bail!("bundle_source has no .ryeos/ at {}", ai_dir.display());
     }
 
     // ── Phase 0: clean derived CAS artifacts ──
@@ -563,10 +563,10 @@ fn collect_yaml_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
 /// Remove derived CAS artifacts from a prior publish run.
 ///
 /// Cleans:
-///   - `<bundle_source>/.ai/objects/`  (CAS blob store)
-///   - `<bundle_source>/.ai/refs/`     (manifest ref pointers; the current
+///   - `<bundle_source>/.ryeos/objects/`  (CAS blob store)
+///   - `<bundle_source>/.ryeos/refs/`     (manifest ref pointers; the current
 ///     executor manifest ref is retained only as a candidate for exact reuse)
-///   - `**/*.item_source.json` under `.ai/bin/` (signed sidecars)
+///   - `**/*.item_source.json` under `.ryeos/bin/` (signed sidecars)
 ///
 /// Does NOT strip signatures or delete manifest.yaml — those are
 /// handled idempotently by their respective signing phases.
@@ -654,12 +654,12 @@ fn clean_bin_sidecars(bin_root: &Path) -> Result<()> {
 
 /// Generate and sign the bundle manifest (Phase 4).
 ///
-/// Idempotent: if the existing `.ai/manifest.yaml` already carries a valid
+/// Idempotent: if the existing `.ryeos/manifest.yaml` already carries a valid
 /// signature for the newly materialized body, no write occurs.
 ///
 /// Returns `(path, changed)` where `changed` reflects whether the file was
 /// actually written. A publishable bundle must carry a regular
-/// `.ai/manifest.source.yaml`; missing or linked sources fail without deleting
+/// `.ryeos/manifest.source.yaml`; missing or linked sources fail without deleting
 /// any previously generated manifest.
 /// Inputs the namespace lint needs from the manifest source: the effective
 /// bundle id items are checked against, and the declared config shadows their
@@ -852,7 +852,7 @@ fn lint_item_namespaces(
     }
 }
 
-/// Generate and sign `.ai/manifest.yaml` from `.ai/manifest.source.yaml`.
+/// Generate and sign `.ryeos/manifest.yaml` from `.ryeos/manifest.source.yaml`.
 ///
 /// `effective_bundle_name` is the **effective bundle id** the manifest must carry —
 /// the first bare-id segment of the bundle's item refs, which runtime
@@ -902,7 +902,7 @@ pub(super) fn generate_and_sign_manifest_in_place(
 }
 
 /// Write `<bundle_source>/PUBLISHER_TRUST.toml` — the universal trust
-/// artifact downstream operators pin via `ryeos trust pin --from` or
+/// artifact downstream operators pin via `ryeos trust pin --from ... --publisher` or
 /// `ryeos init --trust-file`.
 ///
 /// Idempotent: skips write when the existing file content matches.
@@ -927,7 +927,7 @@ fn write_publisher_trust_doc(
 
     let body = format!(
         "# Publisher trust pointer — pin with:\n\
-         #     ryeos trust pin --from PUBLISHER_TRUST.toml\n\
+         #     ryeos trust pin --role publisher --from PUBLISHER_TRUST.toml --publisher <the fingerprint, from the publisher, out of band>\n\
          #     ryeos init --trust-file PUBLISHER_TRUST.toml\n\n\
          {}",
         doc.to_toml()
@@ -1101,7 +1101,7 @@ mod runtime_authority_publish_tests {
     #[test]
     fn detects_runtime_authority_declaration() {
         let tmp = tempfile::tempdir().unwrap();
-        let ai = tmp.path().join(".ai");
+        let ai = tmp.path().join(".ryeos");
         std::fs::create_dir_all(&ai).unwrap();
         // No manifest source → false.
         assert!(!manifest_declares_runtime_authority(&ai).unwrap());

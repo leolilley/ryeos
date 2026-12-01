@@ -168,14 +168,14 @@ async fn a_second_node_pulls_a_published_bundle_with_the_pins_and_only_with_the_
     );
     // Nothing was installed by the refusals.
     assert!(
-        !b.state_path.join(".ai/bundles").join(BUNDLE).exists(),
+        !b.state_path.join(".ryeos/bundles").join(BUNDLE).exists(),
         "a refused pull left a bundle behind"
     );
 
     // The right pins fetch, verify and stage the bundle. Nothing is installed
     // or registered: a live install cannot change the registrations the signed
     // init completion record pins.
-    let journal = b.state_path.join(".ai/state/node-journal");
+    let journal = b.state_path.join(".ryeos/state/node-journal");
     let journal_before = dir_listing(&journal);
     let (status, staged) = pull(&b, &publication.url, &node_pin, &publication.record_hash).await;
     // The 200 answer is the pull thread's terminal write succeeding: the
@@ -198,12 +198,12 @@ async fn a_second_node_pulls_a_published_bundle_with_the_pins_and_only_with_the_
         .expect("tree digest")
         .to_owned();
     assert!(
-        !b.state_path.join(".ai/bundles").join(BUNDLE).exists(),
+        !b.state_path.join(".ryeos/bundles").join(BUNDLE).exists(),
         "a staged pull put a bundle in the bundle root"
     );
     assert!(
         !b.state_path
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{BUNDLE}.yaml"))
             .exists(),
         "a staged pull registered a bundle"
@@ -213,7 +213,10 @@ async fn a_second_node_pulls_a_published_bundle_with_the_pins_and_only_with_the_
         journal_before,
         "a staged pull wrote to the offline ledger"
     );
-    let stage_dir = b.state_path.join(".ai/state/bundle-staging").join(&digest);
+    let stage_dir = b
+        .state_path
+        .join(".ryeos/state/bundle-staging")
+        .join(&digest);
     assert!(stage_dir.join("stage.record").is_file());
     assert!(stage_dir.join("tree").is_dir());
     assert!(stage_dir.join("publication.json").is_file());
@@ -296,9 +299,9 @@ async fn start_publisher_with_stranger_bundle() -> (DaemonHarness, FastFixture) 
             // The fixture signs the manifest with the shared fixture publisher;
             // sign it with the stranger instead.
             let manifest = state_path
-                .join(".ai/bundles")
+                .join(".ryeos/bundles")
                 .join(UNPINNED_BUNDLE)
-                .join(".ai/manifest.yaml");
+                .join(".ryeos/manifest.yaml");
             let body =
                 lillux::signature::strip_signature_lines(&std::fs::read_to_string(&manifest)?);
             std::fs::write(
@@ -365,14 +368,14 @@ async fn a_publication_signed_by_a_publisher_the_puller_does_not_trust_is_refuse
     // Nothing was installed and the pull added no trust.
     assert!(
         !b.state_path
-            .join(".ai/bundles")
+            .join(".ryeos/bundles")
             .join(UNPINNED_BUNDLE)
             .exists(),
         "a refused pull left a bundle behind"
     );
     assert!(
         !b.state_path
-            .join(".ai/node/bundles")
+            .join(".ryeos/node/bundles")
             .join(format!("{UNPINNED_BUNDLE}.yaml"))
             .exists(),
         "a refused pull registered a bundle"
@@ -530,7 +533,7 @@ async fn start_puller_pinning(
             if let Some((sequence, digest)) = &seeded_high_water {
                 let path = ryeos_api::registry_pin::high_water_path(app_root, REGISTRY)?;
                 let dir = path.parent().expect("high-water directory");
-                std::fs::create_dir_all(app_root.join(".ai/state"))?;
+                std::fs::create_dir_all(app_root.join(".ryeos/state"))?;
                 lillux::create_dir_exact_mode(dir, 0o700)?;
                 lillux::atomic_write_private(
                     &path,
@@ -552,11 +555,11 @@ fn high_water_file(b: &DaemonHarness) -> std::path::PathBuf {
 
 fn assert_nothing_staged(b: &DaemonHarness) {
     assert!(
-        dir_listing(&b.state_path.join(".ai/state/bundle-staging")).is_empty(),
+        dir_listing(&b.state_path.join(".ryeos/state/bundle-staging")).is_empty(),
         "a refused pull staged something"
     );
     assert!(
-        !b.state_path.join(".ai/bundles").join(BUNDLE).exists(),
+        !b.state_path.join(".ryeos/bundles").join(BUNDLE).exists(),
         "a refused pull left a bundle behind"
     );
 }
@@ -577,7 +580,7 @@ fn stage_records(b: &DaemonHarness) -> Vec<std::path::PathBuf> {
         }
     }
     let mut out = Vec::new();
-    walk(&b.state_path.join(".ai/state/bundle-staging"), &mut out);
+    walk(&b.state_path.join(".ryeos/state/bundle-staging"), &mut out);
     out
 }
 
@@ -627,7 +630,7 @@ async fn a_pull_by_name_and_version_through_a_pinned_registry_stages_the_bundle(
         "the pull did not record the index high-water"
     );
     assert!(
-        !b.state_path.join(".ai/bundles").join(BUNDLE).exists(),
+        !b.state_path.join(".ryeos/bundles").join(BUNDLE).exists(),
         "a staged pull put a bundle in the bundle root"
     );
 }

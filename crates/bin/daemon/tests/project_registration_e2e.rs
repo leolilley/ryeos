@@ -100,9 +100,9 @@ impl StoppedNode {
 /// A checkout outside the node root whose tree declares `name`.
 fn checkout(parent: &Path, directory: &str, declared: Option<&str>) -> PathBuf {
     let root = parent.join(directory);
-    std::fs::create_dir_all(root.join(".ai")).unwrap();
+    std::fs::create_dir_all(root.join(".ryeos")).unwrap();
     if let Some(name) = declared {
-        std::fs::write(root.join(".ai/manifest.yaml"), format!("name: {name}\n")).unwrap();
+        std::fs::write(root.join(".ryeos/manifest.yaml"), format!("name: {name}\n")).unwrap();
     }
     root.canonicalize().unwrap()
 }

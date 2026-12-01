@@ -1579,25 +1579,25 @@ mod tests {
         };
         let roots = project_roots(&project_root);
         let exact = TestProjectContent::default()
-            .with_file(".ai/config/test.yaml", item_bytes)
-            .with_file(".ai/config/providers/one.yaml", catalog_bytes);
+            .with_file(".ryeos/config/test.yaml", item_bytes)
+            .with_file(".ryeos/config/providers/one.yaml", catalog_bytes);
         assert!(proof.revalidate_under_authority(
             &roots,
             Some((&project_root, &exact as &dyn AuthoritativeProjectContent)),
         ));
 
         let shadowed = TestProjectContent::default()
-            .with_file(".ai/config/test.yaml", item_bytes)
-            .with_file(".ai/config/missing.yaml", b"new shadow\n")
-            .with_file(".ai/config/providers/one.yaml", catalog_bytes);
+            .with_file(".ryeos/config/test.yaml", item_bytes)
+            .with_file(".ryeos/config/missing.yaml", b"new shadow\n")
+            .with_file(".ryeos/config/providers/one.yaml", catalog_bytes);
         assert!(!proof.revalidate_under_authority(
             &roots,
             Some((&project_root, &shadowed as &dyn AuthoritativeProjectContent,)),
         ));
 
         let changed_catalog = TestProjectContent::default()
-            .with_file(".ai/config/test.yaml", item_bytes)
-            .with_file(".ai/config/providers/one.yaml", b"changed\n");
+            .with_file(".ryeos/config/test.yaml", item_bytes)
+            .with_file(".ryeos/config/providers/one.yaml", b"changed\n");
         assert!(!proof.revalidate_under_authority(
             &roots,
             Some((
@@ -1738,7 +1738,7 @@ composer: handler:ryeos/core/identity
             None => LogicalProject::Absent(LogicalProjectAbsence::NotStated),
         };
         let content = TestProjectContent::default()
-            .with_file(".ai/config/scoped.yaml", config.document.as_bytes());
+            .with_file(".ryeos/config/scoped.yaml", config.document.as_bytes());
         let parsers = crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors();
         load_launch_config_snapshots_with_proof_under_project_authority(
             &declarations(),
@@ -1769,7 +1769,7 @@ composer: handler:ryeos/core/identity
             },
         ));
         let content = TestProjectContent::default()
-            .with_file(".ai/config/scoped.yaml", config.document.as_bytes());
+            .with_file(".ryeos/config/scoped.yaml", config.document.as_bytes());
         let parsers = crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors();
         load_launch_config_snapshots_with_proof_under_project_authority(
             &declarations(),
@@ -1845,8 +1845,8 @@ composer: handler:ryeos/core/identity
         let config = scoped_config();
         let project = tempfile::tempdir().unwrap();
         let own = project.path().canonicalize().unwrap();
-        std::fs::create_dir_all(own.join(".ai/config")).unwrap();
-        std::fs::write(own.join(".ai/config/scoped.yaml"), &config.document).unwrap();
+        std::fs::create_dir_all(own.join(".ryeos/config")).unwrap();
+        std::fs::write(own.join(".ryeos/config/scoped.yaml"), &config.document).unwrap();
         let store = scoped_store(&config, &identity("live"));
         let parsers = crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors();
         let plain = crate::engine::Engine::new(
@@ -1890,8 +1890,8 @@ composer: handler:ryeos/core/identity
         let config = scoped_config();
         let project = tempfile::tempdir().unwrap();
         let own = project.path().canonicalize().unwrap();
-        std::fs::create_dir_all(own.join(".ai/config")).unwrap();
-        std::fs::write(own.join(".ai/config/scoped.yaml"), &config.document).unwrap();
+        std::fs::create_dir_all(own.join(".ryeos/config")).unwrap();
+        std::fs::write(own.join(".ryeos/config/scoped.yaml"), &config.document).unwrap();
         let roots =
             project_roots(&own).with_logical_project(LogicalProject::Stated(identity("live")));
         let parsers = crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors();

@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-01T01:15:38Z:8416c79d76847e7ab98091ebaba758619ee5c90a0a947012fb21ef01f7e66cce:jPwn1yg370Urvym7OQUnNfBTt2p06GkY6en9ndEbASizLshVboCN0M0r34lKiXTPBwmo0vPh3N3rCCEgGN5ZBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.pull
+required_caps: ["ryeos.execute.service.bundle/pull"]
+schema:
+  source: string
+  node: string?
+  expect: string?
+  from: string?
+  allow_internal: boolean?
+  resolve_only: boolean?
+description: "Fetch, verify and stage a published bundle. The source is a /published/<id> link with the node key and record hash to pin (node, expect), or <bundle>@<version> resolved through a registry pinned on this node (from, or the only one pinned): its signed index is verified under the registry's pinned key, refused if older than or forked from one already seen, and its entry gives the record hash. Either way the pinned node key and record hash are checked first. The bundle is staged, not installed; it takes effect at the next start by a signed operation. The publisher must already be trusted on this node; the pull never adds trust. When the registry lists <set>@<channel> as a catalog channel pointer, the pointer must be signed by the catalog publisher this node's policy names for its namespace and must not be older than the last one this node admitted for that channel; the exact coordinate it names is fetched keylessly, verified and staged (native_install_staged), and the channel itself is never pinned. resolve_only (for a channel) prints the coordinate and writes nothing."
+disclosure: {}

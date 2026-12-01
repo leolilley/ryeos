@@ -33,7 +33,7 @@ pub fn run_identity(params: IdentityParams) -> Result<Value> {
     };
 
     let identity_path = app_root
-        .join(".ai")
+        .join(".ryeos")
         .join("node")
         .join("identity")
         .join("public-identity.json");

@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-SOURCE = Path(__file__).resolve().parents[2] / '.ai/workers/local-inference/lib/local-tinygrad-gnu'
+SOURCE = Path(__file__).resolve().parents[2] / '.ryeos/workers/local-inference/lib/local-tinygrad-gnu'
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SOURCE))
 import driver_closure

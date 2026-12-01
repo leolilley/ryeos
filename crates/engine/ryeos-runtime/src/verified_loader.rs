@@ -399,6 +399,11 @@ pub struct VerifiedConfigSnapshot<T> {
 #[derive(Debug)]
 pub struct VerifiedOptionalConfigSnapshot<T> {
     pub value: Option<T>,
+    /// The merge of every layer below the project (bundles, then node config),
+    /// with the project layer left out. A config that carries ceilings clamps
+    /// the project's values to this, so a project can lower a ceiling but never
+    /// raise or remove one. `None` when no bundle or node layer is present.
+    pub below_project: Option<T>,
     pub dependency_proof: ConfigDependencyProof,
 }
 
@@ -538,11 +543,11 @@ impl VerifiedLoader {
 
     fn kind_subdir(kind: &str) -> &'static str {
         match kind {
-            "directive" => ".ai/directives/",
-            "tool" => ".ai/tools/",
-            "knowledge" => ".ai/knowledge/",
-            "config" => ".ai/config/",
-            _ => ".ai/",
+            "directive" => ".ryeos/directives/",
+            "tool" => ".ryeos/tools/",
+            "knowledge" => ".ryeos/knowledge/",
+            "config" => ".ryeos/config/",
+            _ => ".ryeos/",
         }
     }
 
@@ -765,6 +770,7 @@ impl VerifiedLoader {
                 &mut verified_present,
             )?;
         }
+        let below_project_count = verified_present.len();
         if self.project_config_enabled {
             match project_content {
                 Some(content) => self.capture_project_config_candidate(
@@ -801,13 +807,20 @@ impl VerifiedLoader {
         if verified_present.is_empty() {
             return Ok(VerifiedOptionalConfigSnapshot {
                 value: None,
+                below_project: None,
                 dependency_proof,
             });
         }
 
+        // The project candidate, when present, is the last entry; everything
+        // before `below_project_count` comes from a bundle or the node config.
         let mut merged = serde_yaml::Value::Null;
+        let mut below_project_merge = None;
         let mut last_path = item_path;
-        for verified in verified_present {
+        for (index, verified) in verified_present.into_iter().enumerate() {
+            if index == below_project_count && index > 0 {
+                below_project_merge = Some((merged.clone(), last_path.clone()));
+            }
             last_path = verified.path.clone();
             let value =
                 serde_yaml::from_str::<serde_yaml::Value>(&verified.content).map_err(|source| {
@@ -818,6 +831,15 @@ impl VerifiedLoader {
                 })?;
             merged = deep_merge_yaml(merged, value);
         }
+        if below_project_merge.is_none() && below_project_count > 0 {
+            below_project_merge = Some((merged.clone(), last_path.clone()));
+        }
+        let below_project = below_project_merge
+            .map(|(value, path)| {
+                serde_yaml::from_value::<T>(value)
+                    .map_err(|source| ConfigLoadError::TypedParseFailed { path, source })
+            })
+            .transpose()?;
         let value = serde_yaml::from_value::<T>(merged).map_err(|source| {
             ConfigLoadError::TypedParseFailed {
                 path: last_path.clone(),
@@ -834,6 +856,7 @@ impl VerifiedLoader {
         }
         Ok(VerifiedOptionalConfigSnapshot {
             value: Some(value),
+            below_project,
             dependency_proof,
         })
     }
@@ -1284,12 +1307,12 @@ mod tests {
 
         create_file(
             &bundle,
-            ".ai/config/test.yaml",
+            ".ryeos/config/test.yaml",
             &sign_yaml("name: bundle\n", &sk),
         );
         create_file(
             &project,
-            ".ai/config/test.yaml",
+            ".ryeos/config/test.yaml",
             &sign_yaml("name: project\n", &sk),
         );
 
@@ -1320,7 +1343,7 @@ mod tests {
 
         create_file(
             &project,
-            ".ai/config/bad.yaml",
+            ".ryeos/config/bad.yaml",
             &sign_yaml("not valid yaml: [", &sk),
         );
 
@@ -1342,7 +1365,7 @@ mod tests {
 
         create_file(
             &bundle,
-            ".ai/config/defaults.yaml",
+            ".ryeos/config/defaults.yaml",
             &sign_yaml("key: from_bundle\n", &sk),
         );
 
@@ -1361,8 +1384,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
         let bundle = tmp.path().join("bundle");
-        create_file(&bundle, ".ai/config/x.yaml", &sign_yaml("a: 1\n", &sk));
-        create_file(&project, ".ai/config/x.yaml", "a: 2\n");
+        create_file(&bundle, ".ryeos/config/x.yaml", &sign_yaml("a: 1\n", &sk));
+        create_file(&project, ".ryeos/config/x.yaml", "a: 2\n");
 
         let loader = VerifiedLoader::new(project, vec![bundle], &trusted_everywhere(&sk)).unwrap();
         let error = loader
@@ -1370,7 +1393,7 @@ mod tests {
             .unwrap_err();
         match error {
             ConfigLoadError::Unsigned { path } => {
-                assert!(path.ends_with(".ai/config/x.yaml"));
+                assert!(path.ends_with(".ryeos/config/x.yaml"));
                 assert!(path.starts_with(tmp.path().join("project")));
             }
             other => panic!("expected Unsigned, got {other:?}"),
@@ -1385,7 +1408,7 @@ mod tests {
         let project = tmp.path().join("project");
         create_file(
             &project,
-            ".ai/config/x.yaml",
+            ".ryeos/config/x.yaml",
             &sign_yaml("a: 2\n", &stranger),
         );
 
@@ -1413,7 +1436,7 @@ mod tests {
         let bundle_body = "name: bundle\n";
         create_file(
             &bundle,
-            ".ai/config/test.yaml",
+            ".ryeos/config/test.yaml",
             &lillux::signature::sign_content(bundle_body, &signing_key, "#", None),
         );
         let loader = VerifiedLoader::new(
@@ -1430,7 +1453,7 @@ mod tests {
         assert!(first.dependency_proof.revalidate_current());
         create_file(
             &project,
-            ".ai/config/test.yaml",
+            ".ryeos/config/test.yaml",
             &lillux::signature::sign_content("name: project\n", &signing_key, "#", None),
         );
         assert!(!first.dependency_proof.revalidate_current());
@@ -1454,7 +1477,7 @@ mod tests {
             candidates: vec![ConfigCandidateDependency {
                 root_class: ConfigCandidateRootClass::Project,
                 root_index: 0,
-                logical_path: PathBuf::from(".ai/config/test.yaml"),
+                logical_path: PathBuf::from(".ryeos/config/test.yaml"),
                 path: PathBuf::from("/must/not/be/opened/test.yaml"),
                 state: ConfigCandidateState::Present {
                     source_hash: lillux::sha256_hex(config_bytes),
@@ -1464,7 +1487,8 @@ mod tests {
             }],
         };
         let project_root = PathBuf::from("/not-opened/project");
-        let exact = TestProjectContent::default().with_file(".ai/config/test.yaml", config_bytes);
+        let exact =
+            TestProjectContent::default().with_file(".ryeos/config/test.yaml", config_bytes);
         assert!(proof.revalidate_under_project_authority(Some(&project_root), None, Some(&exact)));
 
         let removed = TestProjectContent::default();
@@ -1483,7 +1507,7 @@ mod tests {
         );
 
         let replaced =
-            TestProjectContent::default().with_file(".ai/config/test.yaml", b"# changed\n");
+            TestProjectContent::default().with_file(".ryeos/config/test.yaml", b"# changed\n");
         assert!(!proof.revalidate_under_project_authority(
             Some(&project_root),
             None,
@@ -1543,7 +1567,7 @@ mod tests {
         let bundle = tmp.path().join("bundle");
         create_file(
             &bundle,
-            ".ai/config/test.yaml",
+            ".ryeos/config/test.yaml",
             &lillux::signature::sign_content("name: bundle\n", &project_key, "#", None),
         );
         let signers = vec![signer_entry(
@@ -1570,7 +1594,7 @@ mod tests {
 
         create_file(
             &node_config,
-            ".ai/config/node-only.yaml",
+            ".ryeos/config/node-only.yaml",
             &lillux::signature::sign_content("name: node\n", &project_key, "#", None),
         );
         let error = loader
@@ -1580,7 +1604,7 @@ mod tests {
 
         create_file(
             &project,
-            ".ai/config/project-only.yaml",
+            ".ryeos/config/project-only.yaml",
             &lillux::signature::sign_content("name: project\n", &project_key, "#", None),
         );
         let project_config = loader
@@ -1597,7 +1621,7 @@ mod tests {
         let checkout = tmp.path().join("checkout");
         create_file(
             &checkout,
-            ".ai/config/scoped.yaml",
+            ".ryeos/config/scoped.yaml",
             &lillux::signature::sign_content("name: scoped\n", &key, "#", None),
         );
         let owner = format!("pid:v1:{}", "c".repeat(64));
@@ -1666,7 +1690,7 @@ mod tests {
         let config_id = "ryeos-runtime/model-providers/test";
         create_file(
             &system,
-            &format!(".ai/config/{config_id}.yaml"),
+            &format!(".ryeos/config/{config_id}.yaml"),
             &lillux::signature::sign_content(
                 "base_url: https://example.com/v1\n",
                 &signing_key,
@@ -1709,10 +1733,10 @@ mod tests {
             base64::engine::general_purpose::STANDARD
                 .encode(signing_key.verifying_key().to_bytes())
         );
-        create_file(&project, ".ai/config/keys/trusted/x.toml", &planted);
+        create_file(&project, ".ryeos/config/keys/trusted/x.toml", &planted);
         create_file(
             &project,
-            ".ai/config/test.yaml",
+            ".ryeos/config/test.yaml",
             &lillux::signature::sign_content("name: project\n", &signing_key, "#", None),
         );
 
@@ -1860,10 +1884,10 @@ mod tests {
         let project = tmp.path().join("project");
         let bundle = tmp.path().join("bundle");
 
-        create_file(&bundle, ".ai/tools/bundle_tool.md", "# Bundle Tool\n");
-        create_file(&bundle, ".ai/tools/shared.md", "# Bundle Shared\n");
-        create_file(&project, ".ai/tools/proj_tool.md", "# Project Tool\n");
-        create_file(&project, ".ai/tools/shared.md", "# Project Shared\n");
+        create_file(&bundle, ".ryeos/tools/bundle_tool.md", "# Bundle Tool\n");
+        create_file(&bundle, ".ryeos/tools/shared.md", "# Bundle Shared\n");
+        create_file(&project, ".ryeos/tools/proj_tool.md", "# Project Tool\n");
+        create_file(&project, ".ryeos/tools/shared.md", "# Project Shared\n");
 
         let project_clone = project.clone();
         let loader = VerifiedLoader::new(project, vec![bundle], &no_signers()).unwrap();
@@ -1913,7 +1937,7 @@ mod tests {
     fn strict_load_rejects_unsigned_config() {
         let tmp = tempfile::tempdir().unwrap();
         let system = tmp.path().join("system");
-        let cfg_subpath = ".ai/config/ryeos-runtime/model-providers/test.yaml";
+        let cfg_subpath = ".ryeos/config/ryeos-runtime/model-providers/test.yaml";
         std::fs::create_dir_all(system.join(cfg_subpath).parent().unwrap()).unwrap();
         // NO signature header.
         std::fs::write(
@@ -1938,7 +1962,7 @@ mod tests {
     fn strict_load_rejects_unknown_signer() {
         let tmp = tempfile::tempdir().unwrap();
         let system = tmp.path().join("system");
-        let cfg_subpath = ".ai/config/ryeos-runtime/model-providers/test.yaml";
+        let cfg_subpath = ".ryeos/config/ryeos-runtime/model-providers/test.yaml";
         std::fs::create_dir_all(system.join(cfg_subpath).parent().unwrap()).unwrap();
 
         // Sign with a throwaway key that is NOT in the trust store.
@@ -1964,7 +1988,7 @@ mod tests {
     fn strict_load_accepts_envelope_trusted_signed_config() {
         let tmp = tempfile::tempdir().unwrap();
         let system = tmp.path().join("system");
-        let cfg_subpath = ".ai/config/ryeos-runtime/model-providers/test.yaml";
+        let cfg_subpath = ".ryeos/config/ryeos-runtime/model-providers/test.yaml";
         std::fs::create_dir_all(system.join(cfg_subpath).parent().unwrap()).unwrap();
 
         let yaml_body = "base_url: https://example.com/v1\n";
@@ -1993,7 +2017,7 @@ mod tests {
         // Strict verification must treat the signer as unknown.
         let tmp = tempfile::tempdir().unwrap();
         let system = tmp.path().join("system");
-        let cfg_subpath = ".ai/config/ryeos-runtime/model-providers/test.yaml";
+        let cfg_subpath = ".ryeos/config/ryeos-runtime/model-providers/test.yaml";
         std::fs::create_dir_all(system.join(cfg_subpath).parent().unwrap()).unwrap();
 
         let yaml_body = "base_url: https://example.com/v1\n";
@@ -2001,7 +2025,7 @@ mod tests {
         std::fs::write(system.join(cfg_subpath), signed).unwrap();
         create_file(
             &system,
-            ".ai/config/keys/trusted/test.toml",
+            ".ryeos/config/keys/trusted/test.toml",
             "owner = \"planted\"\n",
         );
 
@@ -2068,7 +2092,11 @@ mod tests {
             .with_succession_chain(&[]);
             let content =
                 lillux::signature::sign_content("name: authored\n", &authoring, "#", None);
-            create_file(&checkout, &format!(".ai/config/{CONFIG_ID}.yaml"), &content);
+            create_file(
+                &checkout,
+                &format!(".ryeos/config/{CONFIG_ID}.yaml"),
+                &content,
+            );
             let envelope = ryeos_engine::contracts::SignatureEnvelope {
                 prefix: "#".to_string(),
                 suffix: None,
@@ -2320,7 +2348,7 @@ mod tests {
         let entries = other.entries(&other.stated_project());
         create_file(
             &other.checkout,
-            &format!(".ai/config/{CONFIG_ID}.yaml"),
+            &format!(".ryeos/config/{CONFIG_ID}.yaml"),
             &lillux::signature::sign_content(
                 "name: changed\n",
                 &SigningKey::from_bytes(&[3u8; 32]),

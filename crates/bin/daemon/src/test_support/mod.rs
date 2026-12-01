@@ -48,6 +48,7 @@
 //! delegated cgroup subtree, and an unqualified host fails rather than skips.
 
 pub mod callback_probe;
+pub mod catalog_fixture;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod dedicated_command_cut;
 pub mod fast_fixture;
@@ -527,7 +528,7 @@ fn copy_core_to_temp_from_prepared() -> (TempDir, PathBuf) {
     let tmp = tempfile::tempdir().expect("tempdir for isolated app root");
     let app_root = tmp.path().join("app-root");
     let src = workspace_core_dir();
-    let dst = app_root.join(".ai/bundles/core");
+    let dst = app_root.join(".ryeos/bundles/core");
     copy_dir_recursive(&src, &dst).expect("copy core bundle to temp");
     (tmp, app_root)
 }
@@ -567,7 +568,7 @@ pub fn require_bundles_prepared(bundle_names: &[&str]) -> anyhow::Result<()> {
         let manifest_ref = root
             .join("bundles")
             .join(name)
-            .join(".ai/refs/bundles/manifest");
+            .join(".ryeos/refs/bundles/manifest");
         let ref_metadata = std::fs::symlink_metadata(&manifest_ref)
             .map_err(|error| {
                 anyhow::anyhow!(
@@ -582,7 +583,7 @@ pub fn require_bundles_prepared(bundle_names: &[&str]) -> anyhow::Result<()> {
         );
         let published = ref_metadata.modified()?;
         let bundle_root = root.join("bundles").join(name);
-        for relative in [".ai/manifest.source.yaml", ".ai/manifest.yaml"] {
+        for relative in [".ryeos/manifest.source.yaml", ".ryeos/manifest.yaml"] {
             let path = bundle_root.join(relative);
             let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
                 anyhow::anyhow!(
@@ -597,7 +598,7 @@ pub fn require_bundles_prepared(bundle_names: &[&str]) -> anyhow::Result<()> {
             );
         }
         if *name == "core" {
-            let bin_root = bundle_root.join(".ai/bin");
+            let bin_root = bundle_root.join(".ryeos/bin");
             let has_core_tools = std::fs::read_dir(&bin_root)
                 .map_err(|error| {
                     anyhow::anyhow!(
@@ -623,7 +624,7 @@ pub fn require_bundles_prepared(bundle_names: &[&str]) -> anyhow::Result<()> {
 }
 
 /// The publisher writes the bundle-root `PUBLISHER_TRUST.toml` after it
-/// commits the manifest ref, and the signed `.ai/manifest.yaml` after the ref
+/// commits the manifest ref, and the signed `.ryeos/manifest.yaml` after the ref
 /// too. Both are publish outputs rather than inputs, so their later mtimes are
 /// not staleness.
 fn bundle_tree_has_newer(
@@ -648,7 +649,7 @@ fn bundle_tree_has_newer(
                 return Ok(true);
             }
         } else if (path == bundle_root && entry.file_name() == "PUBLISHER_TRUST.toml")
-            || (path == bundle_root.join(".ai") && entry.file_name() == "manifest.yaml")
+            || (path == bundle_root.join(".ryeos") && entry.file_name() == "manifest.yaml")
         {
             continue;
         } else if entry
@@ -751,7 +752,7 @@ pub fn pin_signer(
 ) -> String {
     let fingerprint = lillux::signature::compute_fingerprint(verifying_key);
     let label = format!("fixture {}", &fingerprint[..12]);
-    let key_path = app_root.join(".ai/node/identity/private_key.pem");
+    let key_path = app_root.join(".ryeos/node/identity/private_key.pem");
     if !key_path.exists() {
         return ryeos_engine::test_support::pin_signer(
             app_root,
@@ -777,7 +778,7 @@ pub fn pin_signer(
 /// manifest, read from its signed manifest or, in an unpopulated checkout,
 /// from its manifest source. A name with no workspace bundle declares none.
 fn workspace_bundle_declared_kinds(name: &str) -> Vec<ryeos_engine::trust::RuntimeAuthorityKind> {
-    let ai_dir = workspace_root().join("bundles").join(name).join(".ai");
+    let ai_dir = workspace_root().join("bundles").join(name).join(".ryeos");
     for file in ["manifest.yaml", "manifest.source.yaml"] {
         let Ok(text) = std::fs::read_to_string(ai_dir.join(file)) else {
             continue;
@@ -831,7 +832,7 @@ fn workspace_bundle_names() -> Vec<String> {
         .expect("read workspace bundles")
         .filter_map(Result::ok)
         .filter(|entry| {
-            let ai = entry.path().join(".ai");
+            let ai = entry.path().join(".ryeos");
             ai.join("manifest.yaml").is_file() || ai.join("manifest.source.yaml").is_file()
         })
         .filter_map(|entry| entry.file_name().into_string().ok())
@@ -939,7 +940,7 @@ impl DaemonHarness {
             .map_err(|refusal| anyhow::anyhow!("{refusal}"))?
             .principal;
         let node = ryeos_node_runtime::identity::NodeIdentity::load(
-            &self.state_path.join(".ai/node/identity/private_key.pem"),
+            &self.state_path.join(".ryeos/node/identity/private_key.pem"),
         )?;
         let identity = ryeos_state::project_identity::ProjectIdentity::new(owner, name.parse()?);
         ryeos_node::project_registry::register(
@@ -1919,7 +1920,7 @@ impl DaemonHarness {
 
     /// Path the daemon writes standalone-mode audit records to.
     pub fn standalone_audit_path(&self) -> PathBuf {
-        self.state_path.join(".ai/state/audit/standalone.ndjson")
+        self.state_path.join(".ryeos/state/audit/standalone.ndjson")
     }
 
     /// A replacement daemon needs the node's state lock, its endpoint and (in
@@ -2377,8 +2378,8 @@ fn terminate_attached_executions(state_path: &Path) {
 ///
 /// Holds a stopped node alive across multiple `run_service()` calls so that
 /// state (installed bundles, node identity, trust store) persists. Core is
-/// installed under `.ai/bundles/core/` and registered via
-/// `.ai/node/bundles/core.yaml`, so preflight's
+/// installed under `.ryeos/bundles/core/` and registered via
+/// `.ryeos/node/bundles/core.yaml`, so preflight's
 /// `discover_installed_bundle_roots` finds it.
 ///
 /// Use this when a test needs to run several `ryeosd run-service`

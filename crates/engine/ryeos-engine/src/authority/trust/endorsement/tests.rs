@@ -698,7 +698,7 @@ fn the_store_fingerprint_moves_with_the_index() {
 /// the daemon loads it: the store is live.
 fn live_store(node: &Node) -> TrustStore {
     // A node with a public identity and signed registry records.
-    let identity = node.path().join(".ai/node/identity");
+    let identity = node.path().join(".ryeos/node/identity");
     std::fs::create_dir_all(&identity).unwrap();
     std::fs::write(
         identity.join("public-identity.json"),

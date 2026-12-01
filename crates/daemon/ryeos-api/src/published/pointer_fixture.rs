@@ -209,6 +209,31 @@ impl Node {
         )
     }
 
+    /// A qualified-product record naming `product` and `testimony`, with an
+    /// id of `id_digit`.
+    pub(crate) fn qualified_product_record(
+        &self,
+        id_digit: char,
+        product: &str,
+        testimony: &str,
+    ) -> PublicationRecord {
+        let now = lillux::time::unix_secs_now();
+        PublicationRecord::new_qualified_product(
+            &id_digit.to_string().repeat(32),
+            "nonce",
+            &fingerprint_of_node(&self.state),
+            product,
+            testimony,
+            "python-runtime",
+            &base64::engine::general_purpose::STANDARD
+                .encode(catalog_publisher().verifying_key().as_bytes()),
+            "runtime_to_qualified_runtime+gnu-python",
+            &lillux::time::iso8601_from_unix_secs(now + 3600),
+            &lillux::time::iso8601_from_unix_secs(now),
+            1 << 20,
+        )
+    }
+
     /// Record `record` as the operator would publish it, countersigned.
     pub(crate) fn publish(&self, record: PublicationRecord) -> StoredPublication {
         let signature = record.sign_operator(&operator()).unwrap();

@@ -1,0 +1,10 @@
+# ryeos:signed:2026-12-01T01:30:42Z:67a95bb8a61f88fe125849ad02bfb4eef40fef373e31a27e8ac568f94509d161:W/pZLGRruGPO2PdqD7fFDOfKEOG1sss5qo0ZlnPVsItKv3/G0DrCLocJpzLl0LTdjhiPCPmMoLBlgs9SZmN6Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: publication.publish
+required_caps: ["ryeos.execute.service.publication/publish"]
+schema:
+  record: object
+  signature: string
+  pointer: string?
+description: "Record a publication the operator signed with their own key: the node checks the signer is its active operator and the manifest is frozen, then countersigns and stores it. A catalog channel pointer record carries the pointer document (pointer, base64), which must hash to the record's pointer_hash and be signed by the catalog publisher this node's policy names, with the closure it names in this node's store. Anything published can be copied and cannot be recalled."
+disclosure: {}

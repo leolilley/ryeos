@@ -190,8 +190,8 @@ change is claimed by this historical diagnostic.
 ## Production and independent probes
 
 Production is owned by the ordinary Tools and adjacent libraries under
-`.ai/tools/ryeos/development/authoring-environment-production/`; input contracts
-live in `.ai/config/development/ryeos/`. This directory owns independent probes
+`.ryeos/tools/ryeos/development/authoring-environment-production/`; input contracts
+live in `.ryeos/config/development/ryeos/`. This directory owns independent probes
 and source-level regression tests, not an alternative producer or publisher.
 
 Run the focused tests without a Rust build, daemon, credentials or model:
@@ -320,7 +320,7 @@ cargo test -p ryeos-structured-session --bin ryeos-structured-session-bridge \
 ### Independent candidate assertion
 
 The independent frozen-candidate assertion is the ordinary signed
-`tool:qualification/format-candidate` fixture under this directory's `.ai/tools`.
+`tool:qualification/format-candidate` fixture under this directory's `.ryeos/tools`.
 Install it in the fixture **before** capturing the worker's immutable base;
 bind its declared exact authoring-tools realization independently and do not
 add it to the worker's execution grant. It reads only the fixed sample and

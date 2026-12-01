@@ -11,7 +11,7 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[3]
-CODEX = ROOT / "bundles/codex/.ai"
+CODEX = ROOT / "bundles/codex/.ryeos"
 CLAIM = "external_guest_inputs_v5_launcher_v4"
 SUPERVISOR = "ryeos-external-candidate-supervisor"
 LAUNCHER = "ryeos-external-candidate-launcher"
@@ -135,7 +135,7 @@ class GuestWireProbeSourceTests(unittest.TestCase):
         })
 
     def test_companions_are_owned_by_codex_and_shared_with_the_sandbox_bundles(self):
-        ownership = load(ROOT / "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml")
+        ownership = load(ROOT / "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml")
         owners = {}
         for bundle in ownership["payload_ownership"]["bundles"]:
             for payload in bundle["payloads"]:

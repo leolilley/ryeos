@@ -1224,8 +1224,9 @@ fn a_pointer_entry_set_name_never_reaches_a_bundle_name_guard() {
         assert_eq!(code, "index_unknown_name", "{set_name}");
     }
 
-    // A pointer and a bundle under one name and label: the pull resolves the
-    // bundle only.
+    // A pointer and a bundle under one name and label: the bundle resolve
+    // answers with the bundle only (the pull as a whole refuses such an index
+    // as ambiguous; see `an_index_listing_a_bundle_and_a_pointer_for_one_name_is_refused`).
     let both = index(vec![
         entry(PublicationRootKind::BundleExport, "demo", "1.0.0", 2),
         entry(
@@ -1263,4 +1264,768 @@ fn a_pointer_record_is_refused_by_the_pull_typed() {
     });
     let refusal = verify(&published, NOW).unwrap_err();
     assert_eq!(refusal.code(), "publication_root_kind_unsupported");
+}
+
+// ── The native lane: a catalog channel pointer ──────────────────────
+
+mod native {
+    use super::*;
+    use ryeos_engine::trust::{
+        CatalogChannelPointerBody, ChannelPointerCoordinate, PUBLICATION_INDEX_SCHEMA,
+        PublicationIndexBody, SignedCatalogChannelPointer, SignerRecord, SignerRole, SignerScope,
+        SignerStatus,
+    };
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    use crate::handlers::bundle_pull::channel::{
+        ChannelKey, NATIVE_STAGE_STATEMENT, ResolvedChannel, admit_pointer,
+        advance_channel_high_water, check_pointer_current, read_channel_high_water, receipt,
+        resolve_channel, validate_segment, verify_pointer_record,
+    };
+
+    const NAMESPACE: &str = "official";
+    const SET: &str = "core-set";
+    const CHANNEL: &str = "stable";
+    const POINTER_ID: &str = "22222222222222222222222222222222";
+
+    fn catalog_key() -> SigningKey {
+        SigningKey::from_bytes(&[41; 32])
+    }
+
+    /// A publisher the node trusts that is not the catalog publisher.
+    fn other_key() -> SigningKey {
+        SigningKey::from_bytes(&[43; 32])
+    }
+
+    fn fp_of(key: &SigningKey) -> String {
+        compute_fingerprint(&key.verifying_key())
+    }
+
+    fn public_of(key: &SigningKey) -> String {
+        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+    }
+
+    fn iso(secs: u64) -> String {
+        lillux::time::iso8601_from_unix_secs(secs)
+    }
+
+    fn trust_with(keys: &[&SigningKey]) -> TrustStore {
+        let records = keys
+            .iter()
+            .map(|key| {
+                let mut record = SignerRecord::new(
+                    &key.verifying_key(),
+                    "test",
+                    SignerRole::Publisher,
+                    SignerScope::authoring_default(),
+                    SignerStatus::Active,
+                );
+                record.event = "e".repeat(64);
+                record
+            })
+            .collect();
+        TrustStore::from_registry(node_key().verifying_key(), records)
+            .expect("a test trust store")
+            .with_succession_chain(&[])
+    }
+
+    fn coordinate() -> ChannelPointerCoordinate {
+        ChannelPointerCoordinate {
+            catalog_publication_attestation_hash: "1".repeat(64),
+            catalog_publication_hash: "2".repeat(64),
+            catalog_snapshot_hash: "3".repeat(64),
+            set_attestation_hash: "4".repeat(64),
+            set_hash: "5".repeat(64),
+        }
+    }
+
+    fn signed_pointer(
+        key: &SigningKey,
+        set: &str,
+        sequence: u64,
+        not_after: u64,
+    ) -> SignedCatalogChannelPointer {
+        SignedCatalogChannelPointer::sign(
+            CatalogChannelPointerBody::new(
+                NAMESPACE,
+                set,
+                CHANNEL,
+                coordinate(),
+                sequence,
+                &iso(not_after),
+            ),
+            key,
+        )
+        .unwrap()
+    }
+
+    fn pointer_record(
+        pointer: &SignedCatalogChannelPointer,
+        key: &SigningKey,
+        set: &str,
+        not_after: u64,
+    ) -> PublicationRecord {
+        PublicationRecord::new_channel_pointer(
+            POINTER_ID,
+            "nonce",
+            &node_fp(),
+            &pointer.content_hash().unwrap(),
+            set,
+            &public_of(key),
+            CHANNEL,
+            &iso(not_after),
+            &iso(NOW),
+            1 << 20,
+        )
+    }
+
+    fn pointer_entry(
+        record: &PublicationRecord,
+        pointer: &SignedCatalogChannelPointer,
+    ) -> IndexEntry {
+        IndexEntry {
+            lane: IndexLane::Native,
+            root_kind: PublicationRootKind::CatalogChannelPointer,
+            id: record.id.clone(),
+            record_hash: record.body_hash().unwrap(),
+            name: record.bundle_name.clone(),
+            version: record.version.clone(),
+            publisher: pointer.publisher.clone(),
+            requires: Vec::new(),
+            not_after: record.not_after.clone(),
+        }
+    }
+
+    fn bundle_entry(name: &str, version: &str, byte: u8) -> IndexEntry {
+        IndexEntry {
+            lane: IndexLane::Publication,
+            root_kind: PublicationRootKind::BundleExport,
+            id: format!("{byte:02x}").repeat(16),
+            record_hash: format!("{byte:02x}").repeat(32),
+            name: name.to_owned(),
+            version: version.to_owned(),
+            publisher: "ab".repeat(32),
+            requires: Vec::new(),
+            not_after: iso(NOW + 86_400),
+        }
+    }
+
+    fn signed_index(entries: Vec<IndexEntry>) -> ServedIndex {
+        ServedIndex::sign(
+            PublicationIndexBody {
+                schema: PUBLICATION_INDEX_SCHEMA.to_owned(),
+                node_fingerprint: node_fp(),
+                sequence: 1,
+                generated_at: iso(NOW),
+                valid_until: iso(NOW + 3600),
+                entries,
+            },
+            &node_key(),
+        )
+        .unwrap()
+    }
+
+    fn structured(error: HandlerError) -> (String, u16, String) {
+        let HandlerError::Structured { code, status, body } = error else {
+            panic!("a typed refusal, not {error:?}");
+        };
+        let text = body["error"].as_str().unwrap_or_default().to_owned();
+        (code, status, text)
+    }
+
+    /// Serve fixed bodies by exact path on loopback until the process ends.
+    fn serve_routes(routes: Vec<(String, Vec<u8>)>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut head = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                while !head.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => head.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                let text = String::from_utf8_lossy(&head).into_owned();
+                let path = text
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or_default()
+                    .to_owned();
+                let response = match routes.iter().find(|(route, _)| *route == path) {
+                    Some((_, body)) => {
+                        let mut response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        )
+                        .into_bytes();
+                        response.extend_from_slice(body);
+                        response
+                    }
+                    None => {
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec()
+                    }
+                };
+                let _ = stream.write_all(&response);
+            }
+        });
+        origin
+    }
+
+    /// A registry serving one pointer record and its pointer blob.
+    struct Registry {
+        target: PullTarget,
+        pins: Pins,
+        indexed: IndexedPull,
+        key_doc: PublicKeyDoc,
+    }
+
+    fn registry(pointer: &SignedCatalogChannelPointer, record: &PublicationRecord) -> Registry {
+        let operator_signature = "operator-signature";
+        let served = ServedPublication {
+            record_hash: record.body_hash().unwrap(),
+            operator_signature_digest: operator_signature_digest(operator_signature),
+            node_signature: countersign(&node_key(), record, operator_signature),
+            record: record.clone(),
+        };
+        let mut describe = serde_json::to_value(&served).unwrap();
+        describe["pointer"] = json!({});
+        let pointer_hash = pointer.content_hash().unwrap();
+        let origin = serve_routes(vec![
+            (
+                format!("/published/{POINTER_ID}"),
+                serde_json::to_vec(&describe).unwrap(),
+            ),
+            (
+                format!("/published/{POINTER_ID}/blob/{pointer_hash}"),
+                pointer.canonical_bytes().unwrap(),
+            ),
+        ]);
+        Registry {
+            target: PullTarget {
+                origin,
+                id: POINTER_ID.to_owned(),
+            },
+            pins: Pins {
+                node: node_fp(),
+                expect: served.record_hash,
+            },
+            indexed: IndexedPull {
+                registry: "official".to_owned(),
+                sequence: 1,
+                entry: pointer_entry(record, pointer),
+            },
+            key_doc: key_doc(&node_fp()),
+        }
+    }
+
+    fn catalog_publisher(key: &SigningKey) -> impl Fn(&str) -> Option<String> {
+        let fingerprint = fp_of(key);
+        move |namespace| (namespace == NAMESPACE).then(|| fingerprint.clone())
+    }
+
+    fn app_root() -> tempfile::TempDir {
+        let root = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(root.path().join(".ryeos/state")).unwrap();
+        root
+    }
+
+    fn tree(root: &Path) -> BTreeSet<String> {
+        fn walk(dir: &Path, root: &Path, found: &mut BTreeSet<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                found.insert(path.strip_prefix(root).unwrap().display().to_string());
+                if path.is_dir() {
+                    walk(&path, root, found);
+                }
+            }
+        }
+        let mut found = BTreeSet::new();
+        walk(root, root, &mut found);
+        found
+    }
+
+    async fn resolve(
+        registry: &Registry,
+        root: &Path,
+        publisher: &dyn Fn(&str) -> Option<String>,
+        trust: &TrustStore,
+    ) -> HandlerResult<ResolvedChannel> {
+        resolve_channel(
+            &PublicHttp::new(false).unwrap(),
+            &registry.key_doc,
+            &registry.pins,
+            &registry.target,
+            &registry.indexed,
+            root,
+            publisher,
+            trust,
+        )
+        .await
+    }
+
+    #[test]
+    fn unknown_and_unpublished_channel_answer_the_same_refusal() {
+        let key = catalog_key();
+        let pointer = signed_pointer(&key, SET, 3, NOW + 3600);
+        let record = pointer_record(&pointer, &key, SET, NOW + 3600);
+        let entry = pointer_entry(&record, &pointer);
+        let index = signed_index(vec![entry.clone()]);
+        assert_eq!(
+            select_entry(&index, SET, CHANNEL).unwrap().root_kind,
+            PublicationRootKind::CatalogChannelPointer
+        );
+
+        // A set the index lists with another channel, and a set it does not
+        // list at all.
+        let unpublished = structured(select_entry(&index, SET, "beta").unwrap_err());
+        let unknown_set = structured(select_entry(&index, "nothing", "stable").unwrap_err());
+        // A pointer this node refuses to rely on.
+        let trust = trust_with(&[&key]);
+        assert!(
+            admit_pointer(
+                &pointer.canonical_bytes().unwrap(),
+                &record,
+                &entry,
+                &|_| None,
+                &trust
+            )
+            .is_none()
+        );
+        let refused = structured(
+            PullRefusal::ChannelUnknown {
+                name: SET.to_owned(),
+                version: CHANNEL.to_owned(),
+            }
+            .into_handler_error(),
+        );
+
+        for (code, status, _) in [&unpublished, &unknown_set, &refused] {
+            assert_eq!(code, "catalog_channel_unknown");
+            assert_eq!(*status, 422);
+        }
+        // The text differs only in the name the caller typed.
+        let strip = |(_, _, text): &(String, u16, String), name: &str| {
+            text.replace(&format!("{name}@"), "<name>@")
+        };
+        assert_eq!(
+            strip(&unpublished, SET).replace("@beta", "@<label>"),
+            strip(&unknown_set, "nothing").replace("@stable", "@<label>")
+        );
+        // A bundle listed under other versions keeps its own refusal.
+        let with_bundle = signed_index(vec![bundle_entry("demo", "1.0.0", 1)]);
+        let (code, _, _) = structured(select_entry(&with_bundle, "demo", "2.0.0").unwrap_err());
+        assert_eq!(code, "index_unknown_version");
+    }
+
+    #[test]
+    fn an_index_listing_a_bundle_and_a_pointer_for_one_name_is_refused() {
+        let key = catalog_key();
+        let pointer = signed_pointer(&key, "demo", 3, NOW + 3600);
+        let record = pointer_record(&pointer, &key, "demo", NOW + 3600);
+        let mut entry = pointer_entry(&record, &pointer);
+        entry.version = "1.0.0".to_owned();
+        let index = signed_index(vec![bundle_entry("demo", "1.0.0", 1), entry]);
+        let (code, status, _) = structured(select_entry(&index, "demo", "1.0.0").unwrap_err());
+        assert_eq!(code, "index_name_ambiguous");
+        assert_eq!(status, 422);
+    }
+
+    #[test]
+    fn a_qualified_product_entry_is_refused_by_its_kind() {
+        let mut entry = bundle_entry(
+            "python-runtime",
+            "runtime_to_qualified_runtime+gnu-python",
+            2,
+        );
+        entry.root_kind = PublicationRootKind::QualifiedProduct;
+        entry.lane = ryeos_engine::trust::IndexLane::Native;
+        let index = signed_index(vec![entry]);
+        let (code, status, _) = structured(
+            select_entry(
+                &index,
+                "python-runtime",
+                "runtime_to_qualified_runtime+gnu-python",
+            )
+            .unwrap_err(),
+        );
+        assert_eq!(
+            (code.as_str(), status),
+            ("publication_root_kind_unsupported", 422)
+        );
+    }
+
+    #[tokio::test]
+    async fn pointer_signed_by_another_publisher_refused_as_unknown() {
+        let catalog = catalog_key();
+        let other = other_key();
+        let trust = trust_with(&[&catalog, &other]);
+        let policy = catalog_publisher(&catalog);
+
+        // Signed by a publisher this node trusts, but not the one its policy
+        // names for the namespace.
+        let pointer = signed_pointer(&other, SET, 3, NOW + 3600);
+        let record = pointer_record(&pointer, &other, SET, NOW + 3600);
+        let entry = pointer_entry(&record, &pointer);
+        let bytes = pointer.canonical_bytes().unwrap();
+        assert!(admit_pointer(&bytes, &record, &entry, &policy, &trust).is_none());
+
+        // The named publisher's pointer is admitted; the same pointer is not
+        // when the key is missing from the trust store, when the policy names
+        // another namespace, or when the record names another key.
+        let pointer = signed_pointer(&catalog, SET, 3, NOW + 3600);
+        let record = pointer_record(&pointer, &catalog, SET, NOW + 3600);
+        let entry = pointer_entry(&record, &pointer);
+        let bytes = pointer.canonical_bytes().unwrap();
+        assert!(admit_pointer(&bytes, &record, &entry, &policy, &trust).is_some());
+        let unpinned = trust_with(&[&other]);
+        assert!(admit_pointer(&bytes, &record, &entry, &policy, &unpinned).is_none());
+        assert!(admit_pointer(&bytes, &record, &entry, &|_| None, &trust).is_none());
+        let wrong_key_record = pointer_record(&pointer, &other, SET, NOW + 3600);
+        assert!(admit_pointer(&bytes, &wrong_key_record, &entry, &policy, &trust).is_none());
+        let mut disagreeing = entry.clone();
+        disagreeing.publisher = fp_of(&other);
+        assert!(admit_pointer(&bytes, &record, &disagreeing, &policy, &trust).is_none());
+
+        // Through the whole resolve, the answer is the one channel refusal.
+        let now = lillux::time::unix_secs_now();
+        let forged = signed_pointer(&other, SET, 3, now + 3600);
+        let forged_record = pointer_record(&forged, &other, SET, now + 3600);
+        let served = registry(&forged, &forged_record);
+        let root = app_root();
+        let (code, status, _) = structured(
+            resolve(&served, root.path(), &policy, &trust)
+                .await
+                .unwrap_err(),
+        );
+        assert_eq!((code.as_str(), status), ("catalog_channel_unknown", 422));
+    }
+
+    #[tokio::test]
+    async fn expired_pointer_refused() {
+        let key = catalog_key();
+        let trust = trust_with(&[&key]);
+        let policy = catalog_publisher(&key);
+        let now = lillux::time::unix_secs_now();
+        // The record is live; the pointer it names is past not_after and the
+        // index's clock skew.
+        let pointer = signed_pointer(&key, SET, 3, now - 3000);
+        let record = pointer_record(&pointer, &key, SET, now + 3600);
+        let served = registry(&pointer, &record);
+        let root = app_root();
+        let (code, status, _) = structured(
+            resolve(&served, root.path(), &policy, &trust)
+                .await
+                .unwrap_err(),
+        );
+        assert_eq!((code.as_str(), status), ("catalog_channel_expired", 422));
+
+        // Inside the skew the pointer is still current.
+        let recent = signed_pointer(&key, SET, 3, now - 100);
+        let channel = ChannelKey::for_pointer(&node_fp(), &recent).unwrap();
+        check_pointer_current(&recent, &channel, None, now).unwrap();
+    }
+
+    #[tokio::test]
+    async fn lower_sequence_than_high_water_refused() {
+        let key = catalog_key();
+        let trust = trust_with(&[&key]);
+        let policy = catalog_publisher(&key);
+        let now = lillux::time::unix_secs_now();
+        let root = app_root();
+        let channel = ChannelKey::new(&node_fp(), NAMESPACE, SET, CHANNEL).unwrap();
+        assert_eq!(
+            read_channel_high_water(root.path(), &channel).unwrap(),
+            None
+        );
+        // No channel admitted yet: the sweep has no channel roots.
+        assert!(
+            super::super::channel::staged_channel_roots(root.path())
+                .unwrap()
+                .is_empty()
+        );
+        advance_channel_high_water(root.path(), &channel, 5, &"a".repeat(64)).unwrap();
+
+        let resolve_at = |sequence: u64| {
+            let pointer = signed_pointer(&key, SET, sequence, now + 3600);
+            let record = pointer_record(&pointer, &key, SET, now + 3600);
+            registry(&pointer, &record)
+        };
+        let lower = resolve_at(4);
+        let (code, status, text) = structured(
+            resolve(&lower, root.path(), &policy, &trust)
+                .await
+                .unwrap_err(),
+        );
+        assert_eq!(
+            (code.as_str(), status),
+            ("catalog_channel_rollback_refused", 422)
+        );
+        assert!(
+            text.contains("sequence 4") && text.contains("below the 5"),
+            "{text}"
+        );
+        // Refusing writes nothing: the high-water is as it was.
+        assert_eq!(
+            read_channel_high_water(root.path(), &channel).unwrap(),
+            Some(5)
+        );
+
+        // The same sequence and a higher one resolve.
+        for sequence in [5, 6] {
+            let served = resolve_at(sequence);
+            let resolved = resolve(&served, root.path(), &policy, &trust)
+                .await
+                .unwrap();
+            assert_eq!(resolved.sequence, sequence);
+        }
+
+        // The high-water never moves down, and its file and directories are
+        // private.
+        advance_channel_high_water(root.path(), &channel, 3, &"a".repeat(64)).unwrap();
+        assert_eq!(
+            read_channel_high_water(root.path(), &channel).unwrap(),
+            Some(5)
+        );
+        advance_channel_high_water(root.path(), &channel, 7, &"a".repeat(64)).unwrap();
+        assert_eq!(
+            read_channel_high_water(root.path(), &channel).unwrap(),
+            Some(7)
+        );
+        // One sequence names one coordinate: a second coordinate at the
+        // stored sequence is refused, the same one is accepted again.
+        advance_channel_high_water(root.path(), &channel, 7, &"a".repeat(64)).unwrap();
+        let error =
+            advance_channel_high_water(root.path(), &channel, 7, &"b".repeat(64)).unwrap_err();
+        assert_eq!(error.code(), "catalog_channel_equivocation_refused");
+        // The sweep keeps the admitted coordinate's closure.
+        assert_eq!(
+            super::super::channel::staged_channel_roots(root.path()).unwrap(),
+            std::collections::BTreeSet::from(["a".repeat(64)])
+        );
+        let file = channel.path(root.path());
+        assert_eq!(
+            file,
+            root.path().join(format!(
+                ".ryeos/state/registry-channels/{}/{NAMESPACE}/{SET}/{CHANNEL}.json",
+                node_fp()
+            ))
+        );
+        assert_eq!(
+            lillux::permission_mode_for_test(&file).unwrap() & 0o777,
+            0o600
+        );
+        for directory in file.ancestors().skip(1).take(4) {
+            assert_eq!(
+                lillux::permission_mode_for_test(directory).unwrap() & 0o777,
+                0o700,
+                "{}",
+                directory.display()
+            );
+        }
+
+        // A high-water file that cannot be read is refused, never reset.
+        std::fs::write(&file, b"not json").unwrap();
+        let error = read_channel_high_water(root.path(), &channel).unwrap_err();
+        assert_eq!(error.code(), "catalog_channel_high_water_unusable");
+        let served = resolve_at(9);
+        let (code, status, _) = structured(
+            resolve(&served, root.path(), &policy, &trust)
+                .await
+                .unwrap_err(),
+        );
+        assert_eq!(
+            (code.as_str(), status),
+            ("catalog_channel_high_water_unusable", 500)
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_only_writes_nothing() {
+        let key = catalog_key();
+        let trust = trust_with(&[&key]);
+        let policy = catalog_publisher(&key);
+        let now = lillux::time::unix_secs_now();
+        let pointer = signed_pointer(&key, SET, 3, now + 3600);
+        let record = pointer_record(&pointer, &key, SET, now + 3600);
+        let served = registry(&pointer, &record);
+        let root = app_root();
+        let before = tree(root.path());
+
+        let resolved = resolve(&served, root.path(), &policy, &trust)
+            .await
+            .unwrap();
+        assert_eq!(tree(root.path()), before, "resolving wrote to the app root");
+        assert!(!root.path().join(".ryeos/state/registry-channels").exists());
+
+        let answer = receipt(
+            "native_channel_resolved",
+            &resolved,
+            &served.indexed,
+            &served.target,
+            &served.pins,
+        );
+        assert_eq!(answer["status"], "native_channel_resolved");
+        assert_eq!(answer["set"], SET);
+        assert_eq!(answer["channel"], CHANNEL);
+        assert_eq!(answer["sequence"], 3);
+        assert_eq!(answer["registry_node"], node_fp());
+        let hashes = &answer["coordinate"];
+        for (field, digit) in [
+            ("catalog_publication_attestation_hash", "1"),
+            ("catalog_publication_hash", "2"),
+            ("catalog_snapshot_hash", "3"),
+            ("set_attestation_hash", "4"),
+            ("set_hash", "5"),
+        ] {
+            assert_eq!(hashes[field], digit.repeat(64), "{field}");
+        }
+        assert!(answer.get("statement").is_none(), "{answer}");
+
+        // The staged receipt states the apply and the replay gap.
+        let staged = receipt(
+            "native_install_staged",
+            &resolved,
+            &served.indexed,
+            &served.target,
+            &served.pins,
+        );
+        assert_eq!(staged["status"], "native_install_staged");
+        assert_eq!(staged["statement"], NATIVE_STAGE_STATEMENT);
+        assert!(NATIVE_STAGE_STATEMENT.contains("node.bundle-set.update"));
+        assert!(NATIVE_STAGE_STATEMENT.contains("accepted once"));
+
+        // A request that resolves only is a request field; a link pull and a
+        // bundle name refuse it.
+        let flag = request(json!({"source": "core-set@stable", "resolve_only": true}));
+        assert!(flag.resolve_only);
+        assert!(!request(json!({"source": "core-set@stable"})).resolve_only);
+    }
+
+    #[tokio::test]
+    async fn a_pointer_set_name_never_reaches_a_bundle_name_guard() {
+        // The names the bundle guards exist for resolve natively as set names:
+        // `core` is refused by the bundle guard and not by the pointer path.
+        assert!(refuse_core_name("core").is_err());
+        let key = catalog_key();
+        let trust = trust_with(&[&key]);
+        let policy = catalog_publisher(&key);
+        let now = lillux::time::unix_secs_now();
+        let pointer = signed_pointer(&key, "core", 3, now + 3600);
+        let record = pointer_record(&pointer, &key, "core", now + 3600);
+        let index = signed_index(vec![pointer_entry(&record, &pointer)]);
+        let entry = select_entry(&index, "core", CHANNEL).unwrap();
+        assert_eq!(entry.root_kind, PublicationRootKind::CatalogChannelPointer);
+        let served = registry(&pointer, &record);
+        let root = app_root();
+        let resolved = resolve(&served, root.path(), &policy, &trust)
+            .await
+            .unwrap();
+        assert_eq!(
+            resolved.key,
+            ChannelKey::new(&node_fp(), NAMESPACE, "core", CHANNEL).unwrap()
+        );
+
+        // And the pointer path names none of the bundle-name guards.
+        let source = include_str!("channel.rs");
+        for guard in [
+            "refuse_core_name",
+            "precheck_pull_name",
+            "bundle_name_held_by_native_lane",
+            "refuse_laned_replacement",
+            "validate_name",
+            "precheck_install",
+        ] {
+            assert!(!source.contains(guard), "channel.rs names {guard}");
+        }
+    }
+
+    #[test]
+    fn a_pointer_record_must_be_a_pointer_record() {
+        // A bundle record has no pointer disclosure and is not read here.
+        let published = published();
+        assert_eq!(
+            verify_pointer_record(
+                &published.body,
+                &node_key().verifying_key(),
+                &published.pins,
+                NOW
+            )
+            .unwrap_err()
+            .code(),
+            "publication_malformed"
+        );
+        let mut with_disclosure = published.body.clone();
+        with_disclosure["pointer"] = json!({});
+        with_disclosure.as_object_mut().unwrap().remove("manifest");
+        assert_eq!(
+            verify_pointer_record(
+                &with_disclosure,
+                &node_key().verifying_key(),
+                &published.pins,
+                NOW
+            )
+            .unwrap_err()
+            .code(),
+            "publication_root_kind_unsupported"
+        );
+    }
+
+    #[test]
+    fn high_water_path_segments_are_validated() {
+        let long = "a".repeat(129);
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "/a",
+            "a\\b",
+            "a\0b",
+            "x..y",
+            "../etc",
+            long.as_str(),
+        ] {
+            assert!(validate_segment("name", bad).is_err(), "{bad:?}");
+            assert!(
+                ChannelKey::new(&node_fp(), bad, SET, CHANNEL).is_err(),
+                "namespace {bad:?}"
+            );
+            assert!(
+                ChannelKey::new(&node_fp(), NAMESPACE, bad, CHANNEL).is_err(),
+                "set {bad:?}"
+            );
+            assert!(
+                ChannelKey::new(&node_fp(), NAMESPACE, SET, bad).is_err(),
+                "channel {bad:?}"
+            );
+        }
+        let longest = "a".repeat(128);
+        for good in [
+            "core-set",
+            "stable",
+            "1.0.0",
+            "a_b",
+            ".hidden",
+            longest.as_str(),
+        ] {
+            validate_segment("name", good).unwrap();
+        }
+        // The registry node is a fingerprint, not a name.
+        assert!(ChannelKey::new("registry", NAMESPACE, SET, CHANNEL).is_err());
+        assert!(
+            ChannelKey::new(&format!("../{}", "a".repeat(61)), NAMESPACE, SET, CHANNEL).is_err()
+        );
+        // A refused segment never forms a path under the root.
+        let root = app_root();
+        assert!(ChannelKey::new(&node_fp(), "..", SET, CHANNEL).is_err());
+        assert_eq!(
+            tree(root.path()),
+            BTreeSet::from([".ryeos".to_owned(), ".ryeos/state".to_owned()])
+        );
+    }
 }
