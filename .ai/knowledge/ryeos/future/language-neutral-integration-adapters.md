@@ -1,11 +1,11 @@
-<!-- ryeos:signed:2026-11-12T12:57:28Z:e739d8396ccf74c08e1a6c584008e8f361e501833a3643df79fe0217ec15a143:cgfjDHwOQJYMQpn782t/2tjjNTCwCneN3XKSDgO8zAIp4ELE9mLXVxFI9hSkYOHJezBWhyM4yLR79n8MegWsCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T03:07:17Z:a923062932f149b29186dd4f1bd9773aafcf10d905c954f058fc95d293df08fc:F/B8HtW2fIuq2joyqBZEvF3Cmg2T9O9etuwspxYMM/2Rr5ooJqF12e68f7PLTuHdkR3fvIlSGG/FXzDpdHclAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: language-neutral-integration-adapters
 title: Language-Neutral Integration Adapters
 description: Develop product integrations and semantic checkers in admitted data, Python, or TypeScript while preserving RyeOS execution and evidence ownership
 entry_type: design
-version: "0.4.1"
+version: "0.4.2"
 status: discussion
 ```
 
@@ -16,6 +16,24 @@ This note owns interpreted product launch and trust boundaries beneath the
 and client journey belongs to [application development and execution](language-neutral-application-development-and-execution.md).
 Restored from the preserved 2026-10-05 worktree on 2026-10-06; dated observations
 remain historical evidence, not current qualification.
+
+## Coding tools that speak ACP: the adapter is Rust, in core
+
+Decided 24 Nov 2026 (Leo): a coding tool that speaks the Agent Client
+Protocol is added to RyeOS as signed data in its own bundle, over one adapter
+binary owned by the core bundle, `ryeos-acp-adapter`
+(`crates/tools/acp-adapter`). The structured-session bridge runs that adapter
+as a captured, pinned executable; the adapter runs the tool's admitted, pinned
+executable and records what it relays as the worker's assertion and what it
+makes up as its own, both naming its capture digest. Per-tool differences
+(cancel behaviour, replay readiness, option filters, kind fix-ups) are data in
+the tool's bundle, never code that names a tool.
+
+For that case this note's interpreted-adapter route is replaced: an ACP
+worker product needs no interpreted launch closure and no checker-first proof
+of one. Everything else here stands: verifiers, request mappers, semantic
+checkers and provider lifecycle code remain the direction for interpreted,
+admitted packages.
 
 ## Direction and scope
 
