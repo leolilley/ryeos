@@ -13,26 +13,26 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[3]
-LIB = ROOT / ".ai/tools/ryeos/development/authoring-environment-production/lib"
+LIB = ROOT / ".ryeos/tools/ryeos/development/authoring-environment-production/lib"
 sys.path.insert(0, str(LIB))
 
 import gnu_python_production as production
 from gnu_python_production import produce, run_production, validate_contract
 
 
-CONFIG_PATH = ROOT / ".ai/config/development/ryeos/gnu-python-production-inputs.yaml"
-TOOL_PATH = ROOT / ".ai/tools/ryeos/development/authoring-environment-production/produce-gnu-python.py"
-PRODUCTS_PATH = ROOT / ".ai/config/development/ryeos/gnu-python-products.yaml"
-POLICY_PATH = ROOT / "bundles/environment-qualification/.ai/config/ryeos/environments/qualification/gnu-python.yaml"
-CONSUMER_PATH = ROOT / ".ai/config/development/ryeos/gnu-python-qualified-runtime.yaml"
-VERIFIER_PATH = ROOT / "bundles/environment-qualification/.ai/tools/ryeos/environments/qualification/gnu-python.yaml"
-VERIFIER_BOOTSTRAP_PATH = ROOT / "bundles/environment-qualification/.ai/config/development/ryeos/gnu-python-verifier-bootstrap-activation.yaml"
-PRIVATE_PRODUCTS_PATH = ROOT / ".ai/config/development/ryeos/gnu-python-private-products.yaml"
-PRIVATE_GRAPH_PATH = ROOT / ".ai/graphs/ryeos/development/gnu-python-private-production.yaml"
+CONFIG_PATH = ROOT / ".ryeos/config/development/ryeos/gnu-python-production-inputs.yaml"
+TOOL_PATH = ROOT / ".ryeos/tools/ryeos/development/authoring-environment-production/produce-gnu-python.py"
+PRODUCTS_PATH = ROOT / ".ryeos/config/development/ryeos/gnu-python-products.yaml"
+POLICY_PATH = ROOT / "bundles/environment-qualification/.ryeos/config/ryeos/environments/qualification/gnu-python.yaml"
+CONSUMER_PATH = ROOT / ".ryeos/config/development/ryeos/gnu-python-qualified-runtime.yaml"
+VERIFIER_PATH = ROOT / "bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification/gnu-python.yaml"
+VERIFIER_BOOTSTRAP_PATH = ROOT / "bundles/environment-qualification/.ryeos/config/development/ryeos/gnu-python-verifier-bootstrap-activation.yaml"
+PRIVATE_PRODUCTS_PATH = ROOT / ".ryeos/config/development/ryeos/gnu-python-private-products.yaml"
+PRIVATE_GRAPH_PATH = ROOT / ".ryeos/graphs/ryeos/development/gnu-python-private-production.yaml"
 GPU_DRAFT_PRODUCTS_PATH = ROOT / "bundles/local-inference/authoring/drafts/config/ryeos-runtime/gnu-cuda-products-draft.yaml"
-PRIVATE_VERIFIER_PATH = ROOT / "bundles/environment-qualification/.ai/tools/ryeos/environments/qualification/gnu-python-private.yaml"
-PRIVATE_POLICY_PATH = ROOT / "bundles/environment-qualification/.ai/config/ryeos/environments/qualification/gnu-python-private.yaml"
-PRIVATE_RUNTIME_PATH = ROOT / ".ai/config/development/ryeos/gnu-python-private-qualified-runtime.yaml"
+PRIVATE_VERIFIER_PATH = ROOT / "bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification/gnu-python-private.yaml"
+PRIVATE_POLICY_PATH = ROOT / "bundles/environment-qualification/.ryeos/config/ryeos/environments/qualification/gnu-python-private.yaml"
+PRIVATE_RUNTIME_PATH = ROOT / ".ryeos/config/development/ryeos/gnu-python-private-qualified-runtime.yaml"
 
 
 def contract():

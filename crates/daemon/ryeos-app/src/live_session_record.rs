@@ -2,9 +2,9 @@
 //!
 //! A live session writes the operator's own checkout directly. RyeOS pins no
 //! base, retains no candidate and moves no head, and it neither measures nor
-//! attributes the changes. The record says exactly that, says whether `.ai/`
+//! attributes the changes. The record says exactly that, says whether `.ryeos/`
 //! was writable and how the worker was enclosed, and, at the end, lists every
-//! signed `.ai/` item under the writable namespaces whose signature no longer
+//! signed `.ryeos/` item under the writable namespaces whose signature no longer
 //! verifies. On a host that does not enforce the enclosure the record itself
 //! carries the plain statement [`UNCONFINED_STATEMENT`].
 
@@ -19,7 +19,7 @@ pub const UNCONFINED_STATEMENT: &str = "this worker ran as the node's user again
 /// The live write namespace that covers the whole project.
 pub const PROJECT_NAMESPACE: &str = "project";
 
-/// Most `.ai/` entries one end-of-session walk visits.
+/// Most `.ryeos/` entries one end-of-session walk visits.
 pub const MAX_WALKED_AI_ENTRIES: usize = 20_000;
 
 /// Most unsigned items one record lists; a longer list is cut and says so.
@@ -45,7 +45,7 @@ pub enum LiveChangesAccount {
     UnmeasuredUnattributed,
 }
 
-/// One signed `.ai/` item whose signature no longer verifies.
+/// One signed `.ryeos/` item whose signature no longer verifies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UnsignedAiItem {
     /// The item's path relative to the checkout root.
@@ -94,7 +94,7 @@ impl LiveSessionRecord {
         }
     }
 
-    /// Record, one entry per item, every signed `.ai/` item under the
+    /// Record, one entry per item, every signed `.ryeos/` item under the
     /// writable namespaces whose signature no longer verifies.
     pub fn record_unsigned_ai_items(&mut self, walk: UnsignedAiWalk) {
         self.unsigned_ai_items = walk.items;
@@ -109,7 +109,7 @@ pub struct UnsignedAiWalk {
     pub truncated: bool,
 }
 
-/// Walk `.ai/<namespace>` under `checkout` for every writable namespace and
+/// Walk `.ryeos/<namespace>` under `checkout` for every writable namespace and
 /// list each file that carries a signature and no longer verifies.
 /// `verification` answers `Some(true)` for a signed file that verifies,
 /// `Some(false)` for one that does not, and `None` for a file that carries no
@@ -124,8 +124,8 @@ pub fn unsigned_ai_items(
     let mut walk = UnsignedAiWalk::default();
     let mut visited = 0usize;
     let ai = checkout.join(ryeos_engine::AI_DIR);
-    // `project` is the whole project namespace: every `.ai/` item is
-    // writable. Any other namespace is its own `.ai/<namespace>` subtree.
+    // `project` is the whole project namespace: every `.ryeos/` item is
+    // writable. Any other namespace is its own `.ryeos/<namespace>` subtree.
     let mut pending: Vec<PathBuf> = writable_namespaces
         .iter()
         .filter(|namespace| {
@@ -256,7 +256,7 @@ mod tests {
         let checkout = tempfile::tempdir().unwrap();
         let key = lillux::crypto::SigningKey::from_bytes(&[7_u8; 32]);
         let signed = lillux::signature::sign_content("name: demo\n", &key, "#", None);
-        let config = checkout.path().join(".ai/config/demo");
+        let config = checkout.path().join(".ryeos/config/demo");
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(config.join("intact.yaml"), &signed).unwrap();
         std::fs::write(config.join("edited.yaml"), format!("{signed}extra: true\n")).unwrap();
@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(
             walk.items,
             vec![UnsignedAiItem {
-                path: PathBuf::from(".ai/config/demo/edited.yaml")
+                path: PathBuf::from(".ryeos/config/demo/edited.yaml")
             }]
         );
     }
@@ -278,12 +278,12 @@ mod tests {
     #[test]
     fn each_changed_signed_ai_item_is_recorded_once_and_unsigned_files_are_not() {
         let checkout = tempfile::tempdir().unwrap();
-        let tools = checkout.path().join(".ai/tools/acme");
+        let tools = checkout.path().join(".ryeos/tools/acme");
         std::fs::create_dir_all(&tools).unwrap();
         std::fs::write(tools.join("intact.py"), "# signed ok\n").unwrap();
         std::fs::write(tools.join("edited.py"), "# signed changed\n").unwrap();
         std::fs::write(tools.join("plain.py"), "print(1)\n").unwrap();
-        let outside = checkout.path().join(".ai/config");
+        let outside = checkout.path().join(".ryeos/config");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("edited.yaml"), "# signed changed\n").unwrap();
         let verification = |text: &str| {
@@ -303,7 +303,7 @@ mod tests {
         assert_eq!(
             walk.items,
             vec![UnsignedAiItem {
-                path: PathBuf::from(".ai/tools/acme/edited.py")
+                path: PathBuf::from(".ryeos/tools/acme/edited.py")
             }]
         );
         assert!(!walk.truncated);

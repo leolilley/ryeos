@@ -191,7 +191,7 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(cache.path().join(NODE_WORKSPACE_ROOT_NAME)).unwrap();
         let checkout = outside.path().join("checkout");
-        std::fs::create_dir_all(checkout.join(".ai")).unwrap();
+        std::fs::create_dir_all(checkout.join(".ryeos")).unwrap();
         std::fs::write(checkout.join("work.txt"), "the person's work").unwrap();
         Planted {
             cache: cache.path().to_path_buf(),
@@ -206,7 +206,7 @@ mod tests {
             std::fs::read_to_string(planted.checkout.join("work.txt")).unwrap(),
             "the person's work"
         );
-        assert!(planted.checkout.join(".ai").is_dir());
+        assert!(planted.checkout.join(".ryeos").is_dir());
     }
 
     #[test]

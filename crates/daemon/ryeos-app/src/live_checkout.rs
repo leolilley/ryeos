@@ -180,7 +180,7 @@ impl std::fmt::Debug for LiveCheckoutAuthority {
 /// 1. the key in `operator` is the node's admitted operator;
 /// 2. `effective_caps` hold live write;
 /// 3. `project_authority` is the root's read-write live project, and
-///    `directory` is exactly its checkout, with a real `.ai` control
+///    `directory` is exactly its checkout, with a real `.ryeos` control
 ///    directory;
 /// 4. the checkout is held exclusive for `thread_id` (a held checkout is
 ///    refused typed `live_checkout_held`).
@@ -245,7 +245,12 @@ fn require_control_directory(directory: &lillux::PinnedDirectory) -> Result<()> 
     directory
         .open_child_directory(std::ffi::OsStr::new(ryeos_engine::AI_DIR))?
         .map(drop)
-        .ok_or_else(|| anyhow!("a live checkout has no real descriptor-relative .ai directory"))
+        .ok_or_else(|| {
+            anyhow!(
+                "a live checkout has no real descriptor-relative {} directory",
+                ryeos_engine::AI_DIR
+            )
+        })
 }
 
 impl LiveCheckoutAuthority {
@@ -275,7 +280,7 @@ impl LiveCheckoutAuthority {
     /// The live filesystem authority the worker spawn mounts: the same
     /// descriptor-rooted view a live run gets, built from the admitted
     /// directory. The directory's identity and path binding are checked again
-    /// here, at mount, and the `.ai` control directory must still be real.
+    /// here, at mount, and the `.ryeos` control directory must still be real.
     /// Control paths stay denied and only the authorized write namespaces
     /// are writable.
     pub fn isolation_live_access(

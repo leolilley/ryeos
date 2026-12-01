@@ -355,7 +355,7 @@ mod tests {
             "kind_schema_content_hash": "33".repeat(32),
             "resolved_from": {
                 "node_default": { "node_policy": {
-                    "path": ".ai/node/policies/thread_history.yaml",
+                    "path": ".ryeos/node/policies/thread_history.yaml",
                     "space": "node",
                     "content_hash": "44".repeat(32),
                     "signer_fingerprint": "55".repeat(32)
@@ -656,7 +656,7 @@ mod tests {
             &cas_root,
             &crate::objects::ProjectTree {
                 files: std::collections::BTreeMap::from([(
-                    ".ai/directives/test.md".to_string(),
+                    ".ryeos/directives/test.md".to_string(),
                     file_hash.clone(),
                 )]),
             }
@@ -722,7 +722,7 @@ mod tests {
             &cas_root,
             &crate::objects::ProjectTree {
                 files: std::collections::BTreeMap::from([(
-                    ".ai/directives/admitted.md".to_string(),
+                    ".ryeos/directives/admitted.md".to_string(),
                     file_hash.clone(),
                 )]),
             }

@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / ".ai/tools/ryeos/development/authoring-environment-production/lib"))
+sys.path.insert(0, str(ROOT / ".ryeos/tools/ryeos/development/authoring-environment-production/lib"))
 import utility_production as owner
 
 

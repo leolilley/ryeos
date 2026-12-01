@@ -17,7 +17,7 @@
 //! - the session's end writes the honest record (no base, candidate or head,
 //!   unmeasured and unattributed, the enclosure and, unenforced, the
 //!   statement that the worker ran as the node's user) and publishes nothing;
-//! - a changed signed `.ai/` item is recorded as no longer signed;
+//! - a changed signed `.ryeos/` item is recorded as no longer signed;
 //! - no remover, reconcile or reset touches the checkout.
 //!
 //! The session worker is a script that speaks the structured-session protocol
@@ -61,7 +61,7 @@ const HELD: &str = "live_checkout_held";
 const STATEMENT: &str = "this worker ran as the node's user against your checkout";
 
 /// Session worker. It reports its workspace and working directory, writes one
-/// marker into the checkout's `.ai/knowledge`, then speaks the
+/// marker into the checkout's `.ryeos/knowledge`, then speaks the
 /// structured-session protocol.
 const SESSION_WORKER_SCRIPT: &str = r##"#!/usr/bin/python3
 import json, os, struct
@@ -69,8 +69,8 @@ REPORT = '@@REPORT@@'
 workspace = os.environ.get('RYEOS_WORKSPACE', '')
 report = {'workspace': workspace, 'cwd': os.getcwd()}
 try:
-    os.makedirs(os.path.join(workspace, '.ai', 'knowledge'), exist_ok=True)
-    with open(os.path.join(workspace, '.ai', 'knowledge', 'live-marker.md'), 'w', encoding='utf-8') as marker:
+    os.makedirs(os.path.join(workspace, '.ryeos', 'knowledge'), exist_ok=True)
+    with open(os.path.join(workspace, '.ryeos', 'knowledge', 'live-marker.md'), 'w', encoding='utf-8') as marker:
         marker.write('written by the live session worker\n')
     report['marker_written'] = True
 except OSError as error:
@@ -344,7 +344,7 @@ fn plant_live_worker(
     report_path: &Path,
 ) -> Result<()> {
     common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
-    let bundle_root = state_path.join(".ai/bundles").join(BUNDLE_NAME);
+    let bundle_root = state_path.join(".ryeos/bundles").join(BUNDLE_NAME);
     let script = SESSION_WORKER_SCRIPT.replace(
         "@@REPORT@@",
         report_path.to_str().context("report path is not UTF-8")?,
@@ -356,7 +356,7 @@ fn plant_live_worker(
         &fixture.publisher,
     )?;
     let source = worker_source()?;
-    let source_root = bundle_root.join(".ai/workers/live-session-fixture/lib/portable");
+    let source_root = bundle_root.join(".ryeos/workers/live-session-fixture/lib/portable");
     for (path, bytes) in &source {
         let destination = source_root.join(path);
         std::fs::create_dir_all(destination.parent().context("source path has no parent")?)?;
@@ -389,17 +389,17 @@ config:
         source_directory_digest(&source)?,
     );
     write_signed(
-        &bundle_root.join(".ai/workers/live-session-fixture/portable.yaml"),
+        &bundle_root.join(".ryeos/workers/live-session-fixture/portable.yaml"),
         &worker_body,
         fixture,
     )?;
     write_signed(
-        &bundle_root.join(".ai/worker-executions/live-session-fixture/session-live.yaml"),
+        &bundle_root.join(".ryeos/worker-executions/live-session-fixture/session-live.yaml"),
         &execution_item("live", "none"),
         fixture,
     )?;
     write_signed(
-        &bundle_root.join(".ai/worker-executions/live-session-fixture/session-pinned.yaml"),
+        &bundle_root.join(".ryeos/worker-executions/live-session-fixture/session-pinned.yaml"),
         &execution_item("pinned_cow", "retain_result"),
         fixture,
     )?;
@@ -422,7 +422,7 @@ workload_client: null
 "#
     );
     write_signed(
-        &bundle_root.join(".ai/config/live-session-fixture/environments/default.yaml"),
+        &bundle_root.join(".ryeos/config/live-session-fixture/environments/default.yaml"),
         &environment_body,
         fixture,
     )?;
@@ -458,7 +458,7 @@ workload_client: null
         "names": [{"name": SECRET_NAME, "recipients": list, "writers": list}],
     }))?;
     std::fs::write(
-        state_path.join(".ai/node/policies/sealed_vault_names.yaml"),
+        state_path.join(".ryeos/node/policies/sealed_vault_names.yaml"),
         lillux::signature::sign_content(&names, &fixture.node, "#", None),
     )?;
     Ok(())
@@ -492,17 +492,17 @@ impl Node {
     }
 }
 
-/// A checkout with a manifest, one signed `.ai/` item and one plain file.
+/// A checkout with a manifest, one signed `.ryeos/` item and one plain file.
 fn plant_checkout(signer: &SigningKey) -> Result<tempfile::TempDir> {
     let checkout = common::process_scopes::tempdir()?;
     let root = checkout.path();
-    std::fs::create_dir_all(root.join(".ai/config/demo"))?;
+    std::fs::create_dir_all(root.join(".ryeos/config/demo"))?;
     std::fs::write(
-        root.join(".ai/manifest.yaml"),
+        root.join(".ryeos/manifest.yaml"),
         format!("name: {PROJECT_NAME}\n"),
     )?;
     std::fs::write(
-        root.join(".ai/config/demo/settings.yaml"),
+        root.join(".ryeos/config/demo/settings.yaml"),
         lillux::signature::sign_content("setting: original\n", signer, "#", None),
     )?;
     std::fs::write(root.join("work.txt"), b"the person's own work\n")?;
@@ -762,7 +762,7 @@ fn assert_checkout_intact(checkout: &Path) {
         std::fs::read(checkout.join("work.txt")).expect("the person's file is still there"),
         b"the person's own work\n"
     );
-    assert!(checkout.join(".ai/manifest.yaml").is_file());
+    assert!(checkout.join(".ryeos/manifest.yaml").is_file());
 }
 
 async fn read_report(path: &Path) -> Result<Value> {
@@ -791,7 +791,7 @@ async fn a_live_session_runs_on_the_operators_registered_checkout() -> Result<()
         "{report:#}"
     );
     assert_eq!(report["marker_written"], json!(true), "{report:#}");
-    assert!(checkout.join(".ai/knowledge/live-marker.md").is_file());
+    assert!(checkout.join(".ryeos/knowledge/live-marker.md").is_file());
     let (_, status) = node
         .daemon
         .post_execute(
@@ -845,7 +845,7 @@ async fn an_unregistered_or_foreign_checkout_is_refused_before_any_effect() -> R
     );
     assert_checkout_intact(&foreign);
     assert_checkout_intact(&unregistered_path);
-    assert!(!foreign.join(".ai/knowledge/live-marker.md").exists());
+    assert!(!foreign.join(".ryeos/knowledge/live-marker.md").exists());
     Ok(())
 }
 
@@ -873,7 +873,7 @@ async fn a_non_operator_key_cannot_open_a_live_session() -> Result<()> {
     )
     .await?;
     assert!(!node.report_path().exists(), "no worker may start");
-    assert!(!own_path.join(".ai/knowledge/live-marker.md").exists());
+    assert!(!own_path.join(".ryeos/knowledge/live-marker.md").exists());
     assert_checkout_intact(&own_path);
     Ok(())
 }
@@ -1101,7 +1101,7 @@ async fn a_changed_ai_item_is_recorded_as_unsigned() -> Result<()> {
         return Ok(());
     };
     let checkout = node.checkout();
-    let item = checkout.join(".ai/config/demo/settings.yaml");
+    let item = checkout.join(".ryeos/config/demo/settings.yaml");
     let mut text = std::fs::read_to_string(&item)?;
     text.push_str("setting_added_during_the_session: true\n");
     std::fs::write(&item, text)?;
@@ -1115,7 +1115,7 @@ async fn a_changed_ai_item_is_recorded_as_unsigned() -> Result<()> {
         .collect();
     assert_eq!(
         unsigned,
-        vec![".ai/config/demo/settings.yaml"],
+        vec![".ryeos/config/demo/settings.yaml"],
         "{record:#}"
     );
     Ok(())
@@ -1136,7 +1136,7 @@ async fn no_path_removes_or_discards_a_live_checkout_workspace() -> Result<()> {
     node.daemon.kill_daemon().await?;
     node.daemon.respawn_with(|_| {}).await?;
     assert_checkout_intact(&checkout);
-    assert!(checkout.join(".ai/knowledge/live-marker.md").is_file());
+    assert!(checkout.join(".ryeos/knowledge/live-marker.md").is_file());
     node.daemon.stop_gracefully().await?;
     // The reset at an epoch cut deletes journal rows only, the live
     // checkout row with them; it never removes a row's root.
@@ -1161,8 +1161,8 @@ async fn no_path_removes_or_discards_a_live_checkout_workspace() -> Result<()> {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_checkout_intact(&checkout);
-    assert!(checkout.join(".ai/knowledge/live-marker.md").is_file());
-    assert!(checkout.join(".ai/config/demo/settings.yaml").is_file());
+    assert!(checkout.join(".ryeos/knowledge/live-marker.md").is_file());
+    assert!(checkout.join(".ryeos/config/demo/settings.yaml").is_file());
     Ok(())
 }
 
@@ -1230,7 +1230,7 @@ async fn a_request_without_live_mode_admission_is_refused_before_any_mount() -> 
         "{text}"
     );
     assert!(!node.report_path().exists(), "no worker may start");
-    assert!(!checkout.join(".ai/knowledge/live-marker.md").exists());
+    assert!(!checkout.join(".ryeos/knowledge/live-marker.md").exists());
     assert_checkout_intact(&checkout);
     Ok(())
 }

@@ -4497,7 +4497,7 @@ mod tests {
     #[test]
     fn shipped_qualification_protocols_declare_the_captured_class_only_where_fitting() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/core/.ai/protocols/ryeos/core");
+            .join("../../../bundles/core/.ryeos/protocols/ryeos/core");
         let load = |name: &str| -> ryeos_engine::protocols::ProtocolDescriptor {
             serde_yaml::from_str(&std::fs::read_to_string(dir.join(name)).unwrap()).unwrap()
         };
@@ -4907,7 +4907,7 @@ mod tests {
         else {
             unreachable!("portable direct-plan fixture must dispatch")
         };
-        *tool_path = Some(project_root.join(".ai/tools/test/run.yaml"));
+        *tool_path = Some(project_root.join(".ryeos/tools/test/run.yaml"));
         plan
     }
 
@@ -5358,7 +5358,7 @@ mod tests {
         spec.args = vec![PlanArgument::AdmittedSourceEntry];
         let mut prepared = prepared_plan(plan);
         let entry = Path::new(
-            "/ryeos/persistent-session-workspace/.ai/workers/local-inference/lib/local-tinygrad/bootstrap.py",
+            "/ryeos/persistent-session-workspace/.ryeos/workers/local-inference/lib/local-tinygrad/bootstrap.py",
         );
 
         prepared
@@ -6180,7 +6180,7 @@ execution:
         );
         assert_eq!(
             tool_path.as_deref(),
-            Some(effective.join(".ai/tools/test/run.yaml").as_path())
+            Some(effective.join(".ryeos/tools/test/run.yaml").as_path())
         );
         let Some(ryeos_engine::contracts::PlanStdin::RuntimeParameters { project_path, .. }) =
             &spec.stdin
@@ -6313,8 +6313,8 @@ execution:
         else {
             panic!("fixture must dispatch");
         };
-        *first_path = Some(PathBuf::from("/opt/first/.ai/workers/example.yaml"));
-        *second_path = Some(PathBuf::from("/srv/second/.ai/workers/example.yaml"));
+        *first_path = Some(PathBuf::from("/opt/first/.ryeos/workers/example.yaml"));
+        *second_path = Some(PathBuf::from("/srv/second/.ryeos/workers/example.yaml"));
 
         for (plan, root) in [(&mut first, "/opt/first"), (&mut second, "/srv/second")] {
             let ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. } =
@@ -6447,7 +6447,7 @@ mod captured_verifier_admission_tests {
 
     fn protocol(name: &str) -> ProtocolDescriptor {
         let path = ryeos_engine::test_support::workspace_root()
-            .join("bundles/core/.ai/protocols/ryeos/core")
+            .join("bundles/core/.ryeos/protocols/ryeos/core")
             .join(name);
         serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
@@ -6456,7 +6456,7 @@ mod captured_verifier_admission_tests {
     fn the_shipped_contained_verifier_protocol_is_admitted_to_captured_execution() {
         let tool: serde_json::Value = serde_yaml::from_str(
             &std::fs::read_to_string(ryeos_engine::test_support::workspace_root().join(
-                "bundles/codex/.ai/tools/codex/qualification/consumer-runtime-verifier.yaml",
+                "bundles/codex/.ryeos/tools/codex/qualification/consumer-runtime-verifier.yaml",
             ))
             .unwrap(),
         )

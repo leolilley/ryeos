@@ -109,15 +109,15 @@ pub fn repair_capacity_account(request: RepairRequest<'_>) -> Result<RepairRepor
     let binding: NativeCapacityAccountBinding = report.capacity_account;
     let policy = binding.policy.clone();
     binding.require_installed(app_root, &report.node_fingerprint, &policy)?;
-    let directory = PinnedDirectory::open(&app_root.join(".ai/node/native-capacity"))?
+    let directory = PinnedDirectory::open(&app_root.join(".ryeos/node/native-capacity"))?
         .ok_or_else(|| anyhow::anyhow!("capacity directory absent"))?;
     ensure!(
         directory.identity()? == binding.account_directory_identity,
         "capacity directory differs from original issuance"
     );
-    let onboarding = PinnedDirectory::open(&app_root.join(".ai/config/onboarding"))?
+    let onboarding = PinnedDirectory::open(&app_root.join(".ryeos/config/onboarding"))?
         .ok_or_else(|| anyhow::anyhow!("operator onboarding absent"))?;
-    let state = PinnedDirectory::open(&app_root.join(".ai/state"))?
+    let state = PinnedDirectory::open(&app_root.join(".ryeos/state"))?
         .ok_or_else(|| anyhow::anyhow!("capacity runtime absent"))?;
     let mut owner = StoppedCapacityAccount::open(
         directory,

@@ -207,14 +207,14 @@ pub fn load_active_published_set(
 }
 
 /// Retain the node's actual runtime CAS directory for this stopped-node
-/// operation. Do not create a second, invisible CAS at `.ai/objects`, and do
+/// operation. Do not create a second, invisible CAS at `.ryeos/objects`, and do
 /// not re-resolve mutable directory names between network import and proof.
 pub fn open_stopped_bundle_cas(app_root: &Path) -> anyhow::Result<lillux::CasStore> {
     let app =
         lillux::PinnedDirectory::open(app_root)?.context("bundle update app root is absent")?;
     let ai = app
         .open_child_directory(std::ffi::OsStr::new(ryeos_engine::AI_DIR))?
-        .context("bundle update requires an initialized .ai directory")?;
+        .context("bundle update requires an initialized .ryeos directory")?;
     let state = ai.open_or_create_child(std::ffi::OsStr::new("state"), 0o700)?;
     let objects = state.open_or_create_child(std::ffi::OsStr::new("objects"), 0o700)?;
     Ok(lillux::CasStore::from_pinned_root(objects))
@@ -529,11 +529,11 @@ mod cas_tests {
     #[test]
     fn bundle_import_uses_runtime_cas_and_retains_its_directory() {
         let temp = tempfile::tempdir().unwrap();
-        std::fs::create_dir(temp.path().join(".ai")).unwrap();
+        std::fs::create_dir(temp.path().join(".ryeos")).unwrap();
         let cas = open_stopped_bundle_cas(temp.path()).unwrap();
-        let runtime_cas = temp.path().join(".ai/state/objects");
+        let runtime_cas = temp.path().join(".ryeos/state/objects");
         assert_eq!(cas.root(), runtime_cas);
-        let retained = temp.path().join(".ai/state/retained-objects");
+        let retained = temp.path().join(".ryeos/state/retained-objects");
         std::fs::rename(&runtime_cas, &retained).unwrap();
         std::fs::create_dir(&runtime_cas).unwrap();
         let object = serde_json::json!({"test": "retained authority"});
@@ -551,7 +551,7 @@ mod cas_tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(!temp.path().join(".ai/objects").exists());
+        assert!(!temp.path().join(".ryeos/objects").exists());
     }
 
     #[cfg(unix)]
@@ -559,8 +559,8 @@ mod cas_tests {
     fn bundle_import_refuses_symlinked_runtime_state() {
         let temp = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        std::fs::create_dir(temp.path().join(".ai")).unwrap();
-        std::os::unix::fs::symlink(outside.path(), temp.path().join(".ai/state")).unwrap();
+        std::fs::create_dir(temp.path().join(".ryeos")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), temp.path().join(".ryeos/state")).unwrap();
         assert!(open_stopped_bundle_cas(temp.path()).is_err());
         assert!(!outside.path().join("objects").exists());
     }
@@ -704,7 +704,7 @@ mod catalog_rollback_tests {
         .await
         .unwrap_err();
         assert_rollback_refused(error);
-        assert!(!root.path().join(".ai").exists());
+        assert!(!root.path().join(".ryeos").exists());
     }
 
     #[tokio::test]
@@ -720,7 +720,7 @@ mod catalog_rollback_tests {
         .await
         .unwrap_err();
         assert_rollback_refused(error);
-        assert!(!root.path().join(".ai").exists());
+        assert!(!root.path().join(".ryeos").exists());
     }
 
     #[test]

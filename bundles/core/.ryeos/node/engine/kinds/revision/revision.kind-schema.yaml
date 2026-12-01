@@ -1,0 +1,29 @@
+# ryeos:signed:2026-11-30T09:22:29Z:cf7d15142e8309ff752c00a4c6aea855718966e3ce52cba8fb10e8e138150615:6KPCNq379B+VfnyXhAdHf5vujZpLRXM3dzMTjIl9nk6LuCh4+tUJ88WMUxKyfN7HG1hIs778IJ4Ah2+ct+8FAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "engine/kinds/revision"
+version: "1.0.0"
+# One signed record in the revision chain of a project item. The chain of an
+# item `<kind>:<bare_id>` lives at `.ryeos/revisions/<kind>/<bare_id>/<seq>.yaml`
+# and each record is signed by the key that made the change. Records are
+# written only by the mechanisms that make changes (the runtime authoring
+# callback, the operator's own signing and removal commands); a run can never
+# author or alter one, and the loader never reads a record as authority.
+location:
+  directory: revisions
+runtime_authoring: refused
+effective_trust:
+  include_references: false
+resolution: []
+formats:
+  - extensions: [".yaml"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: "#"
+composer: handler:ryeos/core/identity
+composed_value_contract:
+  root_type: mapping
+  required: {}
+metadata:
+  rules:
+    name:
+      from: filename
+      required: true

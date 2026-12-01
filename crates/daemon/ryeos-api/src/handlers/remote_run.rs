@@ -821,7 +821,7 @@ mod tests {
 
     fn signed_remote_run_command() -> ryeos_runtime::CommandDef {
         let path = ryeos_engine::test_support::workspace_root()
-            .join("bundles/core/.ai/node/commands/remote-run.yaml");
+            .join("bundles/core/.ryeos/node/commands/remote-run.yaml");
         let mut command: ryeos_runtime::CommandDef =
             serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         command.name = "remote run".into();
@@ -923,7 +923,7 @@ mod tests {
     #[test]
     fn signed_remote_run_service_exposes_destination_selectors() {
         let path = ryeos_engine::test_support::workspace_root()
-            .join("bundles/core/.ai/services/remote/run.yaml");
+            .join("bundles/core/.ryeos/services/remote/run.yaml");
         let service: serde_json::Value =
             serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(service["schema"]["product_selections"], "array?");

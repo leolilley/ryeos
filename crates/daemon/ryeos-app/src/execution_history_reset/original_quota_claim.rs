@@ -3213,8 +3213,8 @@ impl OriginalQuotaClaim {
         // One narrowly owned ledger outside the scheduler's native inventory.
         // Its entire namespace is bounded and authenticated before publication.
         let ai = app_root
-            .open_child_directory(OsStr::new(".ai"))?
-            .context("node .ai root absent")?;
+            .open_child_directory(OsStr::new(".ryeos"))?
+            .context("node .ryeos root absent")?;
         let node = ai
             .open_child_directory(OsStr::new("node"))?
             .context("node root absent")?;

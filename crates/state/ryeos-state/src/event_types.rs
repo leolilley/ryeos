@@ -86,8 +86,8 @@ event_types! {
     /// session ends (normally or by reconcile after a crash or kill): the
     /// honest record of a session that wrote the operator's own checkout. No
     /// base, candidate or head; changes neither measured nor attributed by
-    /// RyeOS; whether `.ai/` was writable; the enclosure; and each signed
-    /// `.ai/` item that no longer verifies.
+    /// RyeOS; whether `.ryeos/` was writable; the enclosure; and each signed
+    /// `.ryeos/` item that no longer verifies.
     LIVE_SESSION_RECORDED = "live_session_recorded";
     THREAD_FACET_SET = "thread_facet_set";
 

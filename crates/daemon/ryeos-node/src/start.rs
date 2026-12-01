@@ -639,7 +639,7 @@ mod tests {
     async fn start_refuses_an_inhibited_node_before_any_launch() {
         let tmp = tempfile::tempdir().unwrap();
         let app_root = tmp.path().to_path_buf();
-        let bundles = app_root.join(".ai/node/bundles");
+        let bundles = app_root.join(".ryeos/node/bundles");
         std::fs::create_dir_all(&bundles).unwrap();
         std::fs::write(
             bundles.join("core.yaml"),

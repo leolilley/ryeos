@@ -462,7 +462,7 @@ mod tests {
         ResolvedAncestor {
             requested_id: "knowledge:notes/x".to_string(),
             resolved_ref: "knowledge:notes/x".to_string(),
-            source_path: std::path::PathBuf::from("/p/.ai/knowledge/notes/x.md"),
+            source_path: std::path::PathBuf::from("/p/.ryeos/knowledge/notes/x.md"),
             source_space: ryeos_engine::contracts::ItemSpace::Project,
             source_root: ItemSourceRoot::Project,
             trust_class: TrustClass::TrustedProject,

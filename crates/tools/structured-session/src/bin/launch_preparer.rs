@@ -1558,7 +1558,7 @@ mod tests {
     #[test]
     fn claude_code_environments_pass_the_launch_preparer_validator() {
         let bundle = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/claude-code/.ai");
+            .join("../../../bundles/claude-code/.ryeos");
         let key: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"];
         let subscription: &[&str] = &["CLAUDE_CODE_OAUTH_TOKEN"];
         for (file, worker, required) in [
