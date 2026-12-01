@@ -874,8 +874,8 @@ fn a_pull_of_a_natively_held_name_is_refused_before_any_blob_moves() {
         ryeos_node_runtime::node_config_source::BundleRecord {
             name: name.to_owned(),
             lane,
-            path: std::path::PathBuf::from(format!("/node/.ai/bundles/{name}")),
-            source_file: std::path::PathBuf::from(format!("/node/.ai/node/bundles/{name}.yaml")),
+            path: std::path::PathBuf::from(format!("/node/.ryeos/bundles/{name}")),
+            source_file: std::path::PathBuf::from(format!("/node/.ryeos/node/bundles/{name}.yaml")),
         }
     }
     let laned = ryeos_engine::trust::BundleLane {
