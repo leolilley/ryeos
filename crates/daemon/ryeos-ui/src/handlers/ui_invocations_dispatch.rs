@@ -2430,7 +2430,7 @@ mod tests {
     async fn a_session_invocation_is_prepared_with_the_sessions_grant_alone() {
         let (_tmp, _owner, state) = crate::test_support::build_test_state();
         let project = tempfile::TempDir::new().unwrap();
-        std::fs::create_dir_all(project.path().join(".ai")).unwrap();
+        std::fs::create_dir_all(project.path().join(".ryeos")).unwrap();
         let mut granted = session(None);
         granted.granted_caps = vec!["ryeos.execute.directive.only-this".to_string()];
 

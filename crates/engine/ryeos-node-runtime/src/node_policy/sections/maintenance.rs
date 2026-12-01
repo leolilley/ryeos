@@ -80,7 +80,7 @@ mod tests {
 
     fn shipped_maintenance_policies() -> Vec<(String, NodeMaintenancePolicy)> {
         let profiles = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/.ai/node/init/profiles");
+            .join("../../../bundles/.ryeos/node/init/profiles");
         let mut policies = Vec::new();
         for entry in std::fs::read_dir(&profiles).expect("init profiles directory") {
             let path = entry.expect("profile entry").path();

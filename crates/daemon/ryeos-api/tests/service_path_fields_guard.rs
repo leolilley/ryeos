@@ -807,11 +807,11 @@ struct Service {
     fields: Vec<String>,
 }
 
-/// Every service item in every bundle, by its name under `.ai/services`.
+/// Every service item in every bundle, by its name under `.ryeos/services`.
 fn services() -> BTreeMap<String, Service> {
     let mut found = BTreeMap::new();
     for bundle in std::fs::read_dir(repo().join("bundles")).unwrap().flatten() {
-        let root = bundle.path().join(".ai/services");
+        let root = bundle.path().join(".ryeos/services");
         let mut files = Vec::new();
         collect(&root, &mut files);
         for file in files {

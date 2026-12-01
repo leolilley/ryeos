@@ -351,7 +351,7 @@ fn an_uninstalled_role_or_binding_is_refused_typed() {
 
 fn write_stale(node: &StoppedNode, section: &str, id: &str, schema: u64) -> std::path::PathBuf {
     let identity = load_node_identity(node.root.path()).unwrap();
-    let dir = node.root.path().join(".ai/node").join(section);
+    let dir = node.root.path().join(".ryeos/node").join(section);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{id}.yaml"));
     let body = serde_json::json!({"kind": "node", "schema": schema, "protocol": "old"});
@@ -404,7 +404,7 @@ fn a_stale_id_is_skipped_and_reported_while_the_others_recompose() {
     assert!(
         node.root
             .path()
-            .join(".ai/node/external_execution/old-placement.yaml")
+            .join(".ryeos/node/external_execution/old-placement.yaml")
             .exists()
     );
 }

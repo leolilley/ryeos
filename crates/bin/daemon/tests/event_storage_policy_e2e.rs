@@ -92,7 +92,7 @@ async fn a_node_without_event_storage_refuses_to_start_until_the_policy_reset() 
 
     // The generation as a node initialized before this release holds it:
     // every other section, signed, and no event_storage member.
-    let section = h.state_path.join(".ai/node/policies/event_storage.yaml");
+    let section = h.state_path.join(".ryeos/node/policies/event_storage.yaml");
     anyhow::ensure!(
         section.is_file(),
         "a node initialized from the shipped profile holds event_storage"
@@ -121,7 +121,7 @@ async fn a_node_without_event_storage_refuses_to_start_until_the_policy_reset() 
         authored.path(),
     )?;
     let substrate: serde_json::Value = serde_json::from_slice(&std::fs::read(
-        h.state_path.join(".ai/node/substrate-identity.json"),
+        h.state_path.join(".ryeos/node/substrate-identity.json"),
     )?)?;
     let host_class = substrate["host_class"]
         .as_str()

@@ -31,7 +31,7 @@ fn golden() -> BTreeMap<String, Vec<ViewSetSeedSpec>> {
 }
 
 fn bundle_dir() -> std::path::PathBuf {
-    ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai")
+    ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos")
 }
 
 fn signed(body: &str) -> String {
@@ -364,34 +364,34 @@ async fn project_authored_view_sets_are_held_to_the_trust_gate_and_the_compositi
     };
     write_project_file(
         &project,
-        ".ai/surfaces/acme/ui/mine.yaml",
+        ".ryeos/surfaces/acme/ui/mine.yaml",
         &signed(
             "name: acme-mine\ntitle: Mine\nview_sets:\n  - view_set:ryeos/ui/work\n  - view_set:acme/mine\n  - view_set:acme/unsigned\n  - view_set:acme/missing\n  - view_set:acme/malformed\n  - view_set:acme/twin\n  - view_set:ryeos/ui/review\n",
         ),
     );
     write_project_file(
         &project,
-        ".ai/view_sets/acme/mine.yaml",
+        ".ryeos/view_sets/acme/mine.yaml",
         &signed(&set("mine", "\"view:ryeos/work/list\"")),
     );
     write_project_file(
         &project,
-        ".ai/view_sets/acme/unsigned.yaml",
+        ".ryeos/view_sets/acme/unsigned.yaml",
         &set("unsigned", "\"view:ryeos/work/list\""),
     );
     write_project_file(
         &project,
-        ".ai/view_sets/acme/malformed.yaml",
+        ".ryeos/view_sets/acme/malformed.yaml",
         &signed(&set("malformed", "")),
     );
     write_project_file(
         &project,
-        ".ai/view_sets/acme/twin.yaml",
+        ".ryeos/view_sets/acme/twin.yaml",
         &signed(&set("mine", "\"view:ryeos/work/list\"")),
     );
     write_project_file(
         &project,
-        ".ai/view_sets/ryeos/ui/review.yaml",
+        ".ryeos/view_sets/ryeos/ui/review.yaml",
         &signed(&set("review", "\"view:ryeos/work/list\"")),
     );
 
@@ -464,7 +464,7 @@ async fn a_project_surface_with_an_inline_view_set_is_refused() {
     std::fs::create_dir(&project).expect("create project");
     write_project_file(
         &project,
-        ".ai/surfaces/acme/ui/inline.yaml",
+        ".ryeos/surfaces/acme/ui/inline.yaml",
         &signed(
             "name: acme-inline\ntitle: Inline\nview_sets:\n  - schema: 2\n    id: inline\n    title: Inline\n",
         ),
@@ -570,7 +570,7 @@ fn view_set_kind_contract_accepts_a_valid_item_and_refuses_each_malformed_one() 
         let relative = item.strip_prefix("acme/").unwrap();
         write_project_file(
             &project,
-            &format!(".ai/view_sets/acme/{relative}.yaml"),
+            &format!(".ryeos/view_sets/acme/{relative}.yaml"),
             &signed(body),
         );
         let composed = compose_project_view_set(&state, &project, &format!("view_set:{item}"));

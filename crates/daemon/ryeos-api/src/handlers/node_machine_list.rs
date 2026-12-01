@@ -1,7 +1,7 @@
 //! `node.machine.list` — list the declared machines and the records that could
 //! not be used.
 //!
-//! Reads the node-signed records under `.ai/node/machines/`. A record that
+//! Reads the node-signed records under `.ryeos/node/machines/`. A record that
 //! fails verification, and every record that shares a node with another, is
 //! listed under `invalid_machines` with a stable code; it never hides the
 //! others.

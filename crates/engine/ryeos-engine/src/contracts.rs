@@ -2580,7 +2580,7 @@ mod view_column_priority_tests {
     /// The view kind's own composed contract, as shipped.
     fn view_contract() -> ValueShape {
         let schema: serde_yaml::Value = serde_yaml::from_str(include_str!(
-            "../../../../bundles/ryeos-ui/.ai/node/engine/kinds/view/view.kind-schema.yaml"
+            "../../../../bundles/ryeos-ui/.ryeos/node/engine/kinds/view/view.kind-schema.yaml"
         ))
         .expect("view kind schema parses");
         serde_yaml::from_value(schema["composed_value_contract"].clone())

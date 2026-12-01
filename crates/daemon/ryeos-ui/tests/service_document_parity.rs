@@ -61,7 +61,7 @@ fn collect(root: &Path, dir: &Path, out: &mut BTreeMap<String, Document>) {
 #[test]
 fn descriptors_and_signed_service_documents_match_both_ways() {
     let root: PathBuf =
-        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai/services");
+        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/services");
     let mut documents = BTreeMap::new();
     collect(&root, &root, &mut documents);
 
@@ -109,7 +109,7 @@ fn ui_result_effects_and_dispatch_read_through_the_runtime_extractors() {
     };
 
     let root: PathBuf =
-        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai/services");
+        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/services");
     let mut documents = BTreeMap::new();
     collect(&root, &root, &mut documents);
 
@@ -189,7 +189,7 @@ fn find_key<'a>(value: &'a serde_yaml::Value, key: &str) -> Option<&'a serde_yam
 #[test]
 fn service_kind_schema_enumerates_exactly_the_runtime_result_effects() {
     let path = ryeos_engine::test_support::workspace_root()
-        .join("bundles/core/.ai/node/engine/kinds/service/service.kind-schema.yaml");
+        .join("bundles/core/.ryeos/node/engine/kinds/service/service.kind-schema.yaml");
     let value: serde_yaml::Value =
         serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let effects: Vec<&str> = find_key(&value, "ui_result_effect").expect("ui_result_effect field")
