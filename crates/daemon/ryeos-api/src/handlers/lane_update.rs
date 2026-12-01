@@ -56,7 +56,7 @@ pub(crate) fn held_registration(
     )
 }
 
-fn coordinate(marker: &BundleLane) -> LaneCoordinate {
+pub(crate) fn coordinate(marker: &BundleLane) -> LaneCoordinate {
     LaneCoordinate {
         publisher_fingerprint: marker.publisher_fingerprint.clone(),
         node_fingerprint: marker.node_fingerprint.clone(),
@@ -119,6 +119,40 @@ pub(crate) fn judge_lane_update(
     }
 }
 
+/// The requirements of every other installed bundle, read from its installed
+/// verified manifest: what replacing `name` must not leave unmet. A bundle
+/// whose manifest does not verify is not running and requires nothing.
+pub(crate) fn installed_dependents(
+    app_root: &Path,
+    trust_store: &TrustStore,
+    name: &str,
+) -> Result<
+    Vec<(
+        String,
+        Vec<ryeos_engine::bundle_requirement::BundleRequirement>,
+    )>,
+> {
+    let records = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+        app_root,
+        trust_store,
+    }
+    .load_registrations()
+    .context("load current bundle registrations to find the dependents")?;
+    Ok(records
+        .into_iter()
+        .filter(|record| record.name != name)
+        .filter_map(|record| {
+            ryeos_bundle::manifest::load_verified_manifest(
+                &record.path.join(ryeos_engine::AI_DIR),
+                &record.name,
+                trust_store,
+            )
+            .ok()
+            .map(|verified| (record.name, verified.manifest.requires_bundles))
+        })
+        .collect())
+}
+
 /// What the install's own copy of the target (`staging`) must still satisfy:
 /// its manifest is signed by a key this node admits for bundle manifests, and
 /// every other installed bundle that requires `name` is satisfied by the
@@ -146,28 +180,7 @@ pub(crate) fn refuse_update_target(
             ),
         ));
     }
-    let records = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
-        app_root,
-        trust_store,
-    }
-    .load_registrations()
-    .context("load current bundle registrations to find the dependents")?;
-    let dependents: Vec<(
-        String,
-        Vec<ryeos_engine::bundle_requirement::BundleRequirement>,
-    )> = records
-        .into_iter()
-        .filter(|record| record.name != name)
-        .filter_map(|record| {
-            ryeos_bundle::manifest::load_verified_manifest(
-                &record.path.join(ryeos_engine::AI_DIR),
-                &record.name,
-                trust_store,
-            )
-            .ok()
-            .map(|verified| (record.name, verified.manifest.requires_bundles))
-        })
-        .collect();
+    let dependents = installed_dependents(app_root, trust_store, name)?;
     refuse_stranding_dependents(
         name,
         &target.manifest.version,
