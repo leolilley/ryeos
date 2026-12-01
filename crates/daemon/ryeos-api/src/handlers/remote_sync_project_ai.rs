@@ -1,4 +1,4 @@
-//! `remote/sync-project-ai` — push and apply managed project `.ai` content.
+//! `remote/sync-project-ai` — push and apply managed project `.ryeos` content.
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -40,11 +40,11 @@ impl PrincipalPaths {
     }
 
     pub fn config(&self, rel: impl AsRef<Path>) -> PathBuf {
-        self.root.join(".ai").join("config").join(rel.as_ref())
+        self.root.join(".ryeos").join("config").join(rel.as_ref())
     }
 
     pub fn state(&self, rel: impl AsRef<Path>) -> PathBuf {
-        self.root.join(".ai").join("state").join(rel.as_ref())
+        self.root.join(".ryeos").join("state").join(rel.as_ref())
     }
 
     pub fn projects_config(&self) -> PathBuf {
@@ -97,7 +97,7 @@ pub struct HostedPrincipalResolver {
 impl HostedPrincipalResolver {
     pub fn for_app_root(app_root: impl Into<PathBuf>) -> Self {
         Self {
-            principal_root: app_root.into().join(".ai").join("principals"),
+            principal_root: app_root.into().join(".ryeos").join("principals"),
         }
     }
 }
@@ -220,7 +220,7 @@ fn ensure_private_parent_dirs(path: &Path) -> Result<()> {
         let mut current = Some(parent);
         let mut outermost_ai_dir_index = None;
         while let Some(dir) = current {
-            if dir.file_name().is_some_and(|name| name == ".ai") {
+            if dir.file_name().is_some_and(|name| name == ".ryeos") {
                 outermost_ai_dir_index = Some(dirs.len());
             }
             dirs.push(dir);
@@ -297,19 +297,19 @@ mod tests {
         let paths = PrincipalPaths::new(PathBuf::from("/tmp/user"));
         assert_eq!(
             paths.projects_config(),
-            PathBuf::from("/tmp/user/.ai/config/projects.yaml")
+            PathBuf::from("/tmp/user/.ryeos/config/projects.yaml")
         );
         assert_eq!(
             paths.ryeos_recent(),
-            PathBuf::from("/tmp/user/.ai/state/ryeos-ui/recent.yaml")
+            PathBuf::from("/tmp/user/.ryeos/state/ryeos-ui/recent.yaml")
         );
         assert_eq!(
             paths.ryeos_tty_config(),
-            PathBuf::from("/tmp/user/.ai/config/ryeos-tty.yaml")
+            PathBuf::from("/tmp/user/.ryeos/config/ryeos-tty.yaml")
         );
         assert_eq!(
             paths.ryeos_tty_home(),
-            PathBuf::from("/tmp/user/.ai/state/ryeos-tty/home.yaml")
+            PathBuf::from("/tmp/user/.ryeos/state/ryeos-tty/home.yaml")
         );
     }
 
@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(
             paths.root,
             PathBuf::from(format!(
-                "/tmp/system/.ai/principals/{}/space",
+                "/tmp/system/.ryeos/principals/{}/space",
                 "ab".repeat(32)
             ))
         );
@@ -413,14 +413,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp
             .path()
-            .join(".ai")
+            .join(".ryeos")
             .join("state")
             .join("ryeos-ui")
             .join("recent.yaml");
 
         write_yaml_atomic(&path, &Demo { value: "ok".into() }).unwrap();
 
-        for dir in [".ai", ".ai/state", ".ai/state/ryeos-ui"] {
+        for dir in [".ryeos", ".ryeos/state", ".ryeos/state/ryeos-ui"] {
             let mode = std::fs::metadata(tmp.path().join(dir))
                 .unwrap()
                 .permissions()
@@ -436,11 +436,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp
             .path()
-            .join(".ai")
+            .join(".ryeos")
             .join("principals")
             .join("ab".repeat(32))
             .join("space")
-            .join(".ai")
+            .join(".ryeos")
             .join("config")
             .join("ryeos-ui.yaml");
 
@@ -448,12 +448,12 @@ mod tests {
 
         let principal_key = "ab".repeat(32);
         let dirs = vec![
-            ".ai".to_string(),
-            ".ai/principals".to_string(),
-            format!(".ai/principals/{principal_key}"),
-            format!(".ai/principals/{principal_key}/space"),
-            format!(".ai/principals/{principal_key}/space/.ai"),
-            format!(".ai/principals/{principal_key}/space/.ai/config"),
+            ".ryeos".to_string(),
+            ".ryeos/principals".to_string(),
+            format!(".ryeos/principals/{principal_key}"),
+            format!(".ryeos/principals/{principal_key}/space"),
+            format!(".ryeos/principals/{principal_key}/space/.ryeos"),
+            format!(".ryeos/principals/{principal_key}/space/.ryeos/config"),
         ];
         for dir in dirs {
             let mode = std::fs::metadata(tmp.path().join(&dir))

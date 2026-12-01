@@ -51,7 +51,7 @@ async fn current_head_validation_uses_pinned_authority_without_invoking_or_publi
         size: config.len() as u64,
         normalized_mode: 0o644,
     };
-    let service_path = ".ai/services/threads/list.yaml";
+    let service_path = ".ryeos/services/threads/list.yaml";
     let service_bytes =
         std::fs::read(ryeos_engine::test_support::core_bundle_root().join(service_path)).unwrap();
     let service_file = ProjectFile {

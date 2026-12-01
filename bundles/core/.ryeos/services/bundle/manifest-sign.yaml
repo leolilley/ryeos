@@ -1,0 +1,12 @@
+# ryeos:signed:2026-11-30T09:22:29Z:e84431bc8062eb473cc901f17a6481ea9f8823878a5b5d73321cfec908890ee4:Np69JUH3+KbxCuEJKd8PmZ0Se8tnyOvXj2JJ4RvVhrAiA/0OyDmGMZHKXbcDtoZl1G6BGPVecC3JoUbo80K5Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: bundle.manifest-sign
+availability: local
+local_execute: tool:ryeos/core/bundle/manifest-sign
+required_caps: []
+schema:
+  source: string
+  name: string?
+description: "Generate and sign .ryeos/manifest.yaml from .ryeos/manifest.source.yaml without running the full publish pipeline."
+# Signing, publishing and node inspection are node-operator tools; a principal is served nothing.
+disclosure: {}

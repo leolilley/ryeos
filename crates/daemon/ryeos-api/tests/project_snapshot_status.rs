@@ -26,15 +26,15 @@ fn local_operator(state: &ryeos_app::state::AppState) -> HandlerContext {
 #[test]
 fn command_and_service_keep_offline_read_only_ownership_and_authored_scan_default() {
     let command: ryeos_runtime::CommandDef = serde_yaml::from_str(include_str!(
-        "../../../../bundles/core/.ai/node/commands/snapshot-status.yaml"
+        "../../../../bundles/core/.ryeos/node/commands/snapshot-status.yaml"
     ))
     .unwrap();
     let service: Value = serde_yaml::from_str(include_str!(
-        "../../../../bundles/core/.ai/services/project/snapshot-status.yaml"
+        "../../../../bundles/core/.ryeos/services/project/snapshot-status.yaml"
     ))
     .unwrap();
     let callback_tool: Value = serde_yaml::from_str(include_str!(
-        "../../../../bundles/core/.ai/tools/core/snapshot-status.yaml"
+        "../../../../bundles/core/.ryeos/tools/core/snapshot-status.yaml"
     ))
     .unwrap();
     let ryeos_runtime::CommandDispatch::ExecuteRef {
@@ -185,9 +185,9 @@ async fn unauthorized_callers_are_refused_before_project_path_observation() {
 async fn local_operator_status_reuses_principal_head_comparison_without_creating_a_head() {
     let (_tmp, _state_owner, state) = test_state::build_test_state();
     let project = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(project.path().join(".ai")).unwrap();
+    std::fs::create_dir_all(project.path().join(".ryeos")).unwrap();
     std::fs::write(
-        project.path().join(".ai/manifest.yaml"),
+        project.path().join(".ryeos/manifest.yaml"),
         b"name: status-probe\n",
     )
     .unwrap();
@@ -218,7 +218,7 @@ async fn local_operator_status_reuses_principal_head_comparison_without_creating
         .iter()
         .map(|entry| entry["path"].as_str().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(added, vec![".ai/manifest.yaml", "edited.txt"]);
+    assert_eq!(added, vec![".ryeos/manifest.yaml", "edited.txt"]);
     assert!(result["head_snapshot_hash"].is_null());
     assert!(result["deployed_snapshot_hash"].is_null());
     let caller_owner =
@@ -244,7 +244,7 @@ async fn status_composes_capture_policy_and_reports_policy_only_changes_without_
     let (_tmp, _state_owner, mut state) = test_state::build_test_state();
     let project = tempfile::tempdir().unwrap();
     for (path, bytes) in [
-        (".ai/manifest.yaml", "name: status-snapshot\n"),
+        (".ryeos/manifest.yaml", "name: status-snapshot\n"),
         (
             PROJECT_SNAPSHOT_CONFIG_RELATIVE,
             "schema: 1\nexclusions: [\"/.local/\"]\n",
@@ -253,8 +253,8 @@ async fn status_composes_capture_policy_and_reports_policy_only_changes_without_
         ("state/kept", "ordinary project source"),
         (".local/discard", "project-excluded"),
         ("cache/discard", "node-excluded"),
-        (".ai/state/discard", "structural floor"),
-        (".ai/.bundles.lock", "structural floor"),
+        (".ryeos/state/discard", "structural floor"),
+        (".ryeos/.bundles.lock", "structural floor"),
     ] {
         let path = project.path().join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -294,7 +294,7 @@ async fn status_composes_capture_policy_and_reports_policy_only_changes_without_
     let old_policy_hash = cas.store_object(&old_policy.to_value()).unwrap();
     let mut files = BTreeMap::new();
     for path in [
-        ".ai/manifest.yaml",
+        ".ryeos/manifest.yaml",
         PROJECT_SNAPSHOT_CONFIG_RELATIVE,
         "script",
         "state/kept",
@@ -389,7 +389,7 @@ async fn status_composes_capture_policy_and_reports_policy_only_changes_without_
         observed,
         vec![
             PROJECT_SNAPSHOT_CONFIG_RELATIVE,
-            ".ai/manifest.yaml",
+            ".ryeos/manifest.yaml",
             "script",
             "state/kept"
         ]
