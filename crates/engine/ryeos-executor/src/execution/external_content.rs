@@ -3356,7 +3356,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn content_binding_refusals_keep_their_codes_through_context() {
         let project: ryeos_state::project_identity::ProjectIdentity =
             format!("pid:v1:{}/alpha", "a".repeat(64)).parse().unwrap();
@@ -3395,6 +3394,7 @@ mod tests {
         }
     }
 
+    #[test]
     #[cfg(unix)]
     fn a_quarantined_large_object_refuses_typed_until_clean_bytes_rebuild_the_generation() {
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
