@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 const MANIFEST: &str = "name: identity-project\n";
 
 fn plant_tool(source: &Path, signer: &SigningKey, marker: &str) {
-    let dir = source.join(".ai/tools/identity");
+    let dir = source.join(".ryeos/tools/identity");
     std::fs::create_dir_all(&dir).expect("create tools dir");
     let body = format!(
         "category: identity\nexecutor_id: \"@subprocess\"\nexecution_protocol: \"protocol:ryeos/core/opaque\"\ndescription: \"{marker}\"\nconfig:\n  command: /bin/true\n  args: []\n"
@@ -73,12 +73,12 @@ async fn a_snapshot_launch_states_the_identity_only_while_it_is_the_current_head
         .expect("start daemon");
 
     let source = tempfile::tempdir().expect("source tempdir");
-    std::fs::create_dir_all(source.path().join(".ai")).expect("source .ai");
-    std::fs::write(source.path().join(".ai/manifest.yaml"), MANIFEST).expect("source manifest");
+    std::fs::create_dir_all(source.path().join(".ryeos")).expect("source .ryeos");
+    std::fs::write(source.path().join(".ryeos/manifest.yaml"), MANIFEST).expect("source manifest");
     plant_tool(source.path(), &fixture.publisher, "first");
     let live = tempfile::tempdir().expect("live tempdir");
-    std::fs::create_dir_all(live.path().join(".ai")).expect("live .ai");
-    std::fs::write(live.path().join(".ai/manifest.yaml"), MANIFEST).expect("live manifest");
+    std::fs::create_dir_all(live.path().join(".ryeos")).expect("live .ryeos");
+    std::fs::write(live.path().join(".ryeos/manifest.yaml"), MANIFEST).expect("live manifest");
     let live_path = live
         .path()
         .canonicalize()
@@ -134,12 +134,12 @@ async fn a_snapshot_schedule_fires_as_the_project_it_was_registered_under() {
         .expect("start Core+Scheduling daemon");
 
     let source = tempfile::tempdir().expect("source tempdir");
-    std::fs::create_dir_all(source.path().join(".ai")).expect("source .ai");
-    std::fs::write(source.path().join(".ai/manifest.yaml"), MANIFEST).expect("source manifest");
+    std::fs::create_dir_all(source.path().join(".ryeos")).expect("source .ryeos");
+    std::fs::write(source.path().join(".ryeos/manifest.yaml"), MANIFEST).expect("source manifest");
     plant_tool(source.path(), &fixture.publisher, "first");
     let live = tempfile::tempdir().expect("live tempdir");
-    std::fs::create_dir_all(live.path().join(".ai")).expect("live .ai");
-    std::fs::write(live.path().join(".ai/manifest.yaml"), MANIFEST).expect("live manifest");
+    std::fs::create_dir_all(live.path().join(".ryeos")).expect("live .ryeos");
+    std::fs::write(live.path().join(".ryeos/manifest.yaml"), MANIFEST).expect("live manifest");
     let live_path = live
         .path()
         .canonicalize()
