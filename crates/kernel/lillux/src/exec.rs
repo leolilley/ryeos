@@ -16979,6 +16979,123 @@ mod caller_session_tests {
         assert_ne!(group, own_group);
     }
 
+    const TERMINAL_CHILD: &str = "LILLUX_CALLER_SESSION_TERMINAL_CHILD";
+
+    /// The terminal a child can use, and its process group against the
+    /// terminal's foreground group, read from the shell it runs.
+    fn terminal_view(
+        out: &std::path::Path,
+        mut request_for: impl FnMut(&str) -> bool,
+    ) -> (String, i64, i64) {
+        let script = format!(
+            "{{ if : </dev/tty 2>/dev/null; then echo tty; else echo notty; fi; cat /proc/$$/stat; }} > '{}'",
+            out.display()
+        );
+        assert!(request_for(&script), "the child shell failed");
+        let text = std::fs::read_to_string(out).unwrap();
+        let (first, stat) = text.split_once('\n').expect("two parts");
+        let rest = &stat[stat.rfind(')').expect("stat name") + 2..];
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        // After the name: state ppid pgrp session tty_nr tpgid ...
+        (
+            first.to_owned(),
+            fields[2].parse().unwrap(),
+            fields[5].parse().unwrap(),
+        )
+    }
+
+    /// With a terminal as its controlling terminal, this process's
+    /// caller-session child can open `/dev/tty` and is in the terminal's
+    /// foreground process group, while a `run_inherited_stdio` child (a new
+    /// session) has no terminal at all. It runs in a fresh copy of this test
+    /// binary that is given a pseudo-terminal as its controlling terminal.
+    #[test]
+    fn a_caller_session_child_keeps_the_callers_terminal() {
+        if std::env::var_os(TERMINAL_CHILD).is_some() {
+            assert!(
+                std::fs::File::open("/dev/tty").is_ok(),
+                "precondition: this process has a controlling terminal"
+            );
+            let temp = tempfile::tempdir().expect("tempdir");
+            let out = temp.path().join("view");
+            let (tty, group, foreground) = terminal_view(&out, |script| {
+                lib_run_in_caller_session(request("sh", &["-c", script]))
+                    .expect("run in the caller's session")
+                    .success()
+            });
+            assert_eq!(
+                tty, "tty",
+                "a caller-session child could not open the terminal"
+            );
+            assert_eq!(
+                group, foreground,
+                "a caller-session child is not in the terminal's foreground group"
+            );
+            let (tty, _, _) = terminal_view(&out, |script| {
+                let mut detached = request("sh", &["-c", script]);
+                detached.stdin_data = None;
+                lib_run_inherited_stdio(detached).success
+            });
+            assert_eq!(
+                tty, "notty",
+                "a new-session child still had a controlling terminal"
+            );
+            return;
+        }
+        use std::os::unix::process::CommandExt as _;
+        // SAFETY: plain pseudo-terminal calls on a descriptor this test owns.
+        let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+        assert!(master >= 0, "open a pseudo-terminal");
+        let mut name = [0 as libc::c_char; 128];
+        unsafe {
+            assert_eq!(libc::grantpt(master), 0);
+            assert_eq!(libc::unlockpt(master), 0);
+            assert_eq!(libc::ptsname_r(master, name.as_mut_ptr(), name.len()), 0);
+        }
+        // SAFETY: ptsname_r wrote a NUL-terminated name into the buffer.
+        let slave = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }.to_owned();
+        let mut command = process::Command::new(std::env::current_exe().expect("test binary"));
+        command
+            .args([
+                "--exact",
+                "exec::caller_session_tests::a_caller_session_child_keeps_the_callers_terminal",
+                "--test-threads",
+                "1",
+                "--nocapture",
+            ])
+            .env(TERMINAL_CHILD, "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // SAFETY: setsid, open and ioctl are async-signal-safe, and the name
+        // was allocated before the fork.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let terminal = libc::open(slave.as_ptr(), libc::O_RDWR);
+                if terminal < 0 || libc::ioctl(terminal, libc::TIOCSCTTY, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let output = command.output().expect("run the terminal child");
+        // SAFETY: the master descriptor is owned here and closed once.
+        unsafe { libc::close(master) };
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "the terminal child failed: {stdout}{stderr}"
+        );
+        assert!(
+            stdout.contains("1 passed"),
+            "the terminal child ran no test: {stdout}"
+        );
+    }
+
     /// A timeout, and every field this spawn does not carry, is refused
     /// before any fork.
     #[test]

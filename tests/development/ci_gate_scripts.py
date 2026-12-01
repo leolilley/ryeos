@@ -1499,6 +1499,18 @@ class ProductionSpawns(unittest.TestCase):
             for path, text in cls.PINNED
             if (path, text) not in keys
         ]
+        # A pin names one line. If its text occurs more than once in the
+        # file, a second spawn could hide behind it, so the text must be
+        # unique there.
+        for path, text in cls.PINNED:
+            full = root / path
+            if not full.is_file():
+                continue
+            count = sum(1 for line in full.read_text(errors="replace").split("\n") if line.strip() == text)
+            if count > 1:
+                problems.append(
+                    f"{path}: pinned spawn `{text}` occurs {count} times in the file; a pin must name exactly one line"
+                )
         return problems
 
     def tracked_files(self) -> list[str]:
@@ -1555,6 +1567,14 @@ class ProductionSpawns(unittest.TestCase):
             ),
         })
         self.assertTrue(any(line.startswith("crates/x/src/lib.rs:3:") for line in found), found)
+
+    def test_a_pinned_line_that_occurs_twice_is_refused(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path, text = next(iter(self.PINNED))
+        write(Path(tmp.name), path, f"fn a() {{\n    {text}\n}}\nfn b() {{\n    {text}\n}}\n")
+        problems = self.problems(Path(tmp.name), [path])
+        self.assertTrue(any("occurs 2 times" in line for line in problems), problems)
 
     def test_a_stale_pin_is_refused(self):
         tmp = tempfile.TemporaryDirectory()
