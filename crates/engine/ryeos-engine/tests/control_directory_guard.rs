@@ -1,6 +1,6 @@
 //! No file names the superseded control directory.
 //!
-//! The control directory is `.ryeos` (decision 65). Its old name may be
+//! The control directory is `.ryeos`. Its old name may be
 //! resolved by nothing: not Rust, Python or shell helpers, not bundle tool or
 //! service code, not YAML or JSON in bundles and profiles, not workflows. This
 //! guard reads every file under the repository whole (generated bundle
