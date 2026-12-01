@@ -2644,6 +2644,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ryeos-acp-adapter"
+version = "0.1.0"
+dependencies = [
+ "lillux",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "ryeos-api"
 version = "0.1.0"
 dependencies = [

@@ -850,6 +850,81 @@ mod tests {
         );
     }
 
+    /// The bounded envelope an ACP adapter sends for an update kind it does
+    /// not know is an ordinary worker event: its record is refused whole and
+    /// its streamed payload masked exactly as any other worker event's, by
+    /// the same floor, whatever its event type.
+    #[test]
+    fn an_unknown_update_passes_the_same_secret_floor_as_every_worker_event() {
+        use crate::routes::secret_floor_gate::mask_envelope;
+        use ryeos_app::stream_envelope::RouteStreamEnvelope;
+        use ryeos_runtime::workload_client::SECRET_FLOOR_MARKER;
+        const SECRET: &str = "sk-live-0123456789";
+        let floor = || ryeos_app::secret_floor::SecretFloor::from_values(vec![SECRET.to_owned()]);
+        // The envelope as the profile maps it: the raw update is JSON text,
+        // so the secret sits inside it as escaped or plain text.
+        let raw =
+            serde_json::json!({"sessionUpdate": "vendor_widget", "token": SECRET}).to_string();
+        let unknown = serde_json::json!({
+            "kind": "vendor_widget",
+            "raw": raw,
+            "truncated": false,
+            "original_bytes": raw.len(),
+            "testimony": {"kind": "worker_asserted", "adapter_digest": "a".repeat(64)},
+        });
+        let ordinary = serde_json::json!({"text": format!("k {SECRET}")});
+
+        // The stored record: refused whole to a non-operator owner, for the
+        // unknown update as for an ordinary worker event.
+        let me = caller("fp:me");
+        let owner_is_me = |_: &str| Ok(Some("fp:me".to_owned()));
+        let record = |payload: &Value| {
+            serde_json::json!({
+                "schema": 1, "kind": "thread_event", "thread_id": "T-1",
+                "event_type": "acp.update_unknown", "payload": payload
+            })
+        };
+        for payload in [&unknown, &ordinary] {
+            let HandlerError::Structured { code, body, .. } = ThreadRecordGate::with_floor(floor())
+                .admit_with(&me, &"ab".repeat(32), &record(payload), owner_is_me)
+                .unwrap_err()
+            else {
+                panic!("expected a typed refusal");
+            };
+            assert_eq!(code, "secret_floor_withheld");
+            assert!(!body.to_string().contains(SECRET));
+        }
+
+        // The streamed record: masked in place, the same for any event type.
+        let floor = floor();
+        let masked = mask_envelope(
+            Some(&floor),
+            RouteStreamEnvelope::new("acp.update_unknown", unknown.clone()),
+        );
+        assert!(!masked.payload.to_string().contains(SECRET));
+        assert!(
+            masked.payload["raw"]
+                .as_str()
+                .unwrap()
+                .contains(SECRET_FLOOR_MARKER)
+        );
+        assert_eq!(masked.payload["kind"], "vendor_widget");
+        let other = mask_envelope(
+            Some(&floor),
+            RouteStreamEnvelope::new("cognition_out", unknown.clone()),
+        );
+        assert_eq!(other.payload, masked.payload);
+        // The operator's stream is unchanged.
+        assert_eq!(
+            mask_envelope(
+                None,
+                RouteStreamEnvelope::new("acp.update_unknown", unknown.clone())
+            )
+            .payload,
+            unknown
+        );
+    }
+
     #[test]
     fn a_non_operator_reads_only_its_own_clean_thread_records() {
         const SECRET: &str = "sk-live-0123456789";

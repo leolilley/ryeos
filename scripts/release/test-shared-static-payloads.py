@@ -16,6 +16,7 @@ spec.loader.exec_module(tool)
 
 SUPERVISOR = "ryeos-external-candidate-supervisor"
 LAUNCHER = "ryeos-external-candidate-launcher"
+ACP_ADAPTER = "ryeos-acp-adapter"
 OWNER = "codex"
 TRIPLE = "x86_64-unknown-linux-gnu"
 
@@ -159,6 +160,55 @@ class SharedStaticPayloads(unittest.TestCase):
             (directory / "bundles/modal-sandbox/.ai/bin" / TRIPLE / SUPERVISOR).unlink()
             with self.assertRaisesRegex(tool.Refused, "no installed"):
                 tool.verify(directory, record, TRIPLE)
+
+    def test_the_core_adapter_and_each_tool_bundles_copy_are_byte_identical(self):
+        records, shared, declared = real()
+        tool.validate(records, shared, declared)
+        (entry,) = [e for e in shared if e["binary"] == ACP_ADAPTER]
+        self.assertEqual(entry["owner_bundle"], "core")
+        (owner,) = [r for r in records if r["binary"] == ACP_ADAPTER]
+        self.assertEqual((owner["bundle"], owner["build_class"]), ("core", "static"))
+        # Every declared tool bundle carries a copy. Before the first one
+        # exists a stand-in consumer keeps the comparison exercised.
+        consumers = list(entry["consumer_bundles"]) or ["tool-bundle"]
+        data = b"one acp adapter build"
+        digest = hashlib.sha256(data).hexdigest()
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            for bundle in ["core", *consumers]:
+                bin_dir = directory / "bundles" / bundle / ".ai/bin" / TRIPLE
+                bin_dir.mkdir(parents=True)
+                (bin_dir / ACP_ADAPTER).write_bytes(data)
+                # The item source is the capsule's pin of a captured binary.
+                (bin_dir / f"{ACP_ADAPTER}.item_source.json").write_text(
+                    "# ryeos:signed:x\n" + json.dumps({"content_blob_hash": digest}))
+            record = {ACP_ADAPTER: {"sha256": digest, "owner": "core", "consumers": consumers}}
+            tool.verify(directory, record, TRIPLE)
+            copy = directory / "bundles" / consumers[0] / ".ai/bin" / TRIPLE / ACP_ADAPTER
+            copy.write_bytes(b"another acp adapter build")
+            with self.assertRaisesRegex(tool.Refused, "differs from the single build"):
+                tool.verify(directory, record, TRIPLE)
+            copy.write_bytes(data)
+            copy.with_name(f"{ACP_ADAPTER}.item_source.json").write_text(
+                json.dumps({"content_blob_hash": "0" * 64}))
+            with self.assertRaisesRegex(tool.Refused, "different hash"):
+                tool.verify(directory, record, TRIPLE)
+
+    def test_an_owner_may_declare_a_payload_before_its_first_consumer(self):
+        records, shared, declared = real()
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            (directory / "core").mkdir()
+            (directory / "core" / ACP_ADAPTER).write_bytes(b"one acp adapter build")
+            only_acp = [e for e in shared if e["binary"] == ACP_ADAPTER and not e["consumer_bundles"]]
+            if only_acp:
+                self.assertEqual(tool.stage(only_acp, directory, {"core"}), {})
+        unsorted = copy.deepcopy(shared)
+        for entry in unsorted:
+            if entry["binary"] == SUPERVISOR:
+                entry["consumer_bundles"] = ["render-sandbox", "modal-sandbox"]
+        with self.assertRaisesRegex(tool.Refused, "unique sorted list"):
+            tool.validate(records, unsorted, declared)
 
 
 if __name__ == "__main__":

@@ -7,3 +7,6 @@ shared_payloads:
   - binary: ryeos-external-candidate-supervisor
     owner_bundle: codex
     consumer_bundles: [modal-sandbox, render-sandbox]
+  - binary: ryeos-acp-adapter
+    owner_bundle: core
+    consumer_bundles: []

@@ -87,6 +87,7 @@ RUN mkdir -p /usr/local/cargo/git && \
       --package ryeos-session-exec \
       --package ryeos-structured-session \
       --package ryeos-lillux-isolation-adapter \
+      --package ryeos-acp-adapter \
       --package ryeos-external-candidate-connector \
       --package ryeos-codex-external-configuration \
       --package ryeos-external-guest-occurrence-owner \

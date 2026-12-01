@@ -90,9 +90,11 @@ def validate(records, shared, declared):
             raise Refused(f"shared payload {binary} is owned by {record['bundle']}, not {owner}")
         if record["build_class"] != "static":
             raise Refused(f"shared payload {binary} must be a static build")
-        if (not isinstance(consumers, list) or not consumers or consumers != sorted(set(consumers))
+        # An owner may declare a shared payload before its first consumer
+        # exists; the copies are compared from the first consumer on.
+        if (not isinstance(consumers, list) or consumers != sorted(set(consumers))
                 or any(not isinstance(c, str) or not BUNDLE.fullmatch(c) for c in consumers)):
-            raise Refused(f"shared payload {binary} consumers must be a non-empty unique sorted list")
+            raise Refused(f"shared payload {binary} consumers must be a unique sorted list")
         for consumer in consumers:
             if consumer == owner or binary in bundles_of.get(consumer, ()):
                 raise Refused(f"shared payload {binary}: consumer {consumer} must not own a copy")

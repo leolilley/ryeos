@@ -1,0 +1,1 @@
+{"type": "object", "required": ["sessionId"], "properties": {"sessionId": {"type": "string"}}}

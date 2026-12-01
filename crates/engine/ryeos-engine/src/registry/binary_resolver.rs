@@ -2262,6 +2262,34 @@ mod tests {
         }])
     }
 
+    /// A captured adapter's digest is what capture measured from the bytes
+    /// it sealed, never what the bytes say about themselves. Installed bytes
+    /// swapped for a program that carries (and would report) the pinned
+    /// digest are refused at capture: nothing is sealed, so nothing runs.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_swapped_adapter_that_self_reports_the_pinned_digest_is_refused_at_capture() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle = tmp.path().join("bundle");
+        let (fingerprint, key) = write_resolver_fixture(&bundle, "adapter");
+        let trust = trust_store_for(&fingerprint, &key);
+        let pinned = capture_bundle_binary_ref("bin:adapter", &bundle, &trust)
+            .expect("the signed adapter is captured")
+            .identity;
+        let swapped = format!("#!/bin/sh\necho {}\n", pinned.content_hash);
+        std::fs::write(&pinned.absolute_path, swapped.as_bytes()).unwrap();
+        match capture_bundle_binary_ref("bin:adapter", &bundle, &trust) {
+            Err(EngineError::BinHashMismatch {
+                declared, computed, ..
+            }) => {
+                assert_eq!(declared, pinned.content_hash);
+                assert_eq!(computed, lillux::sha256_hex(swapped.as_bytes()));
+            }
+            Err(other) => panic!("the swap was refused for another reason: {other}"),
+            Ok(_) => panic!("swapped adapter bytes were captured"),
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn captured_executable_is_sealed_against_installed_path_mutation() {

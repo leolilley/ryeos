@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T09:38:06Z:fbbc33b27e87fb7c18d8a854f1e0bdc9b60e32191c98b6d8e4393fc1fdde376c:1eW23fYun4mkT6YHB4K38rD223CrZC1LsktZWgjG2SV6cK/JNQWkwOqZWKzG097UpMUquaLsHln7+FlwEIF3AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T02:37:16Z:81f61eccb77edcd07cf71a9c24a801d92ca2df022381c8d2fd8f8d07e9ad0f70:ZDFO/nbbggAC/CUPYfcdsTJ0kXmVEZdmYtyqAhGy3i/97k6f4A+2m3ieC3pEmaPCdNBbLNbbhEEnDz0MZPJwDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: bundle-release
 version: "2.0.0"
 description: Exact publisher-authored ownership of native payloads, Cargo feature compositions and daemon-linked host features by RyeOS bundle.
@@ -103,6 +103,10 @@ payload_ownership:
         - binary: rye-parser-yaml-header-document
           cargo_package: ryeos-parser-bins
           build_class: release
+          cargo_features: []
+        - binary: ryeos-acp-adapter
+          cargo_package: ryeos-acp-adapter
+          build_class: static
           cargo_features: []
         - binary: ryeos-core-tools
           cargo_package: ryeos-core-tools

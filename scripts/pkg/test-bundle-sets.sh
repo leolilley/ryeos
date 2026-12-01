@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-28T21:14:07Z:0a7e36411c875a61e02b464f7fb40fe1a4798a3c5455546ea5d89aae02af94cf:uu8Vwx5j/uTGGMBs4UWyOBTP1OPzzKHXIsbm/5S5dfvFfML4UNCx/aUHt8F0e7FERd2hGgW3Xv/VlWzhk6MnAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T02:37:16Z:d92ae4a5d204175a9f33fa9d33a89d63baaf65d348eeb3d3b5f5f04c5c1d1cff:Ka8gmnIXbZxfWL7tOiJ62Z1jo3XdZNIVs+ZilYTCNjzn8YpB4Z17HQFAYzXeD8Yky57QfpyrjOdwS6Lk49jcBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -501,6 +501,7 @@ static_package_cases=(
   'ryeos-codex-guest-runtime-producer|ryeos-codex-guest-runtime-producer'
   'ryeos-codex-runtime-verifier|codex-runtime-verifier'
   'ryeos-claude-code-adapter|claude-code-adapter'
+  'ryeos-acp-adapter|ryeos-acp-adapter'
   'ryeos-guest-wire-verifier|ryeos-guest-wire-verifier'
 )
 for package_case in "${static_package_cases[@]}"; do

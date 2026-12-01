@@ -168,6 +168,13 @@ struct StructuredWorkload {
     schemas: HashMap<String, serde_json::Value>,
     outstanding: HashSet<String>,
     response_bytes: usize,
+    /// The sha256 of the workload's executed bytes, measured from its
+    /// sealed realization and proved equal to the admitted capture. Present
+    /// only when the workload is a captured single file.
+    workload_capture_digest: Option<String>,
+    /// The workload's initialize response carried relay testimony: from then
+    /// on every workload message must carry it.
+    relayed: bool,
 }
 
 #[derive(Default)]
@@ -383,6 +390,15 @@ fn predicates_are_disjoint(left: &[ValuePredicate], right: &[ValuePredicate]) ->
     Ok(false)
 }
 
+/// Relay testimony kinds: what the relayed worker said, and what the adapter
+/// relaying it made itself.
+const RELAY_TESTIMONY_WORKER_ASSERTED: &str = "worker_asserted";
+const RELAY_TESTIMONY_ADAPTER_GENERATED: &str = "adapter_generated";
+
+/// The fixed sentence every relayed approval carries.
+const RELAYED_APPROVAL_NOTE: &str =
+    "the approval covers what the adapter relayed; RyeOS did not see the worker's own frame";
+
 /// The three replies to one approval request, evaluated once when the request
 /// arrived. Delivery sends exactly one of these values.
 #[derive(Clone, Debug)]
@@ -408,10 +424,12 @@ impl FixedApprovalReplies {
     fn at_arrival(rule: &ServerRequestRule, context: &Value) -> Result<Self> {
         let fix = |response: &ApprovalResponse| -> Result<FixedApprovalReply> {
             let reply = evaluate_template(&response.reply, context)?;
+            let worker_option_label = selected_option_label(response, context)?
+                .unwrap_or_else(|| response.worker_option_label.clone());
             Ok(FixedApprovalReply {
                 reply_digest: ryeos_state::objects::canonical_value_digest(&reply)?,
                 reply,
-                worker_option_label: response.worker_option_label.clone(),
+                worker_option_label,
                 worker_option_scope: response.worker_option_scope,
             })
         };
@@ -444,6 +462,28 @@ impl FixedApprovalReplies {
             "expire":entry(&self.expire),
         })
     }
+}
+
+/// The label of a `select_one` reply that selected an element: the
+/// element's own name at the response's label pointer. `None` where the reply
+/// selects nothing (it is not a `select_one`, or its fallback was taken), so
+/// the fixed label stands.
+fn selected_option_label(response: &ApprovalResponse, context: &Value) -> Result<Option<String>> {
+    let (ValueTemplate::SelectOne { array, when, .. }, Some(pointer)) = (
+        &response.reply,
+        response.worker_option_label_pointer.as_deref(),
+    ) else {
+        return Ok(None);
+    };
+    let Selection::One(element) = select_one(array, when, context)? else {
+        return Ok(None);
+    };
+    let label = element
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("the selected option has no name at `{pointer}`"))?;
+    validate_worker_option_label(label)?;
+    Ok(Some(label.to_owned()))
 }
 
 /// What an approval decision names about the reply it chooses: the option set
@@ -738,11 +778,15 @@ struct RouteRule {
 /// A request field that names the current turn. The caller names the turn by
 /// the id the bridge minted; the bridge refuses any other id and sends the
 /// worker the bridge value `send` points at, usually the worker's own id.
+/// Without `send` the field only binds the request to the current turn: the
+/// bridge checks it and removes it, and the worker is sent nothing in its
+/// place.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CurrentTurnRule {
     request_field: String,
-    send: String,
+    #[serde(default)]
+    send: Option<String>,
 }
 
 /// One notification the profile accepts and records nowhere. With `when`,
@@ -865,6 +909,12 @@ struct NotificationRule {
     observations: Vec<ObservationRule>,
     #[serde(default)]
     ceremony_clear: bool,
+    /// A pointer into the message at the id of a pending server request this
+    /// notification says the workload already answered. The bridge ends that
+    /// request at once through the ordinary approval expiry: its `expire`
+    /// reply and an `approval.expired` event, never a decision.
+    #[serde(default)]
+    expires_server_request: Option<String>,
     /// Marks the notification whose durable payload is the execution's
     /// result. The pushed event carries the marker so the daemon can read the
     /// result back from the retained observation batch.
@@ -902,6 +952,11 @@ struct ServerRequestRule {
     /// declare a `turn` option only when every reply is empty at each of them.
     #[serde(default)]
     grant_pointers: Vec<String>,
+    /// The values a `select_one` reply of this rule may select by: signed
+    /// data, so a reply can never select an element whose selecting value
+    /// the profile did not admit.
+    #[serde(default)]
+    admitted_option_kinds: Vec<String>,
     display: ValueTemplate,
 }
 
@@ -927,8 +982,15 @@ struct ApprovalResponses {
 #[serde(deny_unknown_fields)]
 struct ApprovalResponse {
     reply: ValueTemplate,
+    /// The fixed label. Where the reply is a `select_one` it is the label of
+    /// the declared fallback reply: that reply's own word.
     worker_option_label: String,
     worker_option_scope: WorkerOptionScope,
+    /// Where the reply is a `select_one`: the pointer, into the selected
+    /// element, of the worker's own name for that option. The label recorded
+    /// is that name whenever an element was selected.
+    #[serde(default)]
+    worker_option_label_pointer: Option<String>,
 }
 
 /// How far a worker option reaches. `once` answers this one request; `turn`
@@ -1021,6 +1083,105 @@ fn validate_turn_scope(rule: &ServerRequestRule) -> Result<()> {
 }
 
 const MAX_WORKER_OPTION_LABEL_BYTES: usize = 128;
+const MAX_ADMITTED_OPTION_KINDS: usize = 16;
+
+/// Whether a template holds a `select_one` anywhere.
+fn template_selects(template: &ValueTemplate) -> bool {
+    match template {
+        ValueTemplate::SelectOne { .. } => true,
+        ValueTemplate::Object { fields } => fields.values().any(template_selects),
+        ValueTemplate::Array { values } => values.iter().any(template_selects),
+        _ => false,
+    }
+}
+
+/// A `select_one` stands only at the top of a server-request reply. Every
+/// value its predicates compare against is one of the rule's signed admitted
+/// option kinds, so no reply can select an option kind the profile did not
+/// admit. A selecting reply names where the selected element keeps its own
+/// name, which is the label recorded for it.
+fn validate_select_one_rule(rule: &ServerRequestRule) -> Result<()> {
+    let kinds = &rule.admitted_option_kinds;
+    if kinds.len() > MAX_ADMITTED_OPTION_KINDS
+        || kinds.windows(2).any(|pair| pair[0] >= pair[1])
+        || kinds.iter().any(|kind| {
+            kind.is_empty()
+                || kind.len() > 64
+                || !kind
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        })
+    {
+        bail!("structured-session admitted option kinds must be bounded, sorted and unique");
+    }
+    if template_selects(&rule.display) {
+        bail!("structured-session select_one is admitted only as a server-request reply");
+    }
+    let mut selects = false;
+    for response in [
+        &rule.responses.accept,
+        &rule.responses.decline,
+        &rule.responses.expire,
+    ] {
+        let ValueTemplate::SelectOne {
+            array,
+            when,
+            then,
+            none_offered,
+        } = &response.reply
+        else {
+            if template_selects(&response.reply) {
+                bail!("structured-session select_one is admitted only at the top of a reply");
+            }
+            if response.worker_option_label_pointer.is_some() {
+                bail!("structured-session label pointer applies only to a select_one reply");
+            }
+            continue;
+        };
+        selects = true;
+        if !array.starts_with("/message/") || array.len() > 1024 {
+            bail!("structured-session select_one array must be a bounded pointer into the message");
+        }
+        if when.is_empty() || when.len() > 16 {
+            bail!("structured-session select_one needs one to sixteen predicates");
+        }
+        for predicate in when {
+            if !predicate.pointer.starts_with('/') || predicate.pointer.len() > 1024 {
+                bail!("structured-session select_one predicate pointer is invalid");
+            }
+            let kind = predicate.equals.as_str().ok_or_else(|| {
+                anyhow!("structured-session select_one predicate must name an option kind")
+            })?;
+            if !kinds.iter().any(|admitted| admitted == kind) {
+                bail!(
+                    "structured-session select_one names option kind `{kind}` outside the rule's \
+                     admitted option kinds"
+                );
+            }
+        }
+        if template_selects(then) || none_offered.as_deref().is_some_and(template_selects) {
+            bail!("structured-session select_one is admitted only at the top of a reply");
+        }
+        let pointer = response
+            .worker_option_label_pointer
+            .as_deref()
+            .ok_or_else(|| {
+                anyhow!(
+                    "structured-session select_one reply needs a label pointer: the label is the \
+                     selected option's own name"
+                )
+            })?;
+        if !pointer.starts_with('/') || pointer.len() > 1024 {
+            bail!("structured-session label pointer is invalid");
+        }
+    }
+    if !selects && !kinds.is_empty() {
+        bail!(
+            "structured-session admitted option kinds apply only to a rule with a select_one reply"
+        );
+    }
+    Ok(())
+}
 
 fn validate_worker_option_label(label: &str) -> Result<()> {
     if label.is_empty()
@@ -1073,6 +1234,48 @@ enum ValueTemplate {
         pointer: String,
         max_bytes: usize,
     },
+    /// One element of an array, chosen by predicates over each element:
+    /// `then` is evaluated against the one element that matches. No match
+    /// yields `none_offered` when the rule declares it and refuses
+    /// otherwise; more than one match always refuses. The operation knows
+    /// nothing of what the elements mean.
+    SelectOne {
+        array: String,
+        when: Vec<ValuePredicate>,
+        then: Box<ValueTemplate>,
+        #[serde(default)]
+        none_offered: Option<Box<ValueTemplate>>,
+    },
+}
+
+/// What a `select_one` found in its array.
+enum Selection<'a> {
+    One(&'a Value),
+    NoneOffered,
+}
+
+/// Find the one element of `array` (a pointer into `context`) every
+/// predicate holds for. Several matches refuse; no match is reported so the
+/// caller can apply the declared fallback or refuse.
+fn select_one<'a>(
+    array: &str,
+    when: &[ValuePredicate],
+    context: &'a Value,
+) -> Result<Selection<'a>> {
+    let elements = context
+        .pointer(array)
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("select_one array `{array}` is absent or not an array"))?;
+    let mut matches = elements
+        .iter()
+        .filter(|element| predicates_hold(when, element));
+    let Some(first) = matches.next() else {
+        return Ok(Selection::NoneOffered);
+    };
+    if matches.next().is_some() {
+        bail!("select_one over `{array}` matched more than one element");
+    }
+    Ok(Selection::One(first))
 }
 
 fn default_template_string_limit() -> usize {
@@ -1328,6 +1531,13 @@ fn validate_structured_session_profile(profile: &StructuredSessionProfile) -> Re
             );
         }
         validate_turn_edges(&notification.observations, true)?;
+        if notification
+            .expires_server_request
+            .as_deref()
+            .is_some_and(|pointer| !pointer.starts_with("/message/params/") || pointer.len() > 1024)
+        {
+            bail!("structured-session expired request pointer must read the message parameters");
+        }
         notification_methods.insert(notification.method.as_str());
     }
     // Rules and ignored entries for one method together: at most one of them
@@ -1385,9 +1595,25 @@ fn validate_structured_session_profile(profile: &StructuredSessionProfile) -> Re
             validate_worker_option_label(&response.worker_option_label)?;
         }
         validate_turn_scope(request)?;
+        validate_select_one_rule(request)?;
         if !request_methods.insert(request.method.as_str()) {
             bail!("structured-session profile contains a duplicate server-request method");
         }
+    }
+    let selects_outside_replies = profile.notifications.iter().any(|rule| {
+        template_selects(&rule.payload)
+            || rule
+                .observations
+                .iter()
+                .any(|observation| template_selects(&observation.value))
+    }) || profile.routes.iter().any(|route| {
+        route
+            .observations
+            .iter()
+            .any(|observation| template_selects(&observation.value))
+    });
+    if selects_outside_replies {
+        bail!("structured-session select_one is admitted only as a server-request reply");
     }
     for ignored in &profile.ignored_notifications {
         identifier(
@@ -1405,11 +1631,13 @@ fn validate_structured_session_profile(profile: &StructuredSessionProfile) -> Re
                 &current.request_field,
             )?;
             if current.request_field.contains('/')
-                || ![
-                    ryeos_engine::structured_session_profile::BRIDGE_TURN_ID_POINTER,
-                    ryeos_engine::structured_session_profile::BRIDGE_UPSTREAM_TURN_ID_POINTER,
-                ]
-                .contains(&current.send.as_str())
+                || current.send.as_deref().is_some_and(|send| {
+                    ![
+                        ryeos_engine::structured_session_profile::BRIDGE_TURN_ID_POINTER,
+                        ryeos_engine::structured_session_profile::BRIDGE_UPSTREAM_TURN_ID_POINTER,
+                    ]
+                    .contains(&send)
+                })
             {
                 bail!("structured-session current-turn field sends no bridge turn id");
             }
@@ -1857,6 +2085,13 @@ fn run(lifecycle: &mut BridgeLifecycle) -> Result<()> {
             external_delivery,
             &retained_files,
         )?;
+    // A captured workload (a bundle's own binary) runs only as the bytes
+    // admission captured; their digest is what the workload is told it is.
+    let workload_capture_digest = measure_captured_workload(
+        &external_realizations,
+        &profile.workload_realization_id,
+        &executable,
+    )?;
     let executable_search = optional_env("RYEOS_EXECUTABLE_SEARCH")?;
     let (executable_path, mut inherited_descriptors) =
         resolve_pinned_executable_search_with_delivery(
@@ -1879,6 +2114,13 @@ fn run(lifecycle: &mut BridgeLifecycle) -> Result<()> {
         )?;
     inherited_descriptors.append(&mut environment_descriptors);
     inherited_descriptors.append(&mut workload_handles);
+    if let Some(digest) = &workload_capture_digest
+        && session_process_environment
+            .insert(WORKLOAD_CAPTURE_DIGEST_ENV.to_owned(), digest.clone())
+            .is_some()
+    {
+        bail!("admitted session inputs collide with the workload capture digest");
+    }
     if std::env::var_os(ryeos_runtime::workload_client::WORKLOAD_CLIENT_CHANNEL_ENV).is_some() {
         let workload_client = profile.workload_client.as_ref().ok_or_else(|| {
             anyhow!("workload-client channel was supplied to a profile that did not admit it")
@@ -1986,6 +2228,7 @@ fn run(lifecycle: &mut BridgeLifecycle) -> Result<()> {
     // threads retain the listener and protected channel; this guard documents
     // that their endpoint is scoped to this bridge boot.
     app.workload_channel = lifecycle.broker.as_ref().map(|broker| broker.channel());
+    app.workload_capture_digest = workload_capture_digest;
     if let Err(error) = app.initialize() {
         // Upstream stderr can contain credentials and must stay private.
         // Report only the exact child's OS status, never its output. This is
@@ -2564,6 +2807,48 @@ fn resolve_pinned_executable(
         ryeos_state::objects::ExternalRealizationDelivery::FixedNamespace,
         &RetainedRealizationFiles::default(),
     )
+}
+
+/// Environment slot through which a captured workload learns the digest of
+/// its own executed bytes.
+const WORKLOAD_CAPTURE_DIGEST_ENV: &str = "RYEOS_WORKLOAD_CAPTURE_DIGEST";
+
+/// The sha256 of a captured workload's executed bytes, read from the exact
+/// file the workload will run and proved equal to the admitted capture: the
+/// single-file manifest those bytes make must be the realization's manifest.
+/// `None` when the workload is not a captured single file.
+fn measure_captured_workload(
+    sealed_realizations: &str,
+    realization_id: &str,
+    executable: &std::path::Path,
+) -> Result<Option<String>> {
+    let realizations = ryeos_state::objects::ExternalContentRealizationSet::from_value(
+        &serde_json::from_str(sealed_realizations)
+            .context("decode sealed external realizations")?,
+    )?;
+    let realization = realizations
+        .iter()
+        .find(|realization| realization.id == realization_id)
+        .ok_or_else(|| anyhow!("workload realization is not present in the admitted set"))?;
+    if realization.mode != ryeos_state::objects::ExternalContentMode::Captured
+        || realization.kind != ryeos_state::objects::ExternalContentKind::File
+        || realization.entry_count != 1
+    {
+        return Ok(None);
+    }
+    let file = std::fs::File::open(executable).context("open the captured workload executable")?;
+    let size = file
+        .metadata()
+        .context("inspect the captured workload executable")?
+        .len();
+    let (digest, _) = lillux::secure_fs::digest_open_regular_file_stable_exact(&file, size)?;
+    let manifest = ryeos_state::external_content::single_file_manifest_from_verified_blob(
+        &digest, size, 0o755,
+    )?;
+    if ryeos_state::external_content_manifest_digest(&manifest)? != realization.manifest_hash {
+        bail!("the workload's executed bytes are not its admitted capture");
+    }
+    Ok(Some(digest))
 }
 
 fn resolve_pinned_executable_with_delivery(
@@ -3498,6 +3783,8 @@ impl StructuredWorkload {
             schemas,
             outstanding: HashSet::new(),
             response_bytes: 0,
+            workload_capture_digest: None,
+            relayed: false,
         })
     }
 
@@ -3529,8 +3816,63 @@ impl StructuredWorkload {
             if let Some(pinned) = step.expected_server_version.as_deref() {
                 check_server_version(pinned, result.get("result").unwrap_or(&Value::Null))?;
             }
+            if !self.relayed
+                && let Some(testimony) = result.get("testimony")
+            {
+                // The workload relays another program's protocol. Its
+                // testimony was checked against the capture digest when the
+                // response arrived; the session start names that digest.
+                self.relayed = true;
+                let relay = result
+                    .pointer("/result/relay")
+                    .filter(|relay| relay.is_object())
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                validate_template_value(&relay, 16 * 1024)?;
+                self.push_event(json!({
+                    "event_type":"relay.attested",
+                    "payload":{
+                        "adapter_digest":self.workload_capture_digest,
+                        "testimony":testimony,
+                        "relay":relay,
+                    }
+                }))?;
+            }
         }
         Ok(())
+    }
+
+    /// Take the relay testimony off a workload message and check it: its
+    /// kind is the relayed worker's or the adapter's own, and its digest is
+    /// the capture digest of the executed bytes. Once the session is relayed,
+    /// a message without testimony is refused.
+    fn take_testimony(&self, message: &mut Value) -> Result<Option<Value>> {
+        let Some(testimony) = message
+            .as_object_mut()
+            .and_then(|object| object.remove("testimony"))
+        else {
+            if self.relayed {
+                bail!("a relayed workload message carries no testimony");
+            }
+            return Ok(None);
+        };
+        let digest = self.workload_capture_digest.as_deref().ok_or_else(|| {
+            anyhow!("relay testimony from a workload that is not a captured executable")
+        })?;
+        let object = testimony
+            .as_object()
+            .filter(|object| object.len() == 2)
+            .ok_or_else(|| anyhow!("relay testimony is not exactly a kind and a digest"))?;
+        if !matches!(
+            object.get("kind").and_then(Value::as_str),
+            Some(RELAY_TESTIMONY_WORKER_ASSERTED | RELAY_TESTIMONY_ADAPTER_GENERATED)
+        ) {
+            bail!("relay testimony kind is not admitted");
+        }
+        if object.get("adapter_digest").and_then(Value::as_str) != Some(digest) {
+            bail!("relay testimony names a digest other than the captured executable's");
+        }
+        Ok(Some(testimony))
     }
 
     fn handle(&mut self, body: Value, workspace: &str) -> Result<Value> {
@@ -4021,6 +4363,11 @@ impl StructuredWorkload {
             bail!("approval with a filesystem, network, or policy delta cannot be accepted");
         }
         self.deliver_server_request_response(request_id, &rule, &reply)?;
+        if self.relayed {
+            // The reply reached the worker only through the adapter: the
+            // delivery names the capture digest of the bytes that relayed it.
+            return Ok(json!({"resolved":true,"relayed_by":self.workload_capture_digest}));
+        }
         Ok(json!({"resolved":true}))
     }
 
@@ -4032,6 +4379,16 @@ impl StructuredWorkload {
             .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
         for id in expired {
+            self.expire_server_request(id)?;
+        }
+        Ok(())
+    }
+
+    /// End one pending server request through the approval expiry: deliver
+    /// its fixed `expire` reply, record `approval.expired`, and keep the id so
+    /// a later decision is answered `expired`.
+    fn expire_server_request(&mut self, id: String) -> Result<()> {
+        {
             let PendingServerRequest {
                 message: pending,
                 bridge,
@@ -4342,7 +4699,8 @@ impl StructuredWorkload {
         routed
     }
 
-    fn route_message(&mut self, message: Value) -> Result<()> {
+    fn route_message(&mut self, mut message: Value) -> Result<()> {
+        let testimony = self.take_testimony(&mut message)?;
         let object = message
             .as_object()
             .ok_or_else(|| anyhow!("structured workload emitted a non-object message"))?;
@@ -4430,29 +4788,40 @@ impl StructuredWorkload {
                     .ok_or_else(|| {
                         anyhow!("server request has no bounded operation correlation")
                     })?;
+                let mut payload = json!({
+                    "request_id":id,
+                    // The upstream method the rule matched. The daemon
+                    // derives the class and the deny-only fact from the
+                    // frozen profile's rule for this method.
+                    "method":rule.method,
+                    "operation_class":rule.operation_class,
+                    "upstream_session_id":upstream_session_id,
+                    "operation_id":operation_id,
+                    "accept_allowed":accept_allowed,
+                    "request_digest":request_digest,
+                    "replies":reply_summary,
+                    "option_set_digest":option_set_digest,
+                    "display":display
+                });
+                if let Some(testimony) = testimony {
+                    payload["testimony"] = testimony;
+                    payload["testimony_note"] = json!(RELAYED_APPROVAL_NOTE);
+                }
                 self.push_event(json!({
                     "event_type":"approval.requested",
-                    "payload":{
-                        "request_id":id,
-                        // The upstream method the rule matched. The daemon
-                        // derives the class and the deny-only fact from the
-                        // frozen profile's rule for this method.
-                        "method":rule.method,
-                        "operation_class":rule.operation_class,
-                        "upstream_session_id":upstream_session_id,
-                        "operation_id":operation_id,
-                        "accept_allowed":accept_allowed,
-                        "request_digest":request_digest,
-                        "replies":reply_summary,
-                        "option_set_digest":option_set_digest,
-                        "display":display
-                    }
+                    "payload":payload
                 }))
             }
             (Some(id), None) => {
                 let key = canonical_id(id)?;
                 if !self.outstanding.remove(&key) {
                     bail!("structured-session workload emitted an unsolicited response id");
+                }
+                // A relayed response keeps its testimony: the route result
+                // and the initialize handshake read it from there.
+                let mut message = message;
+                if let Some(testimony) = testimony {
+                    message["testimony"] = testimony;
                 }
                 let bytes = serde_json::to_vec(&message)?.len();
                 self.response_bytes = self
@@ -4507,8 +4876,14 @@ impl StructuredWorkload {
                         bail!("notification does not target the bound upstream session");
                     }
                 }
-                let payload = evaluate_template(&rule.payload, &context)?;
+                let mut payload = evaluate_template(&rule.payload, &context)?;
                 self.check_upstream_turn_id(&payload)?;
+                if let Some(testimony) = testimony {
+                    let object = payload.as_object_mut().ok_or_else(|| {
+                        anyhow!("a relayed notification's payload must be an object")
+                    })?;
+                    object.insert("testimony".to_owned(), testimony);
+                }
                 let mut observations = evaluate_observations(&rule.observations, &context)?;
                 if self
                     .active_progress_notifications
@@ -4536,6 +4911,18 @@ impl StructuredWorkload {
                     self.ceremony_active = false;
                 }
                 self.push_event(notification_event(&rule, payload, observations))?;
+                if let Some(pointer) = &rule.expires_server_request {
+                    // A request the workload says it already answered ends
+                    // as expired. One no longer pending was decided or
+                    // expired already, so nothing more happens to it.
+                    let request_id = context
+                        .pointer(pointer)
+                        .ok_or_else(|| anyhow!("the expired request id is absent"))?;
+                    let key = canonical_id(request_id)?;
+                    if self.server_requests.contains_key(&key) {
+                        self.expire_server_request(key)?;
+                    }
+                }
                 let unstarted = rule.ends_unstarted_turn
                     && self
                         .held_turn
@@ -4933,8 +5320,11 @@ fn bind_current_turn(rule: &CurrentTurnRule, bridge: &Value, params: &mut Value)
     if !names_held {
         return not_current("the request does not name the turn the bridge holds");
     }
-    let Some(sent) = rule
-        .send
+    let Some(send) = rule.send.as_deref() else {
+        object.remove(&rule.request_field);
+        return Ok(());
+    };
+    let Some(sent) = send
         .strip_prefix("/bridge")
         .and_then(|pointer| bridge.pointer(pointer))
         .filter(|value| value.is_string())
@@ -5253,6 +5643,18 @@ fn evaluate_template(template: &ValueTemplate, context: &Value) -> Result<Value>
             }
             Ok(Value::String(encoded))
         }
+        ValueTemplate::SelectOne {
+            array,
+            when,
+            then,
+            none_offered,
+        } => match (select_one(array, when, context)?, none_offered) {
+            (Selection::One(element), _) => evaluate_template(then, element),
+            (Selection::NoneOffered, Some(fallback)) => evaluate_template(fallback, context),
+            (Selection::NoneOffered, None) => {
+                bail!("select_one over `{array}` matched no element and declares no fallback")
+            }
+        },
     }
 }
 
@@ -7188,6 +7590,17 @@ mod tests {
         root: &tempfile::TempDir,
         bodies: Vec<Value>,
     ) -> (Value, Vec<WorkloadCommandResult>, StructuredWorkload) {
+        run_approval_controls_with(root, bodies, gating_approval_profile(), None)
+    }
+
+    /// The gating fixture's run with any profile; `relay` makes the session a
+    /// relayed one whose workload's capture digest is the given digest.
+    fn run_approval_controls_with(
+        root: &tempfile::TempDir,
+        bodies: Vec<Value>,
+        profile: StructuredSessionProfile,
+        relay: Option<String>,
+    ) -> (Value, Vec<WorkloadCommandResult>, StructuredWorkload) {
         let workload_home = root.path().join("home");
         std::fs::create_dir(&workload_home).unwrap();
         let events = Arc::new(Mutex::new(EventQueue::default()));
@@ -7222,10 +7635,14 @@ mod tests {
             "/bin/sh",
             root.path().to_str().unwrap(),
             workload_home.to_str().unwrap(),
-            gating_approval_profile(),
+            profile,
             "session".to_owned(),
             HashSet::from([RouteEffectClass::SessionMutation]),
-            gating_approval_schemas(),
+            {
+                let mut schemas = gating_approval_schemas();
+                schemas.insert("any.json".to_owned(), json!({"type":"object"}));
+                schemas
+            },
             events,
             controls,
             result_sender,
@@ -7236,6 +7653,10 @@ mod tests {
         )
         .unwrap();
         workload.bound_session_id = Some("session-one".to_owned());
+        if let Some(digest) = relay {
+            workload.workload_capture_digest = Some(digest);
+            workload.relayed = true;
+        }
         let result = workload
             .handle(
                 json!({"route_id":"operation.run","payload":{}}),
@@ -8463,6 +8884,7 @@ server.serve_forever()
             reply: ValueTemplate::Literal { value: Value::Null },
             worker_option_label: label.to_owned(),
             worker_option_scope: WorkerOptionScope::Once,
+            worker_option_label_pointer: None,
         };
         ApprovalResponses {
             accept: response("accept"),
@@ -8486,6 +8908,7 @@ server.serve_forever()
             permission_delta_fields: Vec::new(),
             reply_http_path: None,
             grant_pointers: Vec::new(),
+            admitted_option_kinds: Vec::new(),
             required_review_fields: vec!["/message/params/command".to_owned()],
             display: ValueTemplate::Literal { value: Value::Null },
         };
@@ -8517,6 +8940,7 @@ server.serve_forever()
             permission_delta_fields: Vec::new(),
             reply_http_path: None,
             grant_pointers: Vec::new(),
+            admitted_option_kinds: Vec::new(),
             required_review_fields: Vec::new(),
             display: ValueTemplate::Literal { value: Value::Null },
         };
@@ -10475,5 +10899,534 @@ server.serve_forever()
         close_session_turn(&fixture.workload.held_turn, &fixture.events, &Ok(()));
         assert_eq!(fixture.events_of("turn.failed").len(), 3);
         fixture.finish();
+    }
+
+    /// A permission rule shaped like the ACP profile's: accept selects the
+    /// offered `allow_once`, decline the offered `reject_once` or, when none
+    /// is offered, the literal `cancelled`; expire is `cancelled`.
+    fn select_one_permission_rule() -> ServerRequestRule {
+        let select = |kind: &str| {
+            json!({
+                "op":"select_one",
+                "array":"/message/params/options",
+                "when":[{"pointer":"/kind","equals":kind}],
+                "then":{"op":"object","fields":{"outcome":{"op":"object","fields":{
+                    "outcome":{"op":"literal","value":"selected"},
+                    "optionId":{"op":"pointer","pointer":"/optionId","max_string_bytes":256}
+                }}}}
+            })
+        };
+        let mut decline = select("reject_once");
+        decline["none_offered"] =
+            json!({"op":"literal","value":{"outcome":{"outcome":"cancelled"}}});
+        serde_json::from_value(json!({
+            "method":"session/request_permission",
+            "schema":"approval.json",
+            "operation_class":"command",
+            "correlation":{
+                "upstream_session_pointer":"/message/params/sessionId",
+                "operation_pointer":"/message/params/toolCall/toolCallId"
+            },
+            "admitted_option_kinds":["allow_once","reject_once"],
+            "responses":{
+                "accept":{
+                    "reply":select("allow_once"),
+                    "worker_option_label":"allow_once",
+                    "worker_option_label_pointer":"/name",
+                    "worker_option_scope":"once"
+                },
+                "decline":{
+                    "reply":decline,
+                    "worker_option_label":"cancelled",
+                    "worker_option_label_pointer":"/name",
+                    "worker_option_scope":"once"
+                },
+                "expire":{
+                    "reply":{"op":"literal","value":{"outcome":{"outcome":"cancelled"}}},
+                    "worker_option_label":"cancelled",
+                    "worker_option_scope":"once"
+                }
+            },
+            "deny_only":false,
+            "permission_delta_fields":[],
+            "display":{"op":"literal","value":{}}
+        }))
+        .unwrap()
+    }
+
+    fn permission_context(options: Value) -> Value {
+        json!({"message":{
+            "id":4,
+            "method":"session/request_permission",
+            "params":{"sessionId":"s1","toolCall":{"toolCallId":"t1"},"options":options}
+        }})
+    }
+
+    #[test]
+    fn select_one_picks_the_one_matching_element_and_refuses_none_or_several() {
+        let template: ValueTemplate = serde_json::from_value(json!({
+            "op":"select_one",
+            "array":"/items",
+            "when":[{"pointer":"/k","equals":"a"}],
+            "then":{"op":"pointer","pointer":"/v"}
+        }))
+        .unwrap();
+        let one = json!({"items":[{"k":"a","v":1},{"k":"b","v":2}]});
+        assert_eq!(evaluate_template(&template, &one).unwrap(), json!(1));
+        let none = json!({"items":[{"k":"b","v":2}]});
+        assert!(evaluate_template(&template, &none).is_err());
+        let several = json!({"items":[{"k":"a","v":1},{"k":"a","v":3}]});
+        assert!(evaluate_template(&template, &several).is_err());
+        assert!(evaluate_template(&template, &json!({"items":{}})).is_err());
+        // A declared fallback answers no match, never several.
+        let mut with_fallback: Value = serde_json::from_str(
+            r#"{"op":"select_one","array":"/items","when":[{"pointer":"/k","equals":"a"}],
+                "then":{"op":"pointer","pointer":"/v"},"none_offered":{"op":"literal","value":0}}"#,
+        )
+        .unwrap();
+        let fallback: ValueTemplate = serde_json::from_value(with_fallback.clone()).unwrap();
+        assert_eq!(evaluate_template(&fallback, &none).unwrap(), json!(0));
+        assert!(evaluate_template(&fallback, &several).is_err());
+        with_fallback["unknown"] = json!(true);
+        assert!(serde_json::from_value::<ValueTemplate>(with_fallback).is_err());
+    }
+
+    #[test]
+    fn select_one_stands_only_at_the_top_of_a_reply_and_names_a_label_pointer() {
+        validate_select_one_rule(&select_one_permission_rule()).unwrap();
+        let mut nested = select_one_permission_rule();
+        let reply = nested.responses.accept.reply.clone();
+        nested.responses.accept.reply = ValueTemplate::Object {
+            fields: BTreeMap::from([("outcome".to_owned(), reply)]),
+        };
+        assert!(validate_select_one_rule(&nested).is_err());
+        let mut unlabeled = select_one_permission_rule();
+        unlabeled.responses.accept.worker_option_label_pointer = None;
+        assert!(validate_select_one_rule(&unlabeled).is_err());
+        let mut stray_pointer = select_one_permission_rule();
+        stray_pointer.responses.expire.worker_option_label_pointer = Some("/name".to_owned());
+        assert!(validate_select_one_rule(&stray_pointer).is_err());
+        let mut unsorted = select_one_permission_rule();
+        unsorted.admitted_option_kinds = vec!["reject_once".to_owned(), "allow_once".to_owned()];
+        assert!(validate_select_one_rule(&unsorted).is_err());
+        let mut in_display = select_one_permission_rule();
+        in_display.display = select_one_permission_rule().responses.accept.reply;
+        assert!(validate_select_one_rule(&in_display).is_err());
+    }
+
+    #[test]
+    fn an_always_option_is_never_selected_and_a_missing_once_option_refuses_typed() {
+        let rule = select_one_permission_rule();
+        // A rule whose reply would select an always kind is refused at load:
+        // that kind is outside the signed admitted option kinds.
+        for always in ["allow_always", "reject_always"] {
+            let mut refused = rule.clone();
+            let ValueTemplate::SelectOne { when, .. } = &mut refused.responses.accept.reply else {
+                unreachable!()
+            };
+            when[0].equals = json!(always);
+            let error = validate_select_one_rule(&refused).unwrap_err();
+            assert!(error.to_string().contains(always), "{error:#}");
+        }
+        // Offered both once kinds and both always kinds, the replies select
+        // only the once kinds, each labelled with its own name.
+        let offered = permission_context(json!([
+            {"optionId":"aa","kind":"allow_always","name":"Always allow"},
+            {"optionId":"a","kind":"allow_once","name":"Allow once"},
+            {"optionId":"r","kind":"reject_once","name":"Reject"},
+            {"optionId":"ra","kind":"reject_always","name":"Always reject"}
+        ]));
+        let replies = FixedApprovalReplies::at_arrival(&rule, &offered).unwrap();
+        assert_eq!(
+            replies.accept.reply,
+            json!({"outcome":{"outcome":"selected","optionId":"a"}})
+        );
+        assert_eq!(replies.accept.worker_option_label, "Allow once");
+        assert_eq!(
+            replies.decline.reply,
+            json!({"outcome":{"outcome":"selected","optionId":"r"}})
+        );
+        assert_eq!(replies.decline.worker_option_label, "Reject");
+        // No reject_once offered: decline falls back to `cancelled`, labelled
+        // with that reply's own word.
+        let no_reject = permission_context(json!([
+            {"optionId":"a","kind":"allow_once","name":"Allow once"},
+            {"optionId":"ra","kind":"reject_always","name":"Always reject"}
+        ]));
+        let replies = FixedApprovalReplies::at_arrival(&rule, &no_reject).unwrap();
+        assert_eq!(
+            replies.decline.reply,
+            json!({"outcome":{"outcome":"cancelled"}})
+        );
+        assert_eq!(replies.decline.worker_option_label, "cancelled");
+        // No allow_once offered: accept declares no fallback, so the request
+        // cannot be fixed at arrival. Only always options never make one.
+        let only_always = permission_context(json!([
+            {"optionId":"aa","kind":"allow_always","name":"Always allow"},
+            {"optionId":"r","kind":"reject_once","name":"Reject"}
+        ]));
+        assert!(FixedApprovalReplies::at_arrival(&rule, &only_always).is_err());
+        // Two allow_once options are ambiguous and refuse the same way.
+        let twice = permission_context(json!([
+            {"optionId":"a","kind":"allow_once","name":"Allow"},
+            {"optionId":"b","kind":"allow_once","name":"Allow too"}
+        ]));
+        assert!(FixedApprovalReplies::at_arrival(&rule, &twice).is_err());
+        // Arrival maps the failure to the typed refusal.
+        let error = anyhow::Error::new(RefusalClass::ApprovalReplyUnevaluableAtArrival);
+        assert_eq!(
+            refusal_class(&error),
+            "approval_reply_unevaluable_at_arrival"
+        );
+    }
+
+    #[test]
+    fn a_delivered_reply_records_the_relaying_adapter_digest() {
+        let digest = "c".repeat(64);
+        let testimony =
+            format!(r#""testimony":{{"kind":"worker_asserted","adapter_digest":"{digest}"}}"#);
+        let mut profile = gating_approval_profile();
+        profile.workload_args = vec![
+            "-c".to_owned(),
+            format!(
+                "IFS= read -r request; printf '%s\\n' '{{\"id\":\"approval-one\",\"method\":\"approval/request\",\"params\":{{\"session\":\"session-one\",\"operation\":\"operation-one\",\"command\":\"true\"}},{testimony}}}'; IFS= read -r decision; printf '%s\\n' '{{\"id\":1,\"result\":{{\"ok\":true}},{testimony}}}'"
+            ),
+        ];
+        let root = tempfile::tempdir().unwrap();
+        let control = gating_control("accept", "reservation-0", &gating_claim("accept"));
+        let (result, outcomes, workload) =
+            run_approval_controls_with(&root, vec![control], profile, Some(digest.clone()));
+        assert_eq!(result["response"]["result"], json!({"ok":true}));
+        let [(_, accepted)] = <[_; 1]>::try_from(outcomes).unwrap();
+        let WorkloadCommandOutput::Final(accepted) = accepted.unwrap() else {
+            panic!("expected final control result")
+        };
+        assert_eq!(accepted, json!({"resolved":true,"relayed_by":digest}));
+        let events = workload.events.lock().unwrap();
+        let requested = events
+            .events
+            .iter()
+            .find(|event| event["event_type"] == "approval.requested")
+            .unwrap();
+        assert_eq!(
+            requested["payload"]["testimony"],
+            json!({"kind":"worker_asserted","adapter_digest":digest})
+        );
+        assert_eq!(
+            requested["payload"]["testimony_note"],
+            RELAYED_APPROVAL_NOTE
+        );
+    }
+
+    #[test]
+    fn relay_testimony_must_name_the_capture_digest_once_relayed() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, _, mut workload) = run_gating_approval_decisions(&root, &["accept"]);
+        let digest = "d".repeat(64);
+        let message = |testimony: Value| json!({"method":"note","params":{},"testimony":testimony});
+        // No capture digest: testimony is refused.
+        assert!(
+            workload
+                .take_testimony(&mut message(
+                    json!({"kind":"worker_asserted","adapter_digest":digest})
+                ))
+                .is_err()
+        );
+        workload.workload_capture_digest = Some(digest.clone());
+        let mut good = message(json!({"kind":"adapter_generated","adapter_digest":digest}));
+        assert!(workload.take_testimony(&mut good).unwrap().is_some());
+        assert!(good.get("testimony").is_none());
+        for refused in [
+            json!({"kind":"worker_asserted","adapter_digest":"e".repeat(64)}),
+            json!({"kind":"tool_asserted","adapter_digest":digest}),
+            json!({"kind":"worker_asserted","adapter_digest":digest,"extra":1}),
+        ] {
+            assert!(
+                workload
+                    .take_testimony(&mut message(refused.clone()))
+                    .is_err(),
+                "{refused}"
+            );
+        }
+        workload.relayed = true;
+        assert!(
+            workload
+                .take_testimony(&mut json!({"method":"note"}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_workload_capture_digest_is_measured_against_the_admitted_capture() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("adapter");
+        let bytes = b"captured adapter bytes";
+        std::fs::write(&executable, bytes).unwrap();
+        let digest = lillux::sha256_hex(bytes);
+        let manifest = ryeos_state::external_content::single_file_manifest_from_verified_blob(
+            &digest,
+            bytes.len() as u64,
+            0o755,
+        )
+        .unwrap();
+        let sealed = |mode: &str, manifest_hash: String| {
+            serde_json::to_string(&json!([{
+                "id":"adapter",
+                "kind":"file",
+                "mode":mode,
+                "manifest_hash":manifest_hash,
+                "entry_count":1,
+                "total_bytes":bytes.len(),
+                "mount_root":"execution_runtime",
+                "mount":"adapter"
+            }]))
+            .unwrap()
+        };
+        let admitted = ryeos_state::external_content_manifest_digest(&manifest).unwrap();
+        assert_eq!(
+            measure_captured_workload(
+                &sealed("captured", admitted.clone()),
+                "adapter",
+                &executable
+            )
+            .unwrap(),
+            Some(digest)
+        );
+        // A pinned workload is not a captured one: nothing is handed down.
+        assert_eq!(
+            measure_captured_workload(&sealed("pinned", admitted.clone()), "adapter", &executable)
+                .unwrap(),
+            None
+        );
+        // Other bytes than the capture are refused, whatever they claim.
+        std::fs::write(&executable, b"swapped adapter bytes!").unwrap();
+        assert!(
+            measure_captured_workload(&sealed("captured", admitted), "adapter", &executable)
+                .is_err()
+        );
+    }
+
+    fn acp_fixture_profile_path() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../acp-adapter/tests/fixtures/acp-profile/structured-session.profile.json")
+    }
+
+    #[test]
+    fn the_acp_test_profile_loads_under_the_bridge_grammar() {
+        let path = acp_fixture_profile_path();
+        let profile: StructuredSessionProfile =
+            serde_json::from_slice(&std::fs::read(&path).unwrap())
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        validate_structured_session_profile(&profile)
+            .unwrap_or_else(|error| panic!("{}: {error:#}", path.display()));
+        assert!(profile.routes.iter().any(|route| route.turn_start));
+        let cancel = profile
+            .routes
+            .iter()
+            .find(|route| route.id == "session.cancel")
+            .unwrap();
+        let current = cancel.current_turn.as_ref().unwrap();
+        assert_eq!(current.request_field, "turnId");
+        assert!(current.send.is_none());
+        let answered = profile
+            .notifications
+            .iter()
+            .find(|rule| rule.method == "acp.adapter_answered")
+            .unwrap();
+        assert_eq!(
+            answered.expires_server_request.as_deref(),
+            Some("/message/params/requestId")
+        );
+        // Both turn ends are rules: the first generation's on the prompt
+        // route's response, the second's on the idle state notification.
+        let prompt = profile
+            .routes
+            .iter()
+            .find(|route| route.id == "session.prompt")
+            .unwrap();
+        assert!(prompt.observations.len() > 1);
+        assert!(
+            profile
+                .notifications
+                .iter()
+                .any(|rule| rule.event_type == "turn.completed" && rule.observations.len() == 1)
+        );
+    }
+
+    #[test]
+    fn a_cancel_must_name_the_current_minted_turn() {
+        let mut value = turn_profile_value(
+            r#"IFS= read -r a; printf '%s\n' '{"id":1,"result":{}}'; IFS= read -r b; case "$b" in *turnId*) printf '%s\n' '{"id":2,"result":{"stripped":false}}';; *) printf '%s\n' '{"id":2,"result":{"stripped":true}}';; esac; IFS= read -r c"#,
+        );
+        for route in value["routes"].as_array_mut().unwrap() {
+            if route["id"] == "turn.interrupt" {
+                route["current_turn"] = json!({"request_field":"turnId"});
+            }
+        }
+        let profile: StructuredSessionProfile = serde_json::from_value(value).unwrap();
+        validate_structured_session_profile(&profile).unwrap();
+        let mut fixture = TurnFixture::start(
+            profile,
+            HashMap::from([("any.json".to_owned(), json!({"type":"object"}))]),
+        );
+        let workspace = fixture.root.path().to_str().unwrap().to_owned();
+        let cancel =
+            |turn_id: &str| json!({"route_id":"turn.interrupt","payload":{"turnId":turn_id}});
+        // No turn runs: any id is refused before anything reaches the worker.
+        let refused = fixture
+            .workload
+            .handle(cancel(&mint_turn_id()), &workspace)
+            .unwrap_err();
+        assert_eq!(refusal_class(&refused), "turn_id_not_current");
+        fixture.start_turn().unwrap();
+        let minted = fixture.held_turn().unwrap();
+        // Another minted id, or none at all, is refused.
+        let refused = fixture
+            .workload
+            .handle(cancel(&mint_turn_id()), &workspace)
+            .unwrap_err();
+        assert_eq!(refusal_class(&refused), "turn_id_not_current");
+        let refused = fixture
+            .workload
+            .handle(
+                json!({"route_id":"turn.interrupt","payload":{}}),
+                &workspace,
+            )
+            .unwrap_err();
+        assert_eq!(refusal_class(&refused), "turn_id_not_current");
+        // The current minted id binds the cancel and is not sent upstream.
+        let sent = fixture
+            .workload
+            .handle(cancel(&minted), &workspace)
+            .unwrap();
+        assert_eq!(sent["response"]["result"]["stripped"], true);
+        fixture.finish();
+    }
+
+    #[test]
+    fn every_notification_from_an_adapter_carries_its_testimony_and_the_session_start_names_the_capture_digest()
+     {
+        let digest = "e".repeat(64);
+        let testimony = format!(r#"{{"kind":"worker_asserted","adapter_digest":"{digest}"}}"#);
+        let script = format!(
+            r#"IFS= read -r i; printf '%s\n' '{{"id":1,"result":{{"relay":{{"generation":"v1","toolExecutableSha256":"{tool}"}}}},"testimony":{testimony}}}'; IFS= read -r a; printf '%s\n' '{{"method":"session/update","params":{{"update":{{"kind":"chunk"}}}},"testimony":{testimony}}}' '{{"id":2,"result":{{}},"testimony":{testimony}}}'; IFS= read -r c"#,
+            tool = "f".repeat(64),
+        );
+        let mut value = turn_profile_value(&script);
+        value["initialization"] = json!([{
+            "method":"initialize",
+            "effect_class":"pure_read",
+            "params":{},
+            "response_schema":"any.json",
+            "notification":null
+        }]);
+        let profile: StructuredSessionProfile = serde_json::from_value(value).unwrap();
+        validate_structured_session_profile(&profile).unwrap();
+        let mut fixture = TurnFixture::start(
+            profile,
+            HashMap::from([("any.json".to_owned(), json!({"type":"object"}))]),
+        );
+        fixture.workload.workload_capture_digest = Some(digest.clone());
+        fixture.workload.initialize().unwrap();
+        assert!(fixture.workload.relayed);
+        // The session start names the capture digest and the adapter's own
+        // facts about the tool it started.
+        let attested = fixture.events_of("relay.attested");
+        assert_eq!(attested.len(), 1);
+        assert_eq!(attested[0]["payload"]["adapter_digest"], digest.as_str());
+        assert_eq!(
+            attested[0]["payload"]["testimony"],
+            json!({"kind":"worker_asserted","adapter_digest":digest})
+        );
+        assert_eq!(attested[0]["payload"]["relay"]["generation"], "v1");
+        fixture.start_turn().unwrap();
+        let chunks = fixture.events_of("update.chunk");
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(
+            chunks[0]["payload"]["testimony"],
+            json!({"kind":"worker_asserted","adapter_digest":digest})
+        );
+        // Once relayed, a notification without testimony is refused.
+        assert!(
+            fixture
+                .workload
+                .route(json!({"method":"session/update","params":{"update":{"kind":"plan"}}}))
+                .is_err()
+        );
+        assert!(fixture.events_of("update.plan").is_empty());
+        fixture.finish();
+    }
+
+    #[test]
+    fn a_permission_pending_at_cancel_ends_as_expired_not_declined() {
+        let request = json!({
+            "id":"approval-one",
+            "method":"approval/request",
+            "params":{"session":"session-one","operation":"operation-one","command":"true"}
+        });
+        let mut profile = gating_approval_profile();
+        // The adapter answered the pending request itself when the turn was
+        // cancelled, and says so; the request's expire reply is `cancelled`.
+        profile.server_requests[0].responses.expire = serde_json::from_value(json!({
+            "reply":{"op":"literal","value":{"decision":"cancelled"}},
+            "worker_option_label":"cancelled",
+            "worker_option_scope":"once"
+        }))
+        .unwrap();
+        profile.notifications = vec![
+            serde_json::from_value(json!({
+                "method":"acp.adapter_answered",
+                "schema":"any.json",
+                "event_type":"acp.adapter_answered",
+                "durable":true,
+                "payload":{"op":"object","fields":{
+                    "request_id":{"op":"pointer","pointer":"/message/params/requestId"}
+                }},
+                "observations":[],
+                "expires_server_request":"/message/params/requestId"
+            }))
+            .unwrap(),
+        ];
+        profile.workload_args = vec![
+            "-c".to_owned(),
+            format!(
+                "IFS= read -r request; printf '%s\\n' '{}' '{}'; IFS= read -r expired; case \"$expired\" in *cancelled*) printf '%s\\n' '{{\"id\":1,\"result\":{{\"ok\":true}}}}';; *) printf '%s\\n' '{{\"id\":1,\"result\":{{\"ok\":false}}}}';; esac",
+                request,
+                json!({"method":"acp.adapter_answered","params":{"requestId":"approval-one","outcome":"cancelled"}}),
+            ),
+        ];
+        validate_structured_session_profile(&profile).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let (result, outcomes, mut workload) =
+            run_approval_controls_with(&root, Vec::new(), profile, None);
+        assert!(outcomes.is_empty());
+        // The worker was sent the expire reply, never the decline one.
+        assert_eq!(result["response"]["result"], json!({"ok":true}));
+        {
+            let events = workload.events.lock().unwrap();
+            let expired: Vec<&Value> = events
+                .events
+                .iter()
+                .filter(|event| event["event_type"] == "approval.expired")
+                .collect();
+            assert_eq!(expired.len(), 1);
+            assert_eq!(expired[0]["payload"]["worker_option_label"], "cancelled");
+            assert_eq!(expired[0]["payload"]["request_id"], "approval-one");
+        }
+        assert!(workload.server_requests.is_empty());
+        // A decline that arrives now is answered `expired`: nothing is sent
+        // and nothing is recorded as declined.
+        let request_digest = ryeos_state::objects::canonical_value_digest(&request).unwrap();
+        let answered = workload
+            .handle_approval(
+                json!({"operation":"approval","requestId":"approval-one","decision":"decline"})
+                    .as_object()
+                    .unwrap(),
+                &request_digest,
+                &gating_claim("decline"),
+            )
+            .unwrap();
+        assert_eq!(answered["resolved"], false);
+        assert_eq!(answered["outcome"], "expired");
     }
 }

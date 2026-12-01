@@ -520,14 +520,16 @@ pub fn compile(
         if let Some(current) = route.get("current_turn") {
             // A field naming the current turn: RyeOS names the minted id, and
             // the bridge sends the worker the bridge value `send` points at.
+            // Without `send` the bridge checks the field and removes it.
             let current = current.as_object().ok_or_else(|| {
                 anyhow!("structured-session current-turn field must be an object")
             })?;
-            require_keys(current, &["request_field", "send"], &[])?;
+            require_keys(current, &["request_field"], &["send"])?;
             let field = value_string(current, "request_field")?;
             validate_field_name(field)?;
-            if ![BRIDGE_TURN_ID_POINTER, BRIDGE_UPSTREAM_TURN_ID_POINTER]
-                .contains(&value_string(current, "send")?)
+            if current.contains_key("send")
+                && ![BRIDGE_TURN_ID_POINTER, BRIDGE_UPSTREAM_TURN_ID_POINTER]
+                    .contains(&value_string(current, "send")?)
             {
                 bail!("structured-session current-turn field sends no bridge turn id");
             }
@@ -793,8 +795,24 @@ pub fn compile(
                 "result_cost",
                 "result_status",
             ],
-            &["upstream_session_pointer", "when", "ends_unstarted_turn"],
+            &[
+                "upstream_session_pointer",
+                "when",
+                "ends_unstarted_turn",
+                "expires_server_request",
+            ],
         )?;
+        if let Some(pointer) = item.get("expires_server_request") {
+            // The id of a pending server request the workload says it
+            // already answered; the bridge ends it through the expiry.
+            let pointer = pointer
+                .as_str()
+                .filter(|pointer| pointer.starts_with("/message/params/"))
+                .ok_or_else(|| {
+                    anyhow!("structured-session expired request pointer must read the message parameters")
+                })?;
+            validate_pointer(pointer)?;
+        }
         let method = value_string(item, "method")?;
         validate_identifier(method)?;
         notification_methods.insert(method.to_owned());
@@ -960,6 +978,7 @@ pub fn compile(
                 "required_review_fields",
                 "reply_http_path",
                 "grant_pointers",
+                "admitted_option_kinds",
             ],
         )?;
         match (http_transport, item.get("reply_http_path")) {
@@ -1048,7 +1067,7 @@ pub fn compile(
             require_keys(
                 response,
                 &["reply", "worker_option_label", "worker_option_scope"],
-                &[],
+                &["worker_option_label_pointer"],
             )?;
             validate_template(response.get("reply"), 0, &mut 0)?;
             let label = value_string(response, "worker_option_label")?;
@@ -1067,7 +1086,25 @@ pub fn compile(
         if reaches_turn {
             validate_turn_scope(item, responses, &grant_pointers)?;
         }
+        validate_select_one_replies(item, responses)?;
         schema_ids.insert(value_string(item, "schema")?.to_owned());
+    }
+    // Every `select_one` in the profile is the top of a server-request reply:
+    // the replies' own checks refuse one nested anywhere inside a reply, so
+    // any further occurrence stands where the operation is not admitted.
+    let reply_selects = object["server_requests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|rule| {
+            ["accept", "decline", "expire"]
+                .into_iter()
+                .map(move |choice| &rule["responses"][choice]["reply"])
+        })
+        .filter(|reply| reply.get("op").and_then(Value::as_str) == Some("select_one"))
+        .count();
+    if count_select_ones(&profile) != reply_selects {
+        bail!("structured-session select_one is admitted only as a server-request reply");
     }
     if schema_ids.is_empty() || schema_ids.len() > 512 {
         bail!("structured-session schema set is empty or too large");
@@ -1787,6 +1824,125 @@ fn validate_turn_scope(
     Ok(())
 }
 
+/// How many objects anywhere in `value` name the `select_one` operation.
+fn count_select_ones(value: &Value) -> usize {
+    match value {
+        Value::Object(members) => {
+            usize::from(members.get("op").and_then(Value::as_str) == Some("select_one"))
+                + members.values().map(count_select_ones).sum::<usize>()
+        }
+        Value::Array(values) => values.iter().map(count_select_ones).sum(),
+        _ => 0,
+    }
+}
+
+/// Whether a template holds a `select_one` anywhere.
+fn template_selects(template: &Value) -> bool {
+    match template.get("op").and_then(Value::as_str) {
+        Some("select_one") => true,
+        Some("object") => template
+            .get("fields")
+            .and_then(Value::as_object)
+            .is_some_and(|fields| fields.values().any(template_selects)),
+        Some("array") => template
+            .get("values")
+            .and_then(Value::as_array)
+            .is_some_and(|values| values.iter().any(template_selects)),
+        _ => false,
+    }
+}
+
+/// A `select_one` stands only at the top of a server-request reply, reads an
+/// array in the message, and compares only against the rule's signed
+/// admitted option kinds, so no reply selects a kind the profile did not
+/// admit (an `always` option, for one). A selecting reply names where the
+/// selected element keeps its own name, the label recorded for it; the fixed
+/// label is the fallback reply's own word.
+fn validate_select_one_replies(
+    rule: &serde_json::Map<String, Value>,
+    responses: &serde_json::Map<String, Value>,
+) -> Result<()> {
+    let kinds = match rule.get("admitted_option_kinds") {
+        None => Vec::new(),
+        Some(_) => bounded_array(rule, "admitted_option_kinds", 1, 16)?
+            .iter()
+            .map(|kind| {
+                kind.as_str()
+                    .filter(|kind| {
+                        !kind.is_empty()
+                            && kind.len() <= 64
+                            && kind.bytes().all(|byte| {
+                                byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
+                            })
+                    })
+                    .ok_or_else(|| {
+                        anyhow!("structured-session admitted option kind is not a bounded word")
+                    })
+            })
+            .collect::<Result<Vec<_>>>()?,
+    };
+    if kinds.windows(2).any(|pair| pair[0] >= pair[1]) {
+        bail!("structured-session admitted option kinds must be sorted and unique");
+    }
+    if rule.get("display").is_some_and(template_selects) {
+        bail!("structured-session select_one is admitted only as a server-request reply");
+    }
+    let mut selects = false;
+    for response in responses.values() {
+        let reply = &response["reply"];
+        let label_pointer = response.get("worker_option_label_pointer");
+        if reply.get("op").and_then(Value::as_str) != Some("select_one") {
+            if template_selects(reply) {
+                bail!("structured-session select_one is admitted only at the top of a reply");
+            }
+            if label_pointer.is_some() {
+                bail!("structured-session label pointer applies only to a select_one reply");
+            }
+            continue;
+        }
+        selects = true;
+        if !reply["array"]
+            .as_str()
+            .is_some_and(|array| array.starts_with("/message/"))
+        {
+            bail!("structured-session select_one array must point into the message");
+        }
+        for predicate in reply["when"].as_array().into_iter().flatten() {
+            let kind = predicate["equals"].as_str().ok_or_else(|| {
+                anyhow!("structured-session select_one predicate must name an option kind")
+            })?;
+            if !kinds.contains(&kind) {
+                bail!(
+                    "structured-session select_one names option kind `{kind}` outside the rule's \
+                     admitted option kinds"
+                );
+            }
+        }
+        if template_selects(&reply["then"])
+            || reply.get("none_offered").is_some_and(template_selects)
+        {
+            bail!("structured-session select_one is admitted only at the top of a reply");
+        }
+        validate_pointer(
+            label_pointer
+                .and_then(Value::as_str)
+                .filter(|pointer| pointer.starts_with('/'))
+                .ok_or_else(|| {
+                    anyhow!(
+                        "structured-session select_one reply needs a label pointer: the label is \
+                         the selected option's own name"
+                    )
+                })?,
+        )?;
+    }
+    if !selects && !kinds.is_empty() {
+        bail!(
+            "structured-session admitted option kinds apply only to a rule with a select_one reply"
+        );
+    }
+    Ok(())
+}
+
 fn require_keys(
     object: &serde_json::Map<String, Value>,
     required: &[&str],
@@ -2467,6 +2623,25 @@ fn validate_template(value: Option<&Value>, depth: usize, nodes: &mut usize) -> 
                 .is_none_or(|limit| limit == 0 || limit > 1024 * 1024)
             {
                 bail!("structured-session JSON string byte bound is invalid");
+            }
+        }
+        "select_one" => {
+            // One element of an array chosen by predicates over each element;
+            // `then` reads the element, `none_offered` the outer context.
+            // Where it may stand is checked by its rule, not here.
+            require_keys(object, &["op", "array", "when", "then"], &["none_offered"])?;
+            validate_template_pointer(value_string(object, "array")?)?;
+            if object
+                .get("when")
+                .and_then(Value::as_array)
+                .is_none_or(|when| when.is_empty())
+            {
+                bail!("structured-session select_one needs predicates");
+            }
+            validate_predicates(object.get("when"), 16)?;
+            validate_template(object.get("then"), depth + 1, nodes)?;
+            if object.contains_key("none_offered") {
+                validate_template(object.get("none_offered"), depth + 1, nodes)?;
             }
         }
         _ => bail!("structured-session value template operation is not admitted"),
@@ -4067,5 +4242,179 @@ mod tests {
             discriminated_profile(vec![json!([{"pointer":"/bridge/turn","equals":"idle"}])])
                 .unwrap_err();
         assert!(format!("{error:#}").contains("must read the message"));
+    }
+
+    fn select_one_profile() -> Value {
+        let mut profile: Value =
+            serde_json::from_slice(&fixture_profile("session.start", "session/start")).unwrap();
+        let select = |kind: &str| {
+            json!({
+                "op":"select_one",
+                "array":"/message/params/options",
+                "when":[{"pointer":"/kind","equals":kind}],
+                "then":{"op":"object","fields":{"outcome":{"op":"object","fields":{
+                    "outcome":{"op":"literal","value":"selected"},
+                    "optionId":{"op":"pointer","pointer":"/optionId","max_string_bytes":256}
+                }}}}
+            })
+        };
+        let mut decline = select("reject_once");
+        decline["none_offered"] =
+            json!({"op":"literal","value":{"outcome":{"outcome":"cancelled"}}});
+        profile["server_requests"] = json!([{
+            "method":"session/request_permission",
+            "schema":"schema/request.json",
+            "operation_class":"command_execution",
+            "correlation":{
+                "upstream_session_pointer":"/message/params/sessionId",
+                "operation_pointer":"/message/params/toolCall/toolCallId"
+            },
+            "admitted_option_kinds":["allow_once","reject_once"],
+            "responses":{
+                "accept":{
+                    "reply":select("allow_once"),
+                    "worker_option_label":"allow_once",
+                    "worker_option_label_pointer":"/name",
+                    "worker_option_scope":"once"
+                },
+                "decline":{
+                    "reply":decline,
+                    "worker_option_label":"cancelled",
+                    "worker_option_label_pointer":"/name",
+                    "worker_option_scope":"once"
+                },
+                "expire":{
+                    "reply":{"op":"literal","value":{"outcome":{"outcome":"cancelled"}}},
+                    "worker_option_label":"cancelled",
+                    "worker_option_scope":"once"
+                }
+            },
+            "deny_only":false,
+            "permission_delta_fields":[],
+            "display":{"op":"object","fields":{}}
+        }]);
+        profile
+    }
+
+    fn compiles(profile: &Value) -> Result<AdmittedStructuredSessionProfile> {
+        compile(&serde_json::to_vec(profile).unwrap(), &schemas())
+    }
+
+    #[test]
+    fn select_one_replies_compile_and_name_only_admitted_option_kinds() {
+        compiles(&select_one_profile()).expect("a select_one reply over admitted kinds compiles");
+
+        let mut always = select_one_profile();
+        always["server_requests"][0]["responses"]["accept"]["reply"]["when"][0]["equals"] =
+            json!("allow_always");
+        let error = compiles(&always).unwrap_err();
+        assert!(format!("{error:#}").contains("allow_always"), "{error:#}");
+
+        let mut unlabeled = select_one_profile();
+        unlabeled["server_requests"][0]["responses"]["accept"]
+            .as_object_mut()
+            .unwrap()
+            .remove("worker_option_label_pointer");
+        assert!(compiles(&unlabeled).is_err());
+
+        let mut stray_pointer = select_one_profile();
+        stray_pointer["server_requests"][0]["responses"]["expire"]["worker_option_label_pointer"] =
+            json!("/name");
+        assert!(compiles(&stray_pointer).is_err());
+
+        let mut unsorted = select_one_profile();
+        unsorted["server_requests"][0]["admitted_option_kinds"] =
+            json!(["reject_once", "allow_once"]);
+        assert!(compiles(&unsorted).is_err());
+
+        let mut no_kinds = select_one_profile();
+        no_kinds["server_requests"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("admitted_option_kinds");
+        assert!(compiles(&no_kinds).is_err());
+
+        let mut outside_message = select_one_profile();
+        outside_message["server_requests"][0]["responses"]["accept"]["reply"]["array"] =
+            json!("/bridge/turn");
+        assert!(compiles(&outside_message).is_err());
+
+        let mut empty_when = select_one_profile();
+        empty_when["server_requests"][0]["responses"]["accept"]["reply"]["when"] = json!([]);
+        assert!(compiles(&empty_when).is_err());
+    }
+
+    #[test]
+    fn select_one_is_admitted_only_at_the_top_of_a_server_request_reply() {
+        let reply =
+            select_one_profile()["server_requests"][0]["responses"]["accept"]["reply"].clone();
+
+        let mut nested = select_one_profile();
+        nested["server_requests"][0]["responses"]["accept"]["reply"] =
+            json!({"op":"object","fields":{"wrapped":reply.clone()}});
+        nested["server_requests"][0]["responses"]["accept"]
+            .as_object_mut()
+            .unwrap()
+            .remove("worker_option_label_pointer");
+        assert!(compiles(&nested).is_err());
+
+        let mut in_display = select_one_profile();
+        in_display["server_requests"][0]["display"] = reply.clone();
+        assert!(compiles(&in_display).is_err());
+
+        let mut in_route = select_one_profile();
+        in_route["routes"][0]["fixed_params"] = json!({"select":reply});
+        assert!(compiles(&in_route).is_err());
+    }
+
+    /// The ACP adapter's test profile, compiled by the real compiler with
+    /// every file beside it as its captured source.
+    #[test]
+    fn the_acp_test_profile_compiles() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/acp-adapter/tests/fixtures/acp-profile");
+        let mut source_files = BTreeMap::new();
+        let mut pending = vec![root.clone()];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(&directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+                let relative = path
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if relative != "structured-session.profile.json" {
+                    source_files.insert(relative, std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        let profile = std::fs::read(root.join("structured-session.profile.json")).unwrap();
+        compile(&profile, &source_files)
+            .unwrap_or_else(|error| panic!("the ACP test profile does not compile: {error:#}"));
+
+        // A cancel that sends something other than a bridge turn id is
+        // refused; one that sends nothing is the binding-only form.
+        let mut value: Value = serde_json::from_slice(&profile).unwrap();
+        let cancel = value["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|route| route["id"] == "session.cancel")
+            .unwrap();
+        value["routes"][cancel]["current_turn"]["send"] = json!("/message/params/turnId");
+        assert!(compile(&serde_json::to_vec(&value).unwrap(), &source_files).is_err());
+
+        // The expired-request pointer reads the message parameters only.
+        let mut value: Value = serde_json::from_slice(&profile).unwrap();
+        for rule in value["notifications"].as_array_mut().unwrap() {
+            if rule.get("expires_server_request").is_some() {
+                rule["expires_server_request"] = json!("/bridge/turn_id");
+            }
+        }
+        assert!(compile(&serde_json::to_vec(&value).unwrap(), &source_files).is_err());
     }
 }

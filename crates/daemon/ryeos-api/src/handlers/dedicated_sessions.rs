@@ -7504,23 +7504,33 @@ async fn resolve_approval(
         "stage":"delivery_settled",
     }))
     .map_err(internal)?;
+    let mut settled = json!({
+        "schema":1,
+        "origin":"daemon_observed_io",
+        "chain_root_id":session.chain_root_id,
+        "placement_thread_id":placement_thread_id,
+        "approval_id":req.approval_id,
+        "worker_boot_epoch":approval.worker_boot_epoch,
+        "request_digest":req.request_digest,
+        "reservation_token":reservation_token,
+        "decision_digest":decision_digest,
+        "delivery_digest":ryeos_state::objects::canonical_value_digest(&delivery).map_err(internal)?,
+    });
+    // A reply that reached the worker through an adapter is recorded with the
+    // capture digest of the adapter bytes that relayed it.
+    if let Some(relayed_by) = delivery
+        .get("relayed_by")
+        .and_then(Value::as_str)
+        .filter(|digest| lillux::valid_hash(digest))
+    {
+        settled["relayed_by"] = json!(relayed_by);
+    }
     append_root_fact_once(
         &state,
         &session,
         "hosted_approval.delivery_settled",
         &settled_operation_id,
-        json!({
-            "schema":1,
-            "origin":"daemon_observed_io",
-            "chain_root_id":session.chain_root_id,
-            "placement_thread_id":placement_thread_id,
-            "approval_id":req.approval_id,
-            "worker_boot_epoch":approval.worker_boot_epoch,
-            "request_digest":req.request_digest,
-            "reservation_token":reservation_token,
-            "decision_digest":decision_digest,
-            "delivery_digest":ryeos_state::objects::canonical_value_digest(&delivery).map_err(internal)?,
-        }),
+        settled,
     )?;
     if find_authoritative_approval_delivery_settlement(
         &state,

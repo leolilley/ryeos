@@ -158,6 +158,12 @@
       "cargo_package": "ryeos-parser-bins"
      },
      {
+      "binary": "ryeos-acp-adapter",
+      "build_class": "static",
+      "cargo_features": [],
+      "cargo_package": "ryeos-acp-adapter"
+     },
+     {
       "binary": "ryeos-core-tools",
       "build_class": "release",
       "cargo_features": [],

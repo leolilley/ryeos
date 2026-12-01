@@ -402,12 +402,12 @@ case "$BUNDLE_SET" in
   release-authority)
     pkgs=(lillux ryeosd ryeos-graph-runtime \
           ryeos-handler-bins ryeos-parser-bins ryeos-cli ryeos-core-tools ryeos-session-exec ryeos-structured-session \
-          ryeos-lillux-isolation-adapter)
+          ryeos-lillux-isolation-adapter ryeos-acp-adapter)
     ;;
   standard)
     pkgs=(lillux ryeosd ryeos-directive-runtime ryeos-graph-runtime ryeos-knowledge-runtime \
           ryeos-handler-bins ryeos-parser-bins ryeos-cli ryeos-core-tools ryeos-session-exec ryeos-web-tools ryeos-browser-tools \
-          ryeos-client-terminal ryeos-client-web ryeos-structured-session ryeos-lillux-isolation-adapter \
+          ryeos-client-terminal ryeos-client-web ryeos-structured-session ryeos-lillux-isolation-adapter ryeos-acp-adapter \
           ryeos-external-candidate-connector ryeos-codex-external-configuration \
           ryeos-external-guest-occurrence-owner \
           ryeos-external-guest-runtime-producer \
@@ -419,7 +419,7 @@ case "$BUNDLE_SET" in
   development)
     pkgs=(lillux ryeosd ryeos-directive-runtime ryeos-graph-runtime ryeos-knowledge-runtime \
           ryeos-handler-bins ryeos-parser-bins ryeos-cli ryeos-core-tools ryeos-session-exec ryeos-web-tools ryeos-browser-tools \
-          ryeos-client-terminal ryeos-client-web ryeos-structured-session ryeos-lillux-isolation-adapter \
+          ryeos-client-terminal ryeos-client-web ryeos-structured-session ryeos-lillux-isolation-adapter ryeos-acp-adapter \
           ryeos-external-candidate-connector ryeos-codex-external-configuration \
           ryeos-external-guest-occurrence-owner \
           ryeos-external-guest-runtime-producer \
@@ -433,7 +433,7 @@ case "$BUNDLE_SET" in
   release-artifacts)
     pkgs=(lillux ryeosd ryeos-directive-runtime ryeos-graph-runtime ryeos-knowledge-runtime \
           ryeos-handler-bins ryeos-parser-bins ryeos-cli ryeos-core-tools ryeos-session-exec ryeos-web-tools ryeos-browser-tools \
-          ryeos-client-terminal ryeos-client-web ryeos-structured-session ryeos-lillux-isolation-adapter \
+          ryeos-client-terminal ryeos-client-web ryeos-structured-session ryeos-lillux-isolation-adapter ryeos-acp-adapter \
           ryeos-external-candidate-connector ryeos-codex-external-configuration \
           ryeos-external-guest-occurrence-owner \
           ryeos-external-guest-runtime-producer \
@@ -448,17 +448,17 @@ case "$BUNDLE_SET" in
   central-host)
     pkgs=(lillux ryeosd ryeos-directive-runtime ryeos-graph-runtime ryeos-knowledge-runtime \
           ryeos-handler-bins ryeos-parser-bins ryeos-cli ryeos-core-tools ryeos-session-exec ryeos-web-tools ryeos-structured-session \
-          ryeos-lillux-isolation-adapter)
+          ryeos-lillux-isolation-adapter ryeos-acp-adapter)
     ;;
   standard-central-auth|local-inference)
     pkgs=(lillux ryeosd ryeos-directive-runtime ryeos-graph-runtime ryeos-knowledge-runtime \
           ryeos-handler-bins ryeos-parser-bins ryeos-cli ryeos-core-tools ryeos-session-exec ryeos-structured-session \
-          ryeos-lillux-isolation-adapter)
+          ryeos-lillux-isolation-adapter ryeos-acp-adapter)
     ;;
   hosted-workflow)
     pkgs=(lillux ryeosd ryeos-directive-runtime ryeos-graph-runtime ryeos-knowledge-runtime \
           ryeos-handler-bins ryeos-parser-bins ryeos-cli ryeos-core-tools ryeos-session-exec ryeos-structured-session \
-          ryeos-lillux-isolation-adapter ryeos-external-candidate-connector \
+          ryeos-lillux-isolation-adapter ryeos-acp-adapter ryeos-external-candidate-connector \
           ryeos-external-guest-occurrence-owner ryeos-codex-external-configuration \
           ryeos-external-guest-runtime-producer \
           ryeos-codex-guest-runtime-producer \
@@ -469,7 +469,7 @@ case "$BUNDLE_SET" in
   hosted-controller)
     pkgs=(lillux ryeosd ryeos-graph-runtime ryeos-knowledge-runtime \
           ryeos-handler-bins ryeos-parser-bins ryeos-cli ryeos-core-tools ryeos-session-exec ryeos-structured-session \
-          ryeos-lillux-isolation-adapter ryeos-external-candidate-connector \
+          ryeos-lillux-isolation-adapter ryeos-acp-adapter ryeos-external-candidate-connector \
           ryeos-external-guest-occurrence-owner ryeos-codex-external-configuration \
           ryeos-external-guest-runtime-producer \
           ryeos-codex-guest-runtime-producer \
@@ -480,15 +480,15 @@ case "$BUNDLE_SET" in
     ;;
   core-workflow)
     pkgs=(lillux ryeosd ryeos-graph-runtime ryeos-handler-bins ryeos-parser-bins ryeos-cli ryeos-core-tools \
-          ryeos-session-exec ryeos-structured-session ryeos-lillux-isolation-adapter)
+          ryeos-session-exec ryeos-structured-session ryeos-lillux-isolation-adapter ryeos-acp-adapter)
     ;;
   core-knowledge)
     pkgs=(lillux ryeosd ryeos-knowledge-runtime ryeos-handler-bins ryeos-parser-bins ryeos-cli ryeos-core-tools \
-          ryeos-session-exec ryeos-structured-session ryeos-lillux-isolation-adapter)
+          ryeos-session-exec ryeos-structured-session ryeos-lillux-isolation-adapter ryeos-acp-adapter)
     ;;
   bundle-source|core|core-scheduling)
     pkgs=(lillux ryeosd ryeos-handler-bins ryeos-parser-bins ryeos-cli ryeos-core-tools ryeos-session-exec \
-          ryeos-structured-session ryeos-lillux-isolation-adapter)
+          ryeos-structured-session ryeos-lillux-isolation-adapter ryeos-acp-adapter)
     ;;
 esac
 
@@ -525,6 +525,7 @@ host_pkgs=()
 build_static_session_exec=0
 build_static_structured_session=0
 build_static_lillux_isolation_adapter=0
+build_static_acp_adapter=0
 build_static_external_candidate_connector=0
 build_static_external_guest_occurrence_owner=0
 build_static_external_candidate_launcher=0
@@ -544,6 +545,7 @@ for p in "${pkgs[@]}"; do
     ryeos-session-exec) build_static_session_exec=1 ;;
     ryeos-structured-session) build_static_structured_session=1 ;;
     ryeos-lillux-isolation-adapter) build_static_lillux_isolation_adapter=1 ;;
+    ryeos-acp-adapter) build_static_acp_adapter=1 ;;
     ryeos-external-candidate-connector) build_static_external_candidate_connector=1 ;;
     ryeos-external-guest-occurrence-owner) build_static_external_guest_occurrence_owner=1 ;;
     ryeos-external-candidate-launcher) build_static_external_candidate_launcher=1 ;;
@@ -633,6 +635,7 @@ static_build_labels=()
 (( build_static_session_exec == 1 )) && static_build_labels+=(ryeos-session-exec)
 (( build_static_structured_session == 1 )) && static_build_labels+=(ryeos-structured-session)
 (( build_static_lillux_isolation_adapter == 1 )) && static_build_labels+=(ryeos-lillux-isolation-adapter)
+(( build_static_acp_adapter == 1 )) && static_build_labels+=(ryeos-acp-adapter)
 (( build_static_external_candidate_connector == 1 )) && static_build_labels+=(ryeos-external-candidate-connector)
 (( build_static_external_guest_occurrence_owner == 1 )) && static_build_labels+=(ryeos-external-guest-occurrence-owner)
 (( build_static_external_candidate_launcher == 1 )) && static_build_labels+=(ryeos-external-candidate-launcher)
@@ -690,6 +693,7 @@ require_static_payload "$PAYLOAD_STAGE/core/ryeos-worker-execution-launch-prepar
 require_static_payload "$PAYLOAD_STAGE/core/ryeos-worker-execution-runtime"
 require_static_payload "$PAYLOAD_STAGE/core/ryeos-structured-session-bridge"
 require_static_payload "$PAYLOAD_STAGE/core/ryeos-lillux-isolation-adapter"
+require_static_payload "$PAYLOAD_STAGE/core/ryeos-acp-adapter"
 if bundle_in_set codex; then
   require_static_payload "$PAYLOAD_STAGE/codex/codex-runtime-verifier"
   require_static_payload "$PAYLOAD_STAGE/codex/ryeos-external-candidate-connector"

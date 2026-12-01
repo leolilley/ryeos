@@ -1,0 +1,38 @@
+[package]
+name = "ryeos-acp-adapter"
+version = "0.1.0"
+edition = "2024"
+description = "Stdio adapter between the structured-session bridge and a pinned worker tool that speaks ACP"
+license.workspace = true
+repository = "https://github.com/leolilley/ryeos"
+
+[[bin]]
+name = "ryeos-acp-adapter"
+path = "src/main.rs"
+
+# A scripted protocol peer for the integration tests. It is opt-in: a default
+# build has no such binary, so nothing that ships carries it.
+[[bin]]
+name = "ryeos-acp-script-tool"
+path = "tests/fixtures/script_tool.rs"
+required-features = ["script-tool"]
+test = false
+
+[[test]]
+name = "relay"
+path = "tests/relay.rs"
+required-features = ["script-tool"]
+
+[features]
+default = []
+script-tool = []
+
+[dependencies]
+lillux = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

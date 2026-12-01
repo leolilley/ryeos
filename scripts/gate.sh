@@ -403,6 +403,19 @@ gate_compute_features() {
     fi
     [[ "$adapter_selected" == 0 ]] \
         || gate_features+="${gate_features:+,}ryeos-claude-code-adapter/stub-driver"
+    # The ACP adapter's scripted protocol peer is opt-in and absent from
+    # shipped builds; the test build turns it on so the relay tests run.
+    acp_selected=0
+    if [[ "$all" == 1 || ${#selected_packages[@]} -eq 0 || "$explicit_workspace" == 1 ]]; then
+        acp_selected=1
+    else
+        for selection in "${selected_packages[@]}"; do
+            # shellcheck disable=SC2254
+            case ryeos-acp-adapter in ${selection%@*}) acp_selected=1 ;; esac
+        done
+    fi
+    [[ "$acp_selected" == 0 ]] \
+        || gate_features+="${gate_features:+,}ryeos-acp-adapter/script-tool"
     feature_args=()
     [[ -z "$gate_features" ]] || feature_args=(--features "$gate_features")
     return 0
