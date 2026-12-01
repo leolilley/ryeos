@@ -1049,38 +1049,136 @@ class AcknowledgedAdvisoryNeedsStableToolchain(unittest.TestCase):
 
 
 class UnsignedItems(unittest.TestCase):
-    """Every YAML item under .ryeos/ or bundles/*/.ryeos/ carries a signature header
-    (X-42: two committed-unsigned configs broke a release step). The exceptions
-    are pinned here, each naming its owner; a pin whose file is now signed or
-    gone fails, so the list only shrinks."""
+    """Every item under the item root (.ryeos/, ITEM_ROOT below) or a bundle's item root carries a signature header
+    (X-42: two committed-unsigned configs broke a release step). What counts as
+    an item is read from the signed kind schemas, by the engine's own rule: a
+    file under a kind's location directory, with an extension that kind
+    declares, and no path component that is hidden or one of the kind's
+    excluded directories. Each bundle's manifest.yaml is checked by name. The
+    exceptions are pinned here, each naming its owner and the row that signs or
+    deletes it; a pin whose file is now signed or gone fails, so the list only
+    shrinks."""
 
-    # path -> owner (and the row that decides it). Registry's three are unsigned
-    # configs and a graph that the release path does not load as signed items;
-    # R-70 reads them and signs or deletes them.
-    PINNED = {
-        ".ryeos/config/development/ryeos/gnu-python-private-products.yaml": "Registry (R-70)",
-        ".ryeos/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry (R-70)",
-        ".ryeos/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry (R-70)",
+    # The item directory's name, read from this one place.
+    ITEM_ROOT = ".ryeos"
+    # A bundle's signed manifest sits at the item root, outside every kind's
+    # directory, so the kind rule does not reach it; it is checked by name.
+    BUNDLE_MANIFEST = "manifest.yaml"
+
+    # Tracked YAML under an item root that the kind rule leaves out on purpose,
+    # each with why no signature check is lost. The earlier rule checked every
+    # such YAML; a test holds that rule's set minus this one's to exactly these.
+    OUTSIDE_ITEM_SPACE = {
+        ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/sccache-scope.yaml":
+            "data under the tool kind's excluded lib/; its only reader, sccache-scope.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
     }
-    # A bundle's source manifest is the build input the signed manifest is
-    # generated from; it is unsigned by design, whatever the bundle.
-    BUILD_INPUT_NAME = "manifest.source.yaml"
+
+    # path -> owner (and the row that decides it).
+    PINNED = {
+        ITEM_ROOT + "/config/development/ryeos/gnu-python-private-products.yaml": "Registry (R-70)",
+        ITEM_ROOT + "/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry (R-70)",
+        ITEM_ROOT + "/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry (R-70)",
+        ITEM_ROOT + "/knowledge/ryeos/future/automated-offline-solve-campaigns.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/effective-non-executable-items.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/enduring-working-environment.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/execution-spans-within-a-thread.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/experience-to-reusable-knowledge.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/generation-state-capsules.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/governed-adaptation-and-memory-evidence.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/nested-execution-ownership-and-evidence.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/per-row-affordance-gating.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/provider-call-effect-records.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/route-composition-reload-context.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/signed-envelope-v2-authenticated-metadata.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/signing-json-config-jsonc.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/source-vs-composed-contracts.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/future/substrate-growth-roadmap.md": "Cross-cutting (X-18)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/README.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/execution-is-an-object.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/measurement-not-benchmarking.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/portable-execution-white-paper-thesis.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/semantics-of-forgetting.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/series-map.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/sincerity-under-open-frames.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/testimony-not-determinism.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/the-corporate-agent.md": "Cross-cutting (X-4)",
+        ITEM_ROOT + "/knowledge/ryeos/papers/white-paper-relation.md": "Cross-cutting (X-4)",
+    }
+
+    @classmethod
+    def root_and_rest(cls, path: str) -> tuple[str, str] | None:
+        """Split a tracked path into its item root and the path below it."""
+        root = re.escape(cls.ITEM_ROOT)
+        match = re.match(rf"^((?:bundles/[^/]+/)?{root})/(.+)$", path)
+        return (match.group(1), match.group(2)) if match else None
+
+    @classmethod
+    def kind_schema_paths(cls, tracked: list[str]) -> list[str]:
+        root = re.escape(cls.ITEM_ROOT)
+        pattern = re.compile(rf"^bundles/[^/]+/{root}/node/engine/kinds/([^/]+)/\1\.kind-schema\.yaml$")
+        return sorted(path for path in tracked if pattern.match(path))
 
     @staticmethod
-    def in_item_directory(path: str) -> bool:
-        return path.endswith(".yaml") and (
-            path.startswith(".ryeos/") or re.match(r"^bundles/[^/]+/\.ryeos/", path) is not None
+    def parse_kind_schema(text: str, name: str) -> tuple[str, list[str], list[str]]:
+        """(directory, excluded directories, extensions) of one kind schema."""
+        location = re.search(r"^location:\n((?:[ \t]+.*\n?)+)", text, re.M)
+        if location is None:
+            raise AssertionError(f"{name}: no location block")
+        directory = re.search(r"^\s+directory:\s*['\"]?([^'\"\s#]+)", location.group(1), re.M)
+        if directory is None:
+            raise AssertionError(f"{name}: no location.directory")
+        excluded = re.search(r"^\s+excluded_directories:\s*\[([^\]]*)\]", location.group(1), re.M)
+        excluded_names = [] if excluded is None else [
+            value.strip().strip("'\"") for value in excluded.group(1).split(",") if value.strip()
+        ]
+        extensions = sorted(
+            {value for listed in re.findall(r"extensions:\s*\[([^\]]*)\]", text)
+             for value in re.findall(r"['\"]([^'\"]+)['\"]", listed)}
         )
+        if not extensions:
+            raise AssertionError(f"{name}: declares no extensions")
+        return directory.group(1).strip("/"), excluded_names, extensions
+
+    def kinds(self, root: Path, tracked: list[str]) -> list[tuple[str, list[str], list[str]]]:
+        return [
+            self.parse_kind_schema((root / path).read_text(), path)
+            for path in self.kind_schema_paths(tracked)
+        ]
+
+    @staticmethod
+    def is_item(rest: str, kinds: list[tuple[str, list[str], list[str]]]) -> bool:
+        for directory, excluded, extensions in kinds:
+            if not rest.startswith(directory + "/"):
+                continue
+            components = rest[len(directory) + 1:].split("/")
+            # As the engine: any component, the file name included, that is
+            # hidden or names an excluded directory leaves the file out.
+            if any(part.startswith(".") or part in excluded for part in components):
+                continue
+            if any(components[-1].endswith(extension) for extension in extensions):
+                return True
+        return False
 
     @staticmethod
     def is_signed(first_two_lines: bytes) -> bool:
         return b"ryeos:signed:" in first_two_lines
 
-    def unsigned(self, root: Path, tracked: list[str]) -> list[str]:
+    def checked(self, root: Path, tracked: list[str]) -> list[str]:
+        kinds = self.kinds(root, tracked)
         out = []
         for path in tracked:
-            if not self.in_item_directory(path) or Path(path).name == self.BUILD_INPUT_NAME:
+            split = self.root_and_rest(path)
+            if split is None:
                 continue
+            _, rest = split
+            if rest == self.BUNDLE_MANIFEST or self.is_item(rest, kinds):
+                out.append(path)
+        return sorted(out)
+
+    def unsigned(self, root: Path, tracked: list[str]) -> list[str]:
+        out = []
+        for path in self.checked(root, tracked):
             full = root / path
             if full.is_symlink() or not full.is_file():
                 continue
@@ -1100,43 +1198,136 @@ class UnsignedItems(unittest.TestCase):
                 found.append(f"{path} is pinned as unsigned ({owner}) but is signed or gone: remove the pin")
         return found
 
-    def test_the_repository_has_no_unsigned_item_beyond_the_pins(self):
+    def tracked_files(self) -> list[str]:
         tracked = subprocess.run(
             ["git", "ls-files", "-z"], cwd=TOP, check=True, capture_output=True
         ).stdout.decode().split("\0")
+        return [path for path in tracked if path]
+
+    def test_the_repository_has_no_unsigned_item_beyond_the_pins(self):
+        tracked = self.tracked_files()
         self.assertGreater(len(tracked), 1000, "the scan must see the tracked files")
-        self.assertEqual(self.problems(TOP, [p for p in tracked if p]), [])
+        self.assertEqual(self.problems(TOP, tracked), [])
+
+    def earlier_rule(self, tracked: list[str]) -> list[str]:
+        """What the guard checked before the kind rule: every YAML under an item
+        root except a bundle's source manifest."""
+        out = []
+        for path in tracked:
+            split = self.root_and_rest(path)
+            if split is not None and path.endswith(".yaml") and not path.endswith("/manifest.source.yaml"):
+                out.append(path)
+        return sorted(out)
+
+    def drift(self, root: Path, tracked: list[str]) -> tuple[list[str], list[str]]:
+        """(YAML the earlier rule checked that is no longer checked and not
+        listed in OUTSIDE_ITEM_SPACE, listed paths that are checked again or gone)."""
+        dropped = set(self.earlier_rule(tracked)) - set(self.checked(root, tracked))
+        return sorted(dropped - set(self.OUTSIDE_ITEM_SPACE)), sorted(set(self.OUTSIDE_ITEM_SPACE) - dropped)
+
+    def test_every_yaml_the_earlier_rule_checked_is_still_checked_or_listed(self):
+        unlisted, stale = self.drift(TOP, self.tracked_files())
+        self.assertEqual(
+            unlisted, [],
+            "a YAML the earlier rule checked is no longer checked: list it in OUTSIDE_ITEM_SPACE "
+            "with why no reader trusts it as a signed item",
+        )
+        self.assertEqual(stale, [], "a path in OUTSIDE_ITEM_SPACE is checked again or gone: remove it")
+
+    def test_a_dropped_yaml_not_listed_is_refused(self):
+        tmp, tracked = self.plant({"bundles/x/@/tools/x/lib/data.yaml": "a: 1\n"})
+        self.addCleanup(tmp.cleanup)
+        unlisted, stale = self.drift(Path(tmp.name), tracked)
+        self.assertIn(self.at("bundles/x/@/tools/x/lib/data.yaml"), unlisted)
+        self.assertEqual(stale, sorted(self.OUTSIDE_ITEM_SPACE), "a listed path absent from the tree is stale")
+
+    def test_the_kind_schemas_are_read(self):
+        tracked = self.tracked_files()
+        by_directory = {directory: (excluded, extensions) for directory, excluded, extensions in self.kinds(TOP, tracked)}
+        self.assertIn("lib", by_directory["tools"][0], "the tool kind excludes lib/")
+        self.assertIn(".py", by_directory["tools"][1])
+        self.assertIn(".md", by_directory["knowledge"][1])
+        self.assertGreater(len(self.checked(TOP, tracked)), 1000, "the scan must see the items")
+
+    def at(self, path: str) -> str:
+        """A fixture path written with `@` for the item root."""
+        return path.replace("@", self.ITEM_ROOT)
 
     def plant(self, files: dict[str, str]) -> tuple[tempfile.TemporaryDirectory, list[str]]:
         tmp = tempfile.TemporaryDirectory()
-        for name, text in files.items():
+        schemas = {
+            "bundles/core/@/node/engine/kinds/tool/tool.kind-schema.yaml":
+                "location:\n  directory: tools\n  excluded_directories: [lib]\nformats:\n  - extensions: [\".py\"]\n  - extensions: [\".yaml\", \".yml\"]\n",
+            "bundles/knowledge/@/node/engine/kinds/knowledge/knowledge.kind-schema.yaml":
+                "location:\n  directory: knowledge\nformats:\n  - extensions: [\".md\"]\n",
+            "bundles/core/@/node/engine/kinds/config/config.kind-schema.yaml":
+                "location:\n  directory: config\nformats:\n  - extensions: [\".yaml\", \".yml\"]\n",
+        }
+        schemas = {name: "# ryeos:signed:2026:abc:sig:key\n" + text for name, text in schemas.items()}
+        everything = {self.at(name): text for name, text in {**schemas, **files}.items()}
+        for name, text in everything.items():
             write(Path(tmp.name), name, text)
-        return tmp, list(files)
+        return tmp, list(everything)
 
-    def test_a_planted_unsigned_item_is_refused(self):
-        tmp, tracked = self.plant({"bundles/x/.ryeos/config/a.yaml": "name: a\n"})
+    def unsigned_lines(self, files: dict[str, str]) -> list[str]:
+        tmp, tracked = self.plant(files)
         self.addCleanup(tmp.cleanup)
-        found = self.problems(Path(tmp.name), tracked)
-        self.assertTrue(any("bundles/x/.ryeos/config/a.yaml is an unsigned item" in line for line in found), found)
+        return [line for line in self.problems(Path(tmp.name), tracked) if "is an unsigned item" in line]
 
-    def test_a_signed_item_a_source_manifest_and_other_files_pass(self):
-        tmp, tracked = self.plant(
+    def test_a_planted_unsigned_yaml_md_or_py_item_is_refused(self):
+        found = self.unsigned_lines(
             {
-                ".ryeos/config/a.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n",
-                "bundles/x/.ryeos/manifest.source.yaml": "name: x\n",
-                "bundles/x/.ryeos/pictures/blobs/b.webp": "bin",
+                "bundles/x/@/config/a.yaml": "name: a\n",
+                "@/knowledge/x/note.md": "# A note\n",
+                "bundles/x/@/tools/x/run.py": "print(1)\n",
+            }
+        )
+        for path in ["bundles/x/@/config/a.yaml", "@/knowledge/x/note.md", "bundles/x/@/tools/x/run.py"]:
+            self.assertTrue(any(line.startswith(f"{self.at(path)} is an unsigned item") for line in found), (path, found))
+
+    def test_an_unsigned_bundle_manifest_is_refused(self):
+        found = self.unsigned_lines({"bundles/x/@/manifest.yaml": "name: x\n"})
+        self.assertTrue(any(line.startswith(self.at("bundles/x/@/manifest.yaml") + " is an unsigned item") for line in found), found)
+
+    def test_a_source_manifest_inside_a_kind_directory_is_refused(self):
+        found = self.unsigned_lines({"@/config/manifest.source.yaml": "name: x\n"})
+        self.assertTrue(any(line.startswith(self.at("@/config/manifest.source.yaml") + " is an unsigned item") for line in found), found)
+
+    def test_signed_items_and_files_outside_the_item_space_pass(self):
+        found = self.unsigned_lines(
+            {
+                "@/config/a.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n",
+                "@/knowledge/x/note.md": "<!-- ryeos:signed:2026:abc:sig:key -->\n# A note\n",
+                "bundles/x/@/manifest.source.yaml": "name: x\n",
+                "bundles/x/@/tools/x/lib/helper.py": "print(1)\n",
+                "bundles/x/@/tools/x/.hidden/run.py": "print(1)\n",
+                "bundles/x/@/tools/x/notes.md": "not a tool format\n",
+                "bundles/x/@/pictures/blobs/b.webp": "bin",
                 "docs/a.yaml": "name: a\n",
             }
         )
-        self.addCleanup(tmp.cleanup)
-        found = [line for line in self.problems(Path(tmp.name), tracked) if "is an unsigned item" in line]
         self.assertEqual(found, [])
 
     def test_a_stale_pin_is_refused(self):
-        tmp, tracked = self.plant({".ryeos/config/development/ryeos/gnu-python-private-products.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n"})
+        tmp, tracked = self.plant({"@/config/development/ryeos/gnu-python-private-products.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n"})
         self.addCleanup(tmp.cleanup)
         found = self.problems(Path(tmp.name), tracked)
         self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry (R-70))" in line for line in found), found)
+
+
+class NodeHelpers(unittest.TestCase):
+    """The roadmap node helpers' offline test runs here, so CI runs it: the
+    node table reader, rm-node-down's table refusals, and every helper's
+    refusal of a missing or unusable node root, node table or fetch override.
+    It needs no node: each helper case is refused before anything is read or
+    touched."""
+
+    SCRIPT = TOP / ".ryeos/tools/ryeos/development/dev-host/lib/test-rm-node-table.sh"
+
+    def test_node_helpers_offline_checks_pass(self) -> None:
+        result = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("test-rm-node-table: ok", result.stdout)
 
 
 if __name__ == "__main__":
