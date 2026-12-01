@@ -1042,15 +1042,19 @@ fn refused_seat_append_never_creates_or_renews_a_lease() {
 fn a_stopping_seat_takes_no_append_touch_or_action() {
     let store = new_store();
     running_seat(&store, "S-stop");
-    let a = anchor(&store, "S-stop");
-    let base = tip_seq(&store, "S-stop");
     store
         .request_thread_stop(
             "S-stop",
-            crate::runtime_db::StopIntent::Cancel,
-            crate::runtime_db::StopOrigin::Explicit,
+            &crate::state_store::StopRequest::new(
+                crate::runtime_db::StopIntent::Cancel,
+                crate::state_store::StopRequestOrigin::Explicit,
+                crate::state_store::StopRequester::Node("node:test".to_owned()),
+            ),
         )
         .unwrap();
+    // The stop's own request and fence facts are the last thing on the seat.
+    let a = anchor(&store, "S-stop");
+    let base = tip_seq(&store, "S-stop");
     assert!(matches!(
         store
             .append_seat_events_and_renew_if_anchor(&seat("S-stop"), &[event("n")], &a)

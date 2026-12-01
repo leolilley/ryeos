@@ -942,6 +942,8 @@ pub const THREAD_CEILING_EVENT_TYPE_REFUSED: &str = "thread_ceiling_event_type_r
 /// transcript, stream and observation records that nothing in the daemon
 /// reads as authority. Every other type is refused, so a type added to the
 /// runtime vocabulary is refused under a ceiling until it is listed here.
+/// `thread_stop_observed` is listed so a bounded runtime can say it saw its
+/// stop; the state store admits it only after the stop's fence.
 ///
 /// The types left out are the ones a projection or recovery reads as state:
 /// lifecycle (`thread_*`), child links and settlements (`child_thread_*`,
@@ -965,7 +967,29 @@ pub const THREAD_CEILING_ALLOWED_EVENT_TYPES: &[&str] = &[
     ryeos_state::event_types::OBSERVATION,
     ryeos_state::event_types::PROVIDER_RETRY,
     ryeos_state::event_types::COST_UNTRACKED,
+    ryeos_state::event_types::THREAD_STOP_OBSERVED,
 ];
+
+/// Refuse a callback admission that would start new budgeted work (an inline
+/// dispatch, a provider stream) for a thread whose stop was requested. The
+/// bearer stays valid for what a stopped runtime still owes (its events
+/// inside the stop window and its finalization); this only narrows what a
+/// callback may begin.
+pub fn refuse_callback_admission_after_stop(
+    store: &crate::state_store::StateStore,
+    thread_id: &str,
+) -> Result<()> {
+    let thread = store
+        .get_thread(thread_id)?
+        .ok_or_else(|| anyhow::anyhow!("callback thread {thread_id} does not exist"))?;
+    if let Some(intent) = thread.runtime.stop_intent {
+        bail!(
+            "callback admission refused after {} request for thread {thread_id}",
+            intent.as_str()
+        );
+    }
+    Ok(())
+}
 
 /// Gate the event types of one runtime append against a thread's workload
 /// ceiling before anything is written. An `Unbounded` ceiling admits every
@@ -3527,6 +3551,7 @@ mod tests {
                 "observation",
                 "provider_retry",
                 "cost_untracked",
+                "thread_stop_observed",
             ]
         );
         authorize_event_types_under_thread_ceiling(

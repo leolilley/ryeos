@@ -20,10 +20,9 @@ use serde_json::{Value, json};
 
 use ryeos_engine::contracts::CancellationMode;
 
-use crate::process::{ShutdownAction, kill_by_action, resolve_shutdown_action};
-use crate::runtime_db::StopOrigin;
+use crate::process::{ShutdownAction, resolve_shutdown_action};
 use crate::state::AppState;
-use crate::state_store::StateStore;
+use crate::state_store::{StateStore, StopIntent, StopRequest, StopRequestOrigin, StopRequester};
 use crate::thread_lifecycle::ThreadFinalizeParams;
 
 /// How hard to stop a thread.
@@ -41,7 +40,10 @@ pub enum CascadeMode {
 /// tools and helpers) is then killed; the stop counts only once the group is
 /// observed empty. `kill` is SIGKILL at once, as is a `cancel` whose recorded
 /// stop policy is `Hard`.
-fn stop_action(mode: CascadeMode, cancellation_mode: Option<CancellationMode>) -> ShutdownAction {
+pub(crate) fn stop_action(
+    mode: CascadeMode,
+    cancellation_mode: Option<CancellationMode>,
+) -> ShutdownAction {
     match mode {
         CascadeMode::Hard => ShutdownAction::Hard,
         CascadeMode::Graceful => resolve_shutdown_action(cancellation_mode),
@@ -78,7 +80,9 @@ pub fn cascade_descendants(
         let pass = std::thread::scope(|scope| {
             let handles = new_children
                 .iter()
-                .map(|child| scope.spawn(move || signal_descendant(state, child, mode)))
+                .map(|child| {
+                    scope.spawn(move || signal_descendant(state, root_thread_id, child, mode))
+                })
                 .collect::<Vec<_>>();
             handles
                 .into_iter()
@@ -318,25 +322,30 @@ pub fn repair_cancelled_window_members(state: &AppState) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The intent a cascade mode asks for.
+fn mode_intent(mode: CascadeMode) -> StopIntent {
+    match mode {
+        CascadeMode::Graceful => StopIntent::Cancel,
+        CascadeMode::Hard => StopIntent::Kill,
+    }
+}
+
 /// Signal one thread's verified execution identity per `mode`, resolving it at
 /// signal time. Returns a report value and NEVER errors: a missing/unreadable
 /// row or an absent/incomplete identity yields a skip marker, so one unreachable
-/// thread never aborts a wider cascade. Stop intent is tombstoned before the
-/// identity decision, closing the created→attach race for every caller.
+/// thread never aborts a wider cascade. The stop goes through the one recorded
+/// stop ([`crate::thread_stop::stop_thread`]): its request is recorded as
+/// `request` states it, with the intent `mode` asks for, and the stop intent
+/// is tombstoned before the identity decision, closing the created→attach race
+/// for every caller.
 ///
 /// A terminal row is still signalled when it retains an attached identity: a
 /// managed runtime may self-finalize before the outer owned wrapper has exited.
-pub fn signal_thread(state: &AppState, thread_id: &str, mode: CascadeMode) -> Value {
-    signal_thread_with_origin(state, thread_id, mode, StopOrigin::Explicit)
-}
-
-/// As [`signal_thread`], recording who wrote the stop tombstone. The first
-/// writer's origin is kept.
-fn signal_thread_with_origin(
+pub fn signal_thread(
     state: &AppState,
     thread_id: &str,
     mode: CascadeMode,
-    origin: StopOrigin,
+    request: &StopRequest,
 ) -> Value {
     let store = &state.state_store;
     let thread = match store.get_thread(thread_id) {
@@ -346,12 +355,9 @@ fn signal_thread_with_origin(
             return json!({ "thread_id": thread_id, "skipped": "read_error", "error": format!("{e:#}") });
         }
     };
-    let stop_intent = match mode {
-        CascadeMode::Graceful => crate::state_store::StopIntent::Cancel,
-        CascadeMode::Hard => crate::state_store::StopIntent::Kill,
-    };
-    let runtime = match store.request_thread_stop(thread_id, stop_intent, origin) {
-        Ok(runtime) => runtime,
+    let request = request.with_intent(mode_intent(mode));
+    let outcome = match crate::thread_stop::stop_thread(state, thread_id, &request) {
+        Ok(outcome) => outcome,
         Err(error) => {
             return json!({
                 "thread_id": thread_id,
@@ -360,33 +366,21 @@ fn signal_thread_with_origin(
             });
         }
     };
-    let mut report = if crate::state_store::is_terminal_status(&thread.status)
+    let runtime = &outcome.runtime;
+    let mut report = if let Some(stopped) = outcome.kill.as_ref() {
+        json!({
+            "thread_id": thread_id,
+            "pgid": stopped.pgid,
+            "action": format!("{:?}", stopped.action),
+            "method": stopped.result.method,
+            "result": if stopped.result.success { "stopped" } else { STOP_UNPROVEN },
+        })
+    } else if crate::state_store::is_terminal_status(&thread.status)
         && runtime.process_identity.is_none()
     {
         json!({ "thread_id": thread_id, "skipped": "terminal", "status": thread.status })
     } else if let Some(pgid) = runtime.pgid.filter(|pgid| *pgid > 0) {
-        if let Some(identity) = runtime.process_identity.as_ref() {
-            let cancellation_mode = runtime
-                .launch_metadata
-                .as_ref()
-                .and_then(|lm| lm.cancellation_mode);
-            let effective_mode = match runtime.stop_intent {
-                Some(crate::state_store::StopIntent::Kill) => CascadeMode::Hard,
-                Some(crate::state_store::StopIntent::Cancel) => CascadeMode::Graceful,
-                None => mode,
-            };
-            let action = stop_action(effective_mode, cancellation_mode);
-            let stopped = kill_by_action(identity, action);
-            json!({
-                "thread_id": thread_id,
-                "pgid": pgid,
-                "action": format!("{action:?}"),
-                "method": stopped.method,
-                "result": if stopped.success { "stopped" } else { STOP_UNPROVEN },
-            })
-        } else {
-            json!({ "thread_id": thread_id, "pgid": pgid, "skipped": "no_process_identity" })
-        }
+        json!({ "thread_id": thread_id, "pgid": pgid, "skipped": "no_process_identity" })
     } else {
         json!({
             "thread_id": thread_id,
@@ -414,7 +408,12 @@ fn signal_thread_with_origin(
 /// reported from its own row instead: a terminal handler is a proven stop, a
 /// running one is not. A direct stop of such a thread as the cascade target
 /// still goes through `signal_thread` and keeps the store's refusal.
-fn signal_descendant(state: &AppState, thread_id: &str, mode: CascadeMode) -> Value {
+fn signal_descendant(
+    state: &AppState,
+    root_thread_id: &str,
+    thread_id: &str,
+    mode: CascadeMode,
+) -> Value {
     let thread = match state.state_store.get_thread(thread_id) {
         Ok(Some(thread)) => thread,
         Ok(None) => return json!({ "thread_id": thread_id, "skipped": "no_thread_row" }),
@@ -431,12 +430,21 @@ fn signal_descendant(state: &AppState, thread_id: &str, mode: CascadeMode) -> Va
     if !in_process_handler {
         // A flagged child reached by a cascade is stopped because the session
         // above it is being stopped: the same parent-end stop the sweep
-        // writes. Any other descendant keeps the plain stop.
-        let origin = match state.state_store.flagged_dispatch_parent(thread_id) {
-            Ok(Some(_)) => StopOrigin::ParentEnd,
-            Ok(None) | Err(_) => StopOrigin::Explicit,
+        // writes, asked by its parent. Any other descendant is stopped by the
+        // cascade from the thread whose stop reached it.
+        let request = match state.state_store.flagged_dispatch_parent(thread_id) {
+            Ok(Some(parent)) => StopRequest::new(
+                mode_intent(mode),
+                StopRequestOrigin::ParentEnd,
+                StopRequester::Thread(parent),
+            ),
+            Ok(None) | Err(_) => StopRequest::new(
+                mode_intent(mode),
+                StopRequestOrigin::Cascade,
+                StopRequester::Thread(root_thread_id.to_owned()),
+            ),
         };
-        return signal_thread_with_origin(state, thread_id, mode, origin);
+        return signal_thread(state, thread_id, mode, &request);
     }
     in_process_descendant_report(thread_id, &thread.status)
 }
@@ -466,27 +474,18 @@ fn in_process_descendant_report(thread_id: &str, status: &str) -> Value {
 /// runtimes now honour cooperatively); `kill` → hard SIGKILL. The single shared
 /// entry point for `commands.submit` and `runtime.submit_command`, so both the
 /// operator and runtime control paths stop the target itself — not only its
-/// children.
+/// children. `request` records who asked for the target's stop and why; the
+/// parent-end sweep is the only caller that states
+/// [`StopRequestOrigin::ParentEnd`] for a target, and descendants take theirs
+/// from their own link.
 pub fn stop_thread_and_descendants(
     state: &AppState,
     thread_id: &str,
     mode: CascadeMode,
-) -> anyhow::Result<(Value, Vec<String>)> {
-    stop_thread_and_descendants_with_origin(state, thread_id, mode, StopOrigin::Explicit)
-}
-
-/// As [`stop_thread_and_descendants`], recording who wrote the target's stop.
-/// The parent-end sweep is the only caller that states
-/// [`StopOrigin::ParentEnd`] for a target; descendants take their origin from
-/// their own link.
-fn stop_thread_and_descendants_with_origin(
-    state: &AppState,
-    thread_id: &str,
-    mode: CascadeMode,
-    origin: StopOrigin,
+    request: &StopRequest,
 ) -> anyhow::Result<(Value, Vec<String>)> {
     let queued = cancel_queued_descendants(state, thread_id)?;
-    let target = signal_thread_with_origin(state, thread_id, mode, origin);
+    let target = signal_thread(state, thread_id, mode, request);
     let descendants = cascade_descendants(state, thread_id, mode)?;
     if descendant_stop_unproven(&target) {
         anyhow::bail!("target stop or scoped-child settlement unproven for {thread_id}: {target}");
@@ -769,15 +768,28 @@ fn wait_for_child_terminal(
 
 /// Stop one flagged child and its descendants and see it terminal.
 fn stop_flagged_child(state: &AppState, child: &str, grace: Duration) -> anyhow::Result<()> {
+    let request = parent_end_request(state, child, StopIntent::Cancel)?;
     stop_flagged_child_with(state, child, grace, || {
-        stop_thread_and_descendants_with_origin(
-            state,
-            child,
-            CascadeMode::Graceful,
-            StopOrigin::ParentEnd,
-        )
-        .map(|_| ())
+        stop_thread_and_descendants(state, child, CascadeMode::Graceful, &request).map(|_| ())
     })
+}
+
+/// The stop request of a flagged child whose session ended: a parent-end stop
+/// asked by its flagged parent.
+fn parent_end_request(
+    state: &AppState,
+    child: &str,
+    intent: StopIntent,
+) -> anyhow::Result<StopRequest> {
+    let parent = state
+        .state_store
+        .flagged_dispatch_parent(child)?
+        .ok_or_else(|| anyhow::anyhow!("flagged child {child} has no flagged parent"))?;
+    Ok(StopRequest::new(
+        intent,
+        StopRequestOrigin::ParentEnd,
+        StopRequester::Thread(parent),
+    ))
 }
 
 /// [`stop_flagged_child`] with the graceful stop supplied by the caller, so a
@@ -829,7 +841,8 @@ where
 
 /// Force-stop one flagged child and its descendants and settle it.
 fn force_flagged_child(state: &AppState, child: &str, grace: Duration) -> anyhow::Result<()> {
-    stop_thread_and_descendants_with_origin(state, child, CascadeMode::Hard, StopOrigin::ParentEnd)
+    let request = parent_end_request(state, child, StopIntent::Kill)?;
+    stop_thread_and_descendants(state, child, CascadeMode::Hard, &request)
         .with_context(|| format!("force-stop flagged child {child}"))?;
     settle_flagged_child(state, child, CascadeMode::Hard, grace)
 }

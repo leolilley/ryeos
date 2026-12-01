@@ -577,6 +577,22 @@ pub enum RuntimeEventType {
     ThreadTimedOut,
     ThreadContinued,
 
+    // ── Stop facts ──────────────────────────────────────────────
+    /// Daemon-authored record of one stop request.
+    ThreadStopRequested,
+    /// Daemon-authored time from which a stopped thread admits no new work.
+    ThreadStopFenced,
+    /// Daemon-authored record that the stopped thread saw its stop.
+    ThreadStopAcknowledged,
+    /// Daemon-authored record of how a stopped thread ended.
+    ThreadStopTerminated,
+    /// Daemon-authored reference to an effect left unknown at a stop.
+    ThreadEffectUnresolved,
+    /// Daemon-authored reference to a later settlement of such an effect.
+    ThreadEffectResolved,
+    /// Runtime-asserted: the runtime saw the stop.
+    ThreadStopObserved,
+
     // ── Spawning / continuation / commands ──────────────────────
     EdgeRecorded,
     ChildThreadSpawned,
@@ -695,6 +711,13 @@ impl RuntimeEventType {
             Self::ThreadKilled => wire::THREAD_KILLED,
             Self::ThreadTimedOut => wire::THREAD_TIMED_OUT,
             Self::ThreadContinued => wire::THREAD_CONTINUED,
+            Self::ThreadStopRequested => wire::THREAD_STOP_REQUESTED,
+            Self::ThreadStopFenced => wire::THREAD_STOP_FENCED,
+            Self::ThreadStopAcknowledged => wire::THREAD_STOP_ACKNOWLEDGED,
+            Self::ThreadStopTerminated => wire::THREAD_STOP_TERMINATED,
+            Self::ThreadEffectUnresolved => wire::THREAD_EFFECT_UNRESOLVED,
+            Self::ThreadEffectResolved => wire::THREAD_EFFECT_RESOLVED,
+            Self::ThreadStopObserved => wire::THREAD_STOP_OBSERVED,
             Self::EdgeRecorded => wire::EDGE_RECORDED,
             Self::ChildThreadSpawned => wire::CHILD_THREAD_SPAWNED,
             Self::ChildThreadSettled => wire::CHILD_THREAD_SETTLED,
@@ -758,6 +781,13 @@ impl RuntimeEventType {
             wire::THREAD_KILLED => Ok(Self::ThreadKilled),
             wire::THREAD_TIMED_OUT => Ok(Self::ThreadTimedOut),
             wire::THREAD_CONTINUED => Ok(Self::ThreadContinued),
+            wire::THREAD_STOP_REQUESTED => Ok(Self::ThreadStopRequested),
+            wire::THREAD_STOP_FENCED => Ok(Self::ThreadStopFenced),
+            wire::THREAD_STOP_ACKNOWLEDGED => Ok(Self::ThreadStopAcknowledged),
+            wire::THREAD_STOP_TERMINATED => Ok(Self::ThreadStopTerminated),
+            wire::THREAD_EFFECT_UNRESOLVED => Ok(Self::ThreadEffectUnresolved),
+            wire::THREAD_EFFECT_RESOLVED => Ok(Self::ThreadEffectResolved),
+            wire::THREAD_STOP_OBSERVED => Ok(Self::ThreadStopObserved),
             wire::EDGE_RECORDED => Ok(Self::EdgeRecorded),
             wire::CHILD_THREAD_SPAWNED => Ok(Self::ChildThreadSpawned),
             wire::CHILD_THREAD_SETTLED => Ok(Self::ChildThreadSettled),
@@ -872,6 +902,13 @@ impl RuntimeEventType {
             | Self::ThreadKilled
             | Self::ThreadTimedOut
             | Self::ThreadContinued
+            | Self::ThreadStopRequested
+            | Self::ThreadStopFenced
+            | Self::ThreadStopAcknowledged
+            | Self::ThreadStopTerminated
+            | Self::ThreadEffectUnresolved
+            | Self::ThreadEffectResolved
+            | Self::ThreadStopObserved
             | Self::EdgeRecorded
             | Self::ChildThreadSpawned
             | Self::ChildThreadSettled
@@ -950,6 +987,13 @@ impl RuntimeEventType {
             | Self::ThreadKilled
             | Self::ThreadTimedOut
             | Self::ThreadContinued
+            | Self::ThreadStopRequested
+            | Self::ThreadStopFenced
+            | Self::ThreadStopAcknowledged
+            | Self::ThreadStopTerminated
+            | Self::ThreadEffectUnresolved
+            | Self::ThreadEffectResolved
+            | Self::ThreadStopObserved
             | Self::EdgeRecorded
             | Self::ChildThreadSpawned
             | Self::ChildThreadSettled
@@ -1169,6 +1213,13 @@ mod tests {
             RuntimeEventType::ThreadKilled,
             RuntimeEventType::ThreadTimedOut,
             RuntimeEventType::ThreadContinued,
+            RuntimeEventType::ThreadStopRequested,
+            RuntimeEventType::ThreadStopFenced,
+            RuntimeEventType::ThreadStopAcknowledged,
+            RuntimeEventType::ThreadStopTerminated,
+            RuntimeEventType::ThreadEffectUnresolved,
+            RuntimeEventType::ThreadEffectResolved,
+            RuntimeEventType::ThreadStopObserved,
             RuntimeEventType::EdgeRecorded,
             RuntimeEventType::ChildThreadSpawned,
             RuntimeEventType::ChildThreadSettled,

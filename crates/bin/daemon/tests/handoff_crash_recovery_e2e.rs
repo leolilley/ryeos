@@ -6667,8 +6667,11 @@ async fn durable_stop_cut_on_created_remote_adoption_settles_before_target_recov
     );
     let stopped = target_store.request_thread_stop(
         &successor_id,
-        StopIntent::Cancel,
-        ryeos_app::state_store::StopOrigin::Explicit,
+        &ryeos_app::state_store::StopRequest::new(
+            StopIntent::Cancel,
+            ryeos_app::state_store::StopRequestOrigin::Explicit,
+            ryeos_app::state_store::StopRequester::Node("node:test".to_owned()),
+        ),
     )?;
     anyhow::ensure!(
         stopped.stop_requested_at_ms.is_some()

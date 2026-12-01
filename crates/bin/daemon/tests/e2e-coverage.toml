@@ -122,6 +122,10 @@ paths = ["crates/daemon/ryeos-app/src/callback_token.rs", "crates/daemon/ryeos-a
 covers = ["lillux", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/federated_follow.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]
 
+[tests.cancel_five_facts_e2e]
+covers = ["lillux", "ryeos-directive-runtime", "ryeos-runtime"]
+paths = ["crates/daemon/ryeos-app/src/cascade.rs", "crates/daemon/ryeos-app/src/process.rs", "crates/daemon/ryeos-app/src/state_store/events.rs", "crates/daemon/ryeos-app/src/state_store/stop_facts.rs", "crates/daemon/ryeos-app/src/state_store/thread_finalize.rs", "crates/daemon/ryeos-app/src/thread_stop.rs"]
+
 [tests.cancel_running_tool_e2e]
 covers = ["lillux", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/process.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]

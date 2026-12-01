@@ -21,7 +21,32 @@ use crate::registry::ServiceDescriptor;
 use ryeos_app::cascade::{CascadeMode, stop_thread_and_descendants};
 use ryeos_app::command_service::CommandSubmitParams;
 use ryeos_app::state::AppState;
+use ryeos_app::state_store::{StopIntent, StopRequest, StopRequestOrigin, StopRequester};
 use ryeos_executor::executor::ServiceAvailability;
+
+/// The stable code of a cancel or kill whose command was enqueued but whose
+/// daemon-side stop of the target failed. The command stays durable; the body
+/// names it so the caller can follow it or retry the stop.
+pub const COMMAND_STOP_FAILED: &str = "command_stop_failed";
+
+/// The typed answer for a stop that failed after its command was enqueued.
+fn stop_failed(record: &Value, thread_id: &str, command_type: &str, error: String) -> HandlerError {
+    HandlerError::Structured {
+        code: COMMAND_STOP_FAILED.to_string(),
+        status: 409,
+        body: serde_json::json!({
+            "code": COMMAND_STOP_FAILED,
+            "message": format!(
+                "the {command_type} command for thread {thread_id} is enqueued, but stopping \
+                 the thread failed: {error}"
+            ),
+            "thread_id": thread_id,
+            "command_type": command_type,
+            "command": record,
+            "retryable": true,
+        }),
+    }
+}
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +80,22 @@ pub async fn handle(
     } else {
         None
     };
+    // A cancel or kill records the authenticated caller as the stop's
+    // requester and may carry a bounded reason in `params.reason`.
+    let stop_reason = match req.params.as_ref().and_then(|params| params.get("reason")) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(reason)) => Some(reason.clone()),
+        Some(_) => {
+            return Err(HandlerError::BadRequest(
+                "commands.submit params.reason must be a string".to_string(),
+            ));
+        }
+    };
+    let stop_reason = if matches!(req.command_type.as_str(), "cancel" | "kill") {
+        ryeos_app::thread_stop::admit_stop_reason(&state, stop_reason)?
+    } else {
+        None
+    };
 
     let thread_id = req.thread_id.clone();
     let command_type = req.command_type.clone();
@@ -73,18 +114,25 @@ pub async fn handle(
     // target cooperatively handles its own command (a directive has no drain; a
     // graph blocked on an inline child cannot claim between nodes). kill hard-
     // SIGKILLs; cancel sends a graceful SIGTERM, which both runtimes now honour
-    // as a cooperative cancel. A failure here is logged, not raised — the command
-    // is already durably enqueued.
+    // as a cooperative cancel. The command is already durably enqueued; a stop
+    // that fails is answered with the typed `command_stop_failed`.
     let stop_mode = match command_type.as_str() {
-        "kill" => Some(CascadeMode::Hard),
-        "cancel" => Some(CascadeMode::Graceful),
+        "kill" => Some((CascadeMode::Hard, StopIntent::Kill)),
+        "cancel" => Some((CascadeMode::Graceful, StopIntent::Cancel)),
         _ => None,
     };
-    if let Some(mode) = stop_mode {
+    let record = serde_json::to_value(record).map_err(|e| HandlerError::Internal(e.to_string()))?;
+    if let Some((mode, intent)) = stop_mode {
+        let request = StopRequest::new(
+            intent,
+            StopRequestOrigin::Explicit,
+            StopRequester::Principal(ctx.fingerprint.clone()),
+        )
+        .with_reason(stop_reason);
         let stop_state = Arc::clone(&state);
         let stop_thread_id = thread_id.clone();
         let stop_result = tokio::task::spawn_blocking(move || {
-            stop_thread_and_descendants(&stop_state, &stop_thread_id, mode)
+            stop_thread_and_descendants(&stop_state, &stop_thread_id, mode, &request)
         })
         .await;
         match stop_result {
@@ -98,22 +146,26 @@ pub async fn handle(
                 tracing::info!(thread_id = %thread_id, command_type = %command_type,
                     report = %report, "cancel/kill signalled target and descendants");
             }
-            Ok(Err(e)) => tracing::warn!(
-                thread_id = %thread_id,
-                command_type = %command_type,
-                error = %e,
-                "cancel/kill stop failed on command submit"
-            ),
-            Err(e) => tracing::warn!(
-                thread_id = %thread_id,
-                command_type = %command_type,
-                error = %e,
-                "cancel/kill stop worker failed on command submit"
-            ),
+            Ok(Err(error)) => {
+                return Err(stop_failed(
+                    &record,
+                    &thread_id,
+                    &command_type,
+                    format!("{error:#}"),
+                ));
+            }
+            Err(error) => {
+                return Err(stop_failed(
+                    &record,
+                    &thread_id,
+                    &command_type,
+                    format!("stop worker failed: {error}"),
+                ));
+            }
         }
     }
 
-    serde_json::to_value(record).map_err(|e| HandlerError::Internal(e.to_string()))
+    Ok(record)
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {

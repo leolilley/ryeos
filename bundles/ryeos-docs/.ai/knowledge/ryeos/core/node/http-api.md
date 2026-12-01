@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T17:50:24Z:c453b01f27076582faa5586f346e71ac8d063ddcddac50b511ade79e03397843:BY7glkvaL+Tsh5X2KSXZN5AqewGfMxK0Ssm7bFd7gUDAJqHnY74qFiAJILK5tR4DylkeMADNvQo2M3qMfVxMAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T03:35:35Z:e8398da6ffe970ec148becadacd49e5d0d805e6bcacfd6946ec2ee3bd3135a19:P4qnxe543QNvwPqID3hl4Gwlmm13lwFukgZ/sC9/QOMkwZzksk0Fb3mzoYpkY14kpgWJjNZIVX59V0Z0dchTCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -276,9 +276,13 @@ Stream thread events in real time. Authenticated.
 
 ### `POST /threads/{thread_id}/cancel`
 
-Cancel a running thread. Authenticated.
+Cancel a running thread. Authenticated: only the thread's owner may cancel it.
 
 - **Source:** thread cancellation control surface
+- **Body:** optional `reason` — free text of at most 512 bytes, recorded with
+  the stop request on the thread (`thread_stop_requested`). A reason that is too
+  long, empty, holds a control character or holds a value the node keeps
+  secret is refused with `400 stop_reason_refused`.
 - **Response:** cancellation confirmation or error
 - **`409 stop_pending_settlement`:** SIGKILL reached the thread's process
   group, but the group was still present at the 5-second settle bound. The

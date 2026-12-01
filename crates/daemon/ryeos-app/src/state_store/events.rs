@@ -142,12 +142,46 @@ impl StateStore {
             .runtime_db
             .get_runtime_info(thread_id)?
             .ok_or_else(|| anyhow!("runtime row missing while appending events: {thread_id}"))?;
-        if runtime.stop_intent.is_some()
-            || !self
-                .process_attachment_admission_open
-                .load(Ordering::Acquire)
+        if !self
+            .process_attachment_admission_open
+            .load(Ordering::Acquire)
         {
             return Ok(None);
+        }
+        if runtime.stop_intent.is_some() {
+            // After a stop a runtime appends nothing, with one bounded
+            // exemption inside the stop window: its one `thread_stop_observed`
+            // and the one result of each tool call it had started. Anything
+            // else is dropped as before.
+            let Some(admission) = stop_facts::admit_after_stop(&g, thread_id, events)? else {
+                return Ok(None);
+            };
+            if !attachments.is_empty() {
+                return Ok(None);
+            }
+            let cas_guard = permit
+                .as_ref()
+                .map(StateMutationPermit::cas_guard)
+                .ok_or_else(|| anyhow!("a stop-window append holds no write permit"))?;
+            self.store_and_check_event_attachments(Some(cas_guard), events, attachments)?;
+            let mut persisted =
+                append_events_locked(&g, Some(cas_guard), chain_root_id, thread_id, events)?;
+            if admission.observed {
+                persisted.extend(self.acknowledge_thread_stop_locked(
+                    &g,
+                    cas_guard,
+                    chain_root_id,
+                    thread_id,
+                    stop_facts::StopAckSource::Runtime,
+                )?);
+            }
+            return Ok(Some(persisted));
+        }
+        if events
+            .iter()
+            .any(|event| event.event_type == ryeos_state::event_types::THREAD_STOP_OBSERVED)
+        {
+            bail!("`thread_stop_observed` is admitted only after the thread's stop");
         }
 
         let cas_guard = permit.as_ref().map(StateMutationPermit::cas_guard);

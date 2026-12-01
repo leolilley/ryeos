@@ -1932,7 +1932,14 @@ fn primary_stop_boundary_rejects_cancel_and_kill_for_active_in_process_owner() {
     );
     for intent in [StopIntent::Cancel, StopIntent::Kill] {
         let error = store
-            .request_thread_stop(thread_id, intent, crate::runtime_db::StopOrigin::Explicit)
+            .request_thread_stop(
+                thread_id,
+                &crate::state_store::StopRequest::new(
+                    intent,
+                    crate::state_store::StopRequestOrigin::Explicit,
+                    crate::state_store::StopRequester::Node("node:test".to_owned()),
+                ),
+            )
             .expect_err("active in-process owner has no admitted stop contract");
         assert!(
             error
@@ -2450,8 +2457,11 @@ fn pre_release_attachment_is_strict_and_release_observes_stop_tombstone() {
     store
         .request_thread_stop(
             thread_id,
-            StopIntent::Cancel,
-            crate::runtime_db::StopOrigin::Explicit,
+            &crate::state_store::StopRequest::new(
+                StopIntent::Cancel,
+                crate::state_store::StopRequestOrigin::Explicit,
+                crate::state_store::StopRequester::Node("node:test".to_owned()),
+            ),
         )
         .expect("persist stop tombstone");
     let stopped = store

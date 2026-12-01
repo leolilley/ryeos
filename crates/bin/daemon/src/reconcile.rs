@@ -1222,6 +1222,16 @@ fn terminal_projection_integrity_fault(
         && projection.pending_transitions == 0
 }
 
+/// The kill recovery requests for a child it must not leave running: a node
+/// decision, recorded with the node as requester.
+fn recovery_kill_request(state: &AppState) -> ryeos_app::state_store::StopRequest {
+    ryeos_app::state_store::StopRequest::new(
+        ryeos_app::state_store::StopIntent::Kill,
+        ryeos_app::state_store::StopRequestOrigin::NodeAction,
+        ryeos_app::state_store::StopRequester::Node(state.identity.principal_id()),
+    )
+}
+
 fn finalize_recovered_stop(
     state: &AppState,
     thread_id: &str,
@@ -2783,6 +2793,7 @@ fn reconcile_runtime_workspace_operations_before_thread_recovery(
                 state,
                 &intent.child_thread_id,
                 ryeos_app::cascade::CascadeMode::Hard,
+                &recovery_kill_request(state),
             )?;
         }
         if state
@@ -3847,6 +3858,7 @@ fn repair_root_runtime_action_links(state: &AppState) -> Result<()> {
                     state,
                     &intent.child_thread_id,
                     ryeos_app::cascade::CascadeMode::Hard,
+                    &recovery_kill_request(state),
                 )?;
             }
             continue;
@@ -5529,8 +5541,11 @@ mod tests {
             .state_store
             .request_thread_stop(
                 "T-cxl",
-                ryeos_app::state_store::StopIntent::Cancel,
-                ryeos_app::state_store::StopOrigin::Explicit,
+                &ryeos_app::state_store::StopRequest::new(
+                    ryeos_app::state_store::StopIntent::Cancel,
+                    ryeos_app::state_store::StopRequestOrigin::Explicit,
+                    ryeos_app::state_store::StopRequester::Node("node:test".to_owned()),
+                ),
             )
             .unwrap();
         ryeos_app::cascade::cancel_queued_descendants(&state, "T-cxl").unwrap();
@@ -5564,8 +5579,11 @@ mod tests {
             .state_store
             .request_thread_stop(
                 "T-race",
-                ryeos_app::state_store::StopIntent::Cancel,
-                ryeos_app::state_store::StopOrigin::Explicit,
+                &ryeos_app::state_store::StopRequest::new(
+                    ryeos_app::state_store::StopIntent::Cancel,
+                    ryeos_app::state_store::StopRequestOrigin::Explicit,
+                    ryeos_app::state_store::StopRequester::Node("node:test".to_owned()),
+                ),
             )
             .unwrap();
         running_thread(&state, "T-race-child");
@@ -5607,8 +5625,11 @@ mod tests {
             .state_store
             .request_thread_stop(
                 "T-live-child",
-                ryeos_app::state_store::StopIntent::Cancel,
-                ryeos_app::state_store::StopOrigin::Explicit,
+                &ryeos_app::state_store::StopRequest::new(
+                    ryeos_app::state_store::StopIntent::Cancel,
+                    ryeos_app::state_store::StopRequestOrigin::Explicit,
+                    ryeos_app::state_store::StopRequester::Node("node:test".to_owned()),
+                ),
             )
             .unwrap();
         state
@@ -5741,8 +5762,11 @@ mod tests {
             .state_store
             .request_thread_stop(
                 "T-person-child",
-                ryeos_app::state_store::StopIntent::Cancel,
-                ryeos_app::state_store::StopOrigin::Explicit,
+                &ryeos_app::state_store::StopRequest::new(
+                    ryeos_app::state_store::StopIntent::Cancel,
+                    ryeos_app::state_store::StopRequestOrigin::Explicit,
+                    ryeos_app::state_store::StopRequester::Node("node:test".to_owned()),
+                ),
             )
             .unwrap();
         state
@@ -5795,8 +5819,11 @@ mod tests {
             .state_store
             .request_thread_stop(
                 "T-first-child",
-                ryeos_app::state_store::StopIntent::Cancel,
-                ryeos_app::state_store::StopOrigin::Explicit,
+                &ryeos_app::state_store::StopRequest::new(
+                    ryeos_app::state_store::StopIntent::Cancel,
+                    ryeos_app::state_store::StopRequestOrigin::Explicit,
+                    ryeos_app::state_store::StopRequester::Node("node:test".to_owned()),
+                ),
             )
             .unwrap();
         state
@@ -5856,8 +5883,11 @@ mod tests {
         ryeos_app::cascade::stop_flagged_child_with(&state, "T-ignore-child", grace, move || {
             worker.state_store.request_thread_stop(
                 "T-ignore-child",
-                ryeos_app::state_store::StopIntent::Cancel,
-                ryeos_app::state_store::StopOrigin::ParentEnd,
+                &ryeos_app::state_store::StopRequest::new(
+                    ryeos_app::state_store::StopIntent::Cancel,
+                    ryeos_app::state_store::StopRequestOrigin::ParentEnd,
+                    ryeos_app::state_store::StopRequester::Node("node:test".to_owned()),
+                ),
             )?;
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             loop {
@@ -5905,8 +5935,11 @@ mod tests {
             move || {
                 worker.state_store.request_thread_stop(
                     "T-obey-child",
-                    ryeos_app::state_store::StopIntent::Cancel,
-                    ryeos_app::state_store::StopOrigin::ParentEnd,
+                    &ryeos_app::state_store::StopRequest::new(
+                        ryeos_app::state_store::StopIntent::Cancel,
+                        ryeos_app::state_store::StopRequestOrigin::ParentEnd,
+                        ryeos_app::state_store::StopRequester::Node("node:test".to_owned()),
+                    ),
                 )?;
                 // The graceful stop returns once the launch has finalized.
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);

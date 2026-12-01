@@ -503,6 +503,7 @@ impl HandlerContext {
         state
             .state_store
             .assert_launch_owner(thread_id, launch_owner)?;
+        crate::callback_token::refuse_callback_admission_after_stop(&state.state_store, thread_id)?;
         // Node-internal execution deliberately has no authenticated handler
         // boundary. Preserve that mode for Tool/Graph dispatch; it carries no
         // protected service sideband. Existing service selection preserves

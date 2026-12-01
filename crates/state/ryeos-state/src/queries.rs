@@ -2112,6 +2112,45 @@ pub fn thread_events_by_type_operation_id(
     })
 }
 
+/// Operation ids of the thread's tool calls that have a recorded
+/// `tool_call_start` and no recorded `tool_call_result`, in operation-id order
+/// after `after`, at most `limit`. Read from the operation index the projection
+/// derives from the event chain.
+pub fn open_tool_call_operations(
+    db: &ProjectionDb,
+    thread_id: &str,
+    after: Option<&str>,
+    limit: usize,
+) -> anyhow::Result<Vec<String>> {
+    db.with_sql(|connection| {
+        let mut statement = connection
+            .prepare(
+                "SELECT DISTINCT start.operation_id FROM event_operation_index AS start \
+                 WHERE start.thread_id = ?1 AND start.event_type = ?2 \
+                   AND (?3 IS NULL OR start.operation_id > ?3) \
+                   AND NOT EXISTS (SELECT 1 FROM event_operation_index AS result \
+                       WHERE result.thread_id = ?1 AND result.event_type = ?4 \
+                         AND result.operation_id = start.operation_id) \
+                 ORDER BY start.operation_id LIMIT ?5",
+            )
+            .context("prepare open tool call lookup")?;
+        let rows = statement
+            .query_map(
+                rusqlite::params![
+                    thread_id,
+                    crate::event_types::TOOL_CALL_START,
+                    after,
+                    crate::event_types::TOOL_CALL_RESULT,
+                    i64::try_from(limit).unwrap_or(i64::MAX),
+                ],
+                |row| row.get::<_, String>(0),
+            )
+            .context("query open tool calls")?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("decode open tool calls")
+    })
+}
+
 /// Bounded singleton-invariant lookup on the existing thread/event-type index.
 /// At most two rows are returned: two prove a duplicate without scanning the
 /// complete thread history.

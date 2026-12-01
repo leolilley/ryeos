@@ -399,15 +399,28 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
         bootstrap_output.config.risk_policy.clone(),
     );
 
-    // Wire SIGTERM → harness cancelled flag so runner can exit cleanly
+    // Wire SIGTERM → harness cancelled flag so runner can exit cleanly, and
+    // tell the daemon this runtime saw its stop. The daemon admits that one
+    // record after the stop and answers it with an acknowledgement; a refused
+    // or failed append changes nothing about the cancellation itself.
     {
         let cancelled = harness.cancelled_flag();
+        let observer = callback.clone();
         let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .context("failed to install SIGTERM handler")?;
         tokio::spawn(async move {
             sigterm.recv().await;
             cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
             tracing::info!("received SIGTERM, cancellation requested");
+            if let Err(error) = observer
+                .append_runtime_event(
+                    ryeos_runtime::RuntimeEventType::ThreadStopObserved,
+                    serde_json::json!({ "via": "sigterm" }),
+                )
+                .await
+            {
+                tracing::warn!(error = %format!("{error:#}"), "could not record the observed stop");
+            }
         });
     }
 

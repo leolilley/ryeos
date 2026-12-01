@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-29T18:52:10Z:a2bed30ce5df754d4364b8fceeffa641f7d6e8df76b10b04f3d9d924449898a4:GbGgBPyCGoXrYZD/znZnCg/SRJTRG0mbUMM41+wn9NGn6jtRGRvMD5rX7JaggJ8lVNZhR0AIUzvoEjXgSYlwDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T03:35:35Z:7e669b21d0d364a620f0ea3461be3dc826509f6738f7165409b7853b36ea3657:x38PVOc+MVnS9d3Tzwm1fBz3wWXunTCC8WOZBjcc7wxyKMDFbl5A6yKLoYYDGxVdsR1vtb04wJ1BW+3I+U0oCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -212,6 +212,62 @@ events:
         - type: marker
           tone: [{default: warn}]
           project: {headline: {join: [{path: payload.reason, prefix: "project directory not re-checked: "}]}}
+
+  # A stop is drawn as its separate facts, never as one "stopped": who asked
+  # and why, when the thread stopped admitting new work, whether it showed it
+  # saw the stop, how it ended, and each effect left with an unknown outcome.
+  # A later request (a kill after a cancel) draws its own marker.
+  thread_stop_requested:
+    - emit:
+        - type: marker
+          tone: [{default: warn}]
+          project:
+            headline:
+              join:
+                - {path: payload.intent, prefix: "stop requested: "}
+                - {path: payload.requested_by.id, prefix: "by "}
+            detail: {join: [{path: payload.origin, prefix: "origin: "}]}
+            reason: payload.reason
+  thread_stop_fenced:
+    - emit:
+        - type: marker
+          project: {headline: {join: [{path: payload.fenced_at, prefix: "no new work admitted from "}]}}
+  thread_stop_acknowledged:
+    - emit:
+        - type: marker
+          project: {headline: {join: [{path: payload.source, prefix: "stop seen by "}]}}
+  thread_stop_terminated:
+    - emit:
+        - type: marker
+          tone: [{default: warn}]
+          project:
+            headline: {join: [{path: payload.status, prefix: "stopped: "}]}
+            detail: {join: [{path: payload.kill_method, prefix: "how: "}]}
+  thread_effect_unresolved:
+    - emit:
+        - type: marker
+          key: [payload.subsystem, payload.record_id]
+          tone: [{default: danger}]
+          project:
+            headline:
+              join:
+                - {path: payload.subsystem, prefix: "outcome unknown: "}
+                - payload.kind
+            detail: payload.record_id
+  thread_effect_resolved:
+    - emit:
+        - type: marker
+          key: [payload.subsystem, payload.record_id]
+          tone: [{default: good}]
+          project:
+            headline:
+              join:
+                - {path: payload.subsystem, prefix: "outcome settled: "}
+                - payload.outcome
+            detail: payload.record_id
+  # The runtime's own word that it saw the stop; the daemon's acknowledgement
+  # draws it.
+  thread_stop_observed: [{drop: true}]
 
   # A failed thread writes one terminal event, the daemon's finalization; its
   # `error` carries the typed failure, so the reason reads `payload.error.summary`.

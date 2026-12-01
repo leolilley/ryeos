@@ -477,6 +477,7 @@ impl StateStore {
             ),
             launch_task_abort_handles: Mutex::new(HashMap::new()),
             active_in_process_handlers: Mutex::new(HashMap::new()),
+            stop_kill_methods: Mutex::new(HashMap::new()),
         })
     }
 

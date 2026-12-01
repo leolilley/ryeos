@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-21T09:20:32Z:f5672bf0dabd15849161c4f5b20a325b086b8e695f28f3b7abc826a119469da4:DGQFzC646ldoEEmfyJzfk1FNEjXDCi+ksYA0EjGKLoyoDmC6G08HhVoKE7hXL71Zqaq10nEgZuCORDZk6PCYAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T03:35:35Z:633852089b2314632c76a60bc1cf3aaa2a5bfcbdce688a28e2c6240b50d4e0bf:duzay/At5iSXs+Z+FcOqklz8xlYW/oF2a3NK08kawOZmI1Wh+aZ4DQGmWDRX/pgAA8jozEFl3LmbxOHKATxtAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -115,6 +115,38 @@ Threads can be cancelled via `ryeos commands submit <id> cancel` or the HTTP
 Cancellation mode is configurable in `config/execution/execution.yaml`:
 - `graceful` — SIGTERM → grace period → SIGKILL
 - `immediate` — SIGKILL immediately
+
+### What a stop records
+
+A stop is recorded on the stopped thread as separate daemon-authored events,
+never as one "stopped":
+
+- `thread_stop_requested` — one per request: the intent (`cancel` or `kill`),
+  the origin (`explicit`, `cascade`, `parent_end`, `grant_revoked`,
+  `node_action`), who asked (`requested_by`: the authenticated caller's
+  principal, the thread whose stop or end this one follows from, or the node)
+  and an optional reason of at most 512 bytes. A kill after a cancel appends a
+  second request.
+- `thread_stop_fenced` — once, with the first request: the time from which the
+  thread admits no new work.
+- `thread_stop_acknowledged` — when the run showed it saw the stop: `runtime`
+  (the runtime appended `thread_stop_observed`; the directive runtime does on
+  SIGTERM) or `command_claim` (the graph runtime claimed the stop command). A
+  run that never shows it has no such event.
+- `thread_stop_terminated` — how it ended: the status, the kill method and,
+  when one is recorded, the process settlement. A SIGKILL whose process group
+  was not yet gone is terminated only once recovery settles it.
+- `thread_effect_unresolved` — one per effect left with an unknown outcome
+  (an open tool call, an unsettled child launch, an unresolved external
+  allocation, an unsettled approval delivery, a hosted session send of unknown
+  outcome), naming the subsystem's record by id. A tool result that arrives
+  after the thread ended, or an approval delivery that later settles, appends
+  `thread_effect_resolved` for its record; the late result itself is not
+  written.
+
+After a stop a runtime may still append exactly one `thread_stop_observed` and
+one `tool_call_result` per tool call it had started and not answered, and only
+until `thread_stop_terminated`; everything else it appends is dropped.
 
 ## Remote thread inspection
 

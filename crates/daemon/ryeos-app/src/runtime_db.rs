@@ -279,6 +279,15 @@ impl StopOrigin {
     }
 }
 
+/// A record of some subsystem whose outcome a stopped thread left unknown:
+/// the subsystem, the subsystem's own record id and the kind of effect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnresolvedEffectRef {
+    pub subsystem: String,
+    pub record_id: String,
+    pub kind: String,
+}
+
 /// Most bytes of the reason a failure diagnostics document may hold.
 pub const MAX_FAILURE_DIAGNOSTICS_REASON_BYTES: usize = 1024;
 
@@ -21498,6 +21507,65 @@ impl RuntimeDb {
             }
             self.get_runtime_info(thread_id)?
                 .ok_or_else(|| anyhow::anyhow!("thread_runtime row disappeared for {thread_id}"))
+        })
+    }
+
+    /// One page of the records this thread holds whose outcome is unknown, in
+    /// (subsystem, record id) order after `after`: admitted child launches not
+    /// yet settled, external allocations whose contact never resolved, approval
+    /// deliveries contacted but not settled, and hosted session sends whose
+    /// outcome is unknown. Each names the subsystem's own record by id and
+    /// copies none of its state.
+    pub fn unresolved_effects_page(
+        &self,
+        thread_id: &str,
+        after: Option<(&str, &str)>,
+        limit: usize,
+    ) -> Result<Vec<UnresolvedEffectRef>> {
+        let (after_subsystem, after_record) = after.unzip();
+        self.conn.with_sql(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT subsystem, record_id, kind FROM (
+                    SELECT 'child_launch' AS subsystem, child_thread_id AS record_id,
+                           'admitted_unsettled' AS kind
+                      FROM thread_child_link
+                     WHERE parent_thread_id = ?1 AND settled_at_ms IS NULL
+                    UNION ALL
+                    SELECT 'external_allocation', placement_thread_id, phase
+                      FROM external_execution_allocation
+                     WHERE placement_thread_id = ?1
+                       AND phase IN ('contact_pending','quarantined','contacted_no_occurrence')
+                    UNION ALL
+                    SELECT 'approval_delivery', approval_id, state
+                      FROM dedicated_session_approval
+                     WHERE placement_thread_id = ?1
+                       AND state IN ('delivery_contacting','delivery_unknown')
+                    UNION ALL
+                    SELECT 'session_send', CAST(command_sequence AS TEXT), state
+                      FROM dedicated_session_command
+                     WHERE placement_thread_id = ?1 AND state = 'outcome_unknown'
+                 )
+                 WHERE ?2 IS NULL OR subsystem > ?2 OR (subsystem = ?2 AND record_id > ?3)
+                 ORDER BY subsystem, record_id
+                 LIMIT ?4",
+            )?;
+            let rows = statement.query_map(
+                params![
+                    thread_id,
+                    after_subsystem,
+                    after_record,
+                    i64::try_from(limit)?
+                ],
+                |row| {
+                    Ok(UnresolvedEffectRef {
+                        subsystem: row.get(0)?,
+                        record_id: row.get(1)?,
+                        kind: row.get(2)?,
+                    })
+                },
+            )?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+                .context("read unresolved effects of a stopped thread")
         })
     }
 

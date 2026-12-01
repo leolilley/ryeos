@@ -147,6 +147,23 @@ impl CommandService {
             MAX_COMMAND_CLAIM_ITEMS,
             MAX_COMMAND_CLAIM_RESPONSE_BYTES,
         )?;
+        // A runtime that claims a cancel or kill has seen its stop. The claim
+        // is already committed; a failure to record that is logged, not
+        // raised, so the runtime still receives its commands.
+        if commands
+            .iter()
+            .any(|command| matches!(command.command_type.as_str(), "cancel" | "kill"))
+            && let Err(error) = self.state_store.acknowledge_thread_stop(
+                &params.thread_id,
+                crate::state_store::StopAckSource::CommandClaim,
+            )
+        {
+            tracing::warn!(
+                thread_id = %params.thread_id,
+                error = %format!("{error:#}"),
+                "failed to record the stop acknowledgement of a claimed stop command"
+            );
+        }
         Ok(CommandClaimResult { commands })
     }
 

@@ -782,6 +782,7 @@ impl StateStore {
             ),
             launch_task_abort_handles: Mutex::new(HashMap::new()),
             active_in_process_handlers: Mutex::new(HashMap::new()),
+            stop_kill_methods: Mutex::new(HashMap::new()),
         })
     }
 
@@ -832,6 +833,7 @@ impl StateStore {
             selected_invocations,
             launch_task_abort_handles,
             active_in_process_handlers,
+            stop_kill_methods: _,
         } = store;
         let Inner {
             state_db,

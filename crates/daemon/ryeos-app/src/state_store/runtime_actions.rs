@@ -191,6 +191,7 @@ impl StateStore {
             .state_db
             .get_thread(caller_thread_id)?
             .ok_or_else(|| anyhow!("runtime action caller {caller_thread_id} does not exist"))?;
+        refuse_new_runtime_action_after_stop(&g, operation_id, caller_thread_id)?;
         let _admission = g.state_db.authorize_runtime_pin(&caller.chain_root_id)?;
         g.runtime_db.reserve_runtime_action_intent(
             operation_id,
@@ -223,6 +224,7 @@ impl StateStore {
             .state_db
             .get_thread(caller_thread_id)?
             .ok_or_else(|| anyhow!("runtime action caller {caller_thread_id} does not exist"))?;
+        refuse_new_runtime_action_after_stop(&g, operation_id, caller_thread_id)?;
         let _admission = g.state_db.authorize_runtime_pin(&caller.chain_root_id)?;
         let workspace = g
             .runtime_db
@@ -745,4 +747,30 @@ impl StateStore {
             .authorize_runtime_pin(&seed.parent_chain_root_id)?;
         g.runtime_db.reserve_follow(seed)
     }
+}
+
+/// Refuse a new runtime action of a caller whose stop was requested. A
+/// reservation already made for this operation stays replayable, so an action
+/// admitted before the stop can still return its retained outcome; this only
+/// narrows what is admitted.
+fn refuse_new_runtime_action_after_stop(
+    g: &Inner,
+    operation_id: &str,
+    caller_thread_id: &str,
+) -> Result<()> {
+    let runtime = g
+        .runtime_db
+        .get_runtime_info(caller_thread_id)?
+        .ok_or_else(|| anyhow!("runtime row missing for action caller {caller_thread_id}"))?;
+    if let Some(intent) = runtime.stop_intent
+        && g.runtime_db
+            .get_runtime_action_intent(operation_id)?
+            .is_none()
+    {
+        bail!(
+            "runtime action reservation refused after {} request for thread {caller_thread_id}",
+            intent.as_str()
+        );
+    }
+    Ok(())
 }

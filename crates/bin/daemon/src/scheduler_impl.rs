@@ -320,10 +320,16 @@ impl SchedulerContext for AppSchedulerContext {
                 requested_by: None,
                 params: None,
             })?;
+        let request = ryeos_app::state_store::StopRequest::new(
+            ryeos_app::state_store::StopIntent::Cancel,
+            ryeos_app::state_store::StopRequestOrigin::NodeAction,
+            ryeos_app::state_store::StopRequester::Node(self.0.identity.principal_id()),
+        );
         let (_report, cancelled_roots) = ryeos_app::cascade::stop_thread_and_descendants(
             &self.0,
             thread_id,
             ryeos_app::cascade::CascadeMode::Graceful,
+            &request,
         )?;
         if !cancelled_roots.is_empty() {
             ryeos_executor::execution::launch::kick_launch_window_after_discard(&self.0);

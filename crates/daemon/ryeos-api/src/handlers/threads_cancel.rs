@@ -19,12 +19,11 @@ use ryeos_app::cascade::{
     CascadeMode, cancel_queued_descendants, cascade_descendants, chain_segment_ids,
     settle_stopped_descendants,
 };
-use ryeos_app::process::{
-    KillResult, SIGKILL_DELIVERED_UNSETTLED, ShutdownAction, kill_by_action,
-    resolve_shutdown_action,
-};
+use ryeos_app::process::{KillResult, SIGKILL_DELIVERED_UNSETTLED};
 use ryeos_app::state::AppState;
-use ryeos_app::state_store::{StopIntent, is_terminal_status};
+use ryeos_app::state_store::{
+    StopIntent, StopRequest, StopRequestOrigin, StopRequester, is_terminal_status,
+};
 use ryeos_app::thread_lifecycle::ThreadFinalizeParams;
 use ryeos_engine::contracts::ThreadTerminalStatus;
 use ryeos_executor::executor::ServiceAvailability;
@@ -34,6 +33,9 @@ use ryeos_state::objects::ThreadStatus;
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub thread_id: String,
+    /// Why the caller cancels: bounded free text recorded with the request.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// Map a failed stop kill to its API error. A delivered SIGKILL whose group
@@ -92,12 +94,22 @@ pub async fn handle(
 
     // Ownership check: callers can only cancel their own threads.
     ctx.require_owner(thread.requested_by.as_deref())?;
-    cancel_loaded_thread(req, thread, state).await
+    // The requester is the authenticated caller, never anything the request
+    // states.
+    let reason = ryeos_app::thread_stop::admit_stop_reason(&state, req.reason.clone())?;
+    let request = StopRequest::new(
+        StopIntent::Cancel,
+        StopRequestOrigin::Explicit,
+        StopRequester::Principal(ctx.fingerprint.clone()),
+    )
+    .with_reason(reason);
+    cancel_loaded_thread(req, thread, state, request).await
 }
 
 /// Cancel a thread on the node's own authority, with no ownership check: the
 /// caller is an operator action (a grant revocation) that has already decided
-/// the thread must stop. Everything else is `threads.cancel` exactly.
+/// the thread must stop. The stop is recorded as asked by the node. Everything
+/// else is `threads.cancel` exactly.
 pub(crate) async fn cancel_as_node_action(
     thread_id: &str,
     state: Arc<AppState>,
@@ -107,12 +119,19 @@ pub(crate) async fn cancel_as_node_action(
         .get_thread(thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
+    let request = StopRequest::new(
+        StopIntent::Cancel,
+        StopRequestOrigin::GrantRevoked,
+        StopRequester::Node(state.identity.principal_id()),
+    );
     cancel_loaded_thread(
         Request {
             thread_id: thread_id.to_owned(),
+            reason: None,
         },
         thread,
         state,
+        request,
     )
     .await
 }
@@ -160,11 +179,13 @@ async fn cancel_loaded_thread(
     req: Request,
     thread: ryeos_app::state_store::ThreadDetail,
     state: Arc<AppState>,
+    request: StopRequest,
 ) -> Result<Value, HandlerError> {
     let requested_thread_id = req.thread_id;
     let thread = resolve_live_tip(&state, thread)?;
     let req = Request {
         thread_id: thread.thread_id.clone(),
+        reason: None,
     };
     // Check if already terminal — bail early with a clear message.
     let current_status = thread.status.as_str();
@@ -207,72 +228,53 @@ async fn cancel_loaded_thread(
         None
     };
 
-    // Atomically close the attach window before deciding whether there is a
-    // process to signal. If attach won the StateStore lock first, its immutable
-    // identity is returned and killed below; if cancellation won, every later
-    // attach is rejected and its caller kills the just-spawned process.
-    let runtime = state
-        .state_store
-        .request_thread_stop(
-            &req.thread_id,
-            ryeos_app::state_store::StopIntent::Cancel,
-            ryeos_app::state_store::StopOrigin::Explicit,
-        )
-        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
-    let effective_intent = runtime.stop_intent.ok_or_else(|| {
+    // The one recorded stop: it records the request (and the fence on the
+    // first stop), atomically closes the attach window before deciding
+    // whether there is a process to signal, and stops that process. If attach
+    // won the StateStore lock first, its immutable identity is returned and
+    // killed; if cancellation won, every later attach is rejected and its
+    // caller kills the just-spawned process.
+    let stop_state = Arc::clone(&state);
+    let stop_thread_id = req.thread_id.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        ryeos_app::thread_stop::stop_thread(&stop_state, &stop_thread_id, &request)
+    })
+    .await
+    .map_err(|error| {
         HandlerError::Internal(format!(
-            "durable stop request for {} returned no effective intent",
+            "process-group kill worker failed for thread {}: {error}",
             req.thread_id
         ))
-    })?;
-    let kill_info = if let Some(process_identity) = runtime.process_identity.as_ref() {
-        let pgid = runtime.pgid.ok_or_else(|| {
-            HandlerError::Internal(format!(
-                "verified process identity has no PGID for thread {}",
-                req.thread_id
-            ))
-        })?;
-        let action = match effective_intent {
-            StopIntent::Kill => ShutdownAction::Hard,
-            StopIntent::Cancel => resolve_shutdown_action(
-                runtime
-                    .launch_metadata
-                    .as_ref()
-                    .and_then(|lm| lm.cancellation_mode),
-            ),
-        };
-        let process_identity = process_identity.clone();
-        let result = tokio::task::spawn_blocking(move || kill_by_action(&process_identity, action))
-            .await
-            .map_err(|error| {
-                HandlerError::Internal(format!(
-                    "process-group kill worker failed for thread {}: {error}",
-                    req.thread_id
-                ))
-            })?;
-
+    })?
+    .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    let effective_intent = outcome.effective_intent;
+    let kill_info = if let Some(stopped) = outcome.kill.as_ref() {
         // If the kill was not proved (not already_dead), don't finalize —
         // the process may still be alive and marking it cancelled would be a
         // lie. A delivered-but-unsettled kill wakes recovery now rather than
         // at its next scheduled pass.
-        if !result.success {
-            if result.method == SIGKILL_DELIVERED_UNSETTLED {
+        if !stopped.result.success {
+            if stopped.result.method == SIGKILL_DELIVERED_UNSETTLED {
                 ryeos_app::recovery_nudge::nudge();
             }
             return Err(kill_failure_error(
-                &result,
+                &stopped.result,
                 &req.thread_id,
-                pgid,
+                stopped.pgid,
                 effective_intent,
             ));
         }
-
         json!({
-            "pgid": pgid,
-            "action": format!("{:?}", action),
-            "method": result.method,
-            "success": result.success,
+            "pgid": stopped.pgid,
+            "action": format!("{:?}", stopped.action),
+            "method": stopped.result.method,
+            "success": stopped.result.success,
         })
+    } else if outcome.runtime.process_identity.is_some() {
+        return Err(HandlerError::Internal(format!(
+            "verified process identity has no PGID for thread {}",
+            req.thread_id
+        )));
     } else {
         // No PGID — thread was never attached (still in "created").
         json!({"pgid": null, "note": "no_process_to_kill"})

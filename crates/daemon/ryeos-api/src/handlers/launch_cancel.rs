@@ -51,7 +51,10 @@ pub async fn handle(
             // then this delegation reuses the thread cancellation state
             // machine without requiring a second `threads.cancel` capability.
             crate::handlers::threads_cancel::handle(
-                crate::handlers::threads_cancel::Request { thread_id },
+                crate::handlers::threads_cancel::Request {
+                    thread_id,
+                    reason: None,
+                },
                 ctx,
                 state,
             )

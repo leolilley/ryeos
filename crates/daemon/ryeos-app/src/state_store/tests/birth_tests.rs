@@ -147,8 +147,11 @@ fn exact_child_link_replay_propagates_durable_parent_kill() {
     store
         .request_thread_stop(
             "T-parent",
-            StopIntent::Kill,
-            crate::runtime_db::StopOrigin::Explicit,
+            &crate::state_store::StopRequest::new(
+                StopIntent::Kill,
+                crate::state_store::StopRequestOrigin::Explicit,
+                crate::state_store::StopRequester::Node("node:test".to_owned()),
+            ),
         )
         .expect("kill parent");
 
@@ -191,8 +194,11 @@ fn inherited_child_stop_rejects_active_in_process_owner_without_linking_or_tombs
     store
         .request_thread_stop(
             parent_id,
-            StopIntent::Kill,
-            crate::runtime_db::StopOrigin::Explicit,
+            &crate::state_store::StopRequest::new(
+                StopIntent::Kill,
+                crate::state_store::StopRequestOrigin::Explicit,
+                crate::state_store::StopRequester::Node("node:test".to_owned()),
+            ),
         )
         .expect("tombstone parent");
 
@@ -388,8 +394,11 @@ fn in_process_child_link_replay_inherits_a_stop_landed_after_birth() {
     store
         .request_thread_stop(
             parent_id,
-            StopIntent::Kill,
-            crate::runtime_db::StopOrigin::Explicit,
+            &crate::state_store::StopRequest::new(
+                StopIntent::Kill,
+                crate::state_store::StopRequestOrigin::Explicit,
+                crate::state_store::StopRequester::Node("node:test".to_owned()),
+            ),
         )
         .expect("tombstone parent after the birth");
 
@@ -444,8 +453,11 @@ fn in_process_child_born_under_a_stopped_parent_inherits_the_stop() {
     store
         .request_thread_stop(
             parent_id,
-            StopIntent::Cancel,
-            crate::runtime_db::StopOrigin::Explicit,
+            &crate::state_store::StopRequest::new(
+                StopIntent::Cancel,
+                crate::state_store::StopRequestOrigin::Explicit,
+                crate::state_store::StopRequester::Node("node:test".to_owned()),
+            ),
         )
         .expect("tombstone parent");
     let owner = store
@@ -600,8 +612,11 @@ fn in_process_child_interrupted_before_its_link_is_relinked_by_reconcile() {
     store
         .request_thread_stop(
             parent_id,
-            StopIntent::Kill,
-            crate::runtime_db::StopOrigin::Explicit,
+            &crate::state_store::StopRequest::new(
+                StopIntent::Kill,
+                crate::state_store::StopRequestOrigin::Explicit,
+                crate::state_store::StopRequester::Node("node:test".to_owned()),
+            ),
         )
         .expect("tombstone parent");
 

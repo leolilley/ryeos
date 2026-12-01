@@ -740,10 +740,20 @@ enum OwnerDropThreadOutcome {
     PreservedForShutdown,
 }
 
+/// The kill the node requests when a launch's owner goes away or its cleanup
+/// is unproved: a node decision, recorded with the node as requester.
+fn node_kill_request(state: &AppState) -> ryeos_app::state_store::StopRequest {
+    ryeos_app::state_store::StopRequest::new(
+        StopIntent::Kill,
+        ryeos_app::state_store::StopRequestOrigin::NodeAction,
+        ryeos_app::state_store::StopRequester::Node(state.identity.principal_id()),
+    )
+}
+
 fn stop_owner_dropped_thread(state: &AppState, thread_id: &str) -> Result<OwnerDropThreadOutcome> {
     let runtime = match state
         .state_store
-        .request_thread_stop_if_admission_open(thread_id, StopIntent::Kill)?
+        .request_thread_stop_if_admission_open(thread_id, &node_kill_request(state))?
     {
         StopIfAdmissionOpenOutcome::Requested(runtime) => runtime,
         StopIfAdmissionOpenOutcome::AlreadyTerminal => {
@@ -2161,7 +2171,7 @@ fn report_detached_launch_failure(
             drop(workspace);
             match state
                 .state_store
-                .request_thread_stop_if_admission_open(thread_id, StopIntent::Kill)
+                .request_thread_stop_if_admission_open(thread_id, &node_kill_request(state))
             {
                 Ok(_) => tracing::error!(
                     thread_id,

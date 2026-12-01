@@ -757,6 +757,7 @@ impl StateStore {
         reservation_token: &str,
         decision_digest: &str,
     ) -> Result<()> {
+        let permit = self.acquire_write_permit().ok();
         let g = self.lock()?;
         g.runtime_db.settle_dedicated_approval_delivery(
             placement_thread_id,
@@ -764,7 +765,16 @@ impl StateStore {
             worker_boot_epoch,
             reservation_token,
             decision_digest,
-        )
+        )?;
+        self.resolve_effect_after_settle_locked(
+            &g,
+            permit.as_ref(),
+            placement_thread_id,
+            STOP_EFFECT_APPROVAL_DELIVERY,
+            approval_id,
+            "delivery_settled",
+        );
+        Ok(())
     }
 
     pub fn settle_recovered_dedicated_approval_delivery(
@@ -775,6 +785,7 @@ impl StateStore {
         reservation_token: &str,
         decision_digest: &str,
     ) -> Result<()> {
+        let permit = self.acquire_write_permit().ok();
         let g = self.lock()?;
         g.runtime_db.settle_recovered_dedicated_approval_delivery(
             placement_thread_id,
@@ -782,7 +793,16 @@ impl StateStore {
             worker_boot_epoch,
             reservation_token,
             decision_digest,
-        )
+        )?;
+        self.resolve_effect_after_settle_locked(
+            &g,
+            permit.as_ref(),
+            placement_thread_id,
+            STOP_EFFECT_APPROVAL_DELIVERY,
+            approval_id,
+            "delivery_settled",
+        );
+        Ok(())
     }
 
     pub fn mark_dedicated_approval_delivery_unknown(

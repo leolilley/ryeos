@@ -1343,3 +1343,60 @@ fn a_rebound_binding_names_the_model_only_for_the_model_binding() {
     assert!(both.contains("binding changed: guard"), "{both}");
     assert!(both.contains("model changed to model-two"), "{both}");
 }
+
+/// A stop folds into its separate facts, never one "stopped": the request
+/// names who asked, the unresolved effect names its subsystem and kind, and
+/// the runtime's own observation draws nothing beside the acknowledgement.
+#[test]
+fn a_stop_folds_into_its_separate_facts() {
+    let def = definition();
+    let events = [
+        synthetic(
+            1,
+            T0,
+            "thread_stop_requested",
+            json!({
+                "intent": "cancel",
+                "origin": "explicit",
+                "requested_by": {"kind": "principal", "id": "fp:owner"},
+                "reason": "wrong input",
+            }),
+        ),
+        synthetic(2, T0, "thread_stop_fenced", json!({"fenced_at": 1})),
+        synthetic(3, T1, "thread_stop_observed", json!({"via": "sigterm"})),
+        synthetic(
+            4,
+            T1,
+            "thread_stop_acknowledged",
+            json!({"source": "runtime", "at": 2}),
+        ),
+        synthetic(
+            5,
+            T5,
+            "thread_stop_terminated",
+            json!({"status": "cancelled", "kill_method": "scope_graceful"}),
+        ),
+        synthetic(
+            6,
+            T5,
+            "thread_effect_unresolved",
+            json!({"subsystem": "tool_call", "record_id": "op-1", "kind": "open_call"}),
+        ),
+    ];
+    let timeline = fold(&events, &def).unwrap();
+    assert!(timeline.undeclared.is_empty(), "{:?}", timeline.undeclared);
+    let text = serde_json::to_string(&timeline).unwrap();
+    for expected in [
+        "stop requested: cancel",
+        "by fp:owner",
+        "wrong input",
+        "no new work admitted",
+        "stop seen by runtime",
+        "stopped: cancelled",
+        "how: scope_graceful",
+        "outcome unknown: tool_call",
+        "open_call",
+    ] {
+        assert!(text.contains(expected), "missing `{expected}` in {text}");
+    }
+}

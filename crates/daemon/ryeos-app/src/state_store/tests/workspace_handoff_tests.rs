@@ -2235,8 +2235,11 @@ fn cancel_after_handoff_resolves_to_canonical_durable_thread_stop() {
     let runtime = store
         .request_thread_stop(
             &thread_id,
-            StopIntent::Cancel,
-            crate::runtime_db::StopOrigin::Explicit,
+            &crate::state_store::StopRequest::new(
+                StopIntent::Cancel,
+                crate::state_store::StopRequestOrigin::Explicit,
+                crate::state_store::StopRequester::Node("node:test".to_owned()),
+            ),
         )
         .expect("request canonical durable stop");
     assert_eq!(runtime.stop_intent, Some(StopIntent::Cancel));
