@@ -25,7 +25,9 @@ pub struct RegisteredBundle {
 /// Planner inputs for validated registrations.
 ///
 /// For each, the bundle's `.ai/manifest.yaml` must be a regular, signed,
-/// trusted file whose `provides_kinds` equals the kinds the tree provides.
+/// trusted file whose `provides_kinds` equals the kinds the tree provides. A
+/// manifest signed by a retired signer loads only when it is content the node
+/// held when that signer was retired.
 pub fn plan_inputs_from_registrations(
     registrations: &[RegisteredBundle],
     trust_store: &TrustStore,
@@ -51,7 +53,13 @@ fn verify_installed_manifest(
     trust_store: &TrustStore,
 ) -> Result<()> {
     let ai_dir = bundle_root.join(ryeos_engine::AI_DIR);
-    let manifest = load_verified_manifest(&ai_dir, name, trust_store)?.manifest;
+    let verified = load_verified_manifest(&ai_dir, name, trust_store)?;
+    trust_store.refuse_retired_unheld(
+        &verified.signer_fingerprint,
+        &verified.raw_digest,
+        &ai_dir.join("manifest.yaml").display().to_string(),
+    )?;
+    let manifest = verified.manifest;
     let mut expected_provides = derive_provides_kinds(&ai_dir)?;
     let mut claimed_provides = manifest.provides_kinds.clone();
     expected_provides.sort();

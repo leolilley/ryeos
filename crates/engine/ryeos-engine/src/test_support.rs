@@ -400,3 +400,34 @@ pub fn set_signer_status(
     )
     .expect("write fixture signer record");
 }
+
+/// Record `digests` as what the retired signer `fingerprint` still verifies:
+/// write its holdings record, signed by the node key read from
+/// `<app_root>/.ai/node/identity/private_key.pem`, with mode 0600. Pair with
+/// [`set_signer_status`] and [`crate::trust::held_content_digests`].
+pub fn write_retired_holdings(
+    app_root: &std::path::Path,
+    fingerprint: &str,
+    digests: std::collections::BTreeSet<String>,
+) {
+    use std::io::Write as _;
+    let key_path = app_root
+        .join(crate::AI_DIR)
+        .join("node")
+        .join("identity")
+        .join("private_key.pem");
+    let node_key = lillux::crypto::load_signing_key(&key_path).expect("load fixture node key");
+    let holdings = crate::trust::RetiredHoldings::new(fingerprint, digests);
+    let dir = crate::trust::holdings_dir(app_root);
+    std::fs::create_dir_all(&dir).expect("create fixture holdings dir");
+    let mut file =
+        std::fs::File::create(dir.join(holdings.file_name())).expect("create fixture holdings");
+    lillux::set_open_regular_file_mode(&file, 0o600).expect("set fixture holdings mode");
+    file.write_all(
+        holdings
+            .render_signed(&node_key)
+            .expect("render fixture holdings")
+            .as_bytes(),
+    )
+    .expect("write fixture holdings");
+}

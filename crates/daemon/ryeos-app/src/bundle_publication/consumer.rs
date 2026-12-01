@@ -117,6 +117,9 @@ pub struct CurrentConsumerPublicationPolicy {
     namespace: String,
     publisher_fingerprint: String,
     publisher_key: lillux::crypto::VerifyingKey,
+    /// The catalog publisher's trust alone: its record and, once retired,
+    /// what it still verifies.
+    publisher_trust: ryeos_engine::trust::TrustStore,
     generation_claim: String,
     set_claim: String,
     catalog_claim: String,
@@ -216,6 +219,7 @@ impl CurrentConsumerPublicationPolicy {
             namespace: namespace.to_owned(),
             publisher_fingerprint: catalog.publisher_fingerprint.clone(),
             publisher_key: publisher.verifying_key,
+            publisher_trust: trust_store.restricted_to(&catalog.publisher_fingerprint),
             generation_claim: catalog.generation_claim.clone(),
             set_claim: catalog.set_claim.clone(),
             catalog_claim: catalog.catalog_publication_claim.clone(),
@@ -280,7 +284,8 @@ impl ConsumerPublicationPolicy for CurrentConsumerPublicationPolicy {
         }
         attestation
             .verify_with_key(&self.publisher_key)
-            .context("verify current catalog publisher attestation")
+            .context("verify current catalog publisher attestation")?;
+        refuse_retired_unheld_attestation(&self.publisher_trust, attestation)
     }
 
     fn verify_deployment_attestation(&self, attestation: &Attestation) -> anyhow::Result<()> {
@@ -295,6 +300,34 @@ impl ConsumerPublicationPolicy for CurrentConsumerPublicationPolicy {
             .verify_with_key(&self.operator_key)
             .context("verify explicit deployment operator signature")
     }
+}
+
+/// The CAS identity of a publication attestation: the SHA-256 of its
+/// canonical JSON.
+pub fn publication_attestation_hash(attestation: &Attestation) -> anyhow::Result<String> {
+    Ok(lillux::cas::sha256_hex(
+        lillux::canonical_json(&attestation.to_value())?.as_bytes(),
+    ))
+}
+
+/// Refuse a publication attestation (catalog publication, curated set,
+/// generation or substrate release) whose issuer `trust` records as retired,
+/// unless the node held that exact attestation when it retired the issuer.
+/// A catalog, set or generation a retired publisher signs later is refused
+/// with `trust_signer_retired_unheld`; the ones behind the node's active
+/// selection keep verifying.
+pub fn refuse_retired_unheld_attestation(
+    trust: &ryeos_engine::trust::TrustStore,
+    attestation: &Attestation,
+) -> anyhow::Result<()> {
+    let issuer = attestation.issuer_fingerprint()?;
+    let hash = publication_attestation_hash(attestation)?;
+    trust.refuse_retired_unheld(
+        issuer,
+        &hash,
+        &format!("publication attestation `{}` {hash}", attestation.claim),
+    )?;
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -1011,6 +1044,82 @@ fn read_exact(
 mod tests {
     use super::*;
     use ryeos_bundle_publication_contract::{BUNDLE_SET_KIND, BUNDLE_SET_SCHEMA, BundleSetEntry};
+
+    /// A catalog-publication attestation issued by `issuer` over `subject`.
+    fn catalog_attestation(issuer: &str, subject: char) -> Attestation {
+        let mut attestation = Attestation::unsigned(
+            hash(subject),
+            BUNDLE_CATALOG_RELEASE_CLAIM.to_owned(),
+            BUNDLE_PUBLICATION_POLICY.to_owned(),
+            "2026-12-01T00:00:00Z".to_owned(),
+            None,
+            serde_json::json!({}),
+        );
+        attestation.issuer = format!("fp:{issuer}");
+        attestation
+    }
+
+    /// The node trust of a catalog publisher in `status`, holding `held` when
+    /// retired, restricted to that publisher as the consumer policy keeps it.
+    fn publisher_trust(
+        status: ryeos_engine::trust::SignerStatus,
+        held: &[&Attestation],
+    ) -> (ryeos_engine::trust::TrustStore, String) {
+        let node = lillux::crypto::SigningKey::from_bytes(&[51; 32]).verifying_key();
+        let publisher = lillux::crypto::SigningKey::from_bytes(&[52; 32]).verifying_key();
+        let mut record = ryeos_engine::trust::SignerRecord::new(
+            &publisher,
+            "catalog-publisher",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope::publisher_default(),
+            status,
+        );
+        record.event = "e".repeat(64);
+        let fingerprint = record.fingerprint.clone();
+        let digests = held
+            .iter()
+            .map(|attestation| publication_attestation_hash(attestation).unwrap())
+            .collect();
+        let trust = ryeos_engine::trust::TrustStore::from_registry(node, vec![record])
+            .unwrap()
+            .with_retired_holdings(ryeos_engine::trust::RetiredHoldings::new(
+                &fingerprint,
+                digests,
+            ))
+            .restricted_to(&fingerprint);
+        (trust, fingerprint)
+    }
+
+    #[test]
+    fn set_update_refuses_a_new_catalog_under_a_retired_publisher() {
+        let (_, fingerprint) = publisher_trust(ryeos_engine::trust::SignerStatus::Retired, &[]);
+        let held = catalog_attestation(&fingerprint, 'a');
+        let (trust, _) = publisher_trust(ryeos_engine::trust::SignerStatus::Retired, &[&held]);
+        let new_catalog = catalog_attestation(&fingerprint, 'b');
+
+        let error = refuse_retired_unheld_attestation(&trust, &new_catalog)
+            .expect_err("a retired publisher admits no catalog the node did not hold");
+        let refusal = error
+            .downcast_ref::<ryeos_engine::trust::TrustError>()
+            .expect("typed trust refusal");
+        assert_eq!(refusal.code(), "trust_signer_retired_unheld");
+        assert!(error.to_string().contains(&fingerprint), "{error:#}");
+
+        // The same catalog under an active publisher is not judged by holdings.
+        let (active, _) = publisher_trust(ryeos_engine::trust::SignerStatus::Active, &[]);
+        refuse_retired_unheld_attestation(&active, &new_catalog).unwrap();
+    }
+
+    #[test]
+    fn held_catalog_under_a_retired_publisher_still_loads() {
+        let (_, fingerprint) = publisher_trust(ryeos_engine::trust::SignerStatus::Retired, &[]);
+        let held = catalog_attestation(&fingerprint, 'a');
+        let (trust, _) = publisher_trust(ryeos_engine::trust::SignerStatus::Retired, &[&held]);
+        assert!(trust.is_retired(&fingerprint));
+
+        refuse_retired_unheld_attestation(&trust, &held)
+            .expect("the catalog the node held at retirement keeps verifying");
+    }
 
     fn hash(byte: char) -> String {
         std::iter::repeat_n(byte, 64).collect()

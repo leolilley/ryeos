@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,7 @@ use ryeos_engine::trust::TrustStore;
 
 use crate::manifest::{
     BundleManifestSource, derive_provides_kinds, materialize_manifest, parse_current_manifest_body,
+    yaml_signature_envelope,
 };
 
 mod structure;
@@ -44,6 +46,10 @@ pub enum PreflightIssueCode {
     /// install entry points refuse it, report entry points surface it as a
     /// warning.
     SignerRetired,
+    /// The manifest or an item is signed by a retired signer and is not
+    /// content the node held when it retired that signer. Every entry point
+    /// fails on it.
+    SignerRetiredUnheld,
 }
 
 impl std::fmt::Display for PreflightIssueCode {
@@ -51,6 +57,7 @@ impl std::fmt::Display for PreflightIssueCode {
         match self {
             Self::Contract(code) => std::fmt::Display::fmt(code, f),
             Self::SignerRetired => f.write_str("trust_signer_retired"),
+            Self::SignerRetiredUnheld => f.write_str("trust_signer_retired_unheld"),
         }
     }
 }
@@ -141,23 +148,55 @@ fn format_preflight_issue(issue: &PreflightIssue) -> String {
     )
 }
 
-/// A warning issue when `fingerprint`, which signed `item_path`, is retired.
-fn retired_signer_issue(
+/// The issues for `item_path` (whole-file SHA-256 `content_digest`) when
+/// `fingerprint`, which signed it, is retired: always a `SignerRetired`
+/// warning, and also a `SignerRetiredUnheld` error when the node did not hold
+/// that content when it retired the signer. Empty for any other signer.
+fn retired_signer_issues(
     trust_store: &TrustStore,
     fingerprint: &str,
+    content_digest: &str,
     item_path: &str,
-) -> Option<PreflightIssue> {
-    let refusal = trust_store
-        .refuse_retired_for_new_registration(fingerprint, item_path)
-        .err()?;
-    Some(PreflightIssue {
+) -> Vec<PreflightIssue> {
+    let Err(refusal) = trust_store.refuse_retired_for_new_registration(fingerprint, item_path)
+    else {
+        return Vec::new();
+    };
+    let mut issues = vec![PreflightIssue {
         item_path: item_path.to_string(),
         severity: PreflightIssueSeverity::Warning,
         code: PreflightIssueCode::SignerRetired,
         path: String::new(),
         expected: "an active signer for a new registration".to_string(),
         found: refusal.to_string(),
-    })
+    }];
+    if let Err(unheld) = trust_store.refuse_retired_unheld(fingerprint, content_digest, item_path) {
+        issues.push(PreflightIssue {
+            item_path: item_path.to_string(),
+            severity: PreflightIssueSeverity::Error,
+            code: PreflightIssueCode::SignerRetiredUnheld,
+            path: String::new(),
+            expected: "content the node held when it retired the signer".to_string(),
+            found: unheld.to_string(),
+        });
+    }
+    issues
+}
+
+/// Report entry points verify what the node holds, so content a retired
+/// signer signed that the node did not hold at retirement fails verification.
+/// The error text is the typed `trust_signer_retired_unheld:` refusal.
+fn fail_retired_unheld(report: PreflightReport) -> Result<PreflightReport> {
+    let refusals: Vec<&str> = report
+        .warnings
+        .iter()
+        .filter(|issue| issue.code == PreflightIssueCode::SignerRetiredUnheld)
+        .map(|issue| issue.found.as_str())
+        .collect();
+    if !refusals.is_empty() {
+        bail!("{}", refusals.join("\n"));
+    }
+    Ok(report)
 }
 
 /// Install entry points admit content into a new registration, so a retired
@@ -174,6 +213,106 @@ fn refuse_retired_signers(report: PreflightReport) -> Result<PreflightReport> {
         bail!("{}", refusals.join("\n"));
     }
     Ok(report)
+}
+
+/// The digests of every file in the bundle at `bundle_root` that
+/// `fingerprint` signed, found the way preflight finds them: the manifest,
+/// each kind schema, each kind item (read with its kind's signature envelope
+/// from `kinds`), and each node route and command. Each such file contributes
+/// the digests [`ryeos_engine::trust::held_content_digests`] names it by. Only
+/// this bundle's own `.ai` tree is read; runtime support files are skipped as
+/// preflight skips them.
+pub fn signed_file_digests(
+    bundle_root: &Path,
+    kinds: &KindRegistry,
+    fingerprint: &str,
+) -> Result<BTreeSet<String>> {
+    let ai_dir = bundle_root.join(ryeos_engine::AI_DIR);
+    let yaml = yaml_signature_envelope();
+    let mut held = BTreeSet::new();
+
+    let manifest = ai_dir.join("manifest.yaml");
+    if fs::symlink_metadata(&manifest).is_ok_and(|metadata| metadata.file_type().is_file()) {
+        take_signed_file(&manifest, &yaml, fingerprint, &mut held)?;
+    }
+
+    let present = |dir: &Path| fs::symlink_metadata(dir).is_ok();
+    let mut schemas = Vec::new();
+    let schema_dir = ai_dir.join(ryeos_engine::KIND_SCHEMAS_DIR);
+    if present(&schema_dir) {
+        collect_files_recursive(&schema_dir, &mut schemas)?;
+    }
+    for schema in schemas {
+        let is_schema = schema
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".kind-schema.yaml"));
+        if is_schema {
+            take_signed_file(&schema, &yaml, fingerprint, &mut held)?;
+        }
+    }
+
+    for kind_name in kinds.kinds() {
+        let Some(kind_schema) = kinds.get(kind_name) else {
+            continue;
+        };
+        let kind_dir = ai_dir.join(&kind_schema.directory);
+        if !kind_dir.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        collect_files_recursive(&kind_dir, &mut files)?;
+        for file_path in files {
+            let ext = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let Some(source_format) = kind_schema.resolved_format_for(&format!(".{ext}")) else {
+                continue;
+            };
+            let rel = file_path.strip_prefix(&ai_dir).unwrap_or(&file_path);
+            if is_runtime_support_file(kind_schema.directory.as_str(), rel) {
+                continue;
+            }
+            take_signed_file(&file_path, &source_format.signature, fingerprint, &mut held)?;
+        }
+    }
+
+    for section in ["routes", "commands"] {
+        let section_dir = ai_dir.join("node").join(section);
+        if !present(&section_dir) {
+            continue;
+        }
+        let mut files = Vec::new();
+        collect_node_config_files_recursive(&section_dir, &mut files)?;
+        for file_path in files {
+            let ext = file_path.extension().and_then(|ext| ext.to_str());
+            if matches!(ext, Some("yaml") | Some("yml")) {
+                take_signed_file(&file_path, &yaml, fingerprint, &mut held)?;
+            }
+        }
+    }
+    Ok(held)
+}
+
+/// Add the digests of `path` to `held` when its signature line, read with
+/// `envelope`, names `fingerprint`. A file that is not UTF-8 carries no
+/// signature line and is skipped.
+fn take_signed_file(
+    path: &Path,
+    envelope: &SignatureEnvelope,
+    fingerprint: &str,
+    held: &mut BTreeSet<String>,
+) -> Result<()> {
+    let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    let Ok(content) = String::from_utf8(bytes) else {
+        return Ok(());
+    };
+    if parse_signature_header(&content, envelope)
+        .is_some_and(|header| header.signer_fingerprint == fingerprint)
+    {
+        held.extend(ryeos_engine::trust::held_content_digests(
+            &content, envelope,
+        ));
+    }
+    Ok(())
 }
 
 pub fn preflight_verify_bundle_in_context(
@@ -206,12 +345,13 @@ pub fn preflight_verify_named_bundle_in_context(
     app_root: &Path,
     isolation: Arc<ryeos_engine::isolation::IsolationRuntime>,
 ) -> Result<()> {
-    refuse_retired_signers(preflight_verify_named_bundle_report_in_context(
+    refuse_retired_signers(preflight_verify_bundle_in_context_inner(
         source_path,
-        expected_bundle_name,
         dependency_bundle_roots,
         app_root,
+        Some(expected_bundle_name),
         isolation,
+        None,
     )?)?;
     Ok(())
 }
@@ -227,14 +367,14 @@ pub fn preflight_verify_named_bundle_report_in_context(
     app_root: &Path,
     isolation: Arc<ryeos_engine::isolation::IsolationRuntime>,
 ) -> Result<PreflightReport> {
-    preflight_verify_bundle_in_context_inner(
+    fail_retired_unheld(preflight_verify_bundle_in_context_inner(
         source_path,
         dependency_bundle_roots,
         app_root,
         Some(expected_bundle_name),
         isolation,
         None,
-    )
+    )?)
 }
 
 /// Re-verify a completed install staging tree using the final bundle identity.
@@ -310,7 +450,8 @@ pub fn preflight_verify_bundle_staging_in_context_with_parse_results(
 ///
 /// CLI callers should use this to surface contract warnings to the user
 /// without failing verification. A retired manifest or item signer is a
-/// warning here; the install entry points refuse it.
+/// warning here when the node held that content when it retired the signer,
+/// and a failure otherwise; the install entry points refuse it either way.
 pub fn preflight_verify_bundle_report_in_context(
     source_path: &Path,
     dependency_bundle_roots: &[PathBuf],
@@ -320,14 +461,14 @@ pub fn preflight_verify_bundle_report_in_context(
     // The core logic below populates `failures` (blocking) and
     // `warnings` (non-blocking). We lift the loop into this function
     // so both public APIs share a single implementation.
-    preflight_verify_bundle_in_context_inner(
+    fail_retired_unheld(preflight_verify_bundle_in_context_inner(
         source_path,
         dependency_bundle_roots,
         app_root,
         None,
         isolation,
         None,
-    )
+    )?)
 }
 
 /// Core preflight logic shared by both public entry points.
@@ -378,7 +519,7 @@ fn preflight_verify_bundle_in_context_inner(
         }
         ryeos_engine::binary_resolver::verify_bundle_executor_manifest(source_path, &trust_store)
             .context("preflight: verify node-authorized bundle executables")?;
-        let manifest_signer = match expected_bundle_name {
+        let (manifest_signer, manifest_digest) = match expected_bundle_name {
             Some(expected_bundle_name) => verify_manifest_signature_for_bundle_name(
                 &ai_dir,
                 source_path,
@@ -395,9 +536,12 @@ fn preflight_verify_bundle_in_context_inner(
             None
         })?;
         validate_manifest_only_control_tree(&ai_dir)?;
-        let warnings = retired_signer_issue(&trust_store, &manifest_signer, MANIFEST_ITEM_PATH)
-            .into_iter()
-            .collect();
+        let warnings = retired_signer_issues(
+            &trust_store,
+            &manifest_signer,
+            &manifest_digest,
+            MANIFEST_ITEM_PATH,
+        );
         return Ok(PreflightReport { warnings });
     }
 
@@ -578,9 +722,10 @@ fn preflight_verify_bundle_in_context_inner(
                         ));
                         continue;
                     }
-                    warnings.extend(retired_signer_issue(
+                    warnings.extend(retired_signer_issues(
                         &trust_store,
                         &header.signer_fingerprint,
+                        &lillux::sha256_hex(content.as_bytes()),
                         &rel.to_string_lossy(),
                     ));
                 }
@@ -623,7 +768,7 @@ fn preflight_verify_bundle_in_context_inner(
         bail!("{msg}");
     }
 
-    let manifest_signer = match expected_bundle_name {
+    let (manifest_signer, manifest_digest) = match expected_bundle_name {
         Some(expected_bundle_name) => verify_manifest_signature_for_bundle_name(
             &ai_dir,
             source_path,
@@ -633,9 +778,10 @@ fn preflight_verify_bundle_in_context_inner(
         None => verify_manifest_signature_inner(&ai_dir, source_path, None, &trust_store),
     }
     .context("preflight: bundle manifest verification")?;
-    warnings.extend(retired_signer_issue(
+    warnings.extend(retired_signer_issues(
         &trust_store,
         &manifest_signer,
+        &manifest_digest,
         MANIFEST_ITEM_PATH,
     ));
     refuse_overlapping_owned_namespaces(source_path, dependency_bundle_roots, &trust_store)?;
@@ -779,17 +925,18 @@ fn verify_manifest_signature_for_bundle_name(
     source_path: &Path,
     expected_bundle_name: &str,
     trust_store: &TrustStore,
-) -> Result<String> {
+) -> Result<(String, String)> {
     verify_manifest_signature_inner(ai_dir, source_path, Some(expected_bundle_name), trust_store)
 }
 
-/// Verify the manifest and return its signer's fingerprint.
+/// Verify the manifest and return its signer's fingerprint and the SHA-256 of
+/// the whole signed manifest file.
 fn verify_manifest_signature_inner(
     ai_dir: &Path,
     source_path: &Path,
     expected_bundle_name: Option<&str>,
     trust_store: &TrustStore,
-) -> Result<String> {
+) -> Result<(String, String)> {
     let manifest_path = ai_dir.join("manifest.yaml");
     let manifest_meta = match fs::symlink_metadata(&manifest_path) {
         Ok(meta) => meta,
@@ -942,7 +1089,10 @@ fn verify_manifest_signature_inner(
         provides_kinds = ?manifest.provides_kinds,
         "manifest verification passed"
     );
-    Ok(sig_header.signer_fingerprint)
+    Ok((
+        sig_header.signer_fingerprint,
+        lillux::sha256_hex(raw.as_bytes()),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1233,10 +1383,11 @@ fn collect_node_config_failures(
             trust_store,
             known_kind,
         ) {
-            Ok(signer) => {
-                warnings.extend(retired_signer_issue(
+            Ok((signer, content_digest)) => {
+                warnings.extend(retired_signer_issues(
                     trust_store,
                     &signer,
+                    &content_digest,
                     &rel.to_string_lossy(),
                 ));
             }
@@ -1283,13 +1434,15 @@ fn collect_node_config_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) -> Re
     Ok(())
 }
 
+/// Verify one bundle node config item and return its signer and the SHA-256
+/// of the whole signed file.
 fn validate_node_config_item(
     file_path: &Path,
     section_root: &Path,
     expected_section: &str,
     trust_store: &TrustStore,
     known_kind: &dyn Fn(&str) -> bool,
-) -> Result<String> {
+) -> Result<(String, String)> {
     if !file_path.is_file() || file_path.is_symlink() {
         bail!("not a regular file (symlinks rejected)");
     }
@@ -1345,7 +1498,10 @@ fn validate_node_config_item(
         _ => Ok(()),
     };
     validated?;
-    Ok(header.signer_fingerprint)
+    Ok((
+        header.signer_fingerprint,
+        lillux::sha256_hex(content.as_bytes()),
+    ))
 }
 
 fn validate_node_bundle_record(file_path: &Path, body: &serde_json::Value) -> Result<()> {
@@ -2144,6 +2300,13 @@ description: "fixed parser handler for preflight tests"
     #[test]
     fn report_preflight_warns_on_a_retired_manifest_signer_without_failing() {
         let (layout, fingerprint) = retired_publisher_layout("retired-publisher");
+        // The node held this manifest when it retired the signer.
+        let manifest = fs::read_to_string(layout.ai_dir.join("manifest.yaml")).unwrap();
+        ryeos_engine::test_support::write_retired_holdings(
+            &layout.app_root,
+            &fingerprint,
+            ryeos_engine::trust::held_content_digests(&manifest, &yaml_signature_envelope()),
+        );
 
         let report = preflight_verify_bundle_report_in_context(
             &layout.source,
@@ -2160,6 +2323,23 @@ description: "fixed parser handler for preflight tests"
         assert_eq!(warning.code.to_string(), "trust_signer_retired");
         assert_eq!(warning.item_path, "manifest.yaml");
         assert!(warning.found.contains(&fingerprint), "{}", warning.found);
+    }
+
+    #[test]
+    fn report_preflight_fails_on_a_retired_manifest_the_node_did_not_hold() {
+        let (layout, fingerprint) = retired_publisher_layout("retired-publisher");
+
+        let error = preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .expect_err("a retired signer verifies only what the node held at retirement");
+        let text = error.to_string();
+        assert!(text.starts_with("trust_signer_retired_unheld:"), "{text}");
+        assert!(text.contains(&fingerprint), "{text}");
+        assert!(text.contains("manifest.yaml"), "{text}");
     }
 
     #[test]
