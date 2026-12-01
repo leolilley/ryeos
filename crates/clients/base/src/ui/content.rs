@@ -26,8 +26,10 @@ pub struct ViewBinding {
     /// resolves this ref itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extends: Option<String>,
-    /// One of the closed widget primitives: rows | text | document |
-    /// key_value | timeline. Unknown widgets degrade visibly.
+    /// One of the closed widget primitives in
+    /// [`super::view_model::VIEW_WIDGETS`]. A view naming any other widget is
+    /// refused when it loads; one that reaches a renderer anyway degrades
+    /// visibly to a fixed line.
     #[serde(default)]
     pub widget: String,
     /// The view item's authored `name:` (content, like `description`). Used
@@ -2091,6 +2093,25 @@ mod local_projection_contract_tests {
             priorities,
             [Some(0), Some(15), None, None, None, None, None]
         );
+    }
+
+    /// The view kind's `widget` enum is exactly the client's widget list, so
+    /// a widget added to one and not the other fails here.
+    #[test]
+    fn view_widget_enum_matches_the_client() {
+        let schema: Value = serde_yaml::from_str(include_str!(
+            "../../../../../bundles/ryeos-ui/.ai/node/engine/kinds/view/view.kind-schema.yaml"
+        ))
+        .unwrap();
+        let widget = &schema["composed_value_contract"]["required"]["widget"];
+        assert_eq!(widget["prim"], "string");
+        let schema_widgets: Vec<&str> = widget["enum"]
+            .as_array()
+            .expect("the view kind closes its widget set")
+            .iter()
+            .map(|name| name.as_str().expect("a widget name is a string"))
+            .collect();
+        assert_eq!(schema_widgets, super::super::view_model::VIEW_WIDGETS);
     }
 
     #[test]

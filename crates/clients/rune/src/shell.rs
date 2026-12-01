@@ -15,6 +15,7 @@ use ryeos_client_base::ui::{RyeOsUiEvent, RyeOsUiIntent};
 
 use ryeos_client_runtime::documents::{DocumentOffer, DocumentState};
 
+use crate::links::{self, SameOriginHref};
 use crate::theme::{self, Palette, Tokens};
 use crate::views;
 use crate::{App, Local, RenameTarget};
@@ -101,7 +102,7 @@ pub(crate) fn centered(content: El) -> El {
 pub fn shell(
     vm: &RyeOsViewModel,
     local: &Local,
-    documents: &[(DocumentOffer, Option<String>)],
+    documents: &[(DocumentOffer, Option<SameOriginHref>)],
 ) -> El {
     let p = Palette::get();
     let chrome = &vm.presentation.chrome;
@@ -1414,7 +1415,7 @@ const NARROW_HINTS: usize = LAYOUT.px.shell.narrow_hints;
 
 fn notices(
     notices: &[RyeOsNoticeVm],
-    documents: &[(DocumentOffer, Option<String>)],
+    documents: &[(DocumentOffer, Option<SameOriginHref>)],
     edges: Edges,
 ) -> El {
     let p = Palette::get();
@@ -1433,7 +1434,7 @@ fn notices(
         .w(390.0)
         .gap(8.0);
     for (offer, link) in documents {
-        stack = stack.child(document_offer(offer, link.as_deref()));
+        stack = stack.child(document_offer(offer, link.as_ref()));
     }
     for notice in notices {
         let id = notice.id.clone();
@@ -1477,7 +1478,7 @@ fn notices(
 /// A new presentation in its own document, offered as a link the operator
 /// opens when they choose. Nothing opens by itself, and dismissing the offer
 /// leaves whatever the node prepared in place.
-fn document_offer(offer: &DocumentOffer, link: Option<&str>) -> El {
+fn document_offer(offer: &DocumentOffer, link: Option<&SameOriginHref>) -> El {
     let p = Palette::get();
     let id = offer.id;
     let (message, tone) = match &offer.state {
@@ -1499,14 +1500,14 @@ fn document_offer(offer: &DocumentOffer, link: Option<&str>) -> El {
         ),
     };
     let mut actions = row().gap(10.0).center_y();
-    if let Some(url) = link {
-        actions = actions.child(
+    if let Some(href) = link {
+        actions = actions.child(links::link_to(
             text("Open Surface")
                 .font(theme::ui(12.0))
                 .color(p.accent_bright)
-                .key(format!("document:{id}:open"))
-                .href(url.to_owned()),
-        );
+                .key(format!("document:{id}:open")),
+            href,
+        ));
     }
     if offer.retryable {
         actions = actions.child(

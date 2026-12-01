@@ -148,10 +148,11 @@ pub fn console_note(message: &str) {
 }
 
 /// The browser's side of the effects the runtime cannot perform itself:
-/// location hash navigation, clipboard copying, opening an external URL and
-/// navigating to a successor session's launch URL. Independent presentation
-/// documents need a prepare-first document host this page is not, and stay
-/// refused.
+/// location hash navigation, clipboard copying, opening an external http,
+/// https or mailto URL (any other scheme is refused before the browser sees
+/// it) and navigating to a successor session's launch URL. Independent
+/// presentation documents need a prepare-first document host this page is
+/// not, and stay refused.
 pub fn web_adapter() -> crate::effects::AdapterHandler {
     use ryeos_client_base::ui::{RyeOsEffect, RyeOsEffectKind};
 
@@ -179,6 +180,7 @@ pub fn web_adapter() -> crate::effects::AdapterHandler {
                     Ok(None)
                 }
                 RyeOsEffectKind::OpenUrl { url } => {
+                    crate::effects::require_external_url(&url)?;
                     // With noopener the call may return no window even when it
                     // opened one: this records that the call returned, never
                     // that a window was seen opening.

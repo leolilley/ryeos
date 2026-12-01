@@ -1623,6 +1623,24 @@ fn instance_input_vm(
     input_vm(core, &key, view_ref, input)
 }
 
+/// Every widget a view may name, and exactly the ones `bound_view_vm`
+/// projects. The view kind schema's `widget` enum must list the same names:
+/// a view naming any other widget is refused when it loads.
+pub const VIEW_WIDGETS: [&str; 8] = [
+    "field",
+    "sections",
+    "text",
+    "timeline",
+    "rows",
+    "table",
+    "key_value",
+    "document",
+];
+
+/// What a renderer shows for a widget it does not draw. Fixed text: the
+/// widget's own name is never echoed.
+pub const UNSUPPORTED_WIDGET_MESSAGE: &str = "this widget is not supported by this renderer";
+
 /// Render a content-bound view: binding + source response -> widget VM.
 /// Pure projection; unknown widgets and missing data degrade honestly.
 pub(super) fn bound_view_vm(core: &RyeOsCore, tile_id: TileId, view_ref: &str) -> RyeOsViewVm {
@@ -2437,10 +2455,10 @@ fn bound_view_vm_keyed(
                 provenance: view_ref.to_string(),
             }
         }
-        (other, Some(_)) => RyeOsViewVm::Placeholder {
+        (_, Some(_)) => RyeOsViewVm::Placeholder {
             title,
             // Degradation: an unknown widget never crashes a renderer.
-            message: format!("widget `{other}` is not supported by this renderer"),
+            message: UNSUPPORTED_WIDGET_MESSAGE.to_owned(),
         },
     }
 }
@@ -4936,6 +4954,94 @@ mod tests {
         );
         let tile = core.active_view_set().unwrap().focused_tile;
         (core, tile)
+    }
+
+    /// Every widget the view kind admits projects to its own view model,
+    /// never to the placeholder a renderer shows for a widget it does not
+    /// draw; a name outside the list gets that placeholder's fixed line.
+    #[test]
+    fn every_admitted_widget_projects_to_a_drawn_view() {
+        for widget in VIEW_WIDGETS {
+            let (view, response) = match widget {
+                "field" => (
+                    json!({"widget": "field", "sources": {"default": {"ref": "service:test/field"}}}),
+                    None,
+                ),
+                "sections" => (
+                    json!({
+                        "widget": "sections",
+                        "sources": {"default": {"ref": "service:test/list"}},
+                        "sections": [{"title": "All", "source_channel": "default", "collection": "rows"}]
+                    }),
+                    Some(json!({"rows": [{"name": "a"}]})),
+                ),
+                "text" => (
+                    json!({"widget": "text", "body": {"lines": ["hello"]}}),
+                    None,
+                ),
+                "timeline" => (
+                    json!({
+                        "widget": "timeline",
+                        "sources": {"default": {"ref": "service:test/events", "collection": "events"}}
+                    }),
+                    None,
+                ),
+                "rows" => (
+                    json!({
+                        "widget": "rows",
+                        "sources": {"default": {"ref": "service:test/list", "collection": "rows"}}
+                    }),
+                    Some(json!({"rows": [{"name": "a"}]})),
+                ),
+                "table" => (
+                    json!({
+                        "widget": "table",
+                        "sources": {"default": {"ref": "service:test/list", "collection": "rows"}},
+                        "projections": {"columns": [{"label": "Name", "field": "name"}]}
+                    }),
+                    Some(json!({"rows": [{"name": "a"}]})),
+                ),
+                "key_value" => (
+                    json!({"widget": "key_value", "sources": {"default": {"ref": "service:test/detail"}}}),
+                    Some(json!({"name": "a"})),
+                ),
+                "document" => (
+                    json!({
+                        "widget": "document",
+                        "sources": {"default": {"ref": "service:test/file"}},
+                        "projections": {"path": "path", "content": "content"}
+                    }),
+                    Some(json!({"path": "a.txt", "content": "b"})),
+                ),
+                other => panic!("no fixture for the admitted widget {other}"),
+            };
+            let (mut core, tile) = source_status_fixture(view);
+            if let Some(response) = response {
+                let key = tile_default_source_key(&core, tile);
+                core.data.sources.insert(key, response);
+            }
+            let vm = bound_view_vm(&core, tile, "view:test/source-status");
+            assert!(
+                !matches!(vm, RyeOsViewVm::Placeholder { .. }),
+                "{widget} drew a placeholder: {vm:?}"
+            );
+        }
+
+        let (mut core, tile) = source_status_fixture(json!({
+            "widget": "bogus",
+            "sources": {"default": {"ref": "service:test/list", "collection": "rows"}}
+        }));
+        let key = tile_default_source_key(&core, tile);
+        core.data
+            .sources
+            .insert(key, json!({"rows": [{"name": "a"}]}));
+        let RyeOsViewVm::Placeholder { message, .. } =
+            bound_view_vm(&core, tile, "view:test/source-status")
+        else {
+            panic!("an unknown widget is not drawn")
+        };
+        assert_eq!(message, UNSUPPORTED_WIDGET_MESSAGE);
+        assert!(!message.contains("bogus"));
     }
 
     fn table_with_roles() -> (RyeOsCore, TileId) {

@@ -16,6 +16,8 @@ use ryeos_client_runtime::platform::{Clock, Platform};
 use ryeos_client_runtime::recovery::ReconnectChoice;
 use ryeos_client_runtime::runtime::{Drained, StopReason};
 
+use crate::links::SameOriginHref;
+
 #[cfg(target_arch = "wasm32")]
 type Host = ryeos_client_runtime::platform::web::WebPlatform;
 #[cfg(not(target_arch = "wasm32"))]
@@ -528,7 +530,7 @@ impl Running {
 
     /// The presentation documents offered as links, each with the absolute
     /// URL that opens it once it is prepared.
-    pub fn document_offers(&self) -> Vec<(DocumentOffer, Option<String>)> {
+    pub fn document_offers(&self) -> Vec<(DocumentOffer, Option<SameOriginHref>)> {
         let Some(documents) = self.runtime.documents() else {
             return Vec::new();
         };
@@ -539,7 +541,7 @@ impl Running {
                 let link = match &offer.state {
                     DocumentState::Ready { presentation_id } => document_path(presentation_id)
                         .ok()
-                        .and_then(|path| self.link(&path)),
+                        .and_then(|path| self.document_href(&path)),
                     _ => None,
                 };
                 (offer, link)
@@ -548,13 +550,14 @@ impl Running {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn link(&self, path: &str) -> Option<String> {
-        self.platform.same_origin_url(path)
+    fn document_href(&self, path: &str) -> Option<SameOriginHref> {
+        SameOriginHref::resolve(path, |path| self.platform.same_origin_url(path))
     }
 
+    /// The headless host has no page, so no path resolves to a link.
     #[cfg(not(target_arch = "wasm32"))]
-    fn link(&self, _path: &str) -> Option<String> {
-        None
+    fn document_href(&self, path: &str) -> Option<SameOriginHref> {
+        SameOriginHref::resolve(path, |_| None)
     }
 
     pub fn retry_document(&mut self, id: u64) {

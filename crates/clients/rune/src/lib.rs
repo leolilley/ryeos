@@ -10,6 +10,7 @@ mod boot;
 mod field;
 mod icons;
 mod launcher;
+mod links;
 mod marks;
 mod overlay;
 mod pictures;
@@ -479,7 +480,7 @@ impl App {
     }
 
     /// The presentation documents offered as links.
-    fn document_offers(&self) -> Vec<(DocumentOffer, Option<String>)> {
+    fn document_offers(&self) -> Vec<(DocumentOffer, Option<links::SameOriginHref>)> {
         match &self.phase {
             Phase::Running(running) => running.document_offers(),
             _ => Vec::new(),

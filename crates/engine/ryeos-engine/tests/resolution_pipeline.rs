@@ -620,3 +620,66 @@ fn warnings_do_not_block_effective_item() {
 
     assert_eq!(output.composed.composed["mode"], "cli_exec");
 }
+
+// ── The shipped view kind's closed widget set ─────────────────────
+
+/// The shipped view kind schema, re-signed with this harness's key so the
+/// load path runs over its exact contract.
+fn write_shipped_view_schema(kinds_dir: &Path) {
+    let shipped = include_str!(
+        "../../../../bundles/ryeos-ui/.ai/node/engine/kinds/view/view.kind-schema.yaml"
+    );
+    let body = shipped
+        .split_once('\n')
+        .filter(|(first, _)| first.starts_with("# ryeos:signed:"))
+        .map(|(_, body)| body)
+        .expect("the shipped view kind schema is signed");
+    write_signed_yaml(&kinds_dir.join("view").join("view.kind-schema.yaml"), body);
+}
+
+fn load_project_view(widget: &str) -> Result<serde_json::Value, ResolutionError> {
+    let project_dir = tempdir();
+    let kinds_dir = tempdir();
+    write_shipped_view_schema(&kinds_dir);
+    let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
+    write_signed_yaml(
+        &project_dir
+            .join(".ai")
+            .join("views")
+            .join("test")
+            .join("panel.yaml"),
+        &format!("widget: {widget}\n"),
+    );
+    let roots = ResolutionRoots::from_flat(
+        Some(project_dir.join(".ai")),
+        vec![],
+        LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
+    );
+    let parsers = dispatcher_for_yaml_and_markdown_directive();
+    let trust = trust_store();
+    let handlers = load_live_handler_registry();
+    let composers =
+        ComposerRegistry::from_kinds(&kinds, &handlers).expect("from_kinds must bind view kind");
+    let item = CanonicalRef::parse("view:test/panel").unwrap();
+    run_effective_item_pipeline(&item, &kinds, &parsers, &roots, &trust, &composers)
+        .map(|output| output.composed.composed)
+}
+
+#[test]
+fn a_view_naming_an_unknown_widget_is_refused_at_load() {
+    match load_project_view("bogus").expect_err("an unknown widget must not load") {
+        ResolutionError::ComposedValueContractViolation { kind, report, .. } => {
+            assert_eq!(kind, "view");
+            assert_eq!(report.errors.len(), 1, "{report}");
+            assert_eq!(report.errors[0].code, InstanceViolationCode::EnumMismatch);
+            assert_eq!(report.errors[0].path, "widget");
+        }
+        other => panic!("expected ComposedValueContractViolation, got: {other}"),
+    }
+}
+
+#[test]
+fn a_view_naming_a_closed_widget_loads() {
+    let composed = load_project_view("rows").expect("a closed widget loads");
+    assert_eq!(composed["widget"], "rows");
+}

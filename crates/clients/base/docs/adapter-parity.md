@@ -34,7 +34,7 @@ shared-core behavior the adapter cannot currently originate.
 | [x] `ContactTransfer` | native | native | Existing transfer contact/reconciliation transport; no adapter-owned transfer state machine. |
 | [x] `SetLocationHash` | native | gap | Terminal returns an explicit unsupported-native-effect error. |
 | [x] `CopyToClipboard` | native | native | The browser writes the clipboard; the terminal writes the OSC 52 escape and the emulator decides whether to honour it. |
-| [x] `OpenUrl` | native | gap | Terminal returns an explicit unsupported-native-effect error. |
+| [x] `OpenUrl` | native | gap | The browser opens only http, https and mailto addresses; any other scheme fails with `external_url_refused` before the browser sees it. Terminal returns an explicit unsupported-native-effect error. |
 | [x] `ReplaceSession` | native | native | Both redeem the one-shot successor session. |
 | [x] `ReleaseBindingAttachment` | native | native | Same exact session-bound attachment triple; explicit release only. |
 | [x] `ReviseBindingAttachment` | native | native | Same exact session-bound attachment triple; the daemon recompiles and publishes the successor. |
