@@ -2632,7 +2632,7 @@ mod tests {
             }
         }))
         .unwrap();
-        let response = json!({ "schema": "ryeos.read.threads.list/v1", "rows": [
+        let response = json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [
             { "thread_id": "T-ab", "status": "running",
               "follow": { "role": "suspended_parent", "display_state": "suspended" } },
             { "thread_id": "T-cd", "status": "failed" }
@@ -3581,7 +3581,7 @@ mod tests {
 
     #[test]
     fn rows_project_with_tone_map() {
-        let response = json!({ "schema": "ryeos.read.threads.list/v1", "rows": [
+        let response = json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [
             { "item_ref": "directive:x", "status": "failed", "thread_id": "T-1" },
             { "item_ref": "service:y", "status": "running", "thread_id": "T-2" }
         ]});

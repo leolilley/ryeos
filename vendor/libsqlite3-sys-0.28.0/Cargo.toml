@@ -73,6 +73,8 @@ optional = true
 
 [features]
 ryeos-bound-vfs = ["bundled", "dep:sha2"]
+# Test-only native hooks; enabled only from lillux-sqlite's dev-dependencies.
+ryeos-test-hooks = ["ryeos-bound-vfs"]
 buildtime_bindgen = [
     "bindgen",
     "pkg-config",

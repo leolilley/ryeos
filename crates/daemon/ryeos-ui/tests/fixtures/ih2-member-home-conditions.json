@@ -13,7 +13,8 @@
     "node/status": "node_public with a recorded gap: /bind and /accounting still sit in the principal tier",
     "worker-executions/approvals": "operator_only: owned_session requires an admitted operator",
     "ui/ryeos-ui/remotes/list": "operator_only, and a recorded gap: its handler has no operator check yet",
-    "ui/ryeos-ui/thread/inspect": "a BUILT: ui_two_principal_reads.rs another_principals_seat_on_the_same_checkout_reads_none_of_its_threads"
+    "ui/ryeos-ui/thread/inspect": "a BUILT: ui_two_principal_reads.rs another_principals_seat_on_the_same_checkout_reads_none_of_its_threads",
+    "threads/list": "owner_filtered; a BUILT: threads_list_read_e2e.rs a_project_thread_is_listed_to_every_key_of_its_owner_and_a_projectless_one_only_to_its_launcher (another principal lists none of P's threads), the cursor test (another principal's cursor refused) and the project-narrowed test; re-keyed from ui/ryeos-ui/threads/list when the core read replaced that wrapper (Hosting restated, 1 Dec 2026)"
   },
   "services": {
     "bundle/list": {
@@ -118,11 +119,9 @@
         "a"
       ]
     },
-    "ui/ryeos-ui/threads/list": {
+    "threads/list": {
       "class": "owner_filtered",
-      "outstanding": [
-        "a"
-      ]
+      "outstanding": []
     },
     "ui/ryeos-ui/timeline/raw": {
       "class": "owner_filtered",

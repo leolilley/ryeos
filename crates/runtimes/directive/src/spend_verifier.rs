@@ -76,7 +76,11 @@ pub fn verify_prepared_spend_bound(
     let (maximum, commitments) = match &authority.spend_bound {
         SpendBoundAuthority::AdvisoryOnly => bail!(
             "route accounting authority is advisory-only; it is ineligible for reservation \
-             and the caller must not reserve for it"
+             and the caller must not reserve for it. This route (provider `{}`, model `{}`) \
+             has no signed spend tariff; choose a model with one in `ryeos setup`, or run \
+             without spend_usd",
+            authority.provider_id,
+            authority.model_name
         ),
         SpendBoundAuthority::ExplicitlyFree { contract_digest } => {
             // Symmetric with the Paid branches: the zero-maximum proof must
@@ -355,6 +359,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         }
     }
 
@@ -678,6 +683,14 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("advisory-only"));
+        assert!(
+            error.to_string().contains(&format!(
+                "provider `{}`, model `{}`",
+                authority.provider_id, authority.model_name
+            )),
+            "{error}"
+        );
+        assert!(error.to_string().contains("ryeos setup"), "{error}");
     }
 
     #[test]
