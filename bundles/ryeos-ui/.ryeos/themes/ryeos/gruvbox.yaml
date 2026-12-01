@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-22T00:22:30Z:9859355486fb239658f9577f217298b06eaaf0f30334a1bb159e66e6b877d366:oYsYHDb7OtMVd93KawaUudfH25MRmtlfIsQ0vebVHkyn1/yyQ8skniXJ6A1t0me35pcizArvunfXtvYtmF6VDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T21:11:24Z:0111b69313dda3b62f10a311bb4873048d3955befd63a6dedee7ca311e3bed05:HFLb3Ci0BbKEZr4HLFXCohuZ8rkRsK+RjVIyUlM3w5Is/17j8YfX8j96xQvCz+aPpo6KtAToawX7zgaI0yTwBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: gruvbox
 title: Gruvbox
 palette:
@@ -16,6 +16,9 @@ surface_grounds:
   "surface:ryeos/ui/workbench": { picture: "picture:ryeos/marble-youth", role: hero }
   "surface:ryeos/ui/project": { picture: "picture:ryeos/piranesi-tower", role: hero }
   "surface:ryeos/ui/node": { picture: "picture:ryeos/piranesi-tower", role: hero }
+  "surface:ryeos/ui/base-observe": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/lens-observe": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/member-home": { picture: "picture:ryeos/marble-youth", role: hero }
 # Pictures for a subject that has none of its own, by slot. A subject takes
 # the entry at sha256(subject key) mod list length.
 grounds:
