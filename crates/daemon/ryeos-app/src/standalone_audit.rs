@@ -1,7 +1,7 @@
 //! Standalone audit NDJSON writer.
 //!
 //! Appends one NDJSON line per standalone service invocation to
-//! `<app_root>/.ai/state/audit/standalone.ndjson`.
+//! `<app_root>/.ryeos/state/audit/standalone.ndjson`.
 //!
 //! File is opened in append mode each call (no long-lived handle).
 //! No automatic rotation in V5.2 — revisit if file grows past ~100MB
@@ -66,7 +66,7 @@ pub fn write_audit_record(audit_path: &Path, record: &StandaloneAuditRecord) -> 
 /// Return the default standalone audit path for a given app rootectory.
 pub fn default_audit_path(app_root: &Path) -> std::path::PathBuf {
     app_root
-        .join(".ai")
+        .join(".ryeos")
         .join("state")
         .join("audit")
         .join("standalone.ndjson")
@@ -183,7 +183,7 @@ mod tests {
         let path = default_audit_path(Path::new("/var/lib/ryeosd"));
         assert_eq!(
             path,
-            PathBuf::from("/var/lib/ryeosd/.ai/state/audit/standalone.ndjson")
+            PathBuf::from("/var/lib/ryeosd/.ryeos/state/audit/standalone.ndjson")
         );
     }
 

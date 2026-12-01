@@ -585,10 +585,10 @@ async fn service_maintenance_gc_real_run_writes_event_log() {
     )
     .await;
     let _ = unwrap_result(status, &body, "maintenance.gc real");
-    // GC writes to <app_root>/.ai/state/<event-log>. The exact path
+    // GC writes to <app_root>/.ryeos/state/<event-log>. The exact path
     // is `gc::event_log::append_event` — read its source if needed.
     // We just assert the GC succeeded and SOME file under state changed.
-    let state_dir = h.state_path.join(".ai/state");
+    let state_dir = h.state_path.join(".ryeos/state");
     assert!(
         state_dir.exists(),
         "state dir must exist after gc: {}",
@@ -673,7 +673,7 @@ fn plant_knowledge_with_provenance(
     stem: &str,
     signer: &lillux::crypto::SigningKey,
 ) {
-    let path = project.join(format!(".ai/knowledge/notes/{stem}.md"));
+    let path = project.join(format!(".ryeos/knowledge/notes/{stem}.md"));
     std::fs::create_dir_all(path.parent().expect("knowledge parent dir"))
         .expect("create knowledge dir");
     let content = format!(

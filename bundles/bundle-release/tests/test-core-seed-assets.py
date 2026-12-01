@@ -14,7 +14,7 @@ from unittest.mock import patch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-ASSET = ROOT / "bundles/bundle-release/.ai"
+ASSET = ROOT / "bundles/bundle-release/.ryeos"
 QUALIFIER = ASSET / "tools/ryeos/bundle-release/lib/core-seed-qualify.py"
 CAPTURE = ASSET / "tools/ryeos/bundle-release/lib/core-seed-capture.py"
 BUILD = ASSET / "tools/ryeos/bundle-release/lib/core-seed-build.py"
@@ -56,7 +56,7 @@ class CoreSeedAssetTests(unittest.TestCase):
         namespace = {"fail": lambda message: (_ for _ in ()).throw(SystemExit(message))}
         exec(compile(ast.Module(body=[extractor], type_ignores=[]), str(BUILD), "exec"), namespace)
         unsigned = namespace["unsigned_source_manifest"]
-        signed = (ROOT / "bundles/core/.ai/manifest.yaml").read_bytes()
+        signed = (ROOT / "bundles/core/.ryeos/manifest.yaml").read_bytes()
         self.assertEqual(unsigned(signed), signed.partition(b"\n")[2])
         self.assertNotEqual(unsigned(signed), b'{"name":"core"}\n')
         with self.assertRaisesRegex(SystemExit, "another signature envelope"):
@@ -158,9 +158,9 @@ class CoreSeedAssetTests(unittest.TestCase):
 
     def make_core(self, directory, name="core", executable=True):
         root = Path(directory) / "core-seed"
-        (root / ".ai/bin/x86_64-unknown-linux-gnu").mkdir(parents=True)
-        (root / ".ai/manifest.yaml").write_text(signed_manifest(name))
-        binary = root / ".ai/bin/x86_64-unknown-linux-gnu/ryeos-core-tools"
+        (root / ".ryeos/bin/x86_64-unknown-linux-gnu").mkdir(parents=True)
+        (root / ".ryeos/manifest.yaml").write_text(signed_manifest(name))
+        binary = root / ".ryeos/bin/x86_64-unknown-linux-gnu/ryeos-core-tools"
         binary.write_bytes(b"core")
         binary.chmod(0o755 if executable else 0o644)
         return root
@@ -206,12 +206,12 @@ class CoreSeedAssetTests(unittest.TestCase):
     def test_links_and_open_verifier_parameters_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             product = self.make_core(directory)
-            (product / "alias").symlink_to(".ai/manifest.yaml")
+            (product / "alias").symlink_to(".ryeos/manifest.yaml")
             with self.assertRaisesRegex(SystemExit, "symbolic link"):
                 self.run_qualifier(product)
         with tempfile.TemporaryDirectory() as directory:
             product = self.make_core(directory)
-            os.link(product / ".ai/manifest.yaml", product / "alias")
+            os.link(product / ".ryeos/manifest.yaml", product / "alias")
             with self.assertRaisesRegex(SystemExit, "hard link"):
                 self.run_qualifier(product)
         with tempfile.TemporaryDirectory() as directory:

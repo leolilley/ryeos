@@ -3694,8 +3694,10 @@ mod tests {
     fn ryeos_project_workflow_uses_the_exact_signed_driver_and_environment() {
         let root = ryeos_engine::test_support::workspace_root();
         let config_value: Value = serde_yaml::from_str(
-            &std::fs::read_to_string(root.join(".ai/config/development/ryeos/remote-worker.yaml"))
-                .unwrap(),
+            &std::fs::read_to_string(
+                root.join(".ryeos/config/development/ryeos/remote-worker.yaml"),
+            )
+            .unwrap(),
         )
         .unwrap();
         let config: WorkflowConfig = serde_json::from_value(config_value).unwrap();
@@ -3709,7 +3711,7 @@ mod tests {
 
         let trusted_value: Value = serde_yaml::from_str(
             &std::fs::read_to_string(
-                root.join(".ai/config/development/ryeos/trusted-remote-worker.yaml"),
+                root.join(".ryeos/config/development/ryeos/trusted-remote-worker.yaml"),
             )
             .unwrap(),
         )
@@ -3726,8 +3728,10 @@ mod tests {
         );
 
         let graph_value: Value = serde_yaml::from_str(
-            &std::fs::read_to_string(root.join(".ai/graphs/ryeos/development/remote-worker.yaml"))
-                .unwrap(),
+            &std::fs::read_to_string(
+                root.join(".ryeos/graphs/ryeos/development/remote-worker.yaml"),
+            )
+            .unwrap(),
         )
         .unwrap();
         let graph: ryeos_graph_definition::GraphFile =
@@ -3767,7 +3771,7 @@ mod tests {
 
         let trusted_graph_value: Value = serde_yaml::from_str(
             &std::fs::read_to_string(
-                root.join(".ai/graphs/ryeos/development/trusted-remote-worker.yaml"),
+                root.join(".ryeos/graphs/ryeos/development/trusted-remote-worker.yaml"),
             )
             .unwrap(),
         )
@@ -3788,7 +3792,7 @@ mod tests {
         let root = ryeos_engine::test_support::workspace_root();
         let config_value: Value = serde_yaml::from_str(
             &std::fs::read_to_string(
-                root.join(".ai/config/development/ryeos/remote-worker-recovery.yaml"),
+                root.join(".ryeos/config/development/ryeos/remote-worker-recovery.yaml"),
             )
             .unwrap(),
         )
@@ -3806,7 +3810,7 @@ mod tests {
 
         let graph_value: Value = serde_yaml::from_str(
             &std::fs::read_to_string(
-                root.join(".ai/graphs/ryeos/development/remote-worker-recovery.yaml"),
+                root.join(".ryeos/graphs/ryeos/development/remote-worker-recovery.yaml"),
             )
             .unwrap(),
         )

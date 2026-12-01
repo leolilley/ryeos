@@ -1,7 +1,7 @@
 //! The on-volume layout of offline operations and the bounded reads and
 //! durable writes around it.
 //!
-//! Everything lives under `<app_root>/.ai/state/offline-operations/`, in
+//! Everything lives under `<app_root>/.ryeos/state/offline-operations/`, in
 //! directories owned by the node account with mode 0700:
 //!
 //! - `inbox/`: `<64-hex>.json` requests and `<64-hex>.input` inputs, written
@@ -521,7 +521,7 @@ mod tests {
     use super::*;
 
     fn node(root: &Path) -> NodeIdentity {
-        NodeIdentity::create(&root.join(".ai/node/identity/private_key.pem")).unwrap()
+        NodeIdentity::create(&root.join(".ryeos/node/identity/private_key.pem")).unwrap()
     }
 
     fn refusal(reason: RefusalReason) -> Refusal {

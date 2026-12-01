@@ -32,7 +32,7 @@ class NativeBundleWp0Tests(unittest.TestCase):
         for profile, bundle_set in fixture["profiles"].items():
             self.assertEqual(shell_lines(f"ryeos_node_init_profile_bundle_set {profile}"), [bundle_set])
             document = yaml.safe_load(
-                (ROOT / f"bundles/.ai/node/init/profiles/{profile}.yaml").read_text()
+                (ROOT / f"bundles/.ryeos/node/init/profiles/{profile}.yaml").read_text()
             )
             self.assertEqual(sorted(document["exact_bundles"]), sorted(fixture["sets"][bundle_set]))
 
