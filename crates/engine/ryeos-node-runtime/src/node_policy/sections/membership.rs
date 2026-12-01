@@ -608,7 +608,7 @@ mod tests {
     #[test]
     fn unknown_schema_is_refused() {
         let mut body = body(class());
-        body["schema"] = Value::from(2);
+        body["schema"] = Value::from(3);
         assert!(MembershipPolicySection.parse(&ctx(), &body).is_err());
     }
 
