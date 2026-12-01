@@ -706,8 +706,27 @@ function disarmMenu(h) {
     if (h.menu === 'browser') h.menu = '';
 }
 
+// A link target is checked as the text the browser will read: the URL parser
+// deletes tab, LF and CR anywhere and trims C0 controls and spaces at the ends,
+// so '/\t/host' would be followed as '//host'. A target holding any control
+// character, DEL or whitespace is refused before any scheme or host test.
+function plainTarget(url) {
+    return typeof url === 'string' && url !== '' && !/[\u0000-\u001f\u007f\s]/.test(url);
+}
+
 function webLink(url) {
-    return url.startsWith('https://') || url.startsWith('http://') || url.startsWith('mailto:');
+    return plainTarget(url) && (url.startsWith('https://') || url.startsWith('http://') || url.startsWith('mailto:'));
+}
+
+// A mirror link's target as the page may follow it: a web address `webLink`
+// allows, or a path on this page's own origin (one leading '/', never '//' or
+// '/\\', which a browser reads as another host). Anything else (javascript:,
+// data:, a scheme-relative host) is no target at all.
+function mirrorHref(url) {
+    if (!plainTarget(url)) return null;
+    if (webLink(url)) return url;
+    if (url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\')) return url;
+    return null;
 }
 
 const TAGS = { heading: null, button: 'button', link: 'a', image: 'div', text: 'p', scroll_x: 'div' };
@@ -824,8 +843,22 @@ export function syncA11y(h, json) {
         if (item.k === 'group' || item.k === 'image') {
             if (item.t) el.setAttribute('aria-label', item.t); else el.removeAttribute('aria-label');
         } else if (item.k === 'link') {
-            el.href = item.h;
-            if (!h.page && webLink(item.h)) { el.target = '_blank'; el.rel = 'noopener noreferrer'; }
+            // The sink checks its own input, as the text-run link does: a
+            // target that is neither a web address nor a same-origin path is
+            // never set; the link stays '#' and a press reaches Rust instead.
+            const href = mirrorHref(item.h);
+            el.href = href ?? '#';
+            el._refused = href === null;
+            if (!h.page && href !== null && webLink(href)) { el.target = '_blank'; el.rel = 'noopener noreferrer'; }
+            else { el.removeAttribute('target'); el.removeAttribute('rel'); }
+            if (!el._pressBound) {
+                el._pressBound = true;
+                el.addEventListener('click', ev => {
+                    if (!el._refused) return;
+                    ev.preventDefault();
+                    h.send({ kind: 'a11y_press', path: item.p });
+                });
+            }
         }
         const container = item.k === 'group' || item.k === 'scroll_x';
         if (item.k === 'scroll_x' && el._path !== item.p) { el._path = item.p; h.scrollEls.set(item.p, el); }

@@ -1178,13 +1178,47 @@ pub(crate) fn subprocess_spawn_error(result: lillux::SubprocessResult) -> Engine
     // Lillux retains the bounded, structured launcher refusal separately from
     // workload stderr. Preserve it just as handler/preparer launch does; the
     // generic stderr placeholder is not an actionable isolation diagnosis.
+    let placeholder_refusal = result
+        .launcher_refusal
+        .as_deref()
+        .and_then(launch_placeholder_refusal);
     EngineError::SubprocessSpawnFailed {
         reason: match result.launcher_refusal {
             Some(refusal) => format!("isolation adapter refused launch: {refusal}"),
             None => format!("subprocess spawn failed: {}", result.stderr),
         },
         aborted_before_attachment: result.aborted_before_attachment,
+        placeholder_refusal,
     }
+}
+
+/// The typed overlay placeholder refusal a launch refusal carries, decoded
+/// strictly: a `launch_refused` diagnostic whose details are exactly the
+/// closed reason and a canonical project-relative path. Any other refusal,
+/// or a malformed one, carries none (it stays the launch refusal's text).
+pub(crate) fn launch_placeholder_refusal(
+    diagnostic: &str,
+) -> Option<lillux::LinuxOverlayPlaceholderRefusal> {
+    let diagnostic: ryeos_isolation_protocol::IsolationDiagnostic =
+        ryeos_isolation_protocol::from_json_str_strict(diagnostic).ok()?;
+    if diagnostic.code != ryeos_isolation_protocol::IsolationDiagnosticCode::LaunchRefused
+        || diagnostic.details.len() != 2
+    {
+        return None;
+    }
+    let reason = lillux::LinuxOverlayPlaceholderReason::from_name(
+        diagnostic
+            .details
+            .get(ryeos_isolation_protocol::PLACEHOLDER_REFUSAL_DETAIL)?,
+    )?;
+    let path = diagnostic
+        .details
+        .get(ryeos_isolation_protocol::PLACEHOLDER_PATH_DETAIL)?;
+    ryeos_state::objects::validate_canonical_project_relative_path(path).ok()?;
+    Some(lillux::LinuxOverlayPlaceholderRefusal {
+        reason,
+        path: path.clone(),
+    })
 }
 
 fn isolation_plan_request(
@@ -2028,6 +2062,46 @@ mod tests {
             .to_owned();
         assert!(retained.starts_with("… (truncated,"));
         assert!(retained.ends_with("FINAL_EXCEPTION"));
+    }
+
+    /// A launch refusal carrying a placeholder refusal decodes to the typed
+    /// refusal; any other or malformed refusal carries none.
+    #[test]
+    fn a_launch_placeholder_refusal_decodes_strictly() {
+        let diagnostic = |code: &str, details: serde_json::Value| {
+            serde_json::json!({"code": code, "message": "m", "details": details}).to_string()
+        };
+        assert_eq!(
+            launch_placeholder_refusal(&diagnostic(
+                "launch_refused",
+                serde_json::json!({"placeholder_refusal": "component_not_directory", "path": ".ryeos/tools"})
+            )),
+            Some(lillux::LinuxOverlayPlaceholderRefusal {
+                reason: lillux::LinuxOverlayPlaceholderReason::ComponentNotDirectory,
+                path: ".ryeos/tools".into(),
+            })
+        );
+        for (code, details) in [
+            (
+                "launch_refused",
+                serde_json::json!({"placeholder_refusal": "nope", "path": ".ryeos/x"}),
+            ),
+            (
+                "launch_refused",
+                serde_json::json!({"placeholder_refusal": "lower_present", "path": "/abs"}),
+            ),
+            (
+                "launch_refused",
+                serde_json::json!({"placeholder_refusal": "lower_present"}),
+            ),
+            (
+                "workspace_refused",
+                serde_json::json!({"placeholder_refusal": "lower_present", "path": ".ryeos/x"}),
+            ),
+            ("launch_refused", serde_json::json!({})),
+        ] {
+            assert_eq!(launch_placeholder_refusal(&diagnostic(code, details)), None);
+        }
     }
 
     #[test]
