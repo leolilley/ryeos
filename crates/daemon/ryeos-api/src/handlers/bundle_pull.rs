@@ -684,13 +684,23 @@ async fn check_lane_before_fetch(
         );
     }
     ryeos_bundle::requirements::refuse_unmet_requirements(&manifest, &installed, &|kind| {
-        state.engine.kinds.contains(kind)
-            || earlier.iter().any(|staged| {
-                staged
-                    .provides_kinds
-                    .iter()
-                    .any(|provided| provided == kind)
-            })
+        match node_kind(&state.engine.kinds, kind) {
+            // A kind only a bundle staged earlier in the plan provides is
+            // present, but its schema's version is not known until that
+            // bundle is installed: it meets a bare-name requirement and no
+            // versioned one.
+            ryeos_bundle::requirements::NodeKind::Unknown
+                if earlier.iter().any(|staged| {
+                    staged
+                        .provides_kinds
+                        .iter()
+                        .any(|provided| provided == kind)
+                }) =>
+            {
+                ryeos_bundle::requirements::NodeKind::Known { version: None }
+            }
+            found => found,
+        }
     })
     .map_err(LaneCheckError::Unmet)?;
     // A publication-lane bundle never takes a name a native bundle requires.
@@ -703,6 +713,20 @@ async fn check_lane_before_fetch(
     )
     .map_err(LaneCheckError::LaneRequirement)?;
     Ok(manifest)
+}
+
+/// What this node's kind registry has for `kind`: unknown, or known with the
+/// version its kind schema declares.
+fn node_kind(
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+    kind: &str,
+) -> ryeos_bundle::requirements::NodeKind {
+    match kinds.get(kind) {
+        Some(schema) => ryeos_bundle::requirements::NodeKind::Known {
+            version: schema.version.clone(),
+        },
+        None => ryeos_bundle::requirements::NodeKind::Unknown,
+    }
 }
 
 /// What this node has under each registered bundle's name. A bundle the boot
