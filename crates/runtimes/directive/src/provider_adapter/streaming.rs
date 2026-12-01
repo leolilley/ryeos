@@ -3578,48 +3578,96 @@ fn inject_system_prompt(body: &mut Value, system: &str, provider: &ProviderConfi
 mod tests {
     use super::*;
 
+    /// The running-text entries of every shipped init profile: each one's
+    /// `event_storage.running_texts`, read from the signed profile itself.
+    fn shipped_running_texts() -> Vec<Vec<(String, String, Vec<String>)>> {
+        fn find<'a>(value: &'a serde_yaml::Value, key: &str) -> Option<&'a serde_yaml::Value> {
+            let map = value.as_mapping()?;
+            if let Some(found) = map.get(key) {
+                return Some(found);
+            }
+            map.values().find_map(|child| find(child, key))
+        }
+        let profiles = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../bundles/.ryeos/node/init/profiles");
+        let mut every = Vec::new();
+        for entry in std::fs::read_dir(&profiles).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|ext| ext != "yaml") {
+                continue;
+            }
+            let profile: serde_yaml::Value =
+                serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let storage = find(&profile, "event_storage")
+                .unwrap_or_else(|| panic!("{} has no event_storage", path.display()));
+            let entries = storage["running_texts"]
+                .as_sequence()
+                .unwrap_or_else(|| panic!("{} has no running_texts", path.display()))
+                .iter()
+                .map(|entry| {
+                    (
+                        entry["event_type"].as_str().unwrap().to_owned(),
+                        entry["text"].as_str().unwrap().to_owned(),
+                        entry["key"]
+                            .as_sequence()
+                            .unwrap()
+                            .iter()
+                            .map(|key| key.as_str().unwrap().to_owned())
+                            .collect(),
+                    )
+                })
+                .collect();
+            every.push(entries);
+        }
+        assert!(every.len() > 10, "found {} shipped profiles", every.len());
+        every
+    }
+
     /// Whether one record matches one running-text entry: the same event
     /// type, a string at its text pointer, and a value at each key pointer.
     fn matches_running_text(
-        entry: &ryeos_node_runtime::node_policy::sections::event_storage::RunningTextEntry,
+        (event_type_name, text, key): &(String, String, Vec<String>),
         event_type: RuntimeEventType,
         payload: &Value,
     ) -> bool {
-        entry.event_type == event_type.as_str()
-            && payload.pointer(&entry.text).is_some_and(Value::is_string)
-            && entry
-                .key
+        event_type_name == event_type.as_str()
+            && payload.pointer(text).is_some_and(Value::is_string)
+            && key
                 .iter()
                 .all(|key| payload.pointer(key).is_some_and(|value| !value.is_null()))
     }
 
     #[test]
     fn every_streamed_text_record_matches_a_shipped_running_text() {
-        let shipped =
-            ryeos_node_runtime::node_policy::sections::event_storage::shipped_running_texts();
-        let matching = |event_type: RuntimeEventType, payload: &Value| {
-            shipped
-                .iter()
-                .filter(|entry| matches_running_text(entry, event_type, payload))
-                .count()
-        };
-
         let mut buffer = ProgressiveEventBuffer::default();
         buffer.push_text(1, "first piece");
         buffer.push_tool_use_partial(1, &Some("call-1".to_owned()), "write", "{\"a\":", 7);
         assert_eq!(buffer.events.len(), 2);
-        for (event_type, payload) in &buffer.events {
-            assert_eq!(matching(*event_type, payload), 1, "{payload}");
-        }
-
         let content = "x".repeat(ryeos_runtime::MAX_RUNTIME_EVENT_PAYLOAD_BYTES * 2);
         let chunks = ryeos_runtime::events::encode_cognition_in_payloads(
             &ryeos_runtime::cognition::CognitionInput::text("launch", content),
         )
         .expect("a large single-text input splits into chunks");
         assert!(chunks.len() > 1, "the input must arrive in pieces");
-        for chunk in &chunks {
-            assert_eq!(matching(RuntimeEventType::CognitionIn, chunk), 1, "{chunk}");
+        let records: Vec<(RuntimeEventType, &Value)> = buffer
+            .events
+            .iter()
+            .map(|(event_type, payload)| (*event_type, payload))
+            .chain(
+                chunks
+                    .iter()
+                    .map(|chunk| (RuntimeEventType::CognitionIn, chunk)),
+            )
+            .collect();
+
+        for shipped in shipped_running_texts() {
+            for (event_type, payload) in &records {
+                let matching = shipped
+                    .iter()
+                    .filter(|entry| matches_running_text(entry, *event_type, payload))
+                    .count();
+                assert_eq!(matching, 1, "{payload}");
+            }
         }
     }
 
