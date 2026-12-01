@@ -7683,7 +7683,7 @@ fn refuse_bounded_candidate_not_completed(
     let outcome = session
         .bounded_outcome
         .as_ref()
-        .and_then(|outcome| serde_json::to_value(&outcome.kind).ok())
+        .and_then(|outcome| serde_json::to_value(outcome.kind).ok())
         .and_then(|kind| kind.as_str().map(str::to_owned))
         .unwrap_or_else(|| "none".to_owned());
     Err(HandlerError::BadRequest(format!(
