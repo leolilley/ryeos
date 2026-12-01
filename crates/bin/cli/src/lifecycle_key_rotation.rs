@@ -44,6 +44,67 @@ struct AuthoringArgs {
     json: bool,
 }
 
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos node vault-key rotate",
+    about = "Rotate the vault key on a stopped node and re-encrypt every stored vault value",
+    long_about = "Generates a new vault key, re-encrypts every stored vault value under it into a staged copy of the store, checks that every staged value decrypts under the new key and equals the value read under the old key, and only then installs the new key and store together. If the command stops at any point, run it again: a rotation that committed is finished, anything else is discarded or rolled back to the old key and store, and no value is lost. The receipt reports how many values were re-encrypted, never their names or contents. Rotation is key hygiene: it does not make an old copy of the store or key safe. If you suspect the vault values themselves have leaked, rotate each secret at its source (the provider, service or account that issued it) as well, because anyone who read the old values still holds them. The node must be stopped.",
+    no_binary_name = true
+)]
+struct VaultKeyArgs {
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+    #[arg(long)]
+    json: bool,
+}
+
+pub fn run_vault_key(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<VaultKeyArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let app_root = ryeos_node::NodeConfig::load_local(args.app_root)?.app_root;
+    rotate_vault_key_at(&app_root, args.json, console)
+}
+
+fn rotate_vault_key_at(
+    app_root: &std::path::Path,
+    json: bool,
+    console: &crate::tty::Console,
+) -> Result<()> {
+    const OPERATION: &str = "node.vault-key.rotate";
+    ryeos_node::trust_registry::refuse_while_running(app_root).map_err(anyhow::Error::new)?;
+    let applied = crate::offline_apply::CliHost::new().apply(
+        app_root,
+        OPERATION,
+        json!({}),
+        BTreeMap::new(),
+        BTreeMap::new(),
+    )?;
+    if json {
+        return crate::tty::write_json(
+            &json!({ "status": "applied", "operation": OPERATION, "result": applied.result }),
+        )
+        .map_err(Into::into);
+    }
+    let count = applied.result["values_reencrypted"].as_u64();
+    match (applied.result["status"].as_str(), count) {
+        (Some("finished_committed_rotation"), _) => console.text(
+            "an earlier vault key rotation had committed; it is now finished and nothing further was rotated\n",
+        )?,
+        (_, Some(count)) => console.text(&format!(
+            "vault key rotated: {count} stored value(s) re-encrypted under the new key\n"
+        ))?,
+        _ => console.text("vault key rotated\n")?,
+    }
+    if let Some(warning) = applied.result["warning"].as_str() {
+        console.text(&format!("warning: {warning}\n"))?;
+    }
+    console.text(
+        "this is key hygiene only: if you suspect the vault values leaked, change those secrets at their source as well\n",
+    )?;
+    Ok(())
+}
+
 pub fn run_operator(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     let Some(args) = parse_or_render_help::<OperatorArgs>(argv, console)? else {
         return Ok(());
@@ -148,6 +209,18 @@ mod tests {
             assert!(text.contains("node_running_trust_change"), "{text}");
             assert!(text.contains("offline-operation submit --stop"), "{text}");
         }
+    }
+
+    #[test]
+    fn vault_key_rotation_refuses_while_the_node_is_running() {
+        let root = tempfile::tempdir().unwrap();
+        let _held = ryeos_node_runtime::state_lock::StateLock::acquire(
+            &ryeos_node_runtime::state_lock::default_lock_path(root.path()),
+        )
+        .unwrap();
+        let error = rotate_vault_key_at(root.path(), false, &console()).unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains("node_running_trust_change"), "{text}");
     }
 
     #[test]

@@ -1447,6 +1447,30 @@ static OPERATIONS: &[OperationSpec] = &[
             why: "a link that already has a tombstone is reported and not rewritten, so a request that stopped part way finishes the rest",
         },
     },
+    OperationSpec {
+        id: "node.vault-key.rotate",
+        authority_bearing: true,
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: arguments_of::<handlers::EmptyArguments>,
+        handler: Handler::EffectThenReceipt(handlers::vault_key_rotate),
+        recovery: Recovery {
+            record: "the vault key rotation journal beside the sealed store, and the secret key itself",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a rotation that committed is finished and not repeated, one that stopped before the commit is rolled back to the old key and store, and staged files carry no authority and are discarded",
+        },
+    },
 ];
 
 /// Every operation this binary can apply.
@@ -1772,10 +1796,11 @@ mod tests {
             "node.project.unregister",
             "node.key.link",
             "node.key.unlink",
+            "node.vault-key.rotate",
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 40);
+        assert_eq!(operations().len(), 41);
     }
 
     #[test]
@@ -1838,6 +1863,7 @@ mod tests {
                 "node.project.unregister",
                 "node.key.link",
                 "node.key.unlink",
+                "node.vault-key.rotate",
             ]
         );
     }
@@ -1900,6 +1926,16 @@ mod tests {
     }
 
     #[test]
+    fn the_vault_key_rotation_is_local_signer_only_and_authority_bearing() {
+        let spec = lookup("node.vault-key.rotate").unwrap();
+        assert!(spec.local_signer_only && spec.authority_bearing);
+        assert!(!spec.requires_grant_constraint && !spec.alone);
+        assert!(spec.inputs.is_empty() && spec.preconditions.is_empty());
+        assert_eq!(spec.scope(), "ryeos.offline.node.vault-key.rotate");
+        assert_eq!(spec.recovery.rerun, Rerun::ConvergesOverEffect);
+    }
+
+    #[test]
     fn the_registry_operations_bear_authority_like_a_remote_pin_and_pin_the_registries_fact() {
         let remote = lookup("node.remote.pin").unwrap();
         for id in ["node.registry.pin", "node.registry.unpin"] {
@@ -1916,7 +1952,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_signer_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 20);
+        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 21);
     }
 
     #[test]

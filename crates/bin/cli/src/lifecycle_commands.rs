@@ -266,6 +266,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "maintenance",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "vault-key", "rotate"],
+        summary: "Rotate the vault key on a stopped node and re-encrypt every stored vault value, verified before the swap",
+        category: "maintenance",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "bundle-state", "export"],
         summary: "Write a node-signed archive of a bundle's state home from a stopped node",
         category: "maintenance",
@@ -614,6 +619,11 @@ pub async fn try_dispatch(
         }
         ("node", Some("authoring")) if argv.get(2).map(String::as_str) == Some("rotate") => {
             crate::lifecycle_key_rotation::run_authoring(&argv[3..], console)
+                .map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("node", Some("vault-key")) if argv.get(2).map(String::as_str) == Some("rotate") => {
+            crate::lifecycle_key_rotation::run_vault_key(&argv[3..], console)
                 .map_err(map_local_err)?;
             Ok(true)
         }

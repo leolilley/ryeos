@@ -30,6 +30,7 @@ ryeos-bundle = { workspace = true }
 ryeos-bundle-publication-contract = { workspace = true }
 ryeos-engine = { workspace = true }
 ryeos-state = { workspace = true }
+ryeos-vault = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }

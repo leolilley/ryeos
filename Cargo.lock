@@ -3508,6 +3508,7 @@ dependencies = [
  "ryeos-node-runtime",
  "ryeos-scheduler",
  "ryeos-state",
+ "ryeos-vault",
  "serde",
  "serde_json",
  "serde_yaml",

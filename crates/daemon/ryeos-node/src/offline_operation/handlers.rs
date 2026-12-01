@@ -1907,6 +1907,11 @@ pub(super) fn key_unlink(ctx: &HandlerContext<'_>) -> Result<Value> {
     Ok(serde_json::to_value(outcome)?)
 }
 
+pub(super) fn vault_key_rotate(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let _: EmptyArguments = ctx.arguments()?;
+    crate::vault_key_rotation::rotate_vault_key(ctx.app_root)
+}
+
 pub(super) fn remote_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: RemotePinArguments = ctx.arguments()?;
     arguments.validate()?;
