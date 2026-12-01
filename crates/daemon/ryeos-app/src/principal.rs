@@ -89,24 +89,62 @@ impl PrincipalResolver for LocalPrincipalResolver {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct HostedPrincipalResolver {
-    principal_root: PathBuf,
+/// A key's per-person space could not be resolved, because the node's
+/// ownership resolver gave the key no owner. There is no fallback to a path
+/// derived from the key itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrincipalSpaceRefusal {
+    pub key: String,
+    pub refusal: ryeos_engine::trust::OwnerRefusal,
 }
 
-impl HostedPrincipalResolver {
-    pub fn for_app_root(app_root: impl Into<PathBuf>) -> Self {
+impl std::fmt::Display for PrincipalSpaceRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "principal_space_unresolved: key {} has no owner on this node: {}",
+            self.key, self.refusal
+        )
+    }
+}
+
+impl std::error::Error for PrincipalSpaceRefusal {}
+
+/// Resolves the hosted per-person space. The space is keyed by the owner
+/// principal the node's registry names for the key, looked up at every
+/// `resolve` call, so every key that speaks for one person reaches the same
+/// space and an owner change takes effect at the key's next use.
+#[derive(Clone)]
+pub struct HostedPrincipalResolver<'a> {
+    principal_root: PathBuf,
+    trust: &'a ryeos_engine::trust::TrustStore,
+}
+
+impl<'a> HostedPrincipalResolver<'a> {
+    pub fn for_app_root(
+        app_root: impl Into<PathBuf>,
+        trust: &'a ryeos_engine::trust::TrustStore,
+    ) -> Self {
         Self {
             principal_root: app_root.into().join(".ryeos").join("principals"),
+            trust,
         }
     }
 }
 
-impl PrincipalResolver for HostedPrincipalResolver {
+impl PrincipalResolver for HostedPrincipalResolver<'_> {
     fn resolve(&self, principal_id: &str) -> Result<PrincipalPaths> {
-        let principal_key = principal_storage_key(principal_id)?;
+        let owner =
+            self.trust
+                .owner_for(principal_id)
+                .map_err(|refusal| PrincipalSpaceRefusal {
+                    key: principal_id.to_owned(),
+                    refusal,
+                })?;
         Ok(PrincipalPaths::new(
-            self.principal_root.join(principal_key).join("space"),
+            self.principal_root
+                .join(owner.principal.storage_component())
+                .join("space"),
         ))
     }
 }
@@ -324,20 +362,162 @@ mod tests {
         assert_eq!(resolved, PrincipalPaths::resolve().unwrap());
     }
 
-    #[test]
-    fn principal_resolver_maps_fp_to_isolated_space() {
-        let resolver = HostedPrincipalResolver::for_app_root("/tmp/system");
-        let principal = format!("fp:{}", "ab".repeat(32));
-        let paths = resolver.resolve(&principal).unwrap();
+    fn record(
+        key: &lillux::crypto::SigningKey,
+        status: ryeos_engine::trust::SignerStatus,
+    ) -> ryeos_engine::trust::SignerRecord {
+        ryeos_engine::trust::SignerRecord::new(
+            &key.verifying_key(),
+            "principal-test",
+            ryeos_engine::trust::SignerRole::ProjectAuthor,
+            ryeos_engine::trust::SignerScope::authoring_default(),
+            status,
+        )
+    }
 
-        assert_eq!(principal_storage_key(&principal).unwrap(), "ab".repeat(32));
+    fn key_fp(key: &lillux::crypto::SigningKey) -> String {
+        format!(
+            "fp:{}",
+            ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
+        )
+    }
+
+    fn solo_component(fingerprint: &str) -> String {
+        ryeos_engine::trust::SuccessionGraph::default()
+            .ownership_of(fingerprint.strip_prefix("fp:").unwrap())
+            .unwrap()
+            .principal
+            .storage_component()
+    }
+
+    /// A node registry where `successor` descends from the retired `root`,
+    /// plus an unrelated active `solo` key.
+    fn rotated_registry() -> (
+        ryeos_engine::trust::TrustStore,
+        [lillux::crypto::SigningKey; 3],
+    ) {
+        use ryeos_engine::trust::{SignerStatus, TrustEvent, TrustEventKind};
+        let node = lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key();
+        let root = lillux::crypto::SigningKey::from_bytes(&[2u8; 32]);
+        let successor = lillux::crypto::SigningKey::from_bytes(&[3u8; 32]);
+        let solo = lillux::crypto::SigningKey::from_bytes(&[4u8; 32]);
+        let succeeded = TrustEvent {
+            schema: "x".into(),
+            seq: 1,
+            previous: None,
+            kind: TrustEventKind::Succeeded,
+            signer: key_fp(&successor).strip_prefix("fp:").unwrap().to_owned(),
+            record_digest: String::new(),
+            request_digest: String::new(),
+            operator: String::new(),
+            predecessor: Some(key_fp(&root).strip_prefix("fp:").unwrap().to_owned()),
+        };
+        let trust = ryeos_engine::trust::TrustStore::from_registry(
+            node,
+            vec![
+                record(&root, SignerStatus::Retired),
+                record(&successor, SignerStatus::Active),
+                record(&solo, SignerStatus::Active),
+            ],
+        )
+        .unwrap()
+        .with_succession_chain(std::slice::from_ref(&succeeded));
+        (trust, [root, successor, solo])
+    }
+
+    #[test]
+    fn hosted_space_is_keyed_by_the_owner_principal_of_every_key_that_speaks_for_it() {
+        let (trust, [root, successor, solo]) = rotated_registry();
+        let resolver = HostedPrincipalResolver::for_app_root("/tmp/system", &trust);
+
+        // The successor reaches the space of the principal it descends from.
+        let person = resolver.resolve(&key_fp(&successor)).unwrap();
         assert_eq!(
-            paths.root,
+            person.root,
             PathBuf::from(format!(
                 "/tmp/system/.ryeos/principals/{}/space",
-                "ab".repeat(32)
+                solo_component(&key_fp(&root))
             ))
         );
+        // The bare-hex spelling of the same key reaches the same space.
+        let bare = key_fp(&successor).strip_prefix("fp:").unwrap().to_owned();
+        assert_eq!(resolver.resolve(&bare).unwrap(), person);
+
+        // An unrelated key has its own space, under its solo principal.
+        let own = resolver.resolve(&key_fp(&solo)).unwrap();
+        assert_ne!(own, person);
+        assert!(own.root.ends_with(format!(
+            "principals/{}/space",
+            solo_component(&key_fp(&solo))
+        )));
+        assert!(own.root.to_string_lossy().contains("pid-v1-"));
+        assert!(!own.root.to_string_lossy().contains("principals/ab"));
+    }
+
+    #[test]
+    fn hosted_space_for_a_key_with_no_owner_is_a_typed_refusal_not_a_key_path() {
+        let (trust, [root, ..]) = rotated_registry();
+        let resolver = HostedPrincipalResolver::for_app_root("/tmp/system", &trust);
+
+        // A retired key owns nothing.
+        let refused = resolver.resolve(&key_fp(&root)).unwrap_err();
+        let typed = refused
+            .downcast_ref::<PrincipalSpaceRefusal>()
+            .expect("typed refusal");
+        assert_eq!(typed.key, key_fp(&root));
+        assert_eq!(typed.refusal.code(), "owner_key_not_active");
+
+        // A value that is not a key fingerprint has none either.
+        let refused = resolver.resolve("session:abc").unwrap_err();
+        assert_eq!(
+            refused
+                .downcast_ref::<PrincipalSpaceRefusal>()
+                .expect("typed refusal")
+                .refusal
+                .code(),
+            "owner_not_a_key_fingerprint"
+        );
+
+        // A store that never loaded the registry cannot say.
+        let empty = ryeos_engine::trust::TrustStore::empty();
+        let resolver = HostedPrincipalResolver::for_app_root("/tmp/system", &empty);
+        let refused = resolver.resolve(&key_fp(&root)).unwrap_err();
+        assert_eq!(
+            refused
+                .downcast_ref::<PrincipalSpaceRefusal>()
+                .expect("typed refusal")
+                .refusal
+                .code(),
+            "owner_resolution_unavailable"
+        );
+    }
+
+    #[test]
+    fn hosted_space_follows_a_changed_registry_at_the_next_resolve() {
+        let (trust, [_, successor, _]) = rotated_registry();
+        let before = HostedPrincipalResolver::for_app_root("/tmp/system", &trust)
+            .resolve(&key_fp(&successor))
+            .unwrap();
+        // The same key under a registry that does not join it to the root
+        // resolves to its own solo principal: nothing is cached on the key.
+        let node = lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key();
+        let moved = ryeos_engine::trust::TrustStore::from_registry(
+            node,
+            vec![record(
+                &successor,
+                ryeos_engine::trust::SignerStatus::Active,
+            )],
+        )
+        .unwrap()
+        .with_succession_chain(&[]);
+        let after = HostedPrincipalResolver::for_app_root("/tmp/system", &moved)
+            .resolve(&key_fp(&successor))
+            .unwrap();
+        assert_ne!(before, after);
+        assert!(after.root.ends_with(format!(
+            "principals/{}/space",
+            solo_component(&key_fp(&successor))
+        )));
     }
 
     #[test]
