@@ -11,7 +11,7 @@ use ryeos_node_runtime::node_policy::sections::client_address::{
 use ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy;
 
 fn profiles_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../bundles/.ai/node/init/profiles")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../bundles/.ryeos/node/init/profiles")
 }
 
 #[test]

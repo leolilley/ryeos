@@ -178,8 +178,8 @@ mod tests {
     #[test]
     fn ledger_is_the_revoked_sibling_of_the_grant_directory() {
         assert_eq!(
-            revocations_dir(Path::new("/n/.ai/node/auth/authorized_keys")),
-            Path::new("/n/.ai/node/auth/revoked")
+            revocations_dir(Path::new("/n/.ryeos/node/auth/authorized_keys")),
+            Path::new("/n/.ryeos/node/auth/revoked")
         );
     }
 

@@ -32,7 +32,7 @@ fn workspace_root() -> PathBuf {
 }
 
 fn core_kinds_dir() -> PathBuf {
-    workspace_root().join("bundles/core/.ai/node/engine/kinds")
+    workspace_root().join("bundles/core/.ryeos/node/engine/kinds")
 }
 
 const WORKFLOW_BUNDLES: [&str; 3] = ["knowledge", "directive", "graph"];
@@ -44,7 +44,7 @@ fn workflow_kinds_dirs() -> Vec<PathBuf> {
             workspace_root()
                 .join("bundles")
                 .join(name)
-                .join(".ai/node/engine/kinds")
+                .join(".ryeos/node/engine/kinds")
         })
         .collect()
 }
@@ -110,7 +110,7 @@ fn workflow_bundles_own_workflow_kinds() {
         let kinds_dir = workspace_root()
             .join("bundles")
             .join(bundle)
-            .join(".ai/node/engine/kinds");
+            .join(".ryeos/node/engine/kinds");
         assert!(
             kinds_dir.is_dir(),
             "{bundle} kinds dir missing at {}",
@@ -209,7 +209,7 @@ fn synth_project_with_directive(name: &str, body: &str) -> PathBuf {
         name,
         nanos
     ));
-    let directives_dir = project_dir.join(".ai").join("directives").join("test");
+    let directives_dir = project_dir.join(".ryeos").join("directives").join("test");
     fs::create_dir_all(&directives_dir).unwrap();
     fs::write(directives_dir.join("sample.md"), body).unwrap();
     project_dir
@@ -230,7 +230,7 @@ fn run_pipeline_against_bundle(directive_body: &str) -> ryeos_engine::resolution
 
     let project_dir = synth_project_with_directive("inline", directive_body);
     let roots = ResolutionRoots::from_flat(
-        Some(project_dir.join(".ai")),
+        Some(project_dir.join(".ryeos")),
         vec![],
         ryeos_engine::contracts::LogicalProject::Absent(
             ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered,

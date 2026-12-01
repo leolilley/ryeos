@@ -32,9 +32,9 @@ fi
 # root. Populate the fixture placeholder before the ordinary Bundle publisher
 # signs either Worker definition; no live worker or installed source is read.
 source_digest=$(python3 - \
-  "$destination/codex/.ai/workers/fixture/lib/hosted" \
-  "$destination/codex/.ai/workers/fixture/enrollment.yaml" \
-  "$destination/codex/.ai/workers/fixture/hosted.yaml" <<'PY'
+  "$destination/codex/.ryeos/workers/fixture/lib/hosted" \
+  "$destination/codex/.ryeos/workers/fixture/enrollment.yaml" \
+  "$destination/codex/.ryeos/workers/fixture/hosted.yaml" <<'PY'
 import hashlib
 import json
 from pathlib import Path

@@ -28,7 +28,7 @@ LABEL = "io.ryeos.contained-setup"
 def publisher_trust_args(enabled):
     # The root source publisher signs this build's node profiles and bundles.
     # This is an explicit operator decision, never inferred from image labels.
-    return ["--trust-file", "/opt/ryeos/.ai/PUBLISHER_TRUST.toml"] if enabled else []
+    return ["--trust-file", "/opt/ryeos/.ryeos/PUBLISHER_TRUST.toml"] if enabled else []
 
 
 def validate_image(image):
@@ -159,7 +159,7 @@ def main():
                 run("start", args.name, capture=False)
         else:
             mount = f"type=bind,src={state / 'app'},dst=/data/app"
-            profile_args = [] if os.path.lexists(state / "app/.ai/node/policies") else ["--node-profile", "contained-workflow", "--host-class", "local"]
+            profile_args = [] if os.path.lexists(state / "app/.ryeos/node/policies") else ["--node-profile", "contained-workflow", "--host-class", "local"]
             # Offline initialization uses the exact image, fixed non-root account
             # and signed contained profile. Validators need nested namespaces;
             # process-scope admission belongs to the subsequent hooked daemon.

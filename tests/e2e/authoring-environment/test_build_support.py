@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / ".ai/tools/ryeos/development/authoring-environment-production/lib"))
+sys.path.insert(0, str(ROOT / ".ryeos/tools/ryeos/development/authoring-environment-production/lib"))
 import build_support as owner
 import production
 
@@ -111,7 +111,7 @@ class BuildSupportTests(unittest.TestCase):
                 owner.validate_config(config)
 
     def test_authored_input_contract_is_finite_and_covers_required_helpers(self):
-        text = (ROOT / ".ai/config/development/ryeos/authoring-build-support-inputs.yaml").read_text()
+        text = (ROOT / ".ryeos/config/development/ryeos/authoring-build-support-inputs.yaml").read_text()
         config = json.loads("\n".join(line for line in text.splitlines() if not line.startswith("#")))
         owner.validate_config(config)
         self.assertLess(sum(v["bytes"] for v in config["inputs"].values()), 22_000_000)
@@ -129,7 +129,7 @@ class BuildSupportTests(unittest.TestCase):
         for entry in header["external_content"]:
             self.assertEqual(entry["mode"], "pinned")
             self.assertEqual(entry["mount_root"], "execution_runtime")
-        self.assertFalse((ROOT / ".ai/tools/ryeos/development/authoring-environment-production/"
+        self.assertFalse((ROOT / ".ryeos/tools/ryeos/development/authoring-environment-production/"
                           "build-support-probe.py").exists())
         compile(fixture, "build_support_probe.py", "exec")
         self.assertIn('"fresh_utility_build": False', fixture)
@@ -139,9 +139,9 @@ class BuildSupportTests(unittest.TestCase):
     def test_support_selection_matches_current_observed_producer_contract(self):
         import hashlib
         import yaml
-        config = yaml.safe_load((ROOT / ".ai/config/development/ryeos/"
+        config = yaml.safe_load((ROOT / ".ryeos/config/development/ryeos/"
                                  "authoring-build-support.yaml").read_text())
-        inputs = yaml.safe_load((ROOT / ".ai/config/development/ryeos/"
+        inputs = yaml.safe_load((ROOT / ".ryeos/config/development/ryeos/"
                                  "authoring-build-support-inputs.yaml").read_text())
         evidence = json.loads((ROOT / "tests/e2e/authoring-environment/"
                                "build-support-qualification.json").read_text())
@@ -175,7 +175,7 @@ class BuildSupportTests(unittest.TestCase):
         self.assertEqual(contract["workspace_access"], "immutable_current_generation")
         self.assertEqual({entry["id"] for entry in contract["external_content"]},
                          {"producer-python", "authoring-build-support", "platform", "source-inputs", "authoring-tools"})
-        tool = (ROOT / ".ai/tools/ryeos/development/authoring-environment-production/build-utilities.py").read_text()
+        tool = (ROOT / ".ryeos/tools/ryeos/development/authoring-environment-production/build-utilities.py").read_text()
         authored = tool[tool.index("# ryeos-tool:"):].split("\n\n", 1)[0]
         tool_header = yaml.safe_load("\n".join(line[2:] for line in authored.splitlines()))["ryeos-tool"]
         for field in ("executor_id", "execution_protocol", "network_authority",
@@ -188,10 +188,10 @@ class BuildSupportTests(unittest.TestCase):
         self.assertIn("by the enclosing producer Graph", tool)
         self.assertIn("from utility_production import main", tool)
         self.assertNotIn("build_utilities(", tool)
-        execution = yaml.safe_load((ROOT / ".ai/config/execution/execution.yaml").read_text())
+        execution = yaml.safe_load((ROOT / ".ryeos/config/execution/execution.yaml").read_text())
         self.assertEqual(execution["items"]["tool"][
             "ryeos/development/authoring-environment-production/build-utilities"]["timeout"], 1800)
-        entry = (ROOT / ".ai/tools/ryeos/development/authoring-environment-production/lib/utility_production.py").read_text()
+        entry = (ROOT / ".ryeos/tools/ryeos/development/authoring-environment-production/lib/utility_production.py").read_text()
         self.assertIn('WORK = Path("/tmp/utility-build")', entry)
         self.assertIn('result = build_utilities(', entry)
         self.assertIn('result = produce(project, resolved)', text)

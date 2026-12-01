@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn the_service_ref_list_matches_the_scheduling_bundle_service_items() {
-        let dir = scheduling_bundle_root().join(".ai/services/scheduler");
+        let dir = scheduling_bundle_root().join(".ryeos/services/scheduler");
         let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
             .expect("read scheduling bundle scheduler services")
             .map(|entry| {
@@ -232,7 +232,7 @@ mod tests {
         let trust_store = ryeos_engine::test_support::live_trust_store();
         let core_bundle = ryeos_engine::test_support::core_bundle_root();
         let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(
-            &[core_bundle.join(".ai/node/engine/kinds")],
+            &[core_bundle.join(".ryeos/node/engine/kinds")],
             &trust_store,
         )
         .expect("load core kind registry");
@@ -258,7 +258,7 @@ mod tests {
     /// The live scheduler list service body without its signature line.
     fn scheduler_list_body() -> String {
         let source = std::fs::read_to_string(
-            scheduling_bundle_root().join(".ai/services/scheduler/list.yaml"),
+            scheduling_bundle_root().join(".ryeos/services/scheduler/list.yaml"),
         )
         .expect("read live scheduler list service");
         source
@@ -271,7 +271,7 @@ mod tests {
     /// A bundle root installing only `services/scheduler/list.yaml`.
     fn root_with_scheduler_list(content: &str) -> tempfile::TempDir {
         let root = tempfile::tempdir().expect("temp bundle root");
-        let services = root.path().join(".ai/services/scheduler");
+        let services = root.path().join(".ryeos/services/scheduler");
         std::fs::create_dir_all(&services).expect("create services directory");
         std::fs::write(services.join("list.yaml"), content).expect("write scheduler service");
         root
