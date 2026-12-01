@@ -508,7 +508,7 @@ async fn an_item_of_a_kind_that_declares_no_name_is_named_by_its_leaf() {
     assert_eq!(row["name"]["source"], json!("derived"), "{row}");
 }
 
-/// The node's configuration root is the node's app root; its `.ai` holds
+/// The node's configuration root is the node's app root; its `.ryeos` holds
 /// node state and the registered bundles laid in under `bundles/`. A walk
 /// never reads it as an item root: an item planted there is never listed,
 /// and no row's source lies under it outside a bundle.
