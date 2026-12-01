@@ -194,13 +194,13 @@ pub use secure_fs::{
 };
 
 pub use sandbox::{
-    LinuxOverlayMutation, LinuxOverlayMutationKind, LinuxOverlayTemplate,
-    LinuxOverlayUnrepresentableReason, LinuxOverlayWorkspaceObservation,
-    LinuxOverlayWorkspaceOperation, LinuxSandboxAggregateLimits,
-    LinuxSandboxAppliedLaunchCommitments, LinuxSandboxAppliedLaunchReceipt,
-    LinuxSandboxAppliedLaunchTarget, LinuxSandboxCharacterDevice, LinuxSandboxExit,
-    LinuxSandboxFixedParentView, LinuxSandboxInspection, LinuxSandboxLifecycle, LinuxSandboxMount,
-    LinuxSandboxMountAccess, LinuxSandboxMountPreparationCommitments,
+    LinuxOverlayMutation, LinuxOverlayMutationKind, LinuxOverlayPlaceholderReason,
+    LinuxOverlayPlaceholderRefusal, LinuxOverlayTemplate, LinuxOverlayUnrepresentableReason,
+    LinuxOverlayWorkspaceError, LinuxOverlayWorkspaceObservation, LinuxOverlayWorkspaceOperation,
+    LinuxSandboxAggregateLimits, LinuxSandboxAppliedLaunchCommitments,
+    LinuxSandboxAppliedLaunchReceipt, LinuxSandboxAppliedLaunchTarget, LinuxSandboxCharacterDevice,
+    LinuxSandboxExit, LinuxSandboxFixedParentView, LinuxSandboxInspection, LinuxSandboxLifecycle,
+    LinuxSandboxMount, LinuxSandboxMountAccess, LinuxSandboxMountPreparationCommitments,
     LinuxSandboxMountPreparationReceipt, LinuxSandboxNativeTerminalObservation,
     LinuxSandboxNetwork, LinuxSandboxOverlay, LinuxSandboxOverlayDescendantMount,
     LinuxSandboxProcFilesystem, LinuxSandboxProcess, LinuxSandboxRequest, LinuxSandboxTermination,
@@ -210,8 +210,9 @@ pub use sandbox::{
     exit_with_linux_sandbox_status, inspect_linux_sandbox, launch_linux_sandbox,
     launch_linux_sandbox_with_loopback_ingress, linux_sandbox_mount_overlaps_managed_namespace,
     operate_linux_overlay_workspace, read_sealed_inherited_descriptor,
-    read_sealed_inherited_descriptor_from_env, validate_connected_unix_stream_descriptor,
-    validate_current_executable_descriptor, write_inherited_descriptor,
+    read_sealed_inherited_descriptor_from_env, take_launch_placeholder_refusal,
+    validate_connected_unix_stream_descriptor, validate_current_executable_descriptor,
+    write_inherited_descriptor,
 };
 
 pub fn run(request: SubprocessRequest) -> SubprocessResult {
@@ -261,6 +262,15 @@ pub fn spawn_awaiting_attachment_until(
 
 pub fn run_inherited_stdio(request: SubprocessRequest) -> SubprocessResult {
     exec::lib_run_inherited_stdio(request)
+}
+
+/// Run one interactive child in the caller's session through the fork barrier
+/// and wait for it. See [`exec::lib_run_in_caller_session`].
+#[cfg(unix)]
+pub fn run_in_caller_session(
+    request: SubprocessRequest,
+) -> Result<std::process::ExitStatus, exec::CallerSessionError> {
+    exec::lib_run_in_caller_session(request)
 }
 
 pub fn spawn_detached(
