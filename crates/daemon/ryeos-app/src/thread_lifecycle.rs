@@ -4250,23 +4250,25 @@ impl ThreadLifecycleService {
             parent_thread_id,
             child_thread_id,
             birth,
-            parent_thread_id,
             relation,
             cancel_on_parent_end,
             lineage_payload,
+            None,
         )
     }
 
     /// Admit the child a runtime's `runtime.dispatch_action` callback reserved:
-    /// its birth, its link under `link_parent_thread_id` (the caller), and the
-    /// lineage event authored by the operation's first caller, read from the
-    /// retained action intent, with the payload
+    /// its birth, its link and the lineage event, all under the operation's
+    /// first caller read from the retained action intent, with the payload
     /// [`Self::record_dispatch_child_lineage`] writes. `None` means the first
-    /// caller could not admit a child and nothing was written.
+    /// caller could not admit a child: nothing was written, and the
+    /// reservation records [`PARENT_CANNOT_ADMIT_CHILD`] in the same store
+    /// hold, so it is never born. A replay from a later thread of the chain
+    /// meets this refusal: that thread exists only once the first caller has
+    /// continued.
     pub fn admit_dispatch_child(
         &self,
         child_thread_id: &str,
-        link_parent_thread_id: &str,
         birth: ManagedChildBirth<'_>,
         cancel_on_parent_end: bool,
     ) -> Result<Option<AdmittedChild>> {
@@ -4277,9 +4279,6 @@ impl ThreadLifecycleService {
                 anyhow!("dispatched child {child_thread_id} has no retained action intent")
             })?;
         let parent_thread_id = intent.first_caller_thread_id.as_str();
-        let Some(parent) = self.state_store.get_thread(parent_thread_id)? else {
-            return Ok(None);
-        };
         // A child born here has no earlier link, so its relation is the one
         // this admission records.
         let mut payload = json!({
@@ -4292,14 +4291,14 @@ impl ThreadLifecycleService {
             payload["cancel_on_parent_end"] = json!(true);
         }
         self.admit_with_lineage(
-            &parent.chain_root_id,
+            &intent.chain_root_id,
             parent_thread_id,
             child_thread_id,
             Some(birth),
-            link_parent_thread_id,
             "dispatch",
             cancel_on_parent_end,
             payload,
+            Some((intent.operation_id.as_str(), PARENT_CANNOT_ADMIT_CHILD)),
         )
     }
 
@@ -4310,10 +4309,10 @@ impl ThreadLifecycleService {
         parent_thread_id: &str,
         child_thread_id: &str,
         birth: Option<ManagedChildBirth<'_>>,
-        link_parent_thread_id: &str,
         relation: &str,
         cancel_on_parent_end: bool,
         lineage_payload: Value,
+        birth_refusal: Option<(&str, &str)>,
     ) -> Result<Option<AdmittedChild>> {
         let record = match &birth {
             Some(birth) => Some(self.managed_root_record(
@@ -4337,10 +4336,10 @@ impl ThreadLifecycleService {
             parent_thread_id,
             child_thread_id,
             store_birth,
-            link_parent_thread_id,
             relation,
             cancel_on_parent_end,
             lineage_payload,
+            birth_refusal,
         )? {
             crate::state_store::ChildAdmission::ParentSettled => Ok(None),
             crate::state_store::ChildAdmission::Admitted {
@@ -10319,3 +10318,8 @@ pub struct AdmittedChild {
     /// `Appended`, or `AlreadyPresent` on a re-drive.
     pub lineage: ChildLineageAppendOutcome,
 }
+
+/// The birth refusal a detached reservation records when its parent could no
+/// longer admit the child (gone, not running, stop-requested, or admission
+/// closed). Nothing was written, and the reservation is never born.
+pub const PARENT_CANNOT_ADMIT_CHILD: &str = "parent_cannot_admit_child";

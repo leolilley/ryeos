@@ -679,13 +679,12 @@ pub(crate) async fn spawn_detached_child(
     reach_detached_birth_crash_cut().await;
     // The child's birth, its link (with the cancel-on-parent-end flag a
     // grant-bearing parent sets) and the parent's lineage event are admitted
-    // in one store critical section, after one check that the parent can
-    // still admit it. A parent that cannot gets nothing written: the refusal
-    // is stored on the reservation, so neither a replay nor startup
-    // reconcile ever births this child.
+    // in one store critical section, under the operation's first caller,
+    // after one check that it can still admit a child. One that cannot gets
+    // nothing written, and the same hold stores the refusal on the
+    // reservation, so neither a replay nor startup reconcile births it.
     let admitted = match state.threads.admit_dispatch_child(
         &child_thread_id,
-        &parent_thread_id,
         ryeos_app::thread_lifecycle::ManagedChildBirth {
             request: prepared.resolved_request(),
             project_authority: child_project_authority.clone(),
@@ -737,11 +736,7 @@ pub(crate) async fn spawn_detached_child(
         }
     };
     let Some(admitted) = admitted else {
-        state.state_store.set_runtime_action_birth_refusal(
-            operation_id,
-            &child_thread_id,
-            PARENT_CANNOT_ADMIT_CHILD,
-        )?;
+        // The admission recorded the refusal on the reservation.
         return Err(detached_birth_refused(
             PARENT_CANNOT_ADMIT_CHILD,
             &child_thread_id,
@@ -959,10 +954,7 @@ async fn reach_detached_birth_crash_cut() {
     std::future::pending::<()>().await;
 }
 
-/// The refusal stored when the parent could no longer admit the detached
-/// child (gone, not running, stop-requested, or admission closed): nothing was
-/// written, and the reservation is never born.
-const PARENT_CANNOT_ADMIT_CHILD: &str = "parent_cannot_admit_child";
+use ryeos_app::thread_lifecycle::PARENT_CANNOT_ADMIT_CHILD;
 
 /// The answer a detached operation gives when its reservation stored why its
 /// child cannot be born. It leads with the stored code.

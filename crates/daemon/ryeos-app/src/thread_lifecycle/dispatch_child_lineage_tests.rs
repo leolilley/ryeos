@@ -463,10 +463,10 @@ fn admit_fresh(
                 initial_events: Vec::new(),
                 launch_metadata: None,
             }),
-            parent,
             "follow",
             false,
             json!({"child_thread_id": child, "spawn_reason": "follow"}),
+            None,
         )
         .expect("admission runs")
 }
@@ -533,10 +533,10 @@ fn an_admitted_child_has_its_row_link_and_lineage_event_and_a_redrive_adds_nothi
             "T-parent",
             "T-child",
             None,
-            "T-parent",
             "follow",
             false,
             json!({"child_thread_id": "T-child", "spawn_reason": "follow"}),
+            None,
         )
         .unwrap();
     assert!(
@@ -631,16 +631,30 @@ fn closed_admission_admits_nothing() {
     assert!(spawned_events(&state, "T-parent").is_empty());
 }
 
-/// A dispatch replayed from a later thread links the child under that thread,
-/// while its first caller authors the lineage event and is the one checked.
+/// A dispatch replayed from a later thread of the chain: the operation's first
+/// caller has continued, so it cannot admit the child. Nothing is written and
+/// the same hold records the refusal on the reservation; there is no edge for
+/// a tree read or the verifier to prove.
 #[test]
-fn the_link_parent_and_the_event_author_may_differ() {
+fn a_later_thread_replay_is_refused_and_the_reservation_records_it() {
     let root = tempfile::tempdir().expect("tempdir");
     let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
     running_parent(&state, "T-parent");
-    running_parent(&state, "T-later");
+    let operation = "e".repeat(64);
+    state
+        .state_store
+        .reserve_runtime_action_intent(
+            &operation,
+            "T-parent",
+            RuntimeActionMode::Detached,
+            &"b".repeat(64),
+            "T-child",
+            None,
+        )
+        .expect("reserve action intent");
+    settle(&state, "T-parent");
     let record = thread_record("T-child");
-    let admitted = state
+    let refused = state
         .state_store
         .admit_child_with_lineage(
             "T-parent",
@@ -651,30 +665,25 @@ fn the_link_parent_and_the_event_author_may_differ() {
                 initial_events: Vec::new(),
                 launch_metadata: None,
             }),
-            "T-later",
             "dispatch",
             false,
             json!({"child_thread_id": "T-child", "spawn_reason": "dispatch"}),
+            Some((operation.as_str(), PARENT_CANNOT_ADMIT_CHILD)),
         )
         .unwrap();
-    assert!(
-        matches!(
-            admitted,
-            crate::state_store::ChildAdmission::Admitted {
-                lineage: ChildLineageAppendOutcome::Appended,
-                ..
-            }
-        ),
-        "{admitted:?}"
-    );
-    assert_eq!(spawned_events(&state, "T-parent").len(), 1);
-    assert!(spawned_events(&state, "T-later").is_empty());
+    assert!(matches!(
+        refused,
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
     assert_eq!(
         state
             .state_store
-            .child_link_relation("T-child")
+            .get_runtime_action_intent(&operation)
             .unwrap()
+            .expect("the reservation is kept")
+            .birth_refusal
             .as_deref(),
-        Some("dispatch")
+        Some(PARENT_CANNOT_ADMIT_CHILD)
     );
 }

@@ -694,10 +694,11 @@ impl StateStore {
 
     /// Admit one child of a running parent: the child's birth (when given),
     /// its link and the parent's signed lineage event, in one store-lock hold
-    /// after one parent check. `parent_thread_id` authors the event and is the
-    /// one checked; `link_parent_thread_id` is the thread the child is linked
-    /// under (the same thread, except a dispatch replayed from a later thread
-    /// of the parent's chain). A parent that cannot admit a child gets
+    /// after one parent check. The child is linked under the parent that
+    /// authors its event, so the edge and the event that proves it agree.
+    /// When `birth_refusal` names the reservation (an operation id and a
+    /// code), a refused admission records that code on it in the same hold,
+    /// so the reservation is never born later. A parent that cannot admit a child gets
     /// `ParentSettled` and nothing is written, so no child is ever left named
     /// only by its link. Once admitted, the event is recorded even if the link
     /// tombstoned the child for a shutdown that closed admission meanwhile:
@@ -709,10 +710,10 @@ impl StateStore {
         parent_thread_id: &str,
         child_thread_id: &str,
         birth: Option<ChildBirth<'_>>,
-        link_parent_thread_id: &str,
         relation: &str,
         cancel_on_parent_end: bool,
         payload: Value,
+        birth_refusal: Option<(&str, &str)>,
     ) -> Result<ChildAdmission> {
         if let Some(birth) = &birth
             && birth.thread.thread_id != child_thread_id
@@ -743,8 +744,18 @@ impl StateStore {
         if !self.projection_health.is_current() {
             bail!("child admission requires a current thread projection");
         }
+        let refuse = || -> Result<ChildAdmission> {
+            if let Some((operation_id, code)) = birth_refusal {
+                g.runtime_db.set_runtime_action_birth_refusal(
+                    operation_id,
+                    child_thread_id,
+                    code,
+                )?;
+            }
+            Ok(ChildAdmission::ParentSettled)
+        };
         let Some(parent) = g.state_db.get_thread(parent_thread_id)? else {
-            return Ok(ChildAdmission::ParentSettled);
+            return refuse();
         };
         if parent.chain_root_id != chain_root_id {
             bail!(
@@ -753,7 +764,7 @@ impl StateStore {
             );
         }
         if !self.parent_admits_child_locked(&g, &parent)? {
-            return Ok(ChildAdmission::ParentSettled);
+            return refuse();
         }
         let birth = match (birth, prepared) {
             (Some(birth), Some(birth_snapshot)) => Some(self.commit_root_birth_locked(
@@ -770,7 +781,7 @@ impl StateStore {
         let inherited_stop = self.record_child_link_locked(
             &g,
             &active,
-            link_parent_thread_id,
+            parent_thread_id,
             child_thread_id,
             relation,
             cancel_on_parent_end,
