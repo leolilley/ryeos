@@ -56,6 +56,9 @@ pub const BUNDLE_SET_SCHEMA: &str = "ryeos.bundle-set/v1";
 /// carries.
 pub const BUNDLE_SET_PLAN_SCHEMA: &str = "ryeos.bundle-set-plan/v1";
 
+/// The operation that applies one staged bundle at the next start.
+pub const APPLY_STAGED_OPERATION: &str = "node.bundle.apply-staged";
+
 /// Most stages one `node.bundle.apply-staged-plan` request names.
 pub const MAX_PLAN_STAGES: usize = 64;
 

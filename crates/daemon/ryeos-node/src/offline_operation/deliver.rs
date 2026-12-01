@@ -377,6 +377,31 @@ pub fn signer_report(app_root: &Path, node: &NodeIdentity, fingerprint: &str) ->
     }
 }
 
+/// The staged-bundle applies waiting in the inbox for the next start, as
+/// their signed arguments. A request that does not read as one is skipped:
+/// the application judges it, not this listing.
+pub fn queued_bundle_applies(
+    app_root: &Path,
+) -> Result<Vec<super::bundle_apply::BundleApplyStagedArguments>> {
+    let store = Store::for_app_root(app_root);
+    let mut applies = Vec::new();
+    for name in store.list_inbox()?.requests {
+        let Ok(Read::Bytes(bytes)) = store.read_request(&name) else {
+            continue;
+        };
+        let Ok(request) = SignedRequest::parse(&bytes) else {
+            continue;
+        };
+        if request.body.operation != super::bundle_apply::APPLY_STAGED_OPERATION {
+            continue;
+        }
+        if let Ok(arguments) = serde_json::from_value(request.body.arguments.clone()) {
+            applies.push(arguments);
+        }
+    }
+    Ok(applies)
+}
+
 /// The ledger tip, what waits in the inbox, the newest receipts and the
 /// refusals on record. Never input bytes.
 pub fn status_report(app_root: &Path, node: &NodeIdentity) -> Result<Value> {

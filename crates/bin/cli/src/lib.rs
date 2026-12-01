@@ -43,6 +43,8 @@ pub mod project_resolve;
 mod runtime_snapshot_run;
 #[cfg(feature = "model-provider-setup")]
 pub(crate) mod setup;
+#[cfg(feature = "model-provider-setup")]
+pub(crate) mod setup_local;
 #[cfg(test)]
 pub(crate) mod test_env;
 pub(crate) mod thread_diagnostics;

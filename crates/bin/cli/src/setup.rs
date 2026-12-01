@@ -27,43 +27,30 @@ pub(crate) struct ProviderCatalog {
     pub warnings: Vec<String>,
 }
 
-pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCatalog, CliError> {
-    let snapshot = crate::node_descriptors::load_verified_snapshot(app_root).map_err(|error| {
-        CliError::Local {
-            detail: format!("load verified provider registrations: {error:#}"),
-        }
-    })?;
-    let bundle_roots = crate::effective_metadata::snapshot_bundle_roots(&snapshot);
-    let engine =
-        crate::effective_metadata::build_effective_item_engine(app_root, None, &bundle_roots)
-            .map_err(|error| CliError::Local {
-                detail: format!("build verified provider projection: {error:#}"),
-            })?;
+/// The ids of the YAML items directly under `relative_dir` of each bundle
+/// root. Links and anything that is not a regular file are skipped; each id
+/// is still resolved and verified through the item engine before use.
+pub(crate) fn verified_config_ids(
+    bundle_roots: &[std::path::PathBuf],
+    relative_dir: &str,
+    warnings: &mut Vec<String>,
+) -> BTreeSet<String> {
     let mut ids = BTreeSet::new();
-    let mut warnings = Vec::new();
-    for root in &bundle_roots {
-        let directory = root
-            .join(ryeos_engine::AI_DIR)
-            .join("config/ryeos-runtime/model-providers");
+    for root in bundle_roots {
+        let directory = root.join(ryeos_engine::AI_DIR).join(relative_dir);
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {
-                warnings.push(format!(
-                    "read provider catalog {}: {error}",
-                    directory.display()
-                ));
+                warnings.push(format!("read {}: {error}", directory.display()));
                 continue;
             }
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            let metadata = match fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.file_type().is_file() => metadata,
+            match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.file_type().is_file() => {}
                 _ => continue,
-            };
-            if metadata.file_type().is_symlink() {
-                continue;
             }
             if !matches!(
                 path.extension().and_then(|value| value.to_str()),
@@ -76,6 +63,27 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
             }
         }
     }
+    ids
+}
+
+pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCatalog, CliError> {
+    let snapshot = crate::node_descriptors::load_verified_snapshot(app_root).map_err(|error| {
+        CliError::Local {
+            detail: format!("load verified provider registrations: {error:#}"),
+        }
+    })?;
+    let bundle_roots = crate::effective_metadata::snapshot_bundle_roots(&snapshot);
+    let engine =
+        crate::effective_metadata::build_effective_item_engine(app_root, None, &bundle_roots)
+            .map_err(|error| CliError::Local {
+                detail: format!("build verified provider projection: {error:#}"),
+            })?;
+    let mut warnings = Vec::new();
+    let ids = verified_config_ids(
+        &bundle_roots,
+        "config/ryeos-runtime/model-providers",
+        &mut warnings,
+    );
     let mut providers = Vec::new();
     let mut configs = BTreeMap::new();
     for id in ids {
@@ -260,6 +268,9 @@ pub(crate) fn build_setup_route_plan(
     })
 }
 
+/// What a finite `spend_usd` does on a route its provider record signs free.
+pub(crate) const SIGNED_FREE_SPEND_LINE: &str = "spend limits work: this model is signed free, a run settles at $0; turn, token and duration limits hold";
+
 /// What a finite `spend_usd` does on one route, in one line.
 pub(crate) fn spend_status_line(spend: &FiniteSpendSupport) -> String {
     match spend {
@@ -276,9 +287,7 @@ pub(crate) fn spend_status_line(spend: &FiniteSpendSupport) -> String {
             "spend limits work: provider-enforced cap ${} per request",
             maximum.to_canonical_string()
         ),
-        FiniteSpendSupport::ExplicitlyFree => {
-            "spend limits work: the route is signed explicitly free".to_string()
-        }
+        FiniteSpendSupport::ExplicitlyFree => SIGNED_FREE_SPEND_LINE.to_string(),
         FiniteSpendSupport::Unsupported => {
             "no signed spend tariff: a directive with a finite spend_usd is refused on it"
                 .to_string()
@@ -422,6 +431,31 @@ impl LocalSetupClient {
             }),
         )
         .await
+    }
+
+    /// Run one node service with `parameters` and return its result, whether
+    /// the node answered with the result alone or wrapped in the execute
+    /// answer.
+    pub(crate) async fn execute_service(
+        &self,
+        service_ref: &str,
+        parameters: Value,
+    ) -> Result<Value, CliError> {
+        let answer = self
+            .post(
+                "/execute",
+                &serde_json::json!({
+                    "item_ref": service_ref,
+                    "ref_bindings": {},
+                    "product_selections": [],
+                    "parameters": parameters,
+                }),
+            )
+            .await?;
+        Ok(match answer.get("result") {
+            Some(result) if result.is_object() => result.clone(),
+            _ => answer,
+        })
     }
 
     async fn get(&self, path: &str) -> Result<Value, CliError> {

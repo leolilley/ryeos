@@ -2252,7 +2252,44 @@ struct SetupArgs {
 }
 
 #[cfg(feature = "model-provider-setup")]
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos setup local",
+    about = "Plan, or run a confirmed plan for, a model that runs on this machine",
+    long_about = "Without --confirm-plan, prints the plan for the named setup offer and its digest, and does nothing. The plan names every fetch (the bundle and its registry, each archive with its bytes and sha256), every host a download may reach, the restart, the route for `general` and any tiers that go back to the shipped routing. With --confirm-plan <digest>, runs the plan only when the plan as it stands then has that digest; otherwise nothing is done. The steps are the same as interactive setup: pull, apply at a restart, activation, then the route.",
+    no_binary_name = true
+)]
+struct SetupLocalArgs {
+    /// The setup offer's id, as its record's file name.
+    offer_id: String,
+
+    /// The plan digest printed by a run without this flag.
+    #[arg(long)]
+    confirm_plan: Option<String>,
+
+    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    /// Emit JSON instead of human-readable text.
+    #[arg(long)]
+    json: bool,
+}
+
+#[cfg(feature = "model-provider-setup")]
 async fn run_setup_command(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    if argv.first().map(String::as_str) == Some("local") {
+        let Some(args) = parse_or_render_help::<SetupLocalArgs>(&argv[1..], console)? else {
+            return Ok(());
+        };
+        return crate::setup_local::run_local_verb(
+            args.app_root.unwrap_or_else(default_app_root),
+            args.offer_id,
+            args.confirm_plan,
+            args.json,
+        )
+        .await;
+    }
     let Some(args) = parse_or_render_help::<SetupArgs>(argv, console)? else {
         return Ok(());
     };

@@ -935,7 +935,7 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
         "setup" => (
             "ryeos setup",
             "Configure a verified model provider and default model",
-            "ryeos setup [--app-root <DIR>]",
+            "ryeos setup [--app-root <DIR>] | ryeos setup local <offer-id> [--confirm-plan <digest>] [--json] [--app-root <DIR>]",
         ),
         "node status" => (
             "ryeos node status",
@@ -1122,7 +1122,18 @@ fn build_lifecycle_command_help(command_tokens: &[String]) -> crate::tty::Docume
             ("--app-root <DIR>", "Application root"),
         ],
         #[cfg(feature = "model-provider-setup")]
-        "setup" => &[("--app-root <DIR>", "Application root")],
+        "setup" => &[
+            ("--app-root <DIR>", "Application root"),
+            (
+                "local <offer-id>",
+                "Print the plan and its digest for a model that runs on this machine; does nothing",
+            ),
+            (
+                "--confirm-plan <digest>",
+                "With `local`: run the plan only if it still has this digest",
+            ),
+            ("--json", "With `local`: emit JSON"),
+        ],
         "external-content product publish" => &[
             (
                 "--activation <config-ref>",

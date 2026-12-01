@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use lillux::crypto::DecodePrivateKey;
@@ -43,25 +43,8 @@ pub fn persist_default_model_route(
 ) -> Result<PersistModelRouteReport> {
     validate_identifier("provider_id", &options.provider_id, 128)?;
     validate_routes(&options.routes)?;
-    let path = options
-        .app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("config")
-        .join("ryeos-runtime")
-        .join("model_routing.yaml");
-    let key_path =
-        ryeos_engine::roots::RuntimeRoot::new(options.app_root.clone()).operator_signing_key_path();
-    let key_metadata = fs::symlink_metadata(&key_path)
-        .with_context(|| format!("inspect operator key {}", key_path.display()))?;
-    if key_metadata.file_type().is_symlink() || !key_metadata.is_file() {
-        bail!("refusing unsafe operator key path {}", key_path.display());
-    }
-    let pem = Zeroizing::new(String::from_utf8(
-        lillux::read_regular_file_bounded_no_follow(&key_path, MAX_OPERATOR_KEY_BYTES)
-            .with_context(|| format!("read operator key {}", key_path.display()))?,
-    )?);
-    let signing_key = lillux::crypto::SigningKey::from_pkcs8_pem(pem.as_str())
-        .with_context(|| format!("parse operator key {}", key_path.display()))?;
+    let path = managed_route_path(&options.app_root);
+    let signing_key = operator_signing_key(&options.app_root)?;
     let signer_fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
     let parent_path = path.parent().expect("model route has a parent");
     let parent = lillux::PinnedDirectory::open_or_create(parent_path)
@@ -111,6 +94,66 @@ pub fn persist_default_model_route(
         routes: options.routes.clone(),
         replaced_managed_route,
     })
+}
+
+fn managed_route_path(app_root: &Path) -> PathBuf {
+    app_root
+        .join(ryeos_engine::AI_DIR)
+        .join("config")
+        .join("ryeos-runtime")
+        .join("model_routing.yaml")
+}
+
+fn operator_signing_key(app_root: &Path) -> Result<lillux::crypto::SigningKey> {
+    let key_path =
+        ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_signing_key_path();
+    let key_metadata = fs::symlink_metadata(&key_path)
+        .with_context(|| format!("inspect operator key {}", key_path.display()))?;
+    if key_metadata.file_type().is_symlink() || !key_metadata.is_file() {
+        bail!("refusing unsafe operator key path {}", key_path.display());
+    }
+    let pem = Zeroizing::new(String::from_utf8(
+        lillux::read_regular_file_bounded_no_follow(&key_path, MAX_OPERATOR_KEY_BYTES)
+            .with_context(|| format!("read operator key {}", key_path.display()))?,
+    )?);
+    lillux::crypto::SigningKey::from_pkcs8_pem(pem.as_str())
+        .with_context(|| format!("parse operator key {}", key_path.display()))
+}
+
+/// The tiers the node's setup-managed route sets, in its order; empty when
+/// the node has no route file. A route file that is not a managed route
+/// signed by this node's operator is an error: setup would refuse to replace
+/// it.
+pub fn managed_route_tiers(app_root: &Path) -> Result<Vec<String>> {
+    let path = managed_route_path(app_root);
+    let Some(bytes) =
+        lillux::read_optional_regular_file_bounded_no_follow(&path, MAX_MODEL_ROUTE_BYTES)
+            .with_context(|| format!("read model routing {}", path.display()))?
+    else {
+        return Ok(Vec::new());
+    };
+    let source = String::from_utf8(bytes)?;
+    let signing_key = operator_signing_key(app_root)?;
+    let verifying_key = signing_key.verifying_key();
+    verify_managed_route(
+        &source,
+        &verifying_key,
+        &lillux::crypto::fingerprint(&verifying_key),
+    )
+    .with_context(|| {
+        format!(
+            "model routing at {} is not a setup-managed route this node's operator signed",
+            path.display()
+        )
+    })?;
+    let body = source.split_once('\n').map(|(_, body)| body).unwrap_or("");
+    let parsed: serde_json::Value = serde_yaml::from_str(body)
+        .with_context(|| format!("parse model routing {}", path.display()))?;
+    Ok(parsed
+        .get("tiers")
+        .and_then(serde_json::Value::as_object)
+        .map(|tiers| tiers.keys().cloned().collect())
+        .unwrap_or_default())
 }
 
 fn validate_routes(routes: &[ManagedTierRoute]) -> Result<()> {
@@ -278,6 +321,30 @@ mod tests {
             &lillux::crypto::fingerprint(&signing_key(&report.path).verifying_key()),
         )
         .expect("signed managed route");
+    }
+
+    #[test]
+    fn managed_route_tiers_reads_the_tiers_the_managed_route_sets() {
+        let (_temp, root) = app_root();
+        assert!(managed_route_tiers(&root).expect("no route").is_empty());
+        persist_default_model_route(&PersistModelRouteOptions {
+            app_root: root.clone(),
+            provider_id: "verified-provider".to_string(),
+            routes: vec![
+                general("model/one", 1_000),
+                route("high", "model/two", 1_000),
+            ],
+        })
+        .expect("managed route");
+        let mut tiers = managed_route_tiers(&root).expect("managed route tiers");
+        tiers.sort();
+        assert_eq!(tiers, vec!["general".to_string(), "high".to_string()]);
+        fs::write(
+            root.join(".ai/config/ryeos-runtime/model_routing.yaml"),
+            "category: ryeos-runtime\ntiers: {}\n",
+        )
+        .expect("operator route");
+        assert!(managed_route_tiers(&root).is_err());
     }
 
     #[test]

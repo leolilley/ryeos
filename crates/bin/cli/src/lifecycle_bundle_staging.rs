@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 use crate::lifecycle_commands::parse_or_render_help;
 
-const OPERATION: &str = "node.bundle.apply-staged";
+const OPERATION: &str = ryeos_node::offline_operation::bundle_apply::APPLY_STAGED_OPERATION;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -70,67 +70,13 @@ pub fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         return Ok(());
     };
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
-    let key_path = crate::lifecycle_offline_operation::operator_key_path(
-        Some(app_root.clone()),
+    let (accepted, arguments) = queue_apply_staged(
+        &app_root,
         args.signing_key.clone(),
-    )?;
-    let key = lillux::crypto::load_signing_key(&key_path)
-        .with_context(|| format!("load the signing key {}", key_path.display()))?;
-    let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
-
-    let report = local_facts_report(&app_root, Some(&signer))?;
-    if report.pointer("/signer/local_operator") != Some(&Value::Bool(true)) {
-        bail!(
-            "{signer} is not this node's own operator key; only the local operator may sign {OPERATION}"
-        );
-    }
-    let node_fingerprint = report
-        .get("node_fingerprint")
-        .and_then(Value::as_str)
-        .context("the node's facts do not name the node")?
-        .to_owned();
-    let spec = lookup(OPERATION).context("this build has no staged-bundle apply operation")?;
-    let facts = report
-        .get("facts")
-        .and_then(Value::as_object)
-        .context("the node's facts report has no `facts` object")?;
-    let mut pins = BTreeMap::new();
-    for fact in MANDATORY_FACTS.iter().chain(spec.preconditions) {
-        let value = facts
-            .get(*fact)
-            .and_then(Value::as_str)
-            .with_context(|| format!("the node's facts do not report `{fact}`"))?;
-        pins.insert((*fact).to_owned(), value.to_owned());
-    }
-
-    let installed = installed_bundle_names(&app_root)?;
-    let arguments = BundleApplyStagedArguments {
-        name: args.name.clone(),
-        staged_digest: args.digest.clone(),
-        replace: args.replace,
-        expected_bundle_set: bundle_set_after(&installed, &args.name, &args.digest)?,
-    };
-    arguments.validate()?;
-    let delivery = sign_request_now(
-        SignDraft {
-            node_fingerprint,
-            operation: OPERATION.to_owned(),
-            arguments: serde_json::to_value(&arguments)?,
-            inputs: BTreeMap::new(),
-            expected_result: BTreeMap::new(),
-            pins,
-            lifetime_minutes: args.lifetime_minutes,
-            remote: None,
-        },
-        &key,
-    )?;
-    let accepted = accept_local(&app_root, &delivery.request, &BTreeMap::new()).map_err(
-        |error| match error {
-            DeliveryError::Refused(refusal) => {
-                anyhow::anyhow!("the node refused the request: {refusal}")
-            }
-            DeliveryError::Failed(error) => error.context("queue the request"),
-        },
+        &args.name,
+        &args.digest,
+        args.replace,
+        args.lifetime_minutes,
     )?;
 
     if args.json {
@@ -167,6 +113,84 @@ pub fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     ];
     console.status(&banner)?;
     Ok(())
+}
+
+/// Sign a `node.bundle.apply-staged` request with this node's own operator
+/// key and queue it for the next start. Nothing is applied now.
+pub(crate) fn queue_apply_staged(
+    app_root: &std::path::Path,
+    signing_key: Option<PathBuf>,
+    name: &str,
+    digest: &str,
+    replace: bool,
+    lifetime_minutes: Option<u32>,
+) -> Result<(
+    ryeos_node::offline_operation::deliver::Accepted,
+    BundleApplyStagedArguments,
+)> {
+    let key_path = crate::lifecycle_offline_operation::operator_key_path(
+        Some(app_root.to_path_buf()),
+        signing_key,
+    )?;
+    let key = lillux::crypto::load_signing_key(&key_path)
+        .with_context(|| format!("load the signing key {}", key_path.display()))?;
+    let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+
+    let report = local_facts_report(app_root, Some(&signer))?;
+    if report.pointer("/signer/local_operator") != Some(&Value::Bool(true)) {
+        bail!(
+            "{signer} is not this node's own operator key; only the local operator may sign {OPERATION}"
+        );
+    }
+    let node_fingerprint = report
+        .get("node_fingerprint")
+        .and_then(Value::as_str)
+        .context("the node's facts do not name the node")?
+        .to_owned();
+    let spec = lookup(OPERATION).context("this build has no staged-bundle apply operation")?;
+    let facts = report
+        .get("facts")
+        .and_then(Value::as_object)
+        .context("the node's facts report has no `facts` object")?;
+    let mut pins = BTreeMap::new();
+    for fact in MANDATORY_FACTS.iter().chain(spec.preconditions) {
+        let value = facts
+            .get(*fact)
+            .and_then(Value::as_str)
+            .with_context(|| format!("the node's facts do not report `{fact}`"))?;
+        pins.insert((*fact).to_owned(), value.to_owned());
+    }
+
+    let installed = installed_bundle_names(app_root)?;
+    let arguments = BundleApplyStagedArguments {
+        name: name.to_owned(),
+        staged_digest: digest.to_owned(),
+        replace,
+        expected_bundle_set: bundle_set_after(&installed, name, digest)?,
+    };
+    arguments.validate()?;
+    let delivery = sign_request_now(
+        SignDraft {
+            node_fingerprint,
+            operation: OPERATION.to_owned(),
+            arguments: serde_json::to_value(&arguments)?,
+            inputs: BTreeMap::new(),
+            expected_result: BTreeMap::new(),
+            pins,
+            lifetime_minutes,
+            remote: None,
+        },
+        &key,
+    )?;
+    let accepted = accept_local(app_root, &delivery.request, &BTreeMap::new()).map_err(
+        |error| match error {
+            DeliveryError::Refused(refusal) => {
+                anyhow::anyhow!("the node refused the request: {refusal}")
+            }
+            DeliveryError::Failed(error) => error.context("queue the request"),
+        },
+    )?;
+    Ok((accepted, arguments))
 }
 
 #[cfg(test)]

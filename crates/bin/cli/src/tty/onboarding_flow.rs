@@ -371,7 +371,11 @@ async fn configure_provider(
     };
     let catalog =
         catalog_result.map_err(|error| anyhow!("provider discovery task failed: {error}"))??;
-    if catalog.providers.is_empty() {
+    let mut local = match load_local_offers(ui, app_root).await? {
+        Some(local) => local,
+        None => return Ok(None),
+    };
+    if catalog.providers.is_empty() && local.is_empty() {
         ui.message(
             "No verified setup providers",
             "Initialization is complete. Install a bundle that declares provider setup metadata, then run `ryeos setup`.",
@@ -392,11 +396,28 @@ async fn configure_provider(
     let mut configured_keys = keys_result.context("list configured credentials")?;
 
     'provider: loop {
-        let Some(provider_index) = ui
-            .provider_selector(&catalog.providers, &configured_keys, &catalog.warnings)
+        let provider_index = match ui
+            .provider_selector(
+                &catalog.providers,
+                &local,
+                &configured_keys,
+                &catalog.warnings,
+            )
             .await?
-        else {
-            return Ok(None);
+        {
+            None => return Ok(None),
+            Some(ProviderChoice::Hosted(index)) => index,
+            Some(ProviderChoice::Local(index)) => {
+                let view = local[index].clone();
+                if let Some(outcome) = run_local_offer(ui, app_root, &view, journal).await? {
+                    return Ok(Some(outcome));
+                }
+                local = match load_local_offers(ui, app_root).await? {
+                    Some(local) => local,
+                    None => return Ok(None),
+                };
+                continue 'provider;
+            }
         };
         let provider = &catalog.providers[provider_index];
         journal.unmark(Phase::ProviderValidated);
@@ -652,6 +673,168 @@ async fn persist_model_selection(
 }
 
 #[cfg(feature = "model-provider-setup")]
+#[derive(Debug, Clone, Copy)]
+enum ProviderChoice {
+    Hosted(usize),
+    Local(usize),
+}
+
+/// A setup offer as this node judges it.
+#[cfg(feature = "model-provider-setup")]
+#[derive(Debug, Clone)]
+struct LocalOfferView {
+    offer_id: String,
+    offer: ryeos_directive_definition::SetupOffer,
+    status: crate::setup_local::OfferStatus,
+}
+
+#[cfg(feature = "model-provider-setup")]
+fn judge_local_offers(app_root: &Path) -> Result<(Vec<LocalOfferView>, Vec<String>)> {
+    let (offers, warnings) = crate::setup_local::discover_setup_offers(app_root)?;
+    if offers.is_empty() {
+        return Ok((Vec::new(), warnings));
+    }
+    let routing = crate::setup::discover_verified_providers(app_root)?.routing;
+    let facts = crate::setup_local::read_node_facts(app_root);
+    let views = offers
+        .into_iter()
+        .map(|(offer_id, offer)| {
+            let state = crate::setup_local::read_bundle_state(app_root, &offer, routing.as_ref())?;
+            let status = crate::setup_local::plan_offer(&offer_id, &offer, &facts, &state);
+            Ok(LocalOfferView {
+                offer_id,
+                offer,
+                status,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok((views, warnings))
+}
+
+/// The setup offers this node's bundles carry, each judged against the node.
+/// A failure to read them is shown and leaves only the hosted providers.
+#[cfg(feature = "model-provider-setup")]
+async fn load_local_offers(
+    ui: &mut FlowUi,
+    app_root: &Path,
+) -> Result<Option<Vec<LocalOfferView>>> {
+    let root = app_root.to_path_buf();
+    let mut task = tokio::task::spawn_blocking(move || judge_local_offers(&root));
+    let Some(result) = ui.await_cancellable(&mut task).await? else {
+        task.abort();
+        return Ok(None);
+    };
+    match result.map_err(|error| anyhow!("local model discovery task failed: {error}"))? {
+        Ok((views, _warnings)) => Ok(Some(views)),
+        Err(error) => {
+            ui.message(
+                "Local models unavailable",
+                &format!("Setup offers could not be read: {error:#}"),
+            )
+            .await?;
+            Ok(Some(Vec::new()))
+        }
+    }
+}
+
+/// The interactive side of the shared local setup steps.
+#[cfg(feature = "model-provider-setup")]
+struct FlowLocalUi<'a> {
+    ui: &'a mut FlowUi,
+    app_root: &'a Path,
+    journal: &'a mut Journal,
+    provider_id: String,
+}
+
+#[cfg(feature = "model-provider-setup")]
+impl crate::setup_local::LocalSetupUi for FlowLocalUi<'_> {
+    async fn consent(
+        &mut self,
+        plan: &crate::setup_local::LocalPlan,
+    ) -> Result<crate::setup_local::Consent> {
+        let mut body = plan.lines.clone();
+        body.push(String::new());
+        body.push("Go on with exactly these fetches?".to_string());
+        if !self
+            .ui
+            .confirm(
+                "Local model: fetches, route and spend limits",
+                &body.join("\n"),
+            )
+            .await?
+        {
+            return Ok(crate::setup_local::Consent::Declined);
+        }
+        self.journal.provider_id = Some(self.provider_id.clone());
+        self.journal.mark(Phase::ProviderSelected);
+        self.journal.save(self.app_root)?;
+        Ok(crate::setup_local::Consent::Given)
+    }
+
+    fn progress(&mut self, status: &str, detail: Option<&str>) -> Result<()> {
+        self.ui.progress("Local model", status, detail, false)
+    }
+
+    async fn cancellable<F: std::future::Future>(
+        &mut self,
+        future: F,
+    ) -> Result<Option<F::Output>> {
+        self.ui.await_cancellable(future).await
+    }
+}
+
+/// Run a setup offer through the shared steps and show how it ended.
+#[cfg(feature = "model-provider-setup")]
+async fn run_local_offer(
+    ui: &mut FlowUi,
+    app_root: &Path,
+    view: &LocalOfferView,
+    journal: &mut Journal,
+) -> Result<Option<SetupOutcome>> {
+    use crate::setup_local::LocalRunEnd;
+    const TITLE: &str = "Local model";
+    let offer = &view.offer;
+    let end = {
+        let mut local_ui = FlowLocalUi {
+            ui: &mut *ui,
+            app_root,
+            journal: &mut *journal,
+            provider_id: offer.provider.id.clone(),
+        };
+        crate::setup_local::run_offer(&mut local_ui, app_root, &view.offer_id, offer).await?
+    };
+    match end {
+        LocalRunEnd::Routed => {
+            journal.model_name = Some(offer.provider.model.clone());
+            journal.mark(Phase::ModelSelected);
+            journal.save(app_root)?;
+            Ok(Some(SetupOutcome {
+                provider: offer.display_name.clone(),
+                model: Some(offer.provider.model.clone()),
+                connected: true,
+            }))
+        }
+        LocalRunEnd::NotConsented => Ok(None),
+        LocalRunEnd::Cancelled => {
+            ui.message(
+                TITLE,
+                "Setup stopped part way. What ran stays; run `ryeos setup` again to resume from it.",
+            )
+            .await?;
+            Ok(None)
+        }
+        LocalRunEnd::Absent(reason) => {
+            ui.message("Local model not offered here", &reason).await?;
+            Ok(None)
+        }
+        LocalRunEnd::Refused(refusal) => {
+            ui.message(TITLE, &refusal.to_string()).await?;
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(feature = "model-provider-setup")]
 enum ValidationChoice {
     Retry,
     Credential,
@@ -900,12 +1083,21 @@ impl FlowUi {
     async fn provider_selector(
         &mut self,
         providers: &[ProviderSetupProjection],
+        local: &[LocalOfferView],
         configured_keys: &[String],
         warnings: &[String],
-    ) -> Result<Option<usize>> {
-        let mut items = providers
+    ) -> Result<Option<ProviderChoice>> {
+        // A provider record an offer names is listed once, as the offer.
+        let provider_ids: Vec<&str> = providers
             .iter()
-            .enumerate()
+            .map(|provider| provider.provider_id.as_str())
+            .collect();
+        let offers: Vec<&ryeos_directive_definition::SetupOffer> =
+            local.iter().map(|view| &view.offer).collect();
+        let listed = crate::setup_local::providers_not_offered(&provider_ids, &offers);
+        let mut items = listed
+            .into_iter()
+            .map(|index| (index, &providers[index]))
             .map(|(index, provider)| {
                 let configured = provider
                     .credential
@@ -934,6 +1126,23 @@ impl FlowUi {
                 )
             })
             .collect::<Vec<_>>();
+        // A local model the node may run is listed after the hosted
+        // providers; one it may not run is absent, with its reason below.
+        let local_base = providers.len();
+        for (index, view) in local.iter().enumerate() {
+            let status = match &view.status {
+                crate::setup_local::OfferStatus::Absent { .. } => continue,
+                crate::setup_local::OfferStatus::Refused(refusal) => {
+                    format!("on this machine · refused: {}", refusal.code())
+                }
+                crate::setup_local::OfferStatus::Ready(_) => "on this machine · no key".to_string(),
+            };
+            items.push(ListItem::new(
+                &view.offer_id,
+                format!("{} {}", view.offer_id, view.offer.display_name),
+                (local_base + index, status),
+            ));
+        }
         items.push(ListItem::new(
             "skip",
             "skip later",
@@ -948,6 +1157,8 @@ impl FlowUi {
                 let selected = Some(visible) == list.selected_visible_index();
                 let provider_name = if item.value.0 == usize::MAX {
                     "Skip for now"
+                } else if item.value.0 >= local_base {
+                    &local[item.value.0 - local_base].offer.display_name
                 } else {
                     &providers[item.value.0].display_name
                 };
@@ -968,6 +1179,15 @@ impl FlowUi {
                 );
                 lines.push(format!("{prefix}{status}"));
             }
+            for view in local {
+                if let crate::setup_local::OfferStatus::Absent { reason } = &view.status {
+                    lines.push(format!(
+                        "  {} is not offered here: {}",
+                        super::sanitize_terminal_inline(&view.offer.display_name),
+                        super::sanitize_terminal_inline(reason)
+                    ));
+                }
+            }
             if !warnings.is_empty() {
                 lines.push(format!(
                     "  {} invalid provider definition(s) omitted",
@@ -985,9 +1205,13 @@ impl FlowUi {
                 }
                 Event::Key(key) if key.key == Key::PageUp || key.is_control('u') => list.page_up(),
                 Event::Key(key) if key.key == Key::Enter => {
-                    return Ok(list
-                        .selected()
-                        .and_then(|item| (item.value.0 != usize::MAX).then_some(item.value.0)));
+                    return Ok(list.selected().and_then(|item| match item.value.0 {
+                        usize::MAX => None,
+                        index if index >= local_base => {
+                            Some(ProviderChoice::Local(index - local_base))
+                        }
+                        index => Some(ProviderChoice::Hosted(index)),
+                    }));
                 }
                 Event::Key(key) if key.key == Key::Escape || key.is_control('c') => {
                     return Ok(None);

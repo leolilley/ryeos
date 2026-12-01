@@ -25,6 +25,7 @@ mod empty_replies;
 mod image_input;
 mod malformed_replies;
 mod request_rejections;
+mod setup_offer;
 
 pub use cache_marks::{CACHE_MARKS_MAX, CacheMarkPosition, CacheMarksConfig};
 pub use effective::{
@@ -44,6 +45,10 @@ pub use malformed_replies::MalformedRepliesPolicy;
 pub use request_rejections::{
     REQUEST_REJECTION_CODE_PREFIX, RequestRejectionRow, classify_request_rejection,
     validate_request_rejections,
+};
+pub use setup_offer::{
+    OfferedActivation, OfferedArchive, OfferedBundle, OfferedProvider, SETUP_OFFER_CONFIG_PREFIX,
+    SETUP_OFFER_SCHEMA, SetupOffer, archive_host,
 };
 
 pub const MODEL_BINDING: &str = "model";
