@@ -147,6 +147,14 @@ async fn start() -> World {
     for leaf in PROJECT_ITEMS {
         plant_knowledge(project.path(), leaf, &fixture.publisher);
     }
+    // The checkout states its project's name, so a launch there seals the
+    // registered identity.
+    std::fs::create_dir_all(project.path().join(".ryeos")).expect("project .ryeos directory");
+    std::fs::write(
+        project.path().join(".ryeos/manifest.yaml"),
+        format!("name: {PROJECT_NAME}\n"),
+    )
+    .expect("project manifest");
     h.register_checkout_for_key(&p1, project.path(), PROJECT_NAME)
         .expect("register P's checkout");
     let identity = project_identity(&h.state_path, &p1);
