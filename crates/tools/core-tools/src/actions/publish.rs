@@ -902,7 +902,7 @@ pub(super) fn generate_and_sign_manifest_in_place(
 }
 
 /// Write `<bundle_source>/PUBLISHER_TRUST.toml` — the universal trust
-/// artifact downstream operators pin via `ryeos trust pin --from` or
+/// artifact downstream operators pin via `ryeos trust pin --from ... --publisher` or
 /// `ryeos init --trust-file`.
 ///
 /// Idempotent: skips write when the existing file content matches.
@@ -925,7 +925,7 @@ fn write_publisher_trust_doc(
 
     let body = format!(
         "# Publisher trust pointer — pin with:\n\
-         #     ryeos trust pin --from PUBLISHER_TRUST.toml\n\
+         #     ryeos trust pin --role publisher --from PUBLISHER_TRUST.toml --publisher <the fingerprint, from the publisher, out of band>\n\
          #     ryeos init --trust-file PUBLISHER_TRUST.toml\n\n\
          {}",
         doc.to_toml()
