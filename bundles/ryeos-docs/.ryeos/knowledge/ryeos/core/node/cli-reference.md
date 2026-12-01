@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T09:27:29Z:15b44ab537e8aefbec5f43b31fb1f668d44827f9213cabfc78ef4cd9de19d058:dLHHewXxKG1FiOfi9qlXQ2yJmjIiUzareLP03YLbmQiJP8WcH1lMcQhF0gUUK/+1lFc+azxwr8BUL5cYiHOiAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T11:37:23Z:c6d9190be373a1003e9f45d57fa1c334400342bd89fb802d880ac36a2cdc0d0f:55aKEwGsISz/iWRwopf98IPxZ3jAgkOHSsxnCi+P1vuMeYhvSGl3sHlV1dr1JIAuVFA9QCAUieSaKsfUY84XDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -368,6 +368,10 @@ The fix, named exactly in each row and refusal, is
 `ryeos node external-execution retire <section>/<id>` on the stopped node, then
 compose the binding again. Recompose skips and lists each stale id with this
 cure; see [`retire`](#ryeos-node-external-execution-retire).
+
+Operator note for the session spend cut, epoch 151.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade. A detached child's link no longer records any spend: the unused draw, release and session-key columns are gone, and the link keeps only its settlement time. No node policy changes in this cut.
 
 Operator note for the live root identity cut, epoch 149.
 
