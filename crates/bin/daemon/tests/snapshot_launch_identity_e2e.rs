@@ -2,13 +2,15 @@
 //! only while that snapshot is the caller's current head for the name it
 //! declares, the same judgement a current-head launch makes. Once a newer
 //! head is pushed, the same snapshot launches with no identity, and is not
-//! refused for that.
+//! refused for that. A schedule pinned to the head snapshot seals that
+//! identity at registration and fires under it after the head has moved.
 
 use ryeosd::test_support as common;
 #[path = "common/project_push.rs"]
 mod project_push;
 
 use std::path::Path;
+use std::time::Duration;
 
 use common::DaemonHarness;
 use lillux::crypto::SigningKey;
@@ -108,4 +110,121 @@ async fn a_snapshot_launch_states_the_identity_only_while_it_is_the_current_head
         matches!(signer_project(&body), LogicalProject::Absent(_)),
         "a snapshot that is no longer the head states no identity: {body:#}"
     );
+}
+
+fn thread_signer_project(thread: &Value) -> LogicalProject {
+    let authority = [
+        "/result/thread/project_authority",
+        "/result/project_authority",
+        "/thread/project_authority",
+    ]
+    .iter()
+    .find_map(|pointer| thread.pointer(pointer))
+    .cloned()
+    .unwrap_or_else(|| panic!("fire thread carries no project authority: {thread:#}"));
+    let authority: ryeos_state::objects::ExecutionProjectAuthority =
+        serde_json::from_value(authority).expect("parse fire project authority");
+    authority.signer_project()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_schedule_fires_as_the_project_it_was_registered_under() {
+    let (h, fixture) = DaemonHarness::start_fast_core_scheduling()
+        .await
+        .expect("start Core+Scheduling daemon");
+
+    let source = tempfile::tempdir().expect("source tempdir");
+    std::fs::create_dir_all(source.path().join(".ai")).expect("source .ai");
+    std::fs::write(source.path().join(".ai/manifest.yaml"), MANIFEST).expect("source manifest");
+    plant_tool(source.path(), &fixture.publisher, "first");
+    let live = tempfile::tempdir().expect("live tempdir");
+    std::fs::create_dir_all(live.path().join(".ai")).expect("live .ai");
+    std::fs::write(live.path().join(".ai/manifest.yaml"), MANIFEST).expect("live manifest");
+    let live_path = live
+        .path()
+        .canonicalize()
+        .expect("canonical live")
+        .to_str()
+        .expect("utf-8 live")
+        .to_owned();
+    let first = project_push::capture_ai_only_snapshot(source.path(), None).expect("capture first");
+    let first = project_push::push_snapshot(&h, &live_path, &first)
+        .await
+        .expect("push first head");
+
+    let fire_at = ryeos_effect_contract::rfc3339::format_unix_millis(
+        lillux::time::timestamp_millis() + 8_000,
+    )
+    .unwrap();
+    let policy = ExecutionPolicy::local_pinned_snapshot_read_only(
+        ExecutionResponse::Accepted,
+        first.snapshot_hash.clone(),
+    );
+    let (status, body) = h
+        .post_execute(
+            "service:scheduler/register",
+            ".",
+            json!({
+                "schedule_id": "identity-snapshot-fire",
+                "item_ref": "tool:identity/noop",
+                "ref_bindings": {},
+                "schedule_type": "at",
+                "expression": fire_at,
+                "params": {},
+                "timezone": "UTC",
+                "misfire_policy": "skip",
+                "overlap_policy": "skip",
+                "lateness_grace_secs": 60,
+                "enabled": true,
+                "project_root": live_path,
+                "capabilities": ["ryeos.execute.tool.identity/noop"],
+                "execution_policy": policy,
+            }),
+        )
+        .await
+        .expect("register schedule");
+    assert!(status.is_success(), "register: {status}: {body:#}");
+
+    // The head moves on before the fire: only the sealed identity can state it.
+    plant_tool(source.path(), &fixture.publisher, "second");
+    let second = project_push::capture_ai_only_snapshot(source.path(), Some(&first.snapshot_hash))
+        .expect("capture second");
+    project_push::push_snapshot(&h, &live_path, &second)
+        .await
+        .expect("push second head");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    let thread = loop {
+        let (status, body) = h
+            .post_execute(
+                "service:scheduler/show_fires",
+                ".",
+                json!({"schedule_id": "identity-snapshot-fire"}),
+            )
+            .await
+            .expect("show fires");
+        assert!(status.is_success(), "show_fires: {status}: {body:#}");
+        if let Some(fire) = body["result"]["fires"]
+            .as_array()
+            .and_then(|fires| fires.first())
+            .filter(|fire| matches!(fire["status"].as_str(), Some("failed" | "completed")))
+        {
+            assert_eq!(fire["status"], "completed", "the fire must run: {fire:#}");
+            let thread_id = fire["thread_id"].as_str().expect("fire names its thread");
+            let (_, thread) = h
+                .post_execute("service:threads/get", ".", json!({"thread_id": thread_id}))
+                .await
+                .expect("get thread");
+            break thread;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the scheduled fire never reached a terminal state"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    let LogicalProject::Stated(identity) = thread_signer_project(&thread) else {
+        panic!("the fire must run as the project sealed at registration: {thread:#}");
+    };
+    assert_eq!(identity.name().as_str(), "identity-project");
 }
