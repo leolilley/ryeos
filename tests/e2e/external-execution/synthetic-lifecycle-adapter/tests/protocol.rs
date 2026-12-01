@@ -5574,6 +5574,7 @@ async fn run_production_tls_candidate(
             Vec::new(),
             &identity,
             observation_sink,
+            None,
         )
     })
     .await

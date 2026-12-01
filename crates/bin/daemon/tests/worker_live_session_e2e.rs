@@ -801,13 +801,12 @@ async fn terminate(daemon: &DaemonHarness, chain_root_id: &str) -> Result<Value>
 /// The root's `live_session_recorded` payload, waiting for it.
 async fn live_record(daemon: &DaemonHarness, chain_root_id: &str) -> Result<Value> {
     for _ in 0..240 {
-        if let Some(events) = daemon.thread_events(chain_root_id).await? {
-            if let Some((_, payload)) = events
+        if let Some(events) = daemon.thread_events(chain_root_id).await?
+            && let Some((_, payload)) = events
                 .into_iter()
                 .find(|(event_type, _)| event_type == "live_session_recorded")
-            {
-                return Ok(payload);
-            }
+        {
+            return Ok(payload);
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
