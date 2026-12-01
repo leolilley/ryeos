@@ -15,9 +15,16 @@ use crate::node_policy::{ErasedNodePolicy, NodePolicyContext, NodePolicySection,
 
 pub const SECTION_NAME: &str = "external_content";
 
-/// Schema of the section. Version 2 adds a root's in-place declaration; a
-/// version 1 body has no reader.
-pub const EXTERNAL_CONTENT_POLICY_SCHEMA: u32 = 2;
+/// Schema of the section. Version 3 adds the managed activations a node
+/// takes only offline; a version 2 body has no reader.
+pub const EXTERNAL_CONTENT_POLICY_SCHEMA: u32 = 3;
+
+/// The stable code of an online activation of a ref the node takes only
+/// offline.
+pub const MANAGED_ACTIVATION_OFFLINE_ONLY_CODE: &str = "managed_activation_offline_only";
+/// The node policy field that lists the offline-only activations.
+pub const OFFLINE_ONLY_ACTIVATIONS_FIELD: &str =
+    "managed_activation.limits.offline_only_activation_refs";
 
 /// Prefix a declared root path may start with to name a directory under the
 /// node's app root. It must be followed by `/` and a relative normalized path.
@@ -111,6 +118,10 @@ pub struct ManagedExternalContentActivationPolicy {
     pub store_budget_bytes: u64,
     pub minimum_free_bytes: u64,
     pub max_attempts: u64,
+    /// Activation config refs this node takes only through an admitted
+    /// offline archive root, never by an online fetch, in ascending order.
+    /// A profile states this list even when it is empty.
+    pub offline_only_activation_refs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -365,6 +376,20 @@ impl ExternalContentImportLimits {
 }
 
 impl ManagedExternalContentActivationPolicy {
+    /// Refuse an online activation of a ref this node takes only offline.
+    pub fn refuse_online_activation(&self, activation_ref: &str) -> anyhow::Result<()> {
+        if self
+            .offline_only_activation_refs
+            .iter()
+            .any(|listed| listed == activation_ref)
+        {
+            bail!(
+                "{MANAGED_ACTIVATION_OFFLINE_ONLY_CODE}: `{activation_ref}` is listed in {OFFLINE_ONLY_ACTIVATIONS_FIELD}, so this node takes it only from an admitted offline archive root"
+            );
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> anyhow::Result<()> {
         if self.allowed_https_hosts.len() > 64 {
             bail!("managed external-content host allowlist exceeds 64 entries");
@@ -388,6 +413,30 @@ impl ManagedExternalContentActivationPolicy {
         }
         if self.allow_online && self.allowed_https_hosts.is_empty() {
             bail!("online managed external-content activation requires an HTTPS host allowlist");
+        }
+        if self.offline_only_activation_refs.len() > 64 {
+            bail!("{OFFLINE_ONLY_ACTIVATIONS_FIELD} exceeds 64 entries");
+        }
+        for (index, activation_ref) in self.offline_only_activation_refs.iter().enumerate() {
+            let bare = activation_ref.strip_prefix("config:").unwrap_or_default();
+            if bare.is_empty()
+                || activation_ref.len() > 256
+                || bare.bytes().any(|byte| {
+                    !(byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'/' | b'-' | b'_' | b'.'))
+                })
+                || bare.starts_with('/')
+                || bare.ends_with('/')
+                || bare.contains("//")
+            {
+                bail!(
+                    "{OFFLINE_ONLY_ACTIVATIONS_FIELD} entry `{activation_ref}` is not one canonical config ref"
+                );
+            }
+            if index > 0 && self.offline_only_activation_refs[index - 1] >= *activation_ref {
+                bail!("{OFFLINE_ONLY_ACTIVATIONS_FIELD} must be strictly ascending");
+            }
         }
         if self.max_redirects > 4 {
             bail!("managed external-content max_redirects exceeds 4");
@@ -497,6 +546,49 @@ mod tests {
     }
 
     #[test]
+    fn an_online_activation_of_an_offline_only_ref_is_refused_and_others_are_not() {
+        let mut policy = ManagedExternalContentActivationPolicy {
+            allow_online: true,
+            allowed_https_hosts: vec!["releases.example.test".to_owned()],
+            max_redirects: 0,
+            max_archives: 1,
+            max_compressed_bytes: 1024,
+            max_expanded_bytes: 2048,
+            max_members: 4,
+            max_member_bytes: 1024,
+            max_concurrent_activations: 1,
+            cache_budget_bytes: 4096,
+            store_budget_bytes: 8192,
+            minimum_free_bytes: 1024,
+            max_attempts: 3,
+            offline_only_activation_refs: vec!["config:example/checker-runtime".to_owned()],
+        };
+        policy.validate().unwrap();
+        let refusal = policy
+            .refuse_online_activation("config:example/checker-runtime")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.starts_with(&format!("{MANAGED_ACTIVATION_OFFLINE_ONLY_CODE}: ")),
+            "{refusal}"
+        );
+        policy
+            .refuse_online_activation("config:example/package")
+            .unwrap();
+
+        for bad in [
+            vec!["checker-runtime".to_owned()],
+            vec!["config:".to_owned()],
+            vec!["config:Example/x".to_owned()],
+            vec!["config:b".to_owned(), "config:a".to_owned()],
+            vec!["config:a".to_owned(), "config:a".to_owned()],
+        ] {
+            policy.offline_only_activation_refs = bad.clone();
+            assert!(policy.validate().is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
     fn managed_activation_requires_explicit_bounded_online_hosts() {
         let policy = ManagedExternalContentActivationPolicy {
             allow_online: true,
@@ -512,6 +604,7 @@ mod tests {
             store_budget_bytes: 8192,
             minimum_free_bytes: 1024,
             max_attempts: 3,
+            offline_only_activation_refs: Vec::new(),
         };
         assert!(policy.validate().is_err());
         let mut admitted = policy;
@@ -523,7 +616,7 @@ mod tests {
 
     fn declared_body(declared: serde_json::Value) -> Value {
         serde_json::json!({
-            "schema": 2,
+            "schema": 3,
             "roots": {},
             "declared_roots": declared,
             "limits": {
