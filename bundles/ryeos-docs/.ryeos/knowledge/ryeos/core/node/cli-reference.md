@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:03:28Z:8bd9cd2e92095871047065b32271cb918f53e033769387dbad12da857b9ebe48:tMp54XfpOmJ969EIJhZXFeyq1j+B8QmO/o4hLgE8z3tjTzdAgYqCblvyZ8tTRErmVV9fbrGgtNpCNnAF+XOaAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T11:37:23Z:c6d9190be373a1003e9f45d57fa1c334400342bd89fb802d880ac36a2cdc0d0f:55aKEwGsISz/iWRwopf98IPxZ3jAgkOHSsxnCi+P1vuMeYhvSGl3sHlV1dr1JIAuVFA9QCAUieSaKsfUY84XDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -147,6 +147,17 @@ the configured service without granting any host authority to workers.
 The installed daemon starts with an empty environment and resolves the node's
 persisted bootstrap configuration only after entering the selected account.
 
+The administrator step runs the installed daemon as root through the host's
+administrator utility (on Linux, `sudo -k`, which discards any credential an
+earlier command cached). At a terminal it may ask for the administrator
+password once, for this command. Without a terminal it adds `-n` and closes
+stdin, so it never asks: it runs only if the host's rules allow the exact
+command without a password, and otherwise fails at once with "a password is
+required". For an unattended setup the operator provides that rule, for the
+root-owned `ryeosd` beside `ryeos` with the arguments setup passes:
+`host-provision --app-root <root> --controller-account-json <json>
+--node-resources-json <json>`.
+
 Setup intentionally leaves the native service inert across host boot. Running
 the node remains an explicit `ryeos start` decision, rather than an implicit
 host reboot side effect.
@@ -168,7 +179,9 @@ ryeos node host retire --orphaned --confirm
 ```
 
 Retires the native service that `ryeos node host setup` provisioned, through
-the installed daemon as administrator, like setup. The service is brought down,
+the installed daemon as administrator, like setup, and asks for root the same
+way: never on a cached credential, a password at most once at a terminal, and
+without a terminal only under a rule that allows the exact command. The service is brought down,
 deactivated, and its service definition and logs are removed. Every form
 requires `--confirm`.
 
@@ -355,6 +368,10 @@ The fix, named exactly in each row and refusal, is
 `ryeos node external-execution retire <section>/<id>` on the stopped node, then
 compose the binding again. Recompose skips and lists each stale id with this
 cure; see [`retire`](#ryeos-node-external-execution-retire).
+
+Operator note for the session spend cut, epoch 151.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 150 --schema-cut-to 151` on its next upgrade. A detached child's link no longer records any spend: the unused draw, release and session-key columns are gone, and the link keeps only its settlement time. No node policy changes in this cut.
 
 Operator note for the live root identity cut, epoch 149.
 
@@ -601,6 +618,23 @@ account by one debit, so the new epoch's debit sequence skips two numbers and
 never reuses one. The report says `from_account_record`.
 When both files are torn, or the policy forbids re-issuance, nothing renews
 the node and the refusal says to hold it stopped.
+
+### `ryeos node bundle-release abandon-record`
+
+`ryeos node bundle-release abandon-record <operation id or path> --reason "..."`
+applies the signed local-operator-only offline operation
+`node.bundle-release.abandon-record` on a stopped node. A bundle release run
+and each of its steps write an operation record under
+`.ryeos/state/bundle-release/operations`. GC keeps every object or blob a record
+names until its run reaches a terminal state, so a run that never ends holds
+its objects. A record GC cannot read or parse stops every GC pass with
+`bundle_release_record_unreadable` (HTTP 409) until it is abandoned. The verb
+moves the record to `.ryeos/state/bundle-release/abandoned`. The record is kept
+and never deleted, and works on a record that cannot be parsed. It prints which
+objects the record named that are no longer rooted and may be collected by the
+next GC. A rerun after the move reports the record as already abandoned. The
+doctor row `bundle_release_records` gives the record count, the rooted
+objects, blobs and bytes, and names each unreadable record with this command.
 
 ### `ryeos node reset execution-history`
 

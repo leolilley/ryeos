@@ -819,11 +819,12 @@ fn refuse_core_name(bundle_name: &str) -> HandlerResult<()> {
 /// Refuse, before any blob moves, a name a pull may not take: `core`, and a
 /// name this node already holds as a natively installed bundle. A name held by
 /// a laned bundle falls through to the install precheck's own refusal.
-fn precheck_pull_name(bundle_name: &str, state: &AppState) -> HandlerResult<()> {
+fn precheck_pull_name(
+    bundle_name: &str,
+    registered: &[ryeos_node_runtime::node_config_source::BundleRecord],
+) -> HandlerResult<()> {
     refuse_core_name(bundle_name)?;
-    if state
-        .node_config
-        .bundles
+    if registered
         .iter()
         .any(|record| record.name == bundle_name && record.lane.is_none())
     {
@@ -1737,7 +1738,7 @@ async fn pull_publication(
             "the manifest has no files".into(),
         )));
     }
-    precheck_pull_name(&bundle_name, state)?;
+    precheck_pull_name(&bundle_name, &state.node_config.bundles)?;
     if let Some(report) = precheck_install(&bundle_name, state).map_err(classify)? {
         // That report is a repair of an earlier interrupted install, not this
         // pull. A pull by name answers only for the entry it resolved, so it
