@@ -121,7 +121,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 }
 
 fn plant_graph(project: &Path, signer: &SigningKey, name: &str, body: &str) {
-    let dir = project.join(".ai/graphs");
+    let dir = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir).expect("graphs dir");
     let signed = lillux::signature::sign_content(body, signer, "#", None);
     std::fs::write(dir.join(format!("{name}.yaml")), signed).expect("write graph");
@@ -190,7 +190,7 @@ async fn start() -> World {
     let p1 = h.user_key.clone().expect("fast fixture operator key");
 
     let project = tempfile::tempdir().expect("project tempdir");
-    std::fs::create_dir_all(project.path().join(".ai")).expect("project .ai directory");
+    std::fs::create_dir_all(project.path().join(".ryeos")).expect("project .ryeos directory");
     plant_graph(
         project.path(),
         &fixture.publisher,
