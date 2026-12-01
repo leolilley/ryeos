@@ -1395,7 +1395,7 @@ mod tests {
             records: root.path().join("records"),
             units: root.path().join("units"),
             polkit_rules: root.path().join("rules"),
-            owner: crate::effective_uid(),
+            owner: crate::effective_uid().unwrap(),
             owned_hierarchy: false,
             systemctl: Box::new(move |arguments: &[&str]| {
                 recorded.lock().unwrap().push(arguments.join(" "));
