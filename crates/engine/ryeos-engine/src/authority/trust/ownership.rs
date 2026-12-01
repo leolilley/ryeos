@@ -784,8 +784,9 @@ mod tests {
 
     // ── Pinned principal records ───────────────────────────────────
 
-    use super::super::principal_pin::{PrincipalPinEntry, principal_record_for_tests};
+    use super::super::principal_pin::PrincipalPinEntry;
     use super::super::principal_record::PrincipalEventKind;
+    use super::super::principal_record::principal_record_for_tests;
 
     fn sk(byte: u8) -> lillux::crypto::SigningKey {
         lillux::crypto::SigningKey::from_bytes(&[byte; 32])
