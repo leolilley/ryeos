@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:5b9fb83081be700bf6258118e7d3f59e03997925d9b59987b6684b8fd1b28720:Et/YycYdhWgbtL5WpI39mLN8ioyhddhvmyLw/GXNzbmN43bQWFbB55M4LTH5Zw3Zt92BqVlBnaQjyg9JrAdkCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:06:25Z:54899faf43318ed689cdc5eef62f98337b1650549579046f795ccaef6aba5941:R6p2khpf15lI6bHZgDmm5KvoCqdN4lVuQtEYqaeuD3XbDGQFlWZ5Ri3tqIhhrE7CXgkB6R3/Gx457Yw/iNEPCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, kinds, schema, types]
@@ -151,6 +151,23 @@ Each kind-schema YAML defines:
 | `composer`         | Which handler handles composition                |
 | `execution`        | How the kind is executed (subprocess, in-process, delegated) |
 | `metadata.rules`   | Which metadata fields to extract                 |
+| `version`          | The kind contract's version, a comparable version in three parts (`1.7.0`) |
+
+### `version` is a contract
+
+A kind schema's `version` is what a bundle's kind requirement is checked
+against. A bundle manifest may write a `requires_kinds` or `uses_kinds` entry as
+a bare name (`tool`), which asks only that the node know the kind, or as a name
+and a version requirement (`tool@^1.7`, or an exact `tool@1.7.0`; the grammar of
+`requires_bundles`). A pull refuses a bundle whose versioned requirement the
+node's kind schema does not admit, `kind_version_unsatisfiable`, naming the kind
+and both versions, before it fetches anything but the bundle's manifest. A kind
+schema with no `version` meets only bare names.
+
+So raise a kind schema's `version` when its contract changes, and raise its
+major part when an item written for the old contract would no longer load or
+run. A `version` that is not a comparable version in three parts refuses the
+kind schema when the node loads it.
 
 ### Effect and workspace declarations: `constant: none`
 
