@@ -54,8 +54,8 @@ async fn tool_result_text(rig: &stub_rig::Rig, index: usize, call_id: &str) -> S
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_call_that_misses_the_config_schema_is_not_run_or_charged() {
-    // One tool call allowed: the refused call must not spend it, so the
-    // corrected call in the next turn still runs.
+    // Plain calls take the batch path. One tool call allowed: the refused
+    // call must not spend it, so the corrected call in the next turn runs.
     let script = "steps:\n  - tool_calls:\n      - { id: \"call_bad\", name: checked_checked, arguments: \"{\\\"count\\\": \\\"PRIVATE_VALUE\\\"}\" }\n  - tool_calls:\n      - { id: \"call_good\", name: checked_checked, arguments: \"{\\\"count\\\": 2}\" }\n  - text: \"done\"\n";
     let rig = start_rig(
         script,
@@ -92,6 +92,37 @@ async fn a_call_that_misses_the_config_schema_is_not_run_or_charged() {
 
     let ran = tool_result_text(&rig, 2, "call_good").await;
     assert!(ran.contains("ran"), "{ran}");
+}
+
+/// A turn carrying `directive_return` takes the serial path; the refused call
+/// is not charged there either.
+#[tokio::test(flavor = "multi_thread")]
+async fn on_the_serial_path_a_refused_call_is_not_charged() {
+    let script = "steps:\n  - tool_calls:\n      - { id: \"call_bad\", name: checked_checked, arguments: \"{\\\"count\\\": \\\"many\\\"}\" }\n      - { id: \"call_good\", name: checked_checked, arguments: \"{\\\"count\\\": 2}\" }\n      - { id: \"call_return\", name: directive_return, arguments: {} }\n";
+    let rig = start_rig(
+        script,
+        RigOptions {
+            limits: Some((5, 1)),
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    plant_logging_tool(
+        &rig,
+        "checked",
+        &format!("#   config_schema:\n{COUNT_SCHEMA}"),
+    );
+
+    let thread_id = launch_on(&rig).await.expect("launch");
+    let (status, _) = wait_terminal(&rig.h, &thread_id, MAX_WAIT).await;
+    assert_eq!(status, "completed");
+    assert_eq!(rig.stub.requests().await.len(), 1);
+    assert_eq!(
+        runs_of(&rig, "checked"),
+        1,
+        "the refused call took no budget, so the good call ran"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
