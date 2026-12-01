@@ -9311,6 +9311,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let runner = Runner::new(RunnerConfig {
@@ -9398,6 +9399,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let runner = Runner::new(RunnerConfig {
@@ -9461,6 +9463,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let runner = Runner::new(RunnerConfig {
@@ -9523,6 +9526,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
         let outputs = Some(vec![OutputSpec {
             name: "answer".to_string(),
@@ -9600,6 +9604,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
         let mut budget = BudgetTracker::new(usd("1"));
         budget.report(10, 5, usd("0.25")).unwrap();
@@ -9782,6 +9787,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let runner = Runner::new(RunnerConfig {
@@ -9864,6 +9870,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let mut runner = Runner::new(RunnerConfig {
@@ -9943,6 +9950,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let runner = Runner::new(RunnerConfig {
@@ -10006,6 +10014,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
 
         let runner = Runner::new(RunnerConfig {
@@ -11249,6 +11258,7 @@ mod tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: vec![],
+            setup_tiers: Default::default(),
         };
         Runner::new(RunnerConfig {
             messages: vec![],
