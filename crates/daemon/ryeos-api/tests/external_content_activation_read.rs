@@ -290,11 +290,11 @@ async fn a_head_whose_receipt_names_another_activation_fails_closed() {
 #[test]
 fn cli_descriptor_binds_either_id_to_the_activation_service() {
     let command: ryeos_runtime::CommandDef = serde_yaml::from_str(include_str!(
-        "../../../../bundles/core/.ai/node/commands/external-content-activation.yaml"
+        "../../../../bundles/core/.ryeos/node/commands/external-content-activation.yaml"
     ))
     .unwrap();
     let service: serde_json::Value = serde_yaml::from_str(include_str!(
-        "../../../../bundles/core/.ai/services/external-content/activation.yaml"
+        "../../../../bundles/core/.ryeos/services/external-content/activation.yaml"
     ))
     .unwrap();
     assert_eq!(service["endpoint"], "external-content.activation");

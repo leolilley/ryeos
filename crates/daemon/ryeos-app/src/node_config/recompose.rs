@@ -351,7 +351,7 @@ impl PlacementArtifactSource for LazyResolved<'_> {
     }
 }
 
-/// The ids installed under `.ai/node/<section>/`.
+/// The ids installed under `.ryeos/node/<section>/`.
 fn installed_ids(app_root: &Path, section: &str) -> Result<Vec<String>> {
     let directory = app_root
         .join(ryeos_engine::AI_DIR)

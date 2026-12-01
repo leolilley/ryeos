@@ -406,7 +406,7 @@ mod tests {
             bind: "127.0.0.1:7400".parse().unwrap(),
             uds_path: root.join("runtime/ryeosd.sock"),
         };
-        let bundles = config.app_root.join(".ai/node/bundles");
+        let bundles = config.app_root.join(".ryeos/node/bundles");
         std::fs::create_dir_all(&bundles).unwrap();
         std::fs::write(
             bundles.join("core.yaml"),

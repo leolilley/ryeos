@@ -45,7 +45,7 @@ config:
 ";
 
 fn plant(project: &Path, name: &str, ext: &str, body: &str, signer: &SigningKey) {
-    let dir = project.join(".ai/tools/livecheck");
+    let dir = project.join(".ryeos/tools/livecheck");
     std::fs::create_dir_all(&dir).expect("create tools dir");
     std::fs::write(
         dir.join(format!("{name}.{ext}")),
@@ -80,9 +80,9 @@ async fn a_scheduled_live_fire_of_a_source_scoped_tool_is_refused_typed() {
         .await
         .expect("start Core+Scheduling daemon");
     let project = h.user_space.path().join("live-guard-project");
-    std::fs::create_dir_all(project.join(".ai")).expect("create project");
+    std::fs::create_dir_all(project.join(".ryeos")).expect("create project");
     std::fs::write(
-        project.join(".ai/manifest.source.yaml"),
+        project.join(".ryeos/manifest.source.yaml"),
         "name: live-guard-project\nversion: \"0.1.0\"\n",
     )
     .expect("write manifest");

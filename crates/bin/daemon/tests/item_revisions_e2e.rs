@@ -102,12 +102,13 @@ impl Rig {
     }
 
     fn item_path(&self) -> PathBuf {
-        self.project.join(".ai/graphs/authored/ledger.yaml")
+        self.project.join(".ryeos/graphs/authored/ledger.yaml")
     }
 
     fn record_path(&self, seq: u64) -> PathBuf {
-        self.project
-            .join(format!(".ai/revisions/graph/authored/ledger/{seq:08}.yaml"))
+        self.project.join(format!(
+            ".ryeos/revisions/graph/authored/ledger/{seq:08}.yaml"
+        ))
     }
 }
 
@@ -241,7 +242,7 @@ async fn removal_is_guarded_by_the_incumbents_digest() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_operator_authored_item_is_not_removable_through_author_item() {
     let rig = rig().await;
-    let handmade = rig.project.join(".ai/graphs/authored/ledger.yaml");
+    let handmade = rig.project.join(".ryeos/graphs/authored/ledger.yaml");
     std::fs::create_dir_all(handmade.parent().unwrap()).unwrap();
     std::fs::write(
         &handmade,
@@ -255,7 +256,7 @@ async fn an_operator_authored_item_is_not_removable_through_author_item() {
         "author_item_remove_not_runtime_authored"
     );
     assert!(handmade.exists(), "the operator's item must stay");
-    assert!(!rig.project.join(".ai/revisions").exists());
+    assert!(!rig.project.join(".ryeos/revisions").exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -81,12 +81,12 @@ def plan(repository_root, bundle, source_snapshot_hash, target, build_profile="r
     }
     # Offline preview only: authenticated inspection uses RyeOS's typed source
     # manifest generator and rechecks its exact result before build dispatch.
-    authored_manifest = yaml.safe_load((bundle_root / ".ai/manifest.source.yaml").read_text())
+    authored_manifest = yaml.safe_load((bundle_root / ".ryeos/manifest.source.yaml").read_text())
     if authored_manifest.get("name") != bundle:
         fail("manifest source names another bundle")
     for key, default in (("description", ""), ("requires_kinds", []), ("uses_kinds", [])):
         authored_manifest.setdefault(key, default)
-    kinds = bundle_root / ".ai/node/engine/kinds"
+    kinds = bundle_root / ".ryeos/node/engine/kinds"
     authored_manifest["provides_kinds"] = sorted(
         entry.name for entry in kinds.iterdir()
         if entry.is_dir() and (entry / f"{entry.name}.kind-schema.yaml").is_file()

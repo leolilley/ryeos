@@ -6,4 +6,4 @@
 pub use ryeos_state::ignore::{IgnoreConfig, IgnoreMatcher};
 
 /// Diagnostic coordinate of the exact node-signed policy source.
-pub const INGEST_IGNORE_POLICY_RELATIVE: &str = ".ai/node/policies/ingest_ignore.yaml";
+pub const INGEST_IGNORE_POLICY_RELATIVE: &str = ".ryeos/node/policies/ingest_ignore.yaml";

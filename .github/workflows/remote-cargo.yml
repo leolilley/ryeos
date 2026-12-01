@@ -34,7 +34,7 @@ name: Remote cargo
 # command=browser-package builds the browser renderer's package on the runner
 # (the local wasm build is not run on the dev machine). It installs the
 # wasm-bindgen CLI the renderer's lock names, runs
-# .ai/tools/ryeos/development/browser-assets-production/publish.sh --publish
+# .ryeos/tools/ryeos/development/browser-assets-production/publish.sh --publish
 # on the branch, prints the recorded source_digest, and uploads the
 # `browser-package-<sha>` artifact: crates/clients/rune/pkg/,
 # crates/daemon/ryeos-ui/web-assets.json and
@@ -118,8 +118,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  SCCACHE_GHA_ENABLED: "true"
-  RUSTC_WRAPPER: sccache
   # A compile whose sccache server dies mid-job runs rustc directly instead
   # of failing; .github/actions/sccache-or-plain covers a server that never starts.
   SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
@@ -131,6 +129,7 @@ jobs:
   cargo:
     name: cargo ${{ inputs.command }} ${{ inputs.label }}
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 150
     steps:
       - name: Check out repository
@@ -138,7 +137,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -160,6 +159,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ inputs.sccache == 'off' || vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the CI workflow's crate cache but never save one: many branches
       # dispatch this, and per-run saves would evict the CI caches.
@@ -286,7 +291,7 @@ jobs:
         run: |
           set -euo pipefail
           before="$(python3 -I -c 'import json; print(json.load(open("crates/daemon/ryeos-ui/web-assets.json"))["source_digest"])')"
-          ./.ai/tools/ryeos/development/browser-assets-production/publish.sh --publish
+          ./.ryeos/tools/ryeos/development/browser-assets-production/publish.sh --publish
           after="$(python3 -I -c 'import json; print(json.load(open("crates/daemon/ryeos-ui/web-assets.json"))["source_digest"])')"
           echo "source_digest recorded before: $before"
           echo "source_digest recorded now:    $after"
@@ -342,7 +347,7 @@ jobs:
           if [[ "$CARGO_SUBCOMMAND" == gate ]]; then
             # As the merge gate's changed-crates job runs it.
             [[ "$CARGO_WORKSPACE" == root ]] || { echo "::error::gate runs the root workspace only"; exit 2; }
-            staged="$PWD/bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+            staged="$PWD/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
             if [[ -d "$staged" ]]; then
               export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
             fi

@@ -1,7 +1,7 @@
 //! Standalone init-profile signing.
 //!
 //! An init profile is a `#`-prefixed signed YAML document that `ryeos init`
-//! loads from `<source>/.ai/node/init/profiles/<name>.yaml` and verifies
+//! loads from `<source>/.ryeos/node/init/profiles/<name>.yaml` and verifies
 //! against the pinned publisher keys before it trusts anything it names. This
 //! signs one such file in place with a publisher key, producing exactly the
 //! envelope init verifies, so a bundle author can ship a profile without
@@ -127,7 +127,7 @@ mod tests {
 
     /// A shipped profile, unsigned, copied under the name the test gives it.
     fn profile_in(dir: &Path) -> PathBuf {
-        let shipped = include_str!("../../../../../bundles/.ai/node/init/profiles/core.yaml");
+        let shipped = include_str!("../../../../../bundles/.ryeos/node/init/profiles/core.yaml");
         let body = strip_signature_lines(shipped);
         let path = dir.join("core.yaml");
         std::fs::write(&path, body).unwrap();

@@ -74,7 +74,7 @@ fn signed_post(
 }
 
 fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
-    state_path.join(".ai/node/auth/authorized_keys")
+    state_path.join(".ryeos/node/auth/authorized_keys")
 }
 
 /// Write a grant for `subject` with explicit expiry, granted by `granted_by`.
@@ -470,7 +470,7 @@ async fn revoked_key_cannot_call_and_restored_file_stays_dead() {
     assert!(!grant_file.exists());
     let tombstone = harness
         .state_path
-        .join(".ai/node/auth/revoked")
+        .join(".ryeos/node/auth/revoked")
         .join(format!("{digest}.toml"));
     assert!(tombstone.exists(), "the revocation left a tombstone");
 
@@ -527,7 +527,7 @@ async fn thread_status(
 
 /// A project tool that runs until it is cancelled.
 fn plant_sleeper_tool(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/tools/sleeper");
+    let dir = root.join(".ryeos/tools/sleeper");
     std::fs::create_dir_all(&dir)?;
     let body = r#"#!/usr/bin/env python3
 # ryeos-tool:

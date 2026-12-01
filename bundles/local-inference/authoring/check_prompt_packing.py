@@ -23,7 +23,7 @@ from typing import Callable
 
 BUNDLE = Path(__file__).resolve().parent.parent
 REPOSITORY = BUNDLE.parent.parent
-WORKER_SOURCE = BUNDLE / ".ai/workers/local-inference/lib/local-tinygrad"
+WORKER_SOURCE = BUNDLE / ".ryeos/workers/local-inference/lib/local-tinygrad"
 MAX_REQUEST_BYTES = 512 * 1024
 MAX_REQUESTS = 64
 METADATA_FILES = {"config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json"}
