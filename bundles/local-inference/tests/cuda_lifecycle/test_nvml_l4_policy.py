@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '.ai/workers/local-inference/lib/local-tinygrad-gnu'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '.ryeos/workers/local-inference/lib/local-tinygrad-gnu'))
 from cuda_lifecycle.nvml_observer import (
     L4QueryPolicy, NvmlObservationError, observe_assignment, required_symbols, _PROTOTYPES,
 )

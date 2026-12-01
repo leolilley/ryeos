@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Lay out the released, officially signed bundles of one bundle set as an
-# image build context: `<output>/.ai` plus `<output>/<bundle>` for each member
+# image build context: `<output>/.ryeos` plus `<output>/<bundle>` for each member
 # of the set. The archive is verified in full (checksum, name, path safety,
 # private-key scan, official publisher metadata) before anything is copied, and
 # every publisher trust document that lands in the output must name the
@@ -76,8 +76,8 @@ trap 'cleanup "$?"' EXIT
 
 tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$tmp"
 stage="$tmp/$archive_root"
-[[ -d "$stage/.ai" ]] || {
-    ryeos_term_fail "archive source-root .ai missing"
+[[ -d "$stage/.ryeos" ]] || {
+    ryeos_term_fail "archive source-root .ryeos missing"
     exit 2
 }
 chmod -R u+rX "$stage"
@@ -91,13 +91,13 @@ assert_official_trust_doc() {
         && "${fingerprint,,}" == "$official_fp" && "$owner" == ryeos-official ]]
 }
 
-assert_official_trust_doc "$stage/.ai/PUBLISHER_TRUST.toml" || {
+assert_official_trust_doc "$stage/.ryeos/PUBLISHER_TRUST.toml" || {
     ryeos_term_fail "source-root publisher metadata is not the official publisher"
     exit 2
 }
 for bundle in "${members[@]}"; do
-    [[ -d "$stage/$bundle/.ai" && ! -L "$stage/$bundle" ]] || {
-        ryeos_term_fail "released archive is missing $bundle/.ai"
+    [[ -d "$stage/$bundle/.ryeos" && ! -L "$stage/$bundle" ]] || {
+        ryeos_term_fail "released archive is missing $bundle/.ryeos"
         exit 2
     }
     assert_official_trust_doc "$stage/$bundle/PUBLISHER_TRUST.toml" || {
@@ -107,7 +107,7 @@ for bundle in "${members[@]}"; do
 done
 
 mkdir -p "$output"
-cp -a "$stage/.ai" "$output/.ai"
+cp -a "$stage/.ryeos" "$output/.ryeos"
 for bundle in "${members[@]}"; do
     cp -a "$stage/$bundle" "$output/$bundle"
 done

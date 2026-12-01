@@ -1,7 +1,7 @@
 //! Atomic node-owned operator policy generations.
 //!
 //! A source publisher may provide an init seed, but launch authority is always
-//! the exact node-signed generation under `.ai/node/policies/`. Registered
+//! the exact node-signed generation under `.ryeos/node/policies/`. Registered
 //! section compilers validate every body. Publication requires the ordinary
 //! stopped-node state lock and conditionally exchanges one pinned directory,
 //! so readers cannot observe a mixed generation.
@@ -1165,7 +1165,7 @@ mod tests {
     #[test]
     fn every_authored_init_profile_compiles_as_one_complete_generation() {
         let profile_directory =
-            ryeos_engine::test_support::workspace_root().join("bundles/.ai/node/init/profiles");
+            ryeos_engine::test_support::workspace_root().join("bundles/.ryeos/node/init/profiles");
         let mut profiles = std::fs::read_dir(&profile_directory)
             .unwrap()
             .map(|entry| entry.unwrap().path())
@@ -1199,7 +1199,7 @@ mod tests {
     fn authored_profile(name: &str) -> NodeInitProfile {
         let raw = std::fs::read_to_string(
             ryeos_engine::test_support::workspace_root()
-                .join(format!("bundles/.ai/node/init/profiles/{name}.yaml")),
+                .join(format!("bundles/.ryeos/node/init/profiles/{name}.yaml")),
         )
         .unwrap();
         serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw)).unwrap()
@@ -1479,7 +1479,7 @@ mod tests {
         let directory = policy_directory(root.path());
         std::fs::create_dir_all(&directory).unwrap();
         let profile_path = ryeos_engine::test_support::workspace_root()
-            .join("bundles/.ai/node/init/profiles/standard.yaml");
+            .join("bundles/.ryeos/node/init/profiles/standard.yaml");
         let profile: NodeInitProfile =
             serde_yaml::from_str(&std::fs::read_to_string(profile_path).unwrap()).unwrap();
         let mut policies = profile.for_host_class("local").unwrap().policies;

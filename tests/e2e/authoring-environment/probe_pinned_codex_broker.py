@@ -63,7 +63,7 @@ print(json.dumps(result))
 def pinned_digest():
     repository = Path(__file__).resolve().parents[3]
     activation = yaml.safe_load((repository /
-        "bundles/codex/.ai/config/codex/activation.yaml").read_text())
+        "bundles/codex/.ryeos/config/codex/activation.yaml").read_text())
     return next(member["sha256"] for source in activation["sources"]
                 for member in source["members"] if member["path"] == "bin/codex")
 

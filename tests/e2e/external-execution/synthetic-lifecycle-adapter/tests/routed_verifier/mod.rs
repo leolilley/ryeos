@@ -24,7 +24,7 @@ const CONTENT: &[u8] = b"composed external candidate C\n";
 fn fixture_guest_environment() -> Result<BTreeMap<String, String>> {
     let source = std::fs::read_to_string(
         fixture_repository_source_root()
-            .join("bundles/codex/.ai/config/codex/environments/external-authoring.yaml"),
+            .join("bundles/codex/.ryeos/config/codex/environments/external-authoring.yaml"),
     )?;
     let definition: Value = serde_yaml::from_str(&source)?;
     let configuration = &definition["configuration"];

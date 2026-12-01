@@ -214,7 +214,7 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
                     "project_file": project_path,
                 })),
                 remediation: Some(format!(
-                    "move {project_path} to your own namespace, e.g. .ai/tools/<project>/runtimes/..., and point executor_id at it; the '{namespace}' namespace belongs to installed bundle '{bundle}' (by its name or its declared namespaces) and resolves from the bundle only; rename your project's own bundle name and item namespace if it collides"
+                    "move {project_path} to your own namespace, e.g. .ryeos/tools/<project>/runtimes/..., and point executor_id at it; the '{namespace}' namespace belongs to installed bundle '{bundle}' (by its name or its declared namespaces) and resolves from the bundle only; rename your project's own bundle name and item namespace if it collides"
                 )),
                 ..Self::generic(public_error.code(), public_error.to_string())
             },
@@ -306,8 +306,8 @@ mod tests {
             item_ref: "tool:demo/x".to_string(),
             space: "project (project)".to_string(),
             candidates: vec![
-                ".ai/tools/demo/x.py".to_string(),
-                ".ai/tools/demo/x.yaml".to_string(),
+                ".ryeos/tools/demo/x.py".to_string(),
+                ".ryeos/tools/demo/x.yaml".to_string(),
             ],
         };
         assert_eq!(error.http_status(), axum::http::StatusCode::CONFLICT);
@@ -320,11 +320,11 @@ mod tests {
         assert_eq!(v["details"]["space"], "project (project)");
         assert_eq!(
             v["details"]["candidates"],
-            serde_json::json!([".ai/tools/demo/x.py", ".ai/tools/demo/x.yaml"])
+            serde_json::json!([".ryeos/tools/demo/x.py", ".ryeos/tools/demo/x.yaml"])
         );
         let remediation = v["remediation"].as_str().expect("remediation present");
-        assert!(remediation.contains(".ai/tools/demo/x.py"));
-        assert!(remediation.contains(".ai/tools/demo/x.yaml"));
+        assert!(remediation.contains(".ryeos/tools/demo/x.py"));
+        assert!(remediation.contains(".ryeos/tools/demo/x.yaml"));
     }
 
     #[test]
@@ -333,7 +333,7 @@ mod tests {
             item_ref: "tool:ryeos/core/runtimes/python/function".to_string(),
             namespace: "ryeos/core".to_string(),
             bundle: "core".to_string(),
-            project_path: ".ai/tools/ryeos/core/runtimes/python/function.yaml".to_string(),
+            project_path: ".ryeos/tools/ryeos/core/runtimes/python/function.yaml".to_string(),
         };
         assert_eq!(error.http_status(), axum::http::StatusCode::CONFLICT);
         assert_eq!(error.code(), "reserved_namespace_shadow");
@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(v["details"]["owning_bundle"], "core");
         assert_eq!(
             v["details"]["project_file"],
-            ".ai/tools/ryeos/core/runtimes/python/function.yaml"
+            ".ryeos/tools/ryeos/core/runtimes/python/function.yaml"
         );
         let remediation = v["remediation"].as_str().expect("remediation present");
         assert!(remediation.contains("your own namespace"));

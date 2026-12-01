@@ -1,0 +1,14 @@
+# ryeos:signed:2026-12-01T05:07:05Z:fe454b7ff7f9e0db6e40c021b02c732f230bad1070f02d684a68c8f64f196709:uS9jn99ImSglTh8a/+hH6SKLQOCYklZGKcC7AeTwF0FJ4OtB61jS3H2BDimkJkxt2Wr4G8mO9pt/Aaont4mFDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [worker, session, approval]
+description: "Resolve one digest-fenced hosted worker approval"
+forms:
+  - slots:
+      - field: chain_root_id
+      - field: approval_id
+      - field: request_digest
+      - field: option_set_digest
+      - field: accept
+dispatch:
+  kind: execute_ref
+  execute: service:worker-executions/resolve-approval
+  availability: daemon
