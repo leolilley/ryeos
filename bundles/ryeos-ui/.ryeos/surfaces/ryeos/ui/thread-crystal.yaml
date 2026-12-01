@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T07:50:50Z:4d4a9e700e68fa99538e4b8252a609fce0246648c0ce475a1cd46a567a96ddd2:Fxw4Xtg7r1pLxRN0xEY9ppUMH7g1frEotz/1Bf0Rd21UhbMc8ERYwpJ8M5dRtJ3mcZPpwrLXJfKCqAaeLyQhCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:22:50Z:de203f67aa243e9c30d3e25a740fc4f2a6363187b88e876ab39d11cf12b5abdd:CXtOYXhaJhdOQTya583XoTF1+voF2D5soQVFMxM5ZMR/lkujejgizWjlqaIES6KtBn/OxioZlDupfHEKy8iPDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-thread-crystal
 title: Thread crystal
 version: "1.0.0"
@@ -8,9 +8,9 @@ capabilities:
   sources:
     - ryeos.execute.service.node/status
     - ryeos.execute.service.threads/list
+    - ryeos.execute.service.threads/tree
     - ryeos.execute.service.ui/ryeos-ui/node/activity
     - ryeos.execute.service.ui/ryeos-ui/thread/inspect
-    - ryeos.execute.service.ui/ryeos-ui/thread/tree
     - ryeos.execute.service.ui/ryeos-ui/timeline/raw
     - ryeos.execute.service.ui/ryeos-ui/timeline/thread
   affordances:

@@ -248,11 +248,11 @@ fn patch_thread_collection(
     changed
 }
 
-/// A collection that may hold thread lifecycle rows: a thread tree's
-/// `threads`, or the `rows` of a general read, which
-/// [`patch_thread_collection`] patches only in a thread listing or tree answer.
+/// A collection that may hold thread lifecycle rows: the `rows` of a general
+/// read, which [`patch_thread_collection`] patches only in a thread listing or
+/// tree answer.
 fn is_thread_collection(path: Option<&str>) -> bool {
-    path.is_some_and(|path| path == "rows" || path.rsplit('.').next() == Some("threads"))
+    path == Some("rows")
 }
 
 /// Layout-neutral key for a transient input buffer. The buffer belongs to
@@ -4310,14 +4310,7 @@ mod tests {
             "2"
         ));
 
-        let mut tree = serde_json::json!({"threads": [row()]});
-        assert!(patch_thread_collection(
-            &mut tree,
-            "threads",
-            "T-1",
-            "completed",
-            "2"
-        ));
+        assert!(!is_thread_collection(Some("threads")));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T07:50:50Z:3e67c8d2cc0b1aea0c064696422f7a60a3168a7f89c5786b3e4fd9235c63392e:+c56q+BN2xKA6X3oHiic737TASuoONWU/piePk1YD+XShSAEULuLoT1aPxUNklYZr2LjPDykX59eMjs4kdOoBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:22:50Z:d74dae77b1cf9b7153fd6794232b4ccce0a3564a8a8365043ba825543b59a4b9:IYtEj662sQuxGPrPHcLhpxx5NzlDlicbjRXES3TcOsOo8CsNLxgJJi4zjSzBnJSlBJizV1IPHvRrhXkbK39cDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-assistant-observe
 title: Assistant · observe
 version: "1.0.0"
@@ -13,6 +13,7 @@ capabilities:
     - ryeos.execute.service.projects/list
     - ryeos.execute.service.scheduler/list
     - ryeos.execute.service.threads/list
+    - ryeos.execute.service.threads/tree
     - ryeos.execute.service.worker-executions/approvals
     - ryeos.execute.service.ui/ryeos-ui/config/get
     - ryeos.execute.service.ui/ryeos-ui/coverage/wording
@@ -27,7 +28,6 @@ capabilities:
     - ryeos.execute.service.ui/ryeos-ui/node/usage
     - ryeos.execute.service.ui/ryeos-ui/remotes/list
     - ryeos.execute.service.ui/ryeos-ui/thread/inspect
-    - ryeos.execute.service.ui/ryeos-ui/thread/tree
     - ryeos.execute.service.ui/ryeos-ui/timeline/raw
     - ryeos.execute.service.ui/ryeos-ui/timeline/thread
     - ryeos.execute.service.ui/ryeos-ui/work/approval-history

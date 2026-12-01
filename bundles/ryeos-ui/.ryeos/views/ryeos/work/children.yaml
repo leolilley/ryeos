@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-19T07:22:30Z:1fae73b470f22cc3ed7269955ede439d0e3b5abcc994a4849b93e7119473f2ec:DQhycxWz0789C4dF/LWbuys+fy7nqz4wMl6/wKxe7Y7UprLuGzVHG56PJbBzerANFjEWVTmUuSVY0GNWgVy/Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:22:50Z:8dc2414638ce5fd8a49d242f5faa44c0d52ec1e497e9fcd3dfa95f0707ffe4b4:aIShh8UWvgTiU0UImWPDnxtRtRxoUOshaW0P02IxJVpQ11MFWuYVte00CJByuAMZoXsXx6mUSytkLNWYzy+cCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: assistant-work-children
 title: Children
 version: "1.0.0"
@@ -7,7 +7,7 @@ description: Exact execution-tree closure for the selected work placement
 widget: sections
 sources:
   default:
-    ref: service:ui/ryeos-ui/thread/tree
+    ref: service:threads/tree
     params:
       thread_id: "@facet:selection.work.thread"
       max_depth: 16
@@ -21,14 +21,14 @@ sections:
       primary: state
       meta: reason
       expand:
-        fields: [root_thread_id, retained, truncated]
+        fields: [root_thread_id, truncated]
       tone:
         field: state
-        map: { complete: good, truncated: warn, unselected: neutral }
+        map: { partial: warn, complete: neutral }
         default: neutral
   - title: Threads
     source_channel: default
-    collection: threads
+    collection: rows
     projection:
       primary: item_ref
       meta: status

@@ -299,9 +299,10 @@ async fn call_service(
     .await
 }
 
-/// Call the core thread list as the compiled dispatch calls it for `attachment`:
+/// Call a core thread read as the compiled dispatch calls it for `attachment`:
 /// under the seat's principal, with the seat's own thread reader attached.
-async fn call_core_thread_list(
+async fn call_core_read(
+    descriptor: &ryeos_api::registry::ServiceDescriptor,
     state: &Arc<AppState>,
     attachment: Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
     params: serde_json::Value,
@@ -313,7 +314,22 @@ async fn call_core_thread_list(
         true,
     )
     .with_seat_reader(reader);
-    (ryeos_api::handlers::threads_list::DESCRIPTOR.handler)(params, ctx, state.clone()).await
+    (descriptor.handler)(params, ctx, state.clone()).await
+}
+
+/// Call the core thread list as the compiled dispatch calls it for `attachment`.
+async fn call_core_thread_list(
+    state: &Arc<AppState>,
+    attachment: Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
+    params: serde_json::Value,
+) -> anyhow::Result<serde_json::Value> {
+    call_core_read(
+        &ryeos_api::handlers::threads_list::DESCRIPTOR,
+        state,
+        attachment,
+        params,
+    )
+    .await
 }
 
 fn unstated() -> LogicalProject {
@@ -345,35 +361,39 @@ async fn another_principals_seat_reads_none_of_its_thread_tree() {
     let state = Arc::new(state);
     let params = json!({"thread_id": "T-alpha-tree"});
 
-    let read = call_service(
-        &ryeos_ui::handlers::ui_thread_tree::DESCRIPTOR,
-        &state,
-        beta_seat.clone(),
-        params.clone(),
-    )
-    .await;
+    let tree = &ryeos_api::handlers::threads_tree::DESCRIPTOR;
+
+    let read = call_core_read(tree, &state, beta_seat.clone(), params.clone()).await;
     assert!(
         is_not_found(&read),
         "A's tree must be NotFound to B: {read:?}"
     );
-    assert_foreign_answers_as_missing(
-        &ryeos_ui::handlers::ui_thread_tree::DESCRIPTOR,
+    let missing = call_core_read(
+        tree,
         &state,
         beta_seat,
-        &params,
-        "T-alpha-tree",
+        json!({"thread_id": "T-nobody-alpha-tree"}),
     )
     .await;
+    let shown = |result: &anyhow::Result<serde_json::Value>, id: &str| match result {
+        Ok(value) => panic!("{id} was answered: {value}"),
+        Err(error) => format!(
+            "{error:#} | {:?}",
+            error.downcast_ref::<ryeos_app::handler_error::HandlerError>()
+        )
+        .replace(id, "<id>"),
+    };
+    assert_eq!(
+        shown(&read, "T-alpha-tree"),
+        shown(&missing, "T-nobody-alpha-tree"),
+        "a foreign tree answers as a missing one"
+    );
 
-    let own = call_service(
-        &ryeos_ui::handlers::ui_thread_tree::DESCRIPTOR,
-        &state,
-        alpha_seat,
-        params,
-    )
-    .await
-    .expect("A reads its own tree");
-    assert_eq!(own["root_thread_id"], "T-alpha-tree", "{own}");
+    let own = call_core_read(tree, &state, alpha_seat, params)
+        .await
+        .expect("A reads its own tree");
+    assert_eq!(own["coverage"]["root_thread_id"], "T-alpha-tree", "{own}");
+    assert_eq!(own["rows"][0]["thread_id"], "T-alpha-tree", "{own}");
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T07:50:50Z:f00dbbf8612a96070924669dba7524ae052228656a1b8d72a3bdb673874701bd:BUdfFbgwANvI33Tc+UG7R0fZJuc3YOJjWTKVfFt38SuPdJmGYKNHzipWVmUUCQO0lljQpxUfy2PXDD1sHlH7DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:22:50Z:c733bc37175582a623cab8afe57fd61405962dcd26b4643845fe1631cf6bfe4e:k7JRV0+KRBKqIdjrOH1cMaBFOS5lkjUGQBhhFZgCzZma/hYEBSgSVflTGSVeLEsT7RvmEgUVx+ZZoQs2MqM+CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: ryeos-ui-project
 title: Project
 version: "1.0.0"
@@ -10,13 +10,13 @@ capabilities:
     - ryeos.execute.service.node/status
     - ryeos.execute.service.scheduler/list
     - ryeos.execute.service.threads/list
+    - ryeos.execute.service.threads/tree
     - ryeos.execute.service.ui/ryeos-ui/field/comparison
     - ryeos.execute.service.ui/ryeos-ui/files/read
     - ryeos.execute.service.ui/ryeos-ui/files/tree
     - ryeos.execute.service.ui/ryeos-ui/item/inspect
     - ryeos.execute.service.ui/ryeos-ui/items/list
     - ryeos.execute.service.ui/ryeos-ui/thread/inspect
-    - ryeos.execute.service.ui/ryeos-ui/thread/tree
   affordances:
     - ryeos.execute.service.commands/dispatch
     - ryeos.execute.service.commands/submit

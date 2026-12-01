@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T07:50:49Z:55e9a5bd1c6deb4d530127b7ff80029796bdee9c1ac5db9252b2952f3b54edac:H3lrDHaZJVm3bq/WFoQY3nVUy63CmFvnOgnpJnJPPGgSzlu4Ie5KOKr08/FuPXinblvia/gs1WRCDPIE17nXBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:22:50Z:9b49fda7ae200a189b223a42025a263dbf0dd60094fc0c6034ebea2edf90baf3:e7F34qFSp8vyXq9B/z9oAbJZa3NephL3uHh/auCP9uCyOy/K18kqxyBihXKOtmb7MujVxSQnAcJkDmtxozCKCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -555,6 +555,7 @@ policies:
       - target: service:projects/list
       - target: service:commands/list
       - target: service:threads/list
+      - target: service:threads/tree
       - target: service:scheduler/list
       - target: service:items/effective
         deny_params:
@@ -631,7 +632,6 @@ policies:
       - target: service:ui/ryeos-ui/remotes/list
       - target: service:ui/ryeos-ui/schedules/list
       - target: service:ui/ryeos-ui/thread/inspect
-      - target: service:ui/ryeos-ui/thread/tree
       - target: service:ui/ryeos-ui/timeline/raw
       - target: service:ui/ryeos-ui/timeline/thread
       - target: service:ui/ryeos-ui/work/approval-history
