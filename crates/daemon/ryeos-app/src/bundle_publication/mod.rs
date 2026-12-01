@@ -25,6 +25,7 @@ pub mod admitted_build;
 pub mod core_seed;
 pub mod producer;
 pub mod recipe;
+pub mod release_records;
 pub mod standalone_publisher;
 pub mod tree;
 
