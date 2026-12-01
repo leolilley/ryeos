@@ -7,6 +7,9 @@
 
 #![cfg(all(unix, feature = "crash-qualification-test-support"))]
 
+#[path = "common/fanout_budget.rs"]
+mod fanout_budget;
+
 use ryeosd::test_support as common;
 
 use std::path::Path;
@@ -19,6 +22,10 @@ use common::fast_fixture::{
 use common::mock_provider::{MockProvider, MockResponse, MockToolCallSpec};
 use common::runtime_phase_cut::RuntimePhaseCutGate;
 use common::{DaemonHarness, build_signed_headers_for_bytes};
+use fanout_budget::{
+    fanout_children, fanout_receipt_after_one_resume, is_terminal_status, launch_fanout_at_limit,
+    plant_model_routing, read_fanout_ledger, wait_for_fanout_children,
+};
 use lillux::crypto::SigningKey;
 use rusqlite::OptionalExtension as _;
 use serde_json::{Value, json};
@@ -101,20 +108,6 @@ fn register_recorded_mock_provider_bundle(
         fixture,
         |bundle_root| plant_recorded_mock_provider(bundle_root, mock_base_url, &fixture.publisher),
     )
-}
-
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
-    std::fs::create_dir_all(&dir)?;
-    let body = r#"tiers:
-  general:
-    provider: mock
-    model: mock-model
-    context_window: 200000
-"#;
-    let signed = lillux::signature::sign_content(body, signer, "#", None);
-    std::fs::write(dir.join("model_routing.yaml"), signed)?;
-    Ok(())
 }
 
 fn plant_retry_execution_policy(
@@ -1885,4 +1878,111 @@ async fn orderly_stop_during_a_successor_launch_closes_clean_and_the_successor_r
         .kill_daemon()
         .await
         .expect("stop the recovered daemon before the test ends");
+}
+
+/// The fan-out at its shared limit, with the daemon killed after the refusal
+/// halted the cohort's window but before the halted members were settled. The
+/// halt is durable, so the four tombstoned members are still `created` when the
+/// daemon dies. On restart, recovery reads the cause back — a sibling refused
+/// by the shared execution budget, no stop in the members' lineage — and
+/// settles each as `cancelled` with outcome `budget_exhausted`, never with the
+/// ancestor-cancel outcome. The join completes: the graph resumes exactly once
+/// and its fan-out receipt counts the four halted members.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fan_out_halted_before_its_members_settle_settles_them_after_a_restart() {
+    const CHILDREN: usize = 6;
+    const WIDTH: u32 = 2;
+    const CUT: &str = "halted_unsettled";
+
+    let (mut h, mock, project) = launch_fanout_at_limit(CHILDREN, WIDTH, |cmd| {
+        cmd.env(
+            ryeos_app::env_contract::LAUNCH_WINDOW_HALT_TEST_CUT_ENV,
+            CUT,
+        );
+    })
+    .await;
+
+    // The refusal halts the window and the daemon parks before settling.
+    let marker = format!(
+        "{}launch_window_halt:{CUT}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        let stderr = h.drain_stderr_nonblocking().await;
+        if stderr.lines().any(|line| line == marker) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the daemon never reached the launch-window halt cut; stderr:\n{stderr}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let before = fanout_children(&h).await;
+    let unsettled: Vec<String> = before
+        .iter()
+        .filter(|t| t.status == "created")
+        .map(|t| t.thread_id.clone())
+        .collect();
+    assert_eq!(
+        unsettled.len(),
+        CHILDREN - WIDTH as usize,
+        "the halted members are tombstoned but not settled at the cut: {before:#?}"
+    );
+
+    h.kill_daemon().await.expect("kill the daemon at the cut");
+    h.respawn_with(|cmd| {
+        cmd.env(
+            "RUST_LOG",
+            std::env::var("RUST_LOG").unwrap_or_else(|_| "info,ryeosd=debug".into()),
+        );
+    })
+    .await
+    .expect("restart the daemon without the cut");
+    mock.release_responses();
+
+    let listed = wait_for_fanout_children(&mut h, CHILDREN, "children never settled", |listed| {
+        listed.iter().all(|t| is_terminal_status(&t.status))
+    })
+    .await;
+    let (attempts, _accounts) = read_fanout_ledger(&h);
+    let attempted: std::collections::BTreeSet<&str> =
+        attempts.iter().map(|a| a.thread_id.as_str()).collect();
+    for thread_id in &unsettled {
+        assert!(
+            !attempted.contains(thread_id.as_str()),
+            "a halted member reached the ledger: {thread_id}; {attempts:#?}"
+        );
+        let member = listed
+            .iter()
+            .find(|t| &t.thread_id == thread_id)
+            .expect("halted member listed");
+        assert_eq!(member.status, "cancelled", "{listed:#?}");
+        let record = h
+            .get_thread(thread_id)
+            .await
+            .expect("get_thread")
+            .expect("thread exists");
+        assert_eq!(
+            record.pointer("/result/outcome_code"),
+            Some(&serde_json::json!("budget_exhausted")),
+            "recovery settles a halted member as budget exhausted: {record:#}"
+        );
+        assert_eq!(
+            record.pointer("/result/error/code"),
+            Some(&serde_json::json!("budget_exhausted")),
+            "recovery records the typed budget_exhausted failure: {record:#}"
+        );
+    }
+
+    let fan_receipt = fanout_receipt_after_one_resume(&mut h).await;
+    assert_eq!(
+        fan_receipt["budget_exhausted"],
+        serde_json::json!(CHILDREN - WIDTH as usize),
+        "{fan_receipt:#?}"
+    );
+
+    drop(project);
+    drop(mock);
 }
