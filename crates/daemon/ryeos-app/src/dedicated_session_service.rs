@@ -5995,6 +5995,36 @@ fn select_result_payload(batch: &Value, turn_id: &str) -> Value {
 /// retained as proof: command contact is revalidated against root facts, the
 /// candidate base comes from the owned workspace, and accounting remains an
 /// explicit unavailable value when this launch admitted no financial ledger.
+/// The first route command past a bounded session's completion fence that may
+/// have contacted its provider: its command sequence and its contact class.
+/// A completed turn's fence names its last command, so any later command that
+/// reached its worker happened after the turn's terminal observation. A
+/// command at or before the fence, or one proved uncontacted, is not one.
+pub fn bounded_contact_after_completion_fence(
+    state: &AppState,
+    session: &DedicatedSessionRecord,
+) -> Result<Option<(u64, &'static str)>> {
+    let Some(fence) = session.completion_fence.as_ref() else {
+        return Ok(None);
+    };
+    for record in state
+        .state_store
+        .dedicated_session_commands(&session.placement_thread_id)?
+    {
+        if record.command_kind != "route" || record.command_sequence <= fence.command_sequence {
+            continue;
+        }
+        let contact = bounded_command_contact(state, session, &record)?;
+        if matches!(
+            contact,
+            "contacted_settled" | "contacted_failed" | "outcome_unknown"
+        ) {
+            return Ok(Some((record.command_sequence, contact)));
+        }
+    }
+    Ok(None)
+}
+
 pub fn canonical_terminal_session_projection(
     state: &AppState,
     placement_thread_id: &str,

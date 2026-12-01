@@ -7639,12 +7639,37 @@ fn authorize_candidate_operation_refs(
 }
 
 const BOUNDED_CANDIDATE_NOT_COMPLETED: &str = "bounded_candidate_not_completed";
+const CONTACT_AFTER_BOUNDED_TERMINAL: &str = "contact_after_bounded_terminal";
 
 /// Refuse, with a stable code, a bounded worker's candidate whose turn did not
 /// end `completed` with a completion fence: a turn that failed, ran out of
 /// budget, or whose provider contact is unknown after a restart keeps its
 /// candidate for review, but that candidate is never evaluated, integrated or
-/// qualified. Any other session is left to the caller's own refusal.
+/// qualified. A completed turn whose root records a provider contact past its
+/// completion fence is refused the same way, and the contact stays recorded.
+/// Any other session is left to the caller's own refusal.
+fn refuse_bounded_candidate_unqualifiable(
+    state: &AppState,
+    session: &ryeos_app::state_store::DedicatedSessionRecord,
+) -> Result<(), HandlerError> {
+    refuse_bounded_candidate_not_completed(session)?;
+    if session.candidate_disposition
+        != ryeos_app::runtime_db::DedicatedCandidateDisposition::RetainedForReview
+    {
+        return Ok(());
+    }
+    if let Some((command_sequence, contact)) =
+        ryeos_app::dedicated_session_service::bounded_contact_after_completion_fence(state, session)
+            .map_err(internal)?
+    {
+        return Err(HandlerError::BadRequest(format!(
+            "{CONTACT_AFTER_BOUNDED_TERMINAL}: command {command_sequence} is `{contact}` after the bounded turn's completion fence; \
+             its candidate is kept for review and is never evaluated, integrated or qualified"
+        )));
+    }
+    Ok(())
+}
+
 fn refuse_bounded_candidate_not_completed(
     session: &ryeos_app::state_store::DedicatedSessionRecord,
 ) -> Result<(), HandlerError> {
@@ -7975,7 +8000,7 @@ async fn start_candidate_operation(
         ryeos_app::thread_lifecycle::CandidateOperationPurpose::Integrate {
             accepted_evaluation_hash,
         } => {
-            refuse_bounded_candidate_not_completed(&session)?;
+            refuse_bounded_candidate_unqualifiable(&state, &session)?;
             if req.integration.is_some()
                 || !candidate_evaluation_source_ready(
                     &session,
@@ -9597,12 +9622,12 @@ fn verified_candidate_source(
     let direct = session.candidate_snapshot_hash.as_deref() == Some(candidate_snapshot_hash)
         && session.candidate_validation_hash.as_deref() == Some(candidate_validation_hash);
     if integration.is_none() && direct {
+        refuse_bounded_candidate_unqualifiable(state, session)?;
         if !candidate_evaluation_source_ready(
             session,
             candidate_snapshot_hash,
             candidate_validation_hash,
         ) {
-            refuse_bounded_candidate_not_completed(session)?;
             return Err(HandlerError::BadRequest(
                 "direct retained candidate is not available for independent evaluation".into(),
             ));
@@ -9627,8 +9652,8 @@ fn verified_candidate_source(
         .candidate_validation_hash
         .as_deref()
         .ok_or_else(|| internal("retained source candidate has no validation identity"))?;
+    refuse_bounded_candidate_unqualifiable(state, session)?;
     if !candidate_evaluation_source_ready(session, source_candidate, source_validation) {
-        refuse_bounded_candidate_not_completed(session)?;
         return Err(HandlerError::BadRequest(
             "integration source is no longer an exact retained candidate".into(),
         ));
@@ -10119,12 +10144,12 @@ async fn validate_candidate_closure_and_base(
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     let session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    refuse_bounded_candidate_unqualifiable(&state, &session)?;
     if !candidate_evaluation_source_ready(
         &session,
         &req.candidate_snapshot_hash,
         &req.candidate_validation_hash,
     ) {
-        refuse_bounded_candidate_not_completed(&session)?;
         return Err(HandlerError::BadRequest(
             "validation identity differs from the exact retained candidate".into(),
         ));
