@@ -70,6 +70,28 @@ pub fn admit_index(
     sequence: u64,
     entries_digest: &str,
 ) -> Result<Admission, RegistryError> {
+    judge_index(app_root, name, sequence, entries_digest, true)
+}
+
+/// [`admit_index`]'s judgement without its write: the same refusals for a
+/// rolled-back or equivocating index, and what admitting it would do, with
+/// nothing created or changed.
+pub fn check_index(
+    app_root: &Path,
+    name: &str,
+    sequence: u64,
+    entries_digest: &str,
+) -> Result<Admission, RegistryError> {
+    judge_index(app_root, name, sequence, entries_digest, false)
+}
+
+fn judge_index(
+    app_root: &Path,
+    name: &str,
+    sequence: u64,
+    entries_digest: &str,
+    write: bool,
+) -> Result<Admission, RegistryError> {
     let path = high_water_path(app_root, name)?;
     let guard = guard_for(&path);
     let _held = guard.lock().unwrap_or_else(|p| p.into_inner());
@@ -112,6 +134,9 @@ pub fn admit_index(
                 served_digest: entries_digest.to_owned(),
             });
         }
+    }
+    if !write {
+        return Ok(Admission::Advanced);
     }
     let record = HighWater {
         sequence,

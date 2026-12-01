@@ -280,6 +280,40 @@ fn the_high_water_accepts_higher_and_equal_and_refuses_lower_and_forked() {
 }
 
 #[test]
+fn checking_an_index_refuses_what_admitting_would_and_writes_nothing() {
+    let root = app_root();
+    let app = root.path();
+    let path = high_water_path(app, "r").unwrap();
+
+    // Before any admission: nothing is created.
+    assert_eq!(
+        check_index(app, "r", 5, &digest(1)).unwrap(),
+        Admission::Advanced
+    );
+    assert!(!path.exists());
+
+    admit_index(app, "r", 5, &digest(1)).unwrap();
+    let stored = std::fs::read(&path).unwrap();
+    assert_eq!(
+        check_index(app, "r", 5, &digest(1)).unwrap(),
+        Admission::Unchanged
+    );
+    assert_eq!(
+        check_index(app, "r", 4, &digest(2)).unwrap_err().code(),
+        "index_rollback_refused"
+    );
+    assert_eq!(
+        check_index(app, "r", 5, &digest(2)).unwrap_err().code(),
+        "index_equivocation_refused"
+    );
+    assert_eq!(
+        check_index(app, "r", 6, &digest(3)).unwrap(),
+        Admission::Advanced
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), stored);
+}
+
+#[test]
 fn an_unreadable_high_water_is_refused_and_never_reset() {
     let root = app_root();
     let app = root.path();

@@ -311,6 +311,17 @@ impl ServedIndex {
                 available: versions.iter().map(|v| (*v).to_owned()).collect(),
             })
     }
+
+    /// The one catalog channel pointer entry for `set_name` and `channel`, if
+    /// the index lists one. Only pointer entries are considered, so a bundle
+    /// export of the same name and version never answers.
+    pub fn resolve_channel_pointer(&self, set_name: &str, channel: &str) -> Option<&IndexEntry> {
+        self.body.entries.iter().find(|entry| {
+            entry.root_kind == PublicationRootKind::CatalogChannelPointer
+                && entry.name == set_name
+                && entry.version == channel
+        })
+    }
 }
 
 /// Why `name@version` did not resolve.
@@ -556,5 +567,15 @@ mod tests {
         let resolved = index.resolve("demo", "1.0.0").unwrap();
         assert_eq!(resolved.root_kind, PublicationRootKind::BundleExport);
         assert_eq!(resolved.id, "01".repeat(16));
+        // The pointer resolve answers with the pointer only, and not at all
+        // for a name that has only a bundle export.
+        let pointer = index.resolve_channel_pointer("demo", "1.0.0").unwrap();
+        assert_eq!(
+            pointer.root_kind,
+            PublicationRootKind::CatalogChannelPointer
+        );
+        assert_eq!(pointer.id, "04".repeat(16));
+        assert!(index.resolve_channel_pointer("demo", "2.0.0").is_none());
+        assert!(served().resolve_channel_pointer("demo", "1.0.0").is_none());
     }
 }
