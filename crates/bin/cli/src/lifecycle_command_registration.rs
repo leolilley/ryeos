@@ -23,7 +23,7 @@ use crate::lifecycle_commands::parse_or_render_help;
 #[command(
     name = "ryeos command-registration grant",
     about = "Grant command-registration caps to an installed bundle",
-    long_about = "Gives one installed bundle the named command-registration caps, bound to the publisher the node recorded when it registered the bundle. Every cap must be named with --cap and must be one the node's command-registration policy requires (see `ryeos command-registration policy` on a running node). A native or seed bundle has no recorded publisher and is refused; its caps come from the policy set at init. --from-request only shows what the bundle's request document asks for and the publisher the node recorded; it grants nothing. On a stopped node the grant is written now and loaded at the next start; on a running node the registry is swapped without a restart.",
+    long_about = "Gives one installed bundle the named command-registration caps, bound to the publisher the node recorded when it registered the bundle. Every cap must be named with --cap and must be one the node's command-registration policy requires (see `ryeos command-registration policy` on a running node). A bundle must be in the node's startup bundle set: a bundle pulled while the node runs activates at the next start, and a grant for it is refused with command_registration_grant_bundle_not_active until then. A native or seed bundle has no recorded publisher and is refused; its caps come from the policy set at init. --from-request only shows what the bundle's request document asks for and the publisher the node recorded; it grants nothing. On a stopped node the grant is written now and loaded at the next start; on a running node the registry is swapped without a restart.",
     no_binary_name = true
 )]
 struct GrantArgs {
@@ -76,6 +76,92 @@ fn app_root(explicit: Option<PathBuf>) -> Result<PathBuf> {
     Ok(ryeos_node::NodeConfig::load_local(explicit)?.app_root)
 }
 
+/// The bundle's root as the node registered and verified it: the same path
+/// the node-config loader reads, never a path guessed from the bundle's name.
+fn verified_bundle_root(app_root: &std::path::Path, bundle: &str) -> Result<PathBuf> {
+    let inputs = ryeos_node::offline_operation::host::load_command_registration_inputs(app_root)?;
+    match inputs
+        .bundles
+        .into_iter()
+        .find(|record| record.name == bundle)
+    {
+        Some(record) => Ok(record.path),
+        None => bail!(
+            "command_registration_grant_bundle_not_active: bundle `{bundle}` is not in the \
+             node's startup bundle set; a pulled bundle activates at the next start"
+        ),
+    }
+}
+
+/// The `command_registration` doctor row: the grants in force, the void
+/// grants, and the commands the node leaves out because their grant was
+/// revoked or is void. It reads the signed grants and the installed bundles
+/// from disk, and runs the same node-config load a start runs to find the
+/// exclusions.
+pub(crate) fn doctor_check(
+    app_root: &std::path::Path,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{CheckResult, FAIL, OK, WARN};
+    let row = |status: &str, detail: serde_json::Value| CheckResult {
+        name: "command_registration".to_owned(),
+        status: status.to_owned(),
+        detail,
+    };
+    match doctor_detail(app_root) {
+        Ok((detail, attention)) => row(if attention { WARN } else { OK }, detail),
+        Err(error) => row(FAIL, json!({ "error": format!("{error:#}") })),
+    }
+}
+
+fn doctor_detail(app_root: &std::path::Path) -> Result<(serde_json::Value, bool)> {
+    let node_key = ryeos_engine::trust::load_node_verifying_key(app_root)
+        .map_err(|error| anyhow::anyhow!("load the node's public key: {error}"))?;
+    let history = ryeos_app::command_registration_grant::load_grant_history(app_root, &node_key)?;
+    let inputs = ryeos_node::offline_operation::host::load_command_registration_inputs(app_root)?;
+    let described = ryeos_app::command_registration_grant::describe_grants(
+        &inputs.policy,
+        &history.live,
+        &inputs.bundles,
+    )?;
+    let live: Vec<_> = described.iter().filter(|view| !view.void).collect();
+    let void: Vec<_> = described.iter().filter(|view| view.void).collect();
+
+    // The exclusions come from the real load; when it cannot run here the row
+    // still lists the grants and says so.
+    let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(app_root)?;
+    let loaded = ryeos_app::node_config::loader::NodeConfigLoader {
+        app_root,
+        trust_store: &trust_store,
+    }
+    .load_full_reporting(
+        &ryeos_app::node_config::NodeConfigTable::new(),
+        &inputs.bundles,
+        &inputs.policy,
+        &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+        &history,
+    );
+    let (excluded, exclusion_note) = match loaded {
+        Ok((_, excluded)) => (excluded, None),
+        Err(error) => (
+            Vec::new(),
+            Some(format!(
+                "exclusions could not be computed offline: {error:#}"
+            )),
+        ),
+    };
+    let attention = !void.is_empty() || !excluded.is_empty() || exclusion_note.is_some();
+    Ok((
+        json!({
+            "live_grants": live,
+            "void_grants": void,
+            "revoked_grant_ids": history.revoked.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+            "excluded_commands": excluded,
+            "exclusion_note": exclusion_note,
+        }),
+        attention,
+    ))
+}
+
 fn node_is_running(app_root: &std::path::Path) -> bool {
     ryeos_node::trust_registry::refuse_while_running(app_root).is_err()
 }
@@ -103,10 +189,7 @@ fn run_grant(argv: &[String], console: &crate::tty::Console) -> Result<bool> {
         return Ok(false);
     }
     let request_document_digest = if args.request_document {
-        let root = app_root
-            .join(ryeos_engine::AI_DIR)
-            .join("bundles")
-            .join(&args.bundle);
+        let root = verified_bundle_root(&app_root, &args.bundle)?;
         match ryeos_app::command_registration_request::read_request_document(&root, &args.bundle)? {
             Some(found) => Some(found.digest),
             None => bail!(
@@ -163,10 +246,7 @@ fn show_request(
     args: &GrantArgs,
     console: &crate::tty::Console,
 ) -> Result<()> {
-    let root = app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("bundles")
-        .join(&args.bundle);
+    let root = verified_bundle_root(app_root, &args.bundle)?;
     let found =
         ryeos_app::command_registration_request::read_request_document(&root, &args.bundle)?;
     // The publisher the node recorded, when the node's registrations can be

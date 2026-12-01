@@ -3192,6 +3192,9 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     // registries a pull by name resolves through.
     if initialized {
         checks.push(registry_pins_check(&config.app_root));
+        checks.push(crate::lifecycle_command_registration::doctor_check(
+            &config.app_root,
+        ));
     } else {
         checks.push(check(
             "registry_pins",

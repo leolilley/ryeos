@@ -5,9 +5,9 @@
 //! publisher for it. After the daemon is up the publisher ships a command in
 //! the bundle; the command claims a dispatch kind that needs a capability the
 //! bundle does not hold. The grant adds that capability from the policy's own
-//! vocabulary and the command appears for new calls; a native bundle, an
-//! unknown cap and a revocation that would leave the bundle's commands
-//! without their caps are each refused with the old registry intact.
+//! vocabulary and the command appears for new calls; a native bundle and an
+//! unknown cap are refused with the old registry intact, and a revocation
+//! succeeds while the command still ships, leaving the command out.
 
 use ryeosd::test_support as common;
 
@@ -251,27 +251,10 @@ async fn command_registration_grant_e2e() {
     assert_eq!(listed["result"]["void"], 0);
     assert_eq!(listed["result"]["grants"][0]["grant_id"], grant_id.as_str());
 
-    // While the bundle still carries a command that needs the cap, the
-    // revocation cannot build a registry and is refused; the grant and the
-    // command stay.
-    let (status, refused) = service(
-        &h,
-        "service:command-registration/revoke",
-        json!({ "grant_id": grant_id, "reason": "no longer wanted" }),
-    )
-    .await;
-    assert!(status >= 400, "{refused:#}");
-    assert!(
-        refused
-            .to_string()
-            .contains("command_registry_rebuild_failed"),
-        "{refused:#}"
-    );
-    assert!(lane_command_resolves(&h).await);
-
-    // Once the publisher's command is gone from the bundle, the revocation
-    // swaps in a registry without it, for new calls.
-    std::fs::remove_file(bundle_root(&h).join(COMMAND_FILE)).unwrap();
+    // The revocation succeeds while the bundle still ships the command: the
+    // command stops dispatching for new calls, the bundle's other items stay,
+    // and the report names the excluded command and the revoked grant.
+    assert!(bundle_root(&h).join(COMMAND_FILE).is_file());
     let (status, revoked) = service(
         &h,
         "service:command-registration/revoke",
@@ -280,6 +263,21 @@ async fn command_registration_grant_e2e() {
     .await;
     assert_eq!(status, 200, "{revoked:#}");
     assert_eq!(revoked["result"]["change"], "revoke");
+    assert_eq!(revoked["result"]["running_snapshots_continue"], true);
+    let excluded = revoked["result"]["excluded_commands"]
+        .as_array()
+        .expect("an excluded_commands array");
+    assert_eq!(excluded.len(), 1, "{revoked:#}");
+    assert_eq!(excluded[0]["code"], "bundle_command_registration_revoked");
+    assert_eq!(excluded[0]["bundle"], BUNDLE);
+    assert_eq!(excluded[0]["command"], "lane-demo");
+    assert_eq!(excluded[0]["grant_ids"][0], grant_id.as_str());
+    assert!(
+        !command_names(&h)
+            .await
+            .iter()
+            .any(|name| name == COMMAND_TOKEN)
+    );
     assert!(!lane_command_resolves(&h).await);
     let (_, listed) = service(&h, "service:command-registration/list", json!({})).await;
     assert_eq!(listed["result"]["count"], 0);

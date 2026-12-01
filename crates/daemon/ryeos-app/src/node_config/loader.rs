@@ -67,8 +67,33 @@ enum NodeConfigSource {
         /// authority at all and may register no command; the policy entry
         /// `[]` is not the same.
         named: bool,
+        /// A verified grant record for this bundle exists, live, revoked or
+        /// void. With history, a command the bundle's current caps do not
+        /// cover is left out instead of refusing the whole load.
+        has_grant_history: bool,
+        /// Grants to name when a command is left out: the revoked and void
+        /// ones, or the live ones when none lapsed.
+        report_grant_ids: Vec<String>,
     },
 }
+
+/// A bundle command left out of the registry because the grant that covered
+/// it was revoked or is void. The rest of the bundle loads.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ExcludedCommand {
+    /// Always `bundle_command_registration_revoked`.
+    pub code: &'static str,
+    pub bundle: String,
+    pub command: String,
+    pub source_file: PathBuf,
+    /// A registration cap the bundle no longer holds for this command.
+    pub missing_cap: String,
+    /// Grant ids (revoked or void) behind the exclusion.
+    pub grant_ids: Vec<String>,
+}
+
+/// Code carried by every [`ExcludedCommand`].
+pub const EXCLUDED_COMMAND_CODE: &str = "bundle_command_registration_revoked";
 
 impl NodeConfigSource {
     fn command_provenance(&self) -> Result<ryeos_runtime::CommandProvenance> {
@@ -137,6 +162,7 @@ pub(crate) struct NodeConfigSnapshotBuilder {
     commands: Vec<CommandRecord>,
     stale_bindings: Vec<super::coherence::StaleBinding>,
     command_registration_authority: CommandRegistrationAuthority,
+    excluded_commands: Vec<ExcludedCommand>,
 }
 
 impl NodeConfigSnapshotBuilder {
@@ -154,6 +180,7 @@ impl NodeConfigSnapshotBuilder {
             commands: Vec::new(),
             stale_bindings: Vec::new(),
             command_registration_authority,
+            excluded_commands: Vec::new(),
         })
     }
 
@@ -164,9 +191,13 @@ impl NodeConfigSnapshotBuilder {
         source: &NodeConfigSource,
     ) -> Result<()> {
         let context = verified.context();
-        if record.section_name() == super::sections::command::SECTION_NAME
+        let is_command = record.section_name() == super::sections::command::SECTION_NAME;
+        if is_command
             && let NodeConfigSource::Bundle {
-                name, named: false, ..
+                name,
+                named: false,
+                has_grant_history: false,
+                ..
             } = source
         {
             return Err(anyhow::Error::new(UnnamedBundleCommand {
@@ -188,7 +219,47 @@ impl NodeConfigSnapshotBuilder {
             signer_fingerprint: verified.signer_fingerprint().to_owned(),
             signer_verifying_key: verified.signer_verifying_key(),
         };
-        record.admit(self, &admission)
+        let before = self.commands.len();
+        record.admit(self, &admission)?;
+        if is_command
+            && self.commands.len() > before
+            && let NodeConfigSource::Bundle {
+                name,
+                has_grant_history: true,
+                report_grant_ids,
+                ..
+            } = source
+        {
+            // Grant history means a revoke or void always takes effect: a
+            // command whose required caps the bundle no longer holds is
+            // excluded, and nothing else about the bundle changes.
+            let policy = self.command_registration_authority.runtime_policy();
+            let missing = self.commands.last().and_then(|command| {
+                match ryeos_runtime::CommandRegistry::from_records(
+                    std::slice::from_ref(command),
+                    &policy,
+                ) {
+                    Err(ryeos_runtime::CommandRegistryError::MissingRegistrationCap {
+                        required_cap,
+                        ..
+                    }) => Some(required_cap),
+                    _ => None,
+                }
+            });
+            if let Some(missing_cap) = missing
+                && let Some(command) = self.commands.pop()
+            {
+                self.excluded_commands.push(ExcludedCommand {
+                    code: EXCLUDED_COMMAND_CODE,
+                    bundle: name.clone(),
+                    command: command.name,
+                    source_file: command.source_file,
+                    missing_cap,
+                    grant_ids: report_grant_ids.clone(),
+                });
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn push_route(&mut self, record: RawRouteSpec) {
@@ -259,7 +330,7 @@ impl NodeConfigSnapshotBuilder {
         self.commands.push(record);
     }
 
-    fn finish(self) -> Result<NodeConfigSnapshot> {
+    fn finish(self) -> Result<(NodeConfigSnapshot, Vec<ExcludedCommand>)> {
         check_bundle_collisions(&self.bundles)?;
         for qualification in &self.runtime_snapshot_qualification {
             ensure!(
@@ -276,7 +347,7 @@ impl NodeConfigSnapshotBuilder {
         )
         .context("validate loaded command registry")?;
 
-        Ok(NodeConfigSnapshot {
+        let snapshot = NodeConfigSnapshot {
             external_execution: self.external_execution,
             runtime_snapshot_production: self.runtime_snapshot_production,
             guest_runtime_materialization: self.guest_runtime_materialization,
@@ -285,7 +356,8 @@ impl NodeConfigSnapshotBuilder {
             routes: self.routes,
             commands: self.commands,
             stale_bindings: self.stale_bindings,
-        })
+        };
+        Ok((snapshot, self.excluded_commands))
     }
 }
 
@@ -307,27 +379,52 @@ impl<'a> NodeConfigLoader<'a> {
         // key, never its private key.
         let node_key = ryeos_engine::trust::load_node_verifying_key(self.app_root)
             .map_err(|error| anyhow::anyhow!("load the node's public key: {error}"))?;
-        let grants = crate::command_registration_grant::load_grants(self.app_root, &node_key)?;
+        let history =
+            crate::command_registration_grant::load_grant_history(self.app_root, &node_key)?;
         self.load_full_with_grants(
             config_table,
             bundles,
             command_registration_authority,
             policy_table,
-            &grants,
+            &history,
         )
     }
 
-    /// [`Self::load_full`] with the live command-registration grants given.
-    /// A bundle the policy does not name but that holds a live grant from its
-    /// current publisher is named for this load and gets the granted caps.
+    /// [`Self::load_full`] with the verified grant history given. A bundle
+    /// the policy does not name but that holds a live grant from its current
+    /// publisher is named for this load and gets the granted caps. Commands
+    /// excluded because their grant was revoked or is void are logged here;
+    /// use [`Self::load_full_reporting`] to receive them.
     pub fn load_full_with_grants(
         &self,
         config_table: &NodeConfigTable,
         bundles: &[BundleRecord],
         command_registration_authority: &CommandRegistrationAuthority,
         policy_table: &ryeos_node_runtime::node_policy::NodePolicyTable,
-        grants: &[crate::command_registration_grant::CommandRegistrationGrant],
+        history: &crate::command_registration_grant::GrantHistory,
     ) -> Result<NodeConfigSnapshot> {
+        let (snapshot, excluded) = self.load_full_reporting(
+            config_table,
+            bundles,
+            command_registration_authority,
+            policy_table,
+            history,
+        )?;
+        log_excluded_commands(&excluded);
+        record_last_load_exclusions(excluded);
+        Ok(snapshot)
+    }
+
+    /// The full load, returning with the snapshot every bundle command left
+    /// out under `bundle_command_registration_revoked`. Nothing is logged.
+    pub fn load_full_reporting(
+        &self,
+        config_table: &NodeConfigTable,
+        bundles: &[BundleRecord],
+        command_registration_authority: &CommandRegistrationAuthority,
+        policy_table: &ryeos_node_runtime::node_policy::NodePolicyTable,
+        history: &crate::command_registration_grant::GrantHistory,
+    ) -> Result<(NodeConfigSnapshot, Vec<ExcludedCommand>)> {
         let node_fingerprint =
             ryeos_node_runtime::identity::node_identity_fingerprint(self.app_root)?;
         let mut builder =
@@ -346,7 +443,7 @@ impl<'a> NodeConfigLoader<'a> {
                 self.app_root,
                 bundles,
                 command_registration_authority,
-                grants,
+                history,
             )?;
             for scan_root in scan_roots {
                 let section_dir = scan_root
@@ -434,6 +531,41 @@ impl<'a> NodeConfigLoader<'a> {
     }
 }
 
+/// Log each excluded command, one warning per command.
+/// The commands the most recent full load left out, kept so the daemon can
+/// append them to its audit chain once its state exists (the startup load runs
+/// before there is anywhere to append them).
+static LAST_LOAD_EXCLUSIONS: std::sync::Mutex<Vec<ExcludedCommand>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn record_last_load_exclusions(excluded: Vec<ExcludedCommand>) {
+    let mut slot = LAST_LOAD_EXCLUSIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *slot = excluded;
+}
+
+/// Take the commands the most recent full load left out, leaving none.
+pub fn take_last_load_exclusions() -> Vec<ExcludedCommand> {
+    let mut slot = LAST_LOAD_EXCLUSIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    std::mem::take(&mut *slot)
+}
+
+pub fn log_excluded_commands(excluded: &[ExcludedCommand]) {
+    for entry in excluded {
+        tracing::warn!(
+            code = entry.code,
+            bundle = %entry.bundle,
+            command = %entry.command,
+            missing_cap = %entry.missing_cap,
+            grants = ?entry.grant_ids,
+            "bundle_command_registration_revoked: the command is not registered because the grant that covered it was revoked or is void; the rest of the bundle loaded"
+        );
+    }
+}
+
 fn system_scan_root(app_root: &Path, policy: &CommandRegistrationAuthority) -> NodeConfigScanRoot {
     NodeConfigScanRoot {
         path: app_root.to_path_buf(),
@@ -446,7 +578,7 @@ fn system_scan_root(app_root: &Path, policy: &CommandRegistrationAuthority) -> N
 fn bundle_scan_root(
     bundle: &BundleRecord,
     policy: &CommandRegistrationAuthority,
-    grants: &[crate::command_registration_grant::CommandRegistrationGrant],
+    history: &crate::command_registration_grant::GrantHistory,
 ) -> Result<NodeConfigScanRoot> {
     // No policy entry and no live grant means no authority, and `admit`
     // refuses any command item the bundle carries. Init still requires an
@@ -459,7 +591,7 @@ fn bundle_scan_root(
         .map(|lane| format!("fp:{}", lane.publisher_fingerprint));
     let effective = crate::command_registration_grant::effective_bundle_caps(
         policy,
-        grants,
+        &history.live,
         &bundle.name,
         publisher.as_deref(),
     )?;
@@ -470,12 +602,30 @@ fn bundle_scan_root(
             "command_registration_grant_publisher_changed: the bundle's publisher is not the one the grant was made for, so the grant is void"
         );
     }
+    let mut lapsed = history.revoked_ids_for(&bundle.name);
+    lapsed.extend(effective.voided_grant_ids.iter().cloned());
+    lapsed.sort();
+    lapsed.dedup();
+    let report_grant_ids = if lapsed.is_empty() {
+        let mut live = history
+            .live
+            .iter()
+            .filter(|grant| grant.bundle == bundle.name)
+            .filter_map(|grant| grant.id().ok())
+            .collect::<Vec<_>>();
+        live.sort();
+        live
+    } else {
+        lapsed
+    };
     Ok(NodeConfigScanRoot {
         path: bundle.path.clone(),
         source: NodeConfigSource::Bundle {
             name: bundle.name.clone(),
             command_registration_caps: effective.caps,
             named: effective.granted || policy.bundle_source_caps.contains_key(&bundle.name),
+            has_grant_history: history.names_bundle(&bundle.name),
+            report_grant_ids,
         },
     })
 }
@@ -485,14 +635,14 @@ fn section_scan_roots(
     app_root: &Path,
     bundles: &[BundleRecord],
     policy: &CommandRegistrationAuthority,
-    grants: &[crate::command_registration_grant::CommandRegistrationGrant],
+    history: &crate::command_registration_grant::GrantHistory,
 ) -> Result<Vec<NodeConfigScanRoot>> {
     let mut roots = vec![system_scan_root(app_root, policy)];
     if section.source_scope() == NodeConfigSourceScope::AppRootAndBundleRoots {
         roots.extend(
             bundles
                 .iter()
-                .map(|bundle| bundle_scan_root(bundle, policy, grants))
+                .map(|bundle| bundle_scan_root(bundle, policy, history))
                 .collect::<Result<Vec<_>>>()?,
         );
     }
@@ -1851,7 +2001,7 @@ mod tests {
             vec!["ryeos.register.command.root.execute"]
         );
         assert_eq!(
-            bundle_scan_root(&core, &policy, &[])
+            bundle_scan_root(&core, &policy, &Default::default())
                 .unwrap()
                 .source
                 .command_provenance()
@@ -1860,13 +2010,262 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(
-            bundle_scan_root(&knowledge, &policy, &[])
+            bundle_scan_root(&knowledge, &policy, &Default::default())
                 .unwrap()
                 .source
                 .command_provenance()
                 .unwrap()
                 .command_registration_caps,
             vec!["ryeos.register.command.root.knowledge"]
+        );
+    }
+
+    /// A node root plus an installed bundle whose command files are written
+    /// here and signed with the node's own key, which the test trust store
+    /// trusts. Each command claims its own root and the policy gives each
+    /// root its own required cap, so the caps a bundle holds decide which
+    /// commands register.
+    struct GrantRig {
+        system: tempfile::TempDir,
+        bundle: tempfile::TempDir,
+        key: lillux::crypto::SigningKey,
+    }
+
+    const RIG_BUNDLE: &str = "demo";
+
+    fn rig_policy(named: &[(&str, &[&str])]) -> CommandRegistrationAuthority {
+        let rule = |root: &str, cap: &str| ryeos_runtime::CommandRegistrationRule {
+            claim: ryeos_runtime::CommandRegistrationClaimPattern {
+                kind: "command.root".into(),
+                value: root.into(),
+            },
+            required_caps: vec![cap.into()],
+        };
+        CommandRegistrationAuthority {
+            claim_rules: vec![rule("alpha", "cap.a"), rule("beta", "cap.b")],
+            system_source_caps: Vec::new(),
+            bundle_source_caps: named
+                .iter()
+                .map(|(name, caps)| {
+                    (
+                        (*name).to_owned(),
+                        caps.iter().map(|cap| (*cap).to_owned()).collect(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    impl GrantRig {
+        fn new() -> Self {
+            let workspace = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .ancestors()
+                .find(|p| p.join("bundles").is_dir())
+                .expect("workspace root with bundles/ directory")
+                .to_path_buf();
+            let system = temp_system_with_command_registration_policy(&workspace);
+            let identity = ryeos_node_runtime::identity::NodeIdentity::load(
+                &system.path().join(".ai/node/identity/private_key.pem"),
+            )
+            .unwrap();
+            let key = identity.signing_key().clone();
+            let bundle = tempfile::tempdir().unwrap();
+            let commands = bundle.path().join(".ai/node/commands");
+            fs::create_dir_all(&commands).unwrap();
+            for root in ["alpha", "beta"] {
+                let body = format!(
+                    "tokens:\n- {root}\ndescription: demo command\ndispatch:\n  kind: execute_ref\n  execute: service:commands/dispatch\n"
+                );
+                let signed = lillux::signature::sign_content(&body, &key, "#", None);
+                fs::write(commands.join(format!("{root}.yaml")), signed).unwrap();
+            }
+            Self {
+                system,
+                bundle,
+                key,
+            }
+        }
+
+        fn records(&self, publisher: &str) -> Vec<BundleRecord> {
+            vec![BundleRecord {
+                name: RIG_BUNDLE.into(),
+                lane: Some(ryeos_engine::trust::BundleLane::publication(
+                    publisher,
+                    "b".repeat(64),
+                    "c".repeat(64),
+                    "1.0.0",
+                )),
+                path: self.bundle.path().to_path_buf(),
+                source_file: self
+                    .system
+                    .path()
+                    .join(format!(".ai/node/bundles/{RIG_BUNDLE}.yaml")),
+            }]
+        }
+
+        fn grant(&self, publisher: &str, caps: &[&str], nonce: char) -> String {
+            crate::command_registration_grant::write_grant(
+                self.system.path(),
+                &self.key,
+                &crate::command_registration_grant::CommandRegistrationGrant {
+                    schema: crate::command_registration_grant::GRANT_SCHEMA.to_owned(),
+                    nonce: nonce.to_string().repeat(32),
+                    bundle: RIG_BUNDLE.to_owned(),
+                    publisher: format!("fp:{publisher}"),
+                    caps: caps.iter().map(|cap| (*cap).to_owned()).collect(),
+                    granted_by: format!("fp:{}", "9".repeat(64)),
+                    request_digest: "cd".repeat(32),
+                    request_document_digest: None,
+                },
+            )
+            .unwrap()
+        }
+
+        fn revoke(&self, grant_id: &str) {
+            crate::command_registration_grant::revoke_grant(
+                self.system.path(),
+                &self.key,
+                grant_id,
+                &format!("fp:{}", "9".repeat(64)),
+                "withdrawn",
+                "2026-12-01T00:00:00Z",
+            )
+            .unwrap();
+        }
+
+        /// Load as a start does: history from the store, bundle recorded
+        /// under `publisher`.
+        fn load(
+            &self,
+            policy: &CommandRegistrationAuthority,
+            publisher: &str,
+        ) -> Result<(NodeConfigSnapshot, Vec<ExcludedCommand>)> {
+            let trust_store = ryeos_engine::test_support::live_trust_store();
+            NodeConfigLoader {
+                app_root: self.system.path(),
+                trust_store: &trust_store,
+            }
+            .load_full(
+                &NodeConfigTable::new(),
+                &self.records(publisher),
+                policy,
+                &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+            )
+            .and_then(|snapshot| {
+                let history = crate::command_registration_grant::load_grant_history(
+                    self.system.path(),
+                    &self.key.verifying_key(),
+                )?;
+                let (again, excluded) = NodeConfigLoader {
+                    app_root: self.system.path(),
+                    trust_store: &trust_store,
+                }
+                .load_full_reporting(
+                    &NodeConfigTable::new(),
+                    &self.records(publisher),
+                    policy,
+                    &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+                    &history,
+                )?;
+                assert_eq!(snapshot.commands.len(), again.commands.len());
+                Ok((again, excluded))
+            })
+        }
+    }
+
+    fn command_names(snapshot: &NodeConfigSnapshot) -> Vec<String> {
+        let mut names: Vec<String> = snapshot.commands.iter().map(|c| c.name.clone()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn an_offline_revoke_then_a_good_start_excludes_the_command() {
+        let rig = GrantRig::new();
+        let publisher = "a".repeat(64);
+        let id = rig.grant(&publisher, &["cap.a", "cap.b"], '1');
+        let policy = rig_policy(&[]);
+        let (snapshot, excluded) = rig.load(&policy, &publisher).unwrap();
+        assert_eq!(command_names(&snapshot), vec!["alpha", "beta"]);
+        assert!(excluded.is_empty());
+
+        rig.revoke(&id);
+        let (snapshot, excluded) = rig
+            .load(&policy, &publisher)
+            .expect("a revoke with the commands still shipped loads");
+        assert!(snapshot.commands.is_empty());
+        assert_eq!(excluded.len(), 2);
+        for entry in &excluded {
+            assert_eq!(entry.code, "bundle_command_registration_revoked");
+            assert_eq!(entry.bundle, RIG_BUNDLE);
+            assert_eq!(entry.grant_ids, vec![id.clone()]);
+        }
+    }
+
+    #[test]
+    fn a_publisher_change_void_then_a_good_start_excludes_the_command() {
+        let rig = GrantRig::new();
+        let id = rig.grant(&"a".repeat(64), &["cap.a", "cap.b"], '1');
+        let (snapshot, excluded) = rig
+            .load(&rig_policy(&[]), &"d".repeat(64))
+            .expect("a void grant with the commands still shipped loads");
+        assert!(snapshot.commands.is_empty());
+        let names: Vec<_> = excluded.iter().map(|e| e.command.clone()).collect();
+        assert_eq!(names, vec!["alpha", "beta"]);
+        assert!(excluded.iter().all(|e| e.grant_ids == vec![id.clone()]));
+    }
+
+    #[test]
+    fn a_partly_named_bundle_loses_only_the_revoked_grants_commands() {
+        let rig = GrantRig::new();
+        let publisher = "a".repeat(64);
+        let id = rig.grant(&publisher, &["cap.b"], '1');
+        let policy = rig_policy(&[(RIG_BUNDLE, &["cap.a"])]);
+        let (snapshot, _) = rig.load(&policy, &publisher).unwrap();
+        assert_eq!(command_names(&snapshot), vec!["alpha", "beta"]);
+
+        rig.revoke(&id);
+        let (snapshot, excluded) = rig.load(&policy, &publisher).unwrap();
+        assert_eq!(command_names(&snapshot), vec!["alpha"]);
+        assert_eq!(excluded.len(), 1);
+        assert_eq!(excluded[0].command, "beta");
+        assert_eq!(excluded[0].missing_cap, "cap.b");
+    }
+
+    #[test]
+    fn a_bundle_never_named_and_never_granted_is_still_refused() {
+        let rig = GrantRig::new();
+        let error = rig
+            .load(&rig_policy(&[]), &"a".repeat(64))
+            .expect_err("no policy entry and no grant history refuses the whole load");
+        assert!(error.downcast_ref::<UnnamedBundleCommand>().is_some());
+    }
+
+    #[test]
+    fn a_forged_or_unsigned_tombstone_is_never_grant_history() {
+        let rig = GrantRig::new();
+        let publisher = "a".repeat(64);
+        let revoked =
+            crate::command_registration_grant::grants_dir(rig.system.path()).join("revoked");
+        fs::create_dir_all(&revoked).unwrap();
+        let id = "e".repeat(64);
+        let body = format!(
+            "{{\"schema_version\":1,\"grant_id\":\"{id}\",\"revoked_at\":\"2026-12-01T00:00:00Z\",\"revoked_by\":\"fp:{}\",\"reason\":\"x\"}}",
+            "9".repeat(64)
+        );
+        // Unsigned.
+        fs::write(revoked.join(format!("{id}.json")), &body).unwrap();
+        assert!(rig.load(&rig_policy(&[]), &publisher).is_err());
+        // Signed by a key that is not the node's.
+        let forger = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
+        fs::write(
+            revoked.join(format!("{id}.json")),
+            lillux::signature::sign_content(&body, &forger, "#", None),
+        )
+        .unwrap();
+        assert!(
+            rig.load(&rig_policy(&[]), &publisher).is_err(),
+            "a forged tombstone must not turn the refusal into a partial load"
         );
     }
 }

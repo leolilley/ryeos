@@ -3507,6 +3507,23 @@ fn a_native_bundle_is_refused_a_command_registration_grant() {
 }
 
 #[test]
+fn a_bundle_outside_the_start_set_is_refused_a_command_registration_grant() {
+    let fx = fixture();
+    queue_grant(&fx, "pulled-later", &["cap.a"]);
+    let report = apply_pending_offline_operations(fx.path(), &grant_host()).unwrap();
+    assert!(report.applied.is_empty());
+    let Some(StopReason::HandlerFailed { error, .. }) = &report.stopped else {
+        panic!("expected a handler failure: {:?}", report.stopped);
+    };
+    assert!(
+        error.contains("command_registration_grant_bundle_not_active"),
+        "{error}"
+    );
+    assert!(error.contains("activates at the next start"), "{error}");
+    assert!(live_grants(&fx).is_empty());
+}
+
+#[test]
 fn a_command_registration_revoke_writes_a_tombstone_and_a_rerun_converges() {
     let fx = fixture();
     queue_grant(&fx, "laned", &["cap.a"]);

@@ -45,7 +45,7 @@ fn structured(message: String, status: u16) -> anyhow::Error {
 fn grant_refusal(refusal: &GrantRefusal) -> anyhow::Error {
     let status = match refusal {
         GrantRefusal::Malformed(_) | GrantRefusal::CapUnknown { .. } => 400,
-        GrantRefusal::BundleNotInstalled { .. } => 404,
+        GrantRefusal::BundleNotActive { .. } => 409,
         GrantRefusal::PublisherUnknown { .. } => 409,
         GrantRefusal::Store(_) | GrantRefusal::RecordInvalid { .. } => 500,
     };
@@ -140,7 +140,7 @@ pub async fn handle_grant(
                 .bundles
                 .iter()
                 .find(|record| record.name == req.bundle)
-                .ok_or_else(|| grant_refusal(&GrantRefusal::BundleNotInstalled {
+                .ok_or_else(|| grant_refusal(&GrantRefusal::BundleNotActive {
                     bundle: req.bundle.clone(),
                 }))?;
             match ryeos_app::command_registration_request::read_request_document(
@@ -531,6 +531,28 @@ mod tests {
         .unwrap_err();
         assert_eq!(code(&error), "command_registration_grant_publisher_unknown");
         assert!(format!("{error:#}").contains("command_registration policy"));
+    }
+
+    #[tokio::test]
+    async fn a_bundle_outside_the_startup_set_is_refused_as_not_active() {
+        let (_tmp, state) = node();
+        let error = handle_grant(
+            request("pulled-after-start", &["cap.a"]),
+            operator_context(&state),
+            state.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code(&error), "command_registration_grant_bundle_not_active");
+        assert!(format!("{error:#}").contains("activates at the next start"));
+        assert!(
+            load_grants(
+                &state.config.app_root,
+                &state.identity.signing_key().verifying_key()
+            )
+            .unwrap()
+            .is_empty()
+        );
     }
 
     #[tokio::test]

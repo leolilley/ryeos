@@ -89,8 +89,12 @@ pub enum GrantRefusal {
          node's command_registration policy, set at init"
     )]
     PublisherUnknown { bundle: String },
-    #[error("command_registration_grant_bundle_not_installed: no bundle `{bundle}` is installed")]
-    BundleNotInstalled { bundle: String },
+    #[error(
+        "command_registration_grant_bundle_not_active: bundle `{bundle}` is not in the node's \
+         startup bundle set; a pulled bundle activates at the next start, and can be granted \
+         caps after that"
+    )]
+    BundleNotActive { bundle: String },
     #[error("command_registration_grant_store: {0}")]
     Store(String),
     #[error("command_registration_grant_record_invalid: {path}: {reason}")]
@@ -232,7 +236,7 @@ pub fn recorded_publisher(
     let record = bundles
         .iter()
         .find(|record| record.name == bundle)
-        .ok_or_else(|| GrantRefusal::BundleNotInstalled {
+        .ok_or_else(|| GrantRefusal::BundleNotActive {
             bundle: bundle.to_owned(),
         })?;
     match &record.lane {
@@ -381,6 +385,46 @@ pub fn load_grants(
     app_root: &Path,
     node_key: &VerifyingKey,
 ) -> Result<Vec<CommandRegistrationGrant>, GrantRefusal> {
+    Ok(load_grant_history(app_root, node_key)?.live)
+}
+
+/// Every verified grant record of the store: those in force and those a
+/// tombstone withdrew. Built only from documents whose node signature
+/// verified; a document that fails verification fails the whole read, so an
+/// unsigned or forged record or tombstone is never history.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GrantHistory {
+    /// Grants not tombstoned, sorted by id.
+    pub live: Vec<CommandRegistrationGrant>,
+    /// Grants a verified tombstone withdrew, as `(grant id, grant)`.
+    pub revoked: Vec<(String, CommandRegistrationGrant)>,
+}
+
+impl GrantHistory {
+    /// Whether any verified record, live or revoked, names `bundle`.
+    pub fn names_bundle(&self, bundle: &str) -> bool {
+        self.live.iter().any(|grant| grant.bundle == bundle)
+            || self.revoked.iter().any(|(_, grant)| grant.bundle == bundle)
+    }
+
+    /// Ids of the revoked grants made for `bundle`, sorted.
+    pub fn revoked_ids_for(&self, bundle: &str) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .revoked
+            .iter()
+            .filter(|(_, grant)| grant.bundle == bundle)
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+}
+
+/// [`load_grants`] with the withdrawn grants kept as history.
+pub fn load_grant_history(
+    app_root: &Path,
+    node_key: &VerifyingKey,
+) -> Result<GrantHistory, GrantRefusal> {
     let root = grants_dir(app_root);
     let invalid = |path: &Path, reason: String| GrantRefusal::RecordInvalid {
         path: path.display().to_string(),
@@ -466,11 +510,12 @@ pub fn load_grants(
         }
     }
     grants.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(grants
-        .into_iter()
-        .filter(|(id, _)| !revoked.contains(id))
-        .map(|(_, grant)| grant)
-        .collect())
+    let (withdrawn, live): (Vec<_>, Vec<_>) =
+        grants.into_iter().partition(|(id, _)| revoked.contains(id));
+    Ok(GrantHistory {
+        live: live.into_iter().map(|(_, grant)| grant).collect(),
+        revoked: withdrawn,
+    })
 }
 
 // ── Writing the store ───────────────────────────────────────────────
@@ -631,6 +676,45 @@ mod tests {
         write_grant(root.path(), &node, &g).unwrap();
         let loaded = load_grants(root.path(), &node.verifying_key()).unwrap();
         assert_eq!(loaded, vec![g]);
+    }
+
+    #[test]
+    fn history_keeps_a_revoked_grant_and_names_its_bundle() {
+        let node = key(9);
+        let root = tempfile::TempDir::new().unwrap();
+        let g = grant("tools", 'a', &["cap.a"], '1');
+        let id = write_grant(root.path(), &node, &g).unwrap();
+        revoke_grant(
+            root.path(),
+            &node,
+            &id,
+            &fp('9'),
+            "withdrawn",
+            "2026-12-01T00:00:00Z",
+        )
+        .unwrap();
+        let history = load_grant_history(root.path(), &node.verifying_key()).unwrap();
+        assert!(history.live.is_empty());
+        assert!(history.names_bundle("tools") && !history.names_bundle("other"));
+        assert_eq!(history.revoked_ids_for("tools"), vec![id]);
+    }
+
+    #[test]
+    fn an_unsigned_tombstone_fails_the_history_read() {
+        let node = key(9);
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = grants_dir(root.path()).join(REVOKED_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "e".repeat(64);
+        std::fs::write(
+            dir.join(format!("{id}.json")),
+            format!(
+                "{{\"schema_version\":1,\"grant_id\":\"{id}\",\"revoked_at\":\"t\",\"revoked_by\":\"{}\",\"reason\":\"x\"}}",
+                fp('9')
+            ),
+        )
+        .unwrap();
+        assert!(load_grant_history(root.path(), &node.verifying_key()).is_err());
     }
 
     #[test]

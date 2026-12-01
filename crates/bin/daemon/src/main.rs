@@ -5288,6 +5288,15 @@ async fn run(
                 scoped_producer_processes: Arc::new(Default::default()),
                 qualification_workspace_custody: Arc::new(Default::default()),
             };
+            // Commands the startup load left out because their grant was
+            // revoked or is void are recorded in the audit chain now that
+            // there is a state store to append to.
+            let excluded = ryeos_app::node_config::loader::take_last_load_exclusions();
+            if let Err(error) =
+                ryeos_app::command_registry_swap::append_exclusion_event(&app_state, &excluded)
+            {
+                tracing::warn!(error = %format!("{error:#}"), "could not audit the commands the startup load left out");
+            }
             #[cfg(feature = "scheduling")]
             if let Some((_, _, scheduler_service)) = &scheduler_runtime {
                 app_state.install_scheduler_participant(scheduler_service.clone()
