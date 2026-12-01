@@ -42,7 +42,7 @@ pub fn write_thread_meta(
     identity: &NodeIdentity,
 ) -> Result<()> {
     let thread_dir = project_root
-        .join(".ai")
+        .join(".ryeos")
         .join("state")
         .join("threads")
         .join(thread_id);

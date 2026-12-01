@@ -1127,7 +1127,7 @@ mod tests {
             .nth(3)
             .expect("ryeos-app lives below the repository root");
         let activation_path = repository
-            .join("bundles/environment-qualification/.ai/config/development/ryeos/producer-python-activation.yaml");
+            .join("bundles/environment-qualification/.ryeos/config/development/ryeos/producer-python-activation.yaml");
         let activation_value: Value =
             serde_yaml::from_str(&lillux::signature::strip_signature_lines(
                 &std::fs::read_to_string(&activation_path).expect("read shipped activation"),
@@ -1149,7 +1149,7 @@ mod tests {
         );
 
         let consumer_path = repository.join(
-            "bundles/environment-qualification/.ai/tools/ryeos/environments/qualification/native-authoring/verify.py",
+            "bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification/native-authoring/verify.py",
         );
         let consumer = std::fs::read_to_string(consumer_path).expect("read shipped consumer");
         assert!(consumer.contains("#     - id: producer-python\n"));
@@ -1167,7 +1167,7 @@ mod tests {
         let policy_table = ryeos_node_runtime::node_policy::NodePolicyTable::new();
         for worker_profile in ["qwen3-0.6b-cpu-4096", "qwen3-0.6b-cpu-2048"] {
             let activation_path = repository
-                .join("bundles/local-inference/.ai/config/ryeos-runtime")
+                .join("bundles/local-inference/.ryeos/config/ryeos-runtime")
                 .join(format!("{worker_profile}-activation.yaml"));
             let activation_value: Value =
                 serde_yaml::from_str(&lillux::signature::strip_signature_lines(
@@ -1177,7 +1177,7 @@ mod tests {
             let activation =
                 ManagedExternalContentActivation::from_value(&activation_value).unwrap();
             let worker_path = repository
-                .join("bundles/local-inference/.ai/workers/local-inference")
+                .join("bundles/local-inference/.ryeos/workers/local-inference")
                 .join(format!("{worker_profile}.yaml"));
             let worker: Value = serde_yaml::from_str(&lillux::signature::strip_signature_lines(
                 &std::fs::read_to_string(&worker_path).unwrap(),
@@ -1189,7 +1189,7 @@ mod tests {
             {
                 let node_profile = "standard";
                 let profile_path = repository
-                    .join("bundles/.ai/node/init/profiles")
+                    .join("bundles/.ryeos/node/init/profiles")
                     .join(format!("{node_profile}.yaml"));
                 let profile: ryeos_node_runtime::node_policy::generation::NodeInitProfile =
                     serde_yaml::from_str(&lillux::signature::strip_signature_lines(

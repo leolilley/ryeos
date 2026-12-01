@@ -13,7 +13,7 @@ const VIEW_REF: &str = "view:ryeos/surfaces/list";
 
 fn authored(relative: &str) -> Value {
     let path = ryeos_engine::test_support::workspace_root()
-        .join("bundles/ryeos-ui/.ai")
+        .join("bundles/ryeos-ui/.ryeos")
         .join(relative);
     serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }

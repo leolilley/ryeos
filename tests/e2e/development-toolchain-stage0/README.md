@@ -25,7 +25,7 @@ The adjacent `test-ownership.sh`, `test-runtime.sh` and `test-artifact.sh` own
 focused source and artifact qualification. The ownership test proves that only
 the external acquisition entry contains network transport and that the
 publisher calls the Tool-adjacent offline producer. The other tests call the canonical runtime verifier at
-`.ai/tools/ryeos/development/stage0-platform-production/lib/runtime.sh` and the
+`.ryeos/tools/ryeos/development/stage0-platform-production/lib/runtime.sh` and the
 bootstrap-artifact verifier in that same library. Tests live here; reusable
 verification behavior does not.
 
@@ -39,7 +39,7 @@ python3 tests/e2e/development-toolchain-stage0/test-bootstrap.py
 ```
 
 The bootstrap entry and usage belong to the Stage-0 tooling and the existing
-`.ai/knowledge/ryeos/development/source-local-bundle-development.md` reference,
+`.ryeos/knowledge/ryeos/development/source-local-bundle-development.md` reference,
 not a separate release-script workflow.
 
 `test-artifact.sh` requires two independently produced archive/checksum pairs.
