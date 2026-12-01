@@ -271,6 +271,7 @@ pub(super) fn probe() -> Result<(), String> {
                 launch_failure: None,
                 applied_launch: None,
                 observed_applied_launch: None,
+                observed_launch_failure: None,
                 mount_preparation: None,
                 termination_requested: false,
             })
@@ -354,6 +355,7 @@ fn bounded_probe_child(operation: impl FnOnce() -> Result<(), String>) -> Result
             launch_failure: None,
             applied_launch: None,
             observed_applied_launch: None,
+            observed_launch_failure: None,
             mount_preparation: None,
             termination_requested: false,
         })
