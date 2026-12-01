@@ -411,15 +411,11 @@ impl LocalSetupClient {
         }
         self.post(
             "/execute",
-            &serde_json::json!({
-                "item_ref": validation.r#ref.as_str(),
-                "ref_bindings": {},
-                "product_selections": [],
-                "parameters": {
-                    "provider_id": projection.provider_id.as_str(),
-                    "model": model,
-                }
-            }),
+            &provider_validation_request(
+                validation.r#ref.as_str(),
+                projection.provider_id.as_str(),
+                model,
+            ),
         )
         .await
     }
@@ -454,6 +450,29 @@ impl LocalSetupClient {
         drop(body);
         result
     }
+}
+
+/// The `/execute` body that runs a provider's validation service. The daemon
+/// refuses a body without `execution_policy` while reading it, before the
+/// call is routed or authorised, so the policy is part of the body: the
+/// validation reads the provider's records and runs outside any project.
+fn provider_validation_request(
+    validation_ref: &str,
+    provider_id: &str,
+    model: Option<&str>,
+) -> Value {
+    serde_json::json!({
+        "item_ref": validation_ref,
+        "ref_bindings": {},
+        "product_selections": [],
+        "parameters": {
+            "provider_id": provider_id,
+            "model": model,
+        },
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    })
 }
 
 #[cfg(test)]
@@ -630,5 +649,31 @@ extra:
             build_setup_route_plan(&projection, &projection.models[0], None, &BTreeMap::new())
                 .unwrap_err();
         assert!(error.contains("context_window"), "{error}");
+    }
+
+    #[test]
+    fn the_provider_validation_request_is_a_body_the_daemon_accepts() {
+        let body = provider_validation_request(
+            SUPPORTED_PROVIDER_VALIDATION_REF,
+            "anthropic",
+            Some("claude-sonnet-4-5-20250929"),
+        );
+        // The daemon's own request type, with its unknown-field refusal: a
+        // body that omits `execution_policy` or names a field it does not
+        // know fails here, not on a first run.
+        let request: ryeos_api::routes::response_modes::execute_mode::ExecuteRequest =
+            serde_json::from_value(body).expect("the daemon reads the validation request");
+        assert_eq!(request.item_ref, SUPPORTED_PROVIDER_VALIDATION_REF);
+        assert_eq!(request.parameters["provider_id"], "anthropic");
+        assert_eq!(
+            request.execution_policy.response,
+            ryeos_app::execution_policy::ExecutionResponse::Wait
+        );
+        let without_model =
+            provider_validation_request(SUPPORTED_PROVIDER_VALIDATION_REF, "anthropic", None);
+        serde_json::from_value::<ryeos_api::routes::response_modes::execute_mode::ExecuteRequest>(
+            without_model,
+        )
+        .expect("a validation without a model is also readable");
     }
 }
