@@ -1140,19 +1140,54 @@ jobs:
         # also places TMPDIR on a loop-mounted volume.
         run: ./scripts/ci/prepare-runner.sh --free-more
 
+      # A slow transfer from the artifact store on one runner once took 35 min;
+      # each download gets 10 min and one fresh attempt.
       - name: Download the refreshed bundle state
+        id: download1
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: bundle-state-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-state
+
+      - name: Download the refreshed bundle state (second attempt)
+        if: ${{ steps.download1.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: bundle-state-${{ github.sha }}
           path: ${{ runner.temp }}/bundle-state
 
       - name: Download this shard's test archive
+        id: download2
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-archive-${{ github.sha }}-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download this shard's test archive (second attempt)
+        if: ${{ steps.download2.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-archive-${{ github.sha }}-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/test-archive
 
       - name: Download the shared executables beside it
+        id: download3
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: workspace-test-extras-${{ github.sha }}
+          path: ${{ runner.temp }}/test-archive
+
+      - name: Download the shared executables beside it (second attempt)
+        if: ${{ steps.download3.outcome != 'success' }}
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: workspace-test-extras-${{ github.sha }}
