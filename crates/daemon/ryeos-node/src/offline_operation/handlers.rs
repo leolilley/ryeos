@@ -2762,7 +2762,7 @@ mod tests {
         std::fs::create_dir_all(&imports).unwrap();
         let body: Value = serde_yaml::from_str(&format!(
             r#"
-schema: 2
+schema: {}
 roots: {{}}
 declared_roots:
   release-imports:
@@ -2777,6 +2777,7 @@ limits:
 managed_activation:
   enabled: false
 "#,
+            ryeos_node_runtime::node_policy::sections::external_content::EXTERNAL_CONTENT_POLICY_SCHEMA,
             imports.display()
         ))
         .unwrap();

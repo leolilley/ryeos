@@ -295,7 +295,7 @@ fn lane_requirement_guard(
     laned: bool,
 ) -> Result<()> {
     use ryeos_bundle::requirements::{
-        Installed, Registered, refuse_native_requiring_laned, refuse_unmet_requirements,
+        Installed, Registered, refuse_native_requiring_laned, refuse_unmet_bundle_requirements,
     };
     let staged = ryeos_bundle::manifest::load_verified_manifest(
         &staging.join(ryeos_engine::AI_DIR),
@@ -365,7 +365,7 @@ fn lane_requirement_guard(
     // at a satisfying version. The kinds were judged at the pull against the
     // running node; an install does not judge them again.
     if laned {
-        refuse_unmet_requirements(&staged, &installed, &|_| true).map_err(|refusal| {
+        refuse_unmet_bundle_requirements(&staged, &installed).map_err(|refusal| {
             anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
                 refusal.code(),
                 409,

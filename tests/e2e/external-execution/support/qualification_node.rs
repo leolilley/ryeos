@@ -371,7 +371,7 @@ fn install_bundle_engine(
         },
     };
     let import_policy = ExternalContentImportPolicyRecord {
-        schema: 2,
+        schema: ryeos_node_runtime::node_policy::sections::external_content::EXTERNAL_CONTENT_POLICY_SCHEMA,
         roots,
         declared_roots: std::collections::BTreeMap::new(),
         limits: ExternalContentImportLimits {
