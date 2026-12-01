@@ -1331,6 +1331,7 @@ impl CompiledResponseMode for CompiledExecuteMode {
             accepted,
             ctx.launch_timings,
             ctx.publication,
+            None,
         )
         .await;
         let mut outcome = floor_admission(floor.as_deref(), admitted)?;
@@ -1432,8 +1433,22 @@ pub(crate) async fn admit_execution(
         accepted_ingress,
         launch_timings,
         None,
+        None,
     )
     .await
+}
+
+/// Admit one `/execute/stream` request whose target is another site. The
+/// admission is exactly `POST /execute`'s; only its forward runs as a streamed
+/// forward, sending the caller's frames to `sink`. The outcome is the body
+/// `POST /execute` returns for the same forward.
+pub(crate) async fn admit_remote_stream_execution(
+    request: ExecuteRequest,
+    principal: crate::handler_context::HandlerContext,
+    state: ryeos_app::state::AppState,
+    sink: crate::remote::forward::RemoteStreamSink,
+) -> Result<AdmissionOutcome, RouteDispatchError> {
+    admit_execution_with_publication(request, principal, state, false, None, None, Some(sink)).await
 }
 
 async fn admit_execution_with_publication(
@@ -1443,6 +1458,7 @@ async fn admit_execution_with_publication(
     accepted_ingress: bool,
     launch_timings: Option<ryeos_app::launch_stage_timings::LaunchStageTimings>,
     publication: Option<Arc<ryeos_executor::SelectedApplicationPublication>>,
+    remote_stream: Option<crate::remote::forward::RemoteStreamSink>,
 ) -> Result<AdmissionOutcome, RouteDispatchError> {
     principal
         .require_verified()
@@ -2471,15 +2487,42 @@ async fn admit_execution_with_publication(
                 remote_ignore: &remote_ignore,
                 call: None,
             };
-            let forwarded =
-                crate::remote::forward::execute_unary_forward(&state_arc, &client, forward_req)
-                    .await;
+            let forwarded = match remote_stream {
+                None => {
+                    crate::remote::forward::execute_unary_forward(&state_arc, &client, forward_req)
+                        .await
+                }
+                Some(sink) => {
+                    crate::remote::forward::execute_streaming_forward(
+                        &state_arc,
+                        &client,
+                        forward_req,
+                        sink,
+                    )
+                    .await
+                }
+            };
             match forwarded {
                 Ok(result) => {
                     // The remote executed successfully and pull-back
                     // completed. Return the remote result in the normal
                     // /execute response shape.
                     return Ok(result.remote_result.into());
+                }
+                Err(crate::remote::forward::RemoteForwardError::StreamLost { job_id, detail }) => {
+                    return Ok((
+                        StatusCode::BAD_GATEWAY,
+                        json!({
+                            "code": crate::remote::stream_relay::LOST,
+                            "error": format!(
+                                "the destination stopped before the run's terminal event: {detail}"
+                            ),
+                            "job_id": job_id,
+                            "target_site_id": plan.target_site_id,
+                            "retryable": true,
+                        }),
+                    )
+                        .into());
                 }
                 Err(e) => {
                     let dispatch_err = map_forward_error_to_dispatch(&e, &plan.target_site_id);
@@ -2929,6 +2972,18 @@ fn map_forward_error_to_dispatch(
                 detail: format!(
                     "remote result snapshot '{result}' is not a descendant of pushed snapshot '{pushed}'"
                 ),
+            }
+        }
+        RemoteForwardError::StreamPullUnattested => {
+            ryeos_executor::dispatch_error::DispatchError::TargetSiteUnsupported {
+                target_site_id: target_site_id.to_string(),
+                reason: format!("[{}] {e}", e.code()),
+            }
+        }
+        RemoteForwardError::StreamLost { .. } => {
+            ryeos_executor::dispatch_error::DispatchError::TargetSiteForwardBadGateway {
+                target_site_id: target_site_id.to_string(),
+                detail: format!("[{}] {e}", e.code()),
             }
         }
     }

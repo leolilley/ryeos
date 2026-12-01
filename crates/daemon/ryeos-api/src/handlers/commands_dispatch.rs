@@ -73,6 +73,7 @@ pub async fn handle(
     }
     let compiled = ryeos_app::command_invocation::compile_command_invocation(
         &matched.command, &matched.tail, &req.arguments, project, project,
+        Some(state.threads.site_id()),
         |source| {
             // Literal structured input is portable. File/stdin acquisition
             // belongs to the caller, never to the daemon's filesystem.

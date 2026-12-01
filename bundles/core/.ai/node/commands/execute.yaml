@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T23:12:59Z:962bf71284fb373818d43e1cd5c4fc0ccdbadb6dec1e3449819f7806445d03dd:4SPetLnM+mAo/NN2c4glJH4WQv2ckiOTEM0ljb5pJKRXCg3a7lsJvFO6sktVIrBdcxBUboPF2umkhoNM57NnDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T02:01:48Z:c27a9c5abc7f3143c2480c98f77b8dfd7af6c322426e2d2cc6bc968c6f803f0e:MKQDBVlcy02Wln/kUWBbKPb1c93f1GwtvMdgxe2rsulesY+2iRF4btGZg+mhK3khsGtcHNrWUf5Pxwzw7oEjBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - execute
 description: "Execute an item (tool, directive, service, graph). On a terminal, streams the live execution log then prints the final result; --no-stream/--json print only the buffered JSON result (also the default when piped), and --stream forces streaming even when piped."
@@ -69,3 +69,6 @@ control_flags:
 - flag: product-selections
   help: "Select exact product witnesses with a typed JSON list targeting the root or named content dependencies"
   binding: product_selections
+- flag: site
+  help: "Run on another node's site (a configured remote's site id); projectless runs only, with --no-project. Naming this node's own site runs here"
+  binding: target_site

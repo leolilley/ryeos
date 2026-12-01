@@ -473,6 +473,12 @@ impl RemoteClient {
         &self.base_url
     }
 
+    /// The remote's principal id: the audience every request to it is
+    /// signed for.
+    pub fn audience(&self) -> &str {
+        &self.audience
+    }
+
     /// Build a client from a named remote config + app state.
     ///
     /// Looks up `remote_name` among the node-signed remote pins. A project
@@ -1867,10 +1873,8 @@ impl RemoteClient {
     /// which needs to forward the `call` block that the basic `execute()`
     /// method does not support.
     ///
-    /// Used by the shared unary forward helper. Note: `target_site_id`
-    /// is intentionally **not** forwarded to prevent forwarding loops —
-    /// if site A forwards to site B, B should execute locally, not
-    /// attempt to forward again.
+    /// Used by the shared unary forward helper. The body is
+    /// [`Self::forward_execute_body`], which never carries a target site.
     pub async fn execute_with_options(
         &self,
         item_ref: &str,
@@ -1881,6 +1885,85 @@ impl RemoteClient {
         execution_policy: &ryeos_app::execution_policy::ExecutionPolicy,
         expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
     ) -> Result<RemoteExecuteResponse> {
+        let body = Self::forward_execute_body(
+            item_ref,
+            ref_bindings,
+            project_path,
+            parameters,
+            call,
+            execution_policy,
+            expected_owner,
+        )?;
+        let (body, request_digest) = self
+            .signed_post_serializable_with_request_digest(
+                "/execute",
+                &body,
+                DEFAULT_JSON_RESPONSE_MAX_BYTES,
+            )
+            .await?;
+        Ok(RemoteExecuteResponse {
+            body,
+            request_digest,
+        })
+    }
+
+    /// POST `/execute/launch` for the accepted execute step of a streamed
+    /// forward. The body is [`Self::forward_execute_body`] with the
+    /// caller-retained `launch_id`; the destination signs its accepted
+    /// envelope (launch id and thread id) for this exact request, and the
+    /// envelope is checked to echo `launch_id` and name a valid thread.
+    pub async fn execute_accepted_attested(
+        &self,
+        item_ref: &str,
+        ref_bindings: &BTreeMap<String, String>,
+        project_path: Option<&str>,
+        parameters: &Value,
+        call: Option<&ryeos_engine::method_call::MethodCall>,
+        execution_policy: &ryeos_app::execution_policy::ExecutionPolicy,
+        launch_id: &str,
+        expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
+    ) -> Result<RemoteExecuteResponse> {
+        let path = remote_execute_path(&execution_policy.response, Some(launch_id))?;
+        let mut body = Self::forward_execute_body(
+            item_ref,
+            ref_bindings,
+            project_path,
+            parameters,
+            call,
+            execution_policy,
+            expected_owner,
+        )?;
+        body["launch_id"] = Value::String(launch_id.to_owned());
+        let (body, request_digest) = self
+            .signed_post_serializable_with_request_digest(
+                path,
+                &body,
+                DEFAULT_JSON_RESPONSE_MAX_BYTES,
+            )
+            .await?;
+        validate_remote_execute_response(&body, Some(launch_id))?;
+        Ok(RemoteExecuteResponse {
+            body,
+            request_digest,
+        })
+    }
+
+    /// The execute body a forward presents to its destination.
+    ///
+    /// It never carries a target site: the destination runs the item as its
+    /// own local launch, so site A forwarding to site B never makes B forward
+    /// again, and a native-runtime item never reaches the destination's
+    /// dispatch with a foreign site. The destination signs its result for
+    /// this exact request (`attest_result`).
+    pub(crate) fn forward_execute_body(
+        item_ref: &str,
+        ref_bindings: &BTreeMap<String, String>,
+        project_path: Option<&str>,
+        parameters: &Value,
+        call: Option<&ryeos_engine::method_call::MethodCall>,
+        execution_policy: &ryeos_app::execution_policy::ExecutionPolicy,
+        expected_owner: Option<&ryeos_state::principal_id::PrincipalId>,
+    ) -> Result<Value> {
         let mut body = Self::with_expected_owner(
             serde_json::json!({
                 "item_ref": item_ref,
@@ -1899,17 +1982,7 @@ impl RemoteClient {
             body["call"] = serde_json::to_value(call)
                 .map_err(|e| anyhow::anyhow!("failed to serialize call block: {e}"))?;
         }
-        let (body, request_digest) = self
-            .signed_post_serializable_with_request_digest(
-                "/execute",
-                &body,
-                DEFAULT_JSON_RESPONSE_MAX_BYTES,
-            )
-            .await?;
-        Ok(RemoteExecuteResponse {
-            body,
-            request_digest,
-        })
+        Ok(body)
     }
 
     /// POST /authorize-key (authenticated).

@@ -1,0 +1,17 @@
+# ryeos:signed:2026-12-01T02:01:48Z:e6799caf63ec3637af55947c01beff623a0c5af1a58091719ed20dc5c67e8a55:b0KOLCbs9rDHUyRAcwc9KbgR5A1MsPpK5/AbcqWBYIh2yBXEq39+aI/KrhA+Hs1nYMwsJMoOFi9FvScxByaxBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: remote/stream-relay
+path: /remote/stream-relay
+methods:
+  - POST
+auth: ryeos_signed
+request:
+  body: json
+limits:
+  body_bytes_max: 16384
+  timeout_ms: 0
+  concurrent_max: 32
+response:
+  mode: event_stream
+  source: remote_stream_relay
+  source_config:
+    keep_alive_secs: 15

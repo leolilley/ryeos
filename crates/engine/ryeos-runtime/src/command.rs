@@ -386,6 +386,9 @@ pub enum ControlFlagBinding {
     /// product selector control field. Semantic validation remains at the
     /// execution admission boundary.
     ProductSelections,
+    /// Takes a site id → the execution policy targets that site. Naming the
+    /// node's own site is a local run.
+    TargetSite,
 }
 
 impl ControlFlagBinding {
@@ -399,6 +402,7 @@ impl ControlFlagBinding {
                 | Self::RefBinding
                 | Self::ProductSelections
                 | Self::ProjectSnapshot
+                | Self::TargetSite
         )
     }
 }

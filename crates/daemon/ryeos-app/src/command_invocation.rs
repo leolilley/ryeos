@@ -91,6 +91,9 @@ pub struct CommandInvocationControls {
     pub state_root: Option<String>,
     pub ref_bindings: BTreeMap<String, String>,
     pub product_selections: Option<Value>,
+    /// The site to run on (`--site`); `None` runs here. A site naming the
+    /// compiling node's own site is normalised to `None` at compile.
+    pub target_site: Option<String>,
 }
 
 /// A compiled command is caller intent, never admitted authority. Both terminal
@@ -115,6 +118,7 @@ pub fn compile_command_invocation(
     arguments: &Value,
     default_project: Option<&Path>,
     caller_cwd: Option<&Path>,
+    local_site_id: Option<&str>,
     load_input: impl Fn(&str) -> Result<Value, String>,
 ) -> Result<CompiledCommandInvocation, CommandProjectPolicyError> {
     use CommandProjectPolicyError::Invalid;
@@ -132,6 +136,9 @@ pub fn compile_command_invocation(
     }
     let control_flags = control_flags_with_implicit_json(command);
     let mut controls = strip_declared_control_flags(&mut tail, &control_flags).map_err(Invalid)?;
+    if local_site_id.is_some() && controls.target_site.as_deref() == local_site_id {
+        controls.target_site = None;
+    }
     let mut overlay = arguments.clone();
     let direct_execute = matches!(
         command.dispatch,
@@ -319,6 +326,20 @@ pub fn compile_command_invocation(
                 .into(),
         ));
     }
+    if controls.target_site.is_some() && project_path.is_some() {
+        return Err(Invalid(
+            "--site runs projectless only (add --no-project): a project-bound run on another \
+             site needs a pinned project without the node-local project environment overlay, \
+             which no command flag selects"
+                .into(),
+        ));
+    }
+    if controls.target_site.is_some() && controls.async_launch {
+        return Err(Invalid(
+            "--site cannot be combined with --async: a run on another site waits for its result"
+                .into(),
+        ));
+    }
     if controls.pin_project_at_admission && controls.pin_current_head_at_admission {
         return Err(Invalid(
             "capture-live and current-HEAD project sources are mutually exclusive".into(),
@@ -437,6 +458,11 @@ pub fn command_execution_policy(
     }
     if controls.exclude_operator_vault {
         policy = policy.exclude_operator_vault();
+    }
+    if let Some(site_id) = &controls.target_site {
+        policy.target = crate::execution_policy::ExecutionTarget::Site {
+            site_id: site_id.clone(),
+        };
     }
     policy.validate().map_err(|e| format!("{e:#}"))?;
     Ok(policy)
@@ -598,6 +624,12 @@ pub fn strip_declared_control_flags(
                     );
                 }
                 ControlFlagBinding::StateRoot => controls.state_root = Some(value),
+                ControlFlagBinding::TargetSite => {
+                    if controls.target_site.is_some() {
+                        return Err(format!("duplicate --{name} flag"));
+                    }
+                    controls.target_site = Some(value);
+                }
                 ControlFlagBinding::ProjectSnapshot => {
                     if controls.project_snapshot.is_some() {
                         return Err(format!("duplicate --{name} flag"));
@@ -1000,6 +1032,7 @@ mod tests {
             &Value::Null,
             None,
             None,
+            None,
             |_| unreachable!(),
         )
         .unwrap();
@@ -1053,6 +1086,7 @@ mod tests {
             &Value::Null,
             None,
             None,
+            None,
             |_| unreachable!(),
         )
         .unwrap();
@@ -1068,6 +1102,7 @@ mod tests {
             &definition,
             &["worker:example/author".into()],
             &Value::Null,
+            None,
             None,
             None,
             |_| unreachable!(),
@@ -1088,6 +1123,7 @@ mod tests {
                 &definition,
                 &arguments,
                 &Value::Null,
+                None,
                 None,
                 None,
                 |_| unreachable!(),
@@ -1181,6 +1217,7 @@ mod tests {
             &input,
             None,
             None,
+            None,
             |_| panic!("no file input"),
         )
         .unwrap();
@@ -1205,6 +1242,7 @@ mod tests {
                 command,
                 &[reference.into(), "--no-project".into()],
                 &serde_json::json!({}),
+                None,
                 None,
                 None,
                 |_| panic!("no file input"),

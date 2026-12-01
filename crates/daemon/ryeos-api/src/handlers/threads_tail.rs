@@ -64,13 +64,7 @@ pub async fn handle(
     // thread and stops at its terminal. The `follow` field tells the client
     // which completion policy to apply.
     let (path, follow) = if req.thread_only {
-        let path = resolve_stream_path(
-            &state.node_config.routes,
-            THREAD_EVENTS_ROUTE_ID,
-            "thread_events",
-            "thread_id",
-            &req.thread_id,
-        )?;
+        let path = thread_stream_path(&state.node_config.routes, &req.thread_id)?;
         (path, "thread")
     } else {
         let path = resolve_stream_path(
@@ -90,6 +84,22 @@ pub async fn handle(
             "follow": follow,
         }
     }))
+}
+
+/// The path of one thread's own event stream (`follow: thread`), from the
+/// registered thread-events route. A streamed forward names the destination
+/// thread's stream with it; every node serves the same core route.
+pub(crate) fn thread_stream_path(
+    routes: &[RawRouteSpec],
+    thread_id: &str,
+) -> Result<String, HandlerError> {
+    resolve_stream_path(
+        routes,
+        THREAD_EVENTS_ROUTE_ID,
+        "thread_events",
+        "thread_id",
+        thread_id,
+    )
 }
 
 /// Look up an SSE route's path template by canonical id and fill its single

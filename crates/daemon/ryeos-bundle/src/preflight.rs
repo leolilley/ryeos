@@ -1572,6 +1572,7 @@ mod tests {
                 "state-root",
                 "ref-binding",
                 "product-selections",
+                "site",
             ]
         );
     }

@@ -1,9 +1,13 @@
-//! Shared unary remote execution helper.
+//! Shared remote execution forward.
 //!
-//! Provides a single `execute_unary_forward` function that implements the
-//! push → execute → pull/apply cycle. Used by:
+//! `execute_unary_forward` implements the push → execute → pull/apply cycle.
+//! Used by:
 //! - `remote_execute` handler (existing explicit remote execution)
 //! - `execute_mode` response mode (target-site forwarding)
+//!
+//! `execute_streaming_forward` shares its push and its pull/apply and differs
+//! only in the execute step: an accepted-mode launch whose live stream the
+//! caller opens through the relay (`remote::stream_relay`).
 //!
 //! The helper takes an already-resolved `ResolvedRemote` (from Phase 1's
 //! `resolve_remote_by_site_id`) so it doesn't duplicate remote config
@@ -253,6 +257,20 @@ pub enum RemoteForwardError {
     /// Pull phase failed unexpectedly.
     #[error("pull results failed: {0}")]
     PullFailed(String),
+    /// The destination stopped while a streamed forward waited for its
+    /// thread's terminal event. The sync job is left retryable for sync-job
+    /// recovery; nothing was pulled.
+    #[error("remote stream lost for sync job {job_id}: {detail}")]
+    StreamLost { job_id: String, detail: String },
+    /// A streamed forward whose policy asks for a result generation to pull
+    /// and apply. Its terminal facts reach this node only through an
+    /// unsigned thread read, and no unsigned terminal fact may feed a pull or
+    /// an apply; such a run goes through `POST /execute`, whose result is
+    /// signed for its request.
+    #[error(
+        "a streamed forward cannot pull and apply a result generation: its terminal facts are not signed by the destination; run it through POST /execute"
+    )]
+    StreamPullUnattested,
 }
 
 impl RemoteForwardError {
@@ -272,6 +290,8 @@ impl RemoteForwardError {
             Self::PullInvalidRemoteSnapshot { .. } => "remote_pull_invalid_snapshot",
             Self::PullUnrelatedSnapshot { .. } => "remote_pull_unrelated_snapshot",
             Self::PullFailed(_) => "remote_pull_failed",
+            Self::StreamLost { .. } => crate::remote::stream_relay::LOST,
+            Self::StreamPullUnattested => "remote_stream_pull_unattested",
         }
     }
 }
@@ -392,16 +412,392 @@ fn bind_destination_execution_policy(
     Ok(bound)
 }
 
+/// The durable coordinates and the pinned state authority of one forward
+/// operation, from its push to its end.
+struct ForwardJob {
+    job_id: String,
+    attempt_id: String,
+    authority: PinnedStateAuthority,
+}
+
+/// What the push phase established: the job, the pushed generation and the
+/// destination policy bound to exactly that generation.
+struct PushedForward {
+    job: ForwardJob,
+    push_result: PushResult,
+    destination_policy: ExecutionPolicy,
+}
+
 /// Execute a unary remote forward: push → execute → pull/apply.
 ///
 /// This is the single production implementation of the push/execute/pull
-/// pipeline. Both the explicit `remote_execute` handler and the future
-/// `execute_mode` target-site forwarding call this function.
+/// pipeline. Both the explicit `remote_execute` handler and the
+/// `execute_mode` target-site forwarding call this function; the streamed
+/// forward ([`execute_streaming_forward`]) shares its push and its pull/apply
+/// and differs only in the execute step.
 pub async fn execute_unary_forward(
     state: &std::sync::Arc<AppState>,
     client: &RemoteClient,
     req: RemoteForwardRequest<'_>,
 ) -> Result<RemoteForwardResult, RemoteForwardError> {
+    let pushed = push_forward(state, client, &req).await?;
+    let remote_result = execute_wait_step(state, client, &req, &pushed).await?;
+    finish_forward(state, client, &req, pushed, remote_result).await
+}
+
+/// How long a streamed forward waits for the destination's health answer
+/// after a dropped stream before it counts the destination as lost.
+const STREAM_HEALTH_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Where a streamed forward sends its caller's frames.
+pub struct RemoteStreamSink {
+    /// The caller's `/execute/stream` frames.
+    pub frames: tokio::sync::mpsc::UnboundedSender<ryeos_app::stream_envelope::RouteStreamEnvelope>,
+}
+
+/// Execute a streamed remote forward: the push and the pull/apply of
+/// [`execute_unary_forward`], with an accepted-mode execute between them.
+///
+/// After the destination accepts the launch, the caller receives a stream
+/// descriptor naming the destination thread's own signed event stream. This
+/// node never opens that stream itself: the caller signs each open, and the
+/// relay route co-signs and relays it (`remote::stream_relay`). When the
+/// relayed stream carries the thread's terminal event, the forward reads the
+/// thread's terminal facts and pulls and applies exactly as the unary forward
+/// does, ending with the same result.
+///
+/// A destination that stops before the terminal event ends the forward with
+/// [`RemoteForwardError::StreamLost`] and leaves the sync job retryable. A
+/// caller that disconnects drops this future, leaving the job to sync-job
+/// recovery exactly as an interrupted unary forward.
+pub async fn execute_streaming_forward(
+    state: &std::sync::Arc<AppState>,
+    client: &RemoteClient,
+    req: RemoteForwardRequest<'_>,
+    sink: RemoteStreamSink,
+) -> Result<RemoteForwardResult, RemoteForwardError> {
+    // No unsigned terminal fact may feed a pull or an apply.
+    refuse_unsigned_terminal_pull(req.execution_policy)?;
+    // The destination launch is accepted: a policy that cannot be accepted
+    // (a request-scoped run) is refused before anything is pushed.
+    let mut accepted = req.execution_policy.clone();
+    accepted.response = ryeos_app::execution_policy::ExecutionResponse::Accepted;
+    accepted
+        .validate()
+        .map_err(|error| RemoteForwardError::ExecutionPolicyInvalid {
+            message: format!("a streamed forward launches in accepted mode: {error:#}"),
+        })?;
+    let pushed = push_forward(state, client, &req).await?;
+    let thread_id = execute_accepted_step(state, client, &req, &pushed).await?;
+    let job_id = pushed.job.job_id.clone();
+    let uploaded = pushed.push_result.snapshot_hash.clone();
+
+    let stream_path = match crate::handlers::threads_tail::thread_stream_path(
+        &state.node_config.routes,
+        &thread_id,
+    ) {
+        Ok(path) => path,
+        Err(error) => {
+            let message = format!("resolve the destination thread stream path: {error}");
+            finish_sync_job_attempt_and_update_job(
+                state,
+                &pushed.job.attempt_id,
+                FinishSyncJobAttempt {
+                    state: SyncJobAttemptState::Failed,
+                    phase: "remote_streaming_failed".to_string(),
+                    error: Some(message.clone()),
+                    result: None,
+                },
+                &job_id,
+                SyncJobUpdate {
+                    state: SyncJobState::Retryable,
+                    phase: "remote_streaming_failed".to_string(),
+                    roots: None,
+                    heads: None,
+                    uploaded_hashes: vec![uploaded],
+                    fetched_hashes: Vec::new(),
+                    last_error: Some(message.clone()),
+                    result: None,
+                },
+            )?;
+            return Err(RemoteForwardError::JobLedgerFailed(message));
+        }
+    };
+
+    let (binding, mut signals) =
+        crate::remote::stream_relay::bind(crate::remote::stream_relay::NewBinding {
+            job_id: &job_id,
+            owner: req.acting_principal,
+            target_site_id: &req.remote.remote.site_id,
+            audience: client.audience(),
+            base_url: client.base_url(),
+            path: &stream_path,
+        });
+    let descriptor = crate::remote::stream_relay::StreamDescriptor {
+        job_id: job_id.clone(),
+        target_site_id: req.remote.remote.site_id.clone(),
+        audience: client.audience().to_owned(),
+        thread_id: thread_id.clone(),
+        transport: "sse".to_owned(),
+        method: "GET".to_owned(),
+        path: stream_path,
+        follow: "thread".to_owned(),
+        after: None,
+        relay_path: crate::remote::stream_relay::RELAY_PATH.to_owned(),
+    };
+    // A caller that is gone drops this future at its next await; nothing
+    // here keeps reading for it.
+    let _ = sink.frames.send(descriptor.envelope());
+
+    let lost = loop {
+        match signals.recv().await {
+            Some(crate::remote::stream_relay::RelaySignal::Terminal) => break None,
+            Some(crate::remote::stream_relay::RelaySignal::Dropped) => {
+                // A drop alone is the caller's to resume. Only a destination
+                // that no longer answers ends the forward.
+                match tokio::time::timeout(STREAM_HEALTH_PROBE_TIMEOUT, client.get_health()).await {
+                    Ok(Ok(_)) => continue,
+                    Ok(Err(error)) => break Some(format!("{error:#}")),
+                    Err(_) => break Some("the destination did not answer its health probe".into()),
+                }
+            }
+            Some(crate::remote::stream_relay::RelaySignal::Unreachable(detail)) => {
+                break Some(detail);
+            }
+            None => break Some("the stream binding ended".to_owned()),
+        }
+    };
+    drop(binding);
+    if let Some(detail) = lost {
+        return Err(stream_lost(state, &pushed, detail));
+    }
+
+    // The terminal event arrived through the caller's own signed stream; the
+    // thread's terminal facts are read once, under the forward's authority,
+    // as the pull that follows reads its objects.
+    let thread = match client.threads_get(&thread_id).await {
+        Ok(thread) => thread,
+        Err(error) => {
+            return Err(stream_lost(
+                state,
+                &pushed,
+                format!("read the destination thread's terminal facts: {error:#}"),
+            ));
+        }
+    };
+    let remote_result = terminal_envelope_from_thread_read(&thread_id, &thread)
+        .map_err(|detail| stream_lost(state, &pushed, detail))?;
+    // The thread read is unsigned: it may settle a run that pulls nothing
+    // and serve as display data, never feed a pull or an apply.
+    if let Err(error) = refuse_unsigned_terminal_pull(&pushed.destination_policy) {
+        let message = error.to_string();
+        finish_sync_job_attempt_and_update_job(
+            state,
+            &pushed.job.attempt_id,
+            FinishSyncJobAttempt {
+                state: SyncJobAttemptState::Failed,
+                phase: "remote_stream_pull_unattested".to_string(),
+                error: Some(message.clone()),
+                result: None,
+            },
+            &pushed.job.job_id,
+            SyncJobUpdate {
+                state: SyncJobState::Failed,
+                phase: "remote_stream_pull_unattested".to_string(),
+                roots: None,
+                heads: None,
+                uploaded_hashes: vec![pushed.push_result.snapshot_hash.clone()],
+                fetched_hashes: Vec::new(),
+                last_error: Some(message),
+                result: None,
+            },
+        )?;
+        return Err(error);
+    }
+    finish_forward(state, client, &req, pushed, remote_result).await
+}
+
+/// Refuse a streamed forward whose policy asks for a result generation to
+/// pull and apply: its terminal facts would come from an unsigned read.
+fn refuse_unsigned_terminal_pull(policy: &ExecutionPolicy) -> Result<(), RemoteForwardError> {
+    if requests_terminal_project_generation(policy) {
+        return Err(RemoteForwardError::StreamPullUnattested);
+    }
+    Ok(())
+}
+
+/// Settle a streamed forward whose destination stopped: the attempt fails and
+/// the job is left retryable, the state sync-job recovery picks up.
+fn stream_lost(
+    state: &std::sync::Arc<AppState>,
+    pushed: &PushedForward,
+    detail: String,
+) -> RemoteForwardError {
+    let job_id = pushed.job.job_id.clone();
+    let message = format!("{}: {detail}", crate::remote::stream_relay::LOST);
+    if let Err(error) = finish_sync_job_attempt_and_update_job(
+        state,
+        &pushed.job.attempt_id,
+        FinishSyncJobAttempt {
+            state: SyncJobAttemptState::Failed,
+            phase: "remote_stream_lost".to_string(),
+            error: Some(message.clone()),
+            result: None,
+        },
+        &job_id,
+        SyncJobUpdate {
+            state: SyncJobState::Retryable,
+            phase: "remote_stream_lost".to_string(),
+            roots: None,
+            heads: None,
+            uploaded_hashes: vec![pushed.push_result.snapshot_hash.clone()],
+            fetched_hashes: Vec::new(),
+            last_error: Some(message),
+            result: None,
+        },
+    ) {
+        return error;
+    }
+    RemoteForwardError::StreamLost { job_id, detail }
+}
+
+/// The destination's terminal envelope, in the shape a wait-mode `/execute`
+/// returns (`thread`, `result`, `result_project_snapshot_hash`), from its
+/// thread read. The read must answer for the launched thread.
+fn terminal_envelope_from_thread_read(thread_id: &str, read: &Value) -> Result<Value, String> {
+    let thread = read
+        .get("thread")
+        .filter(|thread| thread.is_object())
+        .ok_or_else(|| "the destination thread read omitted the thread".to_owned())?;
+    if thread.get("thread_id").and_then(Value::as_str) != Some(thread_id) {
+        return Err("the destination thread read answered for another thread".to_owned());
+    }
+    Ok(serde_json::json!({
+        "thread": thread,
+        "result": read.get("result").cloned().unwrap_or(Value::Null),
+        "result_project_snapshot_hash": thread
+            .get("result_project_snapshot_hash")
+            .cloned()
+            .unwrap_or(Value::Null),
+    }))
+}
+
+/// The streamed execute step: one accepted `/execute/launch` whose signed
+/// envelope (launch id and thread id) is verified before the thread id is
+/// used. Returns the destination thread id.
+async fn execute_accepted_step(
+    state: &std::sync::Arc<AppState>,
+    client: &RemoteClient,
+    req: &RemoteForwardRequest<'_>,
+    pushed: &PushedForward,
+) -> Result<String, RemoteForwardError> {
+    let PushedForward {
+        job: ForwardJob {
+            job_id, attempt_id, ..
+        },
+        push_result,
+        destination_policy,
+    } = pushed;
+    let fail = |phase: &str, message: &str| {
+        finish_sync_job_attempt_and_update_job(
+            state,
+            attempt_id,
+            FinishSyncJobAttempt {
+                state: SyncJobAttemptState::Failed,
+                phase: phase.to_string(),
+                error: Some(message.to_owned()),
+                result: None,
+            },
+            job_id,
+            SyncJobUpdate {
+                state: SyncJobState::Failed,
+                phase: phase.to_string(),
+                roots: None,
+                heads: None,
+                uploaded_hashes: vec![push_result.snapshot_hash.clone()],
+                fetched_hashes: Vec::new(),
+                last_error: Some(message.to_owned()),
+                result: None,
+            },
+        )
+    };
+
+    let mut accepted_policy = destination_policy.clone();
+    accepted_policy.response = ryeos_app::execution_policy::ExecutionResponse::Accepted;
+    if let Err(error) = accepted_policy.validate() {
+        let message = format!("accepted destination policy is invalid: {error:#}");
+        fail("remote_execute_failed", &message)?;
+        return Err(RemoteForwardError::ExecutionPolicyInvalid { message });
+    }
+    let launch_id = format!("L-{}", uuid::Uuid::new_v4().simple());
+    let response = match client
+        .execute_accepted_attested(
+            req.item_ref,
+            req.ref_bindings,
+            (!matches!(
+                &accepted_policy.project,
+                ryeos_app::execution_policy::ProjectExecutionPolicy::Projectless
+            ))
+            .then_some(req.remote_project_path),
+            &req.parameters,
+            req.call,
+            &accepted_policy,
+            &launch_id,
+            req.remote_owner,
+        )
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            let message = format!("{error:#}");
+            fail("remote_execute_failed", &message)?;
+            return Err(RemoteForwardError::ExecuteFailed(message));
+        }
+    };
+    if let Err(error) = verify_remote_result(
+        req.remote,
+        &response.body,
+        &response.request_digest,
+        req.item_ref,
+    ) {
+        fail("remote_result_unverified", &error.to_string())?;
+        return Err(error);
+    }
+    let thread_id = response
+        .body
+        .get("thread_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            RemoteForwardError::ExecuteFailed("accepted launch omitted its thread id".to_owned())
+        })?;
+    update_sync_job(
+        state,
+        job_id,
+        SyncJobUpdate {
+            state: SyncJobState::Running,
+            phase: "remote_streaming".to_string(),
+            roots: Some(vec![push_result.snapshot_hash.clone()]),
+            heads: None,
+            uploaded_hashes: vec![push_result.snapshot_hash.clone()],
+            fetched_hashes: Vec::new(),
+            last_error: None,
+            result: Some(serde_json::json!({
+                "launch_id": launch_id,
+                "thread_id": thread_id,
+            })),
+        },
+    )?;
+    Ok(thread_id)
+}
+
+/// Validate the forward, open its sync job and push the project generation
+/// the destination executes.
+async fn push_forward(
+    state: &std::sync::Arc<AppState>,
+    client: &RemoteClient,
+    req: &RemoteForwardRequest<'_>,
+) -> Result<PushedForward, RemoteForwardError> {
     validate_forward_policy_authority(req.execution_policy, req.source_snapshot_hash)?;
 
     // Capture one descriptor-bound state authority for the complete
@@ -613,6 +1009,32 @@ pub async fn execute_unary_forward(
         },
     )?;
 
+    Ok(PushedForward {
+        job: ForwardJob {
+            job_id,
+            attempt_id,
+            authority,
+        },
+        push_result,
+        destination_policy,
+    })
+}
+
+/// The unary execute step: one wait-mode `/execute` whose signed result is
+/// verified before anything in it is read.
+async fn execute_wait_step(
+    state: &std::sync::Arc<AppState>,
+    client: &RemoteClient,
+    req: &RemoteForwardRequest<'_>,
+    pushed: &PushedForward,
+) -> Result<Value, RemoteForwardError> {
+    let PushedForward {
+        job: ForwardJob {
+            job_id, attempt_id, ..
+        },
+        push_result,
+        destination_policy,
+    } = pushed;
     // 2. Execute on the remote against the exact snapshot published above.
     let remote_response = match client
         .execute_with_options(
@@ -692,7 +1114,29 @@ pub async fn execute_unary_forward(
         return Err(error);
     }
     let remote_result = remote_response.body;
+    Ok(remote_result)
+}
 
+/// Settle a forward from the destination's terminal execution envelope:
+/// require its successful completion, then pull and apply the result
+/// generation when the policy asked for one.
+async fn finish_forward(
+    state: &std::sync::Arc<AppState>,
+    client: &RemoteClient,
+    req: &RemoteForwardRequest<'_>,
+    pushed: PushedForward,
+    remote_result: Value,
+) -> Result<RemoteForwardResult, RemoteForwardError> {
+    let PushedForward {
+        job:
+            ForwardJob {
+                job_id,
+                attempt_id,
+                authority,
+            },
+        push_result,
+        destination_policy,
+    } = pushed;
     if let Err(message) = validate_remote_wait_completion(&remote_result) {
         finish_sync_job_attempt_and_update_job(
             state,
@@ -1179,6 +1623,129 @@ mod tests {
             RemoteForwardError::PullFailed("x".into()).code(),
             "remote_pull_failed"
         );
+        assert_eq!(
+            RemoteForwardError::StreamLost {
+                job_id: "remote-execute:1".into(),
+                detail: "x".into(),
+            }
+            .code(),
+            "remote_stream_lost"
+        );
+    }
+
+    /// A native-runtime item refuses a foreign site at dispatch ("remote
+    /// execution not yet supported for native runtimes"). A forward must
+    /// never reach that refusal: the destination runs the item as its own
+    /// local launch. The forward's policy can only name `here`, the bound
+    /// destination policy stays `here`, and the body of both execute steps
+    /// (wait and accepted) carries no site, so the destination's admission
+    /// derives no target site for its dispatch.
+    #[test]
+    fn a_forwarded_native_runtime_run_reaches_the_destination_dispatch_as_a_local_launch() {
+        let mut foreign = ExecutionPolicy::projectless(ExecutionResponse::Wait);
+        foreign.target = ExecutionTarget::Site {
+            site_id: "site:elsewhere".into(),
+        };
+        assert!(matches!(
+            validate_forward_policy_authority(&foreign, None),
+            Err(RemoteForwardError::ExecutionPolicyInvalid { .. })
+        ));
+
+        let local = ExecutionPolicy::projectless(ExecutionResponse::Wait);
+        let bound = bind_destination_execution_policy(&local, None, &"a".repeat(64)).unwrap();
+        assert_eq!(bound.target, ExecutionTarget::Here);
+
+        for response in [ExecutionResponse::Wait, ExecutionResponse::Accepted] {
+            let mut policy = bound.clone();
+            policy.response = response;
+            let body = RemoteClient::forward_execute_body(
+                "tool:test/native",
+                &BTreeMap::new(),
+                None,
+                &serde_json::json!({}),
+                None,
+                &policy,
+                None,
+            )
+            .unwrap();
+            assert!(body.get("target_site_id").is_none(), "{body}");
+            let carried: ExecutionPolicy =
+                serde_json::from_value(body["execution_policy"].clone()).unwrap();
+            assert_eq!(carried.target, ExecutionTarget::Here, "{body}");
+            let destination_dispatch_site = match carried.target {
+                ExecutionTarget::Here => None,
+                ExecutionTarget::Site { site_id } => Some(site_id),
+            };
+            assert_eq!(destination_dispatch_site, None);
+        }
+    }
+
+    /// The destination's thread read is unsigned. A read whose snapshot hash
+    /// was swapped in transit must never reach the pull: a streamed forward
+    /// that asks for a result generation is refused before anything is
+    /// pushed, whatever the read says, and only a run that pulls nothing may
+    /// settle from the read.
+    #[test]
+    fn a_tampered_unsigned_terminal_read_is_refused_by_pull() {
+        let tampered = serde_json::json!({
+            "thread": {
+                "thread_id": "T-1",
+                "status": "completed",
+                "result_project_snapshot_hash": "f".repeat(64),
+            },
+            "result": {"outcome_code": "success"},
+        });
+        let envelope = terminal_envelope_from_thread_read("T-1", &tampered).unwrap();
+        assert!(extract_snapshot_hash(&envelope).is_some());
+
+        let pulling = pinned_policy(
+            PinnedSource::CaptureLive {
+                scope: ProjectCaptureScope::FullProject,
+            },
+            PinnedRealization::Cow {
+                terminal_publication: TerminalPublication::RetainResult,
+            },
+        );
+        let refused = refuse_unsigned_terminal_pull(&pulling).unwrap_err();
+        assert_eq!(refused.code(), "remote_stream_pull_unattested");
+
+        let read_only = pinned_policy(
+            PinnedSource::Snapshot {
+                hash: "a".repeat(64),
+            },
+            PinnedRealization::ReadOnly,
+        );
+        assert!(refuse_unsigned_terminal_pull(&read_only).is_ok());
+        assert!(
+            refuse_unsigned_terminal_pull(&ExecutionPolicy::projectless(ExecutionResponse::Wait))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_streamed_forward_reads_the_terminal_envelope_of_its_own_thread_only() {
+        let read = serde_json::json!({
+            "thread": {
+                "thread_id": "T-1",
+                "status": "completed",
+                "result_project_snapshot_hash": "b".repeat(64),
+            },
+            "result": {"outcome_code": "success", "result": {"ok": true}},
+            "result_digest": "c".repeat(64),
+            "artifacts": [],
+        });
+        let envelope = terminal_envelope_from_thread_read("T-1", &read).unwrap();
+        assert_eq!(envelope["thread"]["thread_id"], "T-1");
+        assert_eq!(envelope["result"]["result"]["ok"], true);
+        assert_eq!(
+            extract_snapshot_hash(&envelope),
+            Some("b".repeat(64)),
+            "the pull reads the snapshot the thread finished with"
+        );
+        assert!(validate_remote_wait_completion(&envelope).is_ok());
+
+        assert!(terminal_envelope_from_thread_read("T-2", &read).is_err());
+        assert!(terminal_envelope_from_thread_read("T-1", &serde_json::json!({})).is_err());
     }
 
     #[test]

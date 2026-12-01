@@ -103,6 +103,70 @@ impl ReplayGuard {
 static REPLAY_GUARD: LazyLock<Mutex<ReplayGuard>> =
     LazyLock::new(|| Mutex::new(ReplayGuard::new()));
 
+/// Nonces of caller-signed requests this node has co-signed as the forwarding
+/// node. Kept apart from [`REPLAY_GUARD`], which records the requests this node
+/// itself admits: a co-signed request is addressed to another node.
+static COSIGN_GUARD: LazyLock<Mutex<ReplayGuard>> =
+    LazyLock::new(|| Mutex::new(ReplayGuard::new()));
+
+/// Record that this node co-signs the request `primary_key_id` signed with
+/// `nonce`. `false` when it has already co-signed that request (a replay), or
+/// the signer has reached the nonce ceiling; either way it is not co-signed.
+pub(crate) fn record_cosigned_nonce(primary_key_id: &str, nonce: &str) -> bool {
+    if nonce.is_empty() {
+        return false;
+    }
+    let mut guard = match COSIGN_GUARD.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            tracing::warn!("co-sign replay guard mutex was poisoned, recovering");
+            poisoned.into_inner()
+        }
+    };
+    guard.check_and_record(primary_key_id, nonce)
+}
+
+/// Whether a signed request's `timestamp` lies inside the freshness window
+/// every node applies to signed requests.
+pub(crate) fn request_timestamp_is_fresh(timestamp: &str) -> bool {
+    let Ok(request_time) = timestamp.parse::<u64>() else {
+        return false;
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    now.abs_diff(request_time) <= TIMESTAMP_MAX_AGE_SECS
+}
+
+/// Verify that `signature` (base64) over `content_hash` was made by the key
+/// the grant for `key_id` (`fp:<fingerprint>`) holds on this node.
+pub(crate) fn verify_signature_by_grant(
+    state: &AppState,
+    key_id: &str,
+    content_hash: &str,
+    signature: &str,
+) -> Result<(), String> {
+    let fingerprint = key_id
+        .strip_prefix("fp:")
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "invalid key ID format".to_string())?;
+    let grant = load_authorized_key(
+        fingerprint,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .map_err(|error| format!("signer holds no grant here: {error:#}"))?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(signature)
+        .map_err(|_| "invalid signature encoding".to_string())?;
+    let signature = Signature::from_slice(&bytes).map_err(|_| "invalid signature".to_string())?;
+    grant
+        .public_key
+        .verify(content_hash.as_bytes(), &signature)
+        .map_err(|_| "invalid signature".to_string())
+}
+
 // ---------------------------------------------------------------------------
 // Authorized key file loading
 // ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T17:50:24Z:c453b01f27076582faa5586f346e71ac8d063ddcddac50b511ade79e03397843:BY7glkvaL+Tsh5X2KSXZN5AqewGfMxK0Ssm7bFd7gUDAJqHnY74qFiAJILK5tR4DylkeMADNvQo2M3qMfVxMAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T02:01:48Z:5bd62f5697121bb1b6754025088b1c5e211618e7ed4c8a15f10ab1a85190f8c1:cr0EGaZS57lnOPbtM4cSDrzJHaKu5xjCV8raXE+3Aa+geXs+XuDPtAuvTRIyR/tJ+JR/aULFAsX+QN4F0CcjBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -141,6 +141,78 @@ Execute with an SSE response stream. Authenticated.
 - **Timeout:** none; stream uses keep-alives
 - **Keep-alive:** 15s
 - **Response:** Server-Sent Events
+- **Launch mode:** `execution_policy.response = wait` only.
+
+#### Target on another site
+
+When `execution_policy.target` names another site, the node runs the same
+admission, push and pull/apply as `POST /execute` to that site, and the
+destination executes the item as its own local launch in accepted mode.
+
+1. The first frame is `remote_stream_descriptor`: `job_id` (the node's sync
+   job), `target_site_id`, `audience` (the destination's principal id),
+   `thread_id`, `transport` (`sse`), `method` (`GET`), `path` (the destination
+   thread's own stream, `/threads/{thread_id}/events/stream`), `follow`
+   (`thread`), `after` and `relay_path` (`/remote/stream-relay`).
+2. The node never opens the destination stream itself. The client signs a
+   request for exactly that `path` with the destination as audience, and posts
+   it to `POST /remote/stream-relay`.
+3. When the relayed thread's terminal event has arrived, the node pulls and
+   applies the result as `POST /execute` does. The last frame is
+   `remote_execute_completed`, whose body is the body `POST /execute` returns.
+
+Refusals and failures:
+
+- Any `response` other than `wait` is refused before anything runs: HTTP 400,
+  `remote_stream_launch_mode_unsupported`.
+- A policy that asks for a result generation to pull and apply (a retained
+  or current-head copy-on-write result) is refused before anything is pushed,
+  `remote_stream_pull_unattested`: the destination thread's terminal facts
+  reach the node only through an unsigned thread read, which may settle a run
+  that pulls nothing and serve as display data, never feed a pull or an
+  apply. Such a run goes through `POST /execute`, whose result the
+  destination signs for its request.
+- A destination that stops before the terminal event ends the stream with a
+  `stream_error` frame, `remote_stream_lost`, naming `job_id`. The sync job is
+  left `retryable` for sync-job recovery; nothing is pulled.
+- A caller that disconnects leaves the job the same way as an interrupted
+  `POST /execute` forward: the node holds no authority to keep reading.
+- Any other forward failure ends the stream with a `stream_error` frame
+  carrying the same code `POST /execute` would return.
+
+### `POST /remote/stream-relay`
+
+Relay the destination thread's stream of the caller's own streamed run.
+Authenticated.
+
+- **Source:** `remote_stream_relay`
+- **Timeout:** none; stream uses keep-alives
+- **Keep-alive:** 15s
+- **Request:** `{ job_id, target_site_id, audience, path, after?, signed:
+  { key_id, timestamp, nonce, signature } }`. `signed` is the caller's own
+  `ryeos-request-v1` signature of `GET path` (empty body) for `audience`.
+  `after` resumes after that sequence; it is sent to the destination as its
+  `Last-Event-ID` cursor.
+- **Response:** the destination's frames, in order, each with its own event
+  type and id, and data `{ site_id, frame }`: the destination's site and its
+  frame whole. The node co-signs the caller's request as the forwarding node
+  and relays what the destination returns to that caller under its own
+  ownership check and secret floor; it neither rewrites, keeps nor logs a
+  frame.
+- **Stream end:** the thread's terminal event; or `stream_error`
+  `remote_stream_dropped` (`retryable: true`, `after`: the last sequence
+  relayed), after which the client signs a fresh request starting after the
+  last sequence it delivered; or `remote_stream_target_unreachable`; or
+  `remote_stream_open_refused` with the destination's `status` and body.
+- **Refusals (before any stream):** `remote_stream_binding_unknown` (404: no
+  live streamed run of this job is the caller's), `remote_stream_target_mismatch`
+  and `remote_stream_path_refused` (403: another destination, or a path other
+  than the stream of the thread the run launched),
+  `remote_stream_signer_mismatch` (403: signed by another key than the
+  caller's), `remote_stream_open_stale` and
+  `remote_stream_open_signature_invalid` (401),
+  `remote_stream_open_replayed` (409: the node already relayed that exact
+  signed request), `remote_stream_open_cursor_invalid` (400).
 
 ## Discovery and Identity Routes
 
@@ -269,9 +341,11 @@ Get thread detail. Authenticated.
 
 ### `GET /threads/{thread_id}/events/stream`
 
-Stream thread events in real time. Authenticated.
+Stream thread events in real time. Authenticated; only the thread's owner may
+open it, and any other caller is answered as for a missing thread (404).
 
-- **Response:** SSE event stream
+- **Response:** SSE event stream; each durable event's id is its sequence
+- **Resume:** `Last-Event-ID: <sequence>` replays from after that sequence
 - **Keep-alive:** 15s
 
 ### `POST /threads/{thread_id}/cancel`

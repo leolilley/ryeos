@@ -13,6 +13,7 @@ pub mod gateway_stream_invocation;
 pub mod hmac_invocation;
 pub mod launch_invocation;
 pub mod none_invocation;
+pub mod remote_stream_relay_invocation;
 pub mod ryeos_signed_invocation;
 pub mod service_invocation;
 pub mod stream_helpers;

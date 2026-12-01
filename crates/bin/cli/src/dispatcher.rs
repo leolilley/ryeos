@@ -287,6 +287,7 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
     //    this boundary instead of manufacturing a second argv representation.
 
     let resolved = resolve_command_for_daemon(
+        &app_root,
         &dispatch_rest,
         snapshot,
         &command_registration_policy,
@@ -447,6 +448,7 @@ fn daemon_execute_body(resolved: &CliResolvedExecute) -> Result<Value, CliError>
             resolved.exclude_operator_vault,
             resolved.live_project,
             current_head_name.as_ref(),
+            resolved.target_site.clone(),
         ),
     });
     insert_source_observation_scope(&mut body, resolved.validation_scope);
@@ -511,8 +513,13 @@ pub(crate) async fn execute_verified_command_in(
     argv: &[String],
     default_project: Option<&Path>,
 ) -> Result<Value, CliError> {
-    let resolved =
-        resolve_command_for_daemon(argv, snapshot, command_registration_policy, default_project)?;
+    let resolved = resolve_command_for_daemon(
+        app_root,
+        argv,
+        snapshot,
+        command_registration_policy,
+        default_project,
+    )?;
     let mut body = daemon_execute_body(&resolved)?;
     if resolved.async_launch {
         let launch_id = format!("L-{}", uuid::Uuid::new_v4().simple());
@@ -752,6 +759,7 @@ fn execution_policy_value(
         exclude_operator_vault,
         false,
         pin_current_head_at_admission.then_some(&test_name),
+        None,
     )
 }
 
@@ -765,6 +773,7 @@ fn execution_policy_value_with_snapshot(
     exclude_operator_vault: bool,
     live_project: bool,
     current_head_name: Option<&ryeos_state::project_identity::ProjectName>,
+    target_site: Option<String>,
 ) -> Value {
     let controls = ryeos_app::command_invocation::CommandInvocationControls {
         async_launch: accepted,
@@ -774,6 +783,7 @@ fn execution_policy_value_with_snapshot(
         retain_child_results,
         exclude_operator_vault,
         live_project,
+        target_site,
         ..Default::default()
     };
     serde_json::to_value(
@@ -1029,6 +1039,8 @@ struct CliResolvedExecute {
     exclude_operator_vault: bool,
     /// `--live-project`: demand the live project (`project.intent: live`).
     live_project: bool,
+    /// `--site`: run on that site; `None` runs on this node.
+    target_site: Option<String>,
     /// Typed command-dispatch intent. Validation uses the existing no-spawn
     /// execution boundary and is never inferred from item parameters.
     validate_only: bool,
@@ -1059,16 +1071,18 @@ struct CliResolvedExecute {
 type ResolvedControlFlags = ryeos_app::command_invocation::CommandInvocationControls;
 
 fn resolve_command_for_daemon(
+    app_root: &Path,
     rest: &[String],
     snapshot: &ryeos_app::node_config::NodeConfigSnapshot,
     command_registration_policy: &ryeos_runtime::CommandRegistrationPolicy,
     default_project: Option<&Path>,
 ) -> Result<CliResolvedExecute, CliError> {
-    resolve_command_for_daemon_with_commands(
+    resolve_command_for_daemon_at_site(
         rest,
         &snapshot.commands,
         command_registration_policy,
         default_project,
+        local_site_id(app_root),
     )
 }
 
@@ -1077,6 +1091,28 @@ fn resolve_command_for_daemon_with_commands(
     commands: &[CommandDef],
     policy: &ryeos_runtime::CommandRegistrationPolicy,
     default_project: Option<&Path>,
+) -> Result<CliResolvedExecute, CliError> {
+    resolve_command_for_daemon_at_site(rest, commands, policy, default_project, None)
+}
+
+/// This node's own site id, from its self-signed public identity. A `--site`
+/// naming it is a local run. `None` when the identity cannot be read or does
+/// not verify: the node then normalises its own site at admission.
+fn local_site_id(app_root: &Path) -> Option<String> {
+    let document = ryeos_node_runtime::identity::NodeIdentity::load_public_identity(
+        &ryeos_engine::trust::node_public_identity_path(app_root),
+    )
+    .ok()?;
+    let fingerprint = document.verified_fingerprint().ok()?;
+    Some(format!("site:{fingerprint}"))
+}
+
+fn resolve_command_for_daemon_at_site(
+    rest: &[String],
+    commands: &[CommandDef],
+    policy: &ryeos_runtime::CommandRegistrationPolicy,
+    default_project: Option<&Path>,
+    local_site_id: Option<String>,
 ) -> Result<CliResolvedExecute, CliError> {
     let registry =
         CommandRegistry::from_records(commands, policy).map_err(|error| CliError::Local {
@@ -1094,6 +1130,7 @@ fn resolve_command_for_daemon_with_commands(
         &Value::Null,
         default_project,
         Some(&cwd),
+        local_site_id.as_deref(),
         load_command_input,
     )
     .map_err(|error| {
@@ -1119,6 +1156,7 @@ fn resolve_command_for_daemon_with_commands(
         retain_child_results: control.retain_child_results,
         exclude_operator_vault: control.exclude_operator_vault,
         live_project: control.live_project,
+        target_site: control.target_site,
         validate_only: compiled.validate_only,
         validation_scope: control.validation_scope,
         direct_execute: compiled.direct_execute,
@@ -1376,7 +1414,7 @@ pub(crate) async fn execute_service(
         "parameter_encoding": "command",
         "validate_only": false,
         "execution_policy": execution_policy_value_with_snapshot(
-            false, false, false, false, None, false, false, false, None,
+            false, false, false, false, None, false, false, false, None, None,
         ),
     });
     let payload = post_to_daemon(app_root, "/execute", &body, |_| Ok(())).await?;
@@ -1457,6 +1495,22 @@ impl crate::exec_stream::TimelineSource for NodeTimelineSource {
     }
 }
 
+/// The site an execute body targets, when it targets another site than this
+/// node. Such a run streams through the node's stream relay.
+fn requested_site_of(body: &Value) -> Option<String> {
+    body.pointer("/execution_policy/target/site_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// The presenter shared by a run's own stream and its relayed remote stream.
+fn lock_presenter(presenter: &std::sync::Mutex<Presenter>) -> std::sync::MutexGuard<'_, Presenter> {
+    match presenter.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
 /// POST to the gateway `/execute/stream`, render the live execution log to
 /// stdout, then (on success) fetch and print the final thread result so the
 /// terminal path keeps parity with `/execute`. Same signing/audience flow as
@@ -1474,13 +1528,20 @@ async fn post_to_daemon_streaming(
     let signer = std::sync::Arc::new(crate::transport::signing::Signer::resolve(app_root)?);
     let discovered = crate::transport::discovery::discover_audience(&daemon_url).await?;
 
+    // A run on another site names its site; its live events arrive through
+    // the node's stream relay, its result on this stream.
+    let requested_site = requested_site_of(body);
+
     // The run's timeline comes from the node's own projection of the chain, so
     // the plain stream prints entries and their state changes, not raw events.
-    presenter.attach_timeline(std::sync::Arc::new(NodeTimelineSource {
-        signer: signer.clone(),
-        base_url: discovered.base_url.clone(),
-        audience: discovered.principal_id.clone(),
-    }));
+    // A run on another site has its chain there, not on this node.
+    if requested_site.is_none() {
+        presenter.attach_timeline(std::sync::Arc::new(NodeTimelineSource {
+            signer: signer.clone(),
+            base_url: discovered.base_url.clone(),
+            audience: discovered.principal_id.clone(),
+        }));
+    }
 
     let route_path = "/execute/stream";
     let body_bytes = serde_json::to_vec(body).expect("infallible: Value serialization");
@@ -1491,6 +1552,8 @@ async fn post_to_daemon_streaming(
     // failure, `None` means the stream ended without any terminal event.
     let mut terminal: Option<Result<(), StreamTerminalFailure>> = None;
     let mut thread_id: Option<String> = None;
+    let mut remote_summary: Option<Value> = None;
+    let mut descriptor_seen = false;
     let command_label = command_tokens.join(" ");
     presenter.stream_with_previous(
         if command_label.trim().is_empty() {
@@ -1500,8 +1563,35 @@ async fn post_to_daemon_streaming(
         },
         0,
     )?;
-    let transport =
-        crate::transport::http::post_json_streaming(&url, &headers, &body_bytes, |ev| {
+    let presenter = std::sync::Mutex::new(presenter);
+    let (descriptors, mut descriptor_received) =
+        tokio::sync::mpsc::unbounded_channel::<crate::remote_stream::StreamDescriptor>();
+    let transport = {
+        let main = crate::transport::http::post_json_streaming(&url, &headers, &body_bytes, |ev| {
+            if ev.event == crate::remote_stream::DESCRIPTOR_EVENT {
+                // One descriptor per run, naming this run's site and thread.
+                let admitted = if descriptor_seen {
+                    Err("a second remote stream descriptor on one run".to_owned())
+                } else {
+                    crate::remote_stream::admit_descriptor(&ev.data, requested_site.as_deref())
+                };
+                descriptor_seen = true;
+                return match admitted {
+                    Ok(descriptor) => {
+                        let _ = descriptors.send(descriptor);
+                        false
+                    }
+                    Err(detail) => {
+                        terminal = Some(Err(StreamTerminalFailure::Outcome(detail)));
+                        true
+                    }
+                };
+            }
+            if ev.event == crate::remote_stream::SUMMARY_EVENT {
+                remote_summary = serde_json::from_str::<Value>(&ev.data).ok();
+                terminal = Some(Ok(()));
+                return true;
+            }
             if ev.event == "stream_started"
                 && let Ok(v) = serde_json::from_str::<Value>(&ev.data)
             {
@@ -1510,7 +1600,7 @@ async fn post_to_daemon_streaming(
                     .and_then(|t| t.as_str())
                     .map(String::from);
             }
-            let outcome = match presenter.stream_event(ev) {
+            let outcome = match lock_presenter(&presenter).stream_event(ev) {
                 Ok(outcome) => outcome,
                 Err(err) => {
                     terminal = Some(Err(StreamTerminalFailure::Io(err)));
@@ -1528,8 +1618,41 @@ async fn post_to_daemon_streaming(
                     true
                 }
             }
-        })
-        .await;
+        });
+        // The relay waits for the descriptor and delivers the destination's
+        // frames; it ends when the destination thread's terminal frame is
+        // delivered. The run's result still arrives on the main stream.
+        let relay = async {
+            let Some(descriptor) = descriptor_received.recv().await else {
+                return Ok(());
+            };
+            crate::remote_stream::relay(
+                &descriptor,
+                &signer,
+                &discovered.base_url,
+                &discovered.principal_id,
+                |frame| lock_presenter(&presenter).stream_event(frame),
+            )
+            .await
+        };
+        tokio::pin!(main);
+        tokio::pin!(relay);
+        let mut relay_finished = false;
+        loop {
+            tokio::select! {
+                result = &mut main => break result,
+                relayed = &mut relay, if !relay_finished => {
+                    relay_finished = true;
+                    // A relay that cannot go on ends the run here; the job stays
+                    // with the node for recovery.
+                    relayed?;
+                }
+            }
+        }
+    };
+    let mut presenter = presenter
+        .into_inner()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     presenter.finish_stream().await?;
     transport?;
 
@@ -1544,6 +1667,12 @@ async fn post_to_daemon_streaming(
             });
         }
         Some(Ok(())) => {}
+    }
+
+    // A run on another site ends with the same result `/execute` returns.
+    if let Some(summary) = remote_summary {
+        print_result(summary, &mut presenter, command_tokens, 0)?;
+        return Ok(());
     }
 
     // Parity with `/execute`: print the final result after a successful run.
@@ -2409,6 +2538,13 @@ mod tests {
                 ref_binding_name: None,
                 aliases: vec![],
             },
+            F {
+                flag: "site".into(),
+                help: "Run on another node's site".into(),
+                binding: B::TargetSite,
+                ref_binding_name: None,
+                aliases: vec![],
+            },
         ]
     }
 
@@ -2644,7 +2780,7 @@ mod tests {
         let default = execution_policy_value(true, false, false, false, false, false);
         assert!(default["project"].get("intent").is_none(), "{default}");
         let demanded = execution_policy_value_with_snapshot(
-            true, false, false, false, None, false, false, true, None,
+            true, false, false, false, None, false, false, true, None, None,
         );
         assert_eq!(demanded["project"]["kind"], "live_direct");
         assert_eq!(demanded["project"]["intent"], "live");
@@ -3006,6 +3142,114 @@ mod tests {
     }
 
     #[test]
+    fn direct_execute_site_flag_targets_that_site_and_streams_through_the_relay() {
+        let commands = vec![direct_execute_command()];
+        let resolved = resolve_command_for_daemon_with_commands(
+            &s(&[
+                "execute",
+                "--site",
+                "site:elsewhere",
+                "--no-project",
+                "--stream",
+                "tool:test/run",
+            ]),
+            &commands,
+            &ryeos_runtime::CommandRegistrationPolicy::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(resolved.target_site.as_deref(), Some("site:elsewhere"));
+        assert!(resolved.parameters.get("site").is_none());
+
+        let body = daemon_execute_body(&resolved).unwrap();
+        assert_eq!(
+            body["execution_policy"]["target"],
+            serde_json::json!({"kind": "site", "site_id": "site:elsewhere"})
+        );
+        assert_eq!(body["execution_policy"]["response"], "wait");
+        // The live path is taken, and it takes the relay branch.
+        assert!(should_stream_direct_execute(
+            resolved.direct_execute,
+            resolved.async_launch,
+            resolved.validate_only,
+            resolved.state_root.is_some(),
+            resolved.stream.unwrap_or(false),
+        ));
+        assert_eq!(requested_site_of(&body).as_deref(), Some("site:elsewhere"));
+
+        // The buffered path carries the same target.
+        let buffered = resolve_command_for_daemon_with_commands(
+            &s(&[
+                "execute",
+                "--site",
+                "site:elsewhere",
+                "--no-project",
+                "--no-stream",
+                "tool:test/run",
+            ]),
+            &commands,
+            &ryeos_runtime::CommandRegistrationPolicy::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            daemon_execute_body(&buffered).unwrap()["execution_policy"]["target"]["site_id"],
+            "site:elsewhere"
+        );
+    }
+
+    #[test]
+    fn direct_execute_site_naming_this_node_is_a_local_run() {
+        let commands = vec![direct_execute_command()];
+        let resolved = resolve_command_for_daemon_at_site(
+            &s(&[
+                "execute",
+                "--site",
+                "site:here",
+                "--no-project",
+                "tool:test/run",
+            ]),
+            &commands,
+            &ryeos_runtime::CommandRegistrationPolicy::default(),
+            None,
+            Some("site:here".to_owned()),
+        )
+        .unwrap();
+        assert_eq!(resolved.target_site, None);
+        let body = daemon_execute_body(&resolved).unwrap();
+        assert_eq!(body["execution_policy"]["target"]["kind"], "here");
+        assert_eq!(requested_site_of(&body), None);
+    }
+
+    #[test]
+    fn direct_execute_site_refuses_a_project_bound_or_accepted_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let commands = vec![direct_execute_command()];
+        for argv in [
+            s(&["execute", "--site", "site:elsewhere", "tool:test/run"]),
+            s(&[
+                "execute",
+                "--site",
+                "site:elsewhere",
+                "--no-project",
+                "--async",
+                "tool:test/run",
+            ]),
+        ] {
+            assert!(
+                resolve_command_for_daemon_with_commands(
+                    &argv,
+                    &commands,
+                    &ryeos_runtime::CommandRegistrationPolicy::default(),
+                    Some(tmp.path()),
+                )
+                .is_err(),
+                "{argv:?}"
+            );
+        }
+    }
+
+    #[test]
     fn direct_execute_exact_project_snapshot_is_pinned_read_only() {
         let tmp = tempfile::tempdir().unwrap();
         let commands = vec![direct_execute_command()];
@@ -3030,6 +3274,7 @@ mod tests {
             false,
             false,
             false,
+            None,
             None,
         );
         assert_eq!(policy["project"]["kind"], "pinned");

@@ -3,6 +3,9 @@
 //! Parses `item_ref` / `project_path` / `parameters` from `input`,
 //! mints a thread ID, spawns dispatch, subscribes to thread events,
 //! and returns `RouteInvocationResult::Stream` with lag recovery.
+//!
+//! A launch on another site streams through a forward instead
+//! (`remote::forward::execute_streaming_forward`).
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -68,8 +71,7 @@ pub(crate) struct LaunchRequest {
     pub(crate) execution_policy: ryeos_app::execution_policy::ExecutionPolicy,
     #[serde(skip)]
     pub(crate) launch_mode: String,
-    /// Target site id for remote execution forwarding.
-    /// Non-local target_site_id returns a stream_error.
+    /// Target site id. A non-local one streams through a forward.
     #[serde(skip)]
     pub(crate) target_site_id: Option<String>,
     /// Whether to validate descriptor composition only, without execution.
@@ -212,6 +214,116 @@ fn dispatch_error_envelope(
         RouteStreamEnvelope::new("stream_error", payload)
     } else {
         error_envelope_with(error.code(), &error.to_string(), Some(payload))
+    }
+}
+
+/// The typed refusal of a launch mode a streamed forward cannot serve.
+fn remote_launch_mode_refusal(target_site_id: &str, launch_mode: &str) -> RouteDispatchError {
+    let code = crate::remote::stream_relay::LAUNCH_MODE_UNSUPPORTED;
+    RouteDispatchError::Structured {
+        code: code.to_owned(),
+        status: 400,
+        body: serde_json::json!({
+            "code": code,
+            "error": format!(
+                "/execute/stream to another site supports launch_mode 'wait' only; got '{launch_mode}'"
+            ),
+            "target_site_id": target_site_id,
+            "launch_mode": launch_mode,
+            "retryable": false,
+        }),
+        thread_id: None,
+    }
+}
+
+/// `/execute/stream` to another site: the admission of `POST /execute`, whose
+/// forward runs streamed. The caller first receives the stream descriptor,
+/// then, once the relayed thread's terminal event has arrived and the result
+/// is pulled and applied, the same body `POST /execute` returns, as
+/// `remote_execute_completed`. A failure ends the stream with its typed body.
+fn remote_stream_invocation(
+    ctx: RouteInvocationContext,
+    floor: crate::routes::secret_floor_gate::CallerFloor,
+    keep_alive_secs: u64,
+) -> Result<RouteInvocationResult, RouteDispatchError> {
+    let request: crate::routes::response_modes::execute_mode::ExecuteRequest =
+        serde_json::from_value(ctx.input.clone())
+            .map_err(|e| RouteDispatchError::BadRequest(format!("invalid request body: {e}")))?;
+    let principal = ctx
+        .principal
+        .as_ref()
+        .ok_or(RouteDispatchError::Unauthorized)?
+        .handler_context();
+    let state = ctx.state;
+    let (frames, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let stream = async_stream::stream! {
+        let admission = crate::routes::response_modes::execute_mode::admit_remote_stream_execution(
+            request,
+            principal,
+            state,
+            crate::remote::forward::RemoteStreamSink { frames },
+        );
+        tokio::pin!(admission);
+        let outcome = loop {
+            tokio::select! {
+                biased;
+                Some(frame) = received.recv() => {
+                    yield Ok(mask_envelope(floor.as_deref(), frame));
+                }
+                outcome = &mut admission => {
+                    break outcome;
+                }
+            }
+        };
+        while let Ok(frame) = received.try_recv() {
+            yield Ok(mask_envelope(floor.as_deref(), frame));
+        }
+        yield Ok(remote_stream_outcome_envelope(floor.as_deref(), outcome));
+    };
+    Ok(RouteInvocationResult::Stream(RouteEventStream {
+        events: Box::pin(stream),
+        keep_alive_secs,
+    }))
+}
+
+/// The last frame of a streamed forward: its summary on success, otherwise
+/// its typed failure body. Neither carries a node secret to a caller that is
+/// not the operator.
+fn remote_stream_outcome_envelope(
+    floor: Option<&SecretFloor>,
+    outcome: Result<
+        crate::routes::response_modes::execute_mode::AdmissionOutcome,
+        RouteDispatchError,
+    >,
+) -> RouteStreamEnvelope {
+    match outcome {
+        Ok(outcome) if outcome.status.is_success() => {
+            match crate::routes::secret_floor_gate::withhold_answer(floor, outcome.body) {
+                Ok(body) => {
+                    RouteStreamEnvelope::new(crate::remote::stream_relay::SUMMARY_EVENT, body)
+                }
+                Err(error) => error_envelope("remote_execute_withheld", &error.to_string()),
+            }
+        }
+        Ok(outcome) => {
+            let mut body = outcome.body;
+            if body.get("code").and_then(Value::as_str).is_none() {
+                body = error_envelope_with(
+                    "remote_execute_failed",
+                    &body.to_string(),
+                    Some(serde_json::json!({"status": outcome.status.as_u16()})),
+                )
+                .payload;
+            }
+            mask_envelope(floor, RouteStreamEnvelope::new("stream_error", body))
+        }
+        Err(RouteDispatchError::Structured { body, .. }) => {
+            mask_envelope(floor, RouteStreamEnvelope::new("stream_error", body))
+        }
+        Err(error) => mask_envelope(
+            floor,
+            error_envelope("remote_execute_refused", &error.to_string()),
+        ),
     }
 }
 
@@ -381,6 +493,24 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
             None
         };
 
+        // A launch on another site streams through a forward: push, execute
+        // at the destination in accepted mode, relay the destination thread's
+        // own signed stream, then pull and apply as `POST /execute` does. It
+        // waits for the run's terminal event, so it accepts `wait` only.
+        if let Some(target_site_id) = req
+            .target_site_id
+            .clone()
+            .filter(|target| target != ctx.state.threads.site_id())
+        {
+            if req.launch_mode != "wait" {
+                return Err(remote_launch_mode_refusal(
+                    &target_site_id,
+                    &req.launch_mode,
+                ));
+            }
+            return remote_stream_invocation(ctx, floor, self.keep_alive_secs);
+        }
+
         // The dispatch-launch stream is a fire-and-tail-until-terminal
         // contract. Non-waiting launches can return before the thread is
         // terminal, and validate-only dispatch can complete without a
@@ -399,19 +529,8 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
             ));
         }
 
-        // ── Target-site guard ───────────────────────────────────────
-        // v1: streaming target-site forwarding is not yet implemented.
-        // Non-local target_site_id is rejected before admission and id minting.
+        // A target naming this site is a local launch.
         if let Some(ref target_site_id) = req.target_site_id {
-            let current_site_id = ctx.state.threads.site_id();
-            if target_site_id != current_site_id {
-                return Err(RouteDispatchError::BadRequest(format!(
-                    "target-site streaming is not yet supported on /execute/stream \
-                         (target_site_id: '{target_site_id}'); unary target-site forwarding is \
-                         currently wait-only via POST /execute"
-                )));
-            }
-            // Self-target: normalize to local (fall through).
             tracing::debug!(
                 target_site_id = %target_site_id,
                 "target_site_id equals current site; normalizing to local streaming"
@@ -1010,6 +1129,52 @@ mod tests {
                 ProjectRootNormalization::CanonicalizeLive
             )
         ));
+    }
+
+    #[test]
+    fn a_non_wait_launch_to_another_site_is_refused_with_a_typed_code() {
+        let RouteDispatchError::Structured {
+            code, status, body, ..
+        } = remote_launch_mode_refusal("site:elsewhere", "accepted")
+        else {
+            panic!("the refusal is structured");
+        };
+        assert_eq!(code, "remote_stream_launch_mode_unsupported");
+        assert_eq!(status, 400);
+        assert_eq!(body["code"], "remote_stream_launch_mode_unsupported");
+        assert_eq!(body["launch_mode"], "accepted");
+        assert_eq!(body["target_site_id"], "site:elsewhere");
+    }
+
+    #[test]
+    fn a_remote_forward_ends_with_the_execute_body_or_its_typed_failure() {
+        let done = remote_stream_outcome_envelope(
+            None,
+            Ok(
+                crate::routes::response_modes::execute_mode::AdmissionOutcome {
+                    status: axum::http::StatusCode::OK,
+                    body: serde_json::json!({"thread": {"thread_id": "T-1"}}),
+                },
+            ),
+        );
+        assert_eq!(done.event_type, "remote_execute_completed");
+        assert_eq!(done.payload["thread"]["thread_id"], "T-1");
+
+        let lost = remote_stream_outcome_envelope(
+            None,
+            Ok(
+                crate::routes::response_modes::execute_mode::AdmissionOutcome {
+                    status: axum::http::StatusCode::BAD_GATEWAY,
+                    body: serde_json::json!({
+                        "code": "remote_stream_lost",
+                        "job_id": "remote-execute:1",
+                    }),
+                },
+            ),
+        );
+        assert_eq!(lost.event_type, "stream_error");
+        assert_eq!(lost.payload["code"], "remote_stream_lost");
+        assert_eq!(lost.payload["job_id"], "remote-execute:1");
     }
 
     #[test]

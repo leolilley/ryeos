@@ -6,6 +6,8 @@
 //! |---------------------|------------------|---------------|
 //! | `"dispatch_launch"` | BodyJson         | API builtins  |
 //! | `"thread_events"`   | PathCaptureInput | API builtins  |
+//! | `"chain_tail"`      | PathCaptureInput | API builtins  |
+//! | `"remote_stream_relay"` | BodyJson     | API builtins  |
 //!
 //! API's `EventStreamMode::default()` registers `dispatch_launch` and
 //! `thread_events`.  Extension layers register additional sources via
@@ -93,6 +95,14 @@ impl StreamSourceCompiler for ThreadEventsSource {
     }
 }
 
+struct RemoteStreamRelaySource;
+
+impl StreamSourceCompiler for RemoteStreamRelaySource {
+    fn compile(&self, raw: &RawRouteSpec) -> Result<EventStreamStrategy, RouteConfigError> {
+        compile_remote_stream_relay(raw)
+    }
+}
+
 // ── EventStreamMode ────────────────────────────────────────────────────
 
 #[derive(Clone)]
@@ -114,6 +124,10 @@ impl Default for EventStreamMode {
         sources.insert(
             "chain_tail".into(),
             Arc::new(ChainTailSource) as Arc<dyn StreamSourceCompiler>,
+        );
+        sources.insert(
+            "remote_stream_relay".into(),
+            Arc::new(RemoteStreamRelaySource) as Arc<dyn StreamSourceCompiler>,
         );
         Self { sources }
     }
@@ -261,6 +275,57 @@ fn compile_gateway(raw: &RawRouteSpec) -> Result<EventStreamStrategy, RouteConfi
         },
     );
 
+    Ok(EventStreamStrategy::BodyJson { invoker })
+}
+
+// ── Remote stream relay compile ─────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRemoteStreamRelaySourceConfig {
+    #[serde(default = "default_keep_alive_secs")]
+    keep_alive_secs: u64,
+}
+
+fn compile_remote_stream_relay(
+    raw: &RawRouteSpec,
+) -> Result<EventStreamStrategy, RouteConfigError> {
+    const SOURCE: &str = "remote_stream_relay";
+    if raw.auth != GATEWAY_REQUIRED_AUTH {
+        return Err(RouteConfigError::SourceAuthRequirement {
+            id: raw.id.clone(),
+            src: SOURCE.into(),
+            required: GATEWAY_REQUIRED_AUTH.into(),
+            got: raw.auth.clone(),
+        });
+    }
+    if raw.request.body != RawRequestBody::Json {
+        return Err(RouteConfigError::InvalidSourceConfig {
+            id: raw.id.clone(),
+            src: SOURCE.into(),
+            reason: "remote_stream_relay requires request.body = json".into(),
+        });
+    }
+    let cfg: RawRemoteStreamRelaySourceConfig =
+        serde_json::from_value(raw.response.source_config.clone()).map_err(|e| {
+            RouteConfigError::InvalidSourceConfig {
+                id: raw.id.clone(),
+                src: SOURCE.into(),
+                reason: format!("invalid source_config: {e}"),
+            }
+        })?;
+    if cfg.keep_alive_secs == 0 {
+        return Err(RouteConfigError::InvalidSourceConfig {
+            id: raw.id.clone(),
+            src: SOURCE.into(),
+            reason: "keep_alive_secs must be > 0".into(),
+        });
+    }
+    let invoker = Arc::new(
+        crate::routes::invokers::remote_stream_relay_invocation::CompiledRemoteStreamRelayInvocation {
+            keep_alive_secs: cfg.keep_alive_secs,
+        },
+    );
     Ok(EventStreamStrategy::BodyJson { invoker })
 }
 
