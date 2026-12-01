@@ -203,6 +203,14 @@ async fn start() -> World {
         "tree_parent",
         PARENT_GRAPH,
     );
+    // The checkout states its project's name, so a launch there seals the
+    // registered identity.
+    std::fs::create_dir_all(project.path().join(".ryeos")).expect("project .ryeos directory");
+    std::fs::write(
+        project.path().join(".ryeos/manifest.yaml"),
+        format!("name: {PROJECT_NAME}\n"),
+    )
+    .expect("project manifest");
     h.register_checkout_for_key(&p1, project.path(), PROJECT_NAME)
         .expect("register P's checkout");
     World {
