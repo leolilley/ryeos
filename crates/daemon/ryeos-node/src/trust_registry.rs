@@ -670,13 +670,14 @@ mod tests {
             }
         };
         let change = pin(vk.verifying_key(), project_scope("own:p"));
-        let refused = plan(
+        let Err(refused) = plan(
             &change,
             &[],
             "x",
             &[entry_for(&[PrincipalEventKind::RetireKey])],
-        )
-        .unwrap_err();
+        ) else {
+            panic!("a key its pinned record retired must not be pinned anew");
+        };
         assert!(
             refused.to_string().contains("trust_signer_retired"),
             "{refused}"

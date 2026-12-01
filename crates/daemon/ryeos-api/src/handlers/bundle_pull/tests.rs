@@ -520,7 +520,7 @@ fn a_record_revoked_manifest_is_refused_unless_its_digest_is_vouched() {
     let refusal = check_manifest_standing(&unvouched, &manifest).unwrap_err();
     assert_eq!(refusal.code(), "principal_key_revoked");
 
-    let vouched = record_revoked_store(active, &[digest.clone()]);
+    let vouched = record_revoked_store(active, std::slice::from_ref(&digest));
     check_manifest_standing(&vouched, &manifest).unwrap();
 
     let elsewhere = record_revoked_store(active, &["d".repeat(64)]);
@@ -537,7 +537,7 @@ fn a_vouched_manifest_does_not_cover_an_item_that_is_not_vouched() {
     let manifest_digest = "b".repeat(64);
     let item_digest = "e".repeat(64);
     let active = ryeos_engine::trust::SignerStatus::Active;
-    let store = record_revoked_store(active, &[manifest_digest.clone()]);
+    let store = record_revoked_store(active, std::slice::from_ref(&manifest_digest));
     check_manifest_standing(&store, &publisher_manifest(&manifest_digest)).unwrap();
 
     let tree = signed_tree(&[
