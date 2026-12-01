@@ -3471,11 +3471,11 @@ fn open_inspection_runtime_db(
 /// are retired by the scheduler itself, fire history and scheduler journals by
 /// a scheduling-enabled reset, and only then does the node switch back to its
 /// scheduler-free profile, which removes the scheduling bundle.
-pub const SCHEDULER_STATE_REMEDY: &str = "this node's installed composition (or this build) does not select the scheduler, so retire that state through the scheduler participant. Run steps 1-3 from a scheduling-enabled build whose --source holds the scheduling bundle (the core-scheduling package or image), with <host-class> as recorded in .ai/node/substrate-identity.json: 1) with the daemon stopped, switch to a publisher-signed profile that includes the scheduling bundle (`ryeos node reset policy-generation --node-profile core-scheduling --host-class <host-class> --source <source> --confirm` for a Core node); 2) start the daemon and deregister every signed schedule under .ai/node/schedules (`ryeos scheduler deregister <schedule_id>`); 3) stop it and run `ryeos node reset execution-history`; 4) switch back the same way to the node's own scheduler-free profile, which removes the scheduling bundle (`ryeos node reset policy-generation --node-profile core --host-class <host-class> --source <source> --confirm` for a Core node). Each switch replaces the whole node policy generation: sections changed with `ryeos node policy-apply` revert to the profile's defaults and must be re-applied. A hosted container follows the same steps from a shell, with a scheduling-enabled build and the scheduling bundle as --source; its image is not swapped";
+pub const SCHEDULER_STATE_REMEDY: &str = "this node's installed composition (or this build) does not select the scheduler, so retire that state through the scheduler participant. Run steps 1-3 from a scheduling-enabled build whose --source holds the scheduling bundle (the core-scheduling package or image), with <host-class> as recorded in .ryeos/node/substrate-identity.json: 1) with the daemon stopped, switch to a publisher-signed profile that includes the scheduling bundle (`ryeos node reset policy-generation --node-profile core-scheduling --host-class <host-class> --source <source> --confirm` for a Core node); 2) start the daemon and deregister every signed schedule under .ryeos/node/schedules (`ryeos scheduler deregister <schedule_id>`); 3) stop it and run `ryeos node reset execution-history`; 4) switch back the same way to the node's own scheduler-free profile, which removes the scheduling bundle (`ryeos node reset policy-generation --node-profile core --host-class <host-class> --source <source> --confirm` for a Core node). Each switch replaces the whole node policy generation: sections changed with `ryeos node policy-apply` revert to the profile's defaults and must be re-applied. A hosted container follows the same steps from a shell, with a scheduling-enabled build and the scheduling bundle as --source; its image is not swapped";
 
 /// Prove the node configuration namespace holds no signed schedule source.
 ///
-/// Only an entry inside `.ai/node/schedules` is a schedule source. The
+/// Only an entry inside `.ryeos/node/schedules` is a schedule source. The
 /// directory itself carries no schedule: earlier scheduling builds created it
 /// unconditionally, and deregistering every schedule leaves it behind empty,
 /// so an empty directory is accepted. Any entry at all, whatever its name or
@@ -3763,7 +3763,7 @@ mod tests {
             NodeInitProfile, NodePolicyUpdate, publish_policy_update,
         };
         let source = ryeos_engine::test_support::workspace_root()
-            .join("bundles/.ai/node/init/profiles/core.yaml");
+            .join("bundles/.ryeos/node/init/profiles/core.yaml");
         let raw = std::fs::read_to_string(&source).unwrap();
         let mut profile: NodeInitProfile =
             serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw)).unwrap();
@@ -3837,7 +3837,7 @@ mod tests {
         assert_eq!(custody.phase(), QuotaFailurePhase::Acquisition);
         let path = config
             .app_root
-            .join(".ai/node/offline-reset-quota")
+            .join(".ryeos/node/offline-reset-quota")
             .join(format!("reserved.{}", custody.claim().operation_id()));
         assert!(
             path.exists(),
@@ -3887,7 +3887,7 @@ mod tests {
             String::from_utf8_lossy(&child.stdout),
             String::from_utf8_lossy(&child.stderr)
         );
-        let ledger = config.app_root.join(".ai/node/offline-reset-quota");
+        let ledger = config.app_root.join(".ryeos/node/offline-reset-quota");
         let reserved: Vec<_> = std::fs::read_dir(&ledger)
             .unwrap()
             .map(|entry| entry.unwrap().path())
@@ -4019,7 +4019,7 @@ mod tests {
             false,
         )
         .unwrap();
-        let ledger_path = config.app_root.join(".ai/node/offline-reset-quota");
+        let ledger_path = config.app_root.join(".ryeos/node/offline-reset-quota");
         let first_path = ledger_path.join(format!("reserved.{}", first.operation_id()));
         first.publish(&policy, &identity).unwrap();
         let exact_signed = std::fs::read(&first_path).unwrap();
@@ -4051,7 +4051,7 @@ mod tests {
         drop(work_one);
         let unknown_copy = config
             .app_root
-            .join(".ai/node/offline-reset-inspections/unclassified");
+            .join(".ryeos/node/offline-reset-inspections/unclassified");
         std::fs::create_dir(&unknown_copy).unwrap();
         let blocked = first.publish(&policy, &identity).unwrap_err();
         assert!(
@@ -4157,7 +4157,7 @@ mod tests {
             "policy capture must not acquire a database"
         );
         let other = tmp.path().join("other");
-        std::fs::create_dir_all(other.join(".ai/node")).unwrap();
+        std::fs::create_dir_all(other.join(".ryeos/node")).unwrap();
         let wrong_lock = StateLock::acquire(&default_lock_path(&other)).unwrap();
         assert!(
             OfflineResetPolicyOwner::load(&config, &identity, &wrong_lock, &runtime, &namespace)
@@ -4661,7 +4661,7 @@ mod tests {
             .expect("the refused operation stays Active");
         let ledger = config
             .app_root
-            .join(".ai/node")
+            .join(".ryeos/node")
             .join(stale_recovery::LEDGER_DIRECTORY);
         assert!(
             ledger
@@ -5272,7 +5272,7 @@ mod tests {
         assert!(
             first
                 .path()
-                .join(".ai/node/offline-reset-quota")
+                .join(".ryeos/node/offline-reset-quota")
                 .join(format!("reserved.{}", claim.operation_id()))
                 .exists()
         );
@@ -5505,7 +5505,7 @@ mod tests {
             issue_inspection_claim(&source, &namespace, &tmp.path().join("runtime.sqlite3"));
         let record = tmp
             .path()
-            .join(".ai/node/offline-reset-quota")
+            .join(".ryeos/node/offline-reset-quota")
             .join(format!("reserved.{}", claim.operation_id()));
         let charged = std::fs::read(&record).unwrap();
         let (copy, lease) = crate::runtime_db::create_sqlite_inspection_copy(
@@ -5589,7 +5589,7 @@ mod tests {
         assert!(scheduler_sql.require_destination(&scheduler).is_ok());
         let record = tmp
             .path()
-            .join(".ai/node/offline-reset-quota")
+            .join(".ryeos/node/offline-reset-quota")
             .join(format!("reserved.{}", claim.operation_id()));
         let signed = std::fs::read(&record).unwrap();
         let body = lillux::signature::strip_signature_lines(std::str::from_utf8(&signed).unwrap());
@@ -5620,7 +5620,7 @@ mod tests {
         let namespace = source.lock_exclusive().unwrap();
         let (_state_lock, claim, work) =
             issue_inspection_claim(&source, &namespace, &tmp.path().join("runtime.sqlite3"));
-        let parent_path = tmp.path().join(".ai/node/offline-reset-inspections");
+        let parent_path = tmp.path().join(".ryeos/node/offline-reset-inspections");
         let parent = lillux::PinnedDirectory::open(&parent_path)
             .unwrap()
             .unwrap();
@@ -5641,7 +5641,7 @@ mod tests {
         assert!(parent.try_lock_exclusive().unwrap().is_some());
         // Lock release is not quota settlement or erasure of signed evidence.
         assert_eq!(
-            std::fs::read_dir(tmp.path().join(".ai/node/offline-reset-quota"))
+            std::fs::read_dir(tmp.path().join(".ryeos/node/offline-reset-quota"))
                 .unwrap()
                 .count(),
             1
@@ -5679,7 +5679,7 @@ mod tests {
             serde_json::from_str(&lillux::signature::strip_signature_lines(&signed)).unwrap();
         let claim_path = tmp
             .path()
-            .join(".ai/node/offline-reset-quota")
+            .join(".ryeos/node/offline-reset-quota")
             .join(format!("reserved.{}", claim.operation_id()));
         assert_eq!(
             evidence.claim_sha256,
@@ -5735,7 +5735,7 @@ mod tests {
             Err(error) => error,
         };
         assert!(format!("{error:#}").contains("created evidence acknowledgement failure"));
-        let parent = tmp.path().join(".ai/node/offline-reset-inspections");
+        let parent = tmp.path().join(".ryeos/node/offline-reset-inspections");
         let name = format!("inspection.{}.scheduler", claim.operation_id());
         let created = parent.join(&name);
         assert!(created.is_dir());

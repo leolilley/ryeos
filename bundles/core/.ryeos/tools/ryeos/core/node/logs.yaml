@@ -1,0 +1,25 @@
+# ryeos:signed:2026-11-30T09:22:29Z:0673807f3f7f2d044c8b75a872a064b7986b1e2f75f7ad35eedcce4b1945bac4:8vttIJjCuitXYzh2K07Z0qUcNuKIzI9s+nWLTOA4C+1JjDAYhagj44f8tD02b8qWnovxVWi0nFRhVbbxKLJ4Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "ryeos/core/node"
+name: "logs"
+executor_id: "@subprocess"
+execution_protocol: "protocol:ryeos/core/tool_callback"
+required_caps: []
+description: "Tail the local node's trace events and startup stderr from the app root."
+
+config:
+  command: "bin:ryeos-core-tools"
+  args:
+    - "logs"
+    - "--stdin-json"
+  input_data: "${params_json}"
+  timeout_secs: 30
+
+config_schema:
+  type: object
+  properties:
+    app_root:
+      type: string
+      description: "App root (parent of .ryeos/). Defaults to RYEOS_APP_ROOT or the XDG data dir."
+    lines:
+      type: integer
+      description: "Number of trailing lines to show from each log. Default 200."

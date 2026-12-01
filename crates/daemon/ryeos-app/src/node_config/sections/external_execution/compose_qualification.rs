@@ -578,7 +578,7 @@ mod tests {
     fn stopped_node() -> StoppedNode {
         let root = tempfile::tempdir().unwrap();
         let identity = ryeos_node_runtime::identity::NodeIdentity::create(
-            &root.path().join(".ai/node/identity/private_key.pem"),
+            &root.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         ryeos_engine::test_support::write_node_public_identity(
@@ -764,7 +764,7 @@ mod tests {
     fn published(node: &StoppedNode) -> bool {
         node.root
             .path()
-            .join(".ai/node/external_execution")
+            .join(".ryeos/node/external_execution")
             .join(format!("{BINDING_ID}.yaml"))
             .exists()
     }
@@ -781,7 +781,7 @@ mod tests {
         assert!(
             report
                 .path
-                .ends_with(".ai/node/external_execution/qualification.yaml")
+                .ends_with(".ryeos/node/external_execution/qualification.yaml")
         );
         let identity = identity(&node);
         let signed = std::fs::read_to_string(&report.path).unwrap();
@@ -1107,7 +1107,7 @@ mod tests {
     fn policy_references_are_plain_config_paths() {
         assert_eq!(
             policy_item_path("config:codex/consumer-qualification-policy").unwrap(),
-            PathBuf::from(".ai/config/codex/consumer-qualification-policy.yaml")
+            PathBuf::from(".ryeos/config/codex/consumer-qualification-policy.yaml")
         );
         for bad in [
             "",
@@ -1171,7 +1171,7 @@ mod tests {
         let mut roots = Vec::new();
         for (name, body) in documents {
             let root = dir.path().join(name);
-            let file = root.join(".ai/config/codex/consumer-qualification-policy.yaml");
+            let file = root.join(".ryeos/config/codex/consumer-qualification-policy.yaml");
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             let text = if sign {
                 sign_node_document(body, &signer).unwrap()

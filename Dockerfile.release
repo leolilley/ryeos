@@ -254,7 +254,7 @@ RUN --mount=type=cache,id=ryeos-release-cargo-target,target=/build/target-cache,
 
 FROM compiled-publication AS development-publication
 # Local qualification must not masquerade as official publication.
-RUN python3 -c 'import tomllib; from pathlib import Path; actual=tomllib.loads(Path("bundles/.ai/PUBLISHER_TRUST.toml").read_text()); expected=tomllib.loads(Path(".dev-keys/PUBLISHER_DEV_TRUST.toml").read_text()); assert actual["fingerprint"] == expected["fingerprint"]; assert actual["owner"] != "ryeos-official"'
+RUN python3 -c 'import tomllib; from pathlib import Path; actual=tomllib.loads(Path("bundles/.ryeos/PUBLISHER_TRUST.toml").read_text()); expected=tomllib.loads(Path(".dev-keys/PUBLISHER_DEV_TRUST.toml").read_text()); assert actual["fingerprint"] == expected["fingerprint"]; assert actual["owner"] != "ryeos-official"'
 
 # A release rehearsal packages the development-signed tree with the same
 # script and gates as `published`, under --rehearsal: the development
@@ -557,7 +557,7 @@ COPY --from=published /workload-out/ /
 
 # The node pair exactly as the standard image installs it, packaged for hosts
 # that have neither Docker nor Rust. `ryeos-core-tools` is not included: it
-# travels in the bundles archive under core/.ai/bin, which is where a node
+# travels in the bundles archive under core/.ryeos/bin, which is where a node
 # resolves it. The archive is produced from the same compiled pair that
 # the standard image copies, never from a second build.
 FROM standard-pair AS node-binaries-package
@@ -651,7 +651,7 @@ FROM workflow-runtime AS ryeos-standard
 COPY --from=standard-pair /build/target/standard/ryeosd /usr/local/bin/ryeosd
 COPY --from=standard-pair /build/target/standard/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
-COPY --from=composition-publication /build/bundles/.ai          /opt/ryeos/.ai
+COPY --from=composition-publication /build/bundles/.ryeos          /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core         /opt/ryeos/core
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
@@ -689,7 +689,7 @@ FROM workflow-runtime AS ryeos-local-inference
 COPY --from=local-inference-pair /build/target/local-inference/ryeosd /usr/local/bin/ryeosd
 COPY --from=local-inference-pair /build/target/local-inference/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
-COPY --from=composition-publication /build/bundles/.ai             /opt/ryeos/.ai
+COPY --from=composition-publication /build/bundles/.ryeos             /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core            /opt/ryeos/core
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
@@ -723,7 +723,7 @@ FROM workflow-runtime AS ryeos-central-host
 COPY --from=central-host-pair /build/target/central-host/ryeosd /usr/local/bin/ryeosd
 COPY --from=central-host-pair /build/target/central-host/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
-COPY --from=composition-publication /build/bundles/.ai                   /opt/ryeos/.ai
+COPY --from=composition-publication /build/bundles/.ryeos                   /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core                  /opt/ryeos/core
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=composition-publication /build/bundles/central-auth          /opt/ryeos/central-auth
@@ -779,7 +779,7 @@ COPY --from=contained-publication /build/target/release/ryeosd           /usr/lo
 COPY --from=contained-publication /build/target/release/ryeos            /usr/local/bin/ryeos
 COPY --from=contained-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
 COPY --from=contained-publication /build/target/release/lillux     /usr/local/bin/lillux
-COPY --from=contained-publication /build/bundles/.ai          /opt/ryeos/.ai
+COPY --from=contained-publication /build/bundles/.ryeos          /opt/ryeos/.ryeos
 COPY --from=contained-publication /build/bundles/core         /opt/ryeos/core
 COPY --from=contained-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=contained-publication /build/bundles/knowledge /opt/ryeos/knowledge
@@ -791,7 +791,7 @@ COPY --from=contained-publication /build/bundles/opencode     /opt/ryeos/opencod
 COPY images/contained-workflow/entrypoint.sh /usr/local/bin/contained-workflow-entrypoint
 RUN chmod 0555 /usr/local/bin/contained-workflow-entrypoint && \
     test -x /usr/local/bin/lillux && \
-    test -f /opt/ryeos/.ai/node/init/profiles/contained-workflow.yaml
+    test -f /opt/ryeos/.ryeos/node/init/profiles/contained-workflow.yaml
 RUN install -d -o root -g root -m 0700 /run/ryeos
 ENV HOME=/data/app
 ENV RYEOS_APP_ROOT=/data/app
@@ -864,7 +864,7 @@ FROM hosted-runtime AS ryeos-substrate
 COPY --from=scheduler-free-publication /build/target/scheduler-free/ryeosd /usr/local/bin/ryeosd
 COPY --from=scheduler-free-publication /build/target/scheduler-free/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
-COPY --from=composition-publication /build/bundles/.ai           /opt/ryeos/.ai
+COPY --from=composition-publication /build/bundles/.ryeos           /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core          /opt/ryeos/core
 COPY --from=composition-publication /build/bundles/bundle-source /opt/ryeos/bundle-source
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -894,7 +894,7 @@ FROM hosted-runtime AS ryeos-hosted-workflow
 COPY --from=hosted-workflow-pair /build/target/hosted-workflow/ryeosd /usr/local/bin/ryeosd
 COPY --from=hosted-workflow-pair /build/target/hosted-workflow/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
-COPY --from=composition-publication /build/bundles/.ai          /opt/ryeos/.ai
+COPY --from=composition-publication /build/bundles/.ryeos          /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core         /opt/ryeos/core
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
@@ -933,7 +933,7 @@ FROM hosted-runtime AS ryeos-core
 COPY --from=core-pair /build/target/core/ryeosd /usr/local/bin/ryeosd
 COPY --from=core-pair /build/target/core/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
-COPY --from=composition-publication /build/bundles/.ai /opt/ryeos/.ai
+COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
@@ -961,7 +961,7 @@ FROM hosted-runtime AS ryeos-core-scheduling
 COPY --from=core-scheduling-pair /build/target/core-scheduling/ryeosd /usr/local/bin/ryeosd
 COPY --from=core-scheduling-pair /build/target/core-scheduling/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
-COPY --from=composition-publication /build/bundles/.ai /opt/ryeos/.ai
+COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
 COPY --from=composition-publication /build/bundles/scheduling /opt/ryeos/scheduling
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -990,7 +990,7 @@ FROM hosted-runtime AS ryeos-core-workflow
 COPY --from=core-workflow-pair /build/target/core-workflow/ryeosd /usr/local/bin/ryeosd
 COPY --from=core-workflow-pair /build/target/core-workflow/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
-COPY --from=composition-publication /build/bundles/.ai /opt/ryeos/.ai
+COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
 COPY --from=composition-publication /build/bundles/graph /opt/ryeos/graph
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -1019,7 +1019,7 @@ FROM hosted-runtime AS ryeos-core-knowledge
 COPY --from=core-knowledge-pair /build/target/core-knowledge/ryeosd /usr/local/bin/ryeosd
 COPY --from=core-knowledge-pair /build/target/core-knowledge/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
-COPY --from=composition-publication /build/bundles/.ai /opt/ryeos/.ai
+COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -1050,7 +1050,7 @@ FROM workflow-runtime AS ryeos-hosted-controller
 COPY --from=controller-pair /build/target/hosted-controller/ryeosd /usr/local/bin/ryeosd
 COPY --from=controller-pair /build/target/hosted-controller/ryeos  /usr/local/bin/ryeos
 COPY --from=composition-publication /build/target/release/ryeos-core-tools /usr/local/bin/ryeos-core-tools
-COPY --from=composition-publication /build/bundles/.ai /opt/ryeos/.ai
+COPY --from=composition-publication /build/bundles/.ryeos /opt/ryeos/.ryeos
 COPY --from=composition-publication /build/bundles/core /opt/ryeos/core
 COPY --from=composition-publication /build/bundles/graph /opt/ryeos/graph
 COPY --from=composition-publication /build/bundles/knowledge /opt/ryeos/knowledge
@@ -1080,7 +1080,7 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
 # The remote-authoring controller built from the already-published, officially
 # signed release bundles. The build context `released-bundles` is a directory
-# laid out as `.ai` plus one directory per controller bundle. This stage chain
+# laid out as `.ryeos` plus one directory per controller bundle. This stage chain
 # never runs the publication step and holds no publisher key: only the node
 # binaries are compiled here, from the tagged source and lockfile, with the
 # controller's exact native features. The bundles are the released bytes.
@@ -1162,9 +1162,9 @@ RUN set -eu; \
       *[!0-9a-f]*|"") echo "OFFICIAL_PUBLISHER_FP must be 64 lowercase hex digits" >&2; exit 1 ;; \
     esac; \
     test "${#OFFICIAL_PUBLISHER_FP}" -eq 64; \
-    test -f /opt/ryeos/.ai/PUBLISHER_TRUST.toml; \
+    test -f /opt/ryeos/.ryeos/PUBLISHER_TRUST.toml; \
     for bundle in core graph knowledge codex render-sandbox; do \
-      test -d "/opt/ryeos/$bundle/.ai"; \
+      test -d "/opt/ryeos/$bundle/.ryeos"; \
     done; \
     find /opt/ryeos -name PUBLISHER_TRUST.toml | while read -r doc; do \
       fingerprint="$(sed -n 's/^[[:space:]]*fingerprint[[:space:]]*=[[:space:]]*"\([0-9A-Fa-f]\{64\}\)"[[:space:]]*$/\1/p' "$doc" | tr 'A-F' 'a-f')"; \

@@ -69,7 +69,7 @@ cleanup() {
     kill "$SHUTDOWN_SMOKE_PID" >/dev/null 2>&1 || true
     wait "$SHUTDOWN_SMOKE_PID" >/dev/null 2>&1 || true
   fi
-  docker exec "$CONTAINER" chmod -R a+rwX /data/projects/container-knowledge/.ai/state \
+  docker exec "$CONTAINER" chmod -R a+rwX /data/projects/container-knowledge/.ryeos/state \
     >/dev/null 2>&1 || true
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   docker image rm "$TEST_IMAGE" >/dev/null 2>&1 || true
@@ -201,10 +201,10 @@ docker exec \
   --env RYEOS_APP_ROOT=/data/app \
   --workdir /data/projects/container-knowledge \
   "$CONTAINER" ryeos sign \
-  .ai/config/ryeos-runtime/model_routing.yaml \
-  .ai/knowledge/container/important_fact.md \
-  .ai/directives/container/context.md \
-  .ai/directives/container/shutdown.md >/dev/null
+  .ryeos/config/ryeos-runtime/model_routing.yaml \
+  .ryeos/knowledge/container/important_fact.md \
+  .ryeos/directives/container/context.md \
+  .ryeos/directives/container/shutdown.md >/dev/null
 
 RAW_PUBLIC_KEY="$(openssl pkey -in "$KEY_FILE" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0)"
 docker exec "$CONTAINER" ryeos-core-tools authorize-client \
@@ -213,7 +213,7 @@ docker exec "$CONTAINER" ryeos-core-tools authorize-client \
   --scopes ryeos.execute.directive.container/context,ryeos.execute.directive.container/shutdown,ryeos.read.project.live,ryeos.write.project.live \
   --label release-image-qualification >/dev/null
 
-AUDIENCE="$(docker exec "$CONTAINER" cat /data/app/.ai/node/identity/public-identity.json | jq -er '.principal_id')"
+AUDIENCE="$(docker exec "$CONTAINER" cat /data/app/.ryeos/node/identity/public-identity.json | jq -er '.principal_id')"
 HOST_PORT="$(docker port "$CONTAINER" "$DAEMON_PORT/tcp" | awk -F: 'NR == 1 {print $NF}')"
 "$ROOT/tests/e2e/execute-stream/smoke.sh" \
   --url "http://127.0.0.1:$HOST_PORT" \
@@ -322,7 +322,7 @@ done
   exit 1
 }
 
-docker exec "$CONTAINER" chmod -R a+rwX /data/projects/container-knowledge/.ai/state
+docker exec "$CONTAINER" chmod -R a+rwX /data/projects/container-knowledge/.ryeos/state
 docker stop --time 30 "$CONTAINER" >/dev/null
 wait "$SHUTDOWN_SMOKE_PID" >/dev/null 2>&1 || true
 SHUTDOWN_SMOKE_PID=""
