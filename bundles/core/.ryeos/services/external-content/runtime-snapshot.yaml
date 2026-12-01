@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:150e18a42c59d73fcc35f261d538d0ccfc20d2e1f423aa8390feb527346a8613:iWaDs4+7mTaDGjZo50xLXTx7TpqxXuESo1ort5+rJm/LE/bAPG1z6tDSWnmnx1ldw5Ec09XThsyUBZeYtjR7CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:ad9dd4b4adc8e76de5e12657ef576b16a4b84c37033741a7bd3d117d077a6f18:RwrY1gROesr1ldFsj/BC3jS1TnkWnFrmBofscmgzgGtJ5uYsawXnWdRWbu0/RliSofka2wXDEeid+0k3MK7zCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.runtime-snapshot
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/runtime-snapshot"]
 schema:
   operation_id: string

@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T11:14:51Z:7f160bef0f144f25f799438794775f2a17e6e6f183247041fe6079dba1fcafd2:NmkWKeAZbZNjzGNLGOudktaKn2pTR0RWGUfS2dTSkG3ckT+z3PiSnDm/EMyE6o39nfXskEGfLmi+nRI2huPrCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:b439ea0db05275c4ab69683f54df164f08ec73ceeab060c7548152fbab3467a5:aAv7iSrDvE/L6OQvRN/ibfXi23f/f9q46vUwyMo8925jhzIHXmAfo1Qm/wqgvkiDRXnW2pW0/1iBjsazcfoXDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "tail"
 kind: service
 endpoint: threads.tail
+class: owner_filtered
+issues_authority: false
 record_thread: false
 availability: daemon_only
 required_caps: []

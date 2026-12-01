@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-24T11:23:42Z:2bafa852c4a3f1562e41961e412097b814d769fbeeaddd1b1026c281e02c7e1a:cfLS8zYUygjO1dGpHJE4g6Hm+XKNQhMM79PW0IIyPbJsBd9nmjo3/qkT/7x+ZBkCQ86CZ853LpjHFI1beGK1AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:dd93dc6ef2a5a804d69404156dcd08b12be1efe3f9df6636eb0f4c3e276ead53:EeoHCR86d2TnrGIcTGQAIrgF/FJPSGCFI8tBL5xx+egPOkjyT62HUVkLjDQK2ZVqZYNyyVlrvf/2dEaCU0D3DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/node/machines
 version: "1.0.0"
@@ -7,6 +7,8 @@ description: >-
   member beneath it, with the wording from the signed machines config. It
   shows only what service:node/locality/groups shows its caller.
 endpoint: ui.ryeos.node.machines
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

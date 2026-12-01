@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-26T00:55:41Z:c767c64ddcd03e6e2959b7d00b2d856878f630f63fc9aaa62a484c69793c5123:A5W0dgrroQYi3r+2DbKhqkaN6sy1mXMn18zskcHyjsPjoGrnZLxhV7Xl2q0u57n4+bNYdAzU9vekiLImAXsvDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:099434db829485a9ec07ab115fc3fe91e24a46f44d4f9274ea82573663f25996:iVvliXxEO/rHMRsJXHss3Abcra9wKkX6XZV4WMQkZMmwxAef12/UPadQ3Lrom80/k8/iHgc7S6LuK64wwxcLAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "get"
 kind: service
 endpoint: threads.get
+class: owner_filtered
+issues_authority: false
 record_thread: false
 required_caps: []
 schema:

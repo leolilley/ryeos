@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-11T02:28:31Z:afdee3729b1d239a16478a0c7e20c4affd97677ca5069637deaa587cb86996d0:TCV3wIPPoxWbWz+lkmmDPIBHjXRBZzwi5tIWrQclCwxf4/udo4gGDRwhdjIS2v7qiSliJfnsMOs4tD/GGyjkDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T23:40:12Z:79e0e1033443cfc079fce35cdd30383a1c0aed606f5117fce3ae0c48782441b5:ZsSXR2XHTUjs5fa/3aRzaCZxry144L3KG4VOUwljtm34klG/lOeYtCUoShBz/lPqT8Hi6oOLoEEUFZkRSwIYDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/kinds
 tags: [kind, service, daemon, offline, availability]
@@ -14,7 +14,16 @@ Invariant: `service` items are executable in-process daemon endpoints registered
 - Formats: signed YAML
 - Composer: identity
 - Execution terminator: `in_process` registry `services`
-- Metadata: `endpoint`, `required_caps`, `schema`, `description`, `availability`
+- Metadata: `endpoint`, `class`, `issues_authority`, `required_caps`, `schema`, `description`, `availability`
+
+## Class and authority
+
+Every service declares two required fields. Neither has a default: an item that omits or misspells one is refused when it is admitted, with a typed code.
+
+- `class`: `operator_only`, `owner_filtered` or `node_public`. Missing is refused as `service_class_missing`, any other value as `service_class_unknown`.
+- `issues_authority`: `true` or `false`, whether the handler can write authority (authorized-key grants issued, extended or revoked, principal-pin and trust-record writes, node-policy apply, enrolment, endorsement). Missing is refused as `service_issues_authority_missing`, a non-boolean as `service_issues_authority_invalid`.
+
+The fields confer nothing at runtime; each handler keeps its own checks. They are data for other code to read, and a repository guard checks that the handler agrees with both.
 
 ## Availability
 

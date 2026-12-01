@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T11:14:51Z:18e95645fabd1fcb7cee6875159e979b8aab17d8734756cb99dde8652b8d3cf8:cGSiviYIxatZecobyjGuvWA2Wvc5ILs+nDU+YmVgMtdEHWoREsyWXjMCjtGOTHqeyzh05VSVLoIm8roz/or3Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:3a66649da11c8f3eb7cf23ce234f3f4a18c0781b9d15539b543e65617311a13c:oKVPVvimwRIcHkyD0r/M4HbA06n27JyCNT4Lc05UnkIs58CkclQ9I6na2+FujStUHPK0JGbDzMuHOrmCRghFDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "receipts"
 kind: service
 endpoint: threads.receipts
+class: owner_filtered
+issues_authority: false
 record_thread: false
 required_caps: []
 schema:

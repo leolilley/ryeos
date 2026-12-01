@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T11:23:42Z:0b829f736d4271789935f496809fd0586766bdce5bdbe9ae5d46d448fb25fa92:qO+gqxi8ld1c8+vHpmlt33puwqc6RlIurPWnNC8g7DMOLuZEEgTQM5hSYryEOIQ/snXeF4rbEk1uwO/CL4sLCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:7455a2be41abea3a55581c49f78da5e2fe8375da06c1d30b00966f1edf0d72f8:zgXr6s9YdXumxYEIUTBtn9BHnLAbq5na12Lj/dx2iw45sNXYdnWDTvJtS6ZL+UcEWQio5enaiIXRwN64hhfVBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/item/inspect
 version: "1.0.0"
 description: Inspect one real canonical RyeOS item — resolve, classify trust, and return raw source and effective composition.
 endpoint: ui.ryeos.item.inspect
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

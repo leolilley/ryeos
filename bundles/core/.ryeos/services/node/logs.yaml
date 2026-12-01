@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T11:14:51Z:1b97ca97b9313d56c8e108b47d73014d36561529f0e11346b93084bc57be3a39:DYlvaTWBpIcGeZU7O9bbsjdyCnJjw5wIjy4/S42NqJHLyPKxGG/NrTwYLc5Wh1druMNVmk2wL9Fu+m32c2MuCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:f2460e2bdf4c3a2a52b8aacc75bad8f58520e727a537647939b91ff99874da35:JBWWbEjZt5j4hJgX3w+hX/9untpGZaQNE7hlUfpMkFJfNZ7zOQ5pzIAqAhNDeTcE7btOANUxQ6d4TZ+9oZ1kBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.logs
+class: operator_only
+issues_authority: false
 availability: local
 local_execute: tool:ryeos/core/node/logs
 required_caps: []

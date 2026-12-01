@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-27T23:00:42Z:6a23f207f43bb0bc18d8fafbcb45afa3e78fbe6c84b49d470f1a71d30813424e:79kncf5b+QkyPhmqTVHmzrnmakRVkvQC4pK8TXBsA3AB20oEvkH9cx6zXHi+fvPL+UagsStIDMDCwmB/jP5eAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:2743054b1c326536fb34d3e27f551ecdd6a03636b3994fc068eb23bfdd75af43:mCLOBRTPDOxyQPoDcxLxtOjS4PQ4DO7lcE9cWOfBYeK2fMjwVGyYGmx944JlDTMaQqJ6qgynk9JDKJuIHdpuAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.list
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.remote/list"]
 schema: {}
 description: "List configured remote nodes"

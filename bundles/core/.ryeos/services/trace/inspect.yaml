@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T11:14:51Z:907496fac45cdb66c2fb556a2daeb167785c5e4fb3037acc47c80324be419886:rSFQszO2fM8wPyy4fAbKPXYU0sHfI3+Fe20g7wJJ10OMGf4keeItIPQl1H/pYcAnAhAdbBfbqiUmwsflb81kDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:0a6d3c12195ba713bcde585b309c2278605d9584a901046f697baf5173b7c4c5:a9vjv1AiXXuXRQwBc+DvXDHGwQoOjMYgErRymm88aAGMIdfOcErfNQFXHKOpJYKc/tdSIfnbw7joNaLt3+6oAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "trace"
 name: "inspect"
 kind: service
 version: "1.0.0"
 endpoint: trace.inspect
+class: owner_filtered
+issues_authority: false
 availability: both
 required_caps: []
 schema:

@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-27T17:45:33Z:0d24f59f39f4f6c0a4f779bce96bb695f305b82abd9d5c9a7640004862c61a11:LkgkR8ARgOWJ1RDoG99kMpUPfa5UmbdXQeo16Utjuc96ZwqoGi2UM38pAgFmIwG4/nSVOpZrWK9VYzFaZUuiCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:2473e4b8c69a0d023b146f4f464101d1d2eb3f509782a4408a47f60ca6364656:UNURIHuEtCPTIqWUiHS3evkySUkQNGfPTojlCmC3jVxNi/zLtzqRs6wUHXMRQ95aWVkb4rpyXrkl4BAdY9Q/Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.import-admitted-root-advanced
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.remote/admin"]
 schema:
   remote: string?

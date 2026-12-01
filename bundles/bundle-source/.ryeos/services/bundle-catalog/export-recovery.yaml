@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:4374b7bb07a08487a0b86bc26b9aeb9a6769433fa5e624bf46de294ea7ec59e6:QI4nLkG4QOMK48vMwJvA1PbZhzzYwAAuC64sYxm1YeHf4LhNeKRNn73Atx+TyRSufGlV9gTK50XgVFfG1HZQCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:f5fc0b863fa1d7f8234364dee741bc3e7678ab764de50e7769821b818b7fd79f:X8udmXjYUidvO0K0Rw5LGNy2rBINhpduQuBohWrg3okrhM6QyWcsTSQS1cYeLtUCGkKohc9uf9E41Heov//kDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: export-recovery
 version: "1.0.0"
 description: Export one exact catalog checkpoint and its explicitly retained immutable closures for disaster recovery.
 endpoint: bundle-catalog.export-recovery
+class: operator_only
+issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-catalog/export-recovery"]
 schema:

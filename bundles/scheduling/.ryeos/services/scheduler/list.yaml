@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T11:27:28Z:9321a926363a43e833a3280cb07f6bcd415e03ca15e672d6602b6d3d0c520b82:OQcBS4dhQJO+3Ltni4g3Pkx/V/cAxx0iK0Alf6Hb+zhVbsKGIz+EAPssgHq0U4PpehxIT+RW5U/7Bm0hrd5VDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:eda3947ea884e9514ab4047f13d5dfc1cdd5f1e39c27e50004dd693337c08493:RCTxuPmUNqzYeOdjd1eEK8NropNPBqHSE2JbeE4V3AbulBfgAWXTnt+1P0+ocs7Z5Oi3m8OR8CgaSlhusykYBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "list"
 kind: service
 endpoint: scheduler.list
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:cf535e7a5b4f92b2ff71f0752b6d721e072c4092b39f4fe8a0aee28763e69ed3:vlQwTrwnAPwaR0iLO4D+l4lFZkRqBTm2QapVVhqThDEsOg3GXlJdbLGCNQDnuXE1l4bj8KuoXceCN1T61Y2YDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:8a8221fb0e95f91a61f9cd02ea9c03ac8604fcab841d3f1a467aed0fe1069af7:TjcuD6Xf3iNPSA45wvVkBmSAiPvevXUfnbHRkOIptPRKFDL1SFNRZQDCXOXctIDFYlAj68vOKWajJ1epKRjWBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.discard
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.worker-executions/discard"]
 schema: {chain_root_id: string, candidate_snapshot_hash: string}
 description: Terminally discard one retained execution candidate.

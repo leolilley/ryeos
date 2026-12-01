@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:c2fabab83aaa0d6880381c30f37332f0756ede16ab0f8f8b8846942c148d5c80:dBLx2kcLTPt53gbgnIT/6tRx8ZlSiT18Njs4I2+KXIoL0uBrm06YV67/Lx/+6ZA5usINvMwpiBE2nCAJeKBFDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:18e1d9e3ce71a6653565332b53784628746e562882bc73ef498315bf2b667cc4:sHs65Vfe8rc2bLs2OuGfbh2vbVPzos8xieCWBuDq/ih04HNgZJYeaSvMK7xsxz9N5FPVfWCDNdpCkUFsJ+jQBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.admit-candidate-program
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-execution/admit-candidate-program"]
 schema:
   activation_ref: string

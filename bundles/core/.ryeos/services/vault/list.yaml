@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T13:50:08Z:15e2ef7e1783d1c60587defacb806d6c8c2a6b99c0bd53e233c2dc555bbea955:N1VkBJKymK5UXhsvWDZv15bavLU90AvdC69rok2WACdHR3ShDPFQYlxqwoyW0Du3EhjhcmOBpd10DJBHlHZdCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:0561ef81644797bfdd47d1bc9109d278049b2acdb71fd2f9257b22bfba3f668b:3gE0Vtz2uFr/q6+PjEEABB/C79+AplwOCa7ULG7HiNCMtZ74oLA0QoL9HM7ferlB32TSOi2alcJYkUmFGvByAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: vault.list
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.vault/list"]
 description: "List secret key names in the node vault"
 disclosure:

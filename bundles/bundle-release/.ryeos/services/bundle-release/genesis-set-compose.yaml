@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:d36df960369635d4700c8b6492dacf0e57c71dc39526e766ac8e37ba88b98de3:s4q2Wfx/7Ms0zo31rP5Atm38ngoJC8/ko1vgNtRnvghLJCJo/wK0WcH/ML596ZMYgLqgAm/Gb62wNr/ZPmDtDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:e82531628647ba6a4713ccc85a5ff8490288881e98237867257a4a80d7eff98f:WfxyKYL+EQJV8AfWAKzbGA+BGLWKSWFepQo6kJQFsezwOFG5/l7KosN5IKjxBlXXmfTVj9T87Egcs7wCW96RAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: genesis-set-compose
 version: "1.0.0"
 description: Verify and retain the first complete substrate-bound bundle set without a predecessor.
 endpoint: bundle-release.genesis-set-compose
+class: operator_only
+issues_authority: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

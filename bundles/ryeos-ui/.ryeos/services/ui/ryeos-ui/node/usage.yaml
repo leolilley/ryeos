@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-24T11:14:52Z:5813cc6513d92d8326fb8a4ea99dd302332ee4c251244ddbbaf58990294d1b00:wP6vu/QEFnm9By17Uf8yRQfrdskK7AJpczUIMRaIFjeZdJ4TA9A17evLrI8X12ed9vBmwyGPNzLhSlCnze2VBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:557e753808ddda470e33d93d112c866e0229983dd7a089f6a75714d72c659089:sI+8ysinQdRshMqTaYOOX4/JFaezRS8/0uG+CIsYAMTWpoIYe3v9m/tet4Z7P+eU9khk+zZ+K2r6jF00CseQDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/node/usage
 version: "1.0.0"
@@ -7,6 +7,8 @@ description: >-
   as totals and one row per chain. Totals cover the observed chains only,
   never node-wide spend.
 endpoint: ui.ryeos.node.usage
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

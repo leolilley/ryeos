@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:9735fccb741cea904ed1a88484c42b9415be32d90b93a846498ae8108e7d7fdf:xybML2rKkzalXQKc3zUAaAmte9FQB++weZ+NSlQ/OQLRS+JDEEkYoR5QVB9AGaCbse5Mwjn1HLbMSwCeKygbDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:7ec78808a3363163e5bd3639e95024095e8b8f9339d5aa47b1b3338d8912d146:UYa/wV/40OA573NU7Z8I2j23PZUyHzd/BBL5UA2TFkqviRoSBwBSQvzzf8CRL7/MlW2U4CaWsja/tuyZJnUJAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: system.routes
+class: operator_only
+issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.system/routes"]
 schema:

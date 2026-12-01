@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:448bd37bda6c567cd27cb0d4993b10e9c744bc5ef7d126ad9fda7111e17bf230:vDVndUVdaDtRYJvbzXiV3/BIyCwpjYVbWphI23oI8s0feQ6HAME+MHwLm+k39CIt7rMOI3lVj3qjp56mKPwQAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:8d9eecff884f4d875e34f62cc1cd76b610a0ebff235b29b5cd05e9534474f772:ot+7IoJf5IE3SSm0pi+aHyCpeA2+RR04BV4qNKfUqbc+IiSwjMefKviIcEyynlOS4BPNEe7zBm7Noa0NqIFQDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: admission.status
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.admission/status"]
 schema:
   subject_hash: string

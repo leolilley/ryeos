@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-30T09:22:29Z:a72cea465119dee2e5d76d6f3672bc83f2012b3f7fdccbe407af64cbec5ace56:Vv7GFsvj8lsvhZQkPDs6w+Is1mijPJ1+s/OHzpa2RbJbr/8EmsOyftWpES8K1Bcz1rdWmTD+bns4irr3uPE2CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:8574278e0b2ad1b56054e4d871618155d7030300df3a4d52342fe1ce13950193:mcaIaO4re5zm2+MlBEyERBy362FoY/FWgPiT/epFHQS4JLwM89p9k4ZJYmghWmD2zn/2I9d0A++YSyKEemlJAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.remove
+class: operator_only
+issues_authority: false
 availability: stopped_node
 required_caps: ["ryeos.execute.service.bundle/remove"]
 schema:

@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:e66f9228ac1a4d48a608aae6c44e2efd0f72dc1e463b1e9b36c98f8c4f6c0616:bmu0yOuxEuQOPfKw0daT+Bx27FviH6IUIAY8DEaefESdal4O4gRa+ZnLooYm7qtEjU2dZo0E3rPy1g/wTvR6Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:4abc06b77e9fef91ba2e01b517cfaeae0918ea5a9470d9c5c66050bb8a36a148:QgxiXjzxPGIQAdW/QG294mAhZNJWVag6T3tvFERzJgduazddO9HQCUedvgP4ZvOwdHoKzmTewibJrLbUFZzRAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: authority-measure
 version: "1.0.0"
 description: Re-admit exact retained qualification testimony and compose a reviewable bundle-publication policy candidate without installing policy or publishing content.
 endpoint: bundle-release.authority-measure
+class: operator_only
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

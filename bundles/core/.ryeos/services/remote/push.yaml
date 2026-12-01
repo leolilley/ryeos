@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:c705cf4d3e7927e67961b4f9662cc8b839c124df2a462edf11b416b452580db4:nh350xit5GowaShpFJDnCj86Qgkit3GP2xuJQhc9tuNTPtgA3CvontRZmiNueoxHf4sRwX1rqYqSvtR1fS1/Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:a5758e69d4185d9372abefe43b1ac237e0fc2ab65cf0b1a531bb1b7cac3fdaab:ztBk2l1eaVy80V/Pr6/ZChNC2sJZhrje7Lq5Is27t2PzqAL9EFTeTAcuwLphrXus39Vb9VhjuhRPd3FBROtUDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.push
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.remote/push"]
 schema:
   remote: string?

@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T11:27:28Z:9014ae7ccd2ddc2488e54e100372095f0ea5eb5cbf4491bfb71ffc3a3fd270ff:jkWTLRuETS4RMXxBhcBGw2VtH83CP7siS1S8pxSzwkqNMd6DcECSd0CdBZmu1rQlyBhgZQ5OXw01Woz/UYRtBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:57f3dfb6bfbb7f3b67501678b843806dbca8a58db6d529dfea2df1a8b8fdddc9:i/6+IqlzLBuS52sOTzuFx6DpQM9MMtXZWj06rN+TLCUsPUhgNcgiSqnRdSG1VO1cfp0JNPxIgg7MXRNsv+qPBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/work/list
 version: "1.0.0"
 description: Principal-scoped logical work summaries grouped by durable chain root.
 endpoint: ui.ryeos.work.list
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

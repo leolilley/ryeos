@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T13:50:08Z:87537de4a7210b0ee61740da803cfa96720a295b8b3dfc5ac3eb7651ac6a6b9b:YrKg/CEs5Ta8cgoRViawm79yNbodRXJw9FwkhpkcuTPbh3N/bOg7TdPzDs6W3q7F03OUbHAk0Zazsq9xjgfBBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:2992d54b12d6f5a4673c30ec09c848b32eff6969059184b3fc07e51164bd9c51:apwvVZcpFMpYVKMoiAX6XCaJwTFrwUM0Z3ntIwufiK+ckTGqy4AlXV7DsbKiy4cb15y1eKxtDUzC6XLv5pL+Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: objects.get-any
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.objects/get-any"]
 schema:
   object_hashes: string[]?

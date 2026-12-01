@@ -1,10 +1,12 @@
-# ryeos:signed:2026-11-25T03:51:26Z:7a7a57db56b01bd7a5d9365d0ab0b325b69c578123b16b4bfcfc98fd70d1a6c7:NfToY57C9tfxW6BTvKn/bHZdJ7dEDyJPXQ5j+dkgDEefiolsBgzI0Iuqpcyhx692IZOCzn6Zurif5P2yqQqECw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:89a0be0a6d29f45efe82deeb1ce0a31803979a733da986de4a0d53b5fd52a54e:CkcY19FRgrC7Nwu+S9cB9y5So6tlNlGMoVF6gawgyKgUm7Dxz8fwOz56M6C+W9Lj0zGOQTAG9qMJV2VBuhqDDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/session/surfaces/open"]
 name: session/surfaces/open
 version: "1.0.0"
 description: Admit an explicitly selected authored, reusable or composed Surface collection into a new Surface or exact existing Surface tab destination under fresh admission.
 endpoint: ui.session.surfaces.open
+class: owner_filtered
+issues_authority: false
 availability: daemon_only
 record_thread: false
 ui_dispatch: session_local

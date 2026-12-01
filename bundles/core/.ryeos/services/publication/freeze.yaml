@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-25T22:07:10Z:8160c880f5d8e288ef5805de51e0d90f36b9078c859215e0d1bd5508d51d1375:uAy12ZG/B2M5HPdlH6rwwbH3Jw1SEfKlS2o8UWaDW6Y9uFQIA3qEDeBHY0xFjP1DmReIuQtKs+Zo0MVBKO8DDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:8a711b85f07760307cc8e62f8a9e9a212c400adc17beccd580b76ceb539e2454:MXF6aPtz62gmK/8MADGzzleDLfVZNtVB/4T6Vh+JX1Q9132bmjVzCNrvTBSTUyEroH5TKxL9sePKtK8Y1PM9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.freeze
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.publication/freeze"]
 schema:
   bundle_name: string

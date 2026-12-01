@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:538c7b6f251c955f6a0cbd44e492f9fda1e65a7ae1d95f4df29cb728e25937e4:dmqI9ZgiRsRxCHM1CBNgBVX0Kr0bhZYM6ch9+RidUaN6sSH6WAadFAGPxVOlCrYHoD/9952NIK3A+ZmY7HLwCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:63ef75e53b233c0829c4af8a25e306f93302d62c0d1a01e54aeb8ace0a3cb598:1V7ePdsheDGlxEfnzgo+tS2onl1GADK9TqUPzRkCdmOHaKvfgEBgt1g+MXaKwXo4Lo4zAi19VEn5NG32iLN5Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.settle-unknown-allocation
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-execution/settle-unknown-allocation"]
 schema:
   placement_thread_id: string

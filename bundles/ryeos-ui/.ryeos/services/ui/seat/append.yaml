@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T13:50:08Z:3823afbf46215808d8a6dd2cfdbdbc54dbe08230db0eadfbf24bfe6e5cad8b66:ZDCuWR/sKVFQEyuSYDmWt1f7B7gssm4HrvfmfuTf2yQF4IP7Dp3hLJQB1PCBuqBlTMO6GeincEX22i/Ddyk+Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:e6347a71093d9307fc6a95b8d98c5ad1552bb1e9ff6a7c80848676fdb32c3f66:x9A1lS/595SZ53fZ55DMZV8V1oB87+SwFBY46z5PAQST+gl+PxQRqGF3lZMirrvWAHNAnqn6HKRR+SYeXdloCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: seat-append
 version: "1.0.0"
 description: Append seat.* events to the session's running seat braid
 endpoint: ui.seat.append
+class: owner_filtered
+issues_authority: false
 # Lifecycle routes preserve the authenticated browser context directly.
 # session_local is reserved for invocation through a compiled UI binding.
 ui_dispatch: verified

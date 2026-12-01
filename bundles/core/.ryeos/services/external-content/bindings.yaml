@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:b14588afc9bfffd142ce48098ffbcb5cd15840e9e309741cd1ee49bc3aa7f439:a+K5iijhwmkUiIapelnAmF1y8tNQLZhAXQE+vSVHirtp0Uynk9nXo3kFH+VWHuq95soLMxVCJZSwjCwcsHFyDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:31f6f71eb5ebbcef621b7ff52b9ad9548109b7e85e5c7a21a4a5d7492f7aa7d6:+12J79K8oKfBqdRx3vnuseUnIIK3MO/CDUptUQtGac53aazD4vBqFrtlNkUQ5RmJsOIUIlD897D6xJXjn6ogAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.bindings
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/bindings"]
 schema:
   consumer_ref: string

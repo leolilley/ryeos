@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:8fd9d82867802453747d441945cc2be39a6b8180f4dc69480df61792a6cf5c9b:vg9HQBzZXKrVRivUcbQO1S6oeeNX03VdeCsE4HsFxUiRjIUg/auidF8GoxZIx1JZSo1OdUAJDsCRrnM2DHtfCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:7e0ef8aa306cf5f4e2d4cd788b5999938bff92d3e23d13f351ca5e2074eb119a:oJuA/QB1lTpOBtGQ6tFZpAxatx2qKhi3cqOai4vmaWY840MGSsW/+GeLjhQbFctcq6MW/6hm1oCS+Tk7WNMRAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: projection.verify
+class: operator_only
+issues_authority: false
 availability: stopped_node
 record_thread: false
 state_access: read_only_existing

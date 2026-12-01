@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T11:14:51Z:fb5ad39d4ab20adb6518a2612471e799afcfb07f7f2235b9aac1c0da715b3d8c:dtfxyVuhjlKBqmQAsuOvJTKrValZcqCFGzBya01eSXs2P40ODXsvAV0XFbgxE0SZEbJKAYdItzgsEGB+gXDdDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:d7c3e99ae578a6420a57c70e478b381697a63f1fa9f3937740691dda210098cb:JgceVgjqpsuG0y4D4okaUOiTKCIBehuBjYITEdnG9PHWSNr6wFUQoUkxg2LHH5+Jmjd9BxljGEnRNscnsEbPDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "commands"
 name: "dispatch"
 kind: service
 endpoint: commands.dispatch
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.commands/dispatch"]
 schema:
   tokens: array

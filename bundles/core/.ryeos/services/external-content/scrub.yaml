@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:97c0e9c39da98d84a49fa3edaf2b2801d6661cfa0cdc4eb0d08927672ff0ec55:ItFOvzcOthhxFZejQOP2Q5QTnazKzR9AkSYVcsLzFatMNvu2IBWUd/0+E9Q3KaBnMM5iZckjY9MoUfSXX8adBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:b132f43c905ae7b93f3aef9c7f21d9d82925becab9ed82a770126d2cad4118a7:KwbPor5wPQqAEdGi1w/z5Kk6JFDPqMtR7pKkPukwg6Fd0xVjVl0xh+O9QA5kl03RxesuIr8ADgI8dJek6Z3SAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.scrub
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/scrub"]
 schema: {}
 description: "Verify retained large-object bytes, sidecars, and abandoned ingest staging; quarantine objects whose bytes no longer match their hash"

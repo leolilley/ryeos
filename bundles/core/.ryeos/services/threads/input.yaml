@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T11:14:51Z:e226c47066065ce84863ef02b71662c6a4848f893aa15c2b730159872c3ea29f:WqNrZiqYwgk93SFhE9JNHDvvSkg+CJP4zetVNovH4XJtO+yQ4VybcT1inULvNxHoMz9YCda68ozGyXt5eM5lBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:56372437a7965a8661a360f6ed6c51bdd3aa131e8d4b51a76995cf0fad85ed7f:sG+A88DmRcovReDKgz57TX9aiqT7URjXY1vyNWsFNpGcMbqY5VrFsyRsyIyjObm0uZZ3qvmCcuqD3ggSLdraAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "input"
 kind: service
 endpoint: threads.input
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.threads/input"]
 schema:
   input: string

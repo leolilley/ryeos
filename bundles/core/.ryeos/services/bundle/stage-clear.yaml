@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-27T00:09:22Z:35006c52142fd5580332bd3f6a3f6a6fe5228abe02d7809ea46aabb91408dc73:hwK2EBi5vO1jTru2h3LjPmcENo0eezBBELFuh7d6SbqF/pvvw/7RRHiyiXfROTIBp1/v72u28BPyjk4TLEKZBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:5b975a922497fcc6946d1b8606e25d3586bf6e8fe7da759370640e6e510097be:Fi2LDrnpczKT+ZNH/hTPUf6ouHMRfBagm4e6sCrmvSsmCx8X+1I5I0TLRwQ1l7KKbsxg+vXypYFfIG5e2olRDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.stage-clear
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.bundle/stage-clear"]
 schema:
   digests: string[]?

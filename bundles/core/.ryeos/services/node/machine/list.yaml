@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:55770184cf524640da7759ec4ac35b3ce8d9c746e0fe4ed4654f046073e949a5:Sdgv4kZs2usEviiFwVNiphpqQK3U+WLQY3ZoQ6dNmStslhB/RW1/qIds+9fe8FgNmoSyFHdCCOjXzgDnGpVUDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:5c48d89b7ab0bb6540cd51b70826e06f80f82266338b3dfa54f5f04cc6b33b8b:0PESoupufQwfEF8xePKr4tjI50WVaw1o/BwwYeasKc/+IrbyqX82p32+RIVie7RH+z7Qy0Fq96OI/mezlIhXAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.machine.list
+class: node_public
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

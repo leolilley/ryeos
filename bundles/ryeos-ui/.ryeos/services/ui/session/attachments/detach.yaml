@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T13:50:08Z:0fadb13942bb75ffb0d1e58bbdb4c7549add0eaf0e0793b8e3f1de9a50ac1efc:8CmIz/0YEaQVg7KDQ7FiyKYvRBs13YjMts4KaPTDduR3LDmXANhHd84N7kXTwgnsDeessh2HpQj9VIMyeFu+DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:9c9956f0855446866a05034038d7a5e0cc959bfedf275cee8e98174679a3b9c9:TifruzlL6ablmbQCkIPN0L/prhDmULS8D1IYwrF6JzjlM/+M54ITWvhonSgg7XnHZ+xDDrVoFG9LNPbg0p7rAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: session-attachment-detach
 version: "1.0.0"
 description: Explicitly detach one non-surface binding attachment from the authenticated browser session.
 endpoint: ui.session.attachments.detach
+class: owner_filtered
+issues_authority: false
 # Lifecycle routes preserve the authenticated browser context directly.
 ui_dispatch: verified
 record_thread: false

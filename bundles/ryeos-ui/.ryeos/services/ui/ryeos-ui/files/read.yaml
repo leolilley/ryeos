@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-30T09:22:30Z:f5a0d36d722cbf55068cd7462ae12ada56bee419027bda34a3f6151ceb1c16db:IJS80s7rDNIP9tXyMoaNm3yCwjAEQlw8eGK35ud72Z5OwncgrB4qpSeYl5amedwyEKtqTWvaXTPL+m3L0rNaBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:681f8e3843a3109ad1d79ddd58872b711679a07f22ebdb4b7b33ec6bca7611b6:VhQCZCMpheaYMLgoP/YKyySnG2ARFyfaWuPTK2qO3LYfR7JLX7IlCXsxA1ZZDI+jSXy0QqTNbFGT7SPoTC9PBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/files/read
 version: "1.0.0"
 description: Safe scoped file reading for RyeOS UI — constrained to session project root or project .ryeos directory. Truncated at 256 KiB.
 endpoint: ui.ryeos.files.read
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

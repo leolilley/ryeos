@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-30T09:22:29Z:e84431bc8062eb473cc901f17a6481ea9f8823878a5b5d73321cfec908890ee4:Np69JUH3+KbxCuEJKd8PmZ0Se8tnyOvXj2JJ4RvVhrAiA/0OyDmGMZHKXbcDtoZl1G6BGPVecC3JoUbo80K5Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:178dc7053bd46af22f50a493389b4aa1bd17266d949b5b33db537181c9d7a54a:Xv2mOaFCUDNVtfPdq2/34UgACliEAkpNsj7gIZc62F8nIw5V9h4kFiS9mu3q001kmtarULsxrwoLpS0OR2KXBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.manifest-sign
+class: operator_only
+issues_authority: false
 availability: local
 local_execute: tool:ryeos/core/bundle/manifest-sign
 required_caps: []

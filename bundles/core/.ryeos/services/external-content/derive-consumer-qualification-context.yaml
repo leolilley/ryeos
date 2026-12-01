@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:e1a35b9e4c2a48a8170c84a85458cf88e221cba98a5bca5fe26be452179fe073:b+wYuKSZjvVXf3/Pz/4y41eO+l0IiXkbhf+UM2NRso5b63snj0DE/FYmIokjSHC2h72gGvin/FVvaF3rwDx+Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:95804dcdec79743d0280bd67138e6457aa2b4a50ba2afeabecc9e4f100b2c04b:FsYxcqckBkbBND7k+GTZqKRfaPz9TgKNgnQMY6F2uE3NHzs2X/yExUJ05JLiQyBYGJI3/d19aRtNGn275FhSAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.derive-consumer-qualification-context
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/derive-consumer-qualification-context"]
 schema:
   relationship_ref: string?

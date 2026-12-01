@@ -1,7 +1,9 @@
-# ryeos:signed:2026-11-27T16:30:28Z:d275dc8b85f2583288bcdf9b1065ee513986f76a93ad173da9fcc75757772322:RbwppAMJVU/LaNT3bg5lodfdlr/5QepScMVcamnhg//W9x6UyeTm6tsOWyiwbKkChob/Wfhp839uM/+heES4Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:48db59051c067e2d0b6b604194773a60d9ab9f9c86dfa04663216eab19f39fa3:kslI1gfdbyB/EjpzHWP/8NB0syiOvyZ8GkWd9Lh3irUBKwMvXKPEHUceNA/QQ52VuLt+fVz4HCjhk5RyyAAXAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ---
 kind: service
 endpoint: system.push-head
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.system/push-head"]
 schema:
   staging_id: string

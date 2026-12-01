@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T11:14:52Z:5144b925fab97fbc3f7e1e3cde8eeaa271ba0865ec6d45d7b287c2529f377b1e:I5Brr7CCjuuZYfUSw85BYSu9yHPksvVGyT/rg6Q9AkAy0FC627vHgi0ItH4kBSp9PysOmvRzjlwMwbSswQQmBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:aeaeb4d79237bd728ed36c2dcf1528307ee3555d04a3126d8afb704d65724b59:s1Q/7OJyvijIBw3Joll01wiL3IlbCZco2wMUL3cKI/4k9NavdVLgVpAYO147tfKn5tBncN7EHoCYGAGxMDruCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/gc/status
 version: "1.0.0"
 description: Read-only bounded node GC sidecar and log observations; live ownership is unknown, not inferred from file presence.
 endpoint: ui.ryeos.gc.status
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

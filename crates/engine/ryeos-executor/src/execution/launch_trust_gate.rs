@@ -232,10 +232,25 @@ pub(crate) fn admit_verified_service(
             binding: None,
         });
     }
+    ryeos_app::service_registry::extract_service_class(&verified.resolved.metadata.extra)
+        .map_err(|refusal| service_class_refusal(&service_ref, &refusal))?;
+    ryeos_app::service_registry::extract_issues_authority(&verified.resolved.metadata.extra)
+        .map_err(|refusal| service_class_refusal(&service_ref, &refusal))?;
     Ok(AdmittedService {
         endpoint: descriptor.endpoint.to_owned(),
         required_caps: compiled_caps,
     })
+}
+
+fn service_class_refusal(
+    service_ref: &str,
+    refusal: &ryeos_app::service_registry::ServiceClassRefusal,
+) -> DispatchError {
+    DispatchError::LaunchPolicyForbidden {
+        code: refusal.code().to_owned(),
+        message: format!("refusing to run `{service_ref}`: {refusal}"),
+        binding: None,
+    }
 }
 
 fn kind_launch_trust<'k>(
@@ -430,6 +445,12 @@ composed_value_contract:
         metadata
             .extra
             .insert("required_caps".to_owned(), serde_json::json!(caps));
+        metadata
+            .extra
+            .insert("class".to_owned(), serde_json::json!("operator_only"));
+        metadata
+            .extra
+            .insert("issues_authority".to_owned(), serde_json::json!(false));
         VerifiedItem {
             resolved: ResolvedItem {
                 logical_project: ryeos_engine::contracts::LogicalProject::Absent(
@@ -527,6 +548,45 @@ composed_value_contract:
             refusal_code(admit(&kinds, &no_caps)),
             "service_descriptor_mismatch"
         );
+    }
+
+    #[test]
+    fn a_service_without_a_valid_class_or_authority_flag_is_refused() {
+        use ryeos_engine::contracts::TrustClass as Verdict;
+        let (_root, kinds) = service_kinds();
+        let caps = ["ryeos.execute.service.health/status"];
+        let mutations: [(&str, Option<serde_json::Value>, &str); 5] = [
+            ("class", None, "service_class_missing"),
+            (
+                "class",
+                Some(serde_json::json!("public")),
+                "service_class_unknown",
+            ),
+            ("issues_authority", None, "service_issues_authority_missing"),
+            (
+                "issues_authority",
+                Some(serde_json::json!("yes")),
+                "service_issues_authority_invalid",
+            ),
+            (
+                "issues_authority",
+                Some(serde_json::Value::Null),
+                "service_issues_authority_missing",
+            ),
+        ];
+        for (key, value, code) in mutations {
+            let mut item =
+                service_item(ItemSpace::Bundle, Verdict::Trusted, "health.status", &caps);
+            match value {
+                Some(value) => {
+                    item.resolved.metadata.extra.insert(key.to_owned(), value);
+                }
+                None => {
+                    item.resolved.metadata.extra.remove(key);
+                }
+            }
+            assert_eq!(refusal_code(admit(&kinds, &item)), code, "{key}");
+        }
     }
 
     #[test]

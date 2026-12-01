@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T13:50:08Z:2c7b899b44cbbb3cf08e88e2c3e5aee862cc1c5e21a6935b2e9ca1201fc15f16:xTa+iVa9LBdtkal1kZJO1SaeASq/GYks0UKVX9vEOBDPQVXDUozaBa8dT27vsL/zx4AePozijGYNnL0JdI4EDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:c837931ec0c6f236ebe4fae6317864335530ac95f3d8a0790b73253b5ada4dc3:lLHNRh2UJj1KMnSkl2hbDmv4s82wbXz00u2ckfr2rez0Rniem1EwkWwx2GdQOmaccZ0HI3Uejfd+t1engBMnBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.export-qualification-testimony
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/export-qualification-testimony"]
 schema:
   remote: string

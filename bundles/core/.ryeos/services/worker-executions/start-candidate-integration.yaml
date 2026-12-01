@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T20:26:06Z:fb605fc2a3cd7e3fa3dd263368beb0496b95de935948e3a88707a7b0e33029da:XTNwuZLBtqlea2k1NLl0lY9/HIrFStL6xB1E9IXsYGELIxrAURnjjS4NLPWGUCOD0HfE+Y7rVa2vQuxygJU7Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:e0b1451be021e74a423e2499c418d0dbecc7d40901cd1967025bfc360f37c38e:sPX+HLuHmyskhK2Y7OY5hT2Bc1q/PV5/xFxMRFvWNy23/yLGIbbeT/rZonKFYfO9b8ThOXSSlKtovXT38+RuCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: start-candidate-integration
 kind: service
 endpoint: worker-executions.start-candidate-integration
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.worker-executions/start-candidate-integration"]
 schema: {chain_root_id: string, candidate_snapshot_hash: string, candidate_validation_hash: string, accepted_evaluation_hash: string, authoring_wrapper_item_ref: string, authoring_parameters: object?, authoring_ref_bindings: object?, launch_id: string}
 description: Launch the one qualified immutable-base authoring wrapper in an isolated retained candidate-integration workspace without advancing project HEAD.

@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T13:50:08Z:40a0f389c5469fafc8c84fec2cdcda1d2d08c3fb98ce8901ff5253d447687128:y/Qr5V6pCxCDic3vjA3V6OJwbTTCj6omssJ98OZyAy++2tKq5zpgqoDcY4URSzWN7k4W/tx8nfxDiLbiDih2Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:deefae1b59b062fce767cea4edd9993bd04ce9773efaefb13bd2d924fa12f548:aO5HC/iy8wJQ0X/SZ1hyLIh3dUsEVJnpm03ZLwW/KoEHu7jBn1eeURZxanmJM9I7j6xAZtUFFR8zOoDO8HWBBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: session-current
 version: "1.0.0"
 description: Returns the authenticated browser session's context fields.
 endpoint: ui.session.current
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 record_thread: false
 availability: daemon_only

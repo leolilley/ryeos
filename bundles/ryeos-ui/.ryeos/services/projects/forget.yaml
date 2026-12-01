@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:07Z:46a051747d6983a92598cf36f68ec956cbf5388612a0f5165579f16be7bbf839:HjTR+0zWm8Hc/iVCGNtE9QG4PNxKy+5CxiJ0BiNOzVo401ULdUCk2YwIGq7B3W0lD/OsH+1NSvGlubDlgr20Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:8f9a9c76f3e57ece51258e6d08c1fd70d68a44e4639da01149dcdf9b0c4ee644:uvTnh6l7almppLeVcBGT9tzPqeAafPykuVg/f2zvEPFC+zTcVL3X3ik2N8afwkVcXCBY/U6JQz5fn0RLqOOWAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: projects/forget
 version: "1.0.0"
 description: Forget a project registry entry and prune corresponding recent state.
 endpoint: projects.forget
+class: owner_filtered
+issues_authority: false
 availability: daemon_only
 disclosure:
   principal:

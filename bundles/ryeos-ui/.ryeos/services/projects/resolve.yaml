@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:07Z:8959fb3d0de6e07f979460a6a53a8768b2027fd52b16f7cdbd758adf926c42ab:TUfUXXYwsqxtdl688pMnHLIWWhtF9OZ32wp2LUsXYIFK+XNyiKUZrtauMO4ere1zCIjoXofEIcriKOPG+5UjCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:50d8d0703acdc92d093d1626666b1138a380d21b9fb420e668b9b62689dc4b8b:5gNBYGu6eYgMEt+N6rIVw1qLE2paFlAZPRXYdupUmsQcbxlbK3MCx/tw8OD5Hdct3jZ5jpnOSMM0OJ8f+V/1CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: projects/resolve
 version: "1.0.0"
 description: Resolve one project registry entry by opaque local id.
 endpoint: projects.resolve
+class: owner_filtered
+issues_authority: false
 availability: daemon_only
 disclosure:
   principal:

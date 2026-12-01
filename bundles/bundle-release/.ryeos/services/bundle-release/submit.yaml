@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:33a0646832a71de23ea7181f9e4ce81dd6a4ac8d895b91626b3350af77e04421:VSgU2FNnZmqfWoDXiRKr+yyooDSh+mTyUE8Y6dqS2f3om8bumXNEuwLGO1CaODwPKD8dhcz2SjlOsTzJ4Gz9Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:7b27fa37a1e7bcf65728c70962b83d03d930137d8764930a56cf8c919de6cf6a:o5Qofo9Dq4Hh6MSOCyr1eQ4KrJYyMaZrrsXc0qoImk7pL2qSBIDZlarh1F/p++chbl7l1Y+Mvqa5wM3ftzU9BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: submit
 version: "1.0.0"
 description: Submit the canonical native release Graph from an admitted RyeOS development project.
 endpoint: bundle-release.submit
+class: operator_only
+issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/submit"]
 schema:

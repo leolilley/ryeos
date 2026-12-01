@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:2963b1705e76212c6427fddc9e6f734131c04b846a8191c01cedee4a3d99b6f8:40Ouu0I2kJtvxc6UjYsCKgoZfgjCNlrLnBrXWC5U45Qm/XtW565bczUP/J1TPkkMZk6C/vKcp+lSYDWaqJ8tBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:13e4a6e177705974a7bcd03eb9ca1a4ab82db85b99379e2e98b0457a36897ad5:cLEJKeBldzGOv/kmDsqFA0P5wCSwN0bTUygs0OQqTIEMNhMEQhS/iIgQdd8ZJBcr51+PcIqpAvfkS1dJWq7RDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: verify
+class: operator_only
+issues_authority: false
 availability: local
 local_execute: tool:ryeos/core/verify
 required_caps: ["ryeos.execute.service.verify"]

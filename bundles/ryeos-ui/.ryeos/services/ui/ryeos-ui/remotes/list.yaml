@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T11:14:52Z:e3507298c295bcb2b8f06ee416c325c76167f252450c2d8d39978fccb01635db:ZAGTphnsU4BAu+PXTKX8kMhDhy9PYaNExc41u/tf3zsIRMHWItoGii1uoWEwF9QPUi8rEdJWp9BEhO7pDiuBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:1c504e06f66d56c33b3f7e943b37632eb48683c9af04a8a56e2049b58c6bf62d:ha5D9E1ycbdJWRSw7yg1ylS/6TXaeKPhX9ROVbyjMsMAzAx+zo6JLUp5Oi7upB6+CwUb5tZOaHbBcSx3sLUpCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/remotes/list
 version: "1.0.0"
 description: List configured remotes for the active RyeOS UI project session.
 endpoint: ui.ryeos.remotes.list
+class: operator_only
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

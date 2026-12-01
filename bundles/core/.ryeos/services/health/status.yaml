@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-27T19:52:04Z:71a729d3acd0e92306dae5e6c8884b7e656a81bcd2b9667df29c73bfad8fda25:2wiILUaMfKsULg+zZJddazS/9USPtZGJSivzX2QJh29lwCM0R0D1WY7YsrJ8AhxJeMvWg+yy99cAXOm22MZLBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:45aa193f80e32e19e54bdb569d66dd9e2e5130f4501753bb2b9b027469fadb13:X0NonWfGCNyOWQ5Qd9esM0V+SHdTDzlwYjXzvmS+4Wo/R+qXjU1Z7MHKoNWZUIKu8qdSV6IjrfAi/mOoe8XQDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: health.status
+class: node_public
+issues_authority: false
 record_thread: false
 required_caps: []
 description: "Daemon health: liveness check and catalog status"

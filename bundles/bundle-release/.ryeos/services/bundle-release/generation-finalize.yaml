@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:707a76f7da0f2f627649370cb12695256787e48c0dfb06f362f19bdb9b9cbed0:wSAEgNEqifE7PofqElKq2McA4Uz8wgojEzcwBIJwZsEEOXkw0lf+yZsvRYONoPcotXUBxVBIEIPar6iuL1AdDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:9a3895720e0c2f217a5d3822cbbff3d12e50d1f2e27ad1430f3f862e3cdfd3a1:EAc788o9RGlI7x4tANHatM+gEPwkIxOWAL5Ly2/4JeXfX+PYDfeYvhrJ/nJw5jmuFEpEenu3tePwojCGTnR5BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: generation-finalize
 version: "1.0.0"
 description: Finalize a structurally and semantically verified immutable native generation.
 endpoint: bundle-release.generation-finalize
+class: operator_only
+issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/generation-finalize"]
 schema:

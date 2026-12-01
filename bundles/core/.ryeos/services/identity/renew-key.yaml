@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T13:50:08Z:fad85dfeaad34030259d79ede4ce4c53226c27cafde35e2184747236de6de4cb:QHDqj8fFf9SMVOg7WAGv1LVcYoK4W/jGPsgRSE65g0WG+vlzOSpga0TutUTsPfRULglEYzFFbmsNW86N3V8GAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:62d2902c72f4bdc09303ebf558573cf0295d2794f0e2e03ecb7a80d44ded9a04:8tLpCHxHIONy0lXaOGm7ZweXU8rGhlvHziIk+UeDNHQku5UktUNwmxZEezsqdsPjOHCrwDKmo2gQYt4l4FhmDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.renew-key
+class: owner_filtered
+issues_authority: true
 required_caps: ["ryeos.execute.service.identity/renew-key"]
 schema:
   fingerprint: string

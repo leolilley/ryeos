@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:c3418a1491b8c4557dcb0c09ddef4cbc7b8be8b9954016ec4f58919285b3a420:9w4FjE/fO8WVDoXw48MTbpOrC0oRcb4RFiv8NSc6tfpsqJv2/m2DUrtQEqBS4X8P2c7w/2QJAPuLiPMCLa76AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:90eeaa07eaa303e735b1e75ed28b87bb750162b9b0020fe56cfa3d796c5438f7:XTB+kiptukRMKPKAMGQTkjWU0h2vRiyrC1UILbCUIHhRwcNO+h+CfSX7kDyJQ6vpCvtegYYoCGgbmjxKqNvwCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: request-authorization
 version: "1.0.0"
 description: Ask the constrained publisher to authorize one exact verified generation for one catalog namespace.
 endpoint: bundle-release.request-authorization
+class: operator_only
+issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/request-authorization"]
 schema:

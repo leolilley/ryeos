@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-25T12:26:26Z:24b5389c6b0d1227d47fbd74bed5038c57d7684d73f3076a2d8d6958f46c0181:ZKbs1nS2rkIca/OjTzhQKtfIjZMJL/biaIDMGyagLE0CwnXM4KUBSyG4cnkMElt4S1/RSqi7QQcZWXFQYV3/DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:c70e158f23b793954bb5323eac4cb592ac3f658f2ef603657d6d8b7191533e97:4VGupL5sZKVkOJpA9ukzcoJqhiBp6e88i9wPHwAcIn2Lsti0HC6N3KzWbBlTaJtw89lkkoW9UGXITnbGZ9m9Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/execution/occurrence
 version: "1.0.0"
 description: Bounded exact occurrence and directly connected retained evidence for an authorized execution thread.
 endpoint: ui.ryeos.execution.occurrence
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

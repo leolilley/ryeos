@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T11:27:27Z:1183abfe250688ad19a0dbad55c520dbe2d2a430957ea4b825e34e076c66113e:n80blpc/ad7ZkDWlYmBge2s0PujZDNLUiPV2gDMod4Hlu63DzEgmbcQPMXK3iq6koK0AbkwlYDgrLVzUoV7ICg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:c9a9f4bef72eab4a9adb83f268c8029d4057702413e55783c2125da1661b1f70:orRm1Xc9G8Cch95w5ltZRqE2W+ZsU3/pOi74vor3n1KqmVzOs6+6DUynd4504t64NaHF6TT1RM0Aux3DkQSyAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "events"
 name: "chain_replay"
 kind: service
 endpoint: events.chain_replay
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

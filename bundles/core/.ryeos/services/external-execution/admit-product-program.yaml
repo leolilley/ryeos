@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:b6f8411afdae1dbf9257b6ece1015317a1352ccb8749edcc41a7468c94574c07:VueFLGdOQiqgPHTLhGaxqAEz2oeUW+lrTL/+7mLblJP8DnVP7pk0VVDGar5idQGkN27HsHJAPwb+uLlqhrQUDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:09350292a568fe5c05e3f101d5ce821d58c78ae19f0b436e0ce3a35a1da67683:OkwCxHRow+5DFI7OLhaFqLrKcqK5/l9w/TJjqD7Mgh957v/XR9c3MnBkM6VlXNev2TPZzVbE4Uvm+WL4aLV9CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.admit-product-program
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-execution/admit-product-program"]
 schema:
   consumer_ref: string

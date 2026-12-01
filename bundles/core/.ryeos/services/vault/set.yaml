@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-26T00:50:54Z:bd2389165f03dab22f446fc2b6592d80ed90a22ca6d330ba67431aa6f4028825:YXhPNWiIUYSUXDoqG53XDnuW8Chr8ph9W0yy+D2mc/d++XK+/zXyNyADv7C82oml6pEHxyj+x+njSz9/0DitAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:e1c68e4c41bcaaef4e59915b36cf0709dab0ae2995c586a629fa8882aaeea1b1:a/Cdn1UWRz9GABi8rWp1VVPNi5kCV1cY4zsyRKw5EJOIPifsgGLrGibBkfUxAb0MwhkNB+lWzXgB8Pg7WZmaBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: vault.set
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.vault/set"]
 schema:
   name: string

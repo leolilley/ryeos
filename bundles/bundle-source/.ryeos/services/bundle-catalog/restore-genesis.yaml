@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:6d12c87293c840c267e0de0544d816fdc7ea154fd0d0e5b5fd2d2b30107e0e73:rwgNCgkRhcVxE2ZhZODp4WjhFIw4i8cxLFCYy2E36VclM+leq7gLozCT1pdkcpZMj4wytVysyx+a8zO7/FbgDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:e1ed64af7f51dcd6822984191a9419ab76512dd8883e22413fb08cdea0e17481:l+3JiREjU8mkx4pIYVhcyCsQPr+coxCio9ifnVWlAaWQdsFqp7aFomiQuWwHMiUwnnF3ZaB1CR71D/4RA/a4Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: restore-genesis
 version: "1.0.0"
 description: Restore an exact verified recovery export only when the native catalog head is absent.
 endpoint: bundle-catalog.restore-genesis
+class: owner_filtered
+issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-catalog/restore-genesis"]
 schema:

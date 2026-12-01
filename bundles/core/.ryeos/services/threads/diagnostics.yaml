@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-29T18:48:01Z:487b6c70928826220079d5011724b60640022e64adcfb9c6a3d5304b580b48b8:UHMKcMxeKi77Fd/80bYQvIMn06Objf86HsCtAMTlh0xvY9zihsDdUPgmh+jyulb6gANBbCyYDrTn+G+ZRRokDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:8981933dd9ff0ed4238f64465c0578d28b8a4ba55e3533f4f219f784cc661958:zqsnmoLjq/jhA3l+UxYgGgsJ6yLWI/z/c1I4Kml6xgmC1b3pEPTF8NFf5Vf5+xSTJNfWoW7StIR2Fa3kQlX1Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: threads.diagnostics
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.threads/diagnostics"]
 schema:
   thread_id: string

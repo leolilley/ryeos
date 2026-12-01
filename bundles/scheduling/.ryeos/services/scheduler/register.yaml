@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T20:26:07Z:e97b02e60708da468b6f674039d72bfd1aead388d0f9f633632e93a6b57bc8e3:wWK/X69wYBRPB/S2pWdIBGXplMdGVdO69a9OZfa27zCmJlu64p0lSFseoYcCw/oBlzDJE7WyuACU+WiB49qZDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:13Z:0a795680ca1ed911d5790d3d9ac6cf8914aa1460cdb6ccb78c3eb54deda0436a:8BvI9qFEduliYHSvCWQRRur6fG3GOii5lv+dpIs9e9uHjKGz3bY1wyZpsNie3TLZzXxo05PPvlnxc8MF8iXNCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "register"
 kind: service
 endpoint: scheduler.register
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.scheduler/register"]
 schema:
   schedule_id: string

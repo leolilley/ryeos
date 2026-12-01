@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T20:26:04Z:0329818fff5062943e2849667d76793629a188c51487ee3f8109d15e0afb1331:X10lzWm7YYZJPauqctrwCcgw9kI8dQq35cHSf4M3VW2OSE4emhYNmoBMRlEsQ2MMAfp56RblGnUrrZvNgM9RBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:53594d49ae641b1df5e207507c17168f1d4e5f6ecc1547af76e49311a8ef2721:ZTtycHBmNGe3eSimFMHRusgR7HHYzmk8rJ7hAoWdbKMLeSkjNIIeMV27T+CUzkNbfFn7ZzhmNHo0oYTskWcRAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: substrate-qualify
 version: "1.1.0"
 description: Independently qualify one retained substrate release receipt product.
 endpoint: bundle-release.substrate-qualify
+class: operator_only
+issues_authority: false
 ui_read_only: false
 state_access: read_write
 record_thread: true

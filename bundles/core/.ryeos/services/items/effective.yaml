@@ -1,9 +1,11 @@
-# ryeos:signed:2026-11-24T11:27:27Z:c2ff8cec5174c4f6bfc928ac7412a20f8eb752927627df9708cd59fb6be30729:xgPCQ89CkdKNZ9Uyn/rpjdz6mpCJpjuGiaCkoXKux5RdOm2VK73YHAYCNf0x4s2OBmAoEdDfvXTYbn83wytdDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:be652c1532b3a78d5d8d380fc5437a05eada11a64333d85242c56084f967c696:RQ9HcysD2O7eSwcNEi/BQJAQitcJEN0VWtsxGura9e0UUKl+AggY+oWmY3OLpVcYhl93Ufh8EYxR9Er1QMviBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: effective
 version: "1.0.0"
 description: Resolve, verify, compose, and return an effective item.
 endpoint: items.effective
+class: owner_filtered
+issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false

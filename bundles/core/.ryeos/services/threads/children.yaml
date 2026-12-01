@@ -1,8 +1,10 @@
-# ryeos:signed:2026-11-24T11:27:27Z:b9993fb1a4cf5f84be7532ad7378b69bc00d177a4bd7c302e98c6ce81ac3c1ca:lh0lascmkc4L8A6Jf3PXnvHN7y8Tz+g5w97uEB3LRPRRt+nyee8wF07MF6gYbpEvhjH2rF8xUrv1AbCBWKdNDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:7608e6c75c01752d3040cd9e27058c71f9d56548bb158a07703bf0a9fea09c11:hEziVP5WjCmjzN6KOUylF/50H0UlolCI1mbKHn+oSQWUhEV/vSU3Cv34gmlO1MBrFrwIuuKIXPEGj/HeSr81Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "children"
 kind: service
 endpoint: threads.children
+class: owner_filtered
+issues_authority: false
 record_thread: false
 required_caps: []
 schema:

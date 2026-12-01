@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T11:14:51Z:689c26c569d710e7cc4802cc43dfad7043d7d0da911ac1d050367a6aae169cca:VBrcHa4KoFRuuI9AeSJ1K03aRratxUXCva+r4Z967SY25821XmWBfsGCT9lf1/6SV2xgXcpDw2TFETaUpvBIAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:a9dfcd0f5c43574805e0cf6645057655303e599f3c7f38b39346f0ffb76fc137:IBi3R7FcVwZtZgDaXkOmMbqPeUhmsUMS848aKPBMTPmaEYKDrRoBH2mIkrsW9OoNS+G2zIoD++UL6RucuFXODw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.publish
+class: operator_only
+issues_authority: false
 availability: local
 local_execute: tool:ryeos/core/bundle/publish
 required_caps: []

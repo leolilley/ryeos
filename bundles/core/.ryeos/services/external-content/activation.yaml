@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-30T15:48:47Z:7e6db25193e2e268fd58e3e00e859a4c1f95ad956b03731f730300555fad4e7f:MG4aQe3uzRvM0cP1abDRDxUo9GatZgP2Hmv8GHi1kPXinq8RmIK2vBkrj7Vh39pv0tpulbJJxHESHGUSswA+CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:5aa5327178b7911cfe0ae5c3588886d58bab23ded8dc391f087b99b76ad7583f:0dDrSjQ8Rhvag+gPTk89WcDxooqcdMdzIj06cpISU1VTEuwLAhrHgnXBVhgd5XyeuwiT0UzzkPf0+J43nMrxAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.activation
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/activation"]
 record_thread: false
 schema:

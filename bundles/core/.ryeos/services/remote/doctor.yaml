@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:06Z:86263aff4bd498ec5abe28275e8b00e81f2bc1daaee3a0faf1828950dbe57e88:I1aYo9CoIJkZPJXOyE9G2KUUhTQcTdb3wsmd/BoBQcYYTWb/AlS26i5Zxgs1KK87Fd9agsfHX5sNT339T9yDBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:9150936588004a32dfe1b90068035754d8409e10230723798338c80575248cf8:+dSfDrq3Q9Qrvofjx4qPV1I+DNoZNDpdei4EEVtrkv18gQtEi5LF0EcMCqx4O66XGaL1wuKa2PacY/GuGwYSAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.doctor
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.remote/doctor"]
 schema:
   remote: string?

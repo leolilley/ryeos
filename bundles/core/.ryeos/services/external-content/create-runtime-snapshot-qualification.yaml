@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:05Z:4ed830e5b48f9369aae786422635e288cc334a223ee8e2cf1dab5bd4c68cd365:tIzSF+qVVpX8dfQx20JAqD4gFfiL62no1u96YkptdGKCmPdgJlRHVI2glrpum0JQ49wDRzNnhNdp6Fgo6pNdCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:11Z:57b5a3aa66bd7934c9bd1193069cd7b57c8a7b8e75e5624d4ea5492b6880bdb4:HC56RNo2SqLOk9EyzXVvF7oJ/BEKAlJu/uVVgUSLJffBwZ1iw+AMoXHvBhVUVgVWjkvG70Q1uaBcV8ASIDsLDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.create-runtime-snapshot-qualification
+class: operator_only
+issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/create-runtime-snapshot-qualification"]
 schema:
   qualification_binding_id: string

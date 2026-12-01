@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-26T00:41:39Z:f4f272847e8c9760ff8b7ec9efa740aacf710fa324ff62703403da8fe7075e20:tnpxhbzWJGdZLckOFxvqCxg0cF69sGfhnLQouYysiqHNh0HZs4hoY2znHtDM2H8abWdZ0PxtNnB10t77160eDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:12Z:a2f97e8da64d6edd6b6211eb7244321c243420c126828789da6248ef8f4e1d18:Dimf/0W8w9oJQIeTmhlWGzmCaaeql6iFk8X1/Bv9Jbel6imcAYaQ138eV9SLRjkqcZfyGlY170ZHlMaIb67NDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-placements.prepare
+class: owner_filtered
+issues_authority: false
 required_caps: ["ryeos.execute.service.worker-placements/prepare"]
 schema:
   operation_id: string

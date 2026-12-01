@@ -1,6 +1,8 @@
-# ryeos:signed:2026-11-24T20:26:04Z:028954953a2bdf06f6fc0cc1613b777d3fd2d1db7c7af80ba92a7a2f293a8fae:8enHx/AoeWbi14Ijj8O0+h1cgbEdSPW+97vUHz4HxINfsi96yrt/9bcM3CmIJCIjEdIziJI/TjlKu9NoWefGAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T23:40:10Z:ab5178788232ada6ee111d0bb4f647d4ef9437fa7f6f1dad397dd83f0463ef14:C5RaSJGji5Vl4CPvEkuB3mDBdWTs4Wf0LzGKPAwsF1TL/5TF3waNbQbD0ANJde4pm4hs4hhstJS3K4W3JXLxDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle-catalog.resolve
+class: node_public
+issues_authority: false
 required_caps: ["ryeos.execute.service.bundle-catalog/resolve"]
 result_retention: digest_only
 schema:
