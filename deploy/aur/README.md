@@ -30,7 +30,7 @@ may replace the stopped node's complete policy generation under the normal
 node-signing and compare-and-swap contract; execution fails closed when a
 selected signed backend is missing or unusable. Validate the change with
 `ryeos node doctor` and restart the node to load it. The
-[isolation contract](../../bundles/ryeos-docs/.ai/knowledge/ryeos/core/node/execution-isolation.md) documents the strict
+[isolation contract](../../bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/execution-isolation.md) documents the strict
 schema and operating contract.
 
 For a release, download both immutable inputs once and run:
@@ -69,5 +69,5 @@ mirror.
 Interrupted release runs are resumable when existing images already carry the
 expected workflow signature, and an archive-only upload can safely derive its
 missing checksum. See the
-[release recovery guide](../../.ai/knowledge/ryeos/development/release-process.md#interrupted-release-recovery)
+[release recovery guide](../../.ryeos/knowledge/ryeos/development/release-process.md#interrupted-release-recovery)
 for the deliberately manual, fail-closed cases.

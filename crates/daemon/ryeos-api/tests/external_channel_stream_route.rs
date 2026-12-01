@@ -16,7 +16,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 const ROUTE_YAML: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../bundles/core/.ai/node/routes/external-execution-channel-stream.yaml"
+    "/../../../bundles/core/.ryeos/node/routes/external-execution-channel-stream.yaml"
 );
 
 /// Send one raw request and read until `expected` appears or the peer stops.

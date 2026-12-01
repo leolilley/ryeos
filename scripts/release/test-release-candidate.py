@@ -27,12 +27,12 @@ def signed(body, signer=SIGNER_A):
 
 def make_tree(base):
     bundle = base / BUNDLE
-    bin_dir = bundle / ".ai/bin" / TRIPLE
+    bin_dir = bundle / ".ryeos/bin" / TRIPLE
     bin_dir.mkdir(parents=True)
     (bin_dir / BINARY).write_bytes(b"binary")
     (bin_dir / BINARY).chmod(0o755)
     (bin_dir / f"{BINARY}.item_source.json").write_text('{"item_ref":"x"}')
-    ai = bundle / ".ai"
+    ai = bundle / ".ryeos"
     (ai / "manifest.yaml").write_text(signed("name: web\n"))
     (ai / "tools").mkdir()
     (ai / "tools/a.yaml").write_text(signed("a: 1\n"))
@@ -98,9 +98,9 @@ class ReleaseCandidateTests(unittest.TestCase):
         self.assertEqual(record["authority"], {"class": "dev", "publisher_fingerprint": PUBLISHER})
         self.assertIsNone(record["predecessor"])
         self.assertEqual(sorted(record["items"]),
-                         [".ai/manifest.yaml", ".ai/tools/a.yaml", ".ai/tools/b.yaml"])
-        self.assertEqual(record["items"][".ai/tools/a.yaml"]["signer"], SIGNER_A)
-        self.assertEqual(record["items"][".ai/tools/a.yaml"]["hash"],
+                         [".ryeos/manifest.yaml", ".ryeos/tools/a.yaml", ".ryeos/tools/b.yaml"])
+        self.assertEqual(record["items"][".ryeos/tools/a.yaml"]["signer"], SIGNER_A)
+        self.assertEqual(record["items"][".ryeos/tools/a.yaml"]["hash"],
                          hashlib.sha256(b"a: 1\n").hexdigest())
         self.assertEqual(record["native"]["schema"], "ryeos.core_native_set.v1")
         self.assertEqual(sorted(record["closure"]),
@@ -112,20 +112,20 @@ class ReleaseCandidateTests(unittest.TestCase):
             json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest())
 
     def test_malformed_envelope_refused(self):
-        (self.bundle / ".ai/tools/a.yaml").write_text("# ryeos:signed:garbage\na: 1\n")
+        (self.bundle / ".ryeos/tools/a.yaml").write_text("# ryeos:signed:garbage\na: 1\n")
         result = self.run_tool(self.build_args())
         self.assertEqual(result.returncode, 2)
-        self.assertIn("malformed signature envelope: .ai/tools/a.yaml", result.stderr)
+        self.assertIn("malformed signature envelope: .ryeos/tools/a.yaml", result.stderr)
 
     def test_unsigned_file_edit_is_detected(self):
         record = json.loads(self.build())
-        self.assertIn(".ai/tools/unsigned.txt", record["unsigned"])
-        self.assertNotIn(".ai/tools/unsigned.txt", record["items"])
+        self.assertIn(".ryeos/tools/unsigned.txt", record["unsigned"])
+        self.assertNotIn(".ryeos/tools/unsigned.txt", record["items"])
         manifest = self.save(json.dumps(record, sort_keys=True, separators=(",", ":")))
-        (self.bundle / ".ai/tools/unsigned.txt").write_text("not an itez\n")
+        (self.bundle / ".ryeos/tools/unsigned.txt").write_text("not an itez\n")
         code, report, _ = self.recompute(manifest)
         self.assertEqual(code, 1)
-        self.assertEqual(self.status(report, "unsigned/.ai/tools/unsigned.txt"), "changed")
+        self.assertEqual(self.status(report, "unsigned/.ryeos/tools/unsigned.txt"), "changed")
 
     def test_malformed_manifests_refused_with_exit_two(self):
         record = json.loads(self.build())
@@ -138,9 +138,9 @@ class ReleaseCandidateTests(unittest.TestCase):
 
     def test_resign_does_not_change_hash_but_changes_signer(self):
         before = json.loads(self.build())
-        (self.bundle / ".ai/tools/a.yaml").write_text(signed("a: 1\n", SIGNER_B))
+        (self.bundle / ".ryeos/tools/a.yaml").write_text(signed("a: 1\n", SIGNER_B))
         after = json.loads(self.build())
-        path = ".ai/tools/a.yaml"
+        path = ".ryeos/tools/a.yaml"
         self.assertEqual(before["items"][path]["hash"], after["items"][path]["hash"])
         self.assertNotEqual(before["digest"], after["digest"])
 
@@ -156,18 +156,18 @@ class ReleaseCandidateTests(unittest.TestCase):
 
     def test_changed_item_is_named(self):
         manifest = self.save(self.build())
-        (self.bundle / ".ai/tools/a.yaml").write_text(signed("a: 2\n"))
+        (self.bundle / ".ryeos/tools/a.yaml").write_text(signed("a: 2\n"))
         code, report, _ = self.recompute(manifest)
         self.assertEqual(code, 1)
-        self.assertEqual(self.status(report, "items/.ai/tools/a.yaml/hash"), "changed")
-        self.assertEqual(self.status(report, "items/.ai/tools/b.yaml/hash"), "match")
+        self.assertEqual(self.status(report, "items/.ryeos/tools/a.yaml/hash"), "changed")
+        self.assertEqual(self.status(report, "items/.ryeos/tools/b.yaml/hash"), "match")
         self.assertFalse(report["ok"])
 
     def test_changed_signer_is_named(self):
         manifest = self.save(self.build())
-        (self.bundle / ".ai/tools/a.yaml").write_text(signed("a: 1\n", SIGNER_B))
+        (self.bundle / ".ryeos/tools/a.yaml").write_text(signed("a: 1\n", SIGNER_B))
         _, report, _ = self.recompute(manifest)
-        self.assertEqual(self.status(report, "items/.ai/tools/a.yaml/signer"), "changed")
+        self.assertEqual(self.status(report, "items/.ryeos/tools/a.yaml/signer"), "changed")
         self.assertFalse(report["ok"])
 
     def test_changed_binary_is_named(self):
@@ -208,33 +208,33 @@ class ReleaseCandidateTests(unittest.TestCase):
 
     def test_old_manifest_refuses_changed_tree_by_name(self):
         old = self.save(self.build(), "old.json")
-        (self.bundle / ".ai/tools/b.yaml").write_text(signed("b: 2\n"))
+        (self.bundle / ".ryeos/tools/b.yaml").write_text(signed("b: 2\n"))
         code, report, _ = self.recompute(old)
         self.assertEqual(code, 1)
-        self.assertEqual(report["refused"], ["digest", "items/.ai/tools/b.yaml/hash"])
+        self.assertEqual(report["refused"], ["digest", "items/.ryeos/tools/b.yaml/hash"])
 
     def test_added_and_removed_items_are_reported(self):
         manifest = self.save(self.build())
-        (self.bundle / ".ai/tools/c.yaml").write_text(signed("c: 1\n"))
-        (self.bundle / ".ai/tools/b.yaml").unlink()
+        (self.bundle / ".ryeos/tools/c.yaml").write_text(signed("c: 1\n"))
+        (self.bundle / ".ryeos/tools/b.yaml").unlink()
         _, report, _ = self.recompute(manifest)
-        self.assertEqual(self.status(report, "items/.ai/tools/c.yaml/hash"), "added")
-        self.assertEqual(self.status(report, "items/.ai/tools/b.yaml/hash"), "removed")
+        self.assertEqual(self.status(report, "items/.ryeos/tools/c.yaml/hash"), "added")
+        self.assertEqual(self.status(report, "items/.ryeos/tools/b.yaml/hash"), "removed")
         self.assertFalse(report["ok"])
 
     def test_predecessor_diff_lists_exactly_changes(self):
         old_text = self.build()
         old = self.save(old_text, "old.json")
         old_digest = json.loads(old_text)["digest"]
-        (self.bundle / ".ai/tools/a.yaml").write_text(signed("a: 2\n"))
-        (self.bundle / ".ai/tools/b.yaml").write_text(signed("b: 1\n", SIGNER_B))
+        (self.bundle / ".ryeos/tools/a.yaml").write_text(signed("a: 2\n"))
+        (self.bundle / ".ryeos/tools/b.yaml").write_text(signed("b: 1\n", SIGNER_B))
         new = self.save(self.build("--predecessor", old_digest), "new.json")
         code, report, result = self.recompute(new, "--predecessor-manifest", str(old))
         self.assertEqual(code, 0, result.stdout)
         diff = report["predecessor_diff"]
-        self.assertEqual(diff["changed_items"], [".ai/tools/a.yaml"])
+        self.assertEqual(diff["changed_items"], [".ryeos/tools/a.yaml"])
         self.assertEqual(diff["signer_changes"], [
-            {"from": SIGNER_A, "path": ".ai/tools/b.yaml", "to": SIGNER_B}])
+            {"from": SIGNER_A, "path": ".ryeos/tools/b.yaml", "to": SIGNER_B}])
         self.assertEqual(diff["added_items"], [])
         self.assertEqual(diff["removed_items"], [])
         self.assertTrue(diff["native_digest_equal"])
@@ -278,13 +278,13 @@ class ReleaseCandidateTests(unittest.TestCase):
 
     def test_tampered_manifest_refused(self):
         record = json.loads(self.build())
-        record["items"][".ai/tools/a.yaml"]["hash"] = "0" * 64
+        record["items"][".ryeos/tools/a.yaml"]["hash"] = "0" * 64
         code, _, result = self.recompute(self.save(json.dumps(record)))
         self.assertEqual(code, 2)
         self.assertIn("digest", result.stderr)
 
     def test_tree_with_symlink_is_refused_by_name(self):
-        (self.bundle / ".ai/tools/link").symlink_to("a.yaml")
+        (self.bundle / ".ryeos/tools/link").symlink_to("a.yaml")
         result = self.run_tool(self.build_args())
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("tools/link", result.stderr)
@@ -321,17 +321,17 @@ class ReleaseCandidateTests(unittest.TestCase):
 
     def test_recompute_refuses_tree_that_breaks_audit_rules(self):
         manifest = self.save(self.build())
-        (self.bundle / ".ai/tools/link").symlink_to("a.yaml")
+        (self.bundle / ".ryeos/tools/link").symlink_to("a.yaml")
         code, _, result = self.recompute(manifest)
         self.assertEqual(code, 2)
         self.assertIn("tools/link", result.stderr)
 
     def test_item_body_not_matching_envelope_refused(self):
-        (self.bundle / ".ai/tools/a.yaml").write_text(
+        (self.bundle / ".ryeos/tools/a.yaml").write_text(
             signed("a: 1\n").replace("a: 1", "a: 9"))
         result = self.run_tool(self.build_args())
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(".ai/tools/a.yaml", result.stderr)
+        self.assertIn(".ryeos/tools/a.yaml", result.stderr)
 
     def test_authority_class_is_plain_data(self):
         args = self.build_args()
@@ -399,8 +399,8 @@ class ReleaseCandidateTests(unittest.TestCase):
 
     def test_core_closure_is_computed_like_any_bundle(self):
         core = self.tree / "core"
-        (core / ".ai").mkdir(parents=True)
-        (core / ".ai/manifest.yaml").write_text(signed("name: core\n"))
+        (core / ".ryeos").mkdir(parents=True)
+        (core / ".ryeos/manifest.yaml").write_text(signed("name: core\n"))
         args = self.build_args()
         args[args.index(BUNDLE)] = "core"
         args = [a for a in args if a not in ("--interpreter", str(self.interp))]

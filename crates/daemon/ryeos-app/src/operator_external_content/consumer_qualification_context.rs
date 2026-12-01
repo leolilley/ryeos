@@ -789,10 +789,10 @@ mod tests {
         let workflow = ryeos_engine::test_support::workflow_bundle_roots();
         let codex = ryeos_engine::test_support::workspace_root().join("bundles/codex");
         let test_bundle = root.path().join("test-bundle");
-        let policy_path = test_bundle.join(".ai/config/test/consumer-qualification.yaml");
+        let policy_path = test_bundle.join(".ryeos/config/test/consumer-qualification.yaml");
         fs::create_dir_all(policy_path.parent().unwrap())?;
         let signer = SigningKey::from_bytes(&[7u8; 32]);
-        let relationships_path = test_bundle.join(".ai/config/test/relationships.yaml");
+        let relationships_path = test_bundle.join(".ryeos/config/test/relationships.yaml");
         let relationships = r#"category: test
 version: "1.0.0"
 product_relationships:
@@ -852,11 +852,11 @@ product_qualification_policy:
             verifying_key: verifier,
             label: Some("consumer context fixture".into()),
         }]);
-        let mut kind_roots = vec![core.join(".ai/node/engine/kinds")];
+        let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
         kind_roots.extend(
             workflow
                 .iter()
-                .map(|root| root.join(".ai/node/engine/kinds")),
+                .map(|root| root.join(".ryeos/node/engine/kinds")),
         );
         let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&kind_roots, &trust)?;
         let (parsers, _) =

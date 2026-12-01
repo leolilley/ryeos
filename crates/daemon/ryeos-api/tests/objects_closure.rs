@@ -41,7 +41,7 @@ fn store_fixture(state: &ryeos_app::state::AppState) -> (String, String, Vec<u8>
         .store_object(
             &ryeos_state::objects::ProjectTree {
                 files: std::collections::BTreeMap::from([(
-                    ".ai/directives/test/closure.md".to_string(),
+                    ".ryeos/directives/test/closure.md".to_string(),
                     file_hash,
                 )]),
             }

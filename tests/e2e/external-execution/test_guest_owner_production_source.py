@@ -11,7 +11,7 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[3]
-CODEX = ROOT / "bundles/codex/.ai"
+CODEX = ROOT / "bundles/codex/.ryeos"
 
 
 def load(relative):
