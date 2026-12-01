@@ -14776,6 +14776,44 @@ mod tests {
     }
 
     #[test]
+    fn a_denial_by_the_execution_budget_names_it() {
+        let (_dir, db) = setup();
+        // The execution budget lacks the room even though the directive's own
+        // budget has it: the denial names the execution budget.
+        birth(&db, EXEC, None, Some("0.1"));
+        db.create_directive_account_prepared(EXEC, DIRECTIVE, Some(usd("10")))
+            .unwrap();
+        db.activate_account(EXEC, "directive_item", DIRECTIVE)
+            .unwrap();
+        open_gate(&db, THREAD, GENERATION, EXEC);
+        let authority = tariff_authority("a", "0.5", None, &tariff_io());
+        let outcome = reserve(
+            &db,
+            THREAD,
+            GENERATION,
+            1,
+            1,
+            "h1",
+            &authority,
+            EXEC,
+            Some(DIRECTIVE),
+        )
+        .unwrap();
+        let ReserveOutcome::Denied { attempt_id, .. } = outcome else {
+            panic!("expected denial, got {outcome:?}");
+        };
+        let record = db
+            .get_provider_attempt(THREAD, &attempt_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            record.reason,
+            Some(ReconciliationReason::InsufficientBudget)
+        );
+        assert!(db.thread_refused_by_execution_budget(THREAD).unwrap());
+    }
+
+    #[test]
     fn denial_is_durable_with_no_partial_debit() {
         let (_dir, db) = setup();
         birth(&db, EXEC, None, Some("10"));
@@ -14813,10 +14851,13 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(record.state, AttemptBudgetState::ReservationDenied);
+        // Only the directive's own budget lacked the room, and the denial
+        // names it, not the execution budget.
         assert_eq!(
             record.reason,
-            Some(ReconciliationReason::InsufficientBudget)
+            Some(ReconciliationReason::InsufficientDirectiveBudget)
         );
+        assert!(!db.thread_refused_by_execution_budget(THREAD).unwrap());
         // Denials replay like every other recorded operation.
         let replay = reserve(
             &db,
