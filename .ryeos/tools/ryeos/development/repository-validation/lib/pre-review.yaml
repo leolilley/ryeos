@@ -1,0 +1,38 @@
+# ryeos:signed:2026-12-01T03:39:37Z:98bcc6808cd9ffea6c79bc6eac6260f9cdfb65170ef78173754e28d354123af5:/03dCwhcsh4d2l0ZOHjuXho9YkUE+NtPw4cUsMkx8vhS2NJ14rPnSHbMoEokxSoEHeBeO+TjgIgCTOWIWhx5DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# What pre-review.py looks for. Data, read by the helper; the helper names no
+# plan ids itself.
+#
+# plan_id_prefixes: row-id prefixes of the roadmap's tracks. A comment (or a
+#   Markdown line under docs/ or a bundle's signed knowledge) that names one
+#   followed by "-<digits>" cites a plan row, which goes stale once the plan
+#   folder is archived.
+# citation_patterns: other plan citations, as regular expressions.
+# comment_files: suffixes whose comments are scanned, and the comment marker.
+# prose_roots: Markdown under these roots is scanned whole, not only comments.
+# exempt: paths whose added lines are not scanned (they define the patterns).
+plan_id_prefixes: [X, IH, R, W, G, U, D, A, Q]
+citation_patterns:
+  - '\bdecision \d+\b'
+  - '\bruling \d+(\.\d+)?\b'
+  - '\.tmp/'
+comment_files:
+  .rs: '//'
+  .py: '#'
+  .sh: '#'
+  .toml: '#'
+  .yaml: '#'
+  .yml: '#'
+prose_roots:
+  - docs/
+  - bundles/
+exempt:
+  - .ryeos/tools/ryeos/development/repository-validation/lib/pre-review.yaml
+  - .ryeos/tools/ryeos/development/repository-validation/lib/pre-review.py
+  - .ryeos/tools/ryeos/development/repository-validation/lib/test-pre-review.py
+# Guard tests: every tests/*guard*.rs of a workspace crate, except daemon e2e
+# binaries (names ending in _e2e), which need a built composition and run in
+# the merge gate.
+guard_glob: '*guard*.rs'
+guard_exclude_suffix: _e2e
+# The operator check whose new callers need the callers guard's entry.
+operator_check_call: 'require_admitted_operator('
