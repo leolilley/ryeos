@@ -70,7 +70,7 @@ fn plant(project: &Path, fixture: &FastFixture) {
     let missing = project.join("bin/missing-interpreter");
     write_script(&missing, "#!/nonexistent/x62-interpreter\necho never\n");
     write_signed(
-        &project.join(".ai/tools/x62/missing-interpreter.yaml"),
+        &project.join(".ryeos/tools/x62/missing-interpreter.yaml"),
         &subprocess_tool(&missing),
         fixture,
     );
@@ -87,7 +87,7 @@ fn plant(project: &Path, fixture: &FastFixture) {
         ),
     );
     write_signed(
-        &project.join(".ai/tools/x62/forges-the-statement.yaml"),
+        &project.join(".ryeos/tools/x62/forges-the-statement.yaml"),
         &subprocess_tool(&forger),
         fixture,
     );

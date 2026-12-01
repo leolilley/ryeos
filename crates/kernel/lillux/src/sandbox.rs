@@ -6395,11 +6395,6 @@ mod imp {
         )
     }
 
-    #[cfg(test)]
-    fn exec_target(request: &LinuxSandboxRequest) -> Result<(), String> {
-        exec_target_with_receipt(request, None).map_err(|failure| failure.to_string())
-    }
-
     fn exec_target_with_receipt(
         request: &LinuxSandboxRequest,
         applied_launch: Option<(RawFd, LinuxSandboxMountPreparationCommitments)>,
