@@ -98,9 +98,10 @@ async fn a_non_operator_seat_with_no_project_reads_no_directory_it_names() {
     }
 }
 
-/// `items/list` and `item/inspect` follow the same rule: a seat of another key
-/// with no project of its own is refused a project path, however real the
-/// directory.
+/// `item/inspect` follows the same rule: a seat of another key with no
+/// project of its own is refused a project path, however real the directory.
+/// The core `items/list` takes no path at all; a project named by identity is
+/// refused to a seat that was not opened on it.
 #[tokio::test]
 async fn a_non_operator_seat_with_no_project_lists_and_inspects_no_project_it_names() {
     let (_tmp, _owner, state) = test_state::build_test_state();
@@ -109,13 +110,11 @@ async fn a_non_operator_seat_with_no_project_lists_and_inspects_no_project_it_na
     let seat = projectless_seat(&state, STRANGER);
     let state = Arc::new(state);
 
-    let list = ryeos_ui::seat_auth::with_compiled_ui_attachment(
-        seat.clone(),
-        ryeos_ui::handlers::ui_items::handle_items_list(
-            json!({ "kind": "knowledge", "project_path": project_path }),
-            seat_context(),
-            state.clone(),
-        ),
+    let reader = ryeos_ui::seat_auth::seat_thread_reader(&seat).expect("the seat's reader");
+    let list = (ryeos_api::handlers::items_list::DESCRIPTOR.handler)(
+        json!({ "kind": "knowledge", "project": format!("pid:v1:{}/named", "a".repeat(64)) }),
+        seat_context().with_seat_reader(reader),
+        state.clone(),
     )
     .await;
     let inspect = ryeos_ui::seat_auth::with_compiled_ui_attachment(

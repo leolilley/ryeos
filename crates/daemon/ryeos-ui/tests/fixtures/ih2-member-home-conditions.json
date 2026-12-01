@@ -14,7 +14,8 @@
     "worker-executions/approvals": "operator_only: owned_session requires an admitted operator",
     "ui/ryeos-ui/remotes/list": "operator_only, and a recorded gap: its handler has no operator check yet",
     "ui/ryeos-ui/thread/inspect": "a BUILT: ui_two_principal_reads.rs another_principals_seat_on_the_same_checkout_reads_none_of_its_threads",
-    "threads/list": "owner_filtered; a BUILT: threads_list_read_e2e.rs a_project_thread_is_listed_to_every_key_of_its_owner_and_a_projectless_one_only_to_its_launcher (another principal lists none of P's threads), the cursor test (another principal's cursor refused) and the project-narrowed test; re-keyed from ui/ryeos-ui/threads/list when the core read replaced that wrapper (Hosting restated, 1 Dec 2026)"
+    "threads/list": "owner_filtered; a BUILT: threads_list_read_e2e.rs a_project_thread_is_listed_to_every_key_of_its_owner_and_a_projectless_one_only_to_its_launcher (another principal lists none of P's threads), the cursor test (another principal's cursor refused) and the project-narrowed test; re-keyed from ui/ryeos-ui/threads/list when the core read replaced that wrapper (Hosting restated, 1 Dec 2026)",
+    "items/list": "the row of the UI wrapper's item list, re-keyed when the core read replaced that wrapper (2 Dec 2026); class and conditions carried unchanged until Hosting restates them"
   },
   "services": {
     "bundle/list": {
@@ -22,6 +23,10 @@
       "outstanding": []
     },
     "commands/list": {
+      "class": "owner_filtered",
+      "outstanding": []
+    },
+    "items/list": {
       "class": "owner_filtered",
       "outstanding": []
     },
@@ -84,10 +89,6 @@
       "outstanding": [
         "c"
       ]
-    },
-    "ui/ryeos-ui/items/list": {
-      "class": "owner_filtered",
-      "outstanding": []
     },
     "ui/ryeos-ui/node/activity": {
       "class": "owner_filtered",

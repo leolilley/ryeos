@@ -331,7 +331,7 @@ paths = ["crates/daemon/ryeos-app/src/item_revised.rs", "crates/daemon/ryeos-app
 
 [tests.items_list_read_e2e]
 covers = []
-paths = ["crates/daemon/ryeos-api/src/handler_context.rs", "crates/daemon/ryeos-api/src/handlers/items_list.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/item_trust.rs", "crates/daemon/ryeos-app/src/live_project_path.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/engine/ryeos-engine/src/item_display_name.rs", "crates/engine/ryeos-engine/src/registry/kind_registry.rs"]
+paths = ["bundles/core/.ryeos/services/items/list.yaml", "crates/daemon/ryeos-api/src/handler_context.rs", "crates/daemon/ryeos-api/src/handlers/items_list.rs", "crates/daemon/ryeos-api/src/read_envelope.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/daemon/ryeos-app/src/item_trust.rs", "crates/daemon/ryeos-app/src/live_project_path.rs", "crates/daemon/ryeos-app/src/seat_authority.rs", "crates/engine/ryeos-engine/src/item_display_name.rs", "crates/engine/ryeos-engine/src/registry/kind_registry.rs"]
 authority = true
 
 [tests.keyless_static_routes_e2e]

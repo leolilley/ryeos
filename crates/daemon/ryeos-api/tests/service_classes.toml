@@ -1195,11 +1195,6 @@ class = "owner_filtered"
 handler_fns = ["handle_item_inspect"]
 filter = ["require_seat_caller("]
 
-[services."ui/ryeos-ui/items/list"]
-class = "owner_filtered"
-handler_fns = ["handle_items_list"]
-filter = ["require_seat_caller("]
-
 [services."ui/ryeos-ui/node/activity"]
 class = "owner_filtered"
 handler_fns = ["handle_activity"]

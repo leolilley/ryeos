@@ -229,7 +229,7 @@
         "title": "Item Space",
         "type": "tile",
         "view": {
-          "message": "loading service:ui/ryeos-ui/items/list …",
+          "message": "loading service:items/list …",
           "title": "Item Space",
           "type": "placeholder"
         }

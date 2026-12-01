@@ -16,8 +16,7 @@
             "kind": "source_parameters",
             "params": {
               "kind": "directive",
-              "limit": 500,
-              "project_path": "@session:project_root"
+              "limit": 500
             }
           }
         },
@@ -231,7 +230,7 @@
         "title": "Directives",
         "type": "tile",
         "view": {
-          "message": "loading service:ui/ryeos-ui/items/list …",
+          "message": "loading service:items/list …",
           "title": "Directives",
           "type": "placeholder"
         }

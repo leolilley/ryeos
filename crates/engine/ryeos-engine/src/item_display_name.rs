@@ -23,6 +23,17 @@ pub enum NameSource {
     Derived,
 }
 
+impl NameSource {
+    /// The wire spelling of this source.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NameSource::Authored => "authored",
+            NameSource::Heading => "heading",
+            NameSource::Derived => "derived",
+        }
+    }
+}
+
 /// The name and its source for one item. `trusted` is the reader's own trust
 /// judgement of the item. `read` returns the item's whole source and is
 /// called only when a name may be read from it; `parse` parses that source

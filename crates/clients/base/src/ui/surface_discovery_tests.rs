@@ -67,11 +67,11 @@ fn authored_shared_configs_offer_discovery_without_changing_their_surface_seeds(
         assert_eq!(
             declared_sources,
             BTreeSet::from([
+                "ryeos.execute.service.items/list",
                 "ryeos.execute.service.node/status",
                 "ryeos.execute.service.projects/list",
                 "ryeos.execute.service.ui/ryeos-ui/config/get",
                 "ryeos.execute.service.ui/ryeos-ui/coverage/wording",
-                "ryeos.execute.service.ui/ryeos-ui/items/list",
                 "ryeos.execute.service.ui/ryeos-ui/work/attention",
             ]),
             "{file}"
