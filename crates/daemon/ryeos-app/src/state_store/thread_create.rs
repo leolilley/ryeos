@@ -583,6 +583,39 @@ impl StateStore {
         launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
         birth_owner: RootBirthOwner<'_>,
     ) -> Result<CreatedThreadPublication> {
+        let permit = self.acquire_write_permit()?;
+        let birth_snapshot = self.prepare_root_birth(
+            &permit,
+            thread,
+            &initial_events,
+            launch_metadata,
+            &birth_owner,
+        )?;
+        let g = self.lock()?;
+        self.commit_root_birth_locked(
+            &g,
+            &permit,
+            thread,
+            initial_events,
+            launch_metadata,
+            birth_owner,
+            birth_snapshot,
+        )
+    }
+
+    /// The part of a root birth done before the store lock: the record and
+    /// owner checks, then capsule verification and CAS publication. These are
+    /// protected by the mutation permit, not the store mutex, so independent
+    /// births do not serialize every runtime/projection operation behind
+    /// content verification. Returns the birth snapshot to commit.
+    pub(super) fn prepare_root_birth(
+        &self,
+        permit: &StateMutationPermit,
+        thread: &NewThreadRecord,
+        initial_events: &[NewEventRecord],
+        launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
+        birth_owner: &RootBirthOwner<'_>,
+    ) -> Result<ThreadSnapshot> {
         if thread.thread_id != thread.chain_root_id || thread.upstream_thread_id.is_some() {
             bail!("create_root_thread_with_events requires a root thread record");
         }
@@ -592,10 +625,9 @@ impl StateStore {
         {
             bail!("root initial events must be durable");
         }
-        let permit = self.acquire_write_permit()?;
         let is_in_process_launch = launch_metadata.and_then(|metadata| metadata.launch_driver)
             == Some(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler);
-        match (&birth_owner, is_in_process_launch) {
+        match (birth_owner, is_in_process_launch) {
             (RootBirthOwner::External, false) => {
                 let active = self
                     .active_in_process_handlers
@@ -620,25 +652,36 @@ impl StateStore {
                 self.ensure_in_process_handler_owner(&thread.thread_id, owner)?;
             }
         }
-        // Capsule verification and CAS publication are protected by the
-        // mutation permit above, not by the daemon's process-local store
-        // mutex. Do them before taking that mutex so independent root births
-        // do not serialize every runtime/projection operation behind content
-        // verification. Admission state, the auxiliary runtime row, the
-        // authoritative chain commit, and its projection remain one fenced
-        // critical section below.
-        let birth_snapshot = attach_admitted_launch_capsule(
+        attach_admitted_launch_capsule(
             &self.state_authority,
             permit.cas_guard(),
             build_snapshot(thread),
             launch_metadata,
-        )?;
+        )
+    }
+
+    /// The fenced critical section of a root birth, under the store lock:
+    /// admission state, the auxiliary runtime row, the authoritative chain
+    /// commit and its projection. `birth_snapshot` comes from
+    /// [`Self::prepare_root_birth`] under the same permit.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn commit_root_birth_locked(
+        &self,
+        g: &StateStoreGuard<'_>,
+        permit: &StateMutationPermit,
+        thread: &NewThreadRecord,
+        initial_events: Vec<NewEventRecord>,
+        launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
+        birth_owner: RootBirthOwner<'_>,
+        birth_snapshot: ThreadSnapshot,
+    ) -> Result<CreatedThreadPublication> {
+        let is_in_process_launch = launch_metadata.and_then(|metadata| metadata.launch_driver)
+            == Some(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler);
         let expected_birth_snapshot = birth_snapshot.clone();
         let thread_runtime = RuntimeInfo {
             launch_metadata: launch_metadata.cloned(),
             ..RuntimeInfo::default()
         };
-        let g = self.lock()?;
         if !self
             .process_attachment_admission_open
             .load(Ordering::Acquire)
