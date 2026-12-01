@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:03:47Z:d79c8022a25d48ca30de2558d5fb223ad09df233e15d07b49c99ad02caa989f5:1jwrMQousgPGSvHJITlt0lz85A6v+LgM+CGXc0wQw3DYtSpgkhrS9/XGco860A4NlSLqjOgpxJsBJhWwKWbrBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T15:40:42Z:83cb977e7c42995c4aeeb8362e427099fb024d0ee42c09af822522b597b21255:dLkxi/v4ewA712fmmqinu1R8mzRyHHwmBGedVO4XVV5UDMltweOu9gUpHAWhBkznpBJ68phHQgT1EYaF/YrDBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -625,6 +625,22 @@ policies:
     max_facet_page_bytes: 524288
     max_facet_pages_per_thread: 8
     max_facet_pages_total: 64
+  # Whose UI keeps node authority, and what any other bundle's UI may read.
+  # A view or Surface keeps node authority only when every member of its
+  # extends chain was verified under a fingerprint listed here; any other
+  # bundle's UI is a program that reads its own services plus the services
+  # below, and acts only through its own services. No bundle can add itself:
+  # this list is node-signed, and an empty list gives no one node authority.
+  ui_program_authority:
+    schema: 1
+    first_party_publishers:
+      # The ryeos-ui publisher.
+      - 741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+    program_sources:
+      - ryeos.execute.service.ui/ryeos-ui/field/project
+      - ryeos.execute.service.ui/ryeos-ui/field/definition
+      - ryeos.execute.service.ui/ryeos-ui/field/runs
+      - ryeos.execute.service.ui/ryeos-ui/field/execution
   # What a UI seat may read through a bound source. A service with no entry is
   # not readable by a seat, and that includes the services under ui/ryeos-ui/.
   # What of a result a seat may see is declared by the service item's own

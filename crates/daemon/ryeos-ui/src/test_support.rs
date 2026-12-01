@@ -584,6 +584,18 @@ fn test_node_policy(
     public_origin: Option<String>,
     seat_reads: Arc<dyn ryeos_node_runtime::node_policy::ErasedNodePolicy>,
 ) -> Arc<ryeos_node_runtime::node_policy::NodePolicySnapshot> {
+    test_node_policy_with(
+        public_origin,
+        seat_reads,
+        shipped_program_authority_record(),
+    )
+}
+
+fn test_node_policy_with(
+    public_origin: Option<String>,
+    seat_reads: Arc<dyn ryeos_node_runtime::node_policy::ErasedNodePolicy>,
+    program_authority: Arc<dyn ryeos_node_runtime::node_policy::ErasedNodePolicy>,
+) -> Arc<ryeos_node_runtime::node_policy::NodePolicySnapshot> {
     Arc::new(
             ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
                 ryeos_node_runtime::node_policy::default_launch_trust_record(),
@@ -631,8 +643,65 @@ fn test_node_policy(
                         max_facet_pages_total: 64,
                     },
                 ),
+                program_authority,
             ]),
         )
+}
+
+/// A policy section exactly as the shipped standard profile carries it.
+fn shipped_profile_section(
+    section: &dyn ryeos_node_runtime::node_policy::NodePolicySection,
+) -> Arc<dyn ryeos_node_runtime::node_policy::ErasedNodePolicy> {
+    use ryeos_node_runtime::node_policy::NodePolicyContext;
+
+    let path = ryeos_engine::test_support::workspace_root()
+        .join("bundles/.ryeos/node/init/profiles/standard.yaml");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    let profile: serde_json::Value = serde_yaml::from_str(&text).expect("parse standard profile");
+    let body = profile["policies"][section.name()].clone();
+    section
+        .parse(
+            &NodePolicyContext {
+                section: section.name().to_owned(),
+                source_file: path,
+                signer_fingerprint: "test".to_owned(),
+            },
+            &body,
+        )
+        .unwrap_or_else(|error| panic!("shipped {} policy parses: {error:#}", section.name()))
+}
+
+/// The `ui_program_authority` policy exactly as the shipped standard profile
+/// carries it: the shipped bundles' UI keeps node authority under it.
+pub fn shipped_program_authority_record()
+-> Arc<dyn ryeos_node_runtime::node_policy::ErasedNodePolicy> {
+    shipped_profile_section(
+        &ryeos_node_runtime::node_policy::sections::ui_program_authority::UiProgramAuthorityPolicySection,
+    )
+}
+
+/// Replace the state's `ui_program_authority` policy with `body`, parsed and
+/// validated as the node loads it. The seat read policy is the shipped one.
+pub fn set_program_authority(state: &mut AppState, body: &serde_json::Value) {
+    use ryeos_node_runtime::node_policy::NodePolicyContext;
+    use ryeos_node_runtime::node_policy::NodePolicySection as _;
+    use ryeos_node_runtime::node_policy::sections::ui_program_authority::{
+        SECTION_NAME, UiProgramAuthorityPolicySection,
+    };
+
+    let record = UiProgramAuthorityPolicySection
+        .parse(
+            &NodePolicyContext {
+                section: SECTION_NAME.to_owned(),
+                source_file: "/test/ui_program_authority.yaml".into(),
+                signer_fingerprint: "test".to_owned(),
+            },
+            body,
+        )
+        .expect("test ui_program_authority policy parses");
+    state.node_policy = test_node_policy_with(None, shipped_seat_reads_record(), record);
+    with_test_seat_class(state);
 }
 
 /// The `read_disclosure` policy exactly as the shipped standard profile carries

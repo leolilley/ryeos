@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:03:48Z:e1a28cca460b1a58b0c4bf0dccf5b10cd0f96ad2473a65dfdc3aa0c62773f95a:X/zOb/sGjL9uQZOXzBAINP7DSZfzB/o2+p4EbNrGI9LBPJ+ALGUCxOXLFhz7nbq1XWb6SdNoF9dkrSupygfuAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T15:40:42Z:9ba288722c94db57d1d1677887cf13a99abb268a78b936218d7a08d938711d22:A2qRhk6FOI+Y/+Fj/wi1JEe7JDnvrwPyBXgabQX7HFSEpW90cV8OBBbmj0R/UjJ3wS9cZ+RP+uKZI+h5M+LYDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -562,6 +562,22 @@ policies:
     max_facet_page_bytes: 524288
     max_facet_pages_per_thread: 8
     max_facet_pages_total: 64
+  # Whose UI keeps node authority, and what any other bundle's UI may read.
+  # A view or Surface keeps node authority only when every member of its
+  # extends chain was verified under a fingerprint listed here; any other
+  # bundle's UI is a program that reads its own services plus the services
+  # below, and acts only through its own services. No bundle can add itself:
+  # this list is node-signed, and an empty list gives no one node authority.
+  ui_program_authority:
+    schema: 1
+    first_party_publishers:
+      # The ryeos-ui publisher.
+      - 741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+    program_sources:
+      - ryeos.execute.service.ui/ryeos-ui/field/project
+      - ryeos.execute.service.ui/ryeos-ui/field/definition
+      - ryeos.execute.service.ui/ryeos-ui/field/runs
+      - ryeos.execute.service.ui/ryeos-ui/field/execution
   # What a UI seat may read through a bound source. A service with no entry is
   # not readable by a seat, and that includes the services under ui/ryeos-ui/.
   # What of a result a seat may see is declared by the service item's own
