@@ -3515,6 +3515,17 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // Durable graph nodes that never replay, as the running daemon reads
+    // them from the graph runs' node receipts.
+    if daemon_running {
+        checks.push(crate::doctor_durable_replay::check(&config.app_root).await);
+    } else {
+        checks.push(crate::doctor_durable_replay::not_checked(
+            "this row asks the running daemon, and the node is not running",
+            initialized.then_some("start the node: ryeos start"),
+        ));
+    }
+
     // Public-page routes the running node left out at its start.
     if daemon_running {
         checks.push(crate::doctor_public_routes::check(&config.app_root).await);

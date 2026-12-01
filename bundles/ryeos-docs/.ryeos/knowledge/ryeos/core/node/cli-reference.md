@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T22:08:44Z:2b9260e9f7110207543ae239d88395b0cddcdc28be26fe4adf85c9d3b289b654:pPyjIxpTHsmXpeGThJz3vbKcdCEDFW+WREQ+uI20Cfhi4HknyxF64L568gs6KbRPTV2F22ajSSic+VgkUPsJDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T12:53:11Z:bd6b410630dfd1282153d71014e0520ccb62ec9a7de2f25a980960b8d383c921:aCKSlUDQEHeeda8rYQxobO6KPwjN/S3uiZErQLT1+u1KKgX0F83lV0XcxVAAgP6lZWCJM5r8F3UWEnQwSAeVDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -503,6 +503,21 @@ Every listed row carries an `attention` and a `fix`:
 | `operator` | nothing on the node releases it without the operator: an unknown provider outcome, a Q start whose cleanup is unproved, a session whose outcome is unknown after a restart, a lock no owner names | fail |
 
 `ryeos external-execution status` prints the same view as JSON.
+
+The `durable_replay` row asks the running daemon
+(`service:graph/replay-report`, local configured operator only, a 10 s
+deadline) which recorded or sealed graph nodes published a new effect record
+on each of their last N observed runs and never replayed, as the graph
+runtime recorded it in each run's `graph_node_receipt`. N is the signed
+`never_replayed_after_runs` in `config:ryeos/graph/replay-report` (3 as
+shipped; a value outside 2 to 100 is refused). A run with no receipt for the
+node, or whose dispatch folded into a record another run published, is not
+observed. The row is advisory: it warns, naming each graph and node, that its
+action key likely carries a run-scoped value, and is `ok` when none is
+reported. It never fails. With the node stopped it is `n/a` with
+`state: not_checked`; a daemon that does not answer makes it warn
+`not_checked` with the error. The scan reads a bounded number of graph items
+and runs, newest first, and says `truncated: true` when a bound was hit.
 
 The bundle state rows read the node-owned homes under
 `.ryeos/state/bundle-state` without writing: `bundle_state_homes` inventories each

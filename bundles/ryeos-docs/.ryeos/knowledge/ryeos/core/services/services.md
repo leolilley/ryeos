@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:c448d6e76a4fe6946763969e07725589dc9cef70ddda8fd3b872cf65a07afc2f:B65ajELmYPbUwoteRR19niSnpi9Oqhb4O/+u72kMFqEygWrRxIkYnFWZXb5C0Y9srCFGWeZsj1AQFltRnHpDDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T12:53:11Z:ea58f6bbd3733b162d8ae3be9cd237dcc446c5d2f1c867dcd39f0fb79879c3d6:FRhq9GcFF7QwiCMbOsLP2bOsxBxAu+gZpYnerAjK6JHZiKuc01VDyA5LzCfqkdcSWz7Bprx5ofD6ZasqGMlpDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -45,6 +45,7 @@ hashes through CAS.
 | `external-execution/provider-inventory` | `external-execution.provider-inventory` | `ryeos.execute.service.external-execution/provider-inventory` |
 | `external-execution/settle-unknown-allocation` | `external-execution.settle-unknown-allocation` | `ryeos.execute.service.external-execution/settle-unknown-allocation` |
 | `external-execution/status` | `external-execution.status` | `ryeos.execute.service.external-execution/status` |
+| `graph/replay-report` | `graph.replay-report` | `ryeos.execute.service.graph/replay-report` |
 | `health/status` | `health.status` | none |
 | `identity/public_key` | `identity.public_key` | none |
 | `identity/authorize-key` | `identity.authorize-key` | `ryeos.execute.service.identity/authorize-key` |

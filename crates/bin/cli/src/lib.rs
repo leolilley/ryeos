@@ -9,6 +9,7 @@ pub mod client_key;
 mod codex_device_login;
 pub mod daemon_preflight;
 pub mod dispatcher;
+mod doctor_durable_replay;
 mod doctor_external_status;
 mod doctor_public_routes;
 pub mod effective_metadata;

@@ -1,0 +1,7 @@
+# ryeos:signed:2026-12-01T12:53:11Z:2e54fd9650d45bba4d98c827631c84a0542ed768726dc67f9e52e76b18247317:fBXUWDFIGQBbEuv/j7qHIPkmra5uTjQNUTMBHuh5ZMr3+8WTkq7TPnDzx+OEe30ZrWrpNb9xtjXSzSyRKJLjBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "ryeos/graph"
+version: "1.0.0"
+description: "Threshold for the durable-replay report: a recorded or sealed graph node whose last N observed runs each published a new effect record and never replayed is reported."
+# N, the number of observed runs that must all have missed. The loader
+# refuses a value outside 2 to 100.
+never_replayed_after_runs: 3

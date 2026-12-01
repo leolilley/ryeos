@@ -1,0 +1,10 @@
+# ryeos:signed:2026-12-01T12:53:11Z:7265d18ce6ca36977c32d83c9b475c1e93f8352181bc482a25f5951fe75cf479:PShbj6Slv6Sak9AwMh2phYBh3/xsCuD5V4PNIn+eg5AEd4VN1k/ucDwijScTmfiyVdL17uYysu+74yzlveJsCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: graph.replay-report
+state_access: read_only_existing
+record_thread: false
+required_caps: ["ryeos.execute.service.graph/replay-report"]
+schema: {}
+description: "List each durable graph node whose last N observed runs, as the runtime recorded them in its node receipts, each published a new effect record and never replayed: its action key likely carries a run-scoped value. Rows name the graph item, the node, the counts, the last miss's thread id and record hash. N is the signed never_replayed_after_runs threshold. Read only; local configured operator."
+# Requires the local configured operator; no principal is served.
+disclosure: {}

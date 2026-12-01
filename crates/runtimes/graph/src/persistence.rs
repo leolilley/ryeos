@@ -319,4 +319,60 @@ mod tests {
         );
         assert_eq!(mock.artifacts.lock().unwrap()[0]["metadata"], output);
     }
+
+    /// The persisted receipt is what names a durable dispatch's graph and
+    /// node beside its replay evidence: the operator's replay report reads
+    /// `definition_ref`, `node` and `dispatch` from this artifact's metadata.
+    #[tokio::test]
+    async fn a_dispatch_observation_names_its_graph_node_and_replay_evidence() {
+        use ryeos_runtime::callback_contract::{
+            DispatchResultProjection, RuntimeDispatchEffectClass, RuntimeDispatchEvidence,
+            RuntimeDispatchPublication, RuntimeDispatchSource,
+        };
+        let record = "f".repeat(64);
+        let replayed = RuntimeDispatchEvidence {
+            source: RuntimeDispatchSource::EffectRecord,
+            effect_class: RuntimeDispatchEffectClass::Recorded,
+            action_digest: "a".repeat(64),
+            effect_identity: None,
+            publication: RuntimeDispatchPublication::NotApplicable,
+            record_hash: Some(record.clone()),
+            replayed_from: Some(record.clone()),
+            result_projection: DispatchResultProjection::DispatchedSubject,
+        };
+        let receipt = NodeReceipt {
+            node: "fetch".to_owned(),
+            step: 2,
+            definition_ref: "graph:test/recorded".to_owned(),
+            effective_definition_digest: "d".repeat(64),
+            result_hash: Some("e".repeat(64)),
+            cache_hit: false,
+            replayed_from: Some(record.clone()),
+            dispatch: Some(replayed.clone()),
+            elapsed_ms: 1,
+            error: None,
+            cost: None,
+            fanout: None,
+        };
+        let (callback, mock) = make_callback();
+        write_node_receipt(&callback, "gr-replay", &receipt)
+            .await
+            .unwrap();
+
+        let artifacts = mock.artifacts.lock().unwrap();
+        assert_eq!(artifacts.len(), 1);
+        assert_eq!(artifacts[0]["artifact_type"], "graph_node_receipt");
+        let metadata = &artifacts[0]["metadata"];
+        assert_eq!(metadata["definition_ref"], "graph:test/recorded");
+        assert_eq!(metadata["node"], "fetch");
+        assert_eq!(metadata["step"], 2);
+        assert_eq!(metadata["graph_run_id"], "gr-replay");
+        assert_eq!(metadata["dispatch"]["source"], "effect_record");
+        assert_eq!(metadata["dispatch"]["effect_class"], "recorded");
+        assert_eq!(metadata["dispatch"]["publication"], "not_applicable");
+        assert_eq!(metadata["dispatch"]["record_hash"], record);
+        let persisted: RuntimeDispatchEvidence =
+            serde_json::from_value(metadata["dispatch"].clone()).unwrap();
+        assert_eq!(persisted, replayed);
+    }
 }

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:44:50Z:0329c22e4636a87d9647cdc8bdd2b35c2f2c339dc62c43cb9ea393d0e1beabe6:Prn6/WrW3Ql1Ahi0U+IetptC1FCsT076XhqtjIQLvfg9nMNF/cEnvZnoQlkWcBEI1WIPIJ6hSSRat9YAzScLDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T12:53:11Z:1cb9d9160210f3a8739e35cb5a2df192f22c6c8bdc833c1998668003375b2a9d:eeeOlB6P02V+YOVklh/ibh3lehFz9DGiFyLgiN1yHF5qUa7zZMMFLBC5IJJL1Sn0ph2Mc1Y9HvVErZcPPm3MBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, authoring, dag, workflow]
@@ -78,6 +78,18 @@ What RyeOS does not check:
 - Writes a callee does not declare in its admitted launch are outside RyeOS's
   knowledge. A tool that appends to a file it was never declared to write
   passes the dispatch check and loses that write on every replay.
+
+What RyeOS reports after the fact: `ryeos node doctor`'s `durable_replay` row
+names each graph and recorded or sealed node whose last N observed runs each
+published a new effect record and never replayed, as the runtime recorded it
+in the node receipts. That is the symptom of a run-scoped value reaching the
+action through `state` or `inputs`, which the compile check cannot see. N is
+signed configuration, `never_replayed_after_runs` in
+`config:ryeos/graph/replay-report` (3 as shipped, bounded 2 to 100). A replay
+in the window clears the node; a run with no receipt for the node, or whose
+dispatch folded into a record another run published, is not counted. The row
+only warns: a lost receipt can leave older misses in the window, so it says
+the key likely carries a run-scoped value.
 
 ## Example: a goal, a working directive and a judge
 

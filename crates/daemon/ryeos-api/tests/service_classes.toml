@@ -520,6 +520,10 @@ filter = ["require_owner("]
 [services."fetch"]
 class = "operator_only"
 
+[services."graph/replay-report"]
+class = "operator_only"
+handler_fns = ["report"]
+
 [services."health/status"]
 class = "node_public"
 handler_fns = ["handle"]

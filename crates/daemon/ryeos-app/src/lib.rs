@@ -54,6 +54,7 @@ pub mod external_qualification_local;
 pub mod external_qualification_transcript;
 pub(crate) mod external_supervisor_native;
 pub mod federated_follow;
+pub mod graph_replay_report;
 pub mod guest_runtime_upload;
 pub mod handler_context;
 pub mod handler_error;

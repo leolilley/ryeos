@@ -173,6 +173,7 @@ const OPERATOR_ONLY: &[&str] = &[
     "external-execution/settle-unknown-allocation",
     "external-execution/status",
     "fetch",
+    "graph/replay-report",
     "identity/authorize-client",
     "identity/mint-admission-token",
     "maintenance/gc",
