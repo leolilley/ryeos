@@ -841,6 +841,67 @@ pub fn build_test_state() -> (tempfile::TempDir, TestStateStore, AppState) {
 /// Suitable for happy-path topology/session tests that need real kind schemas,
 /// verified item resolution, and effective-item composition.
 pub fn build_test_state_with_live_bundles() -> (tempfile::TempDir, TestStateStore, AppState) {
+    build_live_bundle_state(None)
+}
+
+/// [`build_test_state_with_live_bundles`] on a node whose signer registry
+/// records the repository's development publisher, the key that signs the
+/// live bundles, at `publisher_status`. The kind schemas and parser tools
+/// are loaded while the publisher was still active; every item resolved
+/// afterwards is judged against the registry as it now stands.
+pub fn build_test_state_with_live_bundles_publisher_status(
+    publisher_status: ryeos_engine::trust::SignerStatus,
+) -> (tempfile::TempDir, TestStateStore, AppState) {
+    build_live_bundle_state(Some(publisher_status))
+}
+
+/// A signer registry under `node_key` recording the platform author as an
+/// active publisher and the development publisher at `publisher_status`.
+fn live_registry_trust_store(
+    node_key: lillux::crypto::VerifyingKey,
+    publisher_status: ryeos_engine::trust::SignerStatus,
+) -> ryeos_engine::trust::TrustStore {
+    use ryeos_engine::trust::{
+        SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus, TrustStore,
+    };
+    let record = |key: &lillux::crypto::VerifyingKey, label: &str, status: SignerStatus| {
+        let mut record = SignerRecord::new(
+            key,
+            label,
+            SignerRole::Publisher,
+            SignerScope {
+                spaces: vec![SignerSpace::Bundle, SignerSpace::Project, SignerSpace::Node],
+                kinds: vec!["*".to_owned()],
+                projects: Vec::new(),
+            },
+            status,
+        );
+        record.event = "e".repeat(64);
+        record
+    };
+    TrustStore::from_registry(
+        node_key,
+        vec![
+            record(
+                &ryeos_engine::test_support::platform_author_verifying_key(),
+                "test-support: platform author",
+                SignerStatus::Active,
+            ),
+            record(
+                &ryeos_engine::test_support::dev_publisher_verifying_key(),
+                "test-support: dev publisher",
+                publisher_status,
+            ),
+        ],
+    )
+    .expect("live signer registry")
+    // No recorded succession: every key owns its own solo principal.
+    .with_succession_chain(&[])
+}
+
+fn build_live_bundle_state(
+    publisher_status: Option<ryeos_engine::trust::SignerStatus>,
+) -> (tempfile::TempDir, TestStateStore, AppState) {
     let tmpdir = tempfile::TempDir::new().unwrap();
     let native = NativeTestState::open(tmpdir.path()).expect("open native test state");
     let state_store = Arc::clone(native.store());
@@ -848,7 +909,14 @@ pub fn build_test_state_with_live_bundles() -> (tempfile::TempDir, TestStateStor
     let (config, identity, write_barrier) = node.into_parts();
     let fixture_bundle = tmpdir.path().join(FIXTURE_BUNDLE_DIR);
     std::fs::create_dir_all(fixture_bundle.join(".ryeos")).expect("create fixture bundle root");
-    let engine = Arc::new(build_live_bundle_engine(fixture_bundle));
+    let mut engine = build_live_bundle_engine(fixture_bundle);
+    if let Some(status) = publisher_status {
+        let registry = live_registry_trust_store(*identity.verifying_key(), status);
+        engine = engine
+            .with_trust_store(registry.clone())
+            .with_node_trust_store(registry);
+    }
+    let engine = Arc::new(engine);
     // The seat profile comes from the signed surface kind, exactly as on a
     // node: nothing is injected here.
     let kind_profiles = Arc::new(ryeos_app::kind_profiles::KindProfileRegistry::build(Some(

@@ -348,12 +348,10 @@ pub(crate) fn compile_session_binding(
             >()?;
             // Listed publishers keep node authority only while their signer
             // is active, judged against this generation's trust store now.
-            let node_ui_publishers: std::collections::BTreeSet<String> = program_authority
-                .first_party_publishers
-                .iter()
-                .filter(|fingerprint| generation.signer_is_active(fingerprint))
-                .cloned()
-                .collect();
+            let node_ui_publishers = crate::compiled_binding::active_node_ui_publishers(
+                &program_authority.first_party_publishers,
+                |fingerprint| generation.signer_is_active(fingerprint),
+            );
             let binding = SessionCompiledUiBinding::compile(
                 BindingCompileContext {
                     contract_revision: crate::UI_BINDING_CONTRACT_REVISION,

@@ -324,6 +324,21 @@ impl std::fmt::Display for UiTargetRefusal {
 
 impl std::error::Error for UiTargetRefusal {}
 
+/// The publishers whose UI holds node authority now: the fingerprints the
+/// node's policy lists whose signer `is_active` judges active. A listed
+/// signer that is retired or revoked, or that the node does not trust, keeps
+/// no node authority, whatever the policy lists.
+pub fn active_node_ui_publishers(
+    listed: &[String],
+    is_active: impl Fn(&str) -> bool,
+) -> BTreeSet<String> {
+    listed
+        .iter()
+        .filter(|fingerprint| is_active(fingerprint.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// Who authored a surface or view, as far as binding authority goes. Read
 /// from the engine's weakest-link trust class over the item's extends chain,
 /// so one project-space member makes the whole item project-authored, and
@@ -2272,6 +2287,80 @@ mod tests {
             with_origins(SCENE, 'b', vec![member("prog", LISTED)]),
             &BTreeSet::new(),
         ));
+    }
+
+    /// Three listed publishers, one each active, retired and revoked in the
+    /// node's signer registry, and the store that records them.
+    fn listed_publishers_by_status() -> (ryeos_engine::trust::TrustStore, [String; 3]) {
+        use ryeos_engine::trust::{
+            SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus, TrustStore,
+        };
+        let key = |byte: u8| lillux::crypto::SigningKey::from_bytes(&[byte; 32]).verifying_key();
+        let record = |byte: u8, status: SignerStatus| {
+            let mut record = SignerRecord::new(
+                &key(byte),
+                "listed-publisher",
+                SignerRole::Publisher,
+                SignerScope {
+                    spaces: vec![SignerSpace::Bundle],
+                    kinds: vec!["*".to_string()],
+                    projects: Vec::new(),
+                },
+                status,
+            );
+            record.event = "e".repeat(64);
+            record
+        };
+        let store = TrustStore::from_registry(
+            key(40),
+            vec![
+                record(41, SignerStatus::Active),
+                record(42, SignerStatus::Retired),
+                record(43, SignerStatus::Revoked),
+            ],
+        )
+        .expect("registry of listed publishers");
+        let fingerprints =
+            [41, 42, 43].map(|byte| lillux::signature::compute_fingerprint(&key(byte)));
+        (store, fingerprints)
+    }
+
+    #[test]
+    fn a_listed_publisher_that_is_retired_or_revoked_holds_no_node_authority() {
+        let (store, [active, retired, revoked]) = listed_publishers_by_status();
+        let listed = vec![active.clone(), retired.clone(), revoked.clone()];
+        let publishers =
+            active_node_ui_publishers(&listed, |fingerprint| store.is_active_signer(fingerprint));
+        assert_eq!(publishers, BTreeSet::from([active.clone()]));
+
+        // An item every member of which the active publisher signed keeps
+        // node authority; one the retired publisher signed is a program's,
+        // although its signature still verifies.
+        let signed_by = |signer: &str| with_origins(SCENE, 'b', vec![member("prog", signer)]);
+        assert_eq!(
+            Authority::of(&signed_by(active.as_str()), &publishers),
+            Authority::Node
+        );
+        assert_eq!(
+            Authority::of(&signed_by(retired.as_str()), &publishers),
+            Authority::Program
+        );
+        assert_eq!(
+            Authority::of(&signed_by(revoked.as_str()), &publishers),
+            Authority::Program
+        );
+
+        // Through the compile: under a Surface the active publisher signed, a
+        // view signed by the retired one compiles at the program tier.
+        let surface = with_origins("surface:prog/home", 'a', vec![member("prog", &active)]);
+        assert_node_tier(&compile_tiers(
+            surface.clone(),
+            signed_by(active.as_str()),
+            &publishers,
+        ));
+        let compiled = compile_tiers(surface, signed_by(retired.as_str()), &publishers);
+        assert_program_tier(&compiled);
+        assert_eq!(compiled.binding.node_ui_publishers, publishers);
     }
 
     #[test]
