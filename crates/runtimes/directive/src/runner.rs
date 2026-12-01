@@ -474,6 +474,25 @@ fn tool_call_limit_error() -> String {
     })
 }
 
+/// Code of the result a call gets when its turn ended at the output limit.
+const TOOL_CALL_NOT_EXECUTED: &str = "tool_call_not_executed";
+
+/// What the model sees for a call proposed in a turn the provider cut off at
+/// its output limit: the call's arguments may be incomplete, so it did not
+/// run, and it may be proposed again in full.
+fn tool_not_run_at_output_limit_error() -> String {
+    serde_json::to_string(&json!({
+        "error": {
+            "code": TOOL_CALL_NOT_EXECUTED,
+            "reason": "output_limit",
+            "message": "Not executed: the reply was cut off at the output limit, so this \
+                        call's arguments may be incomplete. Re-issue the complete call.",
+            "retryable": true,
+        }
+    }))
+    .expect("fixed output-limit refusal envelope serializes")
+}
+
 /// What the model sees for a call that sat after a failed `directive_return`
 /// in the same batch: the call did not run, and may be proposed again.
 fn tool_not_run_after_failed_return_error() -> String {
@@ -3443,7 +3462,7 @@ impl Runner {
             }
         } else if !self.resume_pending_tools.is_empty() {
             let pending = std::mem::take(&mut self.resume_pending_tools);
-            if batch_is_lifecycle_bearing(&pending) {
+            if batch_is_lifecycle_bearing(&pending) || self.consecutive_length_turns > 0 {
                 State::DispatchingTools { pending, index: 0 }
             } else {
                 State::DispatchingToolBatch { pending }
@@ -5344,7 +5363,11 @@ impl Runner {
                                 // Lifecycle-bearing batches keep the
                                 // strict serial path; plain batches
                                 // dispatch through the bounded window.
-                                if batch_is_lifecycle_bearing(&occurrences) {
+                                // A turn cut off at the output limit takes the
+                                // serial path, where none of its calls runs.
+                                if batch_is_lifecycle_bearing(&occurrences)
+                                    || self.consecutive_length_turns > 0
+                                {
                                     State::DispatchingTools {
                                         pending: occurrences,
                                         index: 0,
@@ -5667,11 +5690,40 @@ impl Runner {
                             }
                         }
 
-                        // directive_return: lifecycle signal, not a tool.
-                        // Bypass permission check and dispatch entirely;
-                        // the runner handles output validation,
-                        // event emission, and finalization inline.
-                        if tc.name == DIRECTIVE_RETURN_TOOL {
+                        // A turn the provider cut off at its output limit may
+                        // carry calls whose arguments were cut short, so none
+                        // of them runs, `directive_return` included; each
+                        // settles as not executed and the model may re-issue it.
+                        if self.consecutive_length_turns > 0 {
+                            let call_id = tc.id.clone().unwrap_or_default();
+                            let tool_name = tc.name.clone();
+                            let rendered = Self::rendered_error_envelope(
+                                &tool_name,
+                                tool_not_run_at_output_limit_error(),
+                            );
+                            if let Err(error) = self
+                                .settle_tool_result(
+                                    occurrence.operation_id,
+                                    call_id,
+                                    turn,
+                                    occurrence.call_index,
+                                    true,
+                                    rendered,
+                                )
+                                .await
+                            {
+                                state = State::RecoveryRequired { error };
+                                continue;
+                            }
+                            state_after_serial_tool_result(
+                                pending,
+                                index,
+                                turn,
+                                &self.definition_ref,
+                                &self.root_raw_content_digest,
+                                &self.effective_definition_digest,
+                            )
+                        } else if tc.name == DIRECTIVE_RETURN_TOOL {
                             State::ProcessingDirectiveReturn {
                                 call_id: tc.id.clone().unwrap_or_default(),
                                 operation_id: occurrence.operation_id,
