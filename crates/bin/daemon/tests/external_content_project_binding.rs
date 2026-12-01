@@ -201,16 +201,6 @@ fn refusal_code(body: &Value) -> Option<String> {
     }
 }
 
-/// The first object anywhere in `body` whose `code` is exactly `code`.
-fn coded_object<'a>(body: &'a Value, code: &str) -> Option<&'a Value> {
-    match body {
-        Value::Object(map) if map.get("code").and_then(Value::as_str) == Some(code) => Some(body),
-        Value::Object(map) => map.values().find_map(|value| coded_object(value, code)),
-        Value::Array(items) => items.iter().find_map(|value| coded_object(value, code)),
-        _ => None,
-    }
-}
-
 fn completed(body: &Value) -> bool {
     body.pointer("/thread/status") == Some(&json!("completed"))
 }
@@ -783,30 +773,12 @@ schedules:
         fire["status"] == "failed" && fire["outcome"] == IDENTITY_ABSENT,
         "a project-synced fire of an earlier snapshot must be refused `{IDENTITY_ABSENT}`: {fire}"
     );
-    // The fire's thread keeps the same fixed code, and only the code and
-    // step: no detail, consumer ref, hash or path of the refusal.
-    let thread_id = fire["thread_id"]
-        .as_str()
-        .with_context(|| format!("the refused fire names no thread: {fire}"))?;
-    let thread = service(
-        &scenario.h,
-        "service:threads/get",
-        json!({"thread_id": thread_id}),
-    )
-    .await?;
-    let error = coded_object(&thread, IDENTITY_ABSENT)
-        .with_context(|| format!("the thread keeps no `{IDENTITY_ABSENT}` error: {thread}"))?;
+    // Refused at admission, before any thread is born: the fire keeps only
+    // the fixed code, never the refusal's detail.
     ensure!(
-        error
-            .as_object()
-            .is_some_and(|fields| fields.keys().all(|key| key == "code" || key == "step")),
-        "the thread's error must hold only code and step: {error}"
-    );
-    ensure!(
-        !thread
-            .to_string()
-            .contains("no established project identity"),
-        "the refusal's detail must not reach the thread: {thread}"
+        fire["dispatched_at"].is_null()
+            && !fire.to_string().contains("no established project identity"),
+        "the refused fire must keep only its code: {fire}"
     );
     // The binding is untouched by the refused fire.
     let bindings = scenario.project_bindings().await?;

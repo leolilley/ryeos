@@ -1518,6 +1518,7 @@ where
 pub(crate) fn classify_content_binding_refusal(
     error: &anyhow::Error,
 ) -> Option<crate::dispatch_error::DispatchError> {
+    use super::launch_refusal::LaunchPreparationRefusal;
     use ryeos_app::external_content_admission::{
         ExternalContentBindingUnavailable, ExternalContentProjectIdentityAbsent,
     };
@@ -1526,8 +1527,8 @@ pub(crate) fn classify_content_binding_refusal(
         .find_map(|cause| cause.downcast_ref::<ExternalContentProjectIdentityAbsent>())
     {
         return Some(
-            crate::dispatch_error::DispatchError::LaunchResourceNotFound {
-                code: ExternalContentProjectIdentityAbsent::CODE.to_owned(),
+            crate::dispatch_error::DispatchError::LaunchContentBindingRefused {
+                refusal: LaunchPreparationRefusal::ExternalContentProjectIdentityAbsent,
                 message: absent.to_string(),
                 binding: None,
             },
@@ -1537,8 +1538,8 @@ pub(crate) fn classify_content_binding_refusal(
         .chain()
         .find_map(|cause| cause.downcast_ref::<ExternalContentBindingUnavailable>())?;
     Some(
-        crate::dispatch_error::DispatchError::LaunchResourceNotFound {
-            code: super::launch_refusal::EXTERNAL_CONTENT_BINDING_UNAVAILABLE_CODE.to_owned(),
+        crate::dispatch_error::DispatchError::LaunchContentBindingRefused {
+            refusal: LaunchPreparationRefusal::ExternalContentBindingUnavailable,
             message: format!(
                 "no active operator binding for manifest {} and consumer {}; {}",
                 unavailable.manifest_hash,
@@ -3369,13 +3370,26 @@ mod tests {
         .context("admit external realizations")
         .context("finalize direct program");
         match classify_quarantined_large_object(&unavailable) {
-            Some(crate::dispatch_error::DispatchError::LaunchResourceNotFound {
-                code,
-                message,
-                ..
-            }) => {
-                assert_eq!(code, "external_content_binding_unavailable");
-                assert!(message.contains("--project-identity"), "{message}");
+            Some(
+                refused @ crate::dispatch_error::DispatchError::LaunchContentBindingRefused {
+                    ..
+                },
+            ) => {
+                assert_eq!(refused.code(), "external_content_binding_unavailable");
+                assert_eq!(refused.http_status(), axum::http::StatusCode::NOT_FOUND);
+                assert!(
+                    refused.to_string().contains("--project-identity"),
+                    "{refused}"
+                );
+                // The typed refusal survives the projection, for a fire's record.
+                assert_eq!(
+                    super::super::launch_refusal::LaunchPreparationRefusal::of(
+                        &anyhow::Error::new(refused).context("dispatch scheduled item")
+                    ),
+                    Some(
+                        super::super::launch_refusal::LaunchPreparationRefusal::ExternalContentBindingUnavailable
+                    )
+                );
             }
             other => panic!("unexpected classification: {other:?}"),
         }
@@ -3387,8 +3401,12 @@ mod tests {
         )
         .context("finalize direct program");
         match classify_quarantined_large_object(&absent) {
-            Some(crate::dispatch_error::DispatchError::LaunchResourceNotFound { code, .. }) => {
-                assert_eq!(code, "external_content_project_identity_absent");
+            Some(
+                refused @ crate::dispatch_error::DispatchError::LaunchContentBindingRefused {
+                    ..
+                },
+            ) => {
+                assert_eq!(refused.code(), "external_content_project_identity_absent");
             }
             other => panic!("unexpected classification: {other:?}"),
         }

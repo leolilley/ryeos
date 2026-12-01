@@ -54,10 +54,19 @@ impl LaunchPreparationRefusal {
     ];
 
     /// The refusal of the set anywhere in `error`'s chain, by typed downcast
-    /// only, in the order the launch response classifies them.
+    /// only, in the order the launch response classifies them. A content
+    /// binding refusal already projected into the launch response is found by
+    /// the typed refusal it carries.
     pub fn of(error: &anyhow::Error) -> Option<Self> {
         error.chain().find_map(|cause| {
-            if cause.is::<ExternalContentProjectIdentityAbsent>() {
+            if let Some(dispatch) = cause.downcast_ref::<crate::dispatch_error::DispatchError>()
+                && let crate::dispatch_error::DispatchError::LaunchContentBindingRefused {
+                    refusal,
+                    ..
+                } = dispatch.public_error()
+            {
+                Some(*refusal)
+            } else if cause.is::<ExternalContentProjectIdentityAbsent>() {
                 Some(Self::ExternalContentProjectIdentityAbsent)
             } else if cause.is::<ExternalContentBindingUnavailable>() {
                 Some(Self::ExternalContentBindingUnavailable)

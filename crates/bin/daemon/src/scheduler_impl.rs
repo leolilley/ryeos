@@ -535,6 +535,20 @@ impl SchedulerContext for AppSchedulerContext {
         thread_id: &str,
         project_authority: &ExecutionProjectAuthority,
     ) -> Result<ScheduledDispatchReceipt> {
+        self.admit_and_dispatch_scheduled_item(spec, fire, thread_id, project_authority)
+            .await
+            .map_err(scheduled_launch_refusal)
+    }
+}
+
+impl AppSchedulerContext {
+    async fn admit_and_dispatch_scheduled_item(
+        &self,
+        spec: &ScheduleSpecRecord,
+        fire: &ryeos_engine::contracts::ScheduledFireContext,
+        thread_id: &str,
+        project_authority: &ExecutionProjectAuthority,
+    ) -> Result<ScheduledDispatchReceipt> {
         Self::validate_fire_spec(spec, fire)?;
         project_authority.validate()?;
         let handler_context =
@@ -740,6 +754,23 @@ impl SchedulerContext for AppSchedulerContext {
             thread_id: handed_thread_id,
             admitted_capsule_hash: capsule_hash,
         })
+    }
+}
+
+/// A launch refusal the schedule's owner cures (a missing content binding, a
+/// launch with no project identity) is recorded on the fire by its fixed
+/// code; a refusal of the schedule's own authority keeps its own type, and
+/// every other failure stays as it was.
+fn scheduled_launch_refusal(error: anyhow::Error) -> anyhow::Error {
+    if ryeos_scheduler_contract::ScheduledAuthorityRefusal::find(&error).is_some() {
+        return error;
+    }
+    match ryeos_executor::execution::launch_refusal::LaunchPreparationRefusal::of(&error) {
+        Some(refusal) => anyhow::Error::new(ryeos_scheduler_contract::ScheduledLaunchRefusal::new(
+            refusal.code(),
+            format!("{error:#}"),
+        )),
+        None => error,
     }
 }
 

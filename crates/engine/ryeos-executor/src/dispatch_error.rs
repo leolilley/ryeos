@@ -251,6 +251,14 @@ pub enum DispatchError {
         message: String,
         binding: Option<String>,
     },
+    /// A content binding refusal a caller cures itself, kept by its typed
+    /// refusal so the fixed code survives to a scheduled fire's record.
+    #[error("launch resource was not found ({}): {message}", refusal.code())]
+    LaunchContentBindingRefused {
+        refusal: crate::execution::launch_refusal::LaunchPreparationRefusal,
+        message: String,
+        binding: Option<String>,
+    },
     #[error("ref bindings are not applicable to the resolved {class} dispatch path")]
     RefBindingNotApplicable { class: String },
     /// Project source push-first — the project has not been pushed to
@@ -550,7 +558,8 @@ impl DispatchError {
             | Self::LaunchPolicyForbidden { .. } => StatusCode::FORBIDDEN,
             Self::NotFound
             | Self::ServiceNotInstalled { .. }
-            | Self::LaunchResourceNotFound { .. } => StatusCode::NOT_FOUND,
+            | Self::LaunchResourceNotFound { .. }
+            | Self::LaunchContentBindingRefused { .. } => StatusCode::NOT_FOUND,
             Self::NotRootExecutable { .. } | Self::StreamingNotImplemented => {
                 StatusCode::NOT_IMPLEMENTED
             }
@@ -677,6 +686,7 @@ impl DispatchError {
             Self::LaunchPreparationFailed { code, .. } => code,
             Self::LaunchPolicyForbidden { code, .. }
             | Self::LaunchResourceNotFound { code, .. } => code,
+            Self::LaunchContentBindingRefused { refusal, .. } => refusal.code(),
             Self::RefBindingNotApplicable { .. } => "ref_binding_not_applicable",
             Self::ProjectSourcePushFirst(_) => "project_source_push_first",
             Self::ProjectSourceCheckoutFailed(_) => "project_source_checkout_failed",
