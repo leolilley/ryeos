@@ -4890,20 +4890,22 @@ mod tests {
         // The child's terminal is persisted WITH its canonical envelope, and the
         // follow reconcile reaches the waiter before the finalize callback
         // records it (a crash, or the periodic pass under load). The parent must
-        // get the canonical envelope, not a degraded failure.
+        // get what the finalize callback would have stored: the graph's authored
+        // return, not a degraded failure.
         let (_tmp, _state_owner, state) = setup_app_state();
         state
             .threads
             .create_thread_for_test(&make_create_params("T-Ccanon", "T-Ccanon"))
             .unwrap();
         state.threads.mark_running("T-Ccanon").unwrap();
+        let graph_result = completed_graph_child_result_returning(json!({ "verdict": "rejected" }));
         let canonical = ryeos_app::thread_lifecycle::managed_runtime_envelope(
             "T-Ccanon",
             "completed",
-            Some(&json!({ "verdict": "rejected" })),
+            Some(&graph_result),
             None,
             None,
-            &json!({ "verdict": "rejected" }),
+            &Value::Null,
             &["kept warning".to_string()],
         );
         state
@@ -4913,7 +4915,7 @@ mod tests {
                 &ryeos_app::state_store::FinalizeThreadRecord {
                     status: "completed".to_string(),
                     outcome_code: Some("success".to_string()),
-                    result_json: Some(json!({ "verdict": "rejected" })),
+                    result_json: Some(graph_result),
                     error_json: None,
                     artifacts: vec![],
                     final_cost: None,
@@ -4924,13 +4926,16 @@ mod tests {
             )
             .unwrap();
         arm_waiting_follow(&state, "wk-canon", "T-Ccanon");
-        let persisted = state
-            .state_store
-            .get_thread_terminal_authority("T-Ccanon")
-            .unwrap()
-            .unwrap()
-            .managed_envelope
-            .expect("precondition: the terminal carries its canonical envelope");
+        assert!(
+            state
+                .state_store
+                .get_thread_terminal_authority("T-Ccanon")
+                .unwrap()
+                .unwrap()
+                .managed_envelope
+                .is_some(),
+            "precondition: the terminal carries its canonical envelope"
+        );
 
         let actions = crate::reconcile::reconcile_follow(&state).unwrap();
         assert!(
@@ -4951,10 +4956,12 @@ mod tests {
             .as_ref()
             .expect("recovered waiter must carry a terminal envelope");
         assert_eq!(
-            env, &persisted,
-            "recovery must store the canonical envelope persisted with the terminal"
+            env["success"],
+            json!(true),
+            "recovery degraded a canonical envelope: {env}"
         );
-        assert_eq!(env["success"], json!(true));
+        assert_eq!(env["child_thread_id"], json!("T-Ccanon"));
+        assert_eq!(env["result"], json!({ "verdict": "rejected" }));
     }
 
     #[test]
