@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-01T03:39:37Z:91e7aac5d9b3d51b642dc212a813cd21fa0995aa31f65a525fbf965c44e5e30e:iKCa3QzcGHq9je+56KHWiz6vRmyJ1q+2PPu/5BFRyx4OFaoT1teNNfZyAHrunh2K3omHvM7DhOt0AvvFJZJACQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T03:41:24Z:9b7b7460b8442fd0bd02df93e34e715467aac180ee8e74e75912c58854982104:Zi1AdR5Vx9zC6k7gBjgjnl1o55oPOTGbA8b22+gKVBUw+5+MgoAmb184F1guqlBIU3FtRD0bItsZpmS6Dc7KDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -31,10 +31,12 @@ per check, `PASS|FAIL|RUN <check> <detail>`:
                      group, so it cannot cancel or be cancelled by the
                      branch's merge gate), plus remote-cargo tests of the
                      crates that name a changed item, with the branch's
-                     bundles
+                     bundles; the ref is deleted as soon as the run is
+                     dispatched (the run keeps its sha), and a leftover one
+                     from an earlier call is deleted at start
 
 With --wait: polls every run every 300 s, prints `DONE <id> <conclusion>` per
-run, deletes the throwaway ref, and ends with `PRE-REVIEW PASS` or
+run, and ends with `PRE-REVIEW PASS` or
 `PRE-REVIEW FAIL` (exit 0 or 1). Without --wait it prints the run ids and
 exits after the local checks (exit 1 if any local check failed). It never
 merges, pushes a branch other than the throwaway ref, or dispatches publish-*.
@@ -159,18 +161,30 @@ def signed_hash_fault(data: bytes) -> str | None:
     return None
 
 
-def guard_binaries(root: Path, data: dict) -> list[tuple[str, str]]:
-    """(package, test binary) for every guard test of the workspace."""
-    found = []
-    for test in sorted(root.glob("crates/**/tests/*.rs")):
-        if not fnmatch.fnmatch(test.name, data["guard_glob"]):
+def guard_binaries(root: Path, data: dict) -> tuple[list[tuple[str, str]], list[str]]:
+    """(package, test binary) for every guard test of the workspace, and one
+    report line per guard left out (named, with where it runs)."""
+    named = {e["name"]: e["runs_in"] for e in data.get("guard_exclusions") or []}
+    suffix = data["guard_exclude_suffix"]
+    tests = [t for t in sorted(root.glob("crates/**/tests/*.rs")) if fnmatch.fnmatch(t.name, data["guard_glob"])]
+    for extra in data.get("guard_extras") or []:
+        path = root / extra
+        if not path.is_file():
+            raise RuntimeError(f"named guard {extra} does not exist")
+        if path not in tests:
+            tests.append(path)
+    found, excluded = [], []
+    for test in tests:
+        if test.stem in named:
+            excluded.append(f"excluded guard {test.stem}: runs in {named[test.stem]}")
             continue
-        if test.stem.endswith(data["guard_exclude_suffix"]):
+        if test.stem.endswith(suffix):
+            excluded.append(f"excluded guard {test.stem}: runs in {data['guard_exclude_suffix_runs_in']}")
             continue
         package = package_name(test.parent.parent / "Cargo.toml")
         if package:
             found.append((package, test.stem))
-    return found
+    return found, excluded
 
 
 def package_name(manifest: Path) -> str | None:
@@ -252,6 +266,12 @@ def dispatch_static(ref: str) -> str:
     raise RuntimeError(f"no ci.yml run found on {ref}")
 
 
+def delete_ref(ref: str) -> None:
+    r = run(["git", "push", "-q", "origin", "--delete", ref], check=False)
+    gone = run(["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{ref}"], check=False).returncode == 2
+    print(f"deleted {ref}" if gone else f"could not delete {ref}: {r.stderr.strip()[:160]}", flush=True)
+
+
 def wait_all(ids: list[str]) -> dict[str, str]:
     done: dict[str, str] = {}
     while len(done) < len(ids):
@@ -325,9 +345,10 @@ def remote_checks(branch: str, sha: str, tree: Path, base: str, data: dict) -> t
     rid = dispatch_remote_cargo(branch, "check", f"pr-carry-{short}", "none", CHECK_ARGS)
     lines.append(f"RUN carry-over {rid}")
     ids.append(rid)
-    guards = guard_binaries(tree, data)
+    guards, excluded = guard_binaries(tree, data)
     rid = dispatch_remote_cargo(branch, "test", f"pr-guards-{short}", "none", guard_args(guards))
     lines.append(f"RUN guards {rid} ({len(guards)} binaries)")
+    lines += [f"  {e}" for e in excluded]
     ids.append(rid)
     paths = run(["git", "diff", "--name-only", base, sha], cwd=tree).stdout.split()
     items = bundle_items(paths)
@@ -335,8 +356,13 @@ def remote_checks(branch: str, sha: str, tree: Path, base: str, data: dict) -> t
     if items:
         ref = throwaway_ref(branch)
         run(["git", "push", "-q", "--force", "origin", f"{sha}:refs/heads/{ref}"])
-        rid = dispatch_static(ref)
-        lines.append(f"RUN bundle-readers static policy on {ref}: {rid}")
+        print(f"pushed {ref} at {sha}", flush=True)
+        try:
+            rid = dispatch_static(ref)
+        finally:
+            # The run keeps its sha once dispatched; the ref is not needed.
+            delete_ref(ref)
+        lines.append(f"RUN bundle-readers static policy on {ref} at {sha}: {rid}")
         ids.append(rid)
         readers = set()
         for path in items:
@@ -382,6 +408,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"REFUSED: {why}", file=sys.stderr)
         return 2
     data = load_data()
+    leftover = throwaway_ref(args.branch)
+    if run(["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{leftover}"], cwd=repo, check=False).returncode == 0:
+        print(f"leftover {leftover} from an earlier run", flush=True)
+        delete_ref(leftover)
     base = run(["git", "merge-base", next_head, tip], cwd=repo).stdout.strip()
     with tempfile.TemporaryDirectory(prefix="pre-review-") as tmp:
         tree = Path(tmp) / "tree"
@@ -393,19 +423,15 @@ def main(argv: list[str] | None = None) -> int:
             if args.local_only:
                 print(f"PRE-REVIEW {'FAIL' if failures else 'PASS'} (local only)")
                 return 1 if failures else 0
-            rlines, ids, ref = remote_checks(args.branch, tip, tree, base, data)
+            rlines, ids, _ref = remote_checks(args.branch, tip, tree, base, data)
         finally:
             run(["git", "worktree", "remove", "--force", str(tree)], cwd=repo, check=False)
     for line in rlines:
         print(line, flush=True)
     print("runs: " + " ".join(ids), flush=True)
     if not args.wait:
-        if ref:
-            print(f"delete {ref} once its run ends: git push origin --delete {ref}")
         return 1 if failures else 0
     results = wait_all(ids)
-    if ref:
-        run(["git", "push", "-q", "origin", "--delete", ref], cwd=repo, check=False)
     bad = failures + [rid for rid, c in results.items() if c != "success"]
     print(f"PRE-REVIEW {'FAIL' if bad else 'PASS'}")
     return 1 if bad else 0

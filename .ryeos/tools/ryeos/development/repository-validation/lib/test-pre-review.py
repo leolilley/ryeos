@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-01T03:39:37Z:4938922fb8cf5ec6047106e412c42428136777d81e6513cd57e9879dd45bff82:i95z3dzw+vVAlciIS9Y+EYI86yVsqurMvDdCMIZ+0pv7Q4+fG3c9uRbHtUP5fNiE2UfjNuASvZJYAJxAHAbXAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T03:41:24Z:885a8136eefe82b85856b405fc42397979ae4f6bbbb54d96a5efaf67da9d8488:XQgdU4Wvlne63votSKHB+kdol9yJTWRte1zYHx1DlUGuNKrp1l2MXQqfXRt5/PIRwrxJIu63M4oZIkZMz2/ZCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -98,22 +98,42 @@ class SignedHashes(unittest.TestCase):
 
 
 class Selection(unittest.TestCase):
-    def test_guards_are_found_by_path_and_e2e_is_left_out(self):
+    def make(self, root, crate, name, tests):
+        (root / "crates" / crate / "tests").mkdir(parents=True, exist_ok=True)
+        (root / "crates" / crate / "Cargo.toml").write_text(f'[package]\nname = "{name}"\n\n[dependencies]\nname = "no"\n')
+        for t in tests:
+            (root / "crates" / crate / "tests" / f"{t}.rs").write_text("")
+
+    def data_with(self, root, extras=()):
+        data = dict(DATA)
+        data["guard_extras"] = list(extras)
+        return data
+
+    def test_guards_by_path_named_extras_and_reported_exclusions(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for crate, name, tests in (("a", "pkg-a", ["x_guard", "loop_guards_e2e", "other"]), ("b", "pkg-b", ["member_class_guards"])):
-                (root / "crates" / crate / "tests").mkdir(parents=True)
-                (root / "crates" / crate / "Cargo.toml").write_text(f'[package]\nname = "{name}"\n\n[dependencies]\nname = "no"\n')
-                for t in tests:
-                    (root / "crates" / crate / "tests" / f"{t}.rs").write_text("")
-            guards = pr.guard_binaries(root, DATA)
-            self.assertEqual(guards, [("pkg-a", "x_guard"), ("pkg-b", "member_class_guards")])
-            self.assertEqual(pr.guard_args(guards), "-p pkg-a -p pkg-b --test x_guard --test member_class_guards")
+            self.make(root, "a", "pkg-a", ["x_guard", "loop_guards_e2e", "other", "new_guard_e2e"])
+            self.make(root, "b", "pkg-b", ["member_class_guards", "disclosure_inventory"])
+            guards, excluded = pr.guard_binaries(root, self.data_with(root, ["crates/b/tests/disclosure_inventory.rs"]))
+            self.assertEqual(sorted(guards), [("pkg-a", "x_guard"), ("pkg-b", "disclosure_inventory"), ("pkg-b", "member_class_guards")])
+            self.assertTrue(any(e.startswith("excluded guard loop_guards_e2e: runs in the merge gate") for e in excluded))
+            self.assertTrue(any(e.startswith("excluded guard new_guard_e2e: runs in") for e in excluded), "a new *guard*_e2e is reported, not silently skipped")
+            self.assertEqual(pr.guard_args([("pkg-a", "x_guard"), ("pkg-b", "y")]), "-p pkg-a -p pkg-b --test x_guard --test y")
 
-    def test_the_real_workspace_has_guards(self):
+    def test_a_missing_named_extra_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make(root, "a", "pkg-a", ["x_guard"])
+            with self.assertRaisesRegex(RuntimeError, "does not exist"):
+                pr.guard_binaries(root, self.data_with(root, ["crates/a/tests/gone.rs"]))
+
+    def test_the_real_workspace_has_guards_and_the_disclosure_inventory(self):
         root = HERE.parents[5]
         if (root / "crates").is_dir():
-            self.assertGreater(len(pr.guard_binaries(root, DATA)), 5)
+            guards, excluded = pr.guard_binaries(root, DATA)
+            self.assertGreater(len(guards), 5)
+            self.assertIn(("ryeos-api", "service_disclosure_inventory"), guards)
+            self.assertTrue(any("loop_guards_e2e" in e for e in excluded))
 
     def test_bundle_items_and_their_keys(self):
         paths = ["crates/a/src/lib.rs", "bundles/core/.ryeos/kinds/tool.yaml", ".ryeos/config/x.yaml", "docs/a.md"]

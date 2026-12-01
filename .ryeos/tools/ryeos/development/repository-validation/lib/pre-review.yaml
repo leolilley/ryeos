@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T03:39:37Z:98bcc6808cd9ffea6c79bc6eac6260f9cdfb65170ef78173754e28d354123af5:/03dCwhcsh4d2l0ZOHjuXho9YkUE+NtPw4cUsMkx8vhS2NJ14rPnSHbMoEokxSoEHeBeO+TjgIgCTOWIWhx5DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T03:41:24Z:2676dfd5fe2fa53257cdae0c60f26d3092b36e5f61b5d84f4b2aef7bbceada45:eBUJveXzKcZnA5zkDvG+Kh5giFSYX9O3upY0NEp8quTe0UdljrOk0bxMx9p+xXwASAtWE4Qc4SNHNxAOAFs8Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # What pre-review.py looks for. Data, read by the helper; the helper names no
 # plan ids itself.
 #
@@ -29,10 +29,18 @@ exempt:
   - .ryeos/tools/ryeos/development/repository-validation/lib/pre-review.yaml
   - .ryeos/tools/ryeos/development/repository-validation/lib/pre-review.py
   - .ryeos/tools/ryeos/development/repository-validation/lib/test-pre-review.py
-# Guard tests: every tests/*guard*.rs of a workspace crate, except daemon e2e
-# binaries (names ending in _e2e), which need a built composition and run in
-# the merge gate.
+# Guard tests: every crates/**/tests/<guard_glob> binary, plus the named
+# extras (guards by function whose names miss the pattern), minus the named
+# exclusions and any name ending in exclude_suffix (daemon e2e binaries need a
+# built composition). Every exclusion is printed by name with where it runs;
+# none is skipped silently.
 guard_glob: '*guard*.rs'
+guard_extras:
+  - crates/daemon/ryeos-api/tests/service_disclosure_inventory.rs
+guard_exclusions:
+  - name: loop_guards_e2e
+    runs_in: the merge gate (daemon e2e, selected by e2e-coverage.toml)
 guard_exclude_suffix: _e2e
+guard_exclude_suffix_runs_in: the merge gate (daemon e2e binaries)
 # The operator check whose new callers need the callers guard's entry.
 operator_check_call: 'require_admitted_operator('
