@@ -77,6 +77,22 @@ impl StateStore {
             .launch_window_release(child_chain_root_id, global_live_limit, now_ms)
     }
 
+    /// Release a settled member and halt its window under one store lock: the
+    /// window's queued members are tombstoned before global admission runs,
+    /// so two members settling at once can never admit a member of a halted
+    /// window. Returns the tombstoned members (to settle) and the members of
+    /// other windows admitted into the freed capacity (to launch).
+    pub fn launch_window_release_halting(
+        &self,
+        child_chain_root_id: &str,
+        global_live_limit: Option<u32>,
+        now_ms: i64,
+    ) -> Result<crate::runtime_db::LaunchWindowHalt> {
+        let g = self.lock()?;
+        g.runtime_db
+            .launch_window_release_halting(child_chain_root_id, global_live_limit, now_ms)
+    }
+
     /// Return an admitted, never-launched member to the queue; see the
     /// runtime database's `launch_window_requeue_admitted`.
     pub fn launch_window_requeue_admitted(&self, child_chain_root_id: &str) -> Result<bool> {

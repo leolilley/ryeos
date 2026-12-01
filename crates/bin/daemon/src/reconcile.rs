@@ -4006,16 +4006,24 @@ fn repair_root_runtime_action_links(state: &AppState) -> Result<()> {
         if inherited_stop.is_some() {
             continue;
         }
-        if child.status == ryeos_state::objects::ThreadStatus::Created.as_str()
+        let unlaunched = child.status == ryeos_state::objects::ThreadStatus::Created.as_str()
             && child.runtime.process_identity.is_none()
             && state
                 .state_store
                 .get_launch_claim(&intent.child_thread_id)?
-                .is_none()
-            && !state
+                .is_none();
+        if unlaunched
+            && state
                 .state_store
                 .launch_window_is_cancelled(&intent.child_thread_id)?
         {
+            // A tombstoned, never-launched child is settled with the cause
+            // the durable facts give, never relaunched and never left
+            // `created`.
+            ryeos_app::cascade::settle_tombstoned_member(state, &intent.child_thread_id)?;
+            continue;
+        }
+        if unlaunched {
             let window = state
                 .state_store
                 .get_launch_metadata(&intent.child_thread_id)?
@@ -4804,6 +4812,19 @@ fn waiting_follow_action(
                     .state_store
                     .launch_window_is_cancelled(&slot.child_chain_root_id)?
                 {
+                    // Tombstoned before launch: settle it with the cause the
+                    // durable facts give (a halt of its cohort by the shared
+                    // spend budget, or an ancestor cancel). Settlement skips
+                    // a row with a live launch claim, which its launcher
+                    // finalizes. A settled member may complete its cohort.
+                    if ryeos_app::cascade::settle_tombstoned_member(
+                        state,
+                        &slot.child_chain_root_id,
+                    )?
+                    .is_some()
+                    {
+                        resume = true;
+                    }
                     continue;
                 }
                 if state
