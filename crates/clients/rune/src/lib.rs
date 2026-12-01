@@ -87,7 +87,27 @@ pub struct Local {
     pub(crate) viewport: Option<(f32, f32)>,
     /// Device pixels per point, as the last frame was drawn.
     scale: std::cell::Cell<f32>,
+    /// Each paced text reveal by its view-model key: when it started on
+    /// this renderer's clock, and whether a key or press skipped it.
+    reveals: std::cell::RefCell<HashMap<String, Reveal>>,
+    /// The frame clock as the last poll saw it, in seconds.
+    clock: std::cell::Cell<f64>,
+    /// Whether reduced motion is on, as the last view was drawn.
+    reduced_motion: std::cell::Cell<bool>,
+    /// Whether the last view drew a reveal that has not finished.
+    revealing: std::cell::Cell<bool>,
 }
+
+/// One paced text reveal's local state.
+struct Reveal {
+    started: f64,
+    skipped: bool,
+    /// Drawn by the view now being built; a reveal no view draws is dropped.
+    drawn: bool,
+}
+
+/// How often a running reveal redraws.
+const REVEAL_FRAME: Duration = Duration::from_millis(33);
 
 /// At or under this width the shell shows only the focused tile.
 pub(crate) const NARROW: f32 = 760.0;
@@ -101,6 +121,59 @@ impl Local {
 
     pub(crate) fn narrow(&self) -> bool {
         self.width() <= NARROW
+    }
+
+    /// How many of a paced reveal's `total` characters show now, or `None`
+    /// when all of them do: reduced motion, a skipped reveal and a finished
+    /// one all show everything. A key first drawn starts its reveal; the
+    /// same key drawn again keeps the reveal where it is.
+    pub(crate) fn revealed(&self, key: &str, chars_per_second: u32, total: usize) -> Option<usize> {
+        if self.reduced_motion.get() {
+            return None;
+        }
+        let now = self.clock.get();
+        let mut reveals = self.reveals.borrow_mut();
+        let reveal = reveals.entry(key.to_owned()).or_insert(Reveal {
+            started: now,
+            skipped: false,
+            drawn: true,
+        });
+        reveal.drawn = true;
+        if reveal.skipped {
+            return None;
+        }
+        let elapsed_ms = ((now - reveal.started).max(0.0) * 1000.0) as u64;
+        let shown = ryeos_client_base::ui::view_model::revealed_char_count(
+            total,
+            chars_per_second,
+            elapsed_ms,
+        );
+        if shown >= total {
+            return None;
+        }
+        self.revealing.set(true);
+        Some(shown)
+    }
+
+    /// Show the rest of the reveal `key` at once. Local: nothing reaches the
+    /// core.
+    pub(crate) fn skip_reveal(&self, key: &str) {
+        if let Some(reveal) = self.reveals.borrow_mut().get_mut(key) {
+            reveal.skipped = true;
+        }
+    }
+
+    /// Show the rest of every running reveal at once; true when one was
+    /// running.
+    fn skip_reveals(&self) -> bool {
+        if !self.revealing.get() {
+            return false;
+        }
+        for reveal in self.reveals.borrow_mut().values_mut() {
+            reveal.skipped = true;
+        }
+        self.revealing.set(false);
+        true
     }
 
     /// A field's search buffer, or the core's query before one exists.
@@ -767,6 +840,20 @@ impl App {
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
     app.local.scale.set(cx.env().scale);
+    app.local.reduced_motion.set(cx.is_reduced_motion());
+    app.local.revealing.set(false);
+    for reveal in app.local.reveals.borrow_mut().values_mut() {
+        reveal.drawn = false;
+    }
+    let drawn = view_body(app, cx);
+    app.local
+        .reveals
+        .borrow_mut()
+        .retain(|_, reveal| reveal.drawn);
+    drawn
+}
+
+fn view_body(app: &App, cx: &mut Cx<App>) -> El {
     match (&app.phase, app.view_model()) {
         (Phase::Failed(message), _) => shell::boot_screen(Some(message)),
         (Phase::Recovering(recovery), _) => {
@@ -804,11 +891,17 @@ fn poll(app: &mut App, seconds: f64, tx: &mut Tx) -> bool {
     if let Some((width, height)) = app.local.viewport {
         app.set_viewport(width, height);
     }
+    app.local.clock.set(seconds);
     let changed = app.sync_input_focus() | advance(app, seconds, tx) | sync_pictures(app);
     if changed {
         app.sync_edits();
     }
     app.reveal_selection(tx);
+    // A paced reveal still running draws again at its own frame rate.
+    if app.local.revealing.get() {
+        tx.wake_after(REVEAL_FRAME);
+        return true;
+    }
     changed
 }
 
@@ -904,6 +997,11 @@ impl App {
 }
 
 fn on_key(app: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
+    // Any key while text is revealing shows the rest of it, and goes no
+    // further.
+    if app.local.skip_reveals() {
+        return true;
+    }
     let taken = app.core_key(key);
     if taken {
         app.reveal_selection(tx);
@@ -912,6 +1010,11 @@ fn on_key(app: &mut App, key: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 impl App {
+    /// Whether the last view drew a paced text reveal that has not finished.
+    pub fn revealing(&self) -> bool {
+        self.local.revealing.get()
+    }
+
     /// Run a key through the core's keymap. False when the core leaves it
     /// alone, so Rune may use it.
     pub(crate) fn core_key(&mut self, key: &KeyEvent) -> bool {
