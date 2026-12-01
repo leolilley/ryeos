@@ -370,9 +370,12 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
     let mut tree = state
         .threads
         .execution_tree(thread_id, max_depth, max_nodes)?;
-    let authorized_threads = crate::thread_authorization::authorize_execution_tree_subjects(
-        &ctx, &state, &caller, &mut tree, thread_id, max_depth, max_nodes,
-    )?;
+    let reader = crate::thread_authorization::thread_reader(&caller)?;
+    let authorized_threads = ryeos_app::thread_tree_read::authorize_execution_tree_subjects(
+        &ctx, &state, &reader, &mut tree, thread_id, max_depth, max_nodes,
+    )?
+    .into_keys()
+    .collect::<BTreeSet<_>>();
     // Authorization clears projection-derived facets. Reconstruct only from
     // each member's signed, fixed-anchor event history for live views.
     let facet_incomplete = if matches!(&request.cursor, FieldCursorRequest::Live) {
@@ -3222,13 +3225,13 @@ mod tests {
             threads: vec![tree_view("T-root", None, "root", 0, true)],
             truncated: true,
         };
-        crate::thread_authorization::mask_unverified_tree_edges(&mut tree, 1, 1);
+        ryeos_app::thread_tree_read::mask_unverified_tree_edges(&mut tree, 1, 1);
         assert!(tree.truncated);
         assert!(!tree.threads[0].tree.has_children);
 
         tree.threads
             .push(tree_view("T-child", Some("T-root"), "spawned", 1, true));
-        crate::thread_authorization::mask_unverified_tree_edges(&mut tree, 1, 8);
+        ryeos_app::thread_tree_read::mask_unverified_tree_edges(&mut tree, 1, 8);
         assert!(tree.truncated); // depth boundary, not a claim of unseen children
         assert!(tree.threads[0].tree.has_children); // visible authorized edge
         assert!(!tree.threads[1].tree.has_children); // hidden edge is not disclosed
@@ -3245,7 +3248,7 @@ mod tests {
             threads: vec![row],
             truncated: false,
         };
-        crate::thread_authorization::mask_unverified_tree_facets(&mut tree);
+        ryeos_app::thread_tree_read::mask_unverified_tree_facets(&mut tree);
         assert!(tree.threads[0].thread.facets.is_empty());
     }
 

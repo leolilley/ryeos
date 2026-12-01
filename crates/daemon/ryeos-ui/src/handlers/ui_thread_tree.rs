@@ -71,8 +71,9 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
     let mut tree = state
         .threads
         .execution_tree(thread_id, max_depth, max_nodes)?;
-    crate::thread_authorization::authorize_execution_tree_subjects(
-        &ctx, &state, &caller, &mut tree, thread_id, max_depth, max_nodes,
+    let reader = crate::thread_authorization::thread_reader(&caller)?;
+    ryeos_app::thread_tree_read::authorize_execution_tree_subjects(
+        &ctx, &state, &reader, &mut tree, thread_id, max_depth, max_nodes,
     )?;
     let mut response = serde_json::to_value(tree)?;
     let truncated = response

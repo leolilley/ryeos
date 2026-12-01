@@ -1053,6 +1053,11 @@ class = "owner_filtered"
 handler_fns = ["handle", "authorize_chain_root"]
 filter = ["require_owner("]
 
+[services."threads/tree"]
+class = "owner_filtered"
+handler_fns = ["handle"]
+filter = ["ctx.thread_reader()", "authorize_exact_thread_subjects(", "authorize_execution_tree_subjects("]
+
 [services."threads/usage/summary"]
 class = "owner_filtered"
 handler_fns = ["handle"]
