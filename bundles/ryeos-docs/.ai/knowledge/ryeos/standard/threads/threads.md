@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T03:35:35Z:633852089b2314632c76a60bc1cf3aaa2a5bfcbdce688a28e2c6240b50d4e0bf:duzay/At5iSXs+Z+FcOqklz8xlYW/oF2a3NK08kawOZmI1Wh+aZ4DQGmWDRX/pgAA8jozEFl3LmbxOHKATxtAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T03:41:53Z:c2c80bfc377fcadfb875f541b7cda8454f62ab8a4531b7bf5897b49943c3f73a:qYnGIesWvUAvTJf1mppZrv7ajj3BwpMiCouBudIxxCgMMqNsoYylCw8hYphcPdiujQqSyzcgbP8rf6tgLonLCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -122,27 +122,33 @@ A stop is recorded on the stopped thread as separate daemon-authored events,
 never as one "stopped":
 
 - `thread_stop_requested` — one per request: the intent (`cancel` or `kill`),
-  the origin (`explicit`, `cascade`, `parent_end`, `grant_revoked`,
-  `node_action`), who asked (`requested_by`: the authenticated caller's
-  principal, the thread whose stop or end this one follows from, or the node)
-  and an optional reason of at most 512 bytes. A kill after a cancel appends a
+  the origin (`explicit`, `cascade`, `inherited`, `parent_end`,
+  `grant_revoked`, `node_action`), who asked (`requested_by`: the
+  authenticated caller's principal, the thread whose stop or end this one
+  follows from, or the node) and an optional reason of at most 512 bytes. A
+  child born under a parent that was already stopped takes the stop at birth,
+  recorded as `inherited` and asked by the parent; a stop the node writes at
+  shutdown or in recovery is `node_action`. A kill after a cancel appends a
   second request.
 - `thread_stop_fenced` — once, with the first request: the time from which the
   thread admits no new work.
 - `thread_stop_acknowledged` — when the run showed it saw the stop: `runtime`
   (the runtime appended `thread_stop_observed`; the directive runtime does on
-  SIGTERM) or `command_claim` (the graph runtime claimed the stop command). A
-  run that never shows it has no such event.
+  SIGTERM), `command_claim` (the graph runtime claimed the stop command) or
+  `session_cancel` (a persistent-session worker answered the cancel frame of
+  the thread's request). A run that never shows it has no such event.
 - `thread_stop_terminated` — how it ended: the status, the kill method and,
   when one is recorded, the process settlement. A SIGKILL whose process group
   was not yet gone is terminated only once recovery settles it.
 - `thread_effect_unresolved` — one per effect left with an unknown outcome
   (an open tool call, an unsettled child launch, an unresolved external
   allocation, an unsettled approval delivery, a hosted session send of unknown
-  outcome), naming the subsystem's record by id. A tool result that arrives
-  after the thread ended, or an approval delivery that later settles, appends
-  `thread_effect_resolved` for its record; the late result itself is not
-  written.
+  outcome), naming the subsystem's record by id. When the record later
+  settles (a tool result arriving after the thread ended, a child's link
+  settling, an allocation, approval delivery or session send reaching a
+  settled state), `thread_effect_resolved` names it with its outcome; the late
+  tool result itself is not written. Remote forwards are not gathered: their
+  job records do not name the thread that started them.
 
 After a stop a runtime may still append exactly one `thread_stop_observed` and
 one `tool_call_result` per tool call it had started and not answered, and only

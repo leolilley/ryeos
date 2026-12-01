@@ -6183,6 +6183,10 @@ where
                         .and_then(|body| body.get("message"))
                         .and_then(Value::as_str)
                         .unwrap_or("worker returned an error");
+                    if cancel_sent {
+                        return Err(anyhow::Error::new(PersistentSessionCancelAnswered)
+                            .context(format!("persistent-session worker error: {detail}")));
+                    }
                     bail!("persistent-session worker error: {detail}");
                 }
                 _ => bail!("persistent-session reader routed an invalid response frame"),
@@ -6202,9 +6206,25 @@ fn accept_final_response(
     // point. A failure published first wins over a queued Final.
     process.ensure_relay_live()?;
     if cancel_sent {
-        bail!("persistent-session request was cancelled");
+        return Err(anyhow::Error::new(PersistentSessionCancelAnswered)
+            .context("persistent-session request was cancelled"));
     }
     Ok(body)
+}
+
+/// The worker answered a cancellation frame: after the daemon sent
+/// `cancel`, the request's final or error frame arrived. Carried in the error
+/// chain of the cancelled request so the caller that owns the request's thread
+/// can record that the worker saw the stop.
+#[derive(Debug, thiserror::Error)]
+#[error("the persistent-session worker answered the cancellation")]
+pub struct PersistentSessionCancelAnswered;
+
+/// Whether a request's error is the worker's answer to a cancellation frame.
+pub fn is_cancel_answer(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<PersistentSessionCancelAnswered>()
+        .is_some()
 }
 
 fn begin_resource_request_evidence(
@@ -8375,6 +8395,20 @@ while True:
         health.fail(PersistentSessionRelayFailure::ContactFailed);
         assert_eq!(accepted_before_failure, serde_json::json!({"ok":true}));
         assert!(accept_final_response(&process, serde_json::json!({"ok":false}), false).is_err());
+        process.retire().unwrap();
+    }
+
+    #[test]
+    fn a_final_frame_after_a_cancel_is_the_cancel_answer() {
+        let health = PersistentSessionRelayHealthCell::new();
+        let owner = Arc::new(TestRelayOwner(std::sync::atomic::AtomicU64::new(0)));
+        let process = ready_test_process(health, owner).unwrap();
+        let answered =
+            accept_final_response(&process, serde_json::json!({"ok":true}), true).unwrap_err();
+        assert!(is_cancel_answer(&answered), "{answered:#}");
+        assert!(answered.to_string().contains("request was cancelled"));
+        let plain = attach_process_diagnostic(&process, anyhow!("worker error"));
+        assert!(!is_cancel_answer(&plain));
         process.retire().unwrap();
     }
 

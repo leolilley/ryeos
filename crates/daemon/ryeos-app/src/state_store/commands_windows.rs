@@ -252,19 +252,31 @@ impl StateStore {
         released_usd_nanos: i64,
         settled_at_ms: i64,
     ) -> Result<bool> {
-        let _permit = self.acquire_write_permit()?;
+        let permit = self.acquire_write_permit()?;
         let g = self.lock()?;
-        g.runtime_db
-            .release_child_link_draw(child_thread_id, released_usd_nanos, settled_at_ms)
+        let settled = g.runtime_db.release_child_link_draw(
+            child_thread_id,
+            released_usd_nanos,
+            settled_at_ms,
+        )?;
+        if settled {
+            self.resolve_settled_child_launch_locked(&g, Some(permit.cas_guard()), child_thread_id);
+        }
+        Ok(settled)
     }
 
     /// Settle a child's link that carries no spend draw; see
     /// [`runtime_db::RuntimeDb::settle_child_link`].
     pub fn settle_child_link(&self, child_thread_id: &str, settled_at_ms: i64) -> Result<bool> {
-        let _permit = self.acquire_write_permit()?;
+        let permit = self.acquire_write_permit()?;
         let g = self.lock()?;
-        g.runtime_db
-            .settle_child_link(child_thread_id, settled_at_ms)
+        let settled = g
+            .runtime_db
+            .settle_child_link(child_thread_id, settled_at_ms)?;
+        if settled {
+            self.resolve_settled_child_launch_locked(&g, Some(permit.cas_guard()), child_thread_id);
+        }
+        Ok(settled)
     }
 
     /// Up to `limit` children whose links are unsettled, in child id order,
@@ -304,7 +316,7 @@ impl StateStore {
         relation: &str,
         cancel_on_parent_end: bool,
     ) -> Result<Option<StopIntent>> {
-        let _permit = self.acquire_write_permit()?;
+        let permit = self.acquire_write_permit()?;
         let active = self
             .active_in_process_handlers
             .lock()
@@ -344,6 +356,17 @@ impl StateStore {
                 StopIntent::Cancel,
                 crate::runtime_db::StopOrigin::Explicit,
             )?;
+            // A node decision: the shutdown closed authoring under this child.
+            self.record_merged_stop_locked(
+                &g,
+                Some(&permit),
+                child_thread_id,
+                &StopRequest::new(
+                    StopIntent::Cancel,
+                    StopRequestOrigin::NodeAction,
+                    stop_facts::node_requester(&g),
+                ),
+            );
             if let Err(error) = g.runtime_db.record_child_link_with_options(
                 parent_thread_id,
                 child_thread_id,
@@ -409,6 +432,10 @@ impl StateStore {
         } else {
             runtime_db::ChildLinkStopPolicy::None
         };
+        let prior_child_stop = g
+            .runtime_db
+            .get_runtime_info(child_thread_id)?
+            .and_then(|runtime| runtime.stop_intent);
         if stop_policy != runtime_db::ChildLinkStopPolicy::None {
             let runtime = g
                 .runtime_db
@@ -430,6 +457,23 @@ impl StateStore {
             cancel_on_parent_end,
             None,
         )?;
+        // A child born under a stopped or ended parent takes its parent's stop
+        // here: record it as the parent's, inherited at birth. A replay that
+        // changes nothing records nothing.
+        if let Some(intent) = effective_stop
+            && prior_child_stop != Some(intent)
+        {
+            self.record_merged_stop_locked(
+                &g,
+                Some(&permit),
+                child_thread_id,
+                &StopRequest::new(
+                    intent,
+                    StopRequestOrigin::Inherited,
+                    StopRequester::Thread(parent_thread_id.to_owned()),
+                ),
+            );
+        }
         Ok(effective_stop)
     }
 }

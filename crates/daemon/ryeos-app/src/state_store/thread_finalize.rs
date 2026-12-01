@@ -893,10 +893,14 @@ impl StateStore {
             .and_then(|spend| match spend {
                 Some(spend) if spend.draw.is_none() => g
                     .runtime_db
-                    .settle_child_link(thread_id, lillux::time::timestamp_millis())
-                    .map(|_| ()),
-                _ => Ok(()),
+                    .settle_child_link(thread_id, lillux::time::timestamp_millis()),
+                _ => Ok(false),
             });
+        // A settled link closes the parent's child-launch effect, if the
+        // parent's stop left it unresolved.
+        if matches!(settle, Ok(true)) {
+            self.resolve_settled_child_launch_locked(g, Some(cas_mutation_guard), thread_id);
+        }
         if let Err(error) = settle {
             tracing::warn!(
                 thread_id = %thread_id,

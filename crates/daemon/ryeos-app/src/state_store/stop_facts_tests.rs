@@ -805,6 +805,11 @@ const STOP_SITES: &[(&str, &str, &str)] = &[
     ),
     (
         "app:state_store/stop_facts.rs",
+        "record_merged_stop_locked",
+        "stop",
+    ),
+    (
+        "app:state_store/stop_facts.rs",
         "request_thread_stop_recorded",
         "stop",
     ),
@@ -1015,4 +1020,117 @@ fn every_admission_site_refuses_after_the_fence() {
             "{site:?} is not listed as an admission site"
         );
     }
+}
+
+#[test]
+fn a_session_cancel_answer_is_an_acknowledgement() {
+    let store = new_store();
+    running(&store, "T-session");
+    let answer = || {
+        anyhow::Error::new(crate::persistent_session::PersistentSessionCancelAnswered)
+            .context("persistent-session request was cancelled")
+    };
+    assert!(
+        crate::thread_stop::record_session_cancel_answer(&store, "T-session", &answer()).is_empty(),
+        "a cancel that is not a stop records nothing"
+    );
+    store
+        .request_thread_stop("T-session", &request(StopIntent::Cancel))
+        .unwrap();
+    assert!(
+        crate::thread_stop::record_session_cancel_answer(
+            &store,
+            "T-session",
+            &anyhow!("persistent-session worker error: boom"),
+        )
+        .is_empty(),
+        "an ordinary worker error is no answer"
+    );
+    let facts = crate::thread_stop::record_session_cancel_answer(&store, "T-session", &answer());
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].event_type, "thread_stop_acknowledged");
+    assert_eq!(facts[0].payload["source"], "session_cancel");
+    assert!(
+        crate::thread_stop::record_session_cancel_answer(&store, "T-session", &answer()).is_empty(),
+        "once per source"
+    );
+}
+
+#[test]
+fn a_child_born_under_a_stopped_parent_records_an_inherited_request() {
+    let store = new_store();
+    running(&store, "T-inherit-parent");
+    store
+        .request_thread_stop("T-inherit-parent", &request(StopIntent::Kill))
+        .unwrap();
+    running(&store, "T-inherit-child");
+    let inherited = store
+        .record_child_link("T-inherit-parent", "T-inherit-child", "dispatch")
+        .unwrap();
+    assert_eq!(inherited, Some(StopIntent::Kill));
+    let story = stop_story(&store, "T-inherit-child");
+    assert_eq!(
+        kinds(&story),
+        ["thread_stop_requested", "thread_stop_fenced"]
+    );
+    assert_eq!(story[0].1["origin"], "inherited");
+    assert_eq!(story[0].1["intent"], "kill");
+    assert_eq!(
+        story[0].1["requested_by"],
+        json!({"kind": "thread", "id": "T-inherit-parent"})
+    );
+    // An exact replay of the link records nothing more.
+    store
+        .record_child_link("T-inherit-parent", "T-inherit-child", "dispatch")
+        .unwrap();
+    assert_eq!(stop_story(&store, "T-inherit-child").len(), 2);
+}
+
+#[test]
+fn a_settled_child_launch_resolves_its_unresolved_effect() {
+    let store = new_store();
+    running(&store, "T-launch-parent");
+    running(&store, "T-launch-child");
+    store
+        .record_child_link("T-launch-parent", "T-launch-child", "dispatch")
+        .unwrap();
+    store
+        .request_thread_stop("T-launch-parent", &request(StopIntent::Cancel))
+        .unwrap();
+    store
+        .finalize_thread("T-launch-parent", &cancelled())
+        .unwrap();
+    let story = stop_story(&store, "T-launch-parent");
+    assert!(
+        story
+            .iter()
+            .any(|(kind, payload)| kind == "thread_effect_unresolved"
+                && *payload
+                    == json!({
+                        "subsystem": "child_launch",
+                        "record_id": "T-launch-child",
+                        "kind": "admitted_unsettled",
+                    })),
+        "{story:?}"
+    );
+    // The child ends on its own; its link settles, closing the effect.
+    let mut completed = cancelled();
+    completed.status = ThreadStatus::Completed.as_str().to_owned();
+    completed.outcome_code = Some("completed".to_owned());
+    completed.error_json = None;
+    completed.result_json = Some(json!({"ok": true}));
+    store.finalize_thread("T-launch-child", &completed).unwrap();
+    let story = stop_story(&store, "T-launch-parent");
+    assert!(
+        story
+            .iter()
+            .any(|(kind, payload)| kind == "thread_effect_resolved"
+                && *payload
+                    == json!({
+                        "subsystem": "child_launch",
+                        "record_id": "T-launch-child",
+                        "outcome": "settled",
+                    })),
+        "{story:?}"
+    );
 }

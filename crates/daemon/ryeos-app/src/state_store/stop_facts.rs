@@ -82,6 +82,9 @@ pub enum StopRequestOrigin {
     Explicit,
     /// A stop carried to a descendant of a stopped thread.
     Cascade,
+    /// A child born under a parent that was already stopped or had ended
+    /// takes its parent's stop at birth.
+    Inherited,
     /// The session that spawned the thread ended.
     ParentEnd,
     /// The node revoked the grant the thread ran under.
@@ -95,6 +98,7 @@ impl StopRequestOrigin {
         match self {
             Self::Explicit => "explicit",
             Self::Cascade => "cascade",
+            Self::Inherited => "inherited",
             Self::ParentEnd => "parent_end",
             Self::GrantRevoked => "grant_revoked",
             Self::NodeAction => "node_action",
@@ -106,9 +110,11 @@ impl StopRequestOrigin {
     pub fn stored(self) -> StopOrigin {
         match self {
             Self::ParentEnd => StopOrigin::ParentEnd,
-            Self::Explicit | Self::Cascade | Self::GrantRevoked | Self::NodeAction => {
-                StopOrigin::Explicit
-            }
+            Self::Explicit
+            | Self::Cascade
+            | Self::Inherited
+            | Self::GrantRevoked
+            | Self::NodeAction => StopOrigin::Explicit,
         }
     }
 }
@@ -207,6 +213,11 @@ impl StopAckSource {
             Self::SessionCancel => "session_cancel",
         }
     }
+}
+
+/// The node itself as a stop's requester, named by its signing principal.
+pub(super) fn node_requester(g: &Inner) -> StopRequester {
+    StopRequester::Node(format!("fp:{}", g.signer.fingerprint()))
 }
 
 fn fact(event_type: &str, payload: Value) -> NewEventRecord {
@@ -475,6 +486,38 @@ impl StateStore {
                 format!("the stop of {thread_id} is durable, but its request was not recorded")
             })?;
         Ok((stopped, facts))
+    }
+
+    /// Record a stop that a runtime-level write just merged into the thread's
+    /// row under this same lock (a child born under a stopped parent, a
+    /// shutdown tombstone, a recovery fence): its request fact and, when the
+    /// thread has none, its fence fact. The stop itself is already durable, so
+    /// a missing write permit or a failed append is logged, never raised.
+    pub(super) fn record_merged_stop_locked(
+        &self,
+        g: &Inner,
+        permit: Option<&StateMutationPermit>,
+        thread_id: &str,
+        request: &StopRequest,
+    ) -> Vec<PersistedEventRecord> {
+        let result = (|| -> Result<Vec<PersistedEventRecord>> {
+            request.validate()?;
+            let permit =
+                permit.ok_or_else(|| anyhow!("no write permit to record the merged stop"))?;
+            let fenced_at = g
+                .runtime_db
+                .get_runtime_info(thread_id)?
+                .and_then(|runtime| runtime.stop_requested_at_ms);
+            self.record_stop_request_locked(g, permit.cas_guard(), thread_id, request, fenced_at)
+        })();
+        result.unwrap_or_else(|error| {
+            tracing::warn!(
+                thread_id,
+                error = %format!("{error:#}"),
+                "a stop is durable, but its request could not be recorded"
+            );
+            Vec::new()
+        })
     }
 
     /// Whether the thread is running, its stop is requested, admission is
@@ -779,44 +822,108 @@ impl StateStore {
         )
     }
 
-    /// After a subsystem settled one of its records under this lock, record
-    /// the matching unresolved effect of the thread as resolved. The
-    /// settlement is already committed: a missing write permit or a failed
-    /// append is logged and never undoes it.
-    pub(super) fn resolve_effect_after_settle_locked(
+    /// After a subsystem settled records of `thread_id`, record each of the
+    /// thread's unresolved effects whose record now holds a settled state as
+    /// resolved, with that state as its outcome. Tool calls resolve through
+    /// their late results, not here. The settlement is already committed: a
+    /// missing write permit or a failed append is logged and never undoes it.
+    pub(super) fn resolve_settled_effects_locked(
         &self,
         g: &Inner,
-        permit: Option<&StateMutationPermit>,
+        cas_guard: Option<&ryeos_state::CasMutationGuard>,
         thread_id: &str,
-        subsystem: &str,
-        record_id: &str,
-        outcome: &str,
-    ) {
-        let result = (|| -> Result<()> {
-            let permit =
-                permit.ok_or_else(|| anyhow!("no write permit to record the settled effect"))?;
-            let Some(thread) = g.state_db.get_thread(thread_id)? else {
-                return Ok(());
-            };
-            self.record_effect_resolved_locked(
+    ) -> Vec<PersistedEventRecord> {
+        let result = (|| -> Result<Vec<PersistedEventRecord>> {
+            if !has_stop_fact(
                 g,
-                permit.cas_guard(),
+                thread_id,
+                ryeos_state::event_types::THREAD_EFFECT_UNRESOLVED,
+            )? {
+                return Ok(Vec::new());
+            }
+            let cas_guard =
+                cas_guard.ok_or_else(|| anyhow!("no write permit to record a settled effect"))?;
+            let Some(thread) = g.state_db.get_thread(thread_id)? else {
+                return Ok(Vec::new());
+            };
+            let unresolved = stop_fact_rows(
+                g,
                 &thread.chain_root_id,
                 thread_id,
-                subsystem,
-                record_id,
-                outcome,
+                ryeos_state::event_types::THREAD_EFFECT_UNRESOLVED,
             )?;
-            Ok(())
+            let mut persisted = Vec::new();
+            for fact in unresolved {
+                let (Some(subsystem), Some(record_id)) = (
+                    fact.payload.get("subsystem").and_then(Value::as_str),
+                    fact.payload.get("record_id").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                let Some(state) = g
+                    .runtime_db
+                    .unresolved_effect_record_state(thread_id, subsystem, record_id)?
+                else {
+                    continue;
+                };
+                if runtime_db::UNRESOLVED_EFFECT_STATES.contains(&state.as_str()) {
+                    continue;
+                }
+                persisted.extend(self.record_effect_resolved_locked(
+                    g,
+                    cas_guard,
+                    &thread.chain_root_id,
+                    thread_id,
+                    subsystem,
+                    record_id,
+                    &state,
+                )?);
+            }
+            Ok(persisted)
         })();
-        if let Err(error) = result {
+        result.unwrap_or_else(|error| {
             tracing::warn!(
                 thread_id,
-                subsystem,
-                record_id,
                 error = %format!("{error:#}"),
                 "failed to record a settled effect of a stopped thread"
             );
+            Vec::new()
+        })
+    }
+
+    /// [`Self::resolve_settled_effects_locked`] under its own write permit and
+    /// lock, for a settlement that committed through another lock scope.
+    pub fn resolve_settled_effects(&self, thread_id: &str) -> Vec<PersistedEventRecord> {
+        let permit = self.acquire_write_permit().ok();
+        let Ok(g) = self.lock() else {
+            return Vec::new();
+        };
+        self.resolve_settled_effects_locked(
+            &g,
+            permit.as_ref().map(StateMutationPermit::cas_guard),
+            thread_id,
+        )
+    }
+
+    /// [`Self::resolve_settled_effects`] for the parent of a child whose link
+    /// just settled: the child launch was the parent's effect.
+    pub(super) fn resolve_settled_child_launch_locked(
+        &self,
+        g: &Inner,
+        cas_guard: Option<&ryeos_state::CasMutationGuard>,
+        child_thread_id: &str,
+    ) -> Vec<PersistedEventRecord> {
+        match g.runtime_db.child_link_parent_and_relation(child_thread_id) {
+            Ok(Some((parent, _))) => self.resolve_settled_effects_locked(g, cas_guard, &parent),
+            Ok(None) => Vec::new(),
+            Err(error) => {
+                tracing::warn!(
+                    child_thread_id,
+                    error = %format!("{error:#}"),
+                    "failed to find the parent of a settled child launch"
+                );
+                Vec::new()
+            }
         }
     }
 

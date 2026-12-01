@@ -141,3 +141,30 @@ fn record_kill_method(state: &AppState, thread_id: &str, method: &str) {
         ),
     }
 }
+
+/// A persistent-session request of `thread_id` ended with `error`. When that
+/// error is the worker's answer to a cancellation frame, record that the
+/// thread's stop was seen (`thread_stop_acknowledged {source: session_cancel}`).
+/// The store writes it only inside the thread's stop window, so a cancel that
+/// was not a stop records nothing. A failure to record is logged.
+pub fn record_session_cancel_answer(
+    store: &crate::state_store::StateStore,
+    thread_id: &str,
+    error: &anyhow::Error,
+) -> Vec<crate::state_store::PersistedEventRecord> {
+    if !crate::persistent_session::is_cancel_answer(error) {
+        return Vec::new();
+    }
+    match store.acknowledge_thread_stop(thread_id, crate::state_store::StopAckSource::SessionCancel)
+    {
+        Ok(facts) => facts,
+        Err(record_error) => {
+            tracing::warn!(
+                thread_id,
+                error = %format!("{record_error:#}"),
+                "failed to record a session's answer to a stop"
+            );
+            Vec::new()
+        }
+    }
+}

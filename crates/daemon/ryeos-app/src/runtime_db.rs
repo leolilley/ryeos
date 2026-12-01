@@ -288,6 +288,18 @@ pub struct UnresolvedEffectRef {
     pub kind: String,
 }
 
+/// The record states the unresolved-effects gather reads as an unknown
+/// outcome; any other state of a named record is a settlement.
+pub const UNRESOLVED_EFFECT_STATES: &[&str] = &[
+    "admitted_unsettled",
+    "contact_pending",
+    "quarantined",
+    "contacted_no_occurrence",
+    "delivery_contacting",
+    "delivery_unknown",
+    "outcome_unknown",
+];
+
 /// Most bytes of the reason a failure diagnostics document may hold.
 pub const MAX_FAILURE_DIAGNOSTICS_REASON_BYTES: usize = 1024;
 
@@ -21566,6 +21578,42 @@ impl RuntimeDb {
             )?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
                 .context("read unresolved effects of a stopped thread")
+        })
+    }
+
+    /// The current state of one record an unresolved effect of `thread_id`
+    /// names, as its subsystem stores it, or `None` when the record is gone or
+    /// the subsystem is not one this gather reads. A child launch reads as
+    /// `admitted_unsettled` or `settled`.
+    pub fn unresolved_effect_record_state(
+        &self,
+        thread_id: &str,
+        subsystem: &str,
+        record_id: &str,
+    ) -> Result<Option<String>> {
+        let sql = match subsystem {
+            "child_launch" => {
+                "SELECT CASE WHEN settled_at_ms IS NULL THEN 'admitted_unsettled' ELSE 'settled' END
+                   FROM thread_child_link WHERE parent_thread_id = ?1 AND child_thread_id = ?2"
+            }
+            "external_allocation" => {
+                "SELECT phase FROM external_execution_allocation
+                  WHERE placement_thread_id = ?1 AND placement_thread_id = ?2"
+            }
+            "approval_delivery" => {
+                "SELECT state FROM dedicated_session_approval
+                  WHERE placement_thread_id = ?1 AND approval_id = ?2"
+            }
+            "session_send" => {
+                "SELECT state FROM dedicated_session_command
+                  WHERE placement_thread_id = ?1 AND CAST(command_sequence AS TEXT) = ?2"
+            }
+            _ => return Ok(None),
+        };
+        self.conn.with_sql(|conn| {
+            conn.query_row(sql, params![thread_id, record_id], |row| row.get(0))
+                .optional()
+                .map_err(Into::into)
         })
     }
 

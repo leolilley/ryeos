@@ -1584,7 +1584,17 @@ pub(super) fn handle_provider_attempt_local_stream_start(
             worker_body,
             || cancelled.load(std::sync::atomic::Ordering::Acquire),
             move |delta| publish_delta(delta),
-        )?;
+        )
+        .inspect_err(|error| {
+            // The worker answered the cancel frame this stream sent: when the
+            // thread is stopped, that answer is its acknowledgement.
+            let facts = ryeos_app::thread_stop::record_session_cancel_answer(
+                &owned_state.state_store,
+                &owned_thread_id,
+                error,
+            );
+            owned_state.event_streams.publish_ordered(&facts);
+        })?;
         let observed = persist_local_worker_observation(
             &owned_state,
             &owned_attempt_id,
