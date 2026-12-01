@@ -2324,17 +2324,15 @@ mod tests {
         fs::remove_file(tree.join("extra.txt")).unwrap();
 
         // A link is refused outright, not hashed.
-        std::os::unix::fs::symlink("a.txt", tree.join("link")).unwrap();
+        lillux::tree_entry::test_support::make_symlink(Path::new("a.txt"), &tree.join("link"))
+            .unwrap();
         let error = check(ApplyRefusalCode::TreeDigestMismatch).unwrap_err();
         assert_eq!(refusal_code(&error), Some(ApplyRefusalCode::TreeInvalid));
         fs::remove_file(tree.join("link")).unwrap();
 
         // A group-writable directory (a daemon umask of 002) is refused until
         // the copy's directory modes are set, which the staged check does.
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(tree.join(".ryeos"), fs::Permissions::from_mode(0o775)).unwrap();
-        }
+        lillux::tree_entry::test_support::set_mode(&tree.join(".ryeos"), 0o775).unwrap();
         let error = check(ApplyRefusalCode::TreeDigestMismatch).unwrap_err();
         assert_eq!(refusal_code(&error), Some(ApplyRefusalCode::TreeInvalid));
         lillux::set_tree_directory_modes(&tree).unwrap();

@@ -439,6 +439,91 @@ async fn a_gc_pass_keeps_a_live_publication_and_reclaims_it_after_retire() {
     );
 }
 
+/// A release step's outputs are held by its run record through GC: an
+/// unfinished run keeps every coordinate its steps named, the run's end lets
+/// GC collect them, and a record that cannot be parsed stops GC until it is
+/// abandoned, with its bytes kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn release_records_hold_step_outputs_through_gc_until_the_run_ends() {
+    use ryeos_app::bundle_publication::release_records::{
+        CasOutput, ReleaseRecordStore, ReleaseRunOutcome,
+    };
+    let (h, _fixture) = start().await;
+    let frozen = freeze(&h).await;
+    let cas = lillux::CasStore::new(h.state_path.join(".ryeos/state/objects"));
+    assert!(cas.has_object(&frozen.manifest_hash).unwrap());
+    let records = ReleaseRecordStore::for_app_root(&h.state_path);
+
+    // A run whose pre-minted root thread does not exist yet (a launch in
+    // flight), and one completed step of it naming the frozen manifest: GC
+    // between two steps must neither close the run nor collect the output.
+    let root_thread = "T-release-run-under-test";
+    let run = records
+        .begin_run("submit", root_thread, None)
+        .expect("the run record");
+    records
+        .record_completed_step(
+            "generation_finalize",
+            Some(root_thread),
+            vec![CasOutput::object(frozen.manifest_hash.clone())],
+            &json!({}),
+        )
+        .expect("the step record");
+    let swept = gc(&h).await;
+    assert!(
+        cas.has_object(&frozen.manifest_hash).unwrap(),
+        "an unfinished run keeps its completed step's output: {swept:#}"
+    );
+
+    // The run ends: the next GC may collect what its steps named.
+    records
+        .close_run(&run, ReleaseRunOutcome::Completed(&json!({})))
+        .unwrap();
+    let swept = gc(&h).await;
+    assert!(
+        !cas.has_object(&frozen.manifest_hash).unwrap(),
+        "a finished run's step outputs are no longer rooted: {swept:#}"
+    );
+
+    // A record GC cannot parse stops it, typed, naming the abandon.
+    let broken = records
+        .operations_dir()
+        .join("00000000-0000-4000-8000-000000000001.json");
+    std::fs::write(&broken, b"{not json").unwrap();
+    let (status, refused) = service(
+        &h,
+        "service:maintenance/gc",
+        json!({ "dry_run": false, "compact": false }),
+    )
+    .await;
+    assert_eq!(
+        status, 409,
+        "an unparsable record must stop GC: {refused:#}"
+    );
+    assert!(
+        refused
+            .to_string()
+            .contains("bundle_release_record_unreadable"),
+        "the refusal carries its code: {refused:#}"
+    );
+    assert!(
+        refused
+            .to_string()
+            .contains("node.bundle-release.abandon-record"),
+        "the refusal names the abandon: {refused:#}"
+    );
+
+    // Abandoning it moves it aside, keeps its bytes, and GC runs again.
+    let report = records
+        .abandon(broken.to_str().unwrap())
+        .expect("abandon an unparsable record");
+    assert_eq!(report.record_kind, "unparsable");
+    assert!(report.released_objects.is_empty() && report.released_blobs.is_empty());
+    assert_eq!(std::fs::read(&report.kept_at).unwrap(), b"{not json");
+    assert!(!broken.exists());
+    gc(&h).await;
+}
+
 /// Rewrite the node-signed publication policy so the day's cap is `bytes`,
 /// before the init completion seals the generation.
 fn set_daily_cap(
