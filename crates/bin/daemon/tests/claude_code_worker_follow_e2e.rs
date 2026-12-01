@@ -1354,6 +1354,42 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
         tokio::time::sleep(Duration::from_millis(500)).await;
     };
     eprintln!("recovered session: {session:#}");
+    // The session may still be recovering; follow it to wherever recovery
+    // settles it, printing each distinct state.
+    let mut session = session;
+    let mut seen = vec![
+        session
+            .pointer("/result/state")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+    ];
+    let settle_deadline = Instant::now() + Duration::from_secs(150);
+    while seen.last().map(String::as_str) != Some("terminal") && Instant::now() < settle_deadline {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let (status, next) = daemon
+            .post_execute(
+                "service:worker-executions/status",
+                project.to_str().context("project path is not UTF-8")?,
+                json!({ "chain_root_id": worker_chain }),
+            )
+            .await?;
+        if !status.is_success() {
+            continue;
+        }
+        let state = next
+            .pointer("/result/state")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if seen.last() != Some(&state) {
+            eprintln!("session state moved to {state}: {next:#}");
+            seen.push(state);
+        }
+        session = next;
+    }
+    eprintln!("session states seen after the kill: {seen:?}");
+    eprintln!("final recovered session: {session:#}");
     anyhow::ensure!(
         session
             .pointer("/result/terminal_reason")
