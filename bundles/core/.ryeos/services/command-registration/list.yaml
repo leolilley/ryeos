@@ -1,0 +1,8 @@
+# ryeos:signed:2026-12-01T05:09:44Z:a8fec061ad874d47fc203a8d2d7397a4176aec6893a6c34b36f34f5c7157cbfc:7bx+aEyP5X7MASl8ZdM/LvdJUEMtZxAIGQ/gnRZbsujbVkiIg24j6VmrwiQtsyMFA6aAX5HSVCiITxd8AocQBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: command-registration.list
+required_caps: ["ryeos.execute.service.command-registration/list"]
+schema: {}
+description: "List the live command-registration grants, marking each whose bundle now has a different publisher than the grant was made for (void: it contributes nothing). Only the node's admitted operator may list."
+# Command registration is an operator act; a principal or unauthenticated caller is shaped to an empty answer.
+disclosure: {}

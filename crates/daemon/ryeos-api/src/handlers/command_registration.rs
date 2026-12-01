@@ -386,8 +386,8 @@ mod tests {
             ),
             ("native", None),
         ] {
-            let path = state.config.app_root.join(".ai/bundles").join(name);
-            std::fs::create_dir_all(path.join(".ai")).unwrap();
+            let path = state.config.app_root.join(".ryeos/bundles").join(name);
+            std::fs::create_dir_all(path.join(".ryeos")).unwrap();
             bundles.push(BundleRecord {
                 name: name.to_owned(),
                 lane,

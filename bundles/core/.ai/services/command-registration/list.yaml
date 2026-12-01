@@ -1,7 +1,0 @@
-kind: service
-endpoint: command-registration.list
-required_caps: ["ryeos.execute.service.command-registration/list"]
-schema: {}
-description: "List the live command-registration grants, marking each whose bundle now has a different publisher than the grant was made for (void: it contributes nothing). Only the node's admitted operator may list."
-# Command registration is an operator act; a principal or unauthenticated caller is shaped to an empty answer.
-disclosure: {}

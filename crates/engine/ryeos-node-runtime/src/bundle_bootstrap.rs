@@ -103,7 +103,7 @@ pub struct SkippedLaneBundle {
 impl<'a> BundleBootstrapLoader<'a> {
     /// Phase 1: load only the `bundles` section to determine effective bundle roots.
     ///
-    /// Scans `<app_root>/.ai/node/bundles/` (flat only — no recursion).
+    /// Scans `<app_root>/.ryeos/node/bundles/` (flat only — no recursion).
     /// Uses minimal bootstrap verifier (signature + hash, no full engine).
     pub fn load_bundle_section(&self) -> Result<Vec<BundleRecord>> {
         self.load_bundle_section_reporting_skipped()
@@ -325,9 +325,9 @@ mod tests {
     impl Node {
         fn new() -> Self {
             let root = tempfile::tempdir().unwrap();
-            std::fs::create_dir_all(root.path().join(".ai/node/identity")).unwrap();
+            std::fs::create_dir_all(root.path().join(".ryeos/node/identity")).unwrap();
             let identity = crate::identity::NodeIdentity::create(
-                &root.path().join(".ai/node/identity/private_key.pem"),
+                &root.path().join(".ryeos/node/identity/private_key.pem"),
             )
             .unwrap();
             let publisher = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
@@ -352,11 +352,11 @@ mod tests {
         }
 
         fn registrations(&self) -> PathBuf {
-            self.root.path().join(".ai/node/bundles")
+            self.root.path().join(".ryeos/node/bundles")
         }
 
         fn bundle_dir(&self, name: &str) -> PathBuf {
-            let dir = self.root.path().join(".ai/bundles").join(name);
+            let dir = self.root.path().join(".ryeos/bundles").join(name);
             std::fs::create_dir_all(&dir).unwrap();
             dir
         }
@@ -475,7 +475,7 @@ mod tests {
             id: "pulled".to_string(),
             stem: "pulled".to_string(),
             rel_path: PathBuf::from("pulled.yaml"),
-            source_file: PathBuf::from("/app/.ai/node/bundles/pulled.yaml"),
+            source_file: PathBuf::from("/app/.ryeos/node/bundles/pulled.yaml"),
             signer_fingerprint: "f".repeat(64),
         }
     }

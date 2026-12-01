@@ -981,18 +981,19 @@ mod tests {
         let root = ryeos_engine::test_support::workspace_root();
         let service: serde_yaml::Value = serde_yaml::from_slice(
             &std::fs::read(
-                root.join("bundles/core/.ai/services/external-content/compose-product.yaml"),
+                root.join("bundles/core/.ryeos/services/external-content/compose-product.yaml"),
             )
             .unwrap(),
         )
         .unwrap();
-        let command: serde_yaml::Value = serde_yaml::from_slice(
-            &std::fs::read(
-                root.join("bundles/core/.ai/node/commands/external-content-compose-product.yaml"),
+        let command: serde_yaml::Value =
+            serde_yaml::from_slice(
+                &std::fs::read(root.join(
+                    "bundles/core/.ryeos/node/commands/external-content-compose-product.yaml",
+                ))
+                .unwrap(),
             )
-            .unwrap(),
-        )
-        .unwrap();
+            .unwrap();
         let schema = serde_json::to_value(&service["schema"]).unwrap();
         let contract =
             ryeos_runtime::InvocationInputContract::from_lightweight_schema_value(&schema)

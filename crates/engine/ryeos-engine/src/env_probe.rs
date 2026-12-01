@@ -23,7 +23,7 @@ const IMPORT_TIMEOUT_SECS: f64 = 20.0;
 const STDERR_CAP: usize = 8 * 1024;
 
 /// Import-only variant of the python-function runtime bootstrap
-/// (`bundles/core/.ai/tools/ryeos/core/runtimes/python/function.yaml`). It
+/// (`bundles/core/.ryeos/tools/ryeos/core/runtimes/python/function.yaml`). It
 /// reproduces the runtime's exact `sys.path` (tool_dir, bundle_tool_root,
 /// bundle_tool_root/lib, runtime_dir/lib) and imports the tool module, but does
 /// NOT call `execute`. Importing still runs module top-level code — same as a
@@ -46,10 +46,10 @@ try:
     runtime_lib=Path(sys.argv[2]).resolve()
     tools_root=None
     for candidate in [tool_path.parent,*tool_path.parents]:
-        if candidate.name=="tools" and candidate.parent.name==".ai":
+        if candidate.name=="tools" and candidate.parent.name==".ryeos":
             tools_root=candidate;break
     if tools_root is None:
-        raise RuntimeError("tool is not under .ai/tools: "+str(tool_path))
+        raise RuntimeError("tool is not under .ryeos/tools: "+str(tool_path))
     rel=tool_path.relative_to(tools_root)
     bundle_tool_root=tools_root/rel.parts[0]
     tool_dir=tool_path.parent
@@ -367,7 +367,7 @@ mod tests {
     }
 
     fn plant(root: &std::path::Path, body: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        let tool = root.join(".ai/tools/arc/play.py");
+        let tool = root.join(".ryeos/tools/arc/play.py");
         std::fs::create_dir_all(tool.parent().unwrap()).unwrap();
         std::fs::write(&tool, body).unwrap();
         let lib = root.join("runtime/lib");

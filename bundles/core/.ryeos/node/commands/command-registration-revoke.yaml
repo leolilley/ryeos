@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-01T05:09:44Z:0302ca89f8901551f8b6bd5b15f23694ba50b9e9b6e9c509de661ec485137678:jX+u5YXyLYMqBH34b71qdYbzS08+TZT7r+tkgZKmXEodqUBHhcNedYEHH3JiiS6O4qJ2DpegxSf9M+MUrhCNDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- command-registration
+- revoke
+description: Withdraw a command-registration grant
+forms:
+- slots:
+  - field: grant_id
+help:
+  usage: "ryeos command-registration revoke <grant-id> --reason <text>"
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: execute_ref
+  execute: service:command-registration/revoke

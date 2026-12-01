@@ -1,0 +1,16 @@
+# ryeos:signed:2026-12-01T05:09:44Z:7419cbb0654f981399f5300def3a75437e331ee516981cb227eef09559d79a9f:wYEML/PXn2gTCZj0NbJn9Oubij0ZAdBxwFZCWUubz8510ufdfLS3tQov0DaiqIrDnq0MISuuk6lzpk+cHX5sCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- command-registration
+- grant
+description: Grant explicit command-registration caps to an installed bundle
+forms:
+- slots:
+  - field: bundle
+help:
+  usage: "ryeos command-registration grant <bundle> --cap <cap>... [--request-document]"
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: execute_ref
+  execute: service:command-registration/grant

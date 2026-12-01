@@ -8,7 +8,7 @@
 //! from the vocabulary the policy's claim rules already require; they never
 //! widen the vocabulary itself.
 //!
-//! Layout below `<app_root>/.ai/node/command-registration/`:
+//! Layout below `<app_root>/.ryeos/node/command-registration/`:
 //!
 //! ```text
 //! grants/<grant id>.json            node-signed, one per grant
@@ -45,7 +45,7 @@ const REVOKED_DIR: &str = "revoked";
 /// Longest revocation reason, in bytes.
 pub const MAX_REVOCATION_REASON_BYTES: usize = 1024;
 
-/// `<app_root>/.ai/node/command-registration/grants`.
+/// `<app_root>/.ryeos/node/command-registration/grants`.
 pub fn grants_dir(app_root: &Path) -> PathBuf {
     app_root
         .join(ryeos_engine::AI_DIR)

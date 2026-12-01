@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-01T05:09:44Z:85eefb5b4092068d7b4d87e8a044fe07f123eb6caf3110ef84f610ca498e6704:7xplKLki/16ot5j9XCkXW9ySiMJXxSyITt0yqJxte8n8eivsZvsN9D8ZewXwFDhb7nWuhkVonuAmeBpx9iT/AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- command-registration
+- policy
+description: Show the caps a command-registration grant may draw from
+help:
+  usage: "ryeos command-registration policy"
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: execute_ref
+  execute: service:command-registration/policy

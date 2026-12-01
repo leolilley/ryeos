@@ -25,7 +25,7 @@ fn setup(
         .iter()
         .map(|name| {
             serde_yaml::from_str(
-                &std::fs::read_to_string(bundle.join(format!(".ai/node/commands/{name}.yaml")))
+                &std::fs::read_to_string(bundle.join(format!(".ryeos/node/commands/{name}.yaml")))
                     .unwrap(),
             )
             .unwrap()
@@ -95,8 +95,8 @@ async fn command_capability_does_not_grant_target_capability() {
 #[tokio::test]
 async fn absent_project_does_not_discover_daemon_app_root() {
     let (_root, _store_owner, mut state, mut context) = setup(&["execute"]);
-    // Test app_root contains .ai. With no live-write grant this must still work.
-    assert!(state.config.app_root.join(".ai").is_dir());
+    // Test app_root contains .ryeos. With no live-write grant this must still work.
+    assert!(state.config.app_root.join(".ryeos").is_dir());
     context.scopes = vec!["ryeos.execute.service.health/status".into()];
     let mut services = ServiceRegistry::new();
     services.register_raw("health.status", echo);

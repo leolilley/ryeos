@@ -1,0 +1,13 @@
+# ryeos:signed:2026-12-01T05:09:44Z:83e827106967b2e9cbd5775e3cd90d7783cc12609f3eeffce92b69844f4d6dbb:MnnFF/JWlbQk+q/nhpn1GJeXo/HkaKZQzQyvmd40Bzzh96i7GWDsfBHzhq/IvBMAm2UOUPjquTtBcm4Da3QUBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens:
+- command-registration
+- list
+description: List the live command-registration grants
+help:
+  usage: "ryeos command-registration list"
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: execute_ref
+  execute: service:command-registration/list

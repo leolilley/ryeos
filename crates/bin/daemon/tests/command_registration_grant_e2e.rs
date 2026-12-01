@@ -19,7 +19,7 @@ use lillux::crypto::SigningKey;
 use serde_json::{Value, json};
 
 const BUNDLE: &str = "grant-lane";
-const COMMAND_FILE: &str = ".ai/node/commands/lane-demo.yaml";
+const COMMAND_FILE: &str = ".ryeos/node/commands/lane-demo.yaml";
 const COMMAND_TOKEN: &str = "lane-demo";
 /// The capability the policy requires of a command that dispatches by item
 /// ref; the policy service lists it among the grantable caps.
@@ -65,7 +65,7 @@ async fn service(h: &DaemonHarness, service: &str, params: Value) -> (u16, Value
 }
 
 fn bundle_root(h: &DaemonHarness) -> std::path::PathBuf {
-    h.state_path.join(".ai/bundles").join(BUNDLE)
+    h.state_path.join(".ryeos/bundles").join(BUNDLE)
 }
 
 fn sign_as_publisher(fixture: &FastFixture, body: &str) -> String {
@@ -80,9 +80,9 @@ async fn start_node() -> (DaemonHarness, FastFixture) {
             let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
             let note_source = "---\ncategory: lane/demo\ntags: [demo]\nversion: \"1.0.0\"\ndescription: >\n  A note carried by a publication-lane bundle.\n---\n\n# Demo note\n";
             let tool_source =
-                std::fs::read_to_string(repo.join("bundles/web/.ai/tools/rye/web/fetch.yaml"))?;
+                std::fs::read_to_string(repo.join("bundles/web/.ryeos/tools/rye/web/fetch.yaml"))?;
             register_config_fixture_bundle(state_path, BUNDLE, fixture, |root| {
-                let tool = root.join(".ai/tools/rye/web/fetch.yaml");
+                let tool = root.join(".ryeos/tools/rye/web/fetch.yaml");
                 std::fs::create_dir_all(tool.parent().expect("a parent directory"))?;
                 std::fs::write(
                     tool,
@@ -94,7 +94,7 @@ async fn start_node() -> (DaemonHarness, FastFixture) {
                         FAST_FIXTURE_TIME,
                     ),
                 )?;
-                let note = root.join(".ai/knowledge/lane/demo/note.md");
+                let note = root.join(".ryeos/knowledge/lane/demo/note.md");
                 std::fs::create_dir_all(note.parent().expect("a parent directory"))?;
                 std::fs::write(
                     note,
@@ -108,9 +108,9 @@ async fn start_node() -> (DaemonHarness, FastFixture) {
                 )?;
                 Ok(())
             })?;
-            let root = state_path.join(".ai/bundles").join(BUNDLE);
+            let root = state_path.join(".ryeos/bundles").join(BUNDLE);
             std::fs::write(
-                root.join(".ai/manifest.yaml"),
+                root.join(".ryeos/manifest.yaml"),
                 lillux::signature::sign_content_at(
                     &format!(
                         "name: {BUNDLE}\nversion: 1.0.0\ndescription: items only\nprovides_kinds: []\nrequires_kinds:\n  - tool\n  - knowledge\nuses_kinds: []\n"
@@ -131,7 +131,7 @@ async fn start_node() -> (DaemonHarness, FastFixture) {
                 "cd".repeat(32),
             );
             std::fs::write(
-                state_path.join(".ai/node/bundles").join(format!("{BUNDLE}.yaml")),
+                state_path.join(".ryeos/node/bundles").join(format!("{BUNDLE}.yaml")),
                 lillux::signature::sign_content_at(&body, &fixture.node, "#", None, FAST_FIXTURE_TIME),
             )?;
             Ok(())

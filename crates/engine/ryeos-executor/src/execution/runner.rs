@@ -4010,7 +4010,7 @@ mod engine_error_diagnostics_tests {
         let reason = reason_of(&[
             "spawn item",
             "subprocess launch failed",
-            "isolation adapter refused launch: prepare mount /x/.ai/tools/a: inspect source-backed sandbox mount target: No such file or directory",
+            "isolation adapter refused launch: prepare mount /x/.ryeos/tools/a: inspect source-backed sandbox mount target: No such file or directory",
         ]);
         assert!(reason.starts_with("spawn item: subprocess launch failed: isolation adapter"));
         assert!(reason.contains("inspect source-backed sandbox mount target"));
@@ -4169,27 +4169,27 @@ mod process_input_selection_tests {
         use ryeos_engine::external_content::ExternalContentKind::{File, Tree};
         let private = tempfile::tempdir().unwrap();
         let live = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(live.path().join(".ai/tools/test")).unwrap();
-        std::fs::write(live.path().join(".ai/tools/test/main.py"), b"original").unwrap();
+        std::fs::create_dir_all(live.path().join(".ryeos/tools/test")).unwrap();
+        std::fs::write(live.path().join(".ryeos/tools/test/main.py"), b"original").unwrap();
         let root = lillux::PinnedDirectory::open(private.path())
             .unwrap()
             .unwrap();
         for (relative, kind) in [
-            (".ai/tools/test", Tree),
+            (".ryeos/tools/test", Tree),
             ("vendor/simulator", Tree),
             ("contracts/input.json", File),
         ] {
             prepare_sparse_input_mount_target(&root, relative, kind).unwrap();
         }
-        assert!(private.path().join(".ai/tools/test").is_dir());
+        assert!(private.path().join(".ryeos/tools/test").is_dir());
         assert!(private.path().join("vendor/simulator").is_dir());
         assert_eq!(
             std::fs::read(private.path().join("contracts/input.json")).unwrap(),
             b""
         );
-        assert!(!private.path().join(".ai/tools/test/main.py").exists());
+        assert!(!private.path().join(".ryeos/tools/test/main.py").exists());
         assert_eq!(
-            std::fs::read(live.path().join(".ai/tools/test/main.py")).unwrap(),
+            std::fs::read(live.path().join(".ryeos/tools/test/main.py")).unwrap(),
             b"original"
         );
         assert!(!live.path().join("vendor").exists());
@@ -4234,12 +4234,12 @@ mod process_input_selection_tests {
             .unwrap()
             .unwrap();
         let existing = root
-            .create_child(std::ffi::OsStr::new(".ai"), 0o700)
+            .create_child(std::ffi::OsStr::new(".ryeos"), 0o700)
             .unwrap();
         let identity = existing.identity().unwrap();
-        prepare_sparse_input_mount_target(&root, ".ai", Tree).unwrap();
+        prepare_sparse_input_mount_target(&root, ".ryeos", Tree).unwrap();
         assert_eq!(
-            root.open_child_directory(std::ffi::OsStr::new(".ai"))
+            root.open_child_directory(std::ffi::OsStr::new(".ryeos"))
                 .unwrap()
                 .unwrap()
                 .identity()
@@ -4271,9 +4271,9 @@ mod process_input_selection_tests {
         let root = lillux::PinnedDirectory::open(&original).unwrap().unwrap();
         std::fs::rename(&original, &retained).unwrap();
         std::fs::create_dir(&original).unwrap();
-        prepare_sparse_input_mount_target(&root, ".ai/tools/test", Tree).unwrap();
-        assert!(retained.join(".ai/tools/test").is_dir());
-        assert!(!original.join(".ai").exists());
+        prepare_sparse_input_mount_target(&root, ".ryeos/tools/test", Tree).unwrap();
+        assert!(retained.join(".ryeos/tools/test").is_dir());
+        assert!(!original.join(".ryeos").exists());
     }
 
     #[test]
@@ -4425,14 +4425,18 @@ mod process_input_selection_tests {
     #[test]
     fn a_candidate_integration_root_gains_exactly_the_admitted_mount_target() {
         let scratch = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(scratch.path().join(".ai/knowledge")).unwrap();
-        std::fs::write(scratch.path().join(".ai/knowledge/note.md"), b"candidate").unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ryeos/knowledge")).unwrap();
+        std::fs::write(
+            scratch.path().join(".ryeos/knowledge/note.md"),
+            b"candidate",
+        )
+        .unwrap();
         std::fs::write(scratch.path().join("README.md"), b"candidate").unwrap();
         let before = listing(scratch.path());
         let root = lillux::PinnedDirectory::open(scratch.path())
             .unwrap()
             .unwrap();
-        let target = ".ai/tools/ryeos/core/integrate";
+        let target = ".ryeos/tools/ryeos/core/integrate";
 
         prepare_sparse_input_mount_target(
             &root,
@@ -4444,10 +4448,10 @@ mod process_input_selection_tests {
         let mut expected = before.clone();
         expected.extend(
             [
-                ".ai/tools/",
-                ".ai/tools/ryeos/",
-                ".ai/tools/ryeos/core/",
-                ".ai/tools/ryeos/core/integrate/",
+                ".ryeos/tools/",
+                ".ryeos/tools/ryeos/",
+                ".ryeos/tools/ryeos/core/",
+                ".ryeos/tools/ryeos/core/integrate/",
             ]
             .map(String::from),
         );
@@ -4468,8 +4472,8 @@ mod process_input_selection_tests {
             ryeos_app::temp_dir_guard::create_admitted_input_workspace(cache.path(), thread_id)
                 .unwrap();
         let workspace = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(workspace.path().join(".ai/knowledge")).unwrap();
-        std::fs::write(workspace.path().join(".ai/knowledge/note.md"), b"c").unwrap();
+        std::fs::create_dir_all(workspace.path().join(".ryeos/knowledge")).unwrap();
+        std::fs::write(workspace.path().join(".ryeos/knowledge/note.md"), b"c").unwrap();
         std::fs::write(workspace.path().join("README.md"), b"candidate").unwrap();
         let input = input_path.canonicalize().unwrap();
         let captured_root = workspace.path().canonicalize().unwrap();
@@ -4502,18 +4506,18 @@ mod process_input_selection_tests {
         let root = lifeline.owned_scratch_root().unwrap();
         prepare_sparse_input_mount_target(
             root,
-            ".ai/tools/ryeos/core/integrate",
+            ".ryeos/tools/ryeos/core/integrate",
             ryeos_engine::external_content::ExternalContentKind::Tree,
         )
         .unwrap();
         prepare_sparse_input_mount_target(
             root,
-            ".ai/config/integration-input.yaml",
+            ".ryeos/config/integration-input.yaml",
             ryeos_engine::external_content::ExternalContentKind::File,
         )
         .unwrap();
-        assert!(input.join(".ai/tools/ryeos/core/integrate").is_dir());
-        assert!(input.join(".ai/config/integration-input.yaml").is_file());
+        assert!(input.join(".ryeos/tools/ryeos/core/integrate").is_dir());
+        assert!(input.join(".ryeos/config/integration-input.yaml").is_file());
 
         let after = capture();
         assert_eq!(after, before);
@@ -4533,11 +4537,11 @@ mod process_input_selection_tests {
             "T-00000000-0000-0000-0000-000000000067",
         )
         .unwrap();
-        std::fs::create_dir_all(path.join(".ai/knowledge")).unwrap();
+        std::fs::create_dir_all(path.join(".ryeos/knowledge")).unwrap();
         std::fs::write(path.join("README.md"), b"candidate").unwrap();
         prepare_sparse_input_mount_target(
             lifeline.owned_scratch_root().unwrap(),
-            ".ai/tools/ryeos/core/integrate",
+            ".ryeos/tools/ryeos/core/integrate",
             ryeos_engine::external_content::ExternalContentKind::Tree,
         )
         .unwrap();
@@ -4573,7 +4577,7 @@ mod process_input_selection_tests {
                 "T-00000000-0000-0000-0000-000000000069",
             )
             .unwrap();
-            std::fs::create_dir_all(path.join(".ai/knowledge")).unwrap();
+            std::fs::create_dir_all(path.join(".ryeos/knowledge")).unwrap();
             std::fs::write(path.join("README.md"), b"candidate").unwrap();
             let error = install_integration_view_baseline(&lifeline, bounds).unwrap_err();
             assert_eq!(
@@ -4749,52 +4753,52 @@ mod process_input_selection_tests {
     #[test]
     fn a_wrong_kind_ancestor_or_target_is_refused_typed() {
         let scratch = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(scratch.path().join(".ai")).unwrap();
-        std::fs::write(scratch.path().join(".ai/tools"), b"a file").unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ryeos")).unwrap();
+        std::fs::write(scratch.path().join(".ryeos/tools"), b"a file").unwrap();
         let root = lillux::PinnedDirectory::open(scratch.path())
             .unwrap()
             .unwrap();
         let before = listing(scratch.path());
         let error = prepare_sparse_input_mount_target(
             &root,
-            ".ai/tools/ryeos/core/integrate",
+            ".ryeos/tools/ryeos/core/integrate",
             ryeos_engine::external_content::ExternalContentKind::Tree,
         )
         .unwrap_err();
         assert_eq!(
             error.downcast_ref::<MountTargetConflict>(),
             Some(&MountTargetConflict::AncestorNotDirectory {
-                path: ".ai/tools/ryeos/core/integrate".into(),
-                ancestor: ".ai/tools".into(),
+                path: ".ryeos/tools/ryeos/core/integrate".into(),
+                ancestor: ".ryeos/tools".into(),
                 found: "regular".into(),
             })
         );
         assert_eq!(listing(scratch.path()), before);
 
-        std::fs::remove_file(scratch.path().join(".ai/tools")).unwrap();
-        std::fs::create_dir_all(scratch.path().join(".ai/tools/ryeos/core")).unwrap();
-        lillux::PinnedDirectory::open(&scratch.path().join(".ai/tools/ryeos/core"))
+        std::fs::remove_file(scratch.path().join(".ryeos/tools")).unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ryeos/tools/ryeos/core")).unwrap();
+        lillux::PinnedDirectory::open(&scratch.path().join(".ryeos/tools/ryeos/core"))
             .unwrap()
             .unwrap()
             .create_symlink(std::ffi::OsStr::new("integrate"), b"/tmp")
             .unwrap();
         let error = prepare_sparse_input_mount_target(
             &root,
-            ".ai/tools/ryeos/core/integrate",
+            ".ryeos/tools/ryeos/core/integrate",
             ryeos_engine::external_content::ExternalContentKind::Tree,
         )
         .unwrap_err();
         assert_eq!(
             error.downcast_ref::<MountTargetConflict>(),
             Some(&MountTargetConflict::LeafWrongKind {
-                path: ".ai/tools/ryeos/core/integrate".into(),
+                path: ".ryeos/tools/ryeos/core/integrate".into(),
                 found: "symlink".into(),
                 expected: "directory",
             })
         );
     }
 
-    /// The scratch root of a pinned project carries no `.ai/tools/...` of the
+    /// The scratch root of a pinned project carries no `.ryeos/tools/...` of the
     /// bundle-provided tool, so the item-directory mount's target is made
     /// there, and only there: an exact empty directory, nothing copied.
     #[test]
@@ -4802,12 +4806,12 @@ mod process_input_selection_tests {
         let scratch = tempfile::tempdir().unwrap();
         // A scratch checkout of a candidate project: it has its own tree and
         // no copy of the core bundle's tool directory.
-        std::fs::create_dir_all(scratch.path().join(".ai/knowledge")).unwrap();
+        std::fs::create_dir_all(scratch.path().join(".ryeos/knowledge")).unwrap();
         std::fs::write(scratch.path().join("README.md"), b"candidate").unwrap();
         let root = lillux::PinnedDirectory::open(scratch.path())
             .unwrap()
             .unwrap();
-        let target = ".ai/tools/ryeos/core/evaluate";
+        let target = ".ryeos/tools/ryeos/core/evaluate";
         assert!(!scratch.path().join(target).exists());
 
         prepare_sparse_input_mount_target(
@@ -10553,7 +10557,7 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
 /// subprocess writes a checkpoint but before the next checkpoint
 /// flushes, work between the last checkpoint and crash will replay.
 /// Resume promises *bounded* duplicates after crash, NOT exactly-once
-/// semantics. See `.ai/knowledge/ryeos/future/native-resume-snapshot-pinning.md`
+/// semantics. See `.ryeos/knowledge/ryeos/future/native-resume-snapshot-pinning.md`
 /// (Evolution 2 — supervisor side-car) for the trade-off discussion.
 #[tracing::instrument(
     name = "thread:resume",

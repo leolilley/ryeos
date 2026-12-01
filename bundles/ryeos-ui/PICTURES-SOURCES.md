@@ -1,4 +1,4 @@
-# Pictures shipped by ryeos-ui (records: .ai/pictures/ryeos, bytes: .ai/pictures/blobs)
+# Pictures shipped by ryeos-ui (records: .ryeos/pictures/ryeos, bytes: .ryeos/pictures/blobs)
 
 Every picture is a greyscale edit of a Met Open Access image (CC0). Each shipped file is a derivative, not a copy.
 

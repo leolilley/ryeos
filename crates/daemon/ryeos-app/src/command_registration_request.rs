@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// Schema tag of the request document.
 pub const REQUEST_DOCUMENT_SCHEMA: &str = "ryeos/command-registration-request/v1";
 /// Where the document sits below an installed bundle's root.
-pub const REQUEST_DOCUMENT_PATH: &str = ".ai/command-registration-request.yaml";
+pub const REQUEST_DOCUMENT_PATH: &str = ".ryeos/command-registration-request.yaml";
 /// Largest document read, in bytes.
 pub const MAX_REQUEST_DOCUMENT_BYTES: u64 = 64 * 1024;
 
