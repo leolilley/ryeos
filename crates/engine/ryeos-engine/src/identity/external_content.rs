@@ -782,6 +782,50 @@ pub fn declaring_authority(
     }
 }
 
+/// Fields of an executor runtime that declare owned content.
+const RUNTIME_CONTENT_KEYS: [&str; 2] = ["external_content", "external_product_slots"];
+
+/// Declaring authority for an executor runtime. Only a runtime supplied by a
+/// signed bundle may declare content or product slots; a project or node
+/// runtime has no such authority, whatever its kind contract allows.
+pub fn runtime_declaring_authority(
+    source_root: &crate::contracts::ItemSourceRoot,
+    source_space: ItemSpace,
+) -> anyhow::Result<DeclaringAuthority<'_>> {
+    use crate::contracts::ItemSourceRoot;
+
+    match (source_root, source_space) {
+        (ItemSourceRoot::Bundle { name }, ItemSpace::Bundle) => {
+            Ok(DeclaringAuthority::Bundle(name))
+        }
+        (identity, space) => anyhow::bail!(
+            "an executor runtime may declare external content or product slots only from a signed bundle, not from {identity:?} in {} space",
+            space.as_str()
+        ),
+    }
+}
+
+/// Declarations an executor runtime owns, derived from its authored fields
+/// (`external_content` / `external_product_slots`) once its declaring authority
+/// and kind contract admit them. A runtime from any source but a signed bundle
+/// is refused. Only literal declarations are returned: a product slot is
+/// unresolved until an authenticated selection fills it, and this derivation
+/// never invents one.
+pub fn runtime_owned_external_content_declarations(
+    source_root: &crate::contracts::ItemSourceRoot,
+    source_space: ItemSpace,
+    authored: &serde_json::Value,
+    contract: Option<&crate::kind_registry::KindExternalContentDecl>,
+) -> anyhow::Result<Vec<ExternalContentDeclaration>> {
+    let declarer = runtime_declaring_authority(source_root, source_space)?;
+    let shape = authored_external_content_shape(authored, contract, declarer)?
+        .ok_or_else(|| anyhow::anyhow!("executor runtime declares no external content"))?;
+    if !shape.product_slots.is_empty() {
+        anyhow::bail!("executor runtime product slot has no admitted selection");
+    }
+    Ok(shape.literal_declarations)
+}
+
 /// Identity of a fully resolved consumer immediately before external
 /// realizations are inserted into its effective view.
 ///

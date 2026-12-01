@@ -1456,11 +1456,13 @@ fn validate_direct_source_closure(
 }
 
 /// The node's interpreter refusals keep their own codes: an interpreter the
-/// node will not run is a policy refusal, and a missing one is not found.
+/// node will not run, or a realization id declared by both the tool and its
+/// runtime, is a policy refusal, and a missing one is not found.
 /// Neither is a subprocess failure.
 fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
     use ryeos_engine::error::{
-        EngineError, INTERPRETER_NOT_ADMITTED_CODE, RUNTIME_BINARY_NOT_FOUND_CODE,
+        EngineError, INTERPRETER_NOT_ADMITTED_CODE, REALIZATION_ID_DECLARED_TWICE_CODE,
+        RUNTIME_BINARY_NOT_FOUND_CODE,
     };
     error
         .chain()
@@ -1468,6 +1470,13 @@ fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
             refusal @ EngineError::InterpreterNotAdmitted { .. } => {
                 Some(DispatchError::LaunchPolicyForbidden {
                     code: INTERPRETER_NOT_ADMITTED_CODE.to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                })
+            }
+            refusal @ EngineError::RealizationIdDeclaredTwice { .. } => {
+                Some(DispatchError::LaunchPolicyForbidden {
+                    code: REALIZATION_ID_DECLARED_TWICE_CODE.to_owned(),
                     message: refusal.to_string(),
                     binding: None,
                 })

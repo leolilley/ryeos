@@ -4,6 +4,9 @@ use std::sync::Arc;
 /// Wire code of [`EngineError::InterpreterNotAdmitted`].
 pub const INTERPRETER_NOT_ADMITTED_CODE: &str = "interpreter_not_admitted";
 
+/// Wire code of [`EngineError::RealizationIdDeclaredTwice`].
+pub const REALIZATION_ID_DECLARED_TWICE_CODE: &str = "realization_id_declared_twice";
+
 /// Wire code of [`EngineError::RuntimeBinaryNotFound`].
 pub const RUNTIME_BINARY_NOT_FOUND_CODE: &str = "runtime_binary_not_found";
 
@@ -372,6 +375,15 @@ pub enum EngineError {
         canonical: PathBuf,
         rule: InterpreterRule,
     },
+
+    /// A launched tool and its executor runtime both declare the same external
+    /// realization id, so a `realization:` command would have two owners.
+    /// Its wire code is [`REALIZATION_ID_DECLARED_TWICE_CODE`].
+    #[error(
+        "realization id `{id}` is declared by both the launched item and its executor runtime; \
+         a realization command resolves in exactly one owner's declarations"
+    )]
+    RealizationIdDeclaredTwice { id: String },
 
     #[error("runtime config uses reserved env key: {key}")]
     ReservedEnvKey { key: String },

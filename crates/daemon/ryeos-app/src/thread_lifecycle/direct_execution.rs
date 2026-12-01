@@ -218,6 +218,49 @@ pub fn effective_child_external_content_declarations(
     )
 }
 
+/// Declarations a `realization:` command may resolve in: only those of the
+/// owner that supplied the interpreter. `root` is the launched item's own
+/// effective declarations. A runtime owner never reads them as its own, and the
+/// root owner never reads the runtime's; an id declared by both is refused
+/// because the command would otherwise have two owners.
+fn owned_realization_declarations(
+    root: Option<Vec<ryeos_engine::external_content::ExternalContentDeclaration>>,
+    owner: &ryeos_engine::contracts::RealizationCommandOwner,
+    runtime_contract: Option<&ryeos_engine::kind_registry::KindExternalContentDecl>,
+) -> Result<Vec<ryeos_engine::external_content::ExternalContentDeclaration>> {
+    use ryeos_engine::contracts::RealizationCommandOwner;
+    match owner {
+        RealizationCommandOwner::Root => {
+            root.ok_or_else(|| anyhow!("realization command requires a child-owned declaration"))
+        }
+        RealizationCommandOwner::Runtime {
+            source_root,
+            source_space,
+            authored,
+            ..
+        } => {
+            let owned =
+                ryeos_engine::external_content::runtime_owned_external_content_declarations(
+                    source_root,
+                    *source_space,
+                    authored,
+                    runtime_contract,
+                )?;
+            if let Some(duplicate) = owned.iter().find(|declaration| {
+                root.as_ref()
+                    .is_some_and(|root| root.iter().any(|entry| entry.id == declaration.id))
+            }) {
+                return Err(anyhow::Error::new(
+                    ryeos_engine::error::EngineError::RealizationIdDeclaredTwice {
+                        id: duplicate.id.clone(),
+                    },
+                ));
+            }
+            Ok(owned)
+        }
+    }
+}
+
 fn ensure_realization_command_declaration_matches(
     declaration: &ryeos_engine::external_content::ExternalContentDeclaration,
     realization: &ryeos_engine::external_realization::RealizedExternalContent,
@@ -828,7 +871,7 @@ impl PreparedItemPlan {
         isolation: &ryeos_engine::isolation::IsolationRuntime,
     ) -> Result<bool> {
         authority.ensure_guard(guard)?;
-        let Some(selector) = self.realization_command_selector()? else {
+        let Some((selector, owner)) = self.realization_command_selector()? else {
             return Ok(false);
         };
         if !isolation.is_enforced() {
@@ -840,6 +883,7 @@ impl PreparedItemPlan {
             engine,
             resolution,
             selector,
+            &owner,
             isolation.verified_command_file_bytes(),
         )?);
         Ok(true)
@@ -875,7 +919,7 @@ impl PreparedItemPlan {
         if maximum_command_file_bytes == 0 {
             bail!("external member capture requires a positive verified-command policy bound");
         }
-        let selector = self.realization_command_selector()?.ok_or_else(|| {
+        let (selector, owner) = self.realization_command_selector()?.ok_or_else(|| {
             anyhow!("external member capture requires an unresolved realization command")
         })?;
         let identity = Self::resolve_realization_command_identity_guarded(
@@ -884,6 +928,7 @@ impl PreparedItemPlan {
             engine,
             resolution,
             selector,
+            &owner,
             maximum_command_file_bytes,
         )?;
         self.realization_command = Some(identity);
@@ -892,13 +937,46 @@ impl PreparedItemPlan {
 
     fn realization_command_selector(
         &self,
-    ) -> Result<Option<ryeos_engine::external_content::ExternalRealizationCommandRef>> {
+    ) -> Result<
+        Option<(
+            ryeos_engine::external_content::ExternalRealizationCommandRef,
+            ryeos_engine::contracts::RealizationCommandOwner,
+        )>,
+    > {
         match self.plan.nodes.first() {
             Some(ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. }) => {
                 if spec.verified_command.is_some() {
                     return Ok(None);
                 }
-                ryeos_engine::external_content::parse_realization_command_ref(&spec.cmd)
+                let Some(selector) =
+                    ryeos_engine::external_content::parse_realization_command_ref(&spec.cmd)?
+                else {
+                    return Ok(None);
+                };
+                let owner = spec
+                    .execution
+                    .realization_command_owner
+                    .clone()
+                    .ok_or_else(|| anyhow!("realization command has no recorded owner"))?;
+                if let ryeos_engine::contracts::RealizationCommandOwner::Runtime {
+                    chain_index,
+                    resolved_ref,
+                    ..
+                } = &owner
+                {
+                    // Chain index 0 is the root; executor authorities start at
+                    // the first hop after it.
+                    let authority = chain_index
+                        .checked_sub(1)
+                        .and_then(|index| self.plan.executor_authorities.get(index))
+                        .ok_or_else(|| {
+                            anyhow!("realization command owner is outside the verified chain")
+                        })?;
+                    if authority.canonical_ref != *resolved_ref {
+                        bail!("realization command owner differs from its verified chain element");
+                    }
+                }
+                Ok(Some((selector, owner)))
             }
             Some(ryeos_engine::contracts::PlanNode::Complete { .. }) | None => Ok(None),
         }
@@ -913,14 +991,28 @@ impl PreparedItemPlan {
         engine: &ryeos_engine::engine::Engine,
         resolution: &ryeos_engine::resolution::ResolutionOutput,
         selector: ryeos_engine::external_content::ExternalRealizationCommandRef,
+        owner: &ryeos_engine::contracts::RealizationCommandOwner,
         maximum_command_file_bytes: u64,
     ) -> Result<PreparedRealizationCommand> {
         authority.ensure_guard(guard)?;
         // Inherited parent realizations permit sealed-byte reuse, not commands.
-        // Require the child's own signed declaration or authenticated product
+        // Require the owner's own signed declaration or authenticated product
         // selection before consulting the merged operational realization set.
-        let declarations = effective_child_external_content_declarations(engine, resolution)?
-            .ok_or_else(|| anyhow!("realization command requires a child-owned declaration"))?;
+        // The owner is the chain element that supplied the interpreter; the
+        // other element's declarations are never consulted for the command.
+        let root_declarations = effective_child_external_content_declarations(engine, resolution)?;
+        let runtime_contract = match owner {
+            ryeos_engine::contracts::RealizationCommandOwner::Root => None,
+            ryeos_engine::contracts::RealizationCommandOwner::Runtime { resolved_ref, .. } => {
+                let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(resolved_ref)?;
+                engine
+                    .kinds
+                    .get(&canonical.kind)
+                    .and_then(|schema| schema.external_content_contract())
+            }
+        };
+        let declarations =
+            owned_realization_declarations(root_declarations, owner, runtime_contract)?;
         let declaration = declarations
             .iter()
             .find(|entry| entry.id == selector.realization_id)
@@ -1094,13 +1186,14 @@ impl PreparedItemPlan {
     ) -> Result<(ryeos_state::objects::AdmittedLaunchArtifactIdentity, String)> {
         authority.ensure_guard(guard)?;
         self.bind_execution_endpoint_from_bindings(endpoint_bindings, engine, resolution)?;
-        if let Some(selector) = self.realization_command_selector()? {
+        if let Some((selector, owner)) = self.realization_command_selector()? {
             self.realization_command = Some(Self::resolve_realization_command_identity_guarded(
                 authority,
                 guard,
                 engine,
                 resolution,
                 selector,
+                &owner,
                 maximum_command_file_bytes,
             )?);
         }
@@ -5047,6 +5140,7 @@ mod tests {
                 )
                 .unwrap()
                 .unwrap(),
+                &ryeos_engine::contracts::RealizationCommandOwner::Root,
                 1024,
             )
         };
@@ -5173,6 +5267,8 @@ mod tests {
                 unreachable!()
             };
             spec.cmd = "realization:runtime/probe".to_owned();
+            spec.execution.realization_command_owner =
+                Some(ryeos_engine::contracts::RealizationCommandOwner::Root);
             spec.verified_command = None;
             let mut prepared = prepared_plan(plan);
             let error = prepared
@@ -5302,6 +5398,230 @@ mod tests {
         );
     }
 
+    fn runtime_owner(
+        source_root: ryeos_engine::contracts::ItemSourceRoot,
+        source_space: ryeos_engine::contracts::ItemSpace,
+        authored: serde_json::Value,
+    ) -> ryeos_engine::contracts::RealizationCommandOwner {
+        ryeos_engine::contracts::RealizationCommandOwner::Runtime {
+            chain_index: 1,
+            resolved_ref: "tool:test/runtime".to_owned(),
+            source_root,
+            source_space,
+            authored,
+        }
+    }
+
+    fn bundle_runtime_owner(
+        authored: serde_json::Value,
+    ) -> ryeos_engine::contracts::RealizationCommandOwner {
+        runtime_owner(
+            ryeos_engine::contracts::ItemSourceRoot::Bundle {
+                name: "fixture".to_owned(),
+            },
+            ryeos_engine::contracts::ItemSpace::Bundle,
+            authored,
+        )
+    }
+
+    fn runtime_declaration(id: &str, digest: &str) -> serde_json::Value {
+        json!({"external_content": [{
+            "id":id, "kind":"tree", "mode":"pinned",
+            "digest":digest, "mount_root":"execution_runtime", "mount":"runtime"
+        }]})
+    }
+
+    #[test]
+    fn realization_owner_selects_only_its_own_declarations() {
+        let directory = tempfile::tempdir().unwrap();
+        let (_store, engine) = realization_identity_fixture(directory.path());
+        let contract = engine
+            .kinds
+            .get("tool")
+            .and_then(|schema| schema.external_content_contract());
+        let digest = "a".repeat(64);
+        let declared = |id: &str| {
+            let value = runtime_declaration(id, &digest);
+            serde_json::from_value::<Vec<ryeos_engine::external_content::ExternalContentDeclaration>>(
+                value["external_content"].clone(),
+            )
+            .unwrap()
+        };
+        let ids =
+            |declarations: Vec<ryeos_engine::external_content::ExternalContentDeclaration>| {
+                declarations
+                    .into_iter()
+                    .map(|declaration| declaration.id)
+                    .collect::<Vec<_>>()
+            };
+
+        // A runtime-owned id resolves while the tool declares nothing.
+        let owner = bundle_runtime_owner(runtime_declaration("runtime", &digest));
+        assert_eq!(
+            ids(owned_realization_declarations(None, &owner, contract).unwrap()),
+            ["runtime"]
+        );
+        // The tool's declarations never satisfy a runtime-owned command.
+        let tool_only = Some(declared("tool-owned"));
+        assert_eq!(
+            ids(owned_realization_declarations(tool_only.clone(), &owner, contract).unwrap()),
+            ["runtime"]
+        );
+        // The runtime's declarations never satisfy a root-owned command.
+        let root = ryeos_engine::contracts::RealizationCommandOwner::Root;
+        assert_eq!(
+            ids(owned_realization_declarations(tool_only, &root, contract).unwrap()),
+            ["tool-owned"]
+        );
+        assert!(
+            owned_realization_declarations(None, &root, contract)
+                .unwrap_err()
+                .to_string()
+                .contains("requires a child-owned declaration")
+        );
+        // The same id on both owners is a typed refusal.
+        let error = owned_realization_declarations(Some(declared("runtime")), &owner, contract)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<ryeos_engine::error::EngineError>(),
+                Some(ryeos_engine::error::EngineError::RealizationIdDeclaredTwice { id })
+                    if id == "runtime"
+            ),
+            "{error:#}"
+        );
+        // A runtime that authored nothing owns nothing.
+        assert!(
+            owned_realization_declarations(
+                Some(declared("runtime")),
+                &bundle_runtime_owner(json!({})),
+                contract
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn project_or_node_runtime_cannot_declare_content_or_slots() {
+        use ryeos_engine::contracts::{ItemSourceRoot, ItemSpace};
+        let directory = tempfile::tempdir().unwrap();
+        let (_store, engine) = realization_identity_fixture(directory.path());
+        let contract = engine
+            .kinds
+            .get("tool")
+            .and_then(|schema| schema.external_content_contract());
+        let digest = "a".repeat(64);
+        let slots = json!({"external_product_slots": [{
+            "id":"runtime", "kind":"tree", "mount_root":"execution_runtime",
+            "mount":"runtime", "relationship":"product", "relationship_ref":"tool:test/rel"
+        }]});
+        for (root, space) in [
+            (ItemSourceRoot::Project, ItemSpace::Project),
+            (ItemSourceRoot::Node, ItemSpace::Node),
+            (
+                ItemSourceRoot::Search {
+                    label: "fixture".to_owned(),
+                },
+                ItemSpace::Project,
+            ),
+        ] {
+            for authored in [runtime_declaration("runtime", &digest), slots.clone()] {
+                let owner = runtime_owner(root.clone(), space, authored);
+                let error = owned_realization_declarations(None, &owner, contract).unwrap_err();
+                assert!(
+                    error.to_string().contains("only from a signed bundle"),
+                    "{root:?}: {error:#}"
+                );
+            }
+        }
+        // A bundle runtime's unresolved product slot is not a declaration.
+        let error = owned_realization_declarations(None, &bundle_runtime_owner(slots), contract)
+            .unwrap_err();
+        assert!(!error.to_string().is_empty());
+    }
+
+    #[test]
+    fn runtime_owned_realization_resolves_and_foreign_ids_do_not() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, engine) = realization_identity_fixture(root.path());
+        let authority = store.pinned_state_authority().unwrap();
+        let guard = authority.acquire_shared_guard().unwrap();
+        let cas = authority.cas_store().unwrap();
+        let bytes = b"exact executable fixture";
+        let blob_hash = cas.put_blob(bytes).unwrap().hash;
+        let manifest = json!({
+            "schema":"ryeos.external_content.tree.v2", "kind":"external_content_manifest",
+            "entry_count":1, "total_bytes":bytes.len(), "entries":[{
+                "path":"probe", "kind":"file", "mode":0o755,
+                "blob_hash":blob_hash, "size":bytes.len()
+            }]
+        });
+        let manifest_hash = cas.put_object(&manifest).unwrap().hash;
+        // The tool declares nothing; the admitted set carries the runtime's id.
+        let mut resolution = realization_identity_resolution(&manifest_hash, bytes.len() as u64);
+        resolution.composed.composed = json!({});
+        let selector = |id: &str| {
+            ryeos_engine::external_content::parse_realization_command_ref(&format!(
+                "realization:{id}/probe"
+            ))
+            .unwrap()
+            .unwrap()
+        };
+        let resolve =
+            |resolution: &ryeos_engine::resolution::ResolutionOutput,
+             id: &str,
+             owner: &ryeos_engine::contracts::RealizationCommandOwner| {
+                PreparedItemPlan::resolve_realization_command_identity_guarded(
+                    &authority,
+                    &guard,
+                    &engine,
+                    resolution,
+                    selector(id),
+                    owner,
+                    1024,
+                )
+            };
+        let owner = bundle_runtime_owner(runtime_declaration("runtime", &manifest_hash));
+        let identity = resolve(&resolution, "runtime", &owner).unwrap();
+        assert_eq!(identity.executable_blob_hash, blob_hash);
+        // A runtime-owned interpreter cannot name an id only the tool declares.
+        let mut tool_declares = resolution.clone();
+        tool_declares.composed.composed = runtime_declaration("tool-owned", &manifest_hash);
+        let error = resolve(&tool_declares, "tool-owned", &owner).unwrap_err();
+        assert!(
+            error.to_string().contains("undeclared child realization"),
+            "{error:#}"
+        );
+        // A root-owned interpreter cannot name an id only the runtime declares.
+        let error = resolve(
+            &resolution,
+            "runtime",
+            &ryeos_engine::contracts::RealizationCommandOwner::Root,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("requires a child-owned declaration"),
+            "{error:#}"
+        );
+        // Both owners declaring one id refuses the launch with its typed code.
+        let mut both = resolution.clone();
+        both.composed.composed = runtime_declaration("runtime", &manifest_hash);
+        let error = resolve(&both, "runtime", &owner).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<ryeos_engine::error::EngineError>(),
+            Some(ryeos_engine::error::EngineError::RealizationIdDeclaredTwice { .. })
+        ));
+        // A project-space runtime cannot own the realization at all.
+        let project = runtime_owner(
+            ryeos_engine::contracts::ItemSourceRoot::Project,
+            ryeos_engine::contracts::ItemSpace::Project,
+            runtime_declaration("runtime", &manifest_hash),
+        );
+        assert!(resolve(&resolution, "runtime", &project).is_err());
+    }
+
     #[test]
     fn realization_identity_large_object_checks_limit_before_missing_bytes() {
         let root = tempfile::tempdir().unwrap();
@@ -5334,6 +5654,7 @@ mod tests {
                 )
                 .unwrap()
                 .unwrap(),
+                &ryeos_engine::contracts::RealizationCommandOwner::Root,
                 limit,
             )
             .expect_err("unavailable large-object bytes must not become identity authority");

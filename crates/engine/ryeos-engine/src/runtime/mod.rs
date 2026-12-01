@@ -371,6 +371,9 @@ pub struct SpecOverrides {
     /// Authenticated chain element that owned the singleton runtime command.
     /// This is present only on the authority-bearing production compiler path.
     pub runtime_command_owner: Option<RuntimeCommandOwner>,
+    /// Chain index of the element whose interpreter won. Set once, by the
+    /// nearest element that declares one.
+    pub interpreter_owner_index: Option<usize>,
     /// Exact verified authority aligned with each chain element. The legacy
     /// non-authoritative wrapper leaves this absent and must refuse `bin:`.
     pub authenticated_chain_authorities: Option<Vec<crate::contracts::PlanTrustAuthority>>,
@@ -889,7 +892,7 @@ pub(crate) fn compile_with_handlers_and_execution_root(
         template_ctx,
         env,
         env_sources,
-        spec_overrides,
+        mut spec_overrides,
         host_env: ctx_host_env,
         ..
     } = ctx;
@@ -959,12 +962,26 @@ pub(crate) fn compile_with_handlers_and_execution_root(
             }),
         )
     } else {
-        crate::external_content::parse_realization_command_ref(&cmd_expanded).map_err(|error| {
-            EngineError::InvalidRuntimeConfig {
+        let selected = crate::external_content::parse_realization_command_ref(&cmd_expanded)
+            .map_err(|error| EngineError::InvalidRuntimeConfig {
                 path: "config.command".to_owned(),
                 reason: format!("{error:#}"),
-            }
-        })?;
+            })?;
+        if selected.is_some() {
+            let command_owner =
+                if template_ctx.interpreter.as_deref() == Some(cmd_expanded.as_str()) {
+                    spec_overrides.interpreter_owner_index
+                } else {
+                    spec_overrides
+                        .runtime_command_owner
+                        .as_ref()
+                        .map(|owner| owner.definition_owner_chain_index)
+                };
+            spec_overrides.execution.realization_command_owner = Some(realization_command_owner(
+                chain,
+                command_owner.unwrap_or(0),
+            )?);
+        }
         (cmd_expanded, None)
     };
 
@@ -1008,6 +1025,36 @@ pub(crate) fn compile_with_handlers_and_execution_root(
         stdin,
         timeout_secs,
         execution: spec_overrides.execution,
+    })
+}
+
+/// Name the one owner whose declarations a `realization:` command resolves
+/// in: the launched item (index 0) or the non-root chain element that supplied
+/// the command. Whether that element may declare content is judged where its
+/// declarations are derived, so a wrapper or project runtime that selects a
+/// realization is refused at launch, not silently treated as the root.
+pub(crate) fn realization_command_owner(
+    chain: &[ChainIntermediate],
+    owner_index: usize,
+) -> Result<crate::contracts::RealizationCommandOwner, EngineError> {
+    if owner_index == 0 {
+        return Ok(crate::contracts::RealizationCommandOwner::Root);
+    }
+    let element = chain.get(owner_index).ok_or_else(|| {
+        EngineError::Internal("realization command owner is outside the chain".to_owned())
+    })?;
+    let mut authored = Map::new();
+    for key in ["external_content", "external_product_slots"] {
+        if let Some(value) = element.parsed.get(key) {
+            authored.insert(key.to_owned(), value.clone());
+        }
+    }
+    Ok(crate::contracts::RealizationCommandOwner::Runtime {
+        chain_index: owner_index,
+        resolved_ref: element.resolved_ref.clone(),
+        source_root: element.source_root.clone(),
+        source_space: element.source_space,
+        authored: Value::Object(authored),
     })
 }
 

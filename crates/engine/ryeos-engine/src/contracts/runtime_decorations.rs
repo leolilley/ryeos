@@ -26,6 +26,35 @@ pub struct ExecutionDecorations {
     /// declaration owns the policy instead, so the two are never both set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancellation_mode: Option<CancellationMode>,
+    /// Which chain element supplied a `realization:<id>/<path>` command.
+    /// Present only when the compiled command is such a reference; it names
+    /// the one owner whose declarations the daemon may resolve it in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub realization_command_owner: Option<RealizationCommandOwner>,
+}
+
+/// The declaring owner of a `realization:<id>/<path>` command.
+///
+/// `Root` is the launched item itself; its declarations come from the
+/// resolved root. `Runtime` is a non-root executor-chain element (a wrapper or
+/// shared runtime). It carries its source identity and only its authored
+/// external-content fields, so the daemon can judge its declaring authority
+/// and derive its declarations without resolving the runtime a second time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "owner", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RealizationCommandOwner {
+    Root,
+    Runtime {
+        /// Position in the compiled chain (the root is index 0).
+        chain_index: usize,
+        resolved_ref: String,
+        source_root: crate::contracts::ItemSourceRoot,
+        source_space: crate::contracts::ItemSpace,
+        /// The runtime's `external_content` / `external_product_slots` as
+        /// authored (an empty object when it authored neither); no other
+        /// field of the runtime item.
+        authored: Value,
+    },
 }
 
 impl ExecutionDecorations {

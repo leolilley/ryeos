@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:17572003535eddd304dcf784af57a343ba9e36bcd6bb31f9c6d3289682659cbe:dvnX9hGK+UrtVa9st8Cr7/uWBrbqW8iZyRr2DnikqO5Q/Hn5II8eiUOzW0kMDC+Y2/lj87gn0VtY1NHiXBV5Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T19:46:20Z:1c3ad1bbe45ea7dc01a9b3dd5dd1a0abbfa9391ebbab2fdeab86be7be8b2e59c:cYZP/0wx5GLpbSc3SSgJy1nWfcg2+n3QMcs8pVzGpUOqDNoPPtaXqd+Q7i7IGacjNdTXz61wjYYBxEHwyOJXBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/runtimes
 tags: [runtime, python, contract, tools]
@@ -48,8 +48,15 @@ env_config:
 ```
 
 This stays a symbolic realization/member coordinate until daemon admission.
-The Tool must own the corresponding exact external-content declaration and
-current consumer binding. Selection neither grants access nor qualifies its
+The realization resolves only in the declarations of the chain element that
+supplied the interpreter. When the invoked Tool supplied it, the Tool must own
+the corresponding exact external-content declaration and current consumer
+binding. When a wrapper or the shared runtime supplied it, that runtime owns the
+declaration instead, and only a runtime from a signed bundle may declare
+`external_content` or `external_product_slots`; a project runtime that selects a
+realization is refused. Nothing falls through from one owner to the other, and
+an id declared by both the Tool and its runtime refuses the launch with
+`realization_id_declared_twice`. Selection neither grants access nor qualifies its
 loader, libraries, Python ABI, or native extensions. There is no host-path,
 environment-variable, or PATH fallback for this selector. It accepts one direct
 executable, not an executable plus shell arguments. Worker command exposure is

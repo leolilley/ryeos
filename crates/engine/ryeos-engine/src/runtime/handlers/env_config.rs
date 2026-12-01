@@ -254,6 +254,7 @@ impl RuntimeHandler for EnvConfigHandler {
                     None => resolve_interpreter(ic, ctx.project_root)?,
                 };
                 ctx.template_ctx.interpreter = Some(resolved.clone());
+                ctx.spec_overrides.interpreter_owner_index = Some(ctx.current_index);
                 if let InterpreterConfig::LocalBinary { var: Some(v), .. } = ic {
                     ctx.env.insert(v.clone(), resolved);
                     ctx.env_sources
@@ -397,13 +398,14 @@ mod interpreter_resolution_tests {
         if let Some(env) = wrapper_env {
             chain.push(item("wrapper", serde_json::json!({"env_config": env})));
         }
-        chain.push(item(
-            "python",
-            serde_json::json!({
-                "env_config": descriptor[KEY],
-                "config": descriptor["config"],
-            }),
-        ));
+        let mut python = serde_json::json!({
+            "env_config": descriptor[KEY],
+            "config": descriptor["config"],
+        });
+        if let Some(content) = descriptor.get("external_content") {
+            python["external_content"] = content.clone();
+        }
+        chain.push(item("python", python));
         let chain_ids: Vec<_> = chain.iter().map(|item| item.executor_id.clone()).collect();
         let parsers = crate::parsers::ParserDispatcher::new(
             crate::parsers::ParserRegistry::empty(),
@@ -513,6 +515,59 @@ mod interpreter_resolution_tests {
             assert_eq!(
                 spec.env["BUILD_PATH"],
                 "/sealed/.ryeos/tools/test/bin:root:wrapper"
+            );
+        }
+    }
+
+    #[test]
+    fn realization_command_records_the_chain_element_that_supplied_the_interpreter() {
+        use crate::contracts::RealizationCommandOwner;
+        for descriptor in shared_python_descriptors() {
+            // Invoked item wins: root-owned.
+            let spec = compile_python_chain(
+                Some(realization_env("invoked")),
+                Some(realization_env("wrapper")),
+                descriptor.clone(),
+            )
+            .unwrap();
+            assert_eq!(
+                spec.execution.realization_command_owner,
+                Some(RealizationCommandOwner::Root)
+            );
+            // Wrapper wins over the shared runtime: owned by chain element 1.
+            let spec =
+                compile_python_chain(None, Some(realization_env("wrapper")), descriptor.clone())
+                    .unwrap();
+            let Some(RealizationCommandOwner::Runtime {
+                chain_index,
+                resolved_ref,
+                authored,
+                ..
+            }) = spec.execution.realization_command_owner
+            else {
+                panic!("wrapper-supplied command must be runtime-owned");
+            };
+            assert_eq!(chain_index, 1);
+            assert_eq!(resolved_ref, "tool:test/wrapper");
+            assert_eq!(authored, serde_json::json!({}));
+            // Only the shared runtime selects one: owned by the last element,
+            // carrying its authored content fields and nothing else.
+            let mut shared = descriptor.clone();
+            shared[KEY] = realization_env("shared");
+            shared["external_content"] = serde_json::json!([{"id": "shared"}]);
+            let spec = compile_python_chain(None, None, shared).unwrap();
+            let Some(RealizationCommandOwner::Runtime {
+                chain_index,
+                authored,
+                ..
+            }) = spec.execution.realization_command_owner
+            else {
+                panic!("shared-runtime command must be runtime-owned");
+            };
+            assert_eq!(chain_index, 1);
+            assert_eq!(
+                authored,
+                serde_json::json!({"external_content": [{"id": "shared"}]})
             );
         }
     }

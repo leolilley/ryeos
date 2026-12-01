@@ -37,7 +37,7 @@ pub use execution_target::{
 };
 pub use runtime_decorations::{
     CancellationMode, DEFAULT_CANCELLATION_GRACE_SECS, ExecutionDecorations, NativeAsyncSpec,
-    NativeResumeSpec, RuntimeEnvSource,
+    NativeResumeSpec, RealizationCommandOwner, RuntimeEnvSource,
 };
 pub use secret_env::DeliveredSecretEnv;
 pub use subprocess_limits::ExecutionSubprocessLimits;
