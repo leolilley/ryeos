@@ -472,7 +472,8 @@ pub fn apply_change_with<T>(
     let view = load_view(app_root)?;
     let node_key = load_node_verifying_key(app_root)?;
     let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
-    let steps = plan(change, &view.records, &node_fingerprint)?;
+    let pins = ryeos_engine::trust::load_principal_pins(app_root, &node_key)?;
+    let steps = plan(change, &view.records, &node_fingerprint, &pins)?;
     let effect = before_write()?;
     Ok((write_steps(app_root, actor, view, steps)?, effect))
 }

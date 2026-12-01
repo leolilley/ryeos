@@ -751,7 +751,7 @@ mod tests {
         node.register_signed_by("demo", &demo, node.identity.signing_key());
 
         // The manifest is vouched and the item is not: left out.
-        let store = record_revoked_store(&node, &[manifest_hash.clone()]);
+        let store = record_revoked_store(&node, std::slice::from_ref(&manifest_hash));
         let (loaded, skipped) = loader_for(&node, &store)
             .load_bundle_section_reporting_skipped()
             .unwrap();

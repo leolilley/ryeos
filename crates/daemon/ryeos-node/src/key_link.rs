@@ -296,9 +296,8 @@ mod tests {
     use base64::Engine as _;
     use lillux::crypto::SigningKey;
     use ryeos_engine::trust::{
-        KeyLinkBody, PRINCIPAL_EVENT_SCHEMA, PrincipalEventBody, PrincipalEventKind,
-        PrincipalRecord, SignedPrincipalEvent, SignerRecord, SignerRole, SignerScope, SignerStatus,
-        TrustEvent, TrustEventKind, load_principal_pins, write_principal_pin,
+        KeyLinkBody, PrincipalEventKind, PrincipalRecord, SignerRecord, SignerRole, SignerScope,
+        SignerStatus, TrustEvent, TrustEventKind, load_principal_pins, write_principal_pin,
     };
 
     const NOW: u64 = 1_800_000_000;
