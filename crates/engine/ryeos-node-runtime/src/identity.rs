@@ -116,6 +116,12 @@ impl NodeIdentity {
         Self::from_signing_key(signing_key)
     }
 
+    /// Load a signing key from one exact pinned regular file the caller has
+    /// already checked, so the bytes read are those of the checked inode.
+    pub fn load_from_pinned_file(file: &lillux::PinnedRegularFile) -> Result<Self> {
+        Self::from_signing_key(lillux::crypto::load_signing_key_from_pinned_file(file)?)
+    }
+
     fn from_signing_key(signing_key: SigningKey) -> Result<Self> {
         let verifying_key = signing_key.verifying_key();
         let fingerprint = lillux::sha256_hex(verifying_key.as_bytes());
