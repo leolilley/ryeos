@@ -16,7 +16,7 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[3]
-ASSET = ROOT / "bundles/bundle-release/.ai"
+ASSET = ROOT / "bundles/bundle-release/.ryeos"
 TOOLS = ASSET / "tools/ryeos/bundle-release"
 GRAPHS = ASSET / "graphs/ryeos/bundle-release"
 RELATIONSHIPS = ASSET / "config/bundle-release/execution-environment-products.yaml"
@@ -202,7 +202,7 @@ class BundleReleaseExecutionClosureTests(unittest.TestCase):
         expected = {
             "type": "strict_signed_project_bundle",
             "bundle_name": "bundle-release",
-            "config_path": "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml",
+            "config_path": "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml",
         }
         for name in ("native-build", "portable-build", "core-seed-build"):
             with self.subTest(tool=name):
@@ -330,7 +330,7 @@ class BundleReleaseExecutionClosureTests(unittest.TestCase):
                 owner_path = (GRAPHS if owner_kind == "graph" else TOOLS) / f"{owner_name}.yaml"
                 owner = load_yaml(owner_path)
                 assert_slot(self, owner, "python", "python-gnu")
-                producer = load_yaml(ROOT / ".ai/config/development/ryeos/gnu-python-production-inputs.yaml")
+                producer = load_yaml(ROOT / ".ryeos/config/development/ryeos/gnu-python-production-inputs.yaml")
                 runtime_root = producer["runtime"]["runtime_root"]
                 self.assertEqual(runtime_root, "/ryeos/realizations/python-gnu/python")
                 relative_path = tool["env_config"]["interpreter"]["relative_path"]

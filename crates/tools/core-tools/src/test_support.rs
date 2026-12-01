@@ -3,7 +3,7 @@
 //!
 //! ## Why this exists
 //!
-//! In the dev tree `bundles/core/.ai/bin/<triple>/ryeos-core-tools` is
+//! In the dev tree `bundles/core/.ryeos/bin/<triple>/ryeos-core-tools` is
 //! a symlink to `target/debug/ryeos-core-tools`. The bundle manifest hashes
 //! the dereferenced binary, so any `cargo build` cycle that recompiles
 //! `ryeos-core-tools` invalidates the manifest. Under
@@ -67,7 +67,7 @@ fn signing_key_path() -> PathBuf {
     }
 
     if let Some(app_root) = std::env::var_os("RYEOS_APP_ROOT") {
-        let key = PathBuf::from(app_root).join(".ai/node/operator/signing/private_key.pem");
+        let key = PathBuf::from(app_root).join(".ryeos/node/operator/signing/private_key.pem");
         if key.is_file() {
             return key;
         }
@@ -75,12 +75,12 @@ fn signing_key_path() -> PathBuf {
 
     let home =
         std::env::var_os("HOME").expect("$HOME must be set to locate dev publisher signing key");
-    PathBuf::from(home).join(".local/share/ryeos/.ai/node/operator/signing/private_key.pem")
+    PathBuf::from(home).join(".local/share/ryeos/.ryeos/node/operator/signing/private_key.pem")
 }
 
 /// Recursive copy that dereferences symlinks (so the destination tree
 /// has only regular files and directories) and skips
-/// `.ai/objects/` — the CAS store gets repopulated from scratch by
+/// `.ryeos/objects/` — the CAS store gets repopulated from scratch by
 /// [`rebuild_bundle_manifest`] after the copy completes, so carrying
 /// over stale blobs (typically gigabytes of accumulated `ryeos-core-tools`
 /// rebuilds) only wastes disk.
@@ -96,9 +96,9 @@ fn copy_dir_dereference(src: &Path, dst: &Path, src_root: &Path) -> Result<()> {
         let src_path = entry.path();
         let dst_path = dst.join(entry.file_name());
 
-        // Skip `.ai/objects/` — rebuild_bundle_manifest repopulates
+        // Skip `.ryeos/objects/` — rebuild_bundle_manifest repopulates
         // CAS from the freshly-dereferenced binaries.
-        if src_path == src_root.join(".ai").join("objects") {
+        if src_path == src_root.join(".ryeos").join("objects") {
             continue;
         }
 

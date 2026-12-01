@@ -186,7 +186,7 @@ async fn a_dispatch_to_a_surface_the_class_no_longer_names_is_refused() {
         })
         .expect("the shipped presentation opens base-observe")
         .coordinate();
-    std::fs::remove_dir_all(state.config.app_root.join(".ai/node/admission/tokens"))
+    std::fs::remove_dir_all(state.config.app_root.join(".ryeos/node/admission/tokens"))
         .expect("remove the retained admission records");
     let refused = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
         serde_json::json!({

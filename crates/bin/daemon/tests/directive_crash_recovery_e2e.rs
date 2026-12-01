@@ -68,7 +68,7 @@ fn plant_recorded_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -115,7 +115,7 @@ fn plant_retry_execution_policy(
     signer: &SigningKey,
     backoff_base_ms: u64,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"category: "ryeos-runtime"
@@ -144,7 +144,7 @@ fn plant_recovery_directive(
     tool_call_limit: u32,
     declares_outputs: bool,
 ) -> anyhow::Result<()> {
-    let path = root.join(".ai/directives/test/recovery.md");
+    let path = root.join(".ryeos/directives/test/recovery.md");
     std::fs::create_dir_all(path.parent().expect("directive parent"))?;
     let outputs = if declares_outputs {
         "outputs:\n  - name: answer\n    type: string\n"
@@ -189,14 +189,14 @@ Call the marker tool exactly once, then report completion.
 const RECOVERY_BEFORE_TEXT: &str = "RECOVERY-BEFORE: keep the marker tool to one call.";
 const RECOVERY_AFTER_TEXT: &str = "RECOVERY-AFTER: report completion plainly.";
 
-/// Plant a knowledge item at `<root>/.ai/knowledge/<rel>.md`.
+/// Plant a knowledge item at `<root>/.ryeos/knowledge/<rel>.md`.
 fn plant_knowledge_item(
     root: &Path,
     rel: &str,
     body: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let path = root.join(format!(".ai/knowledge/{rel}.md"));
+    let path = root.join(format!(".ryeos/knowledge/{rel}.md"));
     std::fs::create_dir_all(path.parent().expect("knowledge parent"))?;
     let stem = Path::new(rel)
         .file_stem()
@@ -218,7 +218,7 @@ fn plant_marker_tool(
     sleep_after_marker: Duration,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/tools/marker");
+    let dir = root.join(".ryeos/tools/marker");
     std::fs::create_dir_all(&dir)?;
     let marker_literal = serde_json::to_string(
         marker_path
@@ -1191,7 +1191,7 @@ enum MidflightStop {
 /// rollover begins 180 s after the daemon starts. The window must exceed the
 /// margin plus the cleanup occupancy the reservation requires.
 fn lengthen_short_service_window(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
-    let path = state_path.join(".ai/node/policies/native_capacity.yaml");
+    let path = state_path.join(".ryeos/node/policies/native_capacity.yaml");
     let raw = std::fs::read_to_string(&path)?;
     let body = lillux::signature::strip_signature_lines(&raw);
     let mut policy: serde_yaml::Value = serde_yaml::from_str(&body)?;
@@ -1396,7 +1396,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 /// A graph that follows the recovery directive: the directive runs as its own
 /// managed thread, detached from the parent, with the marker tool in flight.
 fn plant_follow_parent_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -1699,7 +1699,7 @@ async fn orderly_stop_with_a_runtime_request_in_flight_closes_clean_and_exits_0(
 /// A graph that cuts a machine continuation after every step: four gates on
 /// four threads, with no tool or model dependency.
 fn plant_segment_chain_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"

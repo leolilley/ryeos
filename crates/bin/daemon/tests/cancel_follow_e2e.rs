@@ -59,7 +59,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -88,7 +88,7 @@ pricing:
 }
 
 fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -109,7 +109,7 @@ fn plant_directive(
     declared_caps: &[&str],
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = project_dir.join(".ai/directives");
+    let dir = project_dir.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
     let requires = if declared_caps.is_empty() {
         String::new()
@@ -142,7 +142,7 @@ fn plant_hanging_tool(
     pid_file: &Path,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = project_dir.join(".ai/tools/cancelprobe");
+    let dir = project_dir.join(".ryeos/tools/cancelprobe");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"#!/usr/bin/env python3
@@ -176,7 +176,7 @@ fn plant_single_follow_graph(
     child: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = project_dir.join(".ai/graphs");
+    let dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"category: test
@@ -219,7 +219,7 @@ fn plant_cohort_follow_graph(
     child: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = project_dir.join(".ai/graphs");
+    let dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"category: test

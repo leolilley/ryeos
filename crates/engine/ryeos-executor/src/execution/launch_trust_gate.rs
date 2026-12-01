@@ -440,7 +440,7 @@ composed_value_contract:
                 )
                 .unwrap(),
                 kind: "service".to_owned(),
-                source_path: "/root/.ai/services/health/status.yaml".into(),
+                source_path: "/root/.ryeos/services/health/status.yaml".into(),
                 source_space: space,
                 source_root: match space {
                     ItemSpace::Project => ItemSourceRoot::Project,
@@ -609,7 +609,7 @@ composed_value_contract:
         ryeos_engine::resolution::ResolvedAncestor {
             requested_id: item_ref.to_owned(),
             resolved_ref: item_ref.to_owned(),
-            source_path: format!("/root/.ai/{item_ref}.md").into(),
+            source_path: format!("/root/.ryeos/{item_ref}.md").into(),
             source_space: space,
             source_root: match space {
                 ItemSpace::Project => ryeos_engine::contracts::ItemSourceRoot::Project,
