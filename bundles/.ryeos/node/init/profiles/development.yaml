@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:41:47Z:6713431c510857b0713410e28e3d52be8d19990627a3b2a1bef8c568e6526714:u3KLds2UnLL1rOOEMDe8LsRw/LnUXUyR4LZPVuMJn86Bq73g7eOF+UdZ7+OAVqmFzut/X5Z4d8QPSSLujWI/BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T09:43:50Z:84c48b2615aa64e610463d09cb019cc349206aa7331e6a95682168bbf79fbc0b:gFIBnk/narBx7A8icXyu9/wMkzOZ3IfbcoM2M3mjisCObW9dInFr7T3/aQZMgEgjuhvfuAfEsW2bTSY4HlvIBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -255,6 +255,13 @@ policies:
       local_direct:
         command_execution: allow
         file_change: allow
+  candidate_integration:
+    schema: 1
+    # The capabilities an integration wrapper item may hold at most on this
+    # node. Narrow-only: a wrapper holding any capability not listed here is
+    # not admitted, so with none listed no wrapper holding a capability is
+    # admitted.
+    wrapper_ceiling: []
   public_routes:
     schema: 1
     # The keyless routes of the public page this node serves, by route id,

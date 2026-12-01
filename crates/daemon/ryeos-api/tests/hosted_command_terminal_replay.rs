@@ -3331,6 +3331,7 @@ fn a_file_change_accept_before_its_diff_is_delivered_is_refused() {
     let root = "T-review-undelivered";
     let pending = seed_pending_turn_fixture(&state, root, false);
     let capsule = store_reviewed_file_change_capsule(&state);
+    project_turn_start(&state, root, &pending.turn_id);
     let approval = create_pending_file_change_approval(&state, root, &pending, "item-1");
     // A patch for another item, and one from another worker boot, deliver
     // nothing for this request.
@@ -3369,6 +3370,7 @@ fn a_file_change_accept_naming_a_stale_diff_is_refused() {
     let root = "T-review-stale";
     let pending = seed_pending_turn_fixture(&state, root, false);
     let capsule = store_reviewed_file_change_capsule(&state);
+    project_turn_start(&state, root, &pending.turn_id);
     let approval = create_pending_file_change_approval(&state, root, &pending, "item-1");
     let first = deliver_patch(&state, root, 1, "item-1", "+first");
     let latest = deliver_patch(&state, root, 1, "item-1", "+second");
@@ -3393,6 +3395,7 @@ fn a_file_change_accept_binding_the_delivered_diff_is_taken() {
     let root = "T-review-bound";
     let pending = seed_pending_turn_fixture(&state, root, false);
     let capsule = store_reviewed_file_change_capsule(&state);
+    project_turn_start(&state, root, &pending.turn_id);
     let approval = create_pending_file_change_approval(&state, root, &pending, "item-1");
     deliver_patch(&state, root, 1, "item-1", "+first");
     let latest = deliver_patch(&state, root, 1, "item-1", "+second");
@@ -3434,6 +3437,7 @@ fn decline_works_without_the_diff() {
     let root = "T-review-decline";
     let pending = seed_pending_turn_fixture(&state, root, false);
     let capsule = store_reviewed_file_change_capsule(&state);
+    project_turn_start(&state, root, &pending.turn_id);
     let approval = create_pending_file_change_approval(&state, root, &pending, "item-1");
     for named in [None, Some("b".repeat(64))] {
         let bound = ryeos_api::handlers::dedicated_sessions::resolve_review_digest(
@@ -3470,6 +3474,7 @@ fn a_review_digest_on_a_request_that_needs_none_is_refused() {
             {"method": FILE_CHANGE_METHOD, "operation_class": "file_change"},
         ]}),
     );
+    project_turn_start(&state, root, &pending.turn_id);
     let approval = create_pending_file_change_approval(&state, root, &pending, "item-1");
     assert_eq!(
         ryeos_api::handlers::dedicated_sessions::resolve_review_digest(

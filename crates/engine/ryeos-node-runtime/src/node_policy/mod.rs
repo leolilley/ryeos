@@ -69,6 +69,7 @@ impl NodePolicyTable {
             Box::new(sections::authorization::NodeAuthorizationPolicySection),
             Box::new(sections::bundle_publication::BundlePublicationPolicySection),
             Box::new(sections::bundle_staging::BundleStagingPolicySection),
+            Box::new(sections::candidate_integration::CandidateIntegrationPolicySection),
             Box::new(sections::client_address::ClientAddressPolicySection),
             Box::new(sections::command_registration::CommandRegistrationPolicySection),
             Box::new(sections::event_storage::EventStoragePolicySection),
@@ -229,6 +230,14 @@ pub fn shipped_event_storage_record() -> Arc<dyn ErasedNodePolicy> {
 #[cfg(any(test, feature = "test-support"))]
 pub fn shipped_approval_ceiling_record() -> Arc<dyn ErasedNodePolicy> {
     Arc::new(sections::approval_ceiling::ApprovalCeilingPolicy::as_shipped())
+}
+
+/// The shipped `candidate_integration` policy record: no capability listed, so
+/// no integration wrapper holding a capability is admitted. Test snapshots
+/// include it wherever a candidate integration is judged.
+#[cfg(any(test, feature = "test-support"))]
+pub fn shipped_candidate_integration_record() -> Arc<dyn ErasedNodePolicy> {
+    Arc::new(sections::candidate_integration::CandidateIntegrationPolicy::as_shipped())
 }
 
 /// The shipped `bundle_staging` policy record, with the bounds the shipped
