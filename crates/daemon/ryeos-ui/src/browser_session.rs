@@ -893,7 +893,13 @@ impl BrowserSessionStore {
             granted_caps: ctx.granted_caps,
             user_principal_id: ctx.user_principal_id,
             bound_key: ctx.bound_key,
-            owner: ctx.owner,
+            // Only a key-bound session keeps a recorded owner: its key is
+            // re-checked live on every request, so the owner cannot outlive it.
+            owner: if ctx.bound_key.is_some() {
+                ctx.owner
+            } else {
+                None
+            },
             root_attachment_id: attachment_id.clone(),
             attachments: HashMap::from([(attachment_id, attachment.clone())]),
             pending_transfer_attachments: HashMap::new(),
@@ -5347,7 +5353,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_unbound_mint_records_no_key_and_keeps_its_owner() {
+    fn an_unbound_session_records_no_key_and_no_owner() {
+        // An unbound session's owner is resolved live on every use, so a
+        // revoke, retire, re-pin or unlink is seen at once; a recorded owner
+        // offered by the launch context is not kept.
         let store = BrowserSessionStore::new();
         let mut ctx = test_context();
         ctx.owner = Some(fixture_owner('b'));
@@ -5355,7 +5364,7 @@ pub(crate) mod tests {
         assert_eq!(store.consume_launch_token(&token), Some(session_id.clone()));
         let session = store.get_session(&session_id).unwrap();
         assert_eq!(session.bound_key, None);
-        assert_eq!(session.owner, Some(fixture_owner('b')));
+        assert_eq!(session.owner, None);
 
         let (second_id, second_token) = mint(&store, test_context());
         assert_eq!(

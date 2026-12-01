@@ -119,23 +119,29 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             HandlerError::Forbidden(format!("{UI_LAUNCH_MINT_CAP} capability required")).into(),
         );
     }
-    // The owner the minting key acts for, resolved once here and recorded on
-    // the session. A key that owns nothing cannot hold a bound session.
-    let owner = match state.engine.trust_store.owner_for(&ctx.fingerprint) {
-        Ok(owner) => Some(owner),
-        Err(refusal) if req.bind_session_to_key => {
-            let code = refusal.code();
-            return Err(HandlerError::Structured {
-                code: code.to_owned(),
-                status: 409,
-                body: serde_json::json!({
-                    "code": code,
-                    "error": format!("a key-bound session needs a key that acts for an owner: {refusal}"),
-                }),
+    // A key-bound session records the owner its key acts for, resolved once
+    // here; every request on it re-checks that key live, so the recorded
+    // owner never outlives the key's standing. An unbound session records no
+    // owner: its owner is resolved live on each use. A key that owns nothing
+    // cannot hold a bound session.
+    let owner = if req.bind_session_to_key {
+        match state.engine.trust_store.owner_for(&ctx.fingerprint) {
+            Ok(owner) => Some(owner),
+            Err(refusal) => {
+                let code = refusal.code();
+                return Err(HandlerError::Structured {
+                    code: code.to_owned(),
+                    status: 409,
+                    body: serde_json::json!({
+                        "code": code,
+                        "error": format!("a key-bound session needs a key that acts for an owner: {refusal}"),
+                    }),
+                }
+                .into());
             }
-            .into());
         }
-        Err(_) => None,
+    } else {
+        None
     };
     let bound_key = req.bind_session_to_key.then(|| {
         if ctx.fingerprint.starts_with("fp:") {
