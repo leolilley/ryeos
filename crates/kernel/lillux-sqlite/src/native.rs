@@ -8995,3 +8995,75 @@ mod process_held_tests {
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod release_window_tests {
+    use super::*;
+
+    unsafe extern "C" {
+        fn ryeos_native_test_hold_closing(held: c_int);
+    }
+
+    fn check() -> c_int {
+        unsafe { ryeos_native_process_matches() }
+    }
+
+    /// A thread of the owning process that checks while another thread holds
+    /// the release window open waits for the window to end and then passes;
+    /// it is never refused as an inherited process.
+    #[test]
+    fn a_same_process_check_waits_out_a_release_window() {
+        let _serial = crate::test_host::serial_guard();
+        assert_eq!(check(), 1, "precondition: this process owns the check");
+        unsafe { ryeos_native_test_hold_closing(1) };
+        let checker = std::thread::spawn(check);
+        // Let the checker reach the window; the outcome does not depend on
+        // how long this is.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        unsafe { ryeos_native_test_hold_closing(0) };
+        assert_eq!(
+            checker.join().expect("checker thread"),
+            1,
+            "a same-process check inside a release window was refused"
+        );
+    }
+
+    /// A child forked while its parent holds the release window inherits the
+    /// window but is a different process: it is refused at once and never
+    /// waits for a release that cannot end in its copy.
+    #[test]
+    fn a_forked_child_inside_a_release_window_is_refused_at_once() {
+        let _serial = crate::test_host::serial_guard();
+        assert_eq!(check(), 1, "precondition: this process owns the check");
+        unsafe { ryeos_native_test_hold_closing(1) };
+        let child = unsafe { libc::fork() };
+        if child == 0 {
+            // Only async-signal-safe work here: the check is getpid and atomics.
+            let code = if check() == 0 { 0 } else { 1 };
+            unsafe { libc::_exit(code) };
+        }
+        unsafe { ryeos_native_test_hold_closing(0) };
+        assert!(child > 0, "fork failed");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut status = 0;
+        loop {
+            let reaped = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
+            if reaped == child {
+                break;
+            }
+            assert_eq!(reaped, 0, "waitpid failed");
+            if std::time::Instant::now() >= deadline {
+                unsafe {
+                    libc::kill(child, libc::SIGKILL);
+                    libc::waitpid(child, &mut status, 0);
+                }
+                panic!("a forked child waited inside the inherited release window");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            "a forked child passed the inherited-process check (status {status})"
+        );
+    }
+}
