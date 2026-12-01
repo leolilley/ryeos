@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:28Z:c7999ee9b054e30687c13d878602621112a2c4d2aa63a626b92ebd39d87265a2:tNH5AliPlWb//EwAZ4rEZqpxmK+wAl1QBQd+hVCxnG0XeEJ/lDNz0Mw4cCEPCj4Dr3CDRwx1mFTUzH1UjFcbCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T23:29:17Z:60b7426ad33467bbc6084d00ae91b9aea14b87b8a046a44f4df5dc92f656940b:LJJ5t46LsRpy+zHAIKL5g4VCzA4YRNoG5A7sFpw7Y0S7Xsirb1AWbfYLLYLZj/ZxpFwRMwSzUV9XV8WaEjQTAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -621,8 +621,8 @@ def bundle_bin_packages(root: Path) -> list[str]:
     return sorted(set(packages))
 
 
-def bundle_bin_closure(root: Path) -> dict[str, str]:
-    """Map every root-workspace package a bundle bin is built from to the bin package it feeds."""
+def workspace_edges(root: Path) -> dict[str, set[str]]:
+    """Map every root-workspace package to the workspace packages it depends on (normal and build)."""
     members = workspace_packages(root)
     by_dir = {directory: name for name, directory in members.items()}
     workspace_deps = tomllib.loads((root / "Cargo.toml").read_text()).get("workspace", {}).get("dependencies", {})
@@ -650,17 +650,32 @@ def bundle_bin_closure(root: Path) -> dict[str, str]:
                     if rel in by_dir:
                         found.add(by_dir[rel])
         edges[name] = found
+    return edges
+
+
+def package_closure(edges: dict[str, set[str]], package: str) -> set[str]:
+    """The package and every workspace package it is built from."""
+    seen: set[str] = set()
+    stack = [package]
+    while stack:
+        name = stack.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        stack.extend(sorted(edges.get(name, ())))
+    return seen
+
+
+def bundle_bin_closure(root: Path) -> dict[str, str]:
+    """Map every root-workspace package a bundle bin is built from to the bin package it feeds."""
+    members = workspace_packages(root)
+    edges = workspace_edges(root)
     feeds: dict[str, str] = {}
     for bin_package in bundle_bin_packages(root):
         if bin_package not in members:
             raise ValueError(f"bundle bin package {bin_package} is not a root workspace member")
-        stack = [bin_package]
-        while stack:
-            name = stack.pop()
-            if name in feeds:
-                continue
-            feeds[name] = bin_package
-            stack.extend(sorted(edges.get(name, ())))
+        for name in sorted(package_closure(edges, bin_package)):
+            feeds.setdefault(name, bin_package)
     return feeds
 
 
