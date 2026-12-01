@@ -266,6 +266,15 @@ pub fn run_inherited_stdio(request: SubprocessRequest) -> SubprocessResult {
     exec::lib_run_inherited_stdio(request)
 }
 
+/// Run one interactive child in the caller's session through the fork barrier
+/// and wait for it. See [`exec::lib_run_in_caller_session`].
+#[cfg(unix)]
+pub fn run_in_caller_session(
+    request: SubprocessRequest,
+) -> Result<std::process::ExitStatus, exec::CallerSessionError> {
+    exec::lib_run_in_caller_session(request)
+}
+
 pub fn spawn_detached(
     cmd: &str,
     args: &[String],
