@@ -97,22 +97,102 @@ fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
 }
 
 /// The directive root thread, by item ref, through `service:threads/list`.
-async fn root_thread_id(harness: &DaemonHarness) -> anyhow::Result<Option<String>> {
-    Ok(harness
-        .list_threads(500)
+/// One projectless service call signed by `key`. Thread reads answer only the
+/// caller's own threads, so the launcher's run is read with the launcher's
+/// key, not the operator's.
+async fn service_as(
+    harness: &DaemonHarness,
+    key: &SigningKey,
+    item_ref: &str,
+    parameters: Value,
+) -> anyhow::Result<(u16, Value)> {
+    let body = json!({
+        "item_ref": item_ref,
+        "ref_bindings": {},
+        "project_path": null,
+        "parameters": parameters,
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    });
+    let body_bytes = serde_json::to_vec(&body)?;
+    let headers = build_signed_headers_for_bytes(
+        key,
+        harness.node_key.as_ref().expect("node key"),
+        "POST",
+        "/execute",
+        &body_bytes,
+    );
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", harness.bind))
+        .header("content-type", "application/json")
+        .body(body_bytes);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    let response = request.send().await?;
+    let status = response.status().as_u16();
+    let text = response.text().await?;
+    Ok((
+        status,
+        serde_json::from_str(&text).unwrap_or(Value::String(text)),
+    ))
+}
+
+/// The launcher's threads, as `(thread_id, item_ref, status)`.
+async fn launcher_threads(
+    harness: &DaemonHarness,
+    launcher: &SigningKey,
+) -> anyhow::Result<Vec<(String, String, String)>> {
+    let (status, body) = service_as(
+        harness,
+        launcher,
+        "service:threads/list",
+        json!({ "limit": 500 }),
+    )
+    .await?;
+    anyhow::ensure!(
+        (200..300).contains(&status),
+        "threads/list failed: {status} {body}"
+    );
+    let threads = body
+        .pointer("/result/threads")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    Ok(threads
+        .iter()
+        .map(|thread| {
+            let field = |name: &str| {
+                thread
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            (field("thread_id"), field("item_ref"), field("status"))
+        })
+        .collect())
+}
+
+async fn root_thread_id(
+    harness: &DaemonHarness,
+    launcher: &SigningKey,
+) -> anyhow::Result<Option<String>> {
+    Ok(launcher_threads(harness, launcher)
         .await?
         .into_iter()
-        .find(|thread| thread.item_ref == DIRECTIVE_REF)
-        .map(|thread| thread.thread_id))
+        .find(|(_, item_ref, _)| item_ref == DIRECTIVE_REF)
+        .map(|(thread_id, _, _)| thread_id))
 }
 
 /// Everything a reader can see when the root row never appears: every thread
 /// the daemon lists.
-async fn describe_listed_threads(harness: &DaemonHarness) -> String {
-    match harness.list_threads(500).await {
+async fn describe_listed_threads(harness: &DaemonHarness, launcher: &SigningKey) -> String {
+    match launcher_threads(harness, launcher).await {
         Ok(threads) => threads
             .iter()
-            .map(|thread| format!("{} {} {}", thread.thread_id, thread.item_ref, thread.status))
+            .map(|(id, item_ref, status)| format!("{id} {item_ref} {status}"))
             .collect::<Vec<_>>()
             .join("\n"),
         Err(error) => format!("threads/list failed: {error:#}"),
@@ -121,6 +201,7 @@ async fn describe_listed_threads(harness: &DaemonHarness) -> String {
 
 async fn await_root_thread(
     harness: &mut DaemonHarness,
+    launcher: &SigningKey,
     request: &mut tokio::task::JoinHandle<Result<(u16, String), String>>,
 ) -> String {
     // The first execute on a cold node builds the request engine, verifies
@@ -129,7 +210,7 @@ async fn await_root_thread(
     let deadline = Instant::now() + Duration::from_secs(120);
     let mut last_read_error = None;
     loop {
-        match root_thread_id(harness).await {
+        match root_thread_id(harness, launcher).await {
             Ok(Some(thread_id)) => return thread_id,
             Ok(None) => {}
             Err(error) => last_read_error = Some(format!("{error:#}")),
@@ -137,7 +218,7 @@ async fn await_root_thread(
         if Instant::now() >= deadline {
             let stderr = harness.drain_stderr_nonblocking().await;
             let pending = !request.is_finished();
-            let rows = describe_listed_threads(harness).await;
+            let rows = describe_listed_threads(harness, launcher).await;
             panic!(
                 "directive root thread did not appear within 120 s (execute request still pending: {pending}; last read error: {last_read_error:?})\n{rows}\n--- daemon stderr ---\n{stderr}"
             );
@@ -226,10 +307,23 @@ async fn start_execute_request(
 }
 
 /// The resumed thread's detail once it is terminal.
-async fn await_terminal(harness: &mut DaemonHarness, thread_id: &str) -> Value {
+async fn await_terminal(
+    harness: &mut DaemonHarness,
+    launcher: &SigningKey,
+    thread_id: &str,
+) -> Value {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        if let Ok(Some(detail)) = harness.get_thread(thread_id).await {
+        let read = service_as(
+            harness,
+            launcher,
+            "service:threads/get",
+            json!({ "thread_id": thread_id }),
+        )
+        .await;
+        if let Ok((200..=299, body)) = read
+            && let Some(detail) = body.get("result").filter(|value| !value.is_null()).cloned()
+        {
             let status = detail
                 .pointer("/thread/status")
                 .and_then(Value::as_str)
@@ -287,7 +381,7 @@ async fn interrupt_and_resume(revoke_grant: bool) -> (Value, usize, usize) {
         .register_checkout_for_key(&launcher, project.path(), "resume-grant")
         .expect("register the launcher's checkout");
     let mut execute_request = start_execute_request(&harness, project.path(), &launcher).await;
-    let root_thread_id = await_root_thread(&mut harness, &mut execute_request).await;
+    let root_thread_id = await_root_thread(&mut harness, &launcher, &mut execute_request).await;
     tokio::select! {
         result = phase_gate.wait_reached() => {
             if let Err(error) = result {
@@ -320,13 +414,26 @@ async fn interrupt_and_resume(revoke_grant: bool) -> (Value, usize, usize) {
             &node,
         )
         .expect("revoke the launcher's grant while the daemon is stopped");
+        // A new, narrower grant (a different digest) lets the launcher read
+        // its own thread after the restart. The run's covering grant stays
+        // revoked, so the run must still end resume_grant_revoked.
+        write_authorized_key_with_scopes(
+            &harness.state_path,
+            &launcher,
+            &fixture.node,
+            &[
+                "ryeos.execute.service.threads/list",
+                "ryeos.execute.service.threads/get",
+            ],
+        )
+        .expect("re-grant the launcher read access only");
     }
 
     harness
         .respawn_with(|_| {})
         .await
         .expect("respawn daemon on the same boot");
-    let detail = await_terminal(&mut harness, &root_thread_id).await;
+    let detail = await_terminal(&mut harness, &launcher, &root_thread_id).await;
     let requests_after_settle = mock.captured_bodies().await.len();
     harness
         .kill_daemon()
