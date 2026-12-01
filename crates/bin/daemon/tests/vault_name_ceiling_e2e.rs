@@ -60,7 +60,7 @@ fn write_sealed_vault_names(
     }))?;
     let signed = lillux::signature::sign_content(&body, node, "#", None);
     std::fs::write(
-        state_path.join(".ai/node/policies/sealed_vault_names.yaml"),
+        state_path.join(".ryeos/node/policies/sealed_vault_names.yaml"),
         signed,
     )?;
     Ok(())
@@ -71,7 +71,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -103,14 +103,14 @@ pricing:
 }
 
 fn plant_project(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let routing = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n";
     std::fs::write(
         dir.join("model_routing.yaml"),
         lillux::signature::sign_content(routing, signer, "#", None),
     )?;
-    let directive_dir = root.join(".ai/directives/test");
+    let directive_dir = root.join(".ryeos/directives/test");
     std::fs::create_dir_all(&directive_dir)?;
     let body = format!(
         "---\nname: vault_ceiling\ncategory: \"test\"\ndescription: \"Vault ceiling e2e fixture\"\n\

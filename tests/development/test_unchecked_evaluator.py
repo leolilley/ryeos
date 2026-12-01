@@ -7,7 +7,7 @@ from pathlib import Path
 
 TOOL = (
     Path(__file__).resolve().parents[2]
-    / "bundles/core/.ai/tools/ryeos/core/evaluate/unchecked.py"
+    / "bundles/core/.ryeos/tools/ryeos/core/evaluate/unchecked.py"
 )
 spec = importlib.util.spec_from_file_location("unchecked_evaluator", TOOL)
 unchecked = importlib.util.module_from_spec(spec)

@@ -33,7 +33,7 @@ fn every_shipped_bundle() -> Vec<RegisteredBundleRoot> {
     let mut bundles = Vec::new();
     for entry in std::fs::read_dir(bundles_dir()).expect("read bundles directory") {
         let root = entry.expect("bundle directory entry").path();
-        let manifest = [".ai/manifest.yaml", ".ai/manifest.source.yaml"]
+        let manifest = [".ryeos/manifest.yaml", ".ryeos/manifest.source.yaml"]
             .iter()
             .map(|relative| root.join(relative))
             .find(|path| path.is_file());
@@ -82,7 +82,7 @@ fn roots_with_project(project: Option<&Path>) -> ResolutionRoots {
 }
 
 fn write_project_item(project: &Path, relative: &str) {
-    let path = project.join(".ai").join(relative);
+    let path = project.join(".ryeos").join(relative);
     std::fs::create_dir_all(path.parent().expect("item parent")).expect("create item directory");
     std::fs::write(path, "widget: text\n").expect("write project item");
 }
@@ -106,7 +106,7 @@ fn shipped_ui_bare_ids(directory: &str) -> Vec<String> {
             }
         }
     }
-    let base = bundles_dir().join(UI_BUNDLE).join(".ai").join(directory);
+    let base = bundles_dir().join(UI_BUNDLE).join(".ryeos").join(directory);
     let mut out = Vec::new();
     walk(&base, &base, &mut out);
     out.sort();
@@ -338,7 +338,7 @@ fn every_other_kind_still_resolves_project_first() {
         let bundle = tempfile::TempDir::new().expect("bundle directory");
         for root in [project.path(), bundle.path()] {
             let path = root
-                .join(".ai")
+                .join(".ryeos")
                 .join(&schema.directory)
                 .join(format!("shadowcheck/item{extension}"));
             std::fs::create_dir_all(path.parent().expect("item parent")).expect("item directory");

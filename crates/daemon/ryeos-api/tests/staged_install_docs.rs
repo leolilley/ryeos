@@ -11,7 +11,7 @@ use ryeos_node::bundle_staging::STAGED_RECEIPT;
 
 fn knowledge_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../bundles/ryeos-docs/.ai/knowledge/ryeos/core")
+        .join("../../../bundles/ryeos-docs/.ryeos/knowledge/ryeos/core")
 }
 
 /// The doc's text with every run of whitespace collapsed to one space, so a

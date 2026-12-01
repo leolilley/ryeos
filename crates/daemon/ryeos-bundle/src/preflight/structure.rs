@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 /// Validate that a bundle control tree contains only real directories and
-/// regular files. Authorization material under `.ai/` must never be reached
+/// regular files. Authorization material under `.ryeos/` must never be reached
 /// through a symlink (including CAS shard/object paths), because its target
 /// could otherwise live outside the completed staging tree and change after
 /// preflight.
@@ -104,7 +104,7 @@ mod tests {
     #[test]
     fn regular_control_tree_is_accepted() {
         let root = tempfile::tempdir().unwrap();
-        let ai_dir = root.path().join(".ai");
+        let ai_dir = root.path().join(".ryeos");
         std::fs::create_dir_all(ai_dir.join("objects/aa")).unwrap();
         std::fs::write(ai_dir.join("objects/aa/object"), b"content").unwrap();
 
@@ -117,7 +117,7 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let root = tempfile::tempdir().unwrap();
-        let ai_dir = root.path().join(".ai");
+        let ai_dir = root.path().join(".ryeos");
         std::fs::create_dir_all(ai_dir.join("objects/aa")).unwrap();
         let outside = root.path().join("outside-object");
         std::fs::write(&outside, b"mutable").unwrap();

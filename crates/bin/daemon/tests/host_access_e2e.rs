@@ -40,7 +40,7 @@ config:
 ";
 
 fn plant(project: &Path, name: &str, body: &str, signer: &SigningKey) {
-    let dir = project.join(".ai/tools/hostdirect");
+    let dir = project.join(".ryeos/tools/hostdirect");
     std::fs::create_dir_all(&dir).expect("create project tools dir");
     std::fs::write(
         dir.join(format!("{name}.yaml")),
@@ -53,7 +53,7 @@ fn plant(project: &Path, name: &str, body: &str, signer: &SigningKey) {
 /// `ryeos node policy-apply` would.
 fn write_policy(state_path: &Path, node: &SigningKey, section: &str, body: &str) {
     std::fs::write(
-        state_path.join(format!(".ai/node/policies/{section}.yaml")),
+        state_path.join(format!(".ryeos/node/policies/{section}.yaml")),
         lillux::signature::sign_content(body, node, "#", None),
     )
     .expect("write node policy");
@@ -67,7 +67,7 @@ fn grant_host_direct_on_the_lane(state_path: &Path, node: &SigningKey) {
 /// The fixture's local lane with `host_direct` set explicitly: the shipped
 /// profile's own choice for the class is not what these tests are about.
 fn set_host_direct_on_the_lane(state_path: &Path, node: &SigningKey, host_direct: &str) {
-    let path = state_path.join(".ai/node/policies/isolation.yaml");
+    let path = state_path.join(".ryeos/node/policies/isolation.yaml");
     let raw = std::fs::read_to_string(&path).expect("read isolation policy");
     let mut body: Value =
         serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw)).expect("parse");
@@ -125,7 +125,8 @@ const SUBPROCESS_RUNTIME: &str = "tool:ryeos/core/subprocess/execute";
 /// The exact runtime bytes the node resolves `@subprocess` to: the installed
 /// Core item, hashed as the plan builder hashes a chain hop.
 fn subprocess_runtime_hash(state_path: &Path) -> String {
-    let path = state_path.join(".ai/bundles/core/.ai/tools/ryeos/core/subprocess/execute.yaml");
+    let path =
+        state_path.join(".ryeos/bundles/core/.ryeos/tools/ryeos/core/subprocess/execute.yaml");
     let content = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
     lillux::signature::content_hash(&content)
@@ -306,7 +307,7 @@ config:
 /// signed Core backend, as the other enforced e2e fixtures do, and offering
 /// host-direct execution.
 fn enforce_with_host_direct(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
-    let path = state_path.join(".ai/node/policies/isolation.yaml");
+    let path = state_path.join(".ryeos/node/policies/isolation.yaml");
     let mut document: Value = serde_yaml::from_str(&lillux::signature::strip_signature_lines(
         &std::fs::read_to_string(&path)?,
     ))?;
@@ -398,7 +399,7 @@ async fn on_an_enforcing_lane_only_granted_host_tools_leave_the_sandbox() {
         ORDINARY_PROBE_TOOL,
         &fixture.user,
     );
-    let graphs = project.path().join(".ai/graphs");
+    let graphs = project.path().join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs).expect("create graphs dir");
     std::fs::write(
         graphs.join("hostflow.yaml"),

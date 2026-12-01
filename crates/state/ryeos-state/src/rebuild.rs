@@ -2479,7 +2479,7 @@ mod tests {
                     "resolved_from": {
                         "node_default": {
                             "node_policy": {
-                                "path": ".ai/node/policies/thread_history.yaml",
+                                "path": ".ryeos/node/policies/thread_history.yaml",
                                 "space": "node",
                                 "content_hash": "44".repeat(32),
                                 "signer_fingerprint": "55".repeat(32)
