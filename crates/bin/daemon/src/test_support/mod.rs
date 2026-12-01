@@ -48,6 +48,7 @@
 //! delegated cgroup subtree, and an unqualified host fails rather than skips.
 
 pub mod callback_probe;
+pub mod catalog_fixture;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod dedicated_command_cut;
 pub mod fast_fixture;
