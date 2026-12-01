@@ -26,6 +26,7 @@ def shadow_gate(shadow):
     (scripts / "gate.sh").symlink_to(ROOT / "scripts/gate.sh")
     for helper in ("lib", "pkg"):
         (scripts / helper).symlink_to(ROOT / "scripts" / helper)
+    (shadow / ".ryeos").symlink_to(ROOT / ".ryeos")
     custody = scripts / "ci/check-custody-tokens.sh"
     custody.write_text("#!/bin/sh\nexit 0\n")
     custody.chmod(0o700)
@@ -51,6 +52,13 @@ class GatePackageSelection(unittest.TestCase):
                 "import json,os,sys\n"
                 "with open(os.environ['GATE_ARGV_LOG'],'a') as out:\n"
                 " out.write(json.dumps(sys.argv[1:])+'\\n')\n"
+                "a=sys.argv[1:]\n"
+                "ids=['lillux','ryeos-api','ryeos-app','ryeos-ui::seat','ryeosd::a_e2e']\n"
+                "if a[:2]==['nextest','list'] and 'binaries-only' in a:\n"
+                " print(json.dumps({'rust-binaries':{b:{'binary-id':b} for b in ids}}))\n"
+                "elif a[:2]==['nextest','list']:\n"
+                " hit='ryeos-ui::seat' if 'package(ryeos-ui)' in a[a.index('-E')+1] else 'lillux'\n"
+                " print(json.dumps({'rust-suites':{b:{'testcases':{'t':{'filter-match':{'status':'matches' if b==hit else 'mismatch'}}}} for b in ids}}))\n"
             )
             cargo.chmod(0o700)
             target = root / "target"
@@ -127,6 +135,32 @@ class GatePackageSelection(unittest.TestCase):
         self.assertEqual(archived[archived.index("--features") + 1],
                          "ryeosd/model-provider-setup,ryeosd/scheduling")
         self.assertIn("one_e2e", archived)
+
+    def test_archive_shards_archive_each_shard_by_binary(self):
+        calls = self.invocations("--nextest-archive-shards", "{tmp}/shards", "--archive-shards", "3")
+        lists = [c for c in calls if c[:2] == ["nextest", "list"]]
+        self.assertIn("binaries-only", lists[0])
+        self.assertEqual(len(lists), 3)  # the binaries, then one per consumer group
+        ignored = [c for c in lists[1:] if "package(ryeos-ui)" in c[c.index("-E") + 1]]
+        self.assertEqual(ignored[0][ignored[0].index("--run-ignored") + 1], "only")
+        archives = [c for c in calls if c[:2] == ["nextest", "archive"]]
+        self.assertEqual(len(archives), 3)
+        exprs = [c[c.index("-E") + 1] for c in archives]
+        self.assertTrue(exprs[-1].startswith("not ("))
+        named = [b for e in exprs[:-1] for b in e.split(" | ")]
+        self.assertEqual(len(named), len(set(named)))
+        for c in archives:
+            self.assertIn("--workspace", c)
+            self.assertTrue(c[c.index("--archive-file") + 1].endswith("/workspace.tar.zst"))
+
+    def test_archive_shards_take_no_package_and_need_a_count(self):
+        for args in (("--nextest-archive-shards", "{tmp}/s"),
+                     ("--nextest-archive-shards", "{tmp}/s", "--archive-shards", "0"),
+                     ("--archive-shards", "2"),
+                     ("--nextest-archive-shards", "{tmp}/s", "--archive-shards", "2", "-p", "lillux")):
+            with self.subTest(args=args):
+                with self.assertRaises(AssertionError):
+                    self.invoke(*args)
 
     def test_workspace_bins_needs_an_archive(self):
         with self.assertRaises(AssertionError):
