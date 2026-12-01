@@ -1,6 +1,6 @@
 //! The per-registry high-water of the index a node has seen.
 //!
-//! `<app_root>/.ai/state/registry-index/<name>.json` holds
+//! `<app_root>/.ryeos/state/registry-index/<name>.json` holds
 //! `{sequence, entries_digest}` of the highest index this node accepted from
 //! the registry. A lower sequence is a replay; the same sequence with other
 //! entries is a fork; both are refused and write nothing. Reading, comparing
@@ -58,7 +58,7 @@ fn guard_for(path: &Path) -> Arc<Mutex<()>> {
 }
 
 /// Compare an index's `sequence` and `entries_digest` with the registry's
-/// high-water and advance it. `.ai/state` must already exist.
+/// high-water and advance it. `.ryeos/state` must already exist.
 ///
 /// Lower sequence: `index_rollback_refused`. The same sequence with another
 /// digest: `index_equivocation_refused`. The same sequence and digest:

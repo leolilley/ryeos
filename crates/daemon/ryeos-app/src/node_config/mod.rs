@@ -1,14 +1,14 @@
 //! Node-config: daemon-consumed control-plane configuration items.
 //!
-//! `kind: node` items are signed YAML files at `.ai/node/<section>/...`.
-//! The first path segment under `.ai/node` selects the section handler; the
+//! `kind: node` items are signed YAML files at `.ryeos/node/<section>/...`.
+//! The first path segment under `.ryeos/node` selects the section handler; the
 //! section is loader-owned structure, not YAML payload.
 //!
 //! Section directories (routes, commands) support recursive subfolders:
 //!
-//!   .ai/node/routes/ui/session/current.yaml
-//!   .ai/node/routes/ui/session/seat/open.yaml
-//!   .ai/node/commands/web.yaml
+//!   .ryeos/node/routes/ui/session/current.yaml
+//!   .ryeos/node/routes/ui/session/seat/open.yaml
+//!   .ryeos/node/commands/web.yaml
 //!
 //! The `bundles` section remains flat (no subdirectories).
 //!

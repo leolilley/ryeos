@@ -288,8 +288,8 @@ fn browser_context() -> anyhow::Result<BrowserContext> {
     if !app_root.is_absolute() {
         anyhow::bail!("RYEOS_APP_ROOT must be an absolute path");
     }
-    let config_path = app_root.join(".ai/config/browser/browser.yaml");
-    let state_dir = app_root.join(".ai/state/cache/tools/rye/browser");
+    let config_path = app_root.join(".ryeos/config/browser/browser.yaml");
+    let state_dir = app_root.join(".ryeos/state/cache/tools/rye/browser");
     let runner_path = state_dir.join("runner").join(RUNNER_FILENAME);
     let config = read_browser_config(&config_path)?;
     let mut searched_node = Vec::new();
@@ -589,10 +589,10 @@ fn find_on_path(binary: &str) -> Option<String> {
     None
 }
 fn integration_disabled_message() -> String {
-    "browser integration is disabled. Set enabled: true in .ai/config/browser/browser.yaml to run the Node/Playwright runner; without it the signed Rust facade only validates inputs and reports diagnostics.".into()
+    "browser integration is disabled. Set enabled: true in .ryeos/config/browser/browser.yaml to run the Node/Playwright runner; without it the signed Rust facade only validates inputs and reports diagnostics.".into()
 }
 fn missing_dependency_message() -> String {
-    "browser tool requires Node + Playwright. Configure .ai/config/browser/browser.yaml with node_path: /abs/path/to/node, or ensure node is on PATH and playwright is installed.".into()
+    "browser tool requires Node + Playwright. Configure .ryeos/config/browser/browser.yaml with node_path: /abs/path/to/node, or ensure node is on PATH and playwright is installed.".into()
 }
 fn default_playwright_package() -> String {
     "playwright".into()

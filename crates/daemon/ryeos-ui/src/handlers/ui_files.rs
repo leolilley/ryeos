@@ -73,8 +73,8 @@ fn resolve_allowed_root(
     match root_type {
         "project" => Ok(project),
         "project_ai" => project
-            .open_child_directory(std::ffi::OsStr::new(".ai"))?
-            .ok_or_else(|| anyhow::anyhow!("project .ai directory does not exist")),
+            .open_child_directory(std::ffi::OsStr::new(".ryeos"))?
+            .ok_or_else(|| anyhow::anyhow!("project .ryeos directory does not exist")),
         _ => anyhow::bail!(
             "unknown root type '{}': allowed roots are 'project' and 'project_ai'",
             root_type
@@ -319,7 +319,7 @@ pub async fn handle_files_tree(
         .clone();
     let policy_relative = match req.root.as_str() {
         "project" => relative_directory.clone(),
-        "project_ai" => Path::new(".ai").join(&relative_directory),
+        "project_ai" => Path::new(".ryeos").join(&relative_directory),
         _ => unreachable!("root type was validated above"),
     };
     let mut tree = tokio::task::spawn_blocking(move || {
@@ -539,7 +539,7 @@ mod tests {
         // Every UI read is admitted by one point: seat dispatch. The only UI
         // routes that authenticate with a bare signed principal are the one
         // that creates a seat and the two that list and revoke seats.
-        let routes_dir = workspace_root().join("bundles/ryeos-ui/.ai/node/routes/ui");
+        let routes_dir = workspace_root().join("bundles/ryeos-ui/.ryeos/node/routes/ui");
         let allowed = [
             "launch/mint.yaml",
             "sessions/list.yaml",
@@ -742,15 +742,15 @@ mod tests {
         std::fs::create_dir(temporary.path().join("cache")).expect("create cache");
         std::fs::write(temporary.path().join("kept"), b"").expect("write kept");
 
-        // The walk root is the project's `.ai/config` directory.
+        // The walk root is the project's `.ryeos/config` directory.
         let tree = collect_tree_entries(
             &pinned(temporary.path()),
             Path::new("config"),
-            Path::new(".ai/config"),
+            Path::new(".ryeos/config"),
             4,
             1,
             1_000,
-            &ignore_matcher(&["target/", "/.ai/config/cache/"]),
+            &ignore_matcher(&["target/", "/.ryeos/config/cache/"]),
         )
         .expect("tree");
 
@@ -838,11 +838,11 @@ mod tests {
         let tree = collect_tree_entries(
             &directory,
             &doubled,
-            &Path::new(".ai").join(&doubled),
+            &Path::new(".ryeos").join(&doubled),
             4,
             100,
             1_000,
-            &ignore_matcher(&["/.ai/config/x/leaf/"]),
+            &ignore_matcher(&["/.ryeos/config/x/leaf/"]),
         )
         .expect("tree");
         assert!(tree.entries.is_empty());

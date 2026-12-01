@@ -370,7 +370,7 @@ pub(crate) fn retire_with(
 ) -> Result<NativeCapacityCutReport> {
     state_lock.ensure_protects_app_root(app_root)?;
     let Some(directory) =
-        lillux::PinnedDirectory::open(&app_root.join(".ai/node/native-capacity"))?
+        lillux::PinnedDirectory::open(&app_root.join(".ryeos/node/native-capacity"))?
     else {
         return Ok(NativeCapacityCutReport::default());
     };
@@ -526,7 +526,7 @@ pub(crate) fn downgrade_to_pre_cut_for_test(
         }
         Ok(())
     }
-    let directory = app_root.join(".ai/node/native-capacity");
+    let directory = app_root.join(".ryeos/node/native-capacity");
     let account_path = directory.join("account");
     let mut account: [u8; RECORD_BYTES] = std::fs::read(&account_path)?.try_into().unwrap();
     record(&mut account, mutate)?;
@@ -572,7 +572,7 @@ mod interruption_tests {
             use std::os::unix::fs::PermissionsExt as _;
             let temporary = tempfile::tempdir().unwrap();
             let root = temporary.path().to_path_buf();
-            let directory = root.join(".ai/node/native-capacity");
+            let directory = root.join(".ryeos/node/native-capacity");
             std::fs::create_dir_all(&directory).unwrap();
             std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
             let (policy, genesis, debit_target) = controls::fixture();
@@ -603,7 +603,7 @@ mod interruption_tests {
         }
 
         fn files(&self) -> (Vec<u8>, Vec<u8>) {
-            let directory = self.root.join(".ai/node/native-capacity");
+            let directory = self.root.join(".ryeos/node/native-capacity");
             (
                 std::fs::read(directory.join("anchor")).unwrap(),
                 std::fs::read(directory.join("account")).unwrap(),
@@ -611,7 +611,7 @@ mod interruption_tests {
         }
 
         fn write_account(&self, bytes: &[u8]) {
-            std::fs::write(self.root.join(".ai/node/native-capacity/account"), bytes).unwrap();
+            std::fs::write(self.root.join(".ryeos/node/native-capacity/account"), bytes).unwrap();
         }
 
         fn cut(&self) -> Result<NativeCapacityCutReport> {
@@ -725,13 +725,13 @@ mod interruption_tests {
                 // What the account looks like when its in-place rewrite
                 // stopped partway: a prefix of the target, then the old tail.
                 let (anchor, _) = {
-                    let directory = root.join(".ai/node/native-capacity");
+                    let directory = root.join(".ryeos/node/native-capacity");
                     (std::fs::read(directory.join("anchor")).unwrap(), ())
                 };
                 let target = &anchor[TARGET_START..TARGET_START + RECORD_BYTES];
                 let mut torn = old_account.clone();
                 torn[..tear_offset].copy_from_slice(&target[..tear_offset]);
-                std::fs::write(root.join(".ai/node/native-capacity/account"), torn).unwrap();
+                std::fs::write(root.join(".ryeos/node/native-capacity/account"), torn).unwrap();
                 anyhow::bail!("injected tear");
             }
             Ok(())
@@ -777,7 +777,7 @@ mod interruption_tests {
         use super::super::torn::{CapacityCure, CapacityFile, CapacityRecordTorn};
         // A torn anchor: no completion record here, so no verb is promised.
         let node = Node::pre_cut();
-        let directory = node.root.join(".ai/node/native-capacity");
+        let directory = node.root.join(".ryeos/node/native-capacity");
         let mut anchor = std::fs::read(directory.join("anchor")).unwrap();
         anchor[2000] ^= 0xff;
         std::fs::write(directory.join("anchor"), &anchor).unwrap();

@@ -113,7 +113,7 @@ LAUNCH_URL="$(timeout 30 ryeos web --presentation config:ryeos/ui/presentation -
   exit 1
 }
 
-ui_ai="$BUNDLE_SOURCE/ryeos-ui/.ai"
+ui_ai="$BUNDLE_SOURCE/ryeos-ui/.ryeos"
 [[ -f "$ui_ai/refs/bundles/pictures" ]] || {
   ryeos_term_fail "the installed ryeos-ui bundle has no signed picture manifest at $ui_ai/refs/bundles/pictures"
   exit 1

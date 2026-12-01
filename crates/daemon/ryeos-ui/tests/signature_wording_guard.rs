@@ -29,10 +29,10 @@ const FORBIDDEN_PHRASES: &[&str] = &[
 ];
 
 const SCANNED_DIRS: &[&str] = &[
-    "bundles/ryeos-ui/.ai/config",
-    "bundles/ryeos-ui/.ai/views",
-    "bundles/ryeos-ui/.ai/view_sets",
-    "bundles/ryeos-ui/.ai/surfaces",
+    "bundles/ryeos-ui/.ryeos/config",
+    "bundles/ryeos-ui/.ryeos/views",
+    "bundles/ryeos-ui/.ryeos/view_sets",
+    "bundles/ryeos-ui/.ryeos/surfaces",
 ];
 
 fn yaml_files(dir: &Path, out: &mut Vec<PathBuf>) {

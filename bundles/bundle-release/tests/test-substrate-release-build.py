@@ -8,7 +8,7 @@ import unittest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-TOOL = ROOT / "bundles/bundle-release/.ai/tools/ryeos/bundle-release/lib/substrate-build.py"
+TOOL = ROOT / "bundles/bundle-release/.ryeos/tools/ryeos/bundle-release/lib/substrate-build.py"
 
 
 def receipt():
@@ -24,7 +24,7 @@ def receipt():
 
 class SubstrateBuildTests(unittest.TestCase):
     def test_public_service_derives_receipt_from_verified_node_and_core(self):
-        service = yaml.safe_load((ROOT / "bundles/bundle-release/.ai/services/bundle-release/substrate-build.yaml").read_text())
+        service = yaml.safe_load((ROOT / "bundles/bundle-release/.ryeos/services/bundle-release/substrate-build.yaml").read_text())
         self.assertNotIn("receipt", service["schema"])
         self.assertEqual(
             set(service["schema"]),
@@ -42,7 +42,7 @@ class SubstrateBuildTests(unittest.TestCase):
                 ["python3", str(TOOL)], cwd=directory,
                 input=json.dumps(value), text=True, capture_output=True,
             )
-            product = pathlib.Path(directory) / "products/substrate-release/.ai/substrate-release.json"
+            product = pathlib.Path(directory) / "products/substrate-release/.ryeos/substrate-release.json"
             contents = product.read_bytes() if product.exists() else None
             return result, contents
 

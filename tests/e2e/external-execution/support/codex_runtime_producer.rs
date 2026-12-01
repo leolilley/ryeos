@@ -71,7 +71,7 @@ pub fn prepare(
     expected_producer_sha256: &str,
     qualification: Option<(&str, &[&str])>,
 ) -> anyhow::Result<ProductionInputs> {
-    let source_root = repository.join("bundles/codex/.ai");
+    let source_root = repository.join("bundles/codex/.ryeos");
     let read_source = |relative: &str| -> anyhow::Result<String> {
         Ok(lillux::signature::strip_signature_lines(
             &std::fs::read_to_string(source_root.join(relative))?,
@@ -147,7 +147,7 @@ pub fn prepare(
 
     // Register a disposable production-only Codex bundle with the unchanged
     // production definitions. It is not full Codex-bundle qualification.
-    let bundle = state_path.join(".ai/bundles/codex");
+    let bundle = state_path.join(".ryeos/bundles/codex");
     for relative in [
         "graphs/codex/guest-runtime-production.yaml",
         "tools/codex/guest-runtime/produce.yaml",
@@ -159,7 +159,7 @@ pub fn prepare(
             } else {
                 read_source(relative)?
             };
-        let destination = bundle.join(".ai").join(relative);
+        let destination = bundle.join(".ryeos").join(relative);
         std::fs::create_dir_all(destination.parent().context("fixture source parent")?)?;
         std::fs::write(
             destination,
@@ -174,7 +174,7 @@ pub fn prepare(
     }
     fast_fixture::register_fixture_bundle(state_path, "codex", &bundle, fixture)?;
 
-    let isolation_path = state_path.join(".ai/node/policies/isolation.yaml");
+    let isolation_path = state_path.join(".ryeos/node/policies/isolation.yaml");
     let mut isolation_document: Value = serde_yaml::from_str(
         &lillux::signature::strip_signature_lines(&std::fs::read_to_string(&isolation_path)?),
     )?;
@@ -226,7 +226,7 @@ pub fn prepare(
     use ryeos_node_runtime::node_policy::sections::external_content::{
         ExternalContentImportPolicyRecord, ExternalContentImportRoot, ManagedExternalContentPolicy,
     };
-    let import_policy_path = state_path.join(".ai/node/policies/external_content.yaml");
+    let import_policy_path = state_path.join(".ryeos/node/policies/external_content.yaml");
     let mut import_policy: ExternalContentImportPolicyRecord = serde_yaml::from_str(
         &lillux::signature::strip_signature_lines(&std::fs::read_to_string(&import_policy_path)?),
     )?;
