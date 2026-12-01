@@ -627,7 +627,7 @@ fn warnings_do_not_block_effective_item() {
 /// load path runs over its exact contract.
 fn write_shipped_view_schema(kinds_dir: &Path) {
     let shipped = include_str!(
-        "../../../../bundles/ryeos-ui/.ai/node/engine/kinds/view/view.kind-schema.yaml"
+        "../../../../bundles/ryeos-ui/.ryeos/node/engine/kinds/view/view.kind-schema.yaml"
     );
     let body = shipped
         .split_once('\n')
@@ -644,14 +644,14 @@ fn load_project_view(widget: &str) -> Result<serde_json::Value, ResolutionError>
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
     write_signed_yaml(
         &project_dir
-            .join(".ai")
+            .join(".ryeos")
             .join("views")
             .join("test")
             .join("panel.yaml"),
         &format!("widget: {widget}\n"),
     );
     let roots = ResolutionRoots::from_flat(
-        Some(project_dir.join(".ai")),
+        Some(project_dir.join(".ryeos")),
         vec![],
         LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
     );

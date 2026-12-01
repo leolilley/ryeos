@@ -2100,7 +2100,7 @@ mod local_projection_contract_tests {
     #[test]
     fn view_widget_enum_matches_the_client() {
         let schema: Value = serde_yaml::from_str(include_str!(
-            "../../../../../bundles/ryeos-ui/.ai/node/engine/kinds/view/view.kind-schema.yaml"
+            "../../../../../bundles/ryeos-ui/.ryeos/node/engine/kinds/view/view.kind-schema.yaml"
         ))
         .unwrap();
         let widget = &schema["composed_value_contract"]["required"]["widget"];

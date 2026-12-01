@@ -1,9 +1,10 @@
 //! The one way RyeOS hands Rune a link target.
 //!
-//! Rune's semantic mirror writes a link's target into a real `<a href>` and
-//! does no scheme check of its own on that path. So every target RyeOS passes
-//! to Rune is built here: an absolute path on this page's own origin, resolved
-//! against the page into an `http` or `https` URL. Nothing else in this crate
+//! Rune's semantic mirror writes a link's target into a real `<a href>`. Rune
+//! sets only web, mail and same-origin path targets there, and RyeOS does not
+//! lean on that alone: every target RyeOS passes to Rune is built here, an
+//! absolute path on this page's own origin, resolved against the page into an
+//! `http` or `https` URL. Nothing else in this crate
 //! calls Rune's `href`, and nothing makes text-run links; a source-scanning
 //! test in the client base crate holds both.
 
