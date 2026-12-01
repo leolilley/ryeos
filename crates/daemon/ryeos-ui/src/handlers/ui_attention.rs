@@ -635,7 +635,9 @@ fn approval_item(
     if !profile_accept {
         authority["accept_allowed"] = Value::Bool(false);
     }
-    let pending = approval.state == "pending";
+    // A paused approval is decided the same way; its decision is recorded
+    // for the session's next turn.
+    let pending = matches!(approval.state.as_str(), "pending" | "paused");
     let accept =
         pending && profile_accept && authority["accept_allowed"].as_bool().unwrap_or(false);
     item(

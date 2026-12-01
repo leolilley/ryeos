@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T03:06:24Z:212abba573d2d4acb555df9abef3a5bad2645437a1fbcd2891044aefa068d7eb:RpZnQSgIxNCcX8HI4qKDA1EhkZni9DWmLAY5PtZEJGpyqSNVZbRMT0dikVCP8WqP9iBJkwopzUEulb8qgm26CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:26:45Z:72ac21520a8ffab6564c72f928963e0ffcbcec1506d18921aae5951bb84480b0:DX0c5dUuARcUM2zp6Zsm51osI3cw0pY4Nen3oPjyyxUHfLyNhEczTitK6+dnaY+8v1z7qlhQhKUeFtwAJW3+Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: assistant-review-history
 title: Decision history
 version: "1.0.0"
@@ -21,7 +21,7 @@ projections:
     fields: [chain_root_id, placement_thread_id, approval_id, worker_boot_epoch, request_digest, option_set_digest, review_digest, requested_authority, decision_principal, created_at_ms, delivery_settled_at_ms]
   tone:
     field: state
-    map: { delivery_settled: good, expired: warn, stale_epoch: neutral }
+    map: { delivery_settled: good, expired: warn, stale_epoch: neutral, paused_accept_delivered: good, decided_paused_accept: neutral, paused_accept_armed: neutral, decided_paused_decline: neutral, expired_paused: warn, paused_accept_lapsed: warn }
     default: neutral
 
 selection:

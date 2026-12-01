@@ -3719,3 +3719,217 @@ fn a_non_enforce_restore_refuses_the_late_accept() {
     );
     assert_eq!(state_of(&enforced.approval_id), "decided_paused_accept");
 }
+
+/// Ingest one pushed batch carrying `events` and no session observations.
+fn ingest_events(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    first_sequence: u64,
+    previous_digest: Option<&str>,
+    events: Vec<Value>,
+) -> String {
+    let mut batch = json!({
+        "first_sequence":first_sequence,
+        "count":events.len(),
+        "previous_digest":previous_digest,
+        "events":events,
+        "session_observations":[],
+    });
+    let digest = ryeos_state::objects::canonical_value_digest(&batch).unwrap();
+    batch["batch_digest"] = Value::String(digest.clone());
+    ryeos_app::dedicated_session_service::ingest_observation_batch(state, root, 1, batch).unwrap();
+    digest
+}
+
+/// A paused approval of an enforced, idle session: the pause ended the turn
+/// and the session went idle with its worker still attached.
+fn paused_idle_fixture(
+    state: &mut ryeos_app::state::AppState,
+    root: &str,
+) -> (
+    PendingTurnFixture,
+    ryeos_app::runtime_db::DedicatedSessionApprovalRecord,
+    String,
+) {
+    let pending = pausing_fixture(state, root);
+    state
+        .state_store
+        .seed_isolation_provenance(
+            root,
+            recorded_isolation("local", "enforce"),
+            "test-only-node-policy-snapshot",
+        )
+        .unwrap();
+    let approval = create_pausable_approval(state, root, &pending, "late-request");
+    let batch = ingest_approval_pause(state, root, &pending.turn_id, 1, None, &approval);
+    state
+        .state_store
+        .observe_dedicated_session_state(
+            root,
+            1,
+            "turn_running",
+            "idle",
+            Some(&pending.turn_id),
+            None,
+        )
+        .unwrap();
+    (pending, approval, batch)
+}
+
+/// A recorded late accept is armed once for the restored session's worker,
+/// under the root fact `hosted_approval.resumed_with_decision`, and the
+/// bridge's report that it delivered the bound accept settles it
+/// `paused_accept_delivered` under the late decision's digest. It is never
+/// armed again, and a replayed delivery report changes nothing.
+#[test]
+fn a_late_accept_restores_the_session_and_is_delivered_once() {
+    use ryeos_app::dedicated_session_service::reserve_late_accept_arming;
+    let root = "T-late-accept-delivered";
+    let (_tmp, _state_owner, mut state) = test_state::build_test_state();
+    let (_pending, approval, pause_batch) = paused_idle_fixture(&mut state, root);
+    let state = state;
+    let state_of = || {
+        state
+            .state_store
+            .dedicated_session_approval(root, &approval.approval_id)
+            .unwrap()
+            .unwrap()
+            .state
+    };
+    // Nothing is armed before a person decides.
+    assert!(reserve_late_accept_arming(&state, root).unwrap().is_none());
+    record_late_accept(&state, &approval);
+    let decision_digest = state
+        .state_store
+        .dedicated_session_approval(root, &approval.approval_id)
+        .unwrap()
+        .unwrap()
+        .decision_digest
+        .unwrap();
+
+    let arming = reserve_late_accept_arming(&state, root)
+        .unwrap()
+        .expect("an idle enforced session arms the recorded accept");
+    assert_eq!(arming.approval_id, approval.approval_id);
+    assert_eq!(arming.decision_digest, decision_digest);
+    assert_eq!(arming.control["kind"], "paused_accept");
+    assert_eq!(
+        arming.control["request_digest"],
+        approval.request_digest.as_str()
+    );
+    assert_eq!(arming.control["decision_digest"], decision_digest.as_str());
+    assert_eq!(state_of(), "paused_accept_armed");
+    let resumed_operation = ryeos_state::objects::canonical_value_digest(&json!({
+        "schema":"ryeos.hosted_approval_resumed_with_decision.v1",
+        "chain_root_id":root,
+        "placement_thread_id":root,
+        "approval_id":approval.approval_id,
+        "decision_digest":decision_digest,
+    }))
+    .unwrap();
+    let resumed = ryeos_app::authoritative_root_fact::lookup(
+        &state,
+        root,
+        "hosted_approval.resumed_with_decision",
+        &resumed_operation,
+    )
+    .unwrap();
+    assert_eq!(resumed.count, 1);
+    // One accept is armed once: a second reservation finds nothing.
+    assert!(reserve_late_accept_arming(&state, root).unwrap().is_none());
+
+    // The bridge delivered the bound accept to the exact re-request.
+    let delivered = json!({"event_type":"approval.paused_accept_delivered","payload":{
+        "approval_id":approval.approval_id,
+        "decision_digest":decision_digest,
+        "request_id":"late-request-again",
+        "request_digest":"a".repeat(64),
+        "match_digest":"f".repeat(64),
+        "review_digest":null,
+        "reply_digest":fixture_approval_replies()["accept"]["reply_digest"],
+        "worker_option_label":"accept",
+        "turn_id":"turn-restored",
+    }});
+    ingest_events(&state, root, 2, Some(&pause_batch), vec![delivered]);
+    assert_eq!(state_of(), "paused_accept_delivered");
+    let delivery_operation = ryeos_state::objects::canonical_value_digest(&json!({
+        "schema":"ryeos.hosted_approval_late_accept.v1",
+        "chain_root_id":root,
+        "placement_thread_id":root,
+        "approval_id":approval.approval_id,
+        "decision_digest":decision_digest,
+        "stage":"delivered",
+    }))
+    .unwrap();
+    assert_eq!(
+        ryeos_app::authoritative_root_fact::lookup(
+            &state,
+            root,
+            "hosted_approval.paused_accept_delivered",
+            &delivery_operation,
+        )
+        .unwrap()
+        .count,
+        1
+    );
+    // Projecting the same report again changes nothing, and nothing is armed
+    // again.
+    state
+        .state_store
+        .settle_paused_accept_delivered(root, &approval.approval_id, &decision_digest)
+        .unwrap();
+    assert_eq!(state_of(), "paused_accept_delivered");
+    assert!(
+        state
+            .state_store
+            .lapse_paused_accept(root, &approval.approval_id, &decision_digest)
+            .is_err(),
+        "a delivered accept never lapses"
+    );
+    assert!(reserve_late_accept_arming(&state, root).unwrap().is_none());
+}
+
+/// A late decline is recorded on the paused approval and reaches no worker:
+/// nothing is armed and no accept can be claimed for it.
+#[test]
+fn a_late_decline_is_recorded_and_delivers_nothing() {
+    use ryeos_app::dedicated_session_service::{
+        claim_late_accept_on_restored_run, reserve_late_accept_arming,
+    };
+    let root = "T-late-decline";
+    let (_tmp, _state_owner, mut state) = test_state::build_test_state();
+    let (_pending, approval, _batch) = paused_idle_fixture(&mut state, root);
+    let state = state;
+    let decision = json!({"kind":"paused_approval_decision","decision":"decline"});
+    state
+        .state_store
+        .record_paused_dedicated_session_approval_decision(
+            root,
+            &approval.approval_id,
+            &approval.request_digest,
+            false,
+            "fp:test-operator",
+            &decision,
+            &ryeos_state::objects::canonical_value_digest(&decision).unwrap(),
+        )
+        .unwrap();
+    let recorded = state
+        .state_store
+        .dedicated_session_approval(root, &approval.approval_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(recorded.state, "decided_paused_decline");
+    assert!(recorded.resolved_at_ms.is_some());
+    assert!(reserve_late_accept_arming(&state, root).unwrap().is_none());
+    let session = state.state_store.dedicated_session(root).unwrap().unwrap();
+    assert!(claim_late_accept_on_restored_run(&state, &session, &approval.approval_id).is_err());
+    assert_eq!(
+        state
+            .state_store
+            .dedicated_session_approval(root, &approval.approval_id)
+            .unwrap()
+            .unwrap()
+            .state,
+        "decided_paused_decline"
+    );
+}

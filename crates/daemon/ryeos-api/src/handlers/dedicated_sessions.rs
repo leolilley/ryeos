@@ -6293,6 +6293,18 @@ async fn command(
             ));
         }
     }
+    if session.state == "idle" {
+        // The next turn a person starts on a restored session carries a late
+        // accept recorded for it: arm it before the command reaches the
+        // worker.
+        arm_late_accepts_for_session(
+            &state,
+            &session.placement_thread_id,
+            &session.credential_profile_id,
+        )
+        .await
+        .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
+    }
     let mut result = ryeos_app::dedicated_session_service::execute_command(
         &state,
         &session.placement_thread_id,
@@ -6328,12 +6340,26 @@ async fn approvals(
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     let session = owned_session(&state, &ctx, &req.chain_root_id)?;
+    let paused = state
+        .state_store
+        .paused_dedicated_session_approval_ids(&session.placement_thread_id)
+        .map_err(internal)?
+        .into_iter()
+        .map(|approval_id| {
+            state
+                .state_store
+                .dedicated_session_approval(&session.placement_thread_id, &approval_id)
+                .map_err(internal)?
+                .ok_or_else(|| internal("paused approval disappeared"))
+        })
+        .collect::<Result<Vec<_>, HandlerError>>()?;
     let approvals = state
         .state_store
         .pending_dedicated_session_approvals(&session.placement_thread_id)
         .map_err(internal)?
         .into_iter()
         .filter(|approval| approval.state == "pending")
+        .chain(paused)
         .map(|approval| {
             let mut public = ryeos_app::dedicated_session_service::public_approval_authority(
                 &approval.requested_authority,
@@ -6362,8 +6388,19 @@ async fn approvals(
                 "replies":approval.replies,
                 "operation_class":approval.operation_class,
                 "requested_authority":public,
+                // Pending and paused approvals are both decided through
+                // resolve-approval; a paused one's decision is recorded.
+                "decidable":true,
                 "state":approval.state,
                 "expires_at_ms":approval.expires_at_ms,
+                "pause_expires_at_ms":state
+                    .state_store
+                    .dedicated_session_approval_pause(
+                        &approval.placement_thread_id,
+                        &approval.approval_id,
+                    )
+                    .map_err(internal)?
+                    .map(|pause| pause.pause_expires_at_ms),
                 "created_at_ms":approval.created_at_ms,
             }))
         })
@@ -7256,7 +7293,20 @@ async fn resolve_approval(
         .map_err(internal)?
         .filter(|approval| approval.state == "paused")
     {
-        return record_paused_approval_decision(&state, &ctx, &session, &paused, &req);
+        let mut recorded = record_paused_approval_decision(&state, &ctx, &session, &paused, &req)?;
+        if req.accept {
+            // The guards above are held: arm the accept now when the
+            // session is idle with a worker, for the next turn it starts.
+            recorded["armed"] = json!(
+                ryeos_app::dedicated_session_service::arm_late_accepts(
+                    &state,
+                    &placement_thread_id
+                )
+                .await
+                .map_err(internal)?
+            );
+        }
+        return Ok(recorded);
     }
     let approval = state
         .state_store
@@ -7680,6 +7730,37 @@ async fn resolve_approval(
         "delivery_state": "settled",
         "delivery": delivery,
     }))
+}
+
+/// Arm a session's recorded late accept in its current worker, under the same
+/// approval-delivery, root and credential guards a live decision takes. A
+/// no-op when the session has no recorded late accept.
+pub async fn arm_late_accepts_for_session(
+    state: &AppState,
+    placement_thread_id: &str,
+    credential_profile_id: &str,
+) -> anyhow::Result<bool> {
+    if state
+        .state_store
+        .decided_paused_accept_ids(placement_thread_id)?
+        .is_empty()
+    {
+        return Ok(false);
+    }
+    let _delivery_guard = approval_delivery_lock(placement_thread_id)
+        .lock_owned()
+        .await;
+    let _root_operation = ryeos_app::hosted_operation::begin_hosted_root_operation_async(
+        &state.state_store,
+        placement_thread_id,
+    )
+    .await?;
+    let _credential_guard = ryeos_app::hosted_operation::acquire_credential_profile_causal_contact(
+        credential_profile_id,
+        placement_thread_id,
+    )
+    .await?;
+    ryeos_app::dedicated_session_service::arm_late_accepts(state, placement_thread_id).await
 }
 
 /// Record a person's late decision on a paused approval. It binds the same

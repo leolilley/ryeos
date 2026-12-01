@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T04:18:54Z:80390aba8967bfc014cc7d13bf5ac89fd2555390ce0b6f347f3a91e62f4bbe59:D6o0hRhyj44XWv+xqdl8w1pD7i6Lp/rler58mt7AfadHtIxC7qQYqI7LP1LvOhWuCUQv179usxkrlnSpJzrRAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T04:26:45Z:0732bd37a008d276d20077ad7530815f8ff78d988d659f9bab3b1ccaeb531a6f:jmVaf3bbRieQnd945JxhjE1wkoKe3JJmy56XReebSNGBckfvGukCijl1zftQ5dEiWVgDfApOQw+LvNSTGHtyCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/core/execution"
 name: "worker-hosted-execution"
@@ -998,20 +998,40 @@ offered by the worker and allowed by the profile's rule; it moves the approval
 to `decided_paused_accept`, still bounded by the pause deadline and the
 session, and appends `hosted_approval.paused_decision_recorded`. A decision
 after the deadline is refused as `approval_pause_expired` (409) and the
-approval ends `expired_paused`. A recorded accept is judged on the restored
-run's own fresh launch record, never on the run that paused: if the restored
-run does not record an enforced host class the ceiling allows, the accept is
-refused with the usual accept refusal and the approval ends `expired_paused`.
-An allowed accept arms the restored bridge for its first turn only: the first
-request of the same method whose match digest equals the paused one, whose
-newest review content digest equals what the approver saw, and whose accept
-reply has the bound digest and label gets that accept reply, once, recorded as
-`approval.paused_accept_delivered` under the decision's digest. Any other
-request, a second matching one, or one in a later turn is a new approval; an
-accept unused when that turn ends lapses as `approval.paused_accept_lapsed`.
-Restoring a dormant session and starting its first turn with the decision as a
-typed RyeOS input is not built yet, so a recorded late accept is not delivered
-today.
+approval ends `expired_paused`. A recorded accept is armed in the session's worker once the session is idle
+with a worker attached: when the accept is recorded, before a person's next
+route command reaches an idle session, and after a recovered worker
+reattaches. Arming judges the accept on the restored run's own fresh launch
+record, never on the run that paused: if that run does not record an enforced
+host class the ceiling allows, the accept is refused with the usual accept
+refusal and the approval ends `expired_paused`. Otherwise the root fact
+`hosted_approval.resumed_with_decision` is written and the approval moves to
+`paused_accept_armed` before the bridge is contacted, so one accept is armed
+at most once: an arming whose outcome is unknown, or whose worker ends, lapses
+as `paused_accept_lapsed`, and only a typed bridge refusal that armed nothing
+returns it for a later arming. One accept is armed at a time.
+
+The first turn the worker then starts carries the decision as a typed RyeOS
+fact, `{kind: "ryeos.approval_decision", approval_id, request_digest,
+decision, worker_option_label}`, placed by the turn-starting route's
+`ryeos_input`: a `pointer` into the upstream request params (ending in `/-`
+to append to an array) and a template that reads only the bridge-built
+`/ryeos/` root. No worker message or caller payload is in that context, and a
+caller that supplies the member a route's `ryeos_input` fills is refused as
+`ryeos_input_shadowed`. In that first turn only, the first request of the same
+method whose match digest equals the paused one, whose newest review content
+digest equals what the approver saw, and whose accept reply has the bound
+digest and label gets that accept reply, once, reported as
+`approval.paused_accept_delivered`; the approval ends
+`paused_accept_delivered` with the root fact
+`hosted_approval.paused_accept_delivered` under the decision's digest. Any
+other request, a second matching one, or one in a later turn is a new
+approval; an accept unused when that turn ends is reported as
+`approval.paused_accept_lapsed` and ends `paused_accept_lapsed` with
+`hosted_approval.paused_accept_lapsed`. A late decline is recorded and reaches
+no worker. Paused approvals are listed with pending ones (`decidable` true,
+with `pause_expires_at_ms`) and appear on the attention surface, and the
+decision history lists every paused-approval state.
 
 Worker facts are `worker_asserted` or `upstream_reported`, not proof of success.
 Reserved I/O boundaries are `daemon_reserved_io`; observed responses are

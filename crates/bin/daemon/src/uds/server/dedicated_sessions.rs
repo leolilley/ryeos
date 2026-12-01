@@ -1023,14 +1023,25 @@ pub(super) async fn command(
     {
         super::enforce_aggregate_deadline(state, Some(cap), lillux::time::timestamp_millis())?;
     }
-    ryeos_app::dedicated_session_service::execute_command(
+    let result = ryeos_app::dedicated_session_service::execute_command(
         state,
         &request.thread_id,
         &request.idempotency_key,
         &request.command_kind,
         request.payload,
     )
-    .await
+    .await?;
+    if request.command_kind == "reattach" {
+        // A recovered worker is a restored session: a person's late accept
+        // recorded while it was away is armed for its first turn.
+        ryeos_api::handlers::dedicated_sessions::arm_late_accepts_for_session(
+            state,
+            &request.thread_id,
+            &session.credential_profile_id,
+        )
+        .await?;
+    }
+    Ok(result)
 }
 
 pub(super) fn command_observation(

@@ -1,9 +1,9 @@
-# ryeos:signed:2026-12-01T03:06:24Z:c0c5157e760716b90ad9124e1f456d375d9a55d1d90b90a8fa043b4789edf638:rYHDTgi1XJ8IEvW6MPBEk+7hARvr00NKH5niOgkvawOGdjoJjWZE8OaeyV2Bfh6H+ShKo151DXzaM7FFlD7mBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:26:45Z:22de340043360bb571385ec50c9defa4872d53a646c811b2cd15da6b50aae20c:KYLnsx0wO9k+SkxViDXdcXv/cDlIWzqlyYwat3WA+RGbE4Al+uVw0Vgjtk4S8nQUOcntmwpz6HfYQsHGLAlwCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: approvals
 kind: service
 endpoint: worker-executions.approvals
-description: List pending owner-authorized worker execution approvals.
+description: List pending and paused owner-authorized worker execution approvals.
 required_caps: ["ryeos.execute.service.worker-executions/approvals"]
 schema: {chain_root_id: string}
 disclosure:
@@ -21,7 +21,9 @@ disclosure:
     - "/approvals/*/operation_class"
     - "/approvals/*/requested_authority/accept_allowed"
     - "/approvals/*/state"
+    - "/approvals/*/decidable"
     - "/approvals/*/expires_at_ms"
+    - "/approvals/*/pause_expires_at_ms"
     - "/approvals/*/created_at_ms"
   interim_free_text:
     - "/approvals/*/requested_authority/display"  # removed by: per-chain publication

@@ -89,6 +89,62 @@ pub fn request_match_value(message: &Value, exclude_pointers: &[String]) -> Valu
     value
 }
 
+/// Where a RyeOS input template reads: the root the bridge builds alone from
+/// RyeOS's own facts, which no worker message or caller payload reaches.
+pub const RYEOS_INPUT_ROOT: &str = "/ryeos/";
+
+/// A turn-starting route may declare `ryeos_input`: a bounded JSON pointer
+/// into its upstream request params (ending in `/-` to append to an array)
+/// and a template that reads nothing outside `/ryeos/`.
+fn validate_ryeos_input(input: &Value, turn_start: bool) -> Result<()> {
+    if !turn_start {
+        bail!("structured-session RyeOS input belongs only to a turn-starting route");
+    }
+    let input = input
+        .as_object()
+        .ok_or_else(|| anyhow!("structured-session RyeOS input must be an object"))?;
+    require_keys(input, &["pointer", "template"], &[])?;
+    let pointer = value_string(input, "pointer")?;
+    validate_pointer(pointer)?;
+    if pointer.is_empty() || pointer.len() > 512 || pointer.split('/').skip(1).any(str::is_empty) {
+        bail!("structured-session RyeOS input pointer is not a bounded JSON pointer");
+    }
+    let template = input.get("template");
+    validate_template(template, 0, &mut 0)?;
+    if !template_reads_only(template.unwrap_or(&Value::Null), RYEOS_INPUT_ROOT) {
+        bail!("structured-session RyeOS input template reads outside `/ryeos/`");
+    }
+    Ok(())
+}
+
+/// Whether every pointer a template value reads lies under `prefix`.
+fn template_reads_only(template: &Value, prefix: &str) -> bool {
+    match template {
+        Value::Object(members) => {
+            if members.get("op").and_then(Value::as_str) == Some("literal") {
+                return true;
+            }
+            members.iter().all(|(key, value)| match key.as_str() {
+                "pointer" => value
+                    .as_str()
+                    .is_some_and(|pointer| pointer.starts_with(prefix)),
+                "fields" => value.as_object().is_none_or(|fields| {
+                    fields
+                        .values()
+                        .all(|field| template_reads_only(field, prefix))
+                }),
+                "values" => value.as_array().is_none_or(|values| {
+                    values
+                        .iter()
+                        .all(|value| template_reads_only(value, prefix))
+                }),
+                _ => true,
+            })
+        }
+        _ => true,
+    }
+}
+
 /// The pause lifetime an admitted server-request rule declares, when its
 /// expiry action is `pause`.
 pub fn rule_pause_lifetime_seconds(rule: &Value) -> Option<u64> {
@@ -494,6 +550,7 @@ pub fn compile(
                 "http_path_parameters",
                 "turn_start",
                 "current_turn",
+                "ryeos_input",
             ],
         )?;
         let id = value_string(route, "id")?;
@@ -502,6 +559,9 @@ pub fn compile(
             Some(Value::Bool(flag)) => *flag,
             Some(_) => bail!("structured-session route turn_start must be a boolean"),
         };
+        if let Some(input) = route.get("ryeos_input") {
+            validate_ryeos_input(input, turn_start)?;
+        }
         let method = value_string(route, "method")?;
         validate_identifier(id)?;
         validate_identifier(method)?;
@@ -4091,6 +4151,39 @@ mod tests {
             let mut stray = profile.clone();
             stray["server_requests"][0][field] = pausing["server_requests"][0][field].clone();
             assert!(compiles(&stray).is_err(), "{field}");
+        }
+    }
+
+    /// A RyeOS input belongs to a turn-starting route, and its template reads
+    /// only the bridge-built `/ryeos/` root, however deeply it nests.
+    #[test]
+    fn a_ryeos_input_reads_only_the_bridge_built_root() {
+        let reads = |template: Value| {
+            validate_ryeos_input(&json!({"pointer":"/input/-","template":template}), true)
+        };
+        reads(json!({"op":"object","fields":{
+            "type":{"op":"literal","value":"text"},
+            "text":{"op":"json_string","pointer":"/ryeos/decision","max_bytes":4096}
+        }}))
+        .unwrap();
+        for refused in [
+            json!({"op":"pointer","pointer":"/message/params/command"}),
+            json!({"op":"object","fields":{"text":{"op":"pointer","pointer":"/bridge/turn_id"}}}),
+            json!({"op":"array","values":[{"op":"json_string","pointer":"/ryeosx","max_bytes":8}]}),
+        ] {
+            assert!(reads(refused.clone()).is_err(), "{refused}");
+        }
+        let template = json!({"op":"pointer","pointer":"/ryeos/decision"});
+        assert!(
+            validate_ryeos_input(&json!({"pointer":"/input/-","template":template}), false)
+                .is_err()
+        );
+        for pointer in ["", "input", "/input//x", "/"] {
+            assert!(
+                validate_ryeos_input(&json!({"pointer":pointer,"template":template}), true)
+                    .is_err(),
+                "{pointer}"
+            );
         }
     }
 

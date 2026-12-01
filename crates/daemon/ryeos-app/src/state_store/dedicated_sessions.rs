@@ -885,6 +885,72 @@ impl StateStore {
             .end_paused_dedicated_session_approval(placement_thread_id, approval_id)
     }
 
+    pub fn paused_dedicated_session_approval_ids(
+        &self,
+        placement_thread_id: &str,
+    ) -> Result<Vec<String>> {
+        let g = self.lock()?;
+        g.runtime_db
+            .paused_dedicated_session_approval_ids(placement_thread_id)
+    }
+
+    pub fn decided_paused_accept_ids(&self, placement_thread_id: &str) -> Result<Vec<String>> {
+        let g = self.lock()?;
+        g.runtime_db.decided_paused_accept_ids(placement_thread_id)
+    }
+
+    pub fn armed_paused_accept_ids(&self, placement_thread_id: &str) -> Result<Vec<String>> {
+        let g = self.lock()?;
+        g.runtime_db.armed_paused_accept_ids(placement_thread_id)
+    }
+
+    pub fn arm_paused_accept(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+        decision_digest: &str,
+    ) -> Result<()> {
+        let g = self.lock()?;
+        g.runtime_db
+            .arm_paused_accept(placement_thread_id, approval_id, decision_digest)
+    }
+
+    pub fn release_paused_accept_arming(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+        decision_digest: &str,
+    ) -> Result<()> {
+        let g = self.lock()?;
+        g.runtime_db
+            .release_paused_accept_arming(placement_thread_id, approval_id, decision_digest)
+    }
+
+    pub fn settle_paused_accept_delivered(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+        decision_digest: &str,
+    ) -> Result<()> {
+        let g = self.lock()?;
+        g.runtime_db.settle_paused_accept_delivered(
+            placement_thread_id,
+            approval_id,
+            decision_digest,
+        )
+    }
+
+    pub fn lapse_paused_accept(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+        decision_digest: &str,
+    ) -> Result<()> {
+        let g = self.lock()?;
+        g.runtime_db
+            .lapse_paused_accept(placement_thread_id, approval_id, decision_digest)
+    }
+
     pub fn expire_lapsed_paused_dedicated_session_approvals(&self) -> Result<usize> {
         let g = self.lock()?;
         g.runtime_db

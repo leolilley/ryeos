@@ -2829,7 +2829,7 @@ CREATE TABLE IF NOT EXISTS dedicated_session_approval (
     requested_authority_json TEXT NOT NULL,
     replies_json TEXT NOT NULL,
     option_set_digest TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('pending', 'decision_reserved', 'delivery_contacting', 'delivery_settled', 'delivery_unknown', 'expired', 'stale_epoch', 'paused', 'decided_paused_accept', 'decided_paused_decline', 'expired_paused')),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'decision_reserved', 'delivery_contacting', 'delivery_settled', 'delivery_unknown', 'expired', 'stale_epoch', 'paused', 'decided_paused_accept', 'decided_paused_decline', 'expired_paused', 'paused_accept_armed', 'paused_accept_delivered', 'paused_accept_lapsed')),
     decision_principal TEXT,
     decision_json TEXT,
     decision_digest TEXT,
@@ -2843,9 +2843,11 @@ CREATE TABLE IF NOT EXISTS dedicated_session_approval (
     review_digest TEXT,
     pause_expires_at_ms INTEGER,
     PRIMARY KEY (placement_thread_id, approval_id),
-    CHECK ((state IN ('paused', 'decided_paused_accept', 'decided_paused_decline', 'expired_paused'))
+    CHECK ((state IN ('paused', 'decided_paused_accept', 'decided_paused_decline', 'expired_paused',
+                      'paused_accept_armed', 'paused_accept_delivered', 'paused_accept_lapsed'))
         = (match_digest IS NOT NULL AND pause_expires_at_ms IS NOT NULL)),
-    CHECK (state NOT IN ('decided_paused_accept', 'decided_paused_decline')
+    CHECK (state NOT IN ('decided_paused_accept', 'decided_paused_decline', 'paused_accept_armed',
+                         'paused_accept_delivered', 'paused_accept_lapsed')
         OR (decision_principal IS NOT NULL AND decision_json IS NOT NULL
             AND decision_digest IS NOT NULL))
 );
@@ -3090,8 +3092,10 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // isolation provenance names the host class it ran under, which the worker
 // approval accept check reads for that run. The same epoch carries the paused
 // and expired_paused approval states (with the decided_paused_accept and
-// decided_paused_decline states of a late decision and the match_digest,
-// review_digest and pause_expires_at_ms columns they need).
+// decided_paused_decline states of a late decision, the paused_accept_armed,
+// paused_accept_delivered and paused_accept_lapsed states of its delivery,
+// and the match_digest, review_digest and pause_expires_at_ms columns they
+// need).
 const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 152;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
@@ -8829,6 +8833,22 @@ fn end_paused_approvals_with_session(
         ),
         params![placement_thread_id, now],
     )?;
+    lapse_armed_paused_accepts(tx, placement_thread_id, now)
+}
+
+/// Lapse every late accept armed in a worker that is ending. Whether that
+/// worker delivered it is unknown here, so it is never armed again: a
+/// delivery its pushed observations later prove still settles it.
+fn lapse_armed_paused_accepts(
+    tx: &rusqlite::Transaction<'_>,
+    placement_thread_id: &str,
+    now: i64,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE dedicated_session_approval SET state='paused_accept_lapsed', resolved_at_ms=?2
+          WHERE placement_thread_id=?1 AND state='paused_accept_armed'",
+        params![placement_thread_id, now],
+    )?;
     Ok(())
 }
 
@@ -14156,10 +14176,11 @@ impl RuntimeDb {
                  ON s.placement_thread_id = a.placement_thread_id
               WHERE s.owner_principal=?1
                 AND (?2 IS NULL OR a.placement_thread_id IN (SELECT value FROM json_each(?2)))
-                AND s.state='awaiting_approval'
-                AND a.state='pending'
-                AND s.worker_instance_id=a.worker_instance_id
-                AND s.worker_boot_epoch=a.worker_boot_epoch
+                AND ((s.state='awaiting_approval'
+                      AND a.state='pending'
+                      AND s.worker_instance_id=a.worker_instance_id
+                      AND s.worker_boot_epoch=a.worker_boot_epoch)
+                     OR a.state='paused')
               ORDER BY a.created_at_ms, a.approval_id
               LIMIT ?3",
             )?;
@@ -14299,7 +14320,9 @@ impl RuntimeDb {
                  ON s.placement_thread_id = a.placement_thread_id
               WHERE s.owner_principal=?1
                 AND (?2 IS NULL OR a.placement_thread_id IN (SELECT value FROM json_each(?2)))
-                AND a.state IN ('delivery_settled','expired','stale_epoch')
+                AND a.state IN ('delivery_settled','expired','stale_epoch',
+                                'decided_paused_accept','decided_paused_decline','expired_paused',
+                                'paused_accept_armed','paused_accept_delivered','paused_accept_lapsed')
               ORDER BY COALESCE(a.resolved_at_ms, a.delivery_settled_at_ms, a.created_at_ms) DESC,
                        a.approval_id
               LIMIT ?3",
@@ -15287,6 +15310,164 @@ impl RuntimeDb {
             }
             Ok(())
         })
+    }
+
+    /// The paused approvals of one session a person can still decide.
+    pub fn paused_dedicated_session_approval_ids(
+        &self,
+        placement_thread_id: &str,
+    ) -> Result<Vec<String>> {
+        self.approval_ids_in_state(placement_thread_id, "paused")
+    }
+
+    /// The recorded late accepts of one session not yet armed in a worker.
+    pub fn decided_paused_accept_ids(&self, placement_thread_id: &str) -> Result<Vec<String>> {
+        self.approval_ids_in_state(placement_thread_id, "decided_paused_accept")
+    }
+
+    /// The late accepts of one session reserved for a worker and not yet
+    /// delivered or lapsed.
+    pub fn armed_paused_accept_ids(&self, placement_thread_id: &str) -> Result<Vec<String>> {
+        self.approval_ids_in_state(placement_thread_id, "paused_accept_armed")
+    }
+
+    fn approval_ids_in_state(&self, placement_thread_id: &str, state: &str) -> Result<Vec<String>> {
+        self.conn.with_sql(|conn| {
+            validate_bounded_runtime_text("approval session id", placement_thread_id, 256)?;
+            let mut statement = conn.prepare(
+                "SELECT approval_id FROM dedicated_session_approval
+              WHERE placement_thread_id=?1 AND state=?2
+              ORDER BY created_at_ms, approval_id",
+            )?;
+            statement
+                .query_map(params![placement_thread_id, state], |row| {
+                    row.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(Into::into)
+        })
+    }
+
+    /// Move one recorded late accept between its delivery states under its
+    /// decision digest: `from` must hold, or the row must already be in `to`
+    /// (a replay). Refused when the pause deadline has passed for an arming.
+    fn transition_paused_accept(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+        decision_digest: &str,
+        from: &[&str],
+        to: &str,
+    ) -> Result<()> {
+        self.conn.with_sql(|conn| {
+            validate_bounded_runtime_text("approval session id", placement_thread_id, 256)?;
+            validate_bounded_runtime_text("approval id", approval_id, 256)?;
+            validate_sha256("approval decision digest", decision_digest)?;
+            let now = lillux::time::timestamp_millis() as i64;
+            let from = serde_json::to_string(from)?;
+            let changed = conn.execute(
+                "UPDATE dedicated_session_approval
+                SET state=?4,
+                    resolved_at_ms=CASE WHEN ?4 IN ('paused_accept_delivered','paused_accept_lapsed')
+                      THEN ?5 ELSE resolved_at_ms END,
+                    delivery_settled_at_ms=CASE WHEN ?4='paused_accept_delivered'
+                      THEN ?5 ELSE delivery_settled_at_ms END
+              WHERE placement_thread_id=?1 AND approval_id=?2 AND decision_digest=?3
+                AND state IN (SELECT value FROM json_each(?6))
+                AND (?4!='paused_accept_armed' OR pause_expires_at_ms>?5)",
+                params![
+                    placement_thread_id,
+                    approval_id,
+                    decision_digest,
+                    to,
+                    now,
+                    from
+                ],
+            )?;
+            if changed == 1 {
+                return Ok(());
+            }
+            let replay: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM dedicated_session_approval
+                  WHERE placement_thread_id=?1 AND approval_id=?2 AND decision_digest=?3
+                    AND state=?4)",
+                params![placement_thread_id, approval_id, decision_digest, to],
+                |row| row.get(0),
+            )?;
+            if !replay {
+                bail!("late accept transition to `{to}` lost its id/decision/state CAS");
+            }
+            Ok(())
+        })
+    }
+
+    /// Reserve a recorded late accept for one worker before the control that
+    /// arms it is sent. From here it is never armed again: it ends delivered
+    /// or lapsed.
+    pub fn arm_paused_accept(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+        decision_digest: &str,
+    ) -> Result<()> {
+        self.transition_paused_accept(
+            placement_thread_id,
+            approval_id,
+            decision_digest,
+            &["decided_paused_accept"],
+            "paused_accept_armed",
+        )
+    }
+
+    /// Return a reservation the worker provably refused before arming
+    /// anything, so a later arming may take it.
+    pub fn release_paused_accept_arming(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+        decision_digest: &str,
+    ) -> Result<()> {
+        self.transition_paused_accept(
+            placement_thread_id,
+            approval_id,
+            decision_digest,
+            &["paused_accept_armed"],
+            "decided_paused_accept",
+        )
+    }
+
+    /// The worker delivered the late accept to an exact re-request. It
+    /// settles a reservation lapsed only because its worker ended, too: the
+    /// pushed observation is what happened.
+    pub fn settle_paused_accept_delivered(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+        decision_digest: &str,
+    ) -> Result<()> {
+        self.transition_paused_accept(
+            placement_thread_id,
+            approval_id,
+            decision_digest,
+            &["paused_accept_armed", "paused_accept_lapsed"],
+            "paused_accept_delivered",
+        )
+    }
+
+    /// The armed late accept went unused, or its arming outcome is unknown.
+    pub fn lapse_paused_accept(
+        &self,
+        placement_thread_id: &str,
+        approval_id: &str,
+        decision_digest: &str,
+    ) -> Result<()> {
+        self.transition_paused_accept(
+            placement_thread_id,
+            approval_id,
+            decision_digest,
+            &["paused_accept_armed"],
+            "paused_accept_lapsed",
+        )
     }
 
     /// End every open paused approval whose pause deadline has passed, so a
@@ -16279,7 +16460,9 @@ impl RuntimeDb {
             )?;
             // A paused approval is not attached to a worker epoch: it waits
             // for a decision whichever worker the session later runs, so the
-            // fence leaves it alone.
+            // fence leaves it alone. A late accept armed in the fenced worker
+            // lapses with it.
+            lapse_armed_paused_accepts(&tx, placement_thread_id, now)?;
             tx.execute(
                 "UPDATE dedicated_session_approval SET state='stale_epoch', resolved_at_ms=?3
               WHERE placement_thread_id=?1 AND worker_boot_epoch=?2
@@ -16525,6 +16708,7 @@ impl RuntimeDb {
                     bail!("worker settlement lost its session epoch");
                 }
             }
+            lapse_armed_paused_accepts(&tx, placement_thread_id, now)?;
             if cleanup_state == "reaped" {
                 let worker_identity: String = tx.query_row(
                     "SELECT process_identity FROM worker_process

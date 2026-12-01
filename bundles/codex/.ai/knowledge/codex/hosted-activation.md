@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T04:18:54Z:13213e7033f02fa252f3589aaa2290563a8ece7a4964d4d70a7ba5a0d65805f8:JuQg8ZaBNTt8lWx/61+JSrAYpUMcw4u8cFg3r4pm376kLef/1o1vb7+jHt24BAbnd03yd1Ap2NouTJsxdxm6Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T04:26:45Z:a35ae7918cc503a6dda65546d1956f8882a103c143be23630d5bd07868bcaee3:R2Msifp4O7H4GRVqY/8ArXFczt1e2hO8e0lBCTbuK8P2j5cwBeOqg+vG9Pp3neiw8/o6WgH8OBJZ4QEMAjNgAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: codex
 tags: [codex, hosted-execution, structured-session, credentials, acceptance]
@@ -534,7 +534,11 @@ durably paused for a later decision. Their re-request match excludes `/id`,
 `/params/itemId`, `/params/startedAtMs` and `/params/turnId`, the fields a
 re-ask in a later turn necessarily changes; every other field, `approvalId`
 and `environmentId` included, must be equal. A file change also needs its
-newest patch digest equal to what the approver saw. The permissions rule
+newest patch digest equal to what the approver saw. Codex's `turn/start`
+input takes only text, image, audio, skill and mention items, so `turn.start`
+declares `ryeos_input` appending a text item to `/input` whose text is the
+canonical JSON of RyeOS's decision fact: field names and RyeOS's own digests
+and labels, never text from the request. The permissions rule
 remains `deny_only` and expires with its reply. The authoring profile instead pins
 `approval_policy=never` and `danger-full-access`; request-level
 `approvalPolicy` remains forbidden, so callers cannot weaken or replace either

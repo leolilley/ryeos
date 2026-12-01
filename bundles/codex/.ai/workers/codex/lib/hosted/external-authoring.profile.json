@@ -863,6 +863,23 @@
       "progress_notifications": [
         "turn/started"
       ],
+      "ryeos_input": {
+        "pointer": "/input/-",
+        "template": {
+          "op": "object",
+          "fields": {
+            "type": {
+              "op": "literal",
+              "value": "text"
+            },
+            "text": {
+              "op": "json_string",
+              "pointer": "/ryeos/decision",
+              "max_bytes": 4096
+            }
+          }
+        }
+      },
       "effect_class": "external_effect",
       "request_schema": "schema/ExternalTurnStartParams.json",
       "response_schema": "schema/TurnStartResponse.json",

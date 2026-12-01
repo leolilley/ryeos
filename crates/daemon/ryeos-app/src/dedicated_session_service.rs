@@ -566,6 +566,12 @@ fn append_authoritative_observation_batch(
         batch_digest,
         result,
     )?);
+    observation_events.extend(late_accept_fact_events(
+        session,
+        worker_boot_epoch,
+        batch_digest,
+        result,
+    )?);
     crate::authoritative_root_fact::append_once_with_followups(
         state,
         &session.placement_thread_id,
@@ -2969,6 +2975,7 @@ pub fn paused_accept_control(
     Ok(json!({
         "kind":"paused_accept",
         "approval_id":approval.approval_id,
+        "request_digest":approval.request_digest,
         "method":method,
         "match_digest":pause.match_digest,
         "review_digest":pause.review_digest,
@@ -3011,6 +3018,157 @@ pub fn claim_late_accept_on_restored_run(
         return Ok(Err(refusal));
     }
     Ok(Ok(paused_accept_control(&approval, &pause)?))
+}
+
+const LATE_ACCEPT_RESUMED_FACT: &str = "hosted_approval.resumed_with_decision";
+
+/// One recorded late accept reserved for the session's current worker, with
+/// the control that arms it there.
+#[derive(Debug, Clone)]
+pub struct LateAcceptArming {
+    pub approval_id: String,
+    pub decision_digest: String,
+    pub control: Value,
+}
+
+/// Reserve the session's oldest recorded late accept for its current worker,
+/// when the session is idle with a worker attached and no other accept is
+/// armed. The accept is judged on the restored run's own launch record first
+/// (a refusal ends it `expired_paused`). The root fact
+/// `hosted_approval.resumed_with_decision` is written before the reservation,
+/// and the reservation before any contact, so a crash can never arm one
+/// accept twice: a reservation whose worker ends lapses.
+pub fn reserve_late_accept_arming(
+    state: &AppState,
+    placement_thread_id: &str,
+) -> Result<Option<LateAcceptArming>> {
+    let session = current_session(state, placement_thread_id)?;
+    let Some(worker_boot_epoch) = session.worker_boot_epoch else {
+        return Ok(None);
+    };
+    if session.state != "idle"
+        || session.worker_instance_id.is_none()
+        || session.current_turn_id.is_some()
+        || !state
+            .state_store
+            .armed_paused_accept_ids(placement_thread_id)?
+            .is_empty()
+    {
+        return Ok(None);
+    }
+    for approval_id in state
+        .state_store
+        .decided_paused_accept_ids(placement_thread_id)?
+    {
+        let control = match claim_late_accept_on_restored_run(state, &session, &approval_id)? {
+            Ok(control) => control,
+            Err(refusal) => {
+                tracing::warn!(
+                    placement_thread_id,
+                    approval_id = %approval_id,
+                    refusal = ?refusal,
+                    "a recorded late accept was refused on the restored run and ended"
+                );
+                continue;
+            }
+        };
+        let decision_digest = control
+            .get("decision_digest")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow!("late accept control has no decision digest"))?
+            .to_owned();
+        let operation_id = ryeos_state::objects::canonical_value_digest(&json!({
+            "schema":"ryeos.hosted_approval_resumed_with_decision.v1",
+            "chain_root_id":session.chain_root_id,
+            "placement_thread_id":placement_thread_id,
+            "approval_id":approval_id,
+            "decision_digest":decision_digest,
+        }))?;
+        crate::authoritative_root_fact::append_once(
+            state,
+            placement_thread_id,
+            LATE_ACCEPT_RESUMED_FACT,
+            &operation_id,
+            json!({
+                "schema":1,
+                "origin":"daemon_reserved_io",
+                "chain_root_id":session.chain_root_id,
+                "placement_thread_id":placement_thread_id,
+                "approval_id":approval_id,
+                "worker_boot_epoch":worker_boot_epoch,
+                "decision":"accept",
+                "decision_digest":decision_digest,
+                "request_digest":control["request_digest"],
+                "match_digest":control["match_digest"],
+                "review_digest":control["review_digest"],
+                "reply_digest":control["reply_digest"],
+                "worker_option_label":control["worker_option_label"],
+            }),
+        )?;
+        state
+            .state_store
+            .arm_paused_accept(placement_thread_id, &approval_id, &decision_digest)?;
+        notify_projection_change(placement_thread_id);
+        return Ok(Some(LateAcceptArming {
+            approval_id,
+            decision_digest,
+            control,
+        }));
+    }
+    Ok(None)
+}
+
+/// Whether a failed arming control provably armed nothing: the session had
+/// no attached worker, or the bridge refused, typed, before arming.
+fn arming_provably_refused(error: &anyhow::Error) -> bool {
+    let text = format!("{error:#}");
+    text.contains("paused_accept_not_armable")
+        || text.contains("exclusive persistent session is not attached")
+}
+
+/// Arm the session's oldest recorded late accept in its current worker, for
+/// the first turn that worker starts. Called when the person's accept is
+/// recorded, before a public route command reaches an idle session (the next
+/// turn a person starts), and after a recovered worker reattaches. The caller
+/// holds the session's approval-delivery, root and credential guards. A
+/// refusal the bridge proves armed nothing returns the reservation; any other
+/// failure lapses it, so an accept is never armed twice.
+pub async fn arm_late_accepts(state: &AppState, placement_thread_id: &str) -> Result<bool> {
+    let Some(arming) = reserve_late_accept_arming(state, placement_thread_id)? else {
+        return Ok(false);
+    };
+    let registry = Arc::clone(&state.persistent_sessions);
+    let session_id = placement_thread_id.to_owned();
+    let control = arming.control.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        registry.execute_exclusive_control(&session_id, control)
+    })
+    .await
+    .map_err(|error| anyhow!("late accept arming task failed: {error}"))?;
+    match outcome {
+        Ok(result) if result.get("armed").and_then(Value::as_bool) == Some(true) => Ok(true),
+        Err(error) if arming_provably_refused(&error) => {
+            state.state_store.release_paused_accept_arming(
+                placement_thread_id,
+                &arming.approval_id,
+                &arming.decision_digest,
+            )?;
+            Ok(false)
+        }
+        _ => {
+            state.state_store.lapse_paused_accept(
+                placement_thread_id,
+                &arming.approval_id,
+                &arming.decision_digest,
+            )?;
+            tracing::warn!(
+                placement_thread_id,
+                approval_id = %arming.approval_id,
+                "a late accept's arming outcome is unknown; it lapsed and is never armed again"
+            );
+            Ok(false)
+        }
+    }
 }
 
 /// Whether surfaces may offer accept for this request in this session: the
@@ -3073,6 +3231,20 @@ pub fn approval_review_projection(
                 &approval.requested_authority,
             )
         });
+    if approval.state == "paused" && !matches!(review, Ok(ApprovalReviewContent::NotRequired)) {
+        // A late accept binds the content delivered when the approval paused,
+        // which the pause recorded; nothing delivered since is what it saw.
+        let pause = state
+            .state_store
+            .dedicated_session_approval_pause(&approval.placement_thread_id, &approval.approval_id)
+            .ok()
+            .flatten();
+        return json!({
+            "review_required": true,
+            "review_digest": pause.and_then(|pause| pause.review_digest),
+            "review_event": null,
+        });
+    }
     match review {
         Ok(ApprovalReviewContent::NotRequired) => json!({
             "review_required": false,
@@ -3927,6 +4099,20 @@ fn project_worker_events(
                 )?;
         } else if event.event_type == "approval.paused" {
             project_approval_pause(state, session, worker_boot_epoch, &event.payload)?;
+        } else if let Some(stage) = late_accept_stage(&event.event_type) {
+            let (approval_id, decision_digest) = late_accept_identity(&event.payload)?;
+            match stage {
+                LateAcceptStage::Delivered => state.state_store.settle_paused_accept_delivered(
+                    &session.placement_thread_id,
+                    &approval_id,
+                    &decision_digest,
+                )?,
+                LateAcceptStage::Lapsed => state.state_store.lapse_paused_accept(
+                    &session.placement_thread_id,
+                    &approval_id,
+                    &decision_digest,
+                )?,
+            }
         }
     }
     Ok(())
@@ -4096,6 +4282,93 @@ fn project_approval_pause(
 }
 
 const APPROVAL_PAUSE_FACT: &str = "hosted_approval.paused";
+
+/// What became of an armed late accept, as the worker's bridge reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LateAcceptStage {
+    Delivered,
+    Lapsed,
+}
+
+impl LateAcceptStage {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Delivered => "delivered",
+            Self::Lapsed => "lapsed",
+        }
+    }
+}
+
+fn late_accept_stage(event_type: &str) -> Option<LateAcceptStage> {
+    match event_type {
+        "approval.paused_accept_delivered" => Some(LateAcceptStage::Delivered),
+        "approval.paused_accept_lapsed" => Some(LateAcceptStage::Lapsed),
+        _ => None,
+    }
+}
+
+/// The approval and late-decision digest a late-accept event names.
+fn late_accept_identity(payload: &Value) -> Result<(String, String)> {
+    let approval_id = payload
+        .get("approval_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty() && value.len() <= 256)
+        .ok_or_else(|| anyhow!("late accept event has no bounded approval id"))?;
+    let decision_digest = payload
+        .get("decision_digest")
+        .and_then(Value::as_str)
+        .filter(|digest| lillux::valid_hash(digest))
+        .ok_or_else(|| anyhow!("late accept event has no canonical decision digest"))?;
+    Ok((approval_id.to_owned(), decision_digest.to_owned()))
+}
+
+/// Root testimony for each late accept a pushed batch reports delivered or
+/// lapsed, keyed by the late decision's digest:
+/// `hosted_approval.paused_accept_delivered` (with the re-request's digests)
+/// or `hosted_approval.paused_accept_lapsed`.
+fn late_accept_fact_events(
+    session: &DedicatedSessionRecord,
+    worker_boot_epoch: u64,
+    batch_digest: &str,
+    result: &Value,
+) -> Result<Vec<NewEventRecord>> {
+    let mut facts = Vec::new();
+    let events = result
+        .get("events")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("worker events are not a bounded array"))?;
+    for event in events {
+        let event: WorkerEvent = serde_json::from_value(event.clone())?;
+        let Some(stage) = late_accept_stage(&event.event_type) else {
+            continue;
+        };
+        let (approval_id, decision_digest) = late_accept_identity(&event.payload)?;
+        facts.push(NewEventRecord {
+            event_type: format!("hosted_approval.paused_accept_{}", stage.as_str()),
+            storage_class: "indexed".to_owned(),
+            payload: json!({
+                "schema":1,
+                "operation_id":ryeos_state::objects::canonical_value_digest(&json!({
+                    "schema":"ryeos.hosted_approval_late_accept.v1",
+                    "chain_root_id":session.chain_root_id,
+                    "placement_thread_id":session.placement_thread_id,
+                    "approval_id":approval_id,
+                    "decision_digest":decision_digest,
+                    "stage":stage.as_str(),
+                }))?,
+                "origin":"daemon_accepted_worker_observation",
+                "chain_root_id":session.chain_root_id,
+                "placement_thread_id":session.placement_thread_id,
+                "worker_boot_epoch":worker_boot_epoch,
+                "approval_id":approval_id,
+                "decision_digest":decision_digest,
+                "observation":event.payload,
+                "batch_digest":batch_digest,
+            }),
+        });
+    }
+    Ok(facts)
+}
 
 /// Root testimony for each `approval.paused` event a pushed batch carries:
 /// the approval, its request and match digests, the option set and review

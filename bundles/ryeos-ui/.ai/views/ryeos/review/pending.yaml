@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T03:06:24Z:f85fa06f3dee929921845c9b30672df2d5d80382458415fbbcb34df179bdfc71:ZpZtL/cttUb+KrPtl59ou1VZ7wbNtw4kibW68ZDLCBx9JFb6t9vhlBgiPrYsWOScTyiheZXuT8rbkRpO/gT1Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T04:26:45Z:4cc3ee90d4e45fb2938ea5a663131bd5d1d3d375db1cead17f8c623d8182272e:efPx6W8ptHDSy2KYeOWbwTVjU857I2aG27jHNiJPwlUx62RDe8CuR3dns6BXbS9sEClj/FFdTjl/Jv9M0StNDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: assistant-review
 title: Review
 version: "1.0.0"
@@ -47,7 +47,7 @@ affordances:
     visible_when:
       all:
         - { field: kind, equals: approval }
-        - { field: state, equals: pending }
+        - { field: actions.decline, equals: true }
     enabled_when: { field: actions.accept, equals: true }
     disabled_reason: This approval request cannot be accepted; decline it or inspect its authority.
     invoke:
@@ -68,7 +68,7 @@ affordances:
     visible_when:
       all:
         - { field: kind, equals: approval }
-        - { field: state, equals: pending }
+        - { field: actions.decline, equals: true }
     enabled_when: { field: actions.decline, equals: true }
     invoke:
       plane: rye
