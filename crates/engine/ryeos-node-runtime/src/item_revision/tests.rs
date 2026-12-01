@@ -16,7 +16,7 @@ fn key(seed: u8) -> SigningKey {
 
 fn fixture() -> Fixture {
     let project = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(project.path().join(".ai/directives")).unwrap();
+    std::fs::create_dir_all(project.path().join(".ryeos/directives")).unwrap();
     let app_root = tempfile::tempdir().unwrap();
     let node = NodeIdentity::create(&app_root.path().join("node-key.pem")).unwrap();
     let authoring = key(11);
@@ -67,7 +67,7 @@ impl Fixture {
     }
 
     fn item_directory(&self) -> PathBuf {
-        self.root().join(".ai/directives")
+        self.root().join(".ryeos/directives")
     }
 
     /// Write `content` as the item file and record it, signed by `signer`.
@@ -123,7 +123,7 @@ impl Fixture {
 
     fn record_path(&self, seq: u64) -> PathBuf {
         self.root()
-            .join(".ai/revisions/directive/greet")
+            .join(".ryeos/revisions/directive/greet")
             .join(record_name(seq))
     }
 }
@@ -465,7 +465,7 @@ fn an_oversized_item_is_refused_before_anything_is_written() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("carries at most"), "{error:#}");
-    assert!(!f.root().join(".ai/revisions").exists());
+    assert!(!f.root().join(".ryeos/revisions").exists());
 }
 
 #[test]

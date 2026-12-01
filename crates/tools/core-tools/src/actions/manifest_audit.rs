@@ -8,8 +8,8 @@
 //! YAML diffs.
 //!
 //! Operates purely on two manifest files — no daemon, no signing key. Each path
-//! may be a generated `.ai/manifest.yaml` (signature header tolerated) or a
-//! `.ai/manifest.source.yaml`.
+//! may be a generated `.ryeos/manifest.yaml` (signature header tolerated) or a
+//! `.ryeos/manifest.source.yaml`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

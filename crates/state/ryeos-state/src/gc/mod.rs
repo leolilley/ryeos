@@ -76,13 +76,13 @@ pub struct GcParams {
     /// project/deployed heads.
     #[serde(default)]
     pub deep: bool,
-    /// Purge rebuildable caches under `.ai/state/cache`. Request-owned
+    /// Purge rebuildable caches under `.ryeos/state/cache`. Request-owned
     /// `cache/executions` workspaces and lock-owned `cache/verified-code`
     /// generations are excluded because their in-memory lifelines are outside
     /// CAS reachability and own cleanup.
     #[serde(default)]
     pub purge_cache: bool,
-    /// Truncate `.ai/state/trace-events.ndjson`.
+    /// Truncate `.ryeos/state/trace-events.ndjson`.
     #[serde(default)]
     pub truncate_trace: bool,
     /// Run policy-driven terminal runtime-history retirement before CAS sweep.
@@ -301,7 +301,7 @@ pub struct AdditionalCasRoots {
 /// Purge opt-in runtime-only state before CAS sweep.
 ///
 /// The caller should hold the daemon write barrier. This helper deliberately
-/// stays away from `.ai/config`, `.ai/node`, `.ai/bundles`, project heads, and
+/// stays away from `.ryeos/config`, `.ryeos/node`, `.ryeos/bundles`, project heads, and
 /// deployed project heads. `deep` is a convenience flag that enables every
 /// runtime purge below.
 pub fn purge_runtime_state(

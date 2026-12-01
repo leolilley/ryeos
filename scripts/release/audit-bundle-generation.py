@@ -77,19 +77,19 @@ def populated_violations(root, triple, bundles, records):
         declared.setdefault(bundle, set()).add(binary)
         if bundle not in bundles:
             continue
-        target = root / bundle / ".ai/bin" / triple / binary
+        target = root / bundle / ".ryeos/bin" / triple / binary
         if not target.is_file() or target.is_symlink() or not os.access(target, os.X_OK):
             violations.append(
-                f"{bundle}: missing populated executable .ai/bin/{triple}/{binary}"
+                f"{bundle}: missing populated executable .ryeos/bin/{triple}/{binary}"
             )
     for bundle in bundles:
-        bin_root = root / bundle / ".ai/bin" / triple
+        bin_root = root / bundle / ".ryeos/bin" / triple
         if not bin_root.is_dir():
             continue
         for target in sorted(bin_root.iterdir()):
             if target.is_file() and os.access(target, os.X_OK) and target.name not in declared.get(bundle, set()):
                 violations.append(
-                    f"{bundle}: undeclared populated executable .ai/bin/{triple}/{target.name}"
+                    f"{bundle}: undeclared populated executable .ryeos/bin/{triple}/{target.name}"
                 )
     return violations
 

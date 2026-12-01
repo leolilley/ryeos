@@ -344,7 +344,7 @@ fn yaml_files_below(root: &Path) -> Vec<PathBuf> {
 #[test]
 fn node_inventory_views_have_one_origin_and_remotes_do_not_retarget_input() {
     let repository = ryeos_engine::test_support::workspace_root();
-    let views = repository.join("bundles/ryeos-ui/.ai/views/ryeos");
+    let views = repository.join("bundles/ryeos-ui/.ryeos/views/ryeos");
     for removed in ["bundles/list", "remotes/list", "gc/status"] {
         assert!(
             !views.join(format!("{removed}.yaml")).exists(),
@@ -371,7 +371,7 @@ fn node_inventory_views_have_one_origin_and_remotes_do_not_retarget_input() {
 #[test]
 fn activity_sections_expose_their_source_coverage_without_executable_activation() {
     let views =
-        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai/views/ryeos");
+        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/views/ryeos");
     for (origin, source_channel, coverage) in [
         ("node/events", "pulse", "pulse_coverage"),
         ("node/events", "pulse", "usage_coverage"),
@@ -432,7 +432,7 @@ fn attention_items() -> Value {
 #[test]
 fn home_attention_section_projects_every_kind_through_the_one_item_shape() {
     let views =
-        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai/views/ryeos");
+        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/views/ryeos");
     let raw: Value =
         serde_yaml::from_str(&fs::read_to_string(views.join("home/overview.yaml")).unwrap())
             .unwrap();
@@ -477,7 +477,7 @@ fn home_attention_section_projects_every_kind_through_the_one_item_shape() {
 #[test]
 fn review_pending_gates_decisions_on_the_item_actions_map() {
     let views =
-        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai/views/ryeos");
+        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/views/ryeos");
     let raw: Value =
         serde_yaml::from_str(&fs::read_to_string(views.join("review/pending.yaml")).unwrap())
             .unwrap();
@@ -528,7 +528,7 @@ fn review_pending_gates_decisions_on_the_item_actions_map() {
 
 fn view_yaml(origin: &str) -> Value {
     let views =
-        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai/views/ryeos");
+        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ryeos/views/ryeos");
     serde_yaml::from_str(&fs::read_to_string(views.join(format!("{origin}.yaml"))).unwrap())
         .unwrap()
 }
@@ -601,8 +601,8 @@ fn the_attention_panel_lists_the_whole_queue_and_acknowledges_on_enter() {
     }
     // Both shared presentations offer the panel as a dialog and admit exactly
     // its source and its act.
-    let root =
-        ryeos_engine::test_support::workspace_root().join("bundles/ryeos-ui/.ai/config/ryeos/ui");
+    let root = ryeos_engine::test_support::workspace_root()
+        .join("bundles/ryeos-ui/.ryeos/config/ryeos/ui");
     for config in ["presentation.yaml", "terminal-presentation.yaml"] {
         let shared: Value =
             serde_yaml::from_str(&fs::read_to_string(root.join(config)).unwrap()).unwrap();
@@ -644,7 +644,7 @@ fn the_bars_source_is_a_surface_source_read_from_the_one_queue() {
     let lens: Value = serde_yaml::from_str(
         &fs::read_to_string(
             ryeos_engine::test_support::workspace_root()
-                .join("bundles/ryeos-ui/.ai/surfaces/ryeos/ui/lens.yaml"),
+                .join("bundles/ryeos-ui/.ryeos/surfaces/ryeos/ui/lens.yaml"),
         )
         .unwrap(),
     )
@@ -659,7 +659,7 @@ fn the_bars_source_is_a_surface_source_read_from_the_one_queue() {
 fn every_bundled_view_resolves_and_validates_under_the_named_source_contract() {
     let repository = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
         .expect("canonical repository root");
-    let views_root = repository.join("bundles/ryeos-ui/.ai/views");
+    let views_root = repository.join("bundles/ryeos-ui/.ryeos/views");
     let files = yaml_files_below(&views_root);
     assert_eq!(
         files.len(),

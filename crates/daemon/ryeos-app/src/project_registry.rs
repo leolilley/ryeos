@@ -2,7 +2,7 @@
 //! an owner principal has registered under a project name on this node.
 //!
 //! A registration is a node-signed record
-//! `<app_root>/.ai/node/projects/pid-v1-<hex>/<name>.yaml` listing the
+//! `<app_root>/.ryeos/node/projects/pid-v1-<hex>/<name>.yaml` listing the
 //! canonical checkout paths registered for the project
 //! `pid:v1:<owner>/<name>`. A pre-cut owner directory (bare key fingerprint
 //! hex, schema 1) is never read as trust; it is only reported, so doctor
@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 /// principal id; schema 1 (owner as a key fingerprint) is never read.
 pub const PROJECT_REGISTRATION_SCHEMA: u32 = 2;
 
-/// Directory under `.ai/node` holding one directory per owner.
+/// Directory under `.ryeos/node` holding one directory per owner.
 pub const PROJECTS_DIR: &str = "projects";
 
 /// Most checkout paths one registration may list.
@@ -104,7 +104,7 @@ pub fn validate_checkout_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `<app_root>/.ai/node/projects`.
+/// `<app_root>/.ryeos/node/projects`.
 pub fn projects_dir(app_root: &Path) -> PathBuf {
     app_root
         .join(ryeos_engine::AI_DIR)

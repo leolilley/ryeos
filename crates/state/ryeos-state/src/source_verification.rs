@@ -271,7 +271,7 @@ pub fn logical_project_mount(binding: &EffectiveSourceBinding) -> anyhow::Result
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| anyhow::anyhow!("retained source kind has no logical directory"))?;
     crate::objects::validate_canonical_project_relative_path(directory)?;
-    let mut path = PathBuf::from(".ai").join(directory);
+    let mut path = PathBuf::from(".ryeos").join(directory);
     match &binding.logical_binding {
         SourceLogicalBinding::Tool { .. } => {
             if let Some((namespace, _)) = binding.owner.logical_item_key.split_once('/') {

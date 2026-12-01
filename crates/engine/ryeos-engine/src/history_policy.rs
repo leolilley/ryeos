@@ -26,7 +26,7 @@ where
     Option::<T>::deserialize(deserializer)
 }
 
-pub const NODE_HISTORY_POLICY_CONFIG: &str = ".ai/node/policies/thread_history.yaml";
+pub const NODE_HISTORY_POLICY_CONFIG: &str = ".ryeos/node/policies/thread_history.yaml";
 
 /// Concrete history behavior captured on a newly-created root chain.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -630,7 +630,7 @@ mod tests {
                 logical_project: LogicalProject::Absent(LogicalProjectAbsence::Projectless),
                 canonical_ref: CanonicalRef::parse("service:test/example").unwrap(),
                 kind: "service".to_string(),
-                source_path: PathBuf::from("/bundle/.ai/services/test/example.yaml"),
+                source_path: PathBuf::from("/bundle/.ryeos/services/test/example.yaml"),
                 source_space: ItemSpace::Bundle,
                 source_root: crate::contracts::ItemSourceRoot::Bundle {
                     name: "core".to_string(),
@@ -1187,7 +1187,7 @@ mod tests {
                 "minimum_terminal_for": null
             }),
             NodeHistoryPolicyProvenance {
-                path: PathBuf::from("/app/.ai/node/policies/thread_history.yaml"),
+                path: PathBuf::from("/app/.ryeos/node/policies/thread_history.yaml"),
                 space: ItemSpace::Project,
                 content_hash: "11".repeat(32),
                 signer_fingerprint: "22".repeat(32),
@@ -1198,7 +1198,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("must be exactly `.ai/node/policies/thread_history.yaml`")
+                .contains("must be exactly `.ryeos/node/policies/thread_history.yaml`")
         );
     }
 

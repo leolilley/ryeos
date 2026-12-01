@@ -1,6 +1,6 @@
 //! Operator state lock for mutual exclusion between daemon and standalone mode.
 //!
-//! The daemon acquires an exclusive lock on `<app_root>/.ai/state/operator.lock`
+//! The daemon acquires an exclusive lock on `<app_root>/.ryeos/state/operator.lock`
 //! at startup and holds it for its lifetime. Standalone state-backed services
 //! must acquire the same lock or fail with "daemon is running."
 //!
@@ -371,7 +371,7 @@ mod tests {
         let path = default_lock_path(Path::new("/var/lib/ryeosd"));
         assert_eq!(
             path,
-            PathBuf::from("/var/lib/ryeosd/.ai/state/operator.lock")
+            PathBuf::from("/var/lib/ryeosd/.ryeos/state/operator.lock")
         );
     }
 

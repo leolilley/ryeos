@@ -1498,8 +1498,8 @@ mod tests {
             max_total_bytes: 4096,
         };
         for path in [
-            ".ai/node/vault",
-            ".ai/config/keys/signing",
+            ".ryeos/node/vault",
+            ".ryeos/config/keys/signing",
             ".ryeos-pull-staging-fixture",
         ] {
             assert!(
@@ -1512,7 +1512,11 @@ mod tests {
             );
         }
         let identity = crate::project_sync::durable_content_capture_floor_rules();
-        assert!(identity.iter().any(|rule| rule.contains(".ai/node/vault")));
+        assert!(
+            identity
+                .iter()
+                .any(|rule| rule.contains(".ryeos/node/vault"))
+        );
         assert!(
             identity
                 .iter()

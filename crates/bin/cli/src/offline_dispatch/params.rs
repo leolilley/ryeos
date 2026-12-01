@@ -255,7 +255,7 @@ mod tests {
         ] {
             let command: CommandDef = serde_yaml::from_str(
                 &std::fs::read_to_string(
-                    root.join(format!("bundles/core/.ai/node/commands/{file}.yaml")),
+                    root.join(format!("bundles/core/.ryeos/node/commands/{file}.yaml")),
                 )
                 .unwrap(),
             )
@@ -415,12 +415,12 @@ mod tests {
     fn offline_snapshot_status_keeps_authored_budget_typed_before_standalone_transport() {
         let command: CommandDef = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/node/commands/snapshot-status.yaml"
+            "/../../../bundles/core/.ryeos/node/commands/snapshot-status.yaml"
         )))
         .unwrap();
         let service: serde_json::Value = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/services/project/snapshot-status.yaml"
+            "/../../../bundles/core/.ryeos/services/project/snapshot-status.yaml"
         )))
         .unwrap();
         let schema = serde_json::from_value(service["schema"].clone()).unwrap();

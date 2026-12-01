@@ -30,7 +30,7 @@
 //!
 //! Wherever a view or Surface definition appears in `surface.definition` or
 //! `shared`, it is either written out or `{ "from_bundle": "<path under
-//! .ai>", "patch": [...] }`, which loads that bundle file and applies the
+//! .ryeos>", "patch": [...] }`, which loads that bundle file and applies the
 //! patches, so a scene tracks the shipped definitions. A patch sets
 //! `value` at the JSON pointer `path`, or copies the value at `path` of
 //! another bundle file with `copy_from`.
@@ -115,12 +115,12 @@ fn scene_text(name: &str) -> Option<&'static str> {
     })
 }
 
-/// A bundle file a scene may load, by its path under `.ai`, or the field
+/// A bundle file a scene may load, by its path under `.ryeos`, or the field
 /// fixture a scene's response was authored from.
 fn bundle_text(path: &str) -> Option<&'static str> {
     macro_rules! ai {
         ($rel:literal) => {
-            include_str!(concat!("../../../../bundles/ryeos-ui/.ai/", $rel))
+            include_str!(concat!("../../../../bundles/ryeos-ui/.ryeos/", $rel))
         };
     }
     Some(match path {
@@ -139,7 +139,7 @@ fn bundle_text(path: &str) -> Option<&'static str> {
 }
 
 const COVERAGE_WORDING: &str =
-    include_str!("../../../../bundles/ryeos-ui/.ai/config/ryeos/ui/coverage-wording.yaml");
+    include_str!("../../../../bundles/ryeos-ui/.ryeos/config/ryeos/ui/coverage-wording.yaml");
 
 /// A scene file.
 #[derive(Deserialize)]
@@ -406,6 +406,15 @@ fn find_input(value: &Value) -> Option<ryeos_client_base::ui::view_model::RyeOsI
 /// The presentation for `scene`, read from its scene file (`""` is the
 /// default scene).
 pub fn core(scene: &str) -> Result<RyeOsCore, String> {
+    core_with_seat_project(scene, None)
+}
+
+/// The presentation for `scene`, with the root seat stating `seat_project`
+/// in place of what the scene file records, when given.
+pub fn core_with_seat_project(
+    scene: &str,
+    seat_project: Option<ryeos_client_base::ui::UiSeatProject>,
+) -> Result<RyeOsCore, String> {
     let file = parse_scene(scene)?;
     let surface_json = resolve(&file.surface.definition)?;
     let presentation = UiCompositionPresentation::from_effective_surface(surface_json)
@@ -420,7 +429,11 @@ pub fn core(scene: &str) -> Result<RyeOsCore, String> {
         project_path: Some(file.session.project_path.clone()),
         subject: UiBindingSubject::UnregisteredProject,
         posture: Default::default(),
-        seat_project: ryeos_client_base::ui::UiSeatProject::Projectless,
+        // The active Surface's own binding states the project the chip
+        // draws, so the stated project goes on it as well as on the root.
+        seat_project: seat_project
+            .clone()
+            .unwrap_or(ryeos_client_base::ui::UiSeatProject::Projectless),
         binding_request_bounds: UiBindingRequestBounds {
             max_request_bytes: 4096,
             max_input_bytes: 1024,
@@ -428,8 +441,11 @@ pub fn core(scene: &str) -> Result<RyeOsCore, String> {
         },
         presentation,
     };
-    let shared = serde_json::from_value(resolve(&file.shared)?)
+    let mut shared: UiBindingAttachment = serde_json::from_value(resolve(&file.shared)?)
         .map_err(|error| format!("shared fixture: {error}"))?;
+    if let Some(seat_project) = seat_project {
+        shared.seat_project = seat_project;
+    }
     let mut session = BrowserSession {
         session_id: file.session.session_id.clone(),
         ui_binding_contract_revision: ryeos_client_base::UI_BINDING_CONTRACT_REVISION.into(),
