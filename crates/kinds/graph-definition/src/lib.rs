@@ -1499,13 +1499,13 @@ mod tests {
     #[test]
     fn every_shipped_recorded_graph_compiles_under_the_run_stable_rule() {
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let mut graph_roots = vec![repo.join(".ai/graphs")];
+        let mut graph_roots = vec![repo.join(".ryeos/graphs")];
         let bundles = std::fs::read_dir(repo.join("bundles"))
             .expect("read bundles directory")
             .collect::<std::result::Result<Vec<_>, _>>()
             .expect("enumerate bundles directory");
         for bundle in bundles {
-            graph_roots.push(bundle.path().join(".ai/graphs"));
+            graph_roots.push(bundle.path().join(".ryeos/graphs"));
         }
 
         let mut compiled = 0usize;

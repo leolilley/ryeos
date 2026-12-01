@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T04:50:56Z:cab2d392e52a2137179d595b67d2f44769da8938a158419261456de58cd34e77:x2NbUbBEJ948Oae2CggeWdEwFKW0mEO/X7mHl2RYbKyp3isdr1SQnw/yon0eWOmCNCp271KKeS3B2+5MrEZVDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:44:50Z:cab2d392e52a2137179d595b67d2f44769da8938a158419261456de58cd34e77:x2NbUbBEJ948Oae2CggeWdEwFKW0mEO/X7mHl2RYbKyp3isdr1SQnw/yon0eWOmCNCp271KKeS3B2+5MrEZVDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/directives
 tags: [directive, authoring, frontmatter]
