@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 use crate::error::{CliError, CliTransportError};
 
 const SUPPORTED_PROVIDER_VALIDATION_REF: &str = "service:model-providers/validate";
-const MODEL_ROUTING_REF: &str = "config:ryeos-runtime/model_routing";
+const MODEL_ROUTING_PATH: &str = "ryeos-runtime/model_routing.yaml";
 
 #[derive(Debug)]
 pub(crate) struct ProviderCatalog {
@@ -114,12 +114,10 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
         }
         configs.insert(id, provider);
     }
-    let routing = match crate::effective_metadata::resolve_effective_composed_value(
-        app_root,
-        &engine,
-        MODEL_ROUTING_REF,
-        None,
-    ) {
+    // Read the routing as a launch sees it: the node's managed route over the
+    // bundles' routing. An ordinary item read sees the bundles only, so a
+    // route setup wrote would look unwritten.
+    let routing = match engine.load_trusted_node_over_bundle_config(MODEL_ROUTING_PATH) {
         Ok(Some(value)) => match serde_json::from_value::<ModelRoutingConfig>(value) {
             Ok(routing) => Some(routing),
             Err(error) => {
