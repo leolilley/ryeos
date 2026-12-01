@@ -3117,6 +3117,22 @@ fn doctor_default_route_spend(h: &DaemonHarness) -> serde_json::Value {
 /// `general` and `high`. Doctor reads the route the daemon launches with, a
 /// finite `spend_usd` then runs on both tiers, and a tier setup left on the
 /// shipped untariffed default is refused with the route and the way out.
+fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
+    let pub_path = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("vault")
+        .join("public_key.pem");
+    let pub_key = lillux::vault::read_public_key(&pub_path)?;
+    let store_path = ryeos_app::vault::default_sealed_store_path(state_path);
+    let secrets = std::collections::HashMap::from([(
+        "ZEN_API_KEY".to_string(),
+        "test-zen-api-key-value".to_string(),
+    )]);
+    ryeos_app::vault::write_sealed_secrets(&store_path, &pub_key, &secrets)?;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_setup_written_route_runs_a_spend_limit_and_the_untariffed_default_names_the_fix() {
     let mock = MockProvider::start(vec![
@@ -3135,7 +3151,10 @@ async fn a_setup_written_route_runs_a_spend_limit_and_the_untariffed_default_nam
             |bundle_root| {
                 plant_hard_budget_mock_provider(bundle_root, &mock_url, &fixture.publisher)
             },
-        )
+        )?;
+        // The operator holds a key for the shipped default, so the only
+        // thing standing between `fast` and its provider is the spend rule.
+        plant_vault_with_zen_key(state_path)
     };
     let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
