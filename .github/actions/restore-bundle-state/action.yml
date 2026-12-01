@@ -13,6 +13,10 @@ inputs:
   github-token:
     description: Token that can read this repository's Actions runs and artifacts.
     required: true
+  bundle-set:
+    description: Bundle set a refresh populates (one of the sets scripts/pkg/bundle-sets.sh names).
+    required: false
+    default: development
 runs:
   using: composite
   steps:
@@ -30,4 +34,5 @@ runs:
       shell: bash
       env:
         GATE_BUNDLE_TARGET_DIR: ${{ runner.temp }}/ryeos-bundle-target
-      run: ./scripts/gate.sh --refresh-bundles --no-tests
+        BUNDLE_SET: ${{ inputs.bundle-set }}
+      run: ./scripts/gate.sh --refresh-bundles --no-tests --bundle-set "$BUNDLE_SET"
