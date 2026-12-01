@@ -782,9 +782,6 @@ pub fn declaring_authority(
     }
 }
 
-/// Fields of an executor runtime that declare owned content.
-const RUNTIME_CONTENT_KEYS: [&str; 2] = ["external_content", "external_product_slots"];
-
 /// Declaring authority for an executor runtime. Only a runtime supplied by a
 /// signed bundle may declare content or product slots; a project or node
 /// runtime has no such authority, whatever its kind contract allows.
