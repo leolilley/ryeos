@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T09:25:26Z:336937d7553c4861d440409e475291ded1ecd93eee1ef35c5346ee481e0fc871:r3zVq/ZmaYvsMV2ps6BqSWpU46Bgl6UCuhx/B28oFVEt7IlKqASOVyn+nGbjICs2gWhffILYjBmxfgwJGD8FCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T11:37:23Z:c6d9190be373a1003e9f45d57fa1c334400342bd89fb802d880ac36a2cdc0d0f:55aKEwGsISz/iWRwopf98IPxZ3jAgkOHSsxnCi+P1vuMeYhvSGl3sHlV1dr1JIAuVFA9QCAUieSaKsfUY84XDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -618,6 +618,23 @@ account by one debit, so the new epoch's debit sequence skips two numbers and
 never reuses one. The report says `from_account_record`.
 When both files are torn, or the policy forbids re-issuance, nothing renews
 the node and the refusal says to hold it stopped.
+
+### `ryeos node bundle-release abandon-record`
+
+`ryeos node bundle-release abandon-record <operation id or path> --reason "..."`
+applies the signed local-operator-only offline operation
+`node.bundle-release.abandon-record` on a stopped node. A bundle release run
+and each of its steps write an operation record under
+`.ryeos/state/bundle-release/operations`. GC keeps every object or blob a record
+names until its run reaches a terminal state, so a run that never ends holds
+its objects. A record GC cannot read or parse stops every GC pass with
+`bundle_release_record_unreadable` (HTTP 409) until it is abandoned. The verb
+moves the record to `.ryeos/state/bundle-release/abandoned`. The record is kept
+and never deleted, and works on a record that cannot be parsed. It prints which
+objects the record named that are no longer rooted and may be collected by the
+next GC. A rerun after the move reports the record as already abandoned. The
+doctor row `bundle_release_records` gives the record count, the rooted
+objects, blobs and bytes, and names each unreadable record with this command.
 
 ### `ryeos node reset execution-history`
 

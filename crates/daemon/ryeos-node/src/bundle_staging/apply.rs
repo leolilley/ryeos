@@ -616,33 +616,15 @@ mod tests {
         // A directory with no record.
         let bare = "b".repeat(64);
         std::fs::create_dir(area.root().join(&bare)).unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(
-                area.root().join(&bare),
-                std::fs::Permissions::from_mode(0o700),
-            )
-            .unwrap();
-        }
+        lillux::tree_entry::test_support::set_mode(&area.root().join(&bare), 0o700).unwrap();
         assert_eq!(code(&bare, &node), ApplyRefusalCode::StageNotFound);
         // A wider directory.
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(
-                area.root().join(&digest),
-                std::fs::Permissions::from_mode(0o750),
-            )
-            .unwrap();
-            assert_eq!(
-                code(&digest, &node),
-                ApplyRefusalCode::StageRecordUnverified
-            );
-            std::fs::set_permissions(
-                area.root().join(&digest),
-                std::fs::Permissions::from_mode(0o700),
-            )
-            .unwrap();
-        }
+        lillux::tree_entry::test_support::set_mode(&area.root().join(&digest), 0o750).unwrap();
+        assert_eq!(
+            code(&digest, &node),
+            ApplyRefusalCode::StageRecordUnverified
+        );
+        lillux::tree_entry::test_support::set_mode(&area.root().join(&digest), 0o700).unwrap();
         // An edited evidence file.
         std::fs::write(area.root().join(&digest).join("note.json"), b"{ }").unwrap();
         assert_eq!(
