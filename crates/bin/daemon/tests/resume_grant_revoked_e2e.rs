@@ -40,7 +40,7 @@ fn plant_recorded_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -83,7 +83,7 @@ fn register_recorded_mock_provider_bundle(
 }
 
 fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -234,7 +234,7 @@ async fn await_root_thread(
 }
 
 fn plant_directive(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let path = root.join(".ai/directives/test/liveroot.md");
+    let path = root.join(".ryeos/directives/test/liveroot.md");
     std::fs::create_dir_all(path.parent().expect("directive parent"))?;
     let body = r#"---
 name: liveroot
