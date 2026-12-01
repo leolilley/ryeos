@@ -21,7 +21,7 @@ use crate::seat_auth::SeatCaller;
 /// The reader a seat reads threads as: its key, the project its binding
 /// sealed at mint, and whether the read comes from a project-authored source.
 /// A seat whose project authority no longer validates reads nothing.
-fn thread_reader(caller: &SeatCaller) -> Result<ThreadReader, HandlerError> {
+pub(crate) fn thread_reader(caller: &SeatCaller) -> Result<ThreadReader, HandlerError> {
     Ok(match caller {
         SeatCaller::Attachment(attachment) => {
             let bound_to_checkout = crate::seat_auth::attachment_project_query_identity(attachment)

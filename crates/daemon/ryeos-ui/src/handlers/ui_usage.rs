@@ -135,7 +135,7 @@ pub async fn handle_usage(
     let (subjects, observed, scanned) =
         super::ui_node::observe_authorized_subjects(&ctx, &state, &caller)?;
     let partial = observed == super::ui_node::MAX_ACTIVITY_THREADS
-        || scanned == super::ui_threads::MAX_THREAD_LIST_CANDIDATES_SCANNED;
+        || scanned == ryeos_app::thread_list_read::MAX_THREAD_LIST_CANDIDATES_SCANNED;
 
     // One row per chain, labelled by the chain root thread when observed and
     // otherwise by the most recently updated observed thread of that chain.

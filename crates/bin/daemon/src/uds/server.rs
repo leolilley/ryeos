@@ -2739,6 +2739,7 @@ mod tests {
                         supports_continuation: true,
                         supports_operator_followup: false,
                         retirement_fence: false,
+                        listing: Default::default(),
                     },
                 )
                 .with_test_profile(
@@ -2749,6 +2750,7 @@ mod tests {
                         supports_continuation: true,
                         supports_operator_followup: true,
                         retirement_fence: false,
+                        listing: Default::default(),
                     },
                 ),
         );

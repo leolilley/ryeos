@@ -247,6 +247,20 @@ impl UiBrowserSessionPolicy {
         }
         Ok(())
     }
+
+    /// Refuse a seat kind that no installed kind profile declares
+    /// `exact_id_only`, so a seat is never listed beside the threads it
+    /// presents. As with the fence, the composition that holds the installed
+    /// profiles checks them together before minting a seat.
+    pub fn require_exact_id_only_seat_kind(&self, exact_id_only: &[String]) -> anyhow::Result<()> {
+        if !exact_id_only.contains(&self.seat.kind) {
+            bail!(
+                "UI browser-session seat.kind `{}` names no kind profile whose listing is exact_id_only",
+                self.seat.kind
+            );
+        }
+        Ok(())
+    }
 }
 
 fn validate_public_origin(origin: &str) -> anyhow::Result<()> {
@@ -670,6 +684,24 @@ mod tests {
                 format!("{error:#}").contains("retirement fence"),
                 "{error:#}"
             );
+        }
+    }
+
+    #[test]
+    fn the_seat_kind_must_name_an_exact_id_only_kind_profile() {
+        let parsed = UiBrowserSessionPolicySection
+            .parse(&context(), &current_body())
+            .unwrap();
+        let policy = parsed
+            .as_any()
+            .downcast_ref::<UiBrowserSessionPolicy>()
+            .unwrap();
+        policy
+            .require_exact_id_only_seat_kind(&["seat_session".to_owned()])
+            .unwrap();
+        for other in [Vec::new(), vec!["directive".to_owned()]] {
+            let error = policy.require_exact_id_only_seat_kind(&other).unwrap_err();
+            assert!(format!("{error:#}").contains("exact_id_only"), "{error:#}");
         }
     }
 

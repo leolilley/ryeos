@@ -597,8 +597,10 @@ pub struct ThreadListFilter {
     /// Exclude threads whose kind is exactly one of these names. Applied in
     /// SQL before ordering and limit.
     pub exclude_kinds: Vec<String>,
-    /// Exact local project scope. Unattributed rows do not match.
-    pub project_root: Option<PathBuf>,
+    /// Exact local project scope: rows whose project root is one of these
+    /// checkouts. `Some` of an empty list matches no row; unattributed rows
+    /// never match. `None` leaves the scope open.
+    pub project_roots: Option<Vec<PathBuf>>,
 }
 
 pub fn list_threads_sorted(
@@ -735,13 +737,22 @@ fn list_threads_query_after(
             conditions.push("kind != ?".into());
             params.push(kind);
         }
-        let project_root = filter
-            .project_root
-            .as_ref()
-            .map(|path| path.to_string_lossy().into_owned());
-        if let Some(project_root) = &project_root {
-            conditions.push("project_root = ?".into());
-            params.push(project_root);
+        let project_roots = filter.project_roots.as_ref().map(|roots| {
+            roots
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        });
+        if let Some(project_roots) = &project_roots {
+            if project_roots.is_empty() {
+                conditions.push("0".into());
+            } else {
+                let marks = vec!["?"; project_roots.len()].join(", ");
+                conditions.push(format!("project_root IN ({marks})"));
+                for root in project_roots {
+                    params.push(root);
+                }
+            }
         }
         let cursor_rank = after.map(|cursor| i64::from(cursor.watch_terminal));
         if let Some(cursor) = after {

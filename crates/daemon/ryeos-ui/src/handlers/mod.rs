@@ -59,7 +59,6 @@ pub const ALL: &[ServiceDescriptor] = &[
     ui_dimension::DESCRIPTOR,
     ui_items::ITEMS_LIST_DESCRIPTOR,
     ui_items::ITEM_INSPECT_DESCRIPTOR,
-    ui_threads::DESCRIPTOR,
     ui_threads::INSPECT_DESCRIPTOR,
     ui_work::DESCRIPTOR,
     ui_work::ATTENTION_DESCRIPTOR,

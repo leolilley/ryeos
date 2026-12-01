@@ -27,6 +27,10 @@ pub struct ThreadKindProfile {
     /// profile; the registry never names a kind.
     #[serde(default)]
     pub retirement_fence: bool,
+    /// Whether threads of this kind appear in listings, as the kind's signed
+    /// profile declares. Listing data, never authorisation.
+    #[serde(default)]
+    pub listing: ryeos_engine::kind_registry::ThreadListing,
 }
 
 impl From<&ThreadProfileDecl> for ThreadKindProfile {
@@ -37,6 +41,7 @@ impl From<&ThreadProfileDecl> for ThreadKindProfile {
             supports_continuation: tp.supports_continuation,
             supports_operator_followup: tp.supports_operator_followup,
             retirement_fence: tp.retirement_fence,
+            listing: tp.listing,
         }
     }
 }
@@ -129,8 +134,25 @@ impl KindProfileRegistry {
                 supports_continuation: false,
                 supports_operator_followup: false,
                 retirement_fence: false,
+                listing: Default::default(),
             },
         );
+    }
+
+    /// The thread kinds whose signed profile declares `exact_id_only`: left
+    /// out of listings, read by exact id. Sorted, so a listing's filter is
+    /// stable.
+    pub fn exact_id_only_kinds(&self) -> Vec<String> {
+        let mut kinds = self
+            .profiles
+            .iter()
+            .filter(|(_, profile)| {
+                profile.listing == ryeos_engine::kind_registry::ThreadListing::ExactIdOnly
+            })
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
+        kinds.sort();
+        kinds
     }
 
     /// Get profile for a thread kind. Returns None if unknown.
@@ -222,6 +244,7 @@ mod tests {
             supports_continuation: false,
             supports_operator_followup: false,
             retirement_fence: true,
+            listing: Default::default(),
         };
         let profile = ThreadKindProfile::from(&decl);
         assert!(profile.root_executable);
@@ -241,6 +264,7 @@ mod tests {
                 supports_continuation: true,
                 supports_operator_followup: false,
                 retirement_fence: false,
+                listing: Default::default(),
             },
         );
         let profile = reg.get("graph_run").expect("synthetic graph profile");
@@ -250,6 +274,25 @@ mod tests {
         assert!(!profile.supports_operator_followup);
     }
 
+    #[test]
+    fn exact_id_only_kinds_are_those_whose_profile_declares_it() {
+        let mut listed_by_id = fenced_profile();
+        listed_by_id.listing = ryeos_engine::kind_registry::ThreadListing::ExactIdOnly;
+        let reg = KindProfileRegistry::build(None)
+            .with_test_profile("report_digest", listed_by_id.clone())
+            .with_test_profile("audit_mirror", listed_by_id)
+            .with_test_profile("fenced_kind", fenced_profile());
+        assert_eq!(
+            reg.exact_id_only_kinds(),
+            ["audit_mirror".to_owned(), "report_digest".to_owned()]
+        );
+        assert!(
+            KindProfileRegistry::build(None)
+                .exact_id_only_kinds()
+                .is_empty()
+        );
+    }
+
     fn fenced_profile() -> ThreadKindProfile {
         ThreadKindProfile {
             root_executable: false,
@@ -257,6 +300,7 @@ mod tests {
             supports_continuation: false,
             supports_operator_followup: false,
             retirement_fence: true,
+            listing: Default::default(),
         }
     }
 

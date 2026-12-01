@@ -55,7 +55,7 @@ impl StateStore {
         }
         let filter = queries::ThreadListFilter {
             principal: Some(owner_principal.to_owned()),
-            project_root: project_root.map(std::path::Path::to_path_buf),
+            project_roots: project_root.map(|root| vec![root.to_path_buf()]),
             ..Default::default()
         };
         let heads =

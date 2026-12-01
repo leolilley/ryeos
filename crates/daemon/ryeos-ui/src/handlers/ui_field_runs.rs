@@ -18,9 +18,10 @@ use ryeos_executor::executor::ServiceAvailability;
 use super::ui_field::{
     FieldEvidenceRef, FieldFactEntity, FieldFactRelation, FieldFactSubject, FieldFactsBuilder,
 };
-use super::ui_threads::{
+use super::ui_threads::fold_inspection_facet_event;
+use ryeos_app::thread_list_read::{
     MAX_THREAD_LIST_CANDIDATES_SCANNED, collect_authorized_thread_items,
-    fold_inspection_facet_event, listed_thread_matches_signed_subject,
+    listed_thread_matches_signed_subject,
 };
 
 const SERVICE_REF: &str = "service:ui/ryeos-ui/field/runs";
@@ -112,14 +113,15 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
         exclude_item_prefixes: Vec::new(),
         // A seat is the UI's own session thread, not a run.
         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(&state)?],
-        project_root: None,
+        project_roots: None,
     };
     // The projection is a bounded locator, not authority. Check each raw
     // candidate's signed subject before display enrichment or graph/facet
     // lookups; foreign first pages must not crowd out admitted project runs.
-    let (authorized, scanned) = collect_authorized_thread_items(
+    let walk = collect_authorized_thread_items(
         MAX_SCAN,
         ThreadSort::Newest,
+        None,
         |page_limit, cursor| {
             state.state_store.list_threads_candidate_page(
                 page_limit,
@@ -145,6 +147,7 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
             Ok(true)
         },
     )?;
+    let (authorized, scanned) = (walk.items, walk.scanned);
     let rows = state.threads.display_verified_thread_list_items(authorized);
     let authorized_row_count = rows.len();
     let project_subject = project_subject_identity(project_root.as_deref());

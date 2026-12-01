@@ -981,6 +981,17 @@ fn default_meta_output_derived() -> String {
     "rendered_contexts_meta".to_string()
 }
 
+/// Whether a thread kind's threads appear in listings.
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadListing {
+    /// Listed like any thread, then judged row by row.
+    #[default]
+    Listed,
+    /// Left out of listings; read by exact id.
+    ExactIdOnly,
+}
+
 /// Thread-profile declaration inside a kind schema's `execution` block.
 ///
 /// Defines the thread kind name used in thread records AND the lifecycle
@@ -1015,6 +1026,12 @@ pub struct ThreadProfileDecl {
     /// `false`; only a kind that declares it is fenced.
     #[serde(default)]
     pub retirement_fence: bool,
+    /// Whether threads of this kind appear in listings. Defaults to
+    /// `listed`; a kind that declares `exact_id_only` is left out of every
+    /// listing and stays readable by its exact id. Listing data only: no
+    /// read is refused because of it.
+    #[serde(default)]
+    pub listing: ThreadListing,
 }
 
 fn default_true() -> bool {
