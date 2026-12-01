@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T02:54:30Z:aaf6649ad35ee6e47f326bbcff95b763c8709e33bc1f93aa77cf725a554578dd:A9YeKNFeXPI8zTfmGhhSw+sRIpTF/8UfeHRVFPD4be6P7cmAMoItA2aOJROTHBE6rtf6v4/XNmclS63ihYxVCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T03:06:24Z:cc750a913bd887b4aedfc14bce22c373a304eda03f3902d19fdf6371a48f61df:QC3Xlp4+h2LQJhUsWpDBJx8HqmCJ9AM1nEdSMcQvCBQQ+VmNOhfiMV2Px6wGKjCYrgAy7LizfDOVm/vZr0SKDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: codex
 tags: [codex, hosted-execution, structured-session, credentials, acceptance]
@@ -385,7 +385,10 @@ configured-operator forwarding route to inspect profiles on a remote node.
    (network context, exec-policy or network-policy amendment, grant root) and
    carries its reviewable fields, and only on a node whose approval ceiling
    allows the class for the run's recorded host class, with that run's
-   recorded isolation `enforce`. Permission requests stay deny-only. Accepting
+   recorded isolation `enforce`. A file change is accepted only naming the
+   digest of the newest patch delivered for its item
+   (`item.file_change_patch_updated`, whose payload carries the changes up to
+   256 KiB); before any patch is delivered it can only be declined. Permission requests stay deny-only. Accepting
    an upstream sandbox-escalation request could widen the immutable permission
    ceiling and is therefore never admitted.
 8. Complete work, validate the frozen candidate, then publish or discard.

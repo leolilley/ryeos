@@ -6347,6 +6347,8 @@ async fn approvals(
             ) {
                 public["accept_allowed"] = Value::Bool(false);
             }
+            let review =
+                ryeos_app::dedicated_session_service::approval_review_projection(&state, &approval);
             Ok(json!({
                 "chain_root_id":session.chain_root_id.clone(),
                 "placement_thread_id":approval.placement_thread_id,
@@ -6354,6 +6356,9 @@ async fn approvals(
                 "worker_boot_epoch":approval.worker_boot_epoch,
                 "request_digest":approval.request_digest,
                 "option_set_digest":approval.option_set_digest,
+                "review_required":review["review_required"],
+                "review_digest":review["review_digest"],
+                "review_event":review["review_event"],
                 "replies":approval.replies,
                 "operation_class":approval.operation_class,
                 "requested_authority":public,
@@ -6997,6 +7002,27 @@ pub fn accept_refusal_error(
                 "isolation_mode": isolation_mode,
             }),
         },
+        ryeos_app::dedicated_session_service::AcceptRefusal::ReviewContentNotDelivered => {
+            HandlerError::Structured {
+                code: "approval_review_content_not_delivered".to_owned(),
+                status: 403,
+                body: json!({
+                    "code": "approval_review_content_not_delivered",
+                    "error": "the content this request asks to accept has not been delivered for review, so it cannot be accepted; decline it, or wait for the content",
+                }),
+            }
+        }
+        ryeos_app::dedicated_session_service::AcceptRefusal::ReviewContentMismatch {
+            review_digest,
+        } => HandlerError::Structured {
+            code: "approval_review_content_mismatch".to_owned(),
+            status: 409,
+            body: json!({
+                "code": "approval_review_content_mismatch",
+                "error": "the accept does not name the newest content delivered for this request; review it again and decide",
+                "review_digest": review_digest,
+            }),
+        },
         ryeos_app::dedicated_session_service::AcceptRefusal::UnmeasuredPlacement => {
             HandlerError::Structured {
                 code: "approval_accept_refused_unmeasured_placement".to_owned(),
@@ -7067,6 +7093,7 @@ pub fn approval_decision_control(
     approval: &ryeos_app::runtime_db::DedicatedSessionApprovalRecord,
     accept: bool,
     reservation_token: &str,
+    review_digest: Option<&str>,
 ) -> Result<Value, HandlerError> {
     let request_id = approval
         .requested_authority
@@ -7087,7 +7114,52 @@ pub fn approval_decision_control(
         "reply_digest":chosen.reply_digest,
         "worker_option_label":chosen.worker_option_label,
         "worker_option_scope":chosen.worker_option_scope,
+        "review_digest":review_digest,
     }))
+}
+
+/// The review digest a decision binds. A request whose rule declares no
+/// separately delivered content takes none. An accept of one whose rule does
+/// must name the digest of the newest content delivered for its item in this
+/// session; a decline binds none and needs none, so it works whether or not
+/// the content was delivered.
+pub fn resolve_review_digest(
+    state: &AppState,
+    capsule_hash: &str,
+    approval: &ryeos_app::runtime_db::DedicatedSessionApprovalRecord,
+    accept: bool,
+    named_review_digest: Option<&str>,
+) -> Result<Option<String>, HandlerError> {
+    let review = ryeos_app::dedicated_session_service::approval_review_content(
+        state,
+        &approval.placement_thread_id,
+        capsule_hash,
+        approval.worker_boot_epoch,
+        &approval.requested_authority,
+    )
+    .map_err(internal)?;
+    if review == ryeos_app::dedicated_session_service::ApprovalReviewContent::NotRequired {
+        if named_review_digest.is_some() {
+            return Err(HandlerError::Structured {
+                code: "approval_review_digest_not_admitted".to_owned(),
+                status: 400,
+                body: json!({
+                    "code": "approval_review_digest_not_admitted",
+                    "error": "this request carries everything reviewable itself; a decision on it names no review digest",
+                }),
+            });
+        }
+        return Ok(None);
+    }
+    if !accept {
+        return Ok(None);
+    }
+    if let Some(refusal) =
+        ryeos_app::dedicated_session_service::review_content_refusal(&review, named_review_digest)
+    {
+        return Err(accept_refusal_error(refusal));
+    }
+    Ok(review.review_digest().map(str::to_owned))
 }
 
 /// The `hosted_approval.decision_reserved` payload for a retained decision
@@ -7127,6 +7199,7 @@ pub fn decision_reserved_fact_payload(
         "reply_digest":field("reply_digest")?,
         "worker_option_label":field("worker_option_label")?,
         "worker_option_scope":field("worker_option_scope")?,
+        "review_digest":decision.get("review_digest").cloned().unwrap_or(Value::Null),
     }))
 }
 
@@ -7139,6 +7212,11 @@ pub struct ApprovalResolveRequest {
     /// The digest of the worker's fixed replies the decider was shown, as the
     /// approval's request fact records it.
     option_set_digest: String,
+    /// The digest of the reviewable content the decider was shown, for a
+    /// request whose rule delivers that content separately. Required to
+    /// accept such a request, refused on any other.
+    #[serde(default)]
+    review_digest: Option<String>,
     accept: bool,
 }
 
@@ -7205,13 +7283,25 @@ async fn resolve_approval(
     {
         return Err(accept_refusal_error(refusal));
     }
+    let review_digest = resolve_review_digest(
+        &state,
+        &session.admitted_capsule_hash,
+        &approval,
+        req.accept,
+        req.review_digest.as_deref(),
+    )?;
     let request_id = approval
         .requested_authority
         .get("request_id")
         .cloned()
         .ok_or_else(|| internal("pending approval has no upstream request id"))?;
     let reservation_token = ryeos_app::thread_lifecycle::new_thread_id();
-    let decision = approval_decision_control(&approval, req.accept, &reservation_token)?;
+    let decision = approval_decision_control(
+        &approval,
+        req.accept,
+        &reservation_token,
+        review_digest.as_deref(),
+    )?;
     let decision_digest =
         ryeos_state::objects::canonical_value_digest(&decision).map_err(internal)?;
     state

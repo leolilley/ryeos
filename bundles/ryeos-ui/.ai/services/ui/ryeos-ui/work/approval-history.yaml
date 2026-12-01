@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T01:07:40Z:b5e51fea93fb0596fb82da9d69e04117854abaa1e9dadd666c8ba212912e0516:1PzpWV2s0Qa+/Gs3+Be8+LQ7/p192yjR6dGqLJIrtjEuRo/Frf+kzu+wJgAZVCzQiZJy0NoE7LdSDr9ZO4ErCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T03:06:24Z:c0dc9f7042adc4d6ff74bda387c540f1af867ed660aa6732b90bedcc79511704:SlAg3k9ZnzQfJnDFC/PTRT2Njf4sLukRzgOmmNqkx0a7mkirhPSkrRgRQDIeX26MwNx3Ue3iUH2Vp4KSX7N9BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/work/approval-history
 version: "1.0.0"
@@ -22,6 +22,7 @@ disclosure:
     - /history/*/operation_class
     - /history/*/state
     - /history/*/decision
+    - /history/*/review_digest
     - /history/*/created_at_ms
     - /history/*/resolved_at_ms
     - /history/*/delivery_settled_at_ms

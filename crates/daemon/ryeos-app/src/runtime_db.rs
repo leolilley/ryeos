@@ -8723,6 +8723,9 @@ pub struct DedicatedSessionApprovalHistory {
     pub option_set_digest: String,
     pub state: String,
     pub decision: Option<String>,
+    /// The digest of the reviewable content an accept bound, when the
+    /// request's rule delivered its content separately.
+    pub review_digest: Option<String>,
     pub decision_principal: Option<String>,
     pub created_at_ms: i64,
     pub resolved_at_ms: Option<i64>,
@@ -14246,16 +14249,19 @@ impl RuntimeDb {
             )?;
             rows.map(|row| {
                 let row = row?;
-                let decision = row
+                let decision_object = row
                     .9
                     .map(|value| serde_json::from_str::<Value>(&value))
-                    .transpose()?
-                    .and_then(|value| {
-                        value
-                            .get("decision")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                    });
+                    .transpose()?;
+                let decision_text = |key: &str| {
+                    decision_object
+                        .as_ref()
+                        .and_then(|value| value.get(key))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                };
+                let decision = decision_text("decision");
+                let review_digest = decision_text("review_digest");
                 Ok(DedicatedSessionApprovalHistory {
                     chain_root_id: row.0,
                     placement_thread_id: row.1,
@@ -14268,6 +14274,7 @@ impl RuntimeDb {
                     state: row.7,
                     decision_principal: row.8,
                     decision,
+                    review_digest,
                     created_at_ms: row.10,
                     resolved_at_ms: row.11,
                     delivery_settled_at_ms: row.12,

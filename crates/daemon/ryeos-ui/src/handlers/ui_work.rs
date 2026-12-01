@@ -335,6 +335,7 @@ pub async fn handle_approval_history(
                 "requested_authority":public,
                 "state":entry.state,
                 "decision":entry.decision,
+                "review_digest":entry.review_digest,
                 "decision_principal":entry.decision_principal,
                 "created_at_ms":entry.created_at_ms,
                 "resolved_at_ms":entry.resolved_at_ms,

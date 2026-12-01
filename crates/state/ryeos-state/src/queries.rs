@@ -2057,6 +2057,39 @@ pub fn latest_thread_event_by_type(
     })
 }
 
+/// Events of one exact type on a thread, newest first, and only those before
+/// `before_thread_seq` when it is given. Callers page through a thread's
+/// events of a type with it, newest first.
+pub fn thread_events_of_type_newest_first(
+    db: &ProjectionDb,
+    thread_id: &str,
+    event_type: &str,
+    before_thread_seq: Option<i64>,
+    limit: usize,
+) -> anyhow::Result<Vec<EventRow>> {
+    db.with_sql(|connection| {
+        let mut stmt = connection
+            .prepare(
+                "SELECT event_id, event_hash, chain_root_id, chain_seq, thread_id, thread_seq, \
+                        event_type, durability, ts, prev_chain_event_hash, \
+                        prev_thread_event_hash, payload \
+                 FROM events \
+                 WHERE thread_id = ?1 AND event_type = ?2 \
+                   AND (?3 IS NULL OR thread_seq < ?3) \
+                 ORDER BY thread_seq DESC LIMIT ?4",
+            )
+            .context("prepare thread events of type newest first")?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![thread_id, event_type, before_thread_seq, limit as i64],
+                EventRow::from_row,
+            )
+            .context("query thread events of type newest first")?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("read thread events of type newest first")
+    })
+}
+
 pub fn latest_thread_event_by_type_prefix(
     db: &ProjectionDb,
     thread_id: &str,

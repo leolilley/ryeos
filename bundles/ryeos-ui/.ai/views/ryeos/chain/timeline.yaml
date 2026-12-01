@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T01:07:40Z:903db5e380a969bf814d0e4b1e861466039c08ffdbe14cb7ea6ab6d97c429985:yvuEZCCb+t07QC0s5S7+AbIoJV58Eo1QNlpaj1KAbxkpIIh5VKpU31fHk5MFam8h7Krcc2O8HXsg3A23RelgDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T03:06:24Z:4fb7f9d5ce8b5afcb481f143f2a02f709a1f930ad23f49ab5c4800e65b7d8758:Y0TW3Xzj5wwz/+j36xDhnb/lAvTslVuvpSgGUFACdBm4oXxBf+ffHCIpoETmd+hb58YMH9upSq+cUmUj6wqqAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: chain-timeline
 title: Execution Tree
 version: "1.0.0"
@@ -68,6 +68,7 @@ affordances:
         approval_id: "{record.approval_id}"
         request_digest: "{record.request_digest}"
         option_set_digest: "{record.option_set_digest}"
+        review_digest: "{record.review_digest}"
         accept: true
       notice: Approval accepted
   - id: decline
@@ -85,6 +86,7 @@ affordances:
         approval_id: "{record.approval_id}"
         request_digest: "{record.request_digest}"
         option_set_digest: "{record.option_set_digest}"
+        review_digest: "{record.review_digest}"
         accept: false
       notice: Approval declined
 refresh:

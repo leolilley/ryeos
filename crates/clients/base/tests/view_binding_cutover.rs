@@ -529,6 +529,10 @@ fn review_pending_gates_decisions_on_the_item_actions_map() {
         invoke["args"]["option_set_digest"],
         "{record.detail.option_set_digest}"
     );
+    assert_eq!(
+        invoke["args"]["review_digest"],
+        "{record.detail.review_digest}"
+    );
 }
 
 fn view_yaml(origin: &str) -> Value {

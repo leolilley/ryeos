@@ -774,6 +774,7 @@ pub fn compile(
         }
     }
     let mut notification_methods = BTreeSet::new();
+    let mut durable_event_types = BTreeSet::new();
     let mut result_notifications = 0usize;
     for item in bounded_array(object, "notifications", 0, 256)? {
         let item = item
@@ -808,6 +809,9 @@ pub fn compile(
             bail!("structured-session ends_unstarted_turn must be a boolean");
         }
         validate_identifier(value_string(item, "event_type")?)?;
+        if item.get("durable").and_then(Value::as_bool) == Some(true) {
+            durable_event_types.insert(value_string(item, "event_type")?.to_owned());
+        }
         if item.get("durable").and_then(Value::as_bool).is_none()
             || item
                 .get("ceremony_clear")
@@ -960,8 +964,12 @@ pub fn compile(
                 "required_review_fields",
                 "reply_http_path",
                 "grant_pointers",
+                "review_content",
             ],
         )?;
+        if let Some(review) = item.get("review_content") {
+            validate_review_content(review, &durable_event_types)?;
+        }
         match (http_transport, item.get("reply_http_path")) {
             (true, Some(reply)) => validate_http_path(
                 reply.as_str().ok_or_else(|| {
@@ -1754,6 +1762,40 @@ fn grants_nothing(value: Option<&Value>) -> bool {
     }
 }
 
+/// A rule's `review_content` names where the content a person reviews before
+/// accepting its request is delivered: the newest durable event of
+/// `event_type` whose payload names, at `event_item_pointer`, the item the
+/// request names at `item_pointer`; the content is at `content_pointer` in
+/// that payload. The event type must be one a durable notification of the
+/// same profile emits.
+fn validate_review_content(review: &Value, durable_event_types: &BTreeSet<String>) -> Result<()> {
+    let review = review
+        .as_object()
+        .ok_or_else(|| anyhow!("structured-session review content must be an object"))?;
+    require_keys(
+        review,
+        &[
+            "event_type",
+            "item_pointer",
+            "event_item_pointer",
+            "content_pointer",
+        ],
+        &[],
+    )?;
+    let event_type = value_string(review, "event_type")?;
+    validate_identifier(event_type)?;
+    if !durable_event_types.contains(event_type) {
+        bail!(
+            "structured-session review content names event type `{event_type}`, which no \
+             durable notification of the profile emits"
+        );
+    }
+    for key in ["item_pointer", "event_item_pointer", "content_pointer"] {
+        validate_pointer(value_string(review, key)?)?;
+    }
+    Ok(())
+}
+
 /// A rule may declare an option that reaches the turn only when no reply of it
 /// can grant anything: the rule is deny-only, declares where grants live, and
 /// each of its replies is a literal that is empty at every grant pointer.
@@ -2458,6 +2500,16 @@ fn validate_template(value: Option<&Value>, depth: usize, nodes: &mut usize) -> 
         "digest" => {
             require_keys(object, &["op", "pointer"], &[])?;
             validate_template_pointer(value_string(object, "pointer")?)?;
+        }
+        "bounded" => {
+            require_keys(object, &["op", "pointer", "max_bytes"], &[])?;
+            validate_template_pointer(value_string(object, "pointer")?)?;
+            if object["max_bytes"]
+                .as_u64()
+                .is_none_or(|limit| limit == 0 || limit > 1024 * 1024)
+            {
+                bail!("structured-session bounded value byte bound is invalid");
+            }
         }
         "json_string" => {
             require_keys(object, &["op", "pointer", "max_bytes"], &[])?;
@@ -3806,6 +3858,98 @@ mod tests {
             let mut refused = profile.clone();
             refused["server_requests"][0]["responses"]["accept"][field] = value;
             assert!(compile(&serde_json::to_vec(&refused).unwrap(), &schemas()).is_err());
+        }
+    }
+
+    /// A server-request rule may name where its reviewable content is
+    /// delivered only as a durable event type of its own profile, through
+    /// JSON pointers, with no other field.
+    #[test]
+    fn review_content_is_admitted_only_for_a_durable_event_of_the_profile() {
+        let durable = BTreeSet::from(["item.patch_updated".to_owned()]);
+        let review = json!({
+            "event_type":"item.patch_updated",
+            "item_pointer":"/message/params/itemId",
+            "event_item_pointer":"/item_id",
+            "content_pointer":"/changes",
+        });
+        validate_review_content(&review, &durable).unwrap();
+        assert!(validate_review_content(&review, &BTreeSet::new()).is_err());
+        for (key, value) in [
+            ("content_pointer", json!("changes")),
+            ("item_pointer", json!(7)),
+            ("extra", json!(true)),
+        ] {
+            let mut refused = review.clone();
+            refused[key] = value;
+            assert!(
+                validate_review_content(&refused, &durable).is_err(),
+                "{key} was admitted"
+            );
+        }
+        let mut missing = review.clone();
+        missing
+            .as_object_mut()
+            .unwrap()
+            .remove("event_item_pointer");
+        assert!(validate_review_content(&missing, &durable).is_err());
+
+        // The compiler applies it: a rule reviewing an event type no
+        // notification of the profile emits is refused.
+        let mut profile: Value =
+            serde_json::from_slice(&fixture_profile("session.start", "session/start")).unwrap();
+        configure_http_profile(&mut profile);
+        let response = |decision: &str| {
+            json!({
+                "reply":{"op":"literal","value":{"decision":decision}},
+                "worker_option_label":decision,
+                "worker_option_scope":"once"
+            })
+        };
+        profile["server_requests"] = json!([{
+            "method":"permission.asked",
+            "schema":"schema/request.json",
+            "operation_class":"file_change",
+            "correlation":{
+                "upstream_session_pointer":"/message/params/sessionID",
+                "operation_pointer":"/message/params/permissionID"
+            },
+            "responses":{
+                "accept":response("accept"),
+                "decline":response("decline"),
+                "expire":response("decline")
+            },
+            "deny_only":false,
+            "permission_delta_fields":["/message/params/grant"],
+            "review_content":review,
+            "reply_http_path":"/permissions/{request_id}",
+            "display":{"op":"object","fields":{}}
+        }]);
+        let error = compile(&serde_json::to_vec(&profile).unwrap(), &schemas()).unwrap_err();
+        assert!(format!("{error:#}").contains("review content"), "{error:#}");
+    }
+
+    /// A bounded value template names a pointer and a positive byte bound.
+    #[test]
+    fn a_bounded_template_needs_a_pointer_and_a_bound() {
+        let mut nodes = 0;
+        validate_template(
+            Some(&json!({"op":"bounded","pointer":"/message/params/changes","max_bytes":262144})),
+            0,
+            &mut nodes,
+        )
+        .unwrap();
+        for refused in [
+            json!({"op":"bounded","pointer":"/message/params/changes"}),
+            json!({"op":"bounded","pointer":"/message/params/changes","max_bytes":0}),
+            json!({"op":"bounded","pointer":"/message/params/changes","max_bytes":2_000_000}),
+            json!({"op":"bounded","pointer":"changes","max_bytes":16}),
+        ] {
+            let mut nodes = 0;
+            assert!(
+                validate_template(Some(&refused), 0, &mut nodes).is_err(),
+                "{refused}"
+            );
         }
     }
 

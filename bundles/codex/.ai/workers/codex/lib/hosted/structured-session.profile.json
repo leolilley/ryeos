@@ -1148,6 +1148,11 @@
           "changes_digest": {
             "op": "digest",
             "pointer": "/message/params/changes"
+          },
+          "changes": {
+            "op": "bounded",
+            "pointer": "/message/params/changes",
+            "max_bytes": 262144
           }
         }
       },
@@ -1601,9 +1606,12 @@
       "permission_delta_fields": [
         "/message/params/grantRoot"
       ],
-      "required_review_fields": [
-        "/message/params/itemId"
-      ],
+      "review_content": {
+        "event_type": "item.file_change_patch_updated",
+        "item_pointer": "/message/params/itemId",
+        "event_item_pointer": "/item_id",
+        "content_pointer": "/changes"
+      },
       "display": {
         "op": "object",
         "fields": {

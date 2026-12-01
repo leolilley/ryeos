@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T01:07:40Z:adb55872dc27b587eea949d7a522d270279195d8575ba293beb1f1532a487969:Oj6XxXR36O9y8L/kdWqPBYqcg3xYTSnWIJhbTyaswSWg+qZ9zrsvzx7K7NSHvC9QQbXQdIfMZ8dcWodMralCCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T03:06:24Z:5d358cc9b2fdbdb1b03c74ebe9eabed8f313f61dc2cfc832149c40c5ea4233ac:r9eDMNtwzbG4rNiibcocnMgnEyT52Kw8IjHz9X+I03sXHHPDpxrtzxNTayMI4DsZKMEjBdq0xHIMB8HM2dU/Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: assistant-work-approvals
 title: Approvals
 version: "1.0.0"
@@ -25,6 +25,9 @@ projections:
       - worker_boot_epoch
       - request_digest
       - option_set_digest
+      - review_required
+      - review_digest
+      - review_event
       - operation_class
       - requested_authority
       - state
@@ -50,6 +53,7 @@ affordances:
         approval_id: "{record.approval_id}"
         request_digest: "{record.request_digest}"
         option_set_digest: "{record.option_set_digest}"
+        review_digest: "{record.review_digest}"
         accept: true
       notice: Approval accepted
   - id: decline
@@ -64,6 +68,7 @@ affordances:
         approval_id: "{record.approval_id}"
         request_digest: "{record.request_digest}"
         option_set_digest: "{record.option_set_digest}"
+        review_digest: "{record.review_digest}"
         accept: false
       notice: Approval declined
 

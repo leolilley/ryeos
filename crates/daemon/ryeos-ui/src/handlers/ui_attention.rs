@@ -399,7 +399,11 @@ fn collect_raised(
                             &entry.approval.operation_class,
                             &entry.approval.requested_authority,
                         );
-                    items.push(approval_item(source, &entry, profile_accept));
+                    let review = ryeos_app::dedicated_session_service::approval_review_projection(
+                        state,
+                        &entry.approval,
+                    );
+                    items.push(approval_item(source, &entry, profile_accept, &review));
                 }
                 fill_placement_projects(state, &mut items[from..])?;
             }
@@ -622,6 +626,7 @@ fn approval_item(
     source: &Source,
     entry: &DedicatedSessionApprovalProjection,
     profile_accept: bool,
+    review: &Value,
 ) -> Value {
     let approval = &entry.approval;
     let mut authority = ryeos_app::dedicated_session_service::public_approval_authority(
@@ -648,6 +653,9 @@ fn approval_item(
             "worker_boot_epoch": approval.worker_boot_epoch,
             "request_digest": approval.request_digest,
             "option_set_digest": approval.option_set_digest,
+            "review_required": review["review_required"],
+            "review_digest": review["review_digest"],
+            "review_event": review["review_event"],
             "operation_class": approval.operation_class,
             "requested_authority": authority,
         }),
@@ -804,6 +812,12 @@ mod tests {
         }
     }
 
+    /// The review projection of a request whose rule delivers nothing
+    /// separately.
+    fn no_review() -> Value {
+        json!({"review_required": false, "review_digest": null, "review_event": null})
+    }
+
     #[test]
     fn approval_item_carries_the_common_shape_and_eligibility() {
         let config = shipped_config();
@@ -811,6 +825,7 @@ mod tests {
             &source(&config, "approval"),
             &approval("pending", true),
             true,
+            &no_review(),
         );
         assert_eq!(value["schema_version"], ITEM_SCHEMA);
         assert_eq!(value["id"], "approval:A-1");
@@ -835,6 +850,7 @@ mod tests {
             &source(&config, "approval"),
             &approval("pending", false),
             true,
+            &no_review(),
         );
         assert_eq!(refused["actions"]["accept"], false);
         assert_eq!(refused["actions"]["decline"], true);
@@ -842,6 +858,7 @@ mod tests {
             &source(&config, "approval"),
             &approval("expired", true),
             true,
+            &no_review(),
         );
         assert_eq!(settled["actions"]["accept"], false);
         assert_eq!(settled["actions"]["decline"], false);
@@ -855,6 +872,7 @@ mod tests {
             &source(&config, "approval"),
             &approval("pending", true),
             false,
+            &no_review(),
         );
         assert_eq!(capped["actions"]["accept"], false);
         assert_eq!(capped["actions"]["decline"], true);
@@ -1221,6 +1239,7 @@ mod tests {
             &source(&config, "approval"),
             &approval("pending", true),
             true,
+            &no_review(),
         );
         assert_eq!(approval["project_root"], Value::Null);
         let candidate = candidate_item(
@@ -1283,16 +1302,19 @@ mod tests {
                 &source(&config, "approval"),
                 &approval("pending", true),
                 true,
+                &no_review(),
             ),
             approval_item(
                 &source(&config, "approval"),
                 &approval("pending", true),
                 true,
+                &no_review(),
             ),
             approval_item(
                 &source(&config, "approval"),
                 &approval("pending", true),
                 true,
+                &no_review(),
             ),
         ];
         items[0]["subject"]["thread_id"] = json!("T-place");
@@ -1326,6 +1348,7 @@ mod tests {
             &source(&config, "approval"),
             &approval("pending", true),
             true,
+            &no_review(),
         );
         approval["subject"]["thread_id"] = json!("T-place");
         let mut candidate = candidate_item(

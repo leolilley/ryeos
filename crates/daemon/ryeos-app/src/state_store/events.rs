@@ -907,6 +907,42 @@ impl StateStore {
         row.map(persisted_event_from_projection_row).transpose()
     }
 
+    /// The newest event of one exact type on a thread whose payload satisfies
+    /// `matches`, read newest first in bounded pages with the state lock
+    /// released between pages.
+    pub fn newest_thread_event_matching(
+        &self,
+        thread_id: &str,
+        event_type: &str,
+        matches: impl Fn(&Value) -> bool,
+    ) -> Result<Option<PersistedEventRecord>> {
+        const PAGE: usize = 64;
+        let mut before = None;
+        loop {
+            let rows = {
+                let g = self.lock()?;
+                queries::thread_events_of_type_newest_first(
+                    g.state_db.projection(),
+                    thread_id,
+                    event_type,
+                    before,
+                    PAGE,
+                )?
+            };
+            let exhausted = rows.len() < PAGE;
+            for row in rows {
+                before = Some(row.thread_seq);
+                let event = persisted_event_from_projection_row(row)?;
+                if matches(&event.payload) {
+                    return Ok(Some(event));
+                }
+            }
+            if exhausted {
+                return Ok(None);
+            }
+        }
+    }
+
     pub fn latest_thread_event_by_type_prefix(
         &self,
         thread_id: &str,

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T02:54:31Z:a753719082a124ceaf45de1f53eb70dd32b3f1a1c9e7a3cae38717ed726375e2:NWzuZ7h+ja1ymVIPIInK2OJOzTbboUMYWXBGmSMc6uvOrTByogTF5irGBTEawtfGFftUBFIS+ely251RRAFCDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T03:06:24Z:cec68ecfc6924ae3c0ecfec3dcc001a43fa91d3276a34ff3ebe89785ab2cc159:TDAmRsDC2dinSp+ZAgivww/0W9Euqek1k8I06goCUr8mje/aYLu5KNEg5rb5ZDFfeIdA0OAjug4Y1pbtQT+xDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/core/execution"
 name: "worker-hosted-execution"
@@ -938,6 +938,28 @@ shipped `standard` and `development` profiles allow `file_change` and
 nodes take no accept. The policy is read when the owner accepts, so tightening it
 applies to approvals already pending, and the approval lists and attention items
 offer accept only where every step allows it.
+
+A rule may also declare `review_content`: the request names an item at
+`item_pointer`, and the content a person reviews before accepting it is
+delivered separately, as the newest durable worker event of `event_type` whose
+payload names that item at `event_item_pointer`, the content being at
+`content_pointer`. The daemon reads that event from the session's own
+placement thread and worker boot, never another session's, and the digest of
+its content is the review digest. An accept of such a request must name it in
+`review_digest`; with no content delivered it is refused as
+`approval_review_content_not_delivered`, and naming any other digest is
+refused as `approval_review_content_mismatch` (409), with the current digest.
+A decline needs no review digest. A `review_digest` on a request whose rule
+declares no review content is refused as `approval_review_digest_not_admitted`.
+The decision sent to the worker and `hosted_approval.decision_reserved` carry
+the bound review digest, and the worker refuses an accept that does not name
+the newest content it delivered for the item. The approvals list and attention
+items carry `review_required`, the current `review_digest` and `review_event`,
+a reference to the event that delivered the content, and offer accept only
+when the content was delivered. Codex's file-change rule reviews the newest
+`item.file_change_patch_updated` event for its item, whose payload carries the
+patch's changes up to 256 KiB; a larger patch is delivered as null, so it
+cannot be accepted, only declined.
 
 Worker facts are `worker_asserted` or `upstream_reported`, not proof of success.
 Reserved I/O boundaries are `daemon_reserved_io`; observed responses are

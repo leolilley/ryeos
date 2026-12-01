@@ -653,6 +653,12 @@ pub(crate) fn pending_asks(
                 (Some(approval_id), Some(request_digest), Some(option_set_digest))
                     if !chain_root_id.is_empty() =>
                 {
+                    // A request whose reviewable content is delivered apart
+                    // from it can be accepted only naming that content's
+                    // digest; without it, only decline is offered.
+                    let review_digest = slot_text("review_digest");
+                    let review_bound =
+                        slot_text("review_required") != Some("true") || review_digest.is_some();
                     let record = serde_json::json!({
                         "type": "ask",
                         "state": "pending",
@@ -660,7 +666,9 @@ pub(crate) fn pending_asks(
                         "approval_id": approval_id,
                         "request_digest": request_digest,
                         "option_set_digest": option_set_digest,
-                        "accept_allowed": slot_text("accept_allowed") == Some("true"),
+                        "review_digest": review_digest,
+                        "accept_allowed": slot_text("accept_allowed") == Some("true")
+                            && review_bound,
                     });
                     dock_actions(binding, instance_key, view_ref, &record)
                 }
@@ -2493,6 +2501,7 @@ mod tests {
                         "approval_id": "{record.approval_id}",
                         "request_digest": "{record.request_digest}",
                         "option_set_digest": "{record.option_set_digest}",
+                        "review_digest": "{record.review_digest}",
                         "accept": accept
                     }
                 })
@@ -2586,6 +2595,50 @@ mod tests {
         assert_eq!(actions.len(), 1);
         assert_eq!(actions[0].label, "Decline");
         assert!(actions[0].intent.is_some());
+    }
+
+    /// A request whose reviewable content is delivered apart from it offers
+    /// Approve only when the ask names that content's digest, and the accept
+    /// carries it; without it, Decline is all that is offered.
+    #[test]
+    fn accept_is_absent_from_an_ask_that_needs_a_review_digest_and_names_none() {
+        let response = json!({"chain_root_id": "C-1"});
+        let mut unreviewed = fenced_ask("true");
+        unreviewed["slots"]["review_required"] = json!("true");
+        let docked = pending_asks(
+            &answering_binding(true),
+            &response,
+            &[unreviewed.clone()],
+            &instance(),
+            "view:t",
+        );
+        let actions = &docked[0].actions;
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].label, "Decline");
+
+        let mut reviewed = unreviewed;
+        reviewed["slots"]["review_digest"] = json!("rv-1");
+        let docked = pending_asks(
+            &answering_binding(true),
+            &response,
+            &[reviewed],
+            &instance(),
+            "view:t",
+        );
+        let actions = &docked[0].actions;
+        assert_eq!(
+            actions
+                .iter()
+                .map(|action| action.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Approve", "Decline"]
+        );
+        match &actions[0].intent {
+            Some(RyeOsUiIntent::InvokeAffordance { record, .. }) => {
+                assert_eq!(record["review_digest"], "rv-1");
+            }
+            other => panic!("expected an affordance invocation, got {other:?}"),
+        }
     }
 
     #[test]

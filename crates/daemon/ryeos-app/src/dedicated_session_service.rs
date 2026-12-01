@@ -2769,6 +2769,12 @@ pub enum AcceptRefusal {
         operation_class: String,
         host_class: String,
     },
+    /// The request's rule names where its reviewable content is delivered,
+    /// and none is delivered for its item: nothing was shown to review.
+    ReviewContentNotDelivered,
+    /// The accept names reviewable content other than the newest delivered
+    /// for the request's item.
+    ReviewContentMismatch { review_digest: String },
 }
 
 /// The host class and isolation one run recorded at its own launch.
@@ -2928,16 +2934,209 @@ pub fn approval_accept_ceiling(
         .ok()
         .flatten()
         .and_then(|session| {
-            check_accept(
+            let refusal = check_accept(
                 state,
                 &session.placement_thread_id,
                 &session.admitted_capsule_hash,
                 operation_class,
                 requested_authority,
             )
-            .ok()
+            .ok()?;
+            // Content the rule delivers separately must have been delivered,
+            // or there is nothing to review and accept is not offered.
+            let review = approval_review_content(
+                state,
+                &session.placement_thread_id,
+                &session.admitted_capsule_hash,
+                session.worker_boot_epoch?,
+                requested_authority,
+            )
+            .ok()?;
+            Some(refusal.is_none() && review != ApprovalReviewContent::NotDelivered)
         })
-        .is_some_and(|refusal| refusal.is_none())
+        .unwrap_or(false)
+}
+
+/// What surfaces show of one pending approval's reviewable content: whether
+/// its rule delivers the content separately, the digest an accept must name,
+/// and a reference to the event that delivered the content, which the surface
+/// shows. Unreadable, it fails closed: content is required
+/// and nothing is delivered, so no accept can be offered.
+pub fn approval_review_projection(
+    state: &AppState,
+    approval: &crate::runtime_db::DedicatedSessionApprovalRecord,
+) -> Value {
+    let review = state
+        .state_store
+        .dedicated_session(&approval.placement_thread_id)
+        .and_then(|session| {
+            let session = session.ok_or_else(|| anyhow!("approval has no dedicated session"))?;
+            approval_review_content(
+                state,
+                &approval.placement_thread_id,
+                &session.admitted_capsule_hash,
+                approval.worker_boot_epoch,
+                &approval.requested_authority,
+            )
+        });
+    match review {
+        Ok(ApprovalReviewContent::NotRequired) => json!({
+            "review_required": false,
+            "review_digest": null,
+            "review_event": null,
+        }),
+        Ok(ApprovalReviewContent::Delivered {
+            review_digest,
+            event,
+            ..
+        }) => json!({
+            "review_required": true,
+            "review_digest": review_digest,
+            "review_event": event,
+        }),
+        Ok(ApprovalReviewContent::NotDelivered) | Err(_) => json!({
+            "review_required": true,
+            "review_digest": null,
+            "review_event": null,
+        }),
+    }
+}
+
+/// The reviewable content an accept of one pending approval must bind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApprovalReviewContent {
+    /// The request's rule declares no separately delivered content.
+    NotRequired,
+    /// The rule declares it, and no content is delivered for the request's
+    /// item in this session.
+    NotDelivered,
+    /// The newest content delivered for the request's item in this session,
+    /// with its canonical digest and the event that delivered it.
+    Delivered {
+        review_digest: String,
+        content: Value,
+        event: Value,
+    },
+}
+
+impl ApprovalReviewContent {
+    /// The digest an accept must name, when content is delivered.
+    pub fn review_digest(&self) -> Option<&str> {
+        match self {
+            Self::Delivered { review_digest, .. } => Some(review_digest),
+            Self::NotRequired | Self::NotDelivered => None,
+        }
+    }
+}
+
+/// The worker observation event every pushed worker event is recorded as on
+/// its session's placement thread.
+const WORKER_OBSERVATION_EVENT: &str = "hosted_worker_observation";
+
+/// Read the reviewable content for one pending approval, as its frozen
+/// profile's rule declares it: the newest worker event of the declared type,
+/// recorded on this session's own placement thread by the same worker boot,
+/// whose item is the item the request names. The content is the value at the
+/// declared pointer of that event; its digest is what an accept binds.
+pub fn approval_review_content(
+    state: &AppState,
+    placement_thread_id: &str,
+    capsule_hash: &str,
+    worker_boot_epoch: u64,
+    requested_authority: &Value,
+) -> Result<ApprovalReviewContent> {
+    let profile = admitted_structured_protocol(state, capsule_hash)?;
+    let Some(review) = review_content_rule(&profile.contract, request_method(requested_authority))
+    else {
+        return Ok(ApprovalReviewContent::NotRequired);
+    };
+    let Some(item) = requested_authority
+        .get("review_item")
+        .and_then(Value::as_str)
+        .filter(|item| !item.is_empty() && item.len() <= 256)
+    else {
+        return Ok(ApprovalReviewContent::NotDelivered);
+    };
+    let event = state.state_store.newest_thread_event_matching(
+        placement_thread_id,
+        WORKER_OBSERVATION_EVENT,
+        |payload| {
+            payload.get("placement_thread_id").and_then(Value::as_str) == Some(placement_thread_id)
+                && payload.get("worker_boot_epoch").and_then(Value::as_u64)
+                    == Some(worker_boot_epoch)
+                && payload.get("upstream_event_type").and_then(Value::as_str)
+                    == Some(review.event_type.as_str())
+                && payload
+                    .get("observation")
+                    .and_then(|observation| observation.pointer(&review.event_item_pointer))
+                    .and_then(Value::as_str)
+                    == Some(item)
+        },
+    )?;
+    let Some(event) = event else {
+        return Ok(ApprovalReviewContent::NotDelivered);
+    };
+    let Some(content) = event
+        .payload
+        .get("observation")
+        .and_then(|observation| observation.pointer(&review.content_pointer))
+        .filter(|content| !content.is_null())
+    else {
+        return Ok(ApprovalReviewContent::NotDelivered);
+    };
+    Ok(ApprovalReviewContent::Delivered {
+        review_digest: ryeos_state::objects::canonical_value_digest(content)?,
+        content: content.clone(),
+        event: json!({
+            "chain_root_id": event.chain_root_id,
+            "thread_id": event.thread_id,
+            "chain_seq": event.chain_seq,
+            "thread_seq": event.thread_seq,
+            "event_hash": event.event_hash,
+        }),
+    })
+}
+
+/// A rule's declaration of where its reviewable content is delivered.
+struct ReviewContentRule {
+    event_type: String,
+    event_item_pointer: String,
+    content_pointer: String,
+}
+
+/// The review-content declaration of the frozen profile's rule for a
+/// request's method, if it declares one.
+fn review_content_rule(contract: &Value, method: Option<&str>) -> Option<ReviewContentRule> {
+    let method = method.filter(|method| !method.is_empty())?;
+    let review = contract
+        .get("server_requests")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|rule| rule.get("method").and_then(Value::as_str) == Some(method))?
+        .get("review_content")?;
+    let text = |key: &str| review.get(key).and_then(Value::as_str).map(str::to_owned);
+    Some(ReviewContentRule {
+        event_type: text("event_type")?,
+        event_item_pointer: text("event_item_pointer")?,
+        content_pointer: text("content_pointer")?,
+    })
+}
+
+/// Whether an accept that names `named_review_digest` binds the reviewable
+/// content `review` requires. `None` means it does.
+pub fn review_content_refusal(
+    review: &ApprovalReviewContent,
+    named_review_digest: Option<&str>,
+) -> Option<AcceptRefusal> {
+    match review {
+        ApprovalReviewContent::NotRequired => None,
+        ApprovalReviewContent::NotDelivered => Some(AcceptRefusal::ReviewContentNotDelivered),
+        ApprovalReviewContent::Delivered { review_digest, .. } => (named_review_digest
+            != Some(review_digest.as_str()))
+        .then(|| AcceptRefusal::ReviewContentMismatch {
+            review_digest: review_digest.clone(),
+        }),
+    }
 }
 
 /// Public, presentation-safe portion of a retained worker approval request.
@@ -8128,6 +8327,51 @@ mod tests {
                 })
             );
         }
+    }
+
+    /// An accept binds reviewable content only where the rule requires it:
+    /// none delivered refuses, another digest refuses naming the current one,
+    /// and the delivered digest passes.
+    #[test]
+    fn an_accept_must_name_the_newest_delivered_review_content() {
+        let delivered = ApprovalReviewContent::Delivered {
+            review_digest: "a".repeat(64),
+            content: json!([{"diff": "+a"}]),
+            event: json!({}),
+        };
+        assert_eq!(
+            review_content_refusal(&ApprovalReviewContent::NotRequired, None),
+            None
+        );
+        assert_eq!(
+            review_content_refusal(&ApprovalReviewContent::NotDelivered, Some(&"a".repeat(64))),
+            Some(AcceptRefusal::ReviewContentNotDelivered)
+        );
+        assert_eq!(
+            review_content_refusal(&delivered, Some(&"a".repeat(64))),
+            None
+        );
+        for named in [None, Some("b".repeat(64))] {
+            assert_eq!(
+                review_content_refusal(&delivered, named.as_deref()),
+                Some(AcceptRefusal::ReviewContentMismatch {
+                    review_digest: "a".repeat(64)
+                })
+            );
+        }
+        // The rule's declaration is read from the frozen contract by method.
+        let contract = json!({"server_requests": [
+            {"method": "m/file", "operation_class": "file_change", "review_content": {
+                "event_type": "item.patch", "item_pointer": "/message/params/itemId",
+                "event_item_pointer": "/item_id", "content_pointer": "/changes"}},
+            {"method": "m/exec", "operation_class": "command_execution"},
+        ]});
+        let rule = review_content_rule(&contract, Some("m/file")).unwrap();
+        assert_eq!(rule.event_type, "item.patch");
+        assert_eq!(rule.event_item_pointer, "/item_id");
+        assert_eq!(rule.content_pointer, "/changes");
+        assert!(review_content_rule(&contract, Some("m/exec")).is_none());
+        assert!(review_content_rule(&contract, None).is_none());
     }
 
     #[test]

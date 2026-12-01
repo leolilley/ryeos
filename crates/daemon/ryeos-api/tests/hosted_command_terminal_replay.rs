@@ -2744,6 +2744,7 @@ fn reserve_approval(
         &approval,
         false,
         &reservation_token,
+        None,
     )
     .unwrap();
     let decision_digest = ryeos_state::objects::canonical_value_digest(&decision).unwrap();
@@ -2999,6 +3000,7 @@ async fn the_decision_fact_records_the_chosen_reply_digest_and_the_worker_label(
             &approval,
             accept,
             "reservation-one",
+            None,
         )
         .unwrap();
         assert_eq!(decision["decision"], choice);
@@ -3198,5 +3200,282 @@ fn a_file_change_is_accepted_on_an_enforced_local_class_and_refused_on_an_unconf
     assert_eq!(
         structured_refusal(&error),
         ("approval_accept_refused_by_node_policy", 403)
+    );
+}
+
+const FILE_CHANGE_METHOD: &str = "item/fileChange/requestApproval";
+const PATCH_EVENT: &str = "item.file_change_patch_updated";
+
+/// A frozen profile whose file-change rule delivers its reviewable content
+/// separately, as the newest patch event for the request's item.
+fn store_reviewed_file_change_capsule(state: &ryeos_app::state::AppState) -> String {
+    store_capsule_with_contract(
+        state,
+        json!(ryeos_state::objects::PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION),
+        json!({"server_requests": [
+            {"method": FILE_CHANGE_METHOD,
+             "operation_class": "file_change",
+             "review_content": {
+                 "event_type": PATCH_EVENT,
+                 "item_pointer": "/message/params/itemId",
+                 "event_item_pointer": "/item_id",
+                 "content_pointer": "/changes",
+             }},
+        ]}),
+    )
+    .0
+}
+
+/// A pending file-change approval naming `item` as its reviewable item.
+fn create_pending_file_change_approval(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    pending: &PendingTurnFixture,
+    item: &str,
+) -> ryeos_app::runtime_db::DedicatedSessionApprovalRecord {
+    let upstream_request_id = json!(format!("file-change-{item}"));
+    let request_digest = ryeos_state::objects::canonical_value_digest(
+        &json!({"fixture_request":upstream_request_id}),
+    )
+    .unwrap();
+    let replies = fixture_approval_replies();
+    let approval_id = ryeos_state::objects::canonical_value_digest(&json!({
+        "worker_boot_epoch":1,
+        "upstream_request_id":upstream_request_id,
+        "request_digest":request_digest,
+    }))
+    .unwrap();
+    state
+        .state_store
+        .create_dedicated_session_approval(ryeos_app::state_store::NewDedicatedSessionApproval {
+            placement_thread_id: root,
+            approval_id: &approval_id,
+            worker_instance_id: &pending.worker_instance_id,
+            worker_boot_epoch: 1,
+            request_digest: &request_digest,
+            operation_class: "file_change",
+            requested_authority: &json!({
+                "request_id":upstream_request_id,
+                "method":FILE_CHANGE_METHOD,
+                "accept_allowed":true,
+                "review_required":true,
+                "review_item":item,
+            }),
+            replies: &replies,
+            option_set_digest: &ryeos_app::dedicated_session_service::approval_option_set_digest(
+                &replies,
+            )
+            .unwrap(),
+            expires_at_ms: lillux::time::timestamp_millis() as i64 + 60_000,
+        })
+        .unwrap();
+    state
+        .state_store
+        .dedicated_session_approval(root, &approval_id)
+        .unwrap()
+        .unwrap()
+}
+
+/// Record one patch event for `item` on the session's placement thread, as
+/// a pushed worker observation, and return the digest of its content.
+fn deliver_patch(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    worker_boot_epoch: u64,
+    item: &str,
+    diff: &str,
+) -> String {
+    let changes = json!([{"path": "src/lib.rs", "kind": {"type": "update"}, "diff": diff}]);
+    state
+        .state_store
+        .append_events(
+            root,
+            root,
+            &[NewEventRecord {
+                event_type: "hosted_worker_observation".to_owned(),
+                storage_class: "indexed".to_owned(),
+                payload: json!({
+                    "schema": 1,
+                    "origin": "worker_asserted",
+                    "chain_root_id": root,
+                    "placement_thread_id": root,
+                    "worker_boot_epoch": worker_boot_epoch,
+                    "upstream_event_type": PATCH_EVENT,
+                    "result": false,
+                    "observation": {"item_id": item, "changes": changes},
+                }),
+            }],
+        )
+        .unwrap();
+    ryeos_state::objects::canonical_value_digest(&changes).unwrap()
+}
+
+/// An accept of a file change whose diff was never delivered is refused:
+/// nothing was shown to review.
+#[test]
+fn a_file_change_accept_before_its_diff_is_delivered_is_refused() {
+    use ryeos_app::dedicated_session_service::{ApprovalReviewContent, approval_review_content};
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-review-undelivered";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    let capsule = store_reviewed_file_change_capsule(&state);
+    let approval = create_pending_file_change_approval(&state, root, &pending, "item-1");
+    // A patch for another item, and one from another worker boot, deliver
+    // nothing for this request.
+    deliver_patch(&state, root, 1, "item-2", "+other");
+    deliver_patch(&state, root, 2, "item-1", "+earlier boot");
+    assert_eq!(
+        approval_review_content(
+            &state,
+            root,
+            &capsule,
+            approval.worker_boot_epoch,
+            &approval.requested_authority
+        )
+        .unwrap(),
+        ApprovalReviewContent::NotDelivered
+    );
+    let error = ryeos_api::handlers::dedicated_sessions::resolve_review_digest(
+        &state,
+        &capsule,
+        &approval,
+        true,
+        Some(&"a".repeat(64)),
+    )
+    .unwrap_err();
+    assert_eq!(
+        structured_refusal(&error),
+        ("approval_review_content_not_delivered", 403)
+    );
+}
+
+/// An accept naming a diff other than the newest delivered for the item is
+/// refused, and names the current one.
+#[test]
+fn a_file_change_accept_naming_a_stale_diff_is_refused() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-review-stale";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    let capsule = store_reviewed_file_change_capsule(&state);
+    let approval = create_pending_file_change_approval(&state, root, &pending, "item-1");
+    let first = deliver_patch(&state, root, 1, "item-1", "+first");
+    let latest = deliver_patch(&state, root, 1, "item-1", "+second");
+    assert_ne!(first, latest);
+    for named in [Some(first.as_str()), None] {
+        let error = ryeos_api::handlers::dedicated_sessions::resolve_review_digest(
+            &state, &capsule, &approval, true, named,
+        )
+        .unwrap_err();
+        assert_eq!(
+            structured_refusal(&error),
+            ("approval_review_content_mismatch", 409)
+        );
+    }
+}
+
+/// An accept naming the newest delivered diff is taken, and the decision
+/// object and its decision fact both carry that diff's digest.
+#[test]
+fn a_file_change_accept_binding_the_delivered_diff_is_taken() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-review-bound";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    let capsule = store_reviewed_file_change_capsule(&state);
+    let approval = create_pending_file_change_approval(&state, root, &pending, "item-1");
+    deliver_patch(&state, root, 1, "item-1", "+first");
+    let latest = deliver_patch(&state, root, 1, "item-1", "+second");
+    let bound = ryeos_api::handlers::dedicated_sessions::resolve_review_digest(
+        &state,
+        &capsule,
+        &approval,
+        true,
+        Some(&latest),
+    )
+    .unwrap();
+    assert_eq!(bound.as_deref(), Some(latest.as_str()));
+    let decision = ryeos_api::handlers::dedicated_sessions::approval_decision_control(
+        &approval,
+        true,
+        "reservation-reviewed",
+        bound.as_deref(),
+    )
+    .unwrap();
+    assert_eq!(decision["review_digest"], latest);
+    let decision_digest = ryeos_state::objects::canonical_value_digest(&decision).unwrap();
+    let fact = ryeos_api::handlers::dedicated_sessions::decision_reserved_fact_payload(
+        root,
+        &approval,
+        &decision,
+        &decision_digest,
+        "fp:test-operator",
+    )
+    .unwrap();
+    assert_eq!(fact["review_digest"], latest);
+    assert_eq!(fact["option_set_digest"], approval.option_set_digest);
+}
+
+/// A decline needs no diff and binds none, whether or not one was
+/// delivered.
+#[test]
+fn decline_works_without_the_diff() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-review-decline";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    let capsule = store_reviewed_file_change_capsule(&state);
+    let approval = create_pending_file_change_approval(&state, root, &pending, "item-1");
+    for named in [None, Some("b".repeat(64))] {
+        let bound = ryeos_api::handlers::dedicated_sessions::resolve_review_digest(
+            &state,
+            &capsule,
+            &approval,
+            false,
+            named.as_deref(),
+        )
+        .unwrap();
+        assert_eq!(bound, None);
+    }
+    let decision = ryeos_api::handlers::dedicated_sessions::approval_decision_control(
+        &approval,
+        false,
+        "reservation-decline",
+        None,
+    )
+    .unwrap();
+    assert_eq!(decision["decision"], "decline");
+    assert_eq!(decision["review_digest"], Value::Null);
+}
+
+/// A request whose rule delivers nothing separately takes no review digest.
+#[test]
+fn a_review_digest_on_a_request_that_needs_none_is_refused() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    let root = "T-review-unneeded";
+    let pending = seed_pending_turn_fixture(&state, root, false);
+    let (capsule, _profile, _schemas) = store_capsule_with_contract(
+        &state,
+        json!(ryeos_state::objects::PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION),
+        json!({"server_requests": [
+            {"method": FILE_CHANGE_METHOD, "operation_class": "file_change"},
+        ]}),
+    );
+    let approval = create_pending_file_change_approval(&state, root, &pending, "item-1");
+    assert_eq!(
+        ryeos_api::handlers::dedicated_sessions::resolve_review_digest(
+            &state, &capsule, &approval, true, None,
+        )
+        .unwrap(),
+        None
+    );
+    let error = ryeos_api::handlers::dedicated_sessions::resolve_review_digest(
+        &state,
+        &capsule,
+        &approval,
+        true,
+        Some(&"c".repeat(64)),
+    )
+    .unwrap_err();
+    assert_eq!(
+        structured_refusal(&error),
+        ("approval_review_digest_not_admitted", 400)
     );
 }

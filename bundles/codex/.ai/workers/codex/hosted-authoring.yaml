@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T02:54:31Z:ad32b2ae0529829cce7792e8868dba1a7ccf9f9e59fb5ddac14476f03e46fd48:yHZF/FRgOZf8u2DQVnfGJOqkLAqSKw0BaBiqsjKXIPWkhTWNmVgxBXcARHWcpVaMbWgef+ggpEJ9zRs0z4mIAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T03:06:24Z:46f97de2df3ee8ba19e2e7845f7c5788c46ce23d894540dd340fc9b868223d68:NZ29tIM/I2wnr5NHtD0RNH3onFbi7k+3zJZBugaJxuhiS8tIiRY+NgX9mR+pM10MuTFlptba5upvWE+WUf86Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "codex"
 version: "1.0.3"
 executor_id: "@subprocess"
@@ -20,7 +20,7 @@ session_resources:
 source:
   root: "lib/hosted"
   entry: "authoring.profile.json"
-  digest: "055762283189ce828558d60639dc52f17bd1f2c7b0479e99cfba4e9ed9bb721d"
+  digest: "59b6512d7d8337a5acfde0b4d6f1ab98eb5e2484845829f55e1390e92dece30b"
 
 external_content:
   # Runtime dependencies must never create mountpoints in the project CoW.

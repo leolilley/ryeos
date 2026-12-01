@@ -1174,8 +1174,8 @@ class CodexContractTests(unittest.TestCase):
                 f"{request['method']} is acceptable but names no permission delta",
             )
             self.assertTrue(
-                request.get("required_review_fields"),
-                f"{request['method']} is acceptable but names no reviewable field",
+                request.get("required_review_fields") or request.get("review_content"),
+                f"{request['method']} is acceptable but names nothing reviewable",
             )
             self.assertEqual(
                 {

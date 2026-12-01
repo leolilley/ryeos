@@ -149,6 +149,9 @@ struct StructuredWorkload {
     workload_invocations: Vec<PendingWorkloadInvocation>,
     expired_server_requests: VecDeque<ExpiredServerRequest>,
     seen_server_request_ids: HashSet<String>,
+    /// Digest of the newest delivered reviewable content, by event type and
+    /// item, for every event type a server-request rule reviews.
+    review_digests: BTreeMap<(String, String), String>,
     events: Arc<Mutex<EventQueue>>,
     pending_controls: Receiver<PendingControl>,
     control_results: SyncSender<WorkloadCommandResult>,
@@ -454,6 +457,9 @@ struct ApprovalReplyClaim {
     reply_digest: String,
     worker_option_label: String,
     worker_option_scope: WorkerOptionScope,
+    /// The digest of the reviewable content the decider was shown, for a
+    /// rule that declares where that content is delivered.
+    review_digest: Option<String>,
 }
 
 struct PendingWorkloadInvocation {
@@ -902,7 +908,62 @@ struct ServerRequestRule {
     /// declare a `turn` option only when every reply is empty at each of them.
     #[serde(default)]
     grant_pointers: Vec<String>,
+    /// Where the content a person reviews before accepting this request is
+    /// delivered. Absent, the request carries everything reviewable itself.
+    #[serde(default)]
+    review_content: Option<ReviewContent>,
     display: ValueTemplate,
+}
+
+/// Where a request's reviewable content is delivered: the newest durable
+/// event of `event_type` whose payload names, at `event_item_pointer`, the
+/// item the request names at `item_pointer`. The content is the value at
+/// `content_pointer` in that event's payload.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewContent {
+    event_type: String,
+    item_pointer: String,
+    event_item_pointer: String,
+    content_pointer: String,
+}
+
+/// Refuse a review-content declaration whose pointers are not bounded JSON
+/// pointers, or whose event type is not a durable notification of the same
+/// profile.
+fn validate_review_content(
+    review: &ReviewContent,
+    notifications: &[NotificationRule],
+) -> Result<()> {
+    for pointer in [
+        &review.item_pointer,
+        &review.event_item_pointer,
+        &review.content_pointer,
+    ] {
+        if !pointer.starts_with('/') || pointer.len() > 512 {
+            bail!("structured-session review content pointers must be bounded JSON pointers");
+        }
+    }
+    if !notifications
+        .iter()
+        .any(|notification| notification.durable && notification.event_type == review.event_type)
+    {
+        bail!(
+            "structured-session review content names event type `{}`, which no durable \
+             notification of the profile emits",
+            review.event_type
+        );
+    }
+    Ok(())
+}
+
+/// The item a request names for its reviewable content.
+fn review_item(review: &ReviewContent, context: &Value) -> Option<String> {
+    context
+        .pointer(&review.item_pointer)
+        .and_then(Value::as_str)
+        .filter(|item| !item.is_empty() && item.len() <= 256)
+        .map(str::to_owned)
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1070,6 +1131,12 @@ enum ValueTemplate {
         pointer: String,
     },
     JsonString {
+        pointer: String,
+        max_bytes: usize,
+    },
+    /// The value at `pointer` when its canonical JSON fits `max_bytes`, and
+    /// null when it does not. An absent pointer is refused.
+    Bounded {
         pointer: String,
         max_bytes: usize,
     },
@@ -1385,6 +1452,9 @@ fn validate_structured_session_profile(profile: &StructuredSessionProfile) -> Re
             validate_worker_option_label(&response.worker_option_label)?;
         }
         validate_turn_scope(request)?;
+        if let Some(review) = &request.review_content {
+            validate_review_content(review, &profile.notifications)?;
+        }
         if !request_methods.insert(request.method.as_str()) {
             bail!("structured-session profile contains a duplicate server-request method");
         }
@@ -1582,6 +1652,9 @@ enum RefusalClass {
     AmbiguousNotification,
     /// A request names a turn other than the one the bridge holds.
     TurnIdNotCurrent,
+    /// An accept does not name the newest reviewable content delivered for
+    /// the request's item, or none was delivered.
+    ApprovalReviewContentMismatch,
 }
 
 impl RefusalClass {
@@ -1599,6 +1672,7 @@ impl RefusalClass {
             Self::UnmappedNotification => "unmapped_notification",
             Self::AmbiguousNotification => "ambiguous_notification",
             Self::TurnIdNotCurrent => "turn_id_not_current",
+            Self::ApprovalReviewContentMismatch => "approval_review_content_mismatch",
         }
     }
 }
@@ -3479,6 +3553,7 @@ impl StructuredWorkload {
             workload_invocations: Vec::new(),
             expired_server_requests: VecDeque::new(),
             seen_server_request_ids: HashSet::new(),
+            review_digests: BTreeMap::new(),
             events,
             pending_controls,
             control_results,
@@ -3576,6 +3651,7 @@ impl StructuredWorkload {
                         "reply_digest",
                         "worker_option_label",
                         "worker_option_scope",
+                        "review_digest",
                     ],
                 )?;
                 let token = control
@@ -3661,11 +3737,16 @@ impl StructuredWorkload {
             .and_then(Value::as_str)
             .and_then(WorkerOptionScope::parse)
             .ok_or_else(|| anyhow!("approval control has no admitted worker option scope"))?;
+        let review_digest = match control.get("review_digest") {
+            None | Some(Value::Null) => None,
+            Some(_) => Some(digest("review_digest")?),
+        };
         let claim = ApprovalReplyClaim {
             option_set_digest: digest("option_set_digest")?,
             reply_digest: digest("reply_digest")?,
             worker_option_label: worker_option_label.to_owned(),
             worker_option_scope,
+            review_digest,
         };
         self.handle_approval(&request, request_digest, &claim)
     }
@@ -4012,6 +4093,22 @@ impl StructuredWorkload {
                     "approval decision does not name the reply recorded when the request arrived",
                 ),
             );
+        }
+        // An accept of a request whose content is delivered separately must
+        // name the newest content delivered for its item.
+        if decision == "accept"
+            && let Some(review) = &rule.review_content
+        {
+            let current = review_item(review, &context)
+                .and_then(|item| self.current_review_digest(review, &item));
+            if current.is_none() || claim.review_digest != current {
+                return Err(
+                    anyhow::Error::new(RefusalClass::ApprovalReviewContentMismatch).context(
+                        "approval accept does not name the newest reviewable content delivered \
+                         for the request's item",
+                    ),
+                );
+            }
         }
         let reply = chosen.reply.clone();
         self.server_requests
@@ -4430,23 +4527,37 @@ impl StructuredWorkload {
                     .ok_or_else(|| {
                         anyhow!("server request has no bounded operation correlation")
                     })?;
+                let mut payload = json!({
+                    "request_id":id,
+                    // The upstream method the rule matched. The daemon
+                    // derives the class and the deny-only fact from the
+                    // frozen profile's rule for this method.
+                    "method":rule.method,
+                    "operation_class":rule.operation_class,
+                    "upstream_session_id":upstream_session_id,
+                    "operation_id":operation_id,
+                    "accept_allowed":accept_allowed,
+                    "request_digest":request_digest,
+                    "replies":reply_summary,
+                    "option_set_digest":option_set_digest,
+                    "display":display
+                });
+                if let Some(review) = &rule.review_content {
+                    // The item the request names, and the digest of the newest
+                    // content delivered for it so far. The daemon reads the
+                    // content itself from the delivered events at decision
+                    // time; this digest only lets a surface offer accept.
+                    let item = review_item(review, &context);
+                    let review_digest = item
+                        .as_ref()
+                        .and_then(|item| self.current_review_digest(review, item));
+                    payload["review_required"] = json!(true);
+                    payload["review_item"] = json!(item);
+                    payload["review_digest"] = json!(review_digest);
+                }
                 self.push_event(json!({
                     "event_type":"approval.requested",
-                    "payload":{
-                        "request_id":id,
-                        // The upstream method the rule matched. The daemon
-                        // derives the class and the deny-only fact from the
-                        // frozen profile's rule for this method.
-                        "method":rule.method,
-                        "operation_class":rule.operation_class,
-                        "upstream_session_id":upstream_session_id,
-                        "operation_id":operation_id,
-                        "accept_allowed":accept_allowed,
-                        "request_digest":request_digest,
-                        "replies":reply_summary,
-                        "option_set_digest":option_set_digest,
-                        "display":display
-                    }
+                    "payload":payload,
                 }))
             }
             (Some(id), None) => {
@@ -4509,6 +4620,7 @@ impl StructuredWorkload {
                 }
                 let payload = evaluate_template(&rule.payload, &context)?;
                 self.check_upstream_turn_id(&payload)?;
+                self.note_review_content(&rule.event_type, &payload)?;
                 let mut observations = evaluate_observations(&rule.observations, &context)?;
                 if self
                     .active_progress_notifications
@@ -4856,6 +4968,53 @@ impl StructuredWorkload {
 
     fn push_event(&mut self, event: Value) -> Result<()> {
         self.push_sequenced_event(event).map(drop)
+    }
+
+    /// Record the digest of the reviewable content a durable event delivers,
+    /// for each server-request rule that reviews events of this type. A
+    /// payload whose content is null (absent, or over its bound) clears it.
+    fn note_review_content(&mut self, event_type: &str, payload: &Value) -> Result<()> {
+        for review in self
+            .profile
+            .server_requests
+            .iter()
+            .filter_map(|rule| rule.review_content.as_ref())
+            .filter(|review| review.event_type == event_type)
+        {
+            let Some(item) = payload
+                .pointer(&review.event_item_pointer)
+                .and_then(Value::as_str)
+                .filter(|item| !item.is_empty() && item.len() <= 256)
+            else {
+                continue;
+            };
+            let key = (event_type.to_owned(), item.to_owned());
+            match payload
+                .pointer(&review.content_pointer)
+                .filter(|content| !content.is_null())
+            {
+                Some(content) => {
+                    if !self.review_digests.contains_key(&key)
+                        && self.review_digests.len() >= MAX_EVENTS
+                    {
+                        bail!("structured-session reviewable content bound is exhausted");
+                    }
+                    let digest = ryeos_state::objects::canonical_value_digest(content)?;
+                    self.review_digests.insert(key, digest);
+                }
+                None => {
+                    self.review_digests.remove(&key);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The digest of the newest reviewable content delivered for one item.
+    fn current_review_digest(&self, review: &ReviewContent, item: &str) -> Option<String> {
+        self.review_digests
+            .get(&(review.event_type.clone(), item.to_owned()))
+            .cloned()
     }
 
     /// Queues one event and returns the observation sequence it will carry.
@@ -5252,6 +5411,15 @@ fn evaluate_template(template: &ValueTemplate, context: &Value) -> Result<Value>
                 bail!("JSON string mapping exceeds its admitted byte bound");
             }
             Ok(Value::String(encoded))
+        }
+        ValueTemplate::Bounded { pointer, max_bytes } => {
+            let value = context.pointer(pointer).ok_or_else(|| {
+                anyhow!("structured-session bounded pointer `{pointer}` is absent")
+            })?;
+            if lillux::canonical_json(value)?.len() > *max_bytes {
+                return Ok(Value::Null);
+            }
+            Ok(value.clone())
         }
     }
 }
@@ -6907,6 +7075,7 @@ mod tests {
             reply_digest: chosen.reply_digest.clone(),
             worker_option_label: chosen.worker_option_label.clone(),
             worker_option_scope: chosen.worker_option_scope,
+            review_digest: None,
         }
     }
 
@@ -7433,6 +7602,7 @@ mod tests {
             reply_digest: drifted.accept.reply_digest.clone(),
             worker_option_label: drifted.accept.worker_option_label.clone(),
             worker_option_scope: drifted.accept.worker_option_scope,
+            review_digest: None,
         };
         workload.server_requests.insert(
             key.clone(),
@@ -7697,6 +7867,79 @@ mod tests {
         validate_turn_scope(&once).unwrap();
     }
 
+    fn patch_notification(durable: bool) -> NotificationRule {
+        serde_json::from_value(json!({
+            "method":"item/patch",
+            "schema":"patch.json",
+            "upstream_session_pointer":null,
+            "event_type":"item.patch_updated",
+            "durable":durable,
+            "payload":{"op":"literal","value":{}},
+        }))
+        .unwrap()
+    }
+
+    fn patch_review() -> ReviewContent {
+        ReviewContent {
+            event_type: "item.patch_updated".to_owned(),
+            item_pointer: "/message/params/itemId".to_owned(),
+            event_item_pointer: "/item_id".to_owned(),
+            content_pointer: "/changes".to_owned(),
+        }
+    }
+
+    /// A rule may name where its reviewable content is delivered only as a
+    /// durable event its own profile emits, through bounded JSON pointers.
+    #[test]
+    fn review_content_is_admitted_only_for_a_durable_event_of_the_profile() {
+        validate_review_content(&patch_review(), &[patch_notification(true)]).unwrap();
+        assert!(validate_review_content(&patch_review(), &[patch_notification(false)]).is_err());
+        assert!(validate_review_content(&patch_review(), &[]).is_err());
+        let mut relative = patch_review();
+        relative.content_pointer = "changes".to_owned();
+        assert!(validate_review_content(&relative, &[patch_notification(true)]).is_err());
+        let mut long = patch_review();
+        long.item_pointer = format!("/{}", "x".repeat(512));
+        assert!(validate_review_content(&long, &[patch_notification(true)]).is_err());
+
+        // The profile loader applies it: a rule reviewing an event type no
+        // notification of the profile emits is refused.
+        let mut profile = gating_approval_profile();
+        profile.server_requests[0].review_content = Some(patch_review());
+        assert!(validate_structured_session_profile(&profile).is_err());
+
+        // The declaration is part of the rule's wire shape, closed to unknown
+        // fields.
+        let mut rule = json!({
+            "event_type":"item.patch_updated",
+            "item_pointer":"/message/params/itemId",
+            "event_item_pointer":"/item_id",
+            "content_pointer":"/changes",
+        });
+        serde_json::from_value::<ReviewContent>(rule.clone()).unwrap();
+        rule["extra"] = json!(true);
+        assert!(serde_json::from_value::<ReviewContent>(rule).is_err());
+    }
+
+    /// A bounded value is delivered whole while it fits and as null when it
+    /// does not, so an oversized content is not delivered rather than ending
+    /// the session.
+    #[test]
+    fn a_bounded_value_is_null_when_it_does_not_fit() {
+        let template: ValueTemplate = serde_json::from_value(
+            json!({"op":"bounded","pointer":"/message/changes","max_bytes":32}),
+        )
+        .unwrap();
+        let small = json!({"message":{"changes":[{"diff":"+a"}]}});
+        assert_eq!(
+            evaluate_template(&template, &small).unwrap(),
+            json!([{"diff":"+a"}])
+        );
+        let large = json!({"message":{"changes":[{"diff":"+".repeat(64)}]}});
+        assert_eq!(evaluate_template(&template, &large).unwrap(), Value::Null);
+        assert!(evaluate_template(&template, &json!({"message":{}})).is_err());
+    }
+
     /// A rule whose options answer once may drop deny-only, but one that
     /// offers a `turn` option may not, whatever else it declares.
     #[test]
@@ -7715,8 +7958,9 @@ mod tests {
     }
 
     /// Every shipped rule a person can accept names the permission deltas
-    /// that make a request unacceptable and the fields a person reviews, so
-    /// accept is only ever possible for a reviewable request that widens
+    /// that make a request unacceptable, and either the fields a person
+    /// reviews in the request or where its reviewable content is delivered,
+    /// so accept is only ever possible for a reviewable request that widens
     /// nothing.
     #[test]
     fn every_shipped_acceptable_rule_names_its_deltas_and_review_fields() {
@@ -7754,7 +7998,8 @@ mod tests {
                         }
                         assert!(
                             !rule.permission_delta_fields.is_empty()
-                                && !rule.required_review_fields.is_empty(),
+                                && (!rule.required_review_fields.is_empty()
+                                    || rule.review_content.is_some()),
                             "{}: `{}` is acceptable but names no permission delta or no \
                              reviewable field",
                             path.display(),
@@ -8561,6 +8806,7 @@ server.serve_forever()
             permission_delta_fields: Vec::new(),
             reply_http_path: None,
             grant_pointers: Vec::new(),
+            review_content: None,
             required_review_fields: vec!["/message/params/command".to_owned()],
             display: ValueTemplate::Literal { value: Value::Null },
         };
@@ -8592,6 +8838,7 @@ server.serve_forever()
             permission_delta_fields: Vec::new(),
             reply_http_path: None,
             grant_pointers: Vec::new(),
+            review_content: None,
             required_review_fields: Vec::new(),
             display: ValueTemplate::Literal { value: Value::Null },
         };
