@@ -26,6 +26,7 @@ pub mod operator_layout;
 pub mod project_registry;
 pub mod provider_env;
 mod signed_chain;
+pub mod signer_grants;
 pub mod start;
 pub mod status;
 pub mod stop;

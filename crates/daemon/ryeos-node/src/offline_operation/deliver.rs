@@ -404,17 +404,36 @@ pub fn status_report(app_root: &Path, node: &NodeIdentity) -> Result<Value> {
         .recent(&state, STATUS_RECEIPTS)?
         .iter()
         .map(|receipt| {
-            json!({
+            let result = &receipt.body.result;
+            let mut item = json!({
                 "sequence": receipt.body.sequence,
                 "request_digest": receipt.body.request_digest,
                 "operation": receipt.body.request.body.operation,
                 "recorded_at": receipt.body.recorded_at,
                 // An operation may record a refusal as its result: the request
                 // was consumed and nothing was done. The outcome and its closed
-                // code are the first things a reader of the status needs.
-                "outcome": receipt.body.result.get("outcome").and_then(Value::as_str),
-                "code": receipt.body.result.get("code").and_then(Value::as_str),
-            })
+                // code are the first things a reader of the status needs. A
+                // plan stopped part-way carries its code on the refused stage.
+                "outcome": result.get("outcome").and_then(Value::as_str),
+                "code": result
+                    .get("code")
+                    .or_else(|| result.pointer("/refused/code"))
+                    .and_then(Value::as_str),
+            });
+            // A plan stopped part-way: which stage stopped it, what is
+            // installed, and what is still staged.
+            if let (Some(object), Some(stopped_at)) = (
+                item.as_object_mut(),
+                result.pointer("/refused/name").and_then(Value::as_str),
+            ) {
+                object.insert("stopped_at".to_owned(), json!(stopped_at));
+                for field in ["applied", "still_staged"] {
+                    if let Some(names) = result.get(field) {
+                        object.insert(field.to_owned(), names.clone());
+                    }
+                }
+            }
+            item
         })
         .collect();
     let refusals: Vec<Value> = store
