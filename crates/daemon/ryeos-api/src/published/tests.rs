@@ -482,3 +482,40 @@ fn closure_is_served_only_while_a_live_record_names_it() {
     let served = blob(&node.state, &again.id, &catalog.attestation).unwrap();
     assert_eq!(lillux::sha256_hex(&served.bytes), catalog.attestation);
 }
+
+#[test]
+fn a_qualified_product_record_is_recorded_but_not_served_or_indexed() {
+    use super::pointer_fixture::*;
+
+    let node = Node::new();
+    let product = node.store_blob(b"product publication stand-in");
+    let testimony = node.store_blob(b"testimony stand-in");
+    let record = node.qualified_product_record('c', &product, &testimony);
+    node.publish(record.clone());
+
+    // Describe refuses the kind, typed.
+    let refused = describe(&node.state, &record.id).unwrap_err();
+    let (status, code, body) = answer(refused);
+    assert_eq!(
+        (status, code),
+        (StatusCode::NOT_FOUND, "publication_root_kind_unsupported")
+    );
+    assert_eq!(body["root_kind"], json!("qualified_product"));
+    // Every blob under it gets the one answer a blob outside a live closure
+    // gets, a hash the record names included.
+    for hash in [&product, &testimony] {
+        let (status, code, _) = answer(blob(&node.state, &record.id, hash).unwrap_err());
+        assert_eq!(
+            (status, code),
+            (StatusCode::NOT_FOUND, "object_not_in_scope")
+        );
+    }
+    // The index leaves it out.
+    let served = index(&node.state).unwrap();
+    let listed: Value = serde_json::from_slice(&served.bytes).unwrap();
+    assert!(!listed.to_string().contains(&record.id), "{listed:#}");
+    // While live, the sweep keeps both objects it names.
+    let roots = live_publication_roots(&node.state, lillux::time::unix_secs_now()).unwrap();
+    assert!(roots.objects.contains(&product), "{roots:?}");
+    assert!(roots.objects.contains(&testimony), "{roots:?}");
+}

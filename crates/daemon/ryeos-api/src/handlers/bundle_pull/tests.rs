@@ -1589,6 +1589,30 @@ mod native {
         assert_eq!(status, 422);
     }
 
+    #[test]
+    fn a_qualified_product_entry_is_refused_by_its_kind() {
+        let mut entry = bundle_entry(
+            "python-runtime",
+            "runtime_to_qualified_runtime+gnu-python",
+            2,
+        );
+        entry.root_kind = PublicationRootKind::QualifiedProduct;
+        entry.lane = ryeos_engine::trust::IndexLane::Native;
+        let index = signed_index(vec![entry]);
+        let (code, status, _) = structured(
+            select_entry(
+                &index,
+                "python-runtime",
+                "runtime_to_qualified_runtime+gnu-python",
+            )
+            .unwrap_err(),
+        );
+        assert_eq!(
+            (code.as_str(), status),
+            ("publication_root_kind_unsupported", 422)
+        );
+    }
+
     #[tokio::test]
     async fn pointer_signed_by_another_publisher_refused_as_unknown() {
         let catalog = catalog_key();

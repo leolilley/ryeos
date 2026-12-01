@@ -59,7 +59,9 @@ impl IndexLane {
     pub fn for_root_kind(root_kind: PublicationRootKind) -> Self {
         match root_kind {
             PublicationRootKind::BundleExport => Self::Publication,
-            PublicationRootKind::CatalogChannelPointer => Self::Native,
+            PublicationRootKind::CatalogChannelPointer | PublicationRootKind::QualifiedProduct => {
+                Self::Native
+            }
         }
     }
 }

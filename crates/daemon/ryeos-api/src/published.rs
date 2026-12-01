@@ -507,6 +507,13 @@ pub fn live_publication_roots(app: &AppState, now: u64) -> anyhow::Result<Public
                     .objects
                     .insert(pointer.body.coordinate.catalog_publication_attestation_hash);
             }
+            PublicationRoot::QualifiedProduct {
+                product_publication_hash,
+                testimony_hash,
+            } => {
+                roots.objects.insert(product_publication_hash.clone());
+                roots.objects.insert(testimony_hash.clone());
+            }
         }
     }
     Ok(roots)
@@ -582,6 +589,10 @@ impl Refused {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "publication_publisher_key_mismatch",
             ),
+            PublicationRefusal::RootKindUnsupported { found, .. } => {
+                Self::new(StatusCode::NOT_FOUND, "publication_root_kind_unsupported")
+                    .with(json!({ "root_kind": found.as_str() }))
+            }
             other => Self::unavailable(other),
         }
     }
@@ -893,6 +904,10 @@ fn index(app: &AppState) -> Result<Served, Refused> {
                     requires: requires.as_ref().clone(),
                 }
             }
+            PublicationRoot::QualifiedProduct { .. } => {
+                tracing::warn!(id = %stored.record.id, "a publication is left out of the index: this node does not serve qualified_product records");
+                continue;
+            }
             PublicationRoot::CatalogChannelPointer { pointer_hash } => {
                 let listed = with_cas(app, |cas| {
                     cas.get_blob_bounded(pointer_hash, MAX_CATALOG_CHANNEL_POINTER_BYTES as u64)
@@ -951,10 +966,20 @@ fn describe(app: &AppState, id: &str) -> Result<Served, Refused> {
             let (_, pointer) = load_pointer(app, pointer_hash).map_err(Refused::from_refusal)?;
             body["pointer"] = pointer_disclosure(&pointer.body);
         }
+        PublicationRoot::QualifiedProduct { .. } => return Err(qualified_product_unserved()),
     }
     let served = Served::json(&body)?;
     reserve(app, served.bytes.len() as u64)?;
     Ok(served)
+}
+
+/// The answer for a qualified-product record, a root kind this node records
+/// but does not serve.
+fn qualified_product_unserved() -> Refused {
+    Refused::from_refusal(PublicationRefusal::RootKindUnsupported {
+        found: ryeos_engine::trust::PublicationRootKind::QualifiedProduct,
+        supported: ryeos_engine::trust::PublicationRootKind::BundleExport,
+    })
 }
 
 /// A stored record's `publisher_public` must still be the key of its root's
@@ -970,6 +995,7 @@ fn check_stored_publisher_key(app: &AppState, record: &PublicationRecord) -> Res
             let (_, pointer) = load_pointer(app, pointer_hash).map_err(Refused::from_refusal)?;
             pointer.publisher.clone()
         }
+        PublicationRoot::QualifiedProduct { .. } => return Err(qualified_product_unserved()),
     };
     record
         .check_publisher_key(&expected)
@@ -1050,6 +1076,10 @@ fn blob(app: &AppState, id: &str, hash: &str) -> Result<Served, Refused> {
                 Some(PointerClosureMember::Blob) => Member::Blob(stored_size(app, hash, false)?),
             }
         }
+        // This node serves no qualified-product closure, so every blob under
+        // such a record gets the one answer any blob outside a live closure
+        // gets.
+        PublicationRoot::QualifiedProduct { .. } => return Err(Refused::out_of_scope()),
     };
     let limit = stored.record.limits.max_bytes_per_read;
     let size = member.size();

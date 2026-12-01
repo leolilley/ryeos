@@ -457,7 +457,7 @@ fn only_live_publications_pin_their_manifest() {
     let roots = |now: u64| -> Vec<String> {
         ledger
             .live_publications(now)
-            .map(|stored| stored.record.root.hash().to_owned())
+            .map(|stored| stored.record.root.hashes()[0].1.to_owned())
             .collect()
     };
     assert_eq!(roots(NOW + 5), vec!["1".repeat(64), "3".repeat(64)]);
@@ -541,6 +541,80 @@ fn unknown_publication_root_kind_is_refused_at_parse() {
 }
 
 #[test]
+fn qualified_product_record_names_both_hashes_and_validates_each() {
+    let node = Node::new();
+    let record = |product: &str, testimony: &str, relationship: &str| {
+        PublicationRecord::new_qualified_product(
+            &"1".repeat(32),
+            "nonce",
+            &fp(&node.node),
+            product,
+            testimony,
+            "python-runtime",
+            &publisher_public(&publisher()),
+            relationship,
+            &lillux::time::iso8601_from_unix_secs(NOW + 3600),
+            &lillux::time::iso8601_from_unix_secs(NOW),
+            1 << 20,
+        )
+    };
+    let good = record(
+        &"d".repeat(64),
+        &"e".repeat(64),
+        "runtime_to_qualified_runtime+gnu-python",
+    );
+    good.validate_shape().unwrap();
+    assert_eq!(good.root_kind(), PublicationRootKind::QualifiedProduct);
+    assert_eq!(good.root_kind().as_str(), "qualified_product");
+    assert_eq!(
+        good.root.hashes(),
+        vec![
+            ("product_publication_hash", "d".repeat(64).as_str()),
+            ("testimony_hash", "e".repeat(64).as_str()),
+        ]
+    );
+    let value = serde_json::to_value(&good).unwrap();
+    assert_eq!(value["root"]["kind"], "qualified_product");
+    assert_eq!(value["root"]["product_publication_hash"], "d".repeat(64));
+    assert_eq!(value["root"]["testimony_hash"], "e".repeat(64));
+    assert_eq!(
+        serde_json::from_value::<PublicationRecord>(value.clone()).unwrap(),
+        good
+    );
+    // The index lists it in the native lane, as a name only the native
+    // reader resolves.
+    assert_eq!(
+        crate::trust::IndexLane::for_root_kind(good.root_kind()),
+        crate::trust::IndexLane::Native
+    );
+    // A reader that handles only bundle exports refuses it, typed.
+    assert_eq!(
+        good.bundle_export_manifest_hash().unwrap_err().code(),
+        "publication_root_kind_unsupported"
+    );
+
+    // Each hash is checked, either one bad is refused, naming its field.
+    for (product, testimony, field) in [
+        ("not-a-hash", "e".repeat(64), "product_publication_hash"),
+        (&*"d".repeat(64), "not-a-hash".to_owned(), "testimony_hash"),
+    ] {
+        let refusal = record(
+            product,
+            &testimony,
+            "runtime_to_qualified_runtime+gnu-python",
+        )
+        .validate_shape()
+        .unwrap_err();
+        assert_eq!(refusal.code(), "publication_malformed");
+        assert!(refusal.to_string().contains(field), "{refusal}");
+    }
+    // A field of another kind does not parse beside its own.
+    let mut mixed = value;
+    mixed["root"]["pointer_hash"] = serde_json::json!("c".repeat(64));
+    assert!(serde_json::from_value::<PublicationRecord>(mixed).is_err());
+}
+
+#[test]
 fn channel_pointer_record_validates_set_and_channel_labels() {
     let node = Node::new();
     let pointer = |set_name: &str, channel: &str| {
@@ -560,7 +634,10 @@ fn channel_pointer_record_validates_set_and_channel_labels() {
     let good = pointer("official-core", "stable");
     good.validate_shape().unwrap();
     assert_eq!(good.root_kind(), PublicationRootKind::CatalogChannelPointer);
-    assert_eq!(good.root.hash(), "c".repeat(64));
+    assert_eq!(
+        good.root.hashes(),
+        vec![("pointer_hash", "c".repeat(64).as_str())]
+    );
     let value = serde_json::to_value(&good).unwrap();
     assert_eq!(value["root"]["kind"], "catalog_channel_pointer");
     assert_eq!(value["root"]["pointer_hash"], "c".repeat(64));

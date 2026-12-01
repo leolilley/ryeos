@@ -351,6 +351,14 @@ pub async fn publish(
                 lillux::time::unix_secs_now(),
             )?;
         }
+        // This node records and lists no qualified-product publication: the
+        // product's closure and its testimony are not judged here.
+        PublicationRoot::QualifiedProduct { .. } => {
+            return Err(refusal_error(&PublicationRefusal::RootKindUnsupported {
+                found: record.root_kind(),
+                supported: ryeos_engine::trust::PublicationRootKind::BundleExport,
+            }));
+        }
     }
 
     let stored = publish_record(
@@ -707,14 +715,10 @@ pub async fn list(
             "status": status,
             "retired": retired,
         });
-        // Each root kind reports its own hash under its own name.
-        let (hash_field, hash) = match &record.root {
-            PublicationRoot::BundleExport { manifest_hash } => ("manifest_hash", manifest_hash),
-            PublicationRoot::CatalogChannelPointer { pointer_hash } => {
-                ("pointer_hash", pointer_hash)
-            }
-        };
-        row[hash_field] = json!(hash);
+        // Each root kind reports its own hashes under their own names.
+        for (hash_field, hash) in record.root.hashes() {
+            row[hash_field] = json!(hash);
+        }
         publications.push(row);
     }
     Ok(json!({ "publications": publications }))

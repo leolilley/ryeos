@@ -249,6 +249,9 @@ pub enum PublicationRootKind {
     BundleExport,
     /// A catalog channel pointer document, named by its content hash.
     CatalogChannelPointer,
+    /// A qualified product: the product's publication and the origin node's
+    /// qualification testimony for it, bound in one record.
+    QualifiedProduct,
 }
 
 impl PublicationRootKind {
@@ -256,6 +259,7 @@ impl PublicationRootKind {
         match self {
             Self::BundleExport => "bundle_export",
             Self::CatalogChannelPointer => "catalog_channel_pointer",
+            Self::QualifiedProduct => "qualified_product",
         }
     }
 }
@@ -275,6 +279,12 @@ pub enum PublicationRoot {
     BundleExport { manifest_hash: String },
     /// The content-store object hash of the signed pointer document.
     CatalogChannelPointer { pointer_hash: String },
+    /// The product publication object and the qualification testimony
+    /// attestation object, each by its content-store hash.
+    QualifiedProduct {
+        product_publication_hash: String,
+        testimony_hash: String,
+    },
 }
 
 impl PublicationRoot {
@@ -282,14 +292,23 @@ impl PublicationRoot {
         match self {
             Self::BundleExport { .. } => PublicationRootKind::BundleExport,
             Self::CatalogChannelPointer { .. } => PublicationRootKind::CatalogChannelPointer,
+            Self::QualifiedProduct { .. } => PublicationRootKind::QualifiedProduct,
         }
     }
 
-    /// The one content hash the root names, whatever its kind.
-    pub fn hash(&self) -> &str {
+    /// Every content hash the root names, each with its field name, in a
+    /// fixed order.
+    pub fn hashes(&self) -> Vec<(&'static str, &str)> {
         match self {
-            Self::BundleExport { manifest_hash } => manifest_hash.as_str(),
-            Self::CatalogChannelPointer { pointer_hash } => pointer_hash.as_str(),
+            Self::BundleExport { manifest_hash } => vec![("manifest_hash", manifest_hash)],
+            Self::CatalogChannelPointer { pointer_hash } => vec![("pointer_hash", pointer_hash)],
+            Self::QualifiedProduct {
+                product_publication_hash,
+                testimony_hash,
+            } => vec![
+                ("product_publication_hash", product_publication_hash),
+                ("testimony_hash", testimony_hash),
+            ],
         }
     }
 }
@@ -421,6 +440,41 @@ impl PublicationRecord {
         )
     }
 
+    /// Build a record for the qualified product whose publication object is
+    /// `product_publication_hash`, with the origin node's qualification
+    /// testimony `testimony_hash`, naming the product and its relationship
+    /// label.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_qualified_product(
+        id: &str,
+        nonce: &str,
+        node_fingerprint: &str,
+        product_publication_hash: &str,
+        testimony_hash: &str,
+        product_name: &str,
+        publisher_public: &str,
+        relationship: &str,
+        not_after: &str,
+        created_at: &str,
+        max_bytes_per_read: u64,
+    ) -> Self {
+        Self::with_root(
+            id,
+            nonce,
+            node_fingerprint,
+            PublicationRoot::QualifiedProduct {
+                product_publication_hash: product_publication_hash.to_owned(),
+                testimony_hash: testimony_hash.to_owned(),
+            },
+            product_name,
+            publisher_public,
+            relationship,
+            not_after,
+            created_at,
+            max_bytes_per_read,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn with_root(
         id: &str,
@@ -468,22 +522,26 @@ impl PublicationRecord {
         if !is_publication_hash(&self.node_fingerprint) {
             return malformed("node_fingerprint is not a fingerprint");
         }
-        // Both kinds hold a name and a label in the same two fields, under
-        // the same rules: a set name reaches the same public listings a
-        // bundle name does, and a channel label the same places a version
-        // does, so each is an identifier under one grammar.
-        let (hash_field, name_field, label_field) = match &self.root {
-            PublicationRoot::BundleExport { .. } => ("manifest_hash", "bundle_name", "version"),
-            PublicationRoot::CatalogChannelPointer { .. } => (
-                "pointer_hash",
-                "set name (bundle_name)",
-                "channel (version)",
-            ),
+        // Every kind holds a name and a label in the same two fields, under
+        // the same rules: a set or product name reaches the same public
+        // listings a bundle name does, and a channel or relationship label the
+        // same places a version does, so each is an identifier under one
+        // grammar.
+        let (name_field, label_field) = match &self.root {
+            PublicationRoot::BundleExport { .. } => ("bundle_name", "version"),
+            PublicationRoot::CatalogChannelPointer { .. } => {
+                ("set name (bundle_name)", "channel (version)")
+            }
+            PublicationRoot::QualifiedProduct { .. } => {
+                ("product name (bundle_name)", "relationship (version)")
+            }
         };
-        if !is_publication_hash(self.root.hash()) {
-            return Err(PublicationRefusal::Malformed(format!(
-                "root {hash_field} is not a lowercase SHA-256 digest"
-            )));
+        for (hash_field, hash) in self.root.hashes() {
+            if !is_publication_hash(hash) {
+                return Err(PublicationRefusal::Malformed(format!(
+                    "root {hash_field} is not a lowercase SHA-256 digest"
+                )));
+            }
         }
         if !is_publication_name(&self.bundle_name) {
             return Err(PublicationRefusal::Malformed(format!(
@@ -529,8 +587,9 @@ impl PublicationRecord {
 
     /// The hash check every reader runs: the fingerprint of `publisher_public`
     /// must be `expected`, the publisher fingerprint the frozen manifest
-    /// records (bundle export) or the signer fingerprint the pointer document
-    /// names (catalog channel pointer). `expected` may carry an `fp:` prefix.
+    /// records (bundle export), the signer fingerprint the pointer document
+    /// names (catalog channel pointer), or the origin node whose root key
+    /// signed the qualification testimony (qualified product). `expected` may carry an `fp:` prefix.
     pub fn check_publisher_key(&self, expected: &str) -> Result<(), PublicationRefusal> {
         let key = self.publisher_key()?;
         let found = lillux::signature::compute_fingerprint(&key);
@@ -541,6 +600,7 @@ impl PublicationRecord {
         let source: &'static str = match self.root {
             PublicationRoot::BundleExport { .. } => "frozen manifest's publisher",
             PublicationRoot::CatalogChannelPointer { .. } => "pointer's signer",
+            PublicationRoot::QualifiedProduct { .. } => "testimony's origin node",
         };
         Err(PublicationRefusal::PublisherKeyMismatch {
             origin: source,

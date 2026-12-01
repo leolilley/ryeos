@@ -1550,6 +1550,19 @@ async fn resolve_through_registry(
 /// set and an unpublished channel read alike; a bundle that exists under other
 /// versions keeps its own refusal naming them.
 fn select_entry(index: &ServedIndex, name: &str, version: &str) -> HandlerResult<IndexEntry> {
+    // A root kind this pull does not fetch is refused by name, before any
+    // other answer could stand in for it.
+    if let Some(entry) = index.body.entries.iter().find(|entry| {
+        entry.name == name
+            && entry.version == version
+            && entry.root_kind == PublicationRootKind::QualifiedProduct
+    }) {
+        return Err(PullRefusal::RootKindUnsupported {
+            found: entry.root_kind,
+            supported: PublicationRootKind::BundleExport,
+        }
+        .into_handler_error());
+    }
     let pointer = index.resolve_channel_pointer(name, version);
     match (index.resolve(name, version), pointer) {
         (Ok(_), Some(_)) => Err(PullRefusal::NameAmbiguous {
