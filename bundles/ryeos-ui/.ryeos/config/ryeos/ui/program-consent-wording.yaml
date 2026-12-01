@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T17:53:11Z:25712cbb99f2fe9f1f402950adc1e0e0f8c67b93f3365f372eb0a5eca3c275a4:dQSlrLQk5CYd8uUIclg8ukG907DkgUkYHtws3v+SkwIrQINEi16rXcQ5lHoAqBfN8KxoVcQ5DxL47LIdUQLQCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:24:28Z:679491a6fffd5fd08237197a49f9710fe69578b145ae6b39472580305aada83c:VGF7K8iFgCk+zswaJkDZpu2POnuKvRg6xaBD2ViTJ69BO8FToh/rE18ditz7ofKtGzQKB48mgLPqep1xjlk/Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.0.0"
 description: The labels and lines a consent widget draws for a program's consent description.
@@ -14,10 +14,14 @@ labels:
   bundle: Program
   signer_fingerprint: Publisher key
   first_party: Listed first-party publisher
+  first_party_yes: "Yes"
+  first_party_no: "No"
   manifest_digest: Manifest digest
   consent_digest: Consent digest
   runtime_authority: Authority the program's own code holds
   services: Services the program ships, and what each needs
+  view_reads: Services the program's views read
+  view_acts: Services the program's views act through
   command: To consent, run this in your terminal
   withdraw: Withdraw consent
 states:
