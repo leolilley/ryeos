@@ -2722,6 +2722,7 @@ mod tests {
             store_budget_bytes: 131072,
             minimum_free_bytes: 1,
             max_attempts: 2,
+            offline_only_activation_refs: Vec::new(),
         }
     }
 
