@@ -59,13 +59,11 @@ impl LaunchPreparationRefusal {
     /// the typed refusal it carries.
     pub fn of(error: &anyhow::Error) -> Option<Self> {
         error.chain().find_map(|cause| {
-            if let Some(dispatch) = cause.downcast_ref::<crate::dispatch_error::DispatchError>()
-                && let crate::dispatch_error::DispatchError::LaunchContentBindingRefused {
-                    refusal,
-                    ..
-                } = dispatch.public_error()
+            if let Some(refusal) = cause
+                .downcast_ref::<crate::dispatch_error::DispatchError>()
+                .and_then(Self::of_dispatch)
             {
-                Some(*refusal)
+                Some(refusal)
             } else if cause.is::<ExternalContentProjectIdentityAbsent>() {
                 Some(Self::ExternalContentProjectIdentityAbsent)
             } else if cause.is::<ExternalContentBindingUnavailable>() {
@@ -80,6 +78,17 @@ impl LaunchPreparationRefusal {
                 None
             }
         })
+    }
+
+    /// The refusal a dispatch error already is, by the typed refusal it
+    /// carries.
+    pub fn of_dispatch(error: &crate::dispatch_error::DispatchError) -> Option<Self> {
+        match error.public_error() {
+            crate::dispatch_error::DispatchError::LaunchContentBindingRefused {
+                refusal, ..
+            } => Some(*refusal),
+            _ => None,
+        }
     }
 
     /// The fixed token this refusal keeps on the thread and the fire.
@@ -139,6 +148,26 @@ mod tests {
                 "reference_quarantined",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_binding_refusal_keeps_its_typed_refusal_through_the_launch_handoff() {
+        let refused = crate::dispatch_error::DispatchError::LaunchContentBindingRefused {
+            refusal: LaunchPreparationRefusal::ExternalContentBindingUnavailable,
+            message: "no active operator binding".to_owned(),
+            binding: None,
+        };
+        let (handoff, ready) = crate::execution::launch::LaunchHandoff::channel();
+        handoff.publish_dispatch_failure(&refused);
+        let failure = ready.await.unwrap().unwrap_err();
+        assert_eq!(
+            failure.refusal,
+            Some(LaunchPreparationRefusal::ExternalContentBindingUnavailable)
+        );
+        let other = crate::dispatch_error::DispatchError::NotFound;
+        let (handoff, ready) = crate::execution::launch::LaunchHandoff::channel();
+        handoff.publish_dispatch_failure(&other);
+        assert_eq!(ready.await.unwrap().unwrap_err().refusal, None);
     }
 
     #[test]

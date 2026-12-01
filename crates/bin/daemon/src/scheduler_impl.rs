@@ -716,12 +716,22 @@ impl AppSchedulerContext {
         let handed_thread_id = receiver
             .await
             .context("scheduled launch task ended before durable handoff")?
-            .map_err(|failure| {
-                anyhow::anyhow!(
+            .map_err(|failure| match failure.refusal {
+                // A refusal the owner cures keeps its fixed code for the fire.
+                Some(refusal) => {
+                    anyhow::Error::new(ryeos_scheduler_contract::ScheduledLaunchRefusal::new(
+                        refusal.code(),
+                        format!(
+                            "scheduled launch handoff failed ({}): {}",
+                            failure.code, failure.message
+                        ),
+                    ))
+                }
+                None => anyhow::anyhow!(
                     "scheduled launch handoff failed ({}): {}",
                     failure.code,
                     failure.message
-                )
+                ),
             })?;
         if handed_thread_id != thread_id {
             bail!("scheduled launch handoff changed deterministic thread identity");

@@ -4002,6 +4002,9 @@ pub struct LaunchHandoffFailure {
     pub message: String,
     pub status: u16,
     pub body: Value,
+    /// The owner-curable refusal this failure is, when the dispatch error
+    /// was one, so a caller can record its fixed code without reading text.
+    pub refusal: Option<super::launch_refusal::LaunchPreparationRefusal>,
 }
 
 pub type LaunchHandoffResult = std::result::Result<String, LaunchHandoffFailure>;
@@ -4050,6 +4053,7 @@ impl LaunchHandoff {
             code,
             message,
             status,
+            refusal: None,
         }));
     }
 
@@ -4059,6 +4063,7 @@ impl LaunchHandoff {
             message: error.to_string(),
             status: error.http_status().as_u16(),
             body: crate::structured_error::dispatch_error_value(error),
+            refusal: super::launch_refusal::LaunchPreparationRefusal::of_dispatch(error),
         }));
     }
 
