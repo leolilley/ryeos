@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:03:28Z:8bd9cd2e92095871047065b32271cb918f53e033769387dbad12da857b9ebe48:tMp54XfpOmJ969EIJhZXFeyq1j+B8QmO/o4hLgE8z3tjTzdAgYqCblvyZ8tTRErmVV9fbrGgtNpCNnAF+XOaAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T09:00:41Z:41eaaa880db25d96330941f62cafd87c73d9a4bf1962da0a98fe19d0f62990f1:gq9xEWkSdO7QiLx6arwoVBDGk1ML2kjI9teovys932Da3AjBGJ8a09jY0XLA1LpvaH/ukI74w8yAWgrRO6giBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -147,6 +147,17 @@ the configured service without granting any host authority to workers.
 The installed daemon starts with an empty environment and resolves the node's
 persisted bootstrap configuration only after entering the selected account.
 
+The administrator step runs the installed daemon as root through the host's
+administrator utility (on Linux, `sudo -k`, which discards any credential an
+earlier command cached). At a terminal it may ask for the administrator
+password once, for this command. Without a terminal it adds `-n` and closes
+stdin, so it never asks: it runs only if the host's rules allow the exact
+command without a password, and otherwise fails at once with "a password is
+required". For an unattended setup the operator provides that rule, for the
+root-owned `ryeosd` beside `ryeos` with the arguments setup passes:
+`host-provision --app-root <root> --controller-account-json <json>
+--node-resources-json <json>`.
+
 Setup intentionally leaves the native service inert across host boot. Running
 the node remains an explicit `ryeos start` decision, rather than an implicit
 host reboot side effect.
@@ -168,7 +179,9 @@ ryeos node host retire --orphaned --confirm
 ```
 
 Retires the native service that `ryeos node host setup` provisioned, through
-the installed daemon as administrator, like setup. The service is brought down,
+the installed daemon as administrator, like setup, and asks for root the same
+way: never on a cached credential, a password at most once at a terminal, and
+without a terminal only under a rule that allows the exact command. The service is brought down,
 deactivated, and its service definition and logs are removed. Every form
 requires `--confirm`.
 
