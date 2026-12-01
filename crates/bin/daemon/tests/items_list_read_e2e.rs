@@ -15,10 +15,11 @@
 //!    unpaged answer, and a cursor that was altered or that another
 //!    principal presents is refused;
 //! 4. `if_revision` equal to the answer's revision answers `not_modified`;
-//! 5. an item of a kind that declares no display name is named by its bare
-//!    id's leaf, as a derived name;
+//! 5. a name is read only from a trusted item of a kind that declares one;
+//!    an untrusted item, and an item of a kind that declares none, is named
+//!    by its bare id's leaf, as a derived name;
 //! 6. the node's own configuration is never an item root, for the operator
-//!    too.
+//!    too; a row's source path reaches the operator only.
 
 use ryeosd::test_support as common;
 
@@ -486,34 +487,75 @@ async fn an_unchanged_listing_answers_not_modified() {
     assert!(body.pointer("/result/rows").is_none(), "{body:#}");
 }
 
-/// No shipped kind declares a display name yet, so a knowledge item is named
-/// by its bare id's leaf, with separators read as spaces, as a derived name,
-/// even though its source carries an authored `title`. The authored and
-/// heading cases are covered by the engine's unit tests in
-/// `item_display_name.rs`.
+/// The knowledge kind declares an authored `title`. A trusted knowledge item
+/// shows its title; the same title in an item signed by a key the node does
+/// not trust is never read, and that item is named by its bare id's leaf,
+/// with separators read as spaces. An item of a kind that declares no display
+/// name is named by its leaf too. The heading case is covered by the
+/// engine's unit tests in `item_display_name.rs`.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_item_of_a_kind_that_declares_no_name_is_named_by_its_leaf() {
+async fn a_name_is_read_only_from_a_trusted_item_of_a_kind_that_declares_one() {
     let w = start().await;
+    let stray = plant_knowledge(
+        w.project.path(),
+        "stray-notes",
+        &SigningKey::from_bytes(&[0x65_u8; 32]),
+    );
+    assert!(stray.exists());
+
     let (status, body) = list_as(
         &w,
         &w.p1,
-        json!({"project": w.identity, "kind": "knowledge", "query": "field-notes"}),
+        json!({"project": w.identity, "kind": "knowledge", "query": "notes"}),
     )
     .await;
     let listed = rows(status, &body);
-    let row = listed
-        .iter()
-        .find(|row| row["canonical_ref"] == json!(project_ref("field-notes")))
-        .unwrap_or_else(|| panic!("field-notes is not listed: {body:#}"));
+    let row_of = |leaf: &str| {
+        listed
+            .iter()
+            .find(|row| row["canonical_ref"] == json!(project_ref(leaf)))
+            .unwrap_or_else(|| panic!("{leaf} is not listed: {body:#}"))
+            .clone()
+    };
+
+    let trusted = row_of("field-notes");
     assert_eq!(
-        row["bare_id"],
+        trusted["bare_id"],
         json!(format!("{NAMESPACE}/field-notes")),
-        "{row}"
+        "{trusted}"
     );
-    assert_eq!(row["namespace"], json!(NAMESPACE), "{row}");
-    assert_eq!(row["label"], json!("field-notes"), "{row}");
-    assert_eq!(row["name"]["text"], json!("field notes"), "{row}");
-    assert_eq!(row["name"]["source"], json!("derived"), "{row}");
+    assert_eq!(trusted["namespace"], json!(NAMESPACE), "{trusted}");
+    assert_eq!(trusted["label"], json!("field-notes"), "{trusted}");
+    assert_eq!(trusted["trust"]["class"], json!("trusted"), "{trusted}");
+    assert_eq!(
+        trusted["name"]["text"],
+        json!("Authored field-notes"),
+        "{trusted}"
+    );
+    assert_eq!(trusted["name"]["source"], json!("authored"), "{trusted}");
+
+    let untrusted = row_of("stray-notes");
+    assert_ne!(untrusted["trust"]["class"], json!("trusted"), "{untrusted}");
+    assert_eq!(
+        untrusted["name"]["text"],
+        json!("stray notes"),
+        "{untrusted}"
+    );
+    assert_eq!(untrusted["name"]["source"], json!("derived"), "{untrusted}");
+
+    // `client` declares no display name.
+    let (status, body) = list_as(&w, &w.p1, json!({"kind": "client"})).await;
+    let clients = rows(status, &body);
+    assert!(!clients.is_empty(), "no client item is listed: {body:#}");
+    for row in &clients {
+        let leaf = str_field(row, "bare_id")
+            .rsplit('/')
+            .next()
+            .expect("a bare id has a leaf")
+            .replace(['-', '_'], " ");
+        assert_eq!(row["name"]["text"], json!(leaf), "{row}");
+        assert_eq!(row["name"]["source"], json!("derived"), "{row}");
+    }
 }
 
 /// The node's configuration root is the node's app root; its `.ryeos` holds
@@ -536,12 +578,15 @@ async fn the_node_configuration_is_never_an_item_root() {
     assert!(node_local.exists());
     let node_local_ref = project_ref("node-local");
 
+    // `source_path` reaches the operator only, so the operator's listings
+    // show where every row was read from; Q's shows that the planted item is
+    // never among its rows.
     let listings = [
-        (&w.p1, json!({})),
-        (&w.p1, json!({"project": w.identity})),
-        (&w.q, json!({})),
+        (&w.p1, true, json!({})),
+        (&w.p1, true, json!({"project": w.identity})),
+        (&w.q, false, json!({})),
     ];
-    for (key, params) in listings {
+    for (key, operator, params) in listings {
         let (all, _) = list_all(&w, key, params.clone()).await;
         for row in &all {
             assert_ne!(
@@ -549,6 +594,10 @@ async fn the_node_configuration_is_never_an_item_root() {
                 json!(node_local_ref),
                 "{params}: {row}"
             );
+            if !operator {
+                assert!(row.get("source_path").is_none(), "{params}: {row}");
+                continue;
+            }
             let source = PathBuf::from(str_field(row, "source_path"));
             assert!(
                 !source.starts_with(&node_ai) || source.starts_with(node_ai.join("bundles")),
