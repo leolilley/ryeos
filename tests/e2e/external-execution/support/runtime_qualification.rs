@@ -65,7 +65,7 @@ fn write_signed(
     identity: &ryeos_node_runtime::identity::NodeIdentity,
     source: &str,
 ) {
-    let path = bundle_root.join(".ai").join(relative);
+    let path = bundle_root.join(".ryeos").join(relative);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, sign(identity, source)).unwrap();
 }

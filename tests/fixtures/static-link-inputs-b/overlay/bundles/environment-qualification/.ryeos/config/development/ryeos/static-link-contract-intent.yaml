@@ -1,0 +1,12 @@
+# ryeos:signed:2026-11-30T09:22:30Z:6075cd0d3d78637644f445d7faa6fcc4fa40b48a6be866129efefab1d25d0453:ElrFHCmjAtTXSpKZY8L1K9xu2b9XdDCHLx81qmKP5/kXSH39QpszIkoUBoCLjtF+f+A8rHK+OzYi79z3aKcLCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: development/ryeos
+name: static-link-contract-intent
+version: "1.1.0"
+schema: ryeos.static_link_contract_intent.v1
+# Resolve this intent from admitted project source, with the source Standard
+# manifest authenticated against the installed Standard publisher. Select
+# the B contract at .ryeos/config/development/ryeos/static-link-inputs.yaml in the
+# explicitly applied candidate project.
+# This intent selects contract bytes; the signed producer Tool independently
+# selects its input realization, and qualification has its own member policy.
+expected_contract_body_sha256: 7c9931a86ea0c7411527f0e22b2020cd13b741f66cc25b5276eafdbb08bf1743

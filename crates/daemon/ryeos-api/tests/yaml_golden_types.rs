@@ -61,7 +61,7 @@ fn the_bundle_registration_body_is_pinned() {
     use lillux::crypto::EncodePrivateKey as _;
     let dir = tempfile::tempdir().expect("tempdir");
     let app_root = dir.path().join("node");
-    let identity_dir = app_root.join(".ai/node/identity");
+    let identity_dir = app_root.join(".ryeos/node/identity");
     std::fs::create_dir_all(&identity_dir).expect("identity dir");
     let key_path = identity_dir.join("private_key.pem");
     let key = lillux::crypto::SigningKey::from_bytes(&[0x11; 32]);
@@ -76,9 +76,9 @@ fn the_bundle_registration_body_is_pinned() {
 
     // A node holding one native registration, `base`, signed by the node key:
     // nothing laned to refuse a replacement of.
-    let registrations = app_root.join(".ai/node/bundles");
+    let registrations = app_root.join(".ryeos/node/bundles");
     std::fs::create_dir_all(&registrations).expect("registrations dir");
-    let base = app_root.join(".ai/bundles/base");
+    let base = app_root.join(".ryeos/bundles/base");
     std::fs::create_dir_all(&base).expect("base bundle dir");
     std::fs::write(
         registrations.join("base.yaml"),
@@ -93,13 +93,16 @@ fn the_bundle_registration_body_is_pinned() {
     let signed = ryeos_app::bundle_transaction::prepare_signed_bundle_registration(
         &app_root,
         &trust,
-        Path::new("/var/lib/node/.ai/bundles/core"),
+        Path::new("/var/lib/node/.ryeos/bundles/core"),
         &key_path,
     )
     .expect("registration");
     let signed = String::from_utf8(signed).expect("utf-8");
     let body = lillux::signature::strip_signature_lines(&signed);
-    assert_eq!(body, "kind: node\npath: /var/lib/node/.ai/bundles/core\n");
+    assert_eq!(
+        body,
+        "kind: node\npath: /var/lib/node/.ryeos/bundles/core\n"
+    );
 }
 
 #[test]

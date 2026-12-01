@@ -63,7 +63,7 @@ impl PayloadOwnershipConfigItem {
 /// Path of the payload ownership Config inside an installed `bundle-release`
 /// bundle tree.
 pub const PAYLOAD_OWNERSHIP_INSTALLED_PATH: &str =
-    ".ai/config/bundle-release/payload-ownership.yaml";
+    ".ryeos/config/bundle-release/payload-ownership.yaml";
 
 const MAX_PAYLOAD_OWNERSHIP_BYTES: u64 = 1024 * 1024;
 
@@ -713,7 +713,7 @@ pub fn materialize_release_manifest(
     name: &str,
 ) -> anyhow::Result<ryeos_bundle::manifest::BundleManifest> {
     validate_bundle_name(name)?;
-    let ai_dir = project.join("bundles").join(name).join(".ai");
+    let ai_dir = project.join("bundles").join(name).join(".ryeos");
     let path = ai_dir.join("manifest.source.yaml");
     anyhow::ensure!(
         path.canonicalize()?.starts_with(project.canonicalize()?),
@@ -941,7 +941,7 @@ mod input_contract_tests {
     #[test]
     fn source_only_bundle_generates_current_manifest() {
         let source = tempfile::tempdir().unwrap();
-        let ai = source.path().join("bundles/example/.ai");
+        let ai = source.path().join("bundles/example/.ryeos");
         std::fs::create_dir_all(&ai).unwrap();
         std::fs::write(
             ai.join("manifest.source.yaml"),

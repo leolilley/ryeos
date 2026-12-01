@@ -1,0 +1,9 @@
+# ryeos:signed:2026-11-30T09:22:30Z:0680af169ddd2d25847d8493901d7107daebb532f43785cafb1cb8d35dd79d8b:Ga3gpFUUN+5ew1AcME7fRwtVTsqx6puycAi2490j0ecX+myVXSpuVCS218LwN2JP+gdRj5bL6qUycyjO5UbnDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Web fetch config — system defaults for tool:rye/web/fetch.
+# Override per-project at .ryeos/config/web/fetch.yaml.
+category: "web"
+version: "1.0.0"
+schema_version: "1.0.0"
+# Private/local network targets are blocked by default. Setting this true lets
+# an individual tool call opt out with block_private_networks=false.
+allow_private_networks: false

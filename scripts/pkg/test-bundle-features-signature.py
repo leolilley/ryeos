@@ -14,8 +14,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "scripts/pkg/bundle-features.py"
-CONFIG = ROOT / "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml"
-TRUST = ROOT / "bundles/.ai/PUBLISHER_TRUST.toml"
+CONFIG = ROOT / "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml"
+TRUST = ROOT / "bundles/.ryeos/PUBLISHER_TRUST.toml"
 
 
 def raw_public(key):
@@ -46,8 +46,8 @@ class SignatureGate(unittest.TestCase):
     def run_tool(self, text, trust=None):
         config = self.dir / "ownership.yaml"
         config.write_text(text)
-        (self.dir / "bundles/.ai").mkdir(parents=True, exist_ok=True)
-        (self.dir / "bundles/.ai/PUBLISHER_TRUST.toml").write_text((trust or self.trust).read_text())
+        (self.dir / "bundles/.ryeos").mkdir(parents=True, exist_ok=True)
+        (self.dir / "bundles/.ryeos/PUBLISHER_TRUST.toml").write_text((trust or self.trust).read_text())
         return subprocess.run([sys.executable, "-I", str(TOOL), "--repository-root", str(self.dir),
                                "--config", str(config), "--set", "core", "cargo-features", "ryeosd"],
                               capture_output=True, text=True)

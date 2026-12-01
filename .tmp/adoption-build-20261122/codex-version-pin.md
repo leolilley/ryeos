@@ -1,7 +1,7 @@
 # Codex binary version refusal (T3 item 12)
 
 Design call for review: the only existing pin in signed data is the release URL in
-bundles/codex/.ai/config/codex/activation.yaml (and schema dir app-server-0.147.0).
+bundles/codex/.ryeos/config/codex/activation.yaml (and schema dir app-server-0.147.0).
 The bridge cannot read that file, so each codex structured-session profile
 (structured-session, authoring, external-authoring) carries an optional
 `expected_server_version` on its `initialize` step ("0.147.0"). That is a second copy;
