@@ -1503,37 +1503,59 @@ mod tests {
 
     /// The plain bundle name a release record carries and the one a consent
     /// command may draw are one grammar, kept in two crates that cannot see
-    /// each other; this pins them together.
+    /// each other; this pins them together, and pins the property that
+    /// matters: nothing a shell reads as syntax passes either copy.
     #[test]
     fn the_release_bundle_name_rule_and_the_consent_command_rule_agree() {
+        let release = |name: &str| {
+            ryeos_app::bundle_publication::admitted_build::validate_bundle_name(name).is_ok()
+        };
+        let command =
+            |name: &str| ryeos_client_base::bundle_name::validate_bundle_name(name).is_ok();
         let long_ok = "a".repeat(128);
         let long_bad = "a".repeat(129);
-        for name in [
-            "ryeos-ui",
-            "demo",
-            "a1",
-            "9-lives",
-            "",
-            "-lead",
-            "Upper",
-            "with space",
-            "quote'",
-            "double\"",
-            "semi;colon",
-            "back`tick`",
-            "sub$(id)",
-            "new\nline",
-            "dots.and",
-            "slash/x",
-            "under_score",
-            long_ok.as_str(),
-            long_bad.as_str(),
-        ] {
-            assert_eq!(
-                ryeos_app::bundle_publication::admitted_build::validate_bundle_name(name).is_ok(),
-                ryeos_client_base::bundle_name::validate_bundle_name(name).is_ok(),
+        for name in ["ryeos-ui", "demo", "a1", "9-lives", long_ok.as_str()] {
+            assert!(release(name) && command(name), "{name:?}");
+            assert!(
+                name.bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
                 "{name:?}"
             );
+        }
+        let mut hostile: Vec<String> = [
+            "",
+            "-lead",
+            "-",
+            "--flag",
+            "Upper",
+            "with space",
+            "tab\there",
+            "new\nline",
+            "cr\rreturn",
+            "nul\0byte",
+            "dots.and",
+            "slash/x",
+            "back\\slash",
+            "under_score",
+            "caf\u{e9}",
+            "\u{4e2d}\u{6587}",
+            "emoji\u{1f600}",
+            "\u{ff41}bc",
+        ]
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+        for meta in "'\"`$;&|<>*?()[]{}!#~%^=,:@\\".chars() {
+            hostile.push(format!("a{meta}b"));
+            hostile.push(format!("{meta}ab"));
+            hostile.push(format!("ab{meta}"));
+        }
+        hostile.push("sub$(id)".to_owned());
+        hostile.push("back`tick`".to_owned());
+        hostile.push(long_bad.clone());
+        for name in &hostile {
+            assert!(!release(name), "release accepted {name:?}");
+            assert!(!command(name), "command accepted {name:?}");
         }
     }
 
