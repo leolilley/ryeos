@@ -6270,13 +6270,13 @@ async fn dispatch_resume_intents(
         if let Err(refusal) =
             ryeos_executor::execution::runner::recheck_resumed_covering_grant(state, &thread_id)
         {
-            tracing::error!(thread_id, error = %refusal, "resumed run's covering grant no longer stands");
+            tracing::error!(thread_id, error = %refusal, "resumed run may not continue under its covering authority");
             let outcome = ryeos_executor::execution::launch::settle_recovery_preparation_refusal(
                 state,
                 &thread_id,
-                ryeos_executor::execution::runner::RESUME_GRANT_REVOKED,
+                refusal.code(),
                 "resume_covering_grant",
-                &refusal.0,
+                refusal.reason(),
             )?;
             tracing::warn!(
                 thread_id,
@@ -6460,7 +6460,7 @@ async fn dispatch_resume_intents(
                     ryeos_executor::execution::launch::settle_recovery_preparation_refusal(
                         state,
                         &thread_id,
-                        "resume_rebuild_failed",
+                        ryeos_executor::execution::runner::RESUME_REBUILD_FAILED,
                         "resume_rebuild",
                         "the sealed request for this thread can no longer be reconstructed",
                     )?;

@@ -1298,6 +1298,47 @@ async fn shared_recovery_dispatch_settles_only_the_unreconstructable_target() {
 }
 
 #[tokio::test]
+async fn a_resume_whose_launch_record_names_no_covering_authority_settles_as_rebuild_failed() {
+    let (_tmpdir, _state_owner, state) = build_test_state();
+    let thread = "T-no-covering-authority";
+    state
+        .state_store
+        .create_thread_for_test(&thread_record(
+            thread,
+            None,
+            ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+        ))
+        .unwrap();
+    state.state_store.mark_thread_running(thread, None).unwrap();
+    // A launch record exists, but it names no covering authority to judge.
+    state
+        .state_store
+        .seed_launch_metadata(
+            thread,
+            &RuntimeLaunchMetadata::default().with_resume_context(projectless_resume()),
+        )
+        .unwrap();
+
+    super::dispatch_resume_intents(&state, vec![resume_intent(thread)])
+        .await
+        .unwrap();
+
+    let detail = state.state_store.get_thread(thread).unwrap().unwrap();
+    assert_eq!(detail.status, "failed");
+    let result = state
+        .state_store
+        .get_thread_result(thread)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        result.outcome_code.as_deref(),
+        Some(ryeos_executor::execution::runner::RESUME_REBUILD_FAILED)
+    );
+    super::ensure_recovery_targets_classified(&state, &BTreeSet::from([thread.to_string()]))
+        .unwrap();
+}
+
+#[tokio::test]
 async fn resume_dispatch_settles_a_no_longer_admitted_live_root_and_continues() {
     let (tmpdir, _state_owner, state) = build_test_state();
     // A live checkout no key has registered: the node's operator could still
