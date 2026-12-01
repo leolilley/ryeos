@@ -307,6 +307,9 @@ pub struct IsolationReadOnlyMountAuthority {
     destination: PathBuf,
     source: lillux::InheritedDescriptorAuthority,
     scope: IsolationReadOnlyMountScope,
+    /// Project-relative coordinate of this mount when the daemon declared it
+    /// a mount placeholder beneath a copy-on-write project view.
+    overlay_placeholder: Option<String>,
 }
 
 /// One daemon-prepared writable directory for a retained session environment
@@ -601,6 +604,7 @@ impl IsolationReadOnlyMountAuthority {
             destination: role.destination().to_path_buf(),
             source,
             scope: IsolationReadOnlyMountScope::OriginalProductManifest(role),
+            overlay_placeholder: None,
         })
     }
     /// Configuration data only: seal the exact bounded regular-file bytes so
@@ -643,6 +647,7 @@ impl IsolationReadOnlyMountAuthority {
             source: lillux::sealed_memfd(c"ryeos-runtime-configuration", bytes)
                 .map_err(anyhow::Error::msg)?,
             scope: IsolationReadOnlyMountScope::RuntimeConfiguration,
+            overlay_placeholder: None,
         })
     }
 
@@ -656,6 +661,7 @@ impl IsolationReadOnlyMountAuthority {
             destination,
             source,
             scope: IsolationReadOnlyMountScope::ExecutionRuntimeRealization,
+            overlay_placeholder: None,
         }
     }
 
@@ -669,6 +675,7 @@ impl IsolationReadOnlyMountAuthority {
             destination,
             source,
             scope: IsolationReadOnlyMountScope::ProjectRealization,
+            overlay_placeholder: None,
         }
     }
 
@@ -682,6 +689,7 @@ impl IsolationReadOnlyMountAuthority {
             destination,
             source,
             scope: IsolationReadOnlyMountScope::StateOverlay,
+            overlay_placeholder: None,
         }
     }
 
@@ -700,6 +708,7 @@ impl IsolationReadOnlyMountAuthority {
             destination,
             source,
             scope: IsolationReadOnlyMountScope::RuntimeEndpoint,
+            overlay_placeholder: None,
         })
     }
 
@@ -717,6 +726,32 @@ impl IsolationReadOnlyMountAuthority {
 
     pub(crate) fn scope(&self) -> IsolationReadOnlyMountScope {
         self.scope
+    }
+
+    /// Declare this project-realization directory mount a placeholder at its
+    /// exact project-relative coordinate. Under a copy-on-write project view
+    /// the backend may then create that directory, through the view, when it
+    /// is absent; the same coordinate is declared again when the workspace is
+    /// frozen, which filters it from the captured diff. The coordinate must be
+    /// the tail of the mount's own destination; it never selects another path.
+    pub fn declare_overlay_placeholder(mut self, project_relative: String) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            self.scope == IsolationReadOnlyMountScope::ProjectRealization,
+            "only a project realization mount can be a declared overlay placeholder"
+        );
+        ryeos_state::objects::validate_canonical_project_relative_path(&project_relative)
+            .map_err(|error| anyhow::anyhow!("invalid overlay placeholder: {error}"))?;
+        anyhow::ensure!(
+            self.destination != Path::new(&project_relative)
+                && self.destination.ends_with(&project_relative),
+            "overlay placeholder is not the mount's own project coordinate"
+        );
+        self.overlay_placeholder = Some(project_relative);
+        Ok(self)
+    }
+
+    pub fn overlay_placeholder(&self) -> Option<&str> {
+        self.overlay_placeholder.as_deref()
     }
 }
 

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T17:53:11Z:a1170f6a6958235cc88903716caff937ef1b06851a2423bd1fdcd672c2b45b2a:mkHkJyBi1XkMqrECeIHAU/MOgWPYLOIU84hCDKT7pYKaV3Fz/bubfNmMdTHV1LlB6KyRdWpZGuSKWtcFSZNfAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T20:04:54Z:fa689daf20f14c76bbd03662c658ca19b76908fb9cfd7844b92d2b2f2096ee69:wVMRhDL7tDT5OIlUPdrPC5z7XIr8NK7fc6Zw78dnDmE4n/S2WyRfva3fT1KrIqa266OYEJsk9dEJX2FN09AdCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -439,7 +439,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     limits:
       max_depth: 8
@@ -465,6 +465,7 @@ policies:
         store_budget_bytes: 1073741824
         minimum_free_bytes: 1073741824
         max_attempts: 3
+        offline_only_activation_refs: []
   persistent_sessions:
     schema: 1
     enabled: true
