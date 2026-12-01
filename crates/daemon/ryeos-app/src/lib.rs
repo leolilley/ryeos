@@ -24,6 +24,7 @@ pub mod callback_token;
 pub mod cascade;
 pub mod command_hub;
 pub mod command_invocation;
+pub mod command_registration_grant;
 pub mod command_service;
 pub mod dedicated_session_service;
 pub mod detached_birth_refusal_report;

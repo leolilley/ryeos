@@ -62,9 +62,10 @@ enum NodeConfigSource {
     Bundle {
         name: String,
         command_registration_caps: Vec<String>,
-        /// False when the node policy has no entry for this bundle. An
-        /// unnamed bundle holds no command-registration authority at all and
-        /// may register no command; the policy entry `[]` is not the same.
+        /// False when the node policy has no entry for this bundle and no live
+        /// grant covers it. An unnamed bundle holds no command-registration
+        /// authority at all and may register no command; the policy entry
+        /// `[]` is not the same.
         named: bool,
     },
 }
@@ -103,7 +104,8 @@ impl NodeConfigSource {
      registration ({source_file}), and the node's command-registration policy has no entry \
      for it, so it holds no command-registration authority. Nothing from the bundle was \
      loaded. To let it register commands, name it in the policy with `ryeos node policy-apply \
-     command_registration <source.yaml>`"
+     command_registration <source.yaml>`, or grant it caps with `ryeos command-registration \
+     grant <bundle> --cap <cap>...`"
 )]
 pub struct UnnamedBundleCommand {
     pub bundle: String,
@@ -291,12 +293,40 @@ impl<'a> NodeConfigLoader<'a> {
     /// Phase 2: full node-config scan across all sections and sources.
     ///
     /// Sections explicitly select app-root-only or app-root-plus-bundle scan scope.
+    ///
+    /// The node's command-registration grants are read from the app root and
+    /// verified under the node key; see [`Self::load_full_with_grants`].
     pub fn load_full(
         &self,
         config_table: &NodeConfigTable,
         bundles: &[BundleRecord],
         command_registration_authority: &CommandRegistrationAuthority,
         policy_table: &ryeos_node_runtime::node_policy::NodePolicyTable,
+    ) -> Result<NodeConfigSnapshot> {
+        // Grants are node-signed; reading them needs only the node's public
+        // key, never its private key.
+        let node_key = ryeos_engine::trust::load_node_verifying_key(self.app_root)
+            .map_err(|error| anyhow::anyhow!("load the node's public key: {error}"))?;
+        let grants = crate::command_registration_grant::load_grants(self.app_root, &node_key)?;
+        self.load_full_with_grants(
+            config_table,
+            bundles,
+            command_registration_authority,
+            policy_table,
+            &grants,
+        )
+    }
+
+    /// [`Self::load_full`] with the live command-registration grants given.
+    /// A bundle the policy does not name but that holds a live grant from its
+    /// current publisher is named for this load and gets the granted caps.
+    pub fn load_full_with_grants(
+        &self,
+        config_table: &NodeConfigTable,
+        bundles: &[BundleRecord],
+        command_registration_authority: &CommandRegistrationAuthority,
+        policy_table: &ryeos_node_runtime::node_policy::NodePolicyTable,
+        grants: &[crate::command_registration_grant::CommandRegistrationGrant],
     ) -> Result<NodeConfigSnapshot> {
         let node_fingerprint =
             ryeos_node_runtime::identity::node_identity_fingerprint(self.app_root)?;
@@ -316,6 +346,7 @@ impl<'a> NodeConfigLoader<'a> {
                 self.app_root,
                 bundles,
                 command_registration_authority,
+                grants,
             )?;
             for scan_root in scan_roots {
                 let section_dir = scan_root
@@ -415,16 +446,36 @@ fn system_scan_root(app_root: &Path, policy: &CommandRegistrationAuthority) -> N
 fn bundle_scan_root(
     bundle: &BundleRecord,
     policy: &CommandRegistrationAuthority,
+    grants: &[crate::command_registration_grant::CommandRegistrationGrant],
 ) -> Result<NodeConfigScanRoot> {
-    // No entry means no authority, and `admit` refuses any command item the
-    // bundle carries. Init still requires an entry for the bundles it selects.
-    let named_caps = policy.bundle_source_caps.get(&bundle.name);
+    // No policy entry and no live grant means no authority, and `admit`
+    // refuses any command item the bundle carries. Init still requires an
+    // entry for the bundles it selects. The publisher a grant is checked
+    // against is the one the node recorded on the bundle's registration; a
+    // bundle with none recorded cannot hold a live grant.
+    let publisher = bundle
+        .lane
+        .as_ref()
+        .map(|lane| format!("fp:{}", lane.publisher_fingerprint));
+    let effective = crate::command_registration_grant::effective_bundle_caps(
+        policy,
+        grants,
+        &bundle.name,
+        publisher.as_deref(),
+    )?;
+    for id in &effective.voided_grant_ids {
+        tracing::warn!(
+            bundle = %bundle.name,
+            grant = %id,
+            "command_registration_grant_publisher_changed: the bundle's publisher is not the one the grant was made for, so the grant is void"
+        );
+    }
     Ok(NodeConfigScanRoot {
         path: bundle.path.clone(),
         source: NodeConfigSource::Bundle {
             name: bundle.name.clone(),
-            command_registration_caps: named_caps.cloned().unwrap_or_default(),
-            named: named_caps.is_some(),
+            command_registration_caps: effective.caps,
+            named: effective.granted || policy.bundle_source_caps.contains_key(&bundle.name),
         },
     })
 }
@@ -434,13 +485,14 @@ fn section_scan_roots(
     app_root: &Path,
     bundles: &[BundleRecord],
     policy: &CommandRegistrationAuthority,
+    grants: &[crate::command_registration_grant::CommandRegistrationGrant],
 ) -> Result<Vec<NodeConfigScanRoot>> {
     let mut roots = vec![system_scan_root(app_root, policy)];
     if section.source_scope() == NodeConfigSourceScope::AppRootAndBundleRoots {
         roots.extend(
             bundles
                 .iter()
-                .map(|bundle| bundle_scan_root(bundle, policy))
+                .map(|bundle| bundle_scan_root(bundle, policy, grants))
                 .collect::<Result<Vec<_>>>()?,
         );
     }
@@ -1679,6 +1731,80 @@ mod tests {
         assert!(text.contains("ryeos node policy-apply command_registration"));
     }
 
+    fn load_knowledge_with_publisher(
+        publisher: &str,
+        grant_publisher: Option<&str>,
+    ) -> Result<NodeConfigSnapshot> {
+        let workspace = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .find(|p| p.join("bundles").is_dir())
+            .expect("workspace root with bundles/ directory")
+            .to_path_buf();
+        let trust_store = ryeos_engine::test_support::live_trust_store();
+        let system = temp_system_with_command_registration_policy(&workspace);
+        let bundle =
+            temp_bundle_with_node_section(&workspace.join("bundles").join("knowledge"), "commands");
+        if let Some(grant_publisher) = grant_publisher {
+            let identity = ryeos_node_runtime::identity::NodeIdentity::load(
+                &system.path().join(".ai/node/identity/private_key.pem"),
+            )
+            .unwrap();
+            crate::command_registration_grant::write_grant(
+                system.path(),
+                identity.signing_key(),
+                &crate::command_registration_grant::CommandRegistrationGrant {
+                    schema: crate::command_registration_grant::GRANT_SCHEMA.to_owned(),
+                    nonce: "1".repeat(32),
+                    bundle: "knowledge".to_owned(),
+                    publisher: format!("fp:{grant_publisher}"),
+                    caps: vec!["ryeos.register.command.root.knowledge".to_owned()],
+                    granted_by: format!("fp:{}", "9".repeat(64)),
+                    request_digest: "cd".repeat(32),
+                    request_document_digest: None,
+                },
+            )
+            .unwrap();
+        }
+        let bundles = vec![BundleRecord {
+            name: "knowledge".into(),
+            lane: Some(ryeos_engine::trust::BundleLane::publication(
+                publisher,
+                "b".repeat(64),
+                "c".repeat(64),
+                "1.0.0",
+            )),
+            path: bundle.path().to_path_buf(),
+            source_file: system.path().join(".ai/node/bundles/knowledge.yaml"),
+        }];
+        NodeConfigLoader {
+            app_root: system.path(),
+            trust_store: &trust_store,
+        }
+        .load_full(
+            &NodeConfigTable::new(),
+            &bundles,
+            &command_policy([]),
+            &ryeos_node_runtime::node_policy::NodePolicyTable::new(),
+        )
+    }
+
+    #[test]
+    fn a_command_bundle_with_a_live_grant_loads_and_one_without_is_refused() {
+        let publisher = "a".repeat(64);
+        let snapshot = load_knowledge_with_publisher(&publisher, Some(&publisher))
+            .expect("a live grant from the bundle's publisher names it");
+        assert!(!snapshot.commands.is_empty());
+
+        let error = load_knowledge_with_publisher(&publisher, None)
+            .expect_err("no policy entry and no grant is still refused");
+        assert!(error.downcast_ref::<UnnamedBundleCommand>().is_some());
+
+        let other = "d".repeat(64);
+        let error = load_knowledge_with_publisher(&publisher, Some(&other))
+            .expect_err("a grant for another publisher is void");
+        assert!(error.downcast_ref::<UnnamedBundleCommand>().is_some());
+    }
+
     #[test]
     fn a_named_bundle_registers_commands_as_before() {
         for caps in [Vec::new(), vec!["ryeos.register.command.*".to_owned()]] {
@@ -1725,7 +1851,7 @@ mod tests {
             vec!["ryeos.register.command.root.execute"]
         );
         assert_eq!(
-            bundle_scan_root(&core, &policy)
+            bundle_scan_root(&core, &policy, &[])
                 .unwrap()
                 .source
                 .command_provenance()
@@ -1734,7 +1860,7 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(
-            bundle_scan_root(&knowledge, &policy)
+            bundle_scan_root(&knowledge, &policy, &[])
                 .unwrap()
                 .source
                 .command_provenance()
