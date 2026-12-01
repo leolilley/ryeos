@@ -772,6 +772,44 @@ fn run_trust_change(
     }))
 }
 
+/// A registry change that stops a key (retire or revoke): the key's grants
+/// end first, then the registry event is written, and the receipt carries
+/// both.
+fn run_trust_stop(
+    ctx: &HandlerContext<'_>,
+    change: crate::trust_registry::Change,
+    fingerprint: &str,
+    stop: crate::signer_grants::SignerStop,
+) -> Result<Value> {
+    let operator_fp = operator_public(ctx)?.fingerprint().to_owned();
+    let auth_dir = super::authorized_keys_dir(ctx.app_root);
+    let (outcome, ended) = crate::trust_registry::apply_change_with(
+        ctx.app_root,
+        ctx.state_lock,
+        &trust_actor(ctx, &operator_fp),
+        &change,
+        || {
+            crate::signer_grants::end_signer_grants(
+                &auth_dir,
+                ctx.node,
+                fingerprint,
+                stop,
+                &operator_fp,
+                ctx.request_digest,
+            )
+        },
+    )?;
+    let mut receipt = json!({
+        "records": outcome.records,
+        "events_written": outcome.events_written,
+        "registry_digest": outcome.registry_digest,
+    });
+    if let (Some(receipt), Value::Object(grants)) = (receipt.as_object_mut(), ended.to_receipt()) {
+        receipt.extend(grants);
+    }
+    Ok(receipt)
+}
+
 pub(super) fn trust_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: TrustPinArguments = ctx.arguments()?;
     arguments.validate()?;
@@ -828,22 +866,28 @@ pub(super) fn trust_scope_change(ctx: &HandlerContext<'_>) -> Result<Value> {
 pub(super) fn trust_retire(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: TrustFingerprintArguments = ctx.arguments()?;
     arguments.validate()?;
-    run_trust_change(
+    let fingerprint = arguments.fingerprint.clone();
+    run_trust_stop(
         ctx,
         crate::trust_registry::Change::Retire {
             fingerprint: arguments.fingerprint,
         },
+        &fingerprint,
+        crate::signer_grants::SignerStop::Retired,
     )
 }
 
 pub(super) fn trust_revoke(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: TrustFingerprintArguments = ctx.arguments()?;
     arguments.validate()?;
-    run_trust_change(
+    let fingerprint = arguments.fingerprint.clone();
+    run_trust_stop(
         ctx,
         crate::trust_registry::Change::Revoke {
             fingerprint: arguments.fingerprint,
         },
+        &fingerprint,
+        crate::signer_grants::SignerStop::Revoked,
     )
 }
 
