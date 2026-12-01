@@ -21,7 +21,7 @@
 //!       "content": "...",
 //!       "tool_calls": [...]
 //!     },
-//!     "finish_reason": "stop" | "tool_calls"
+//!     "finish_reason": "stop" | "tool_calls" | "length"
 //!   }],
 //!   "usage": { "prompt_tokens": 10, "completion_tokens": 5 }
 //! }
@@ -66,6 +66,9 @@ pub enum MockResponse {
     /// One assistant message carrying SEVERAL tool calls — the shape a
     /// batching model emits and the runner's concurrent dispatch consumes.
     ToolCalls(Vec<MockToolCallSpec>),
+    /// Several tool calls in a reply the provider cut off at its output
+    /// limit: `finish_reason = "length"`.
+    LengthCutToolCalls(Vec<MockToolCallSpec>),
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +110,11 @@ impl MockResponse {
                 },
                 "finish_reason": "tool_calls",
             }),
+            MockResponse::LengthCutToolCalls(calls) => {
+                let mut choice = MockResponse::ToolCalls(calls).into_choice();
+                choice["finish_reason"] = json!("length");
+                choice
+            }
             MockResponse::ToolCalls(calls) => json!({
                 "message": {
                     "role": "assistant",
@@ -359,6 +367,34 @@ async fn handle_chat_completions(
     }
 }
 
+/// The streamed chunk carrying `calls`: whole calls in a single chunk (id,
+/// name and arguments together), one accumulator index per call, to keep the
+/// harness minimal.
+fn tool_calls_delta(calls: Vec<MockToolCallSpec>) -> Value {
+    json!({
+        "choices": [{
+            "index": 0,
+            "delta": {
+                "role": "assistant",
+                "tool_calls": calls
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, call)| json!({
+                        "index": index,
+                        "id": call.id,
+                        "type": "function",
+                        "function": {
+                            "name": call.name,
+                            "arguments": call.arguments,
+                        }
+                    }))
+                    .collect::<Vec<_>>(),
+            },
+            "finish_reason": null,
+        }]
+    })
+}
+
 /// Build a chat-completions-style streaming SSE response from a single
 /// canned mock response. Two `data:` events: the assistant content
 /// (or tool call) chunk, then the final chunk carrying `usage` +
@@ -401,34 +437,8 @@ fn sse_response(resp: MockResponse) -> Response {
         MockResponse::ToolCall { .. } => {
             unreachable!("normalized into ToolCalls above")
         }
-        MockResponse::ToolCalls(calls) => (
-            json!({
-                "choices": [{
-                    "index": 0,
-                    "delta": {
-                        "role": "assistant",
-                        // Whole calls in a single chunk (id + name +
-                        // arguments together), one accumulator index per
-                        // call, to keep the harness minimal.
-                        "tool_calls": calls
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, call)| json!({
-                                "index": index,
-                                "id": call.id,
-                                "type": "function",
-                                "function": {
-                                    "name": call.name,
-                                    "arguments": call.arguments,
-                                }
-                            }))
-                            .collect::<Vec<_>>(),
-                    },
-                    "finish_reason": null,
-                }]
-            }),
-            "tool_calls",
-        ),
+        MockResponse::LengthCutToolCalls(calls) => (tool_calls_delta(calls), "length"),
+        MockResponse::ToolCalls(calls) => (tool_calls_delta(calls), "tool_calls"),
     };
     let final_payload = json!({
         "choices": [{
