@@ -55,7 +55,7 @@ fn store_item_subject_with_blob_content(state: &AppState, content: &[u8]) -> Str
     let blob_hash = cas.store_blob(content).unwrap();
     cas.store_object(&json!({
         "kind": "item_source",
-        "item_ref": ".ai/directives/test/remote-import.md",
+        "item_ref": ".ryeos/directives/test/remote-import.md",
         "content_blob_hash": blob_hash,
         "integrity": "none",
         "signature_info": null,

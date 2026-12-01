@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parents[2]
 SETS_SH = ROOT / "scripts/pkg/bundle-sets.sh"
-CONFIG = ROOT / "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml"
+CONFIG = ROOT / "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml"
 PACKAGES = ["ryeos-handler-bins", "ryeosd", "ryeos-cli", "ryeos-api", "ryeos-parser-bins", "ryeos-core-tools", "no-such-package"]
 
 spec = importlib.util.spec_from_file_location("bundle_features", ROOT / "scripts/pkg/bundle-features.py")

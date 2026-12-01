@@ -69,7 +69,7 @@ const DEK_NONCE_DOMAIN: &[u8] = b"ryeos-vault-v1-wrap-nonce";
 ///
 /// Wraps `x25519_dalek::StaticSecret` so callers don't have to import
 /// the curve crate directly. Keys are generated once at `ryeos init`
-/// time and persisted at `<state>/.ai/node/vault/private_key.pem`.
+/// time and persisted at `<state>/.ryeos/node/vault/private_key.pem`.
 #[derive(Clone)]
 pub struct VaultSecretKey(StaticSecret);
 

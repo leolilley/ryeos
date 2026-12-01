@@ -40,12 +40,12 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Plant a Python tool at `.ai/tools/echo.py`.
+/// Plant a Python tool at `.ryeos/tools/echo.py`.
 ///
 /// Project-owned executable source is signed by the fixture publisher so the
 /// exact source closure retains one verified owner.
 fn plant_echo_tool(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let tools_dir = project_dir.join(".ai").join("tools");
+    let tools_dir = project_dir.join(".ryeos").join("tools");
     let tool_dir = tools_dir.join("echo");
     std::fs::create_dir_all(&tool_dir)?;
 
@@ -69,7 +69,7 @@ print(json.dumps({"msg": params.get("msg", "default")}))
 
 /// Plant a graph with permissions that allow tool:echo/echo.
 fn plant_permitted_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     // EdgeSpec is internally tagged as of wave-5 phase D; `next` must be
     // an object with a `type` discriminator (was a bare scalar before).
@@ -111,7 +111,7 @@ config:
 /// This is the other launch-driver half of the generic runtime-action intent
 /// contract; the existing echo fixture above covers a subprocess child.
 fn plant_in_process_service_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -140,7 +140,7 @@ config:
 
 /// Plant a graph with empty permissions (deny-all).
 fn plant_denied_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -170,7 +170,7 @@ config:
 /// naming it under `requires.capabilities.declared`. The daemon must reject this
 /// at launch, before the graph runs — runtime authority is manifest-backed only.
 fn plant_runtime_authority_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -193,7 +193,7 @@ config:
 /// graph's strict generic composition/validation path must reject it before
 /// launch — no silent acceptance — so the graph never runs.
 fn plant_legacy_callbacks_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -1059,7 +1059,7 @@ async fn graph_action_denied_without_permitted_cap() {
 
 /// Plant a Python tool that always exits nonzero.
 fn plant_failing_tool(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let tool_dir = project_dir.join(".ai").join("tools").join("alwaysfail");
+    let tool_dir = project_dir.join(".ryeos").join("tools").join("alwaysfail");
     std::fs::create_dir_all(&tool_dir)?;
     let body = r#"#!/usr/bin/env python3
 # ryeos-tool:
@@ -1093,7 +1093,7 @@ async fn graph_failing_tool_retries_on_opt_in_tool_failure() {
 
     let project = tempfile::tempdir().expect("project tempdir");
     plant_failing_tool(project.path(), &fixture.publisher).expect("plant failing tool");
-    let graphs_dir = project.path().join(".ai/graphs");
+    let graphs_dir = project.path().join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir).unwrap();
     let body = r#"category: test
 version: "1.0.0"

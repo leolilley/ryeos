@@ -464,7 +464,7 @@ async fn provider_with_no_auth_env_var_succeeds_with_empty_vault() {
 /// Plant a `native_resume: true` tool + runtime in the project space.
 fn plant_native_resume_tool(project_path: &Path, signer: &SigningKey) -> anyhow::Result<()> {
     // Runtime with native_resume, @subprocess executor, long-running
-    // command. Placed in `.ai/tools/resume_tool/runtime.yaml` so the
+    // command. Placed in `.ryeos/tools/resume_tool/runtime.yaml` so the
     // engine's path-based category extraction yields "resume_tool".
     let tools_dir = project_path.join(ryeos_engine::AI_DIR).join("tools");
     let runtime_dir = tools_dir.join("resume_tool");

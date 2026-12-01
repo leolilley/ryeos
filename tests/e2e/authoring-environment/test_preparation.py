@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 REPOSITORY = Path(__file__).resolve().parents[3]
-LIB = REPOSITORY / ".ai/tools/ryeos/development/authoring-environment-production/lib"
+LIB = REPOSITORY / ".ryeos/tools/ryeos/development/authoring-environment-production/lib"
 sys.path.insert(0, str(LIB))
 import archives
 import preparation
@@ -21,7 +21,7 @@ import production
 
 
 def authored(name):
-    text = (REPOSITORY / ".ai/config/development/ryeos" / name).read_text()
+    text = (REPOSITORY / ".ryeos/config/development/ryeos" / name).read_text()
     return json.loads("\n".join(line for line in text.splitlines() if not line.startswith("# ryeos:signed:")))
 
 

@@ -4,7 +4,7 @@
 //! The operator's private key lives where the operator works, never in the
 //! daemon. Everything the daemon needs to know about the operator it learns
 //! from public material: the operator-signed genesis record that
-//! `ryeos init` writes under `.ai/node/operator/`, and the node-signed signer
+//! `ryeos init` writes under `.ryeos/node/operator/`, and the node-signed signer
 //! record that pins the operator's public key in the signer registry. The
 //! genesis names the configured operator by fingerprint; the registry supplies
 //! the key; the genesis signature must verify under that key.

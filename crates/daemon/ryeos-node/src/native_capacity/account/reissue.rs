@@ -111,16 +111,16 @@ pub fn reissue_capacity(request: ReissueRequest<'_>) -> Result<ReissueReport> {
         "signed policy does not pre-authorise operator re-issuance"
     );
     binding.require_installed(app_root, &report.node_fingerprint, &policy)?;
-    let directory = PinnedDirectory::open(&app_root.join(".ai/node/native-capacity"))?
+    let directory = PinnedDirectory::open(&app_root.join(".ryeos/node/native-capacity"))?
         .context("capacity directory absent")?;
     ensure!(
         directory.identity()? == binding.account_directory_identity,
         "capacity directory differs from original issuance"
     );
-    let onboarding = PinnedDirectory::open(&app_root.join(".ai/config/onboarding"))?
+    let onboarding = PinnedDirectory::open(&app_root.join(".ryeos/config/onboarding"))?
         .context("operator onboarding absent")?;
-    let state =
-        PinnedDirectory::open(&app_root.join(".ai/state"))?.context("capacity runtime absent")?;
+    let state = PinnedDirectory::open(&app_root.join(".ryeos/state"))?
+        .context("capacity runtime absent")?;
     let identity = ReissueIdentity {
         signer,
         operator_fingerprint,
@@ -854,10 +854,10 @@ pub(crate) fn leave_outstanding_debit(
     let policy = &binding.policy;
     let issuance = binding.issuance_digest()?;
     let mut owner = StoppedCapacityAccount::open(
-        open(".ai/node/native-capacity")?,
+        open(".ryeos/node/native-capacity")?,
         binding.account_identity,
-        open(".ai/config/onboarding")?,
-        open(".ai/state")?,
+        open(".ryeos/config/onboarding")?,
+        open(".ryeos/state")?,
         issuance,
         policy,
         state_lock.witness()?,

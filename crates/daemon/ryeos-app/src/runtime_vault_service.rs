@@ -284,7 +284,7 @@ fn authorize_runtime_vault(
             format!(
                 "missing required capability: {required} — runtime-vault access is runtime \
                  authority: declare `runtime_authority.runtime_vault:` for namespace \
-                 '{namespace}' in this bundle's `.ai/manifest.source.yaml` and sign it \
+                 '{namespace}' in this bundle's `.ryeos/manifest.source.yaml` and sign it \
                  (`ryeos bundle publish`), then request it from the item under \
                  `requires.capabilities.manifest.runtime_authority`. It cannot be self-granted \
                  under `requires.capabilities.declared`."
