@@ -102,7 +102,8 @@ pub fn envelope_for_persisted_floored(
     mask_envelope(floor, envelope_for_persisted(ev))
 }
 
-fn envelope_for_persisted(ev: &PersistedEventRecord) -> RouteStreamEnvelope {
+/// One persisted record as a stream envelope, unmasked.
+pub(crate) fn envelope_for_persisted(ev: &PersistedEventRecord) -> RouteStreamEnvelope {
     let payload = serde_json::to_value(ev).expect("PersistedEventRecord serializes");
     if ev.storage_class == "ephemeral" {
         RouteStreamEnvelope::new(ev.event_type.clone(), payload)

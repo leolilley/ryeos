@@ -31,6 +31,7 @@ use ryeos_app::stream_envelope::RouteStreamEnvelope;
 use super::stream_helpers::*;
 use super::subscription_stream_invocation::parse_last_event_id;
 use crate::routes::secret_floor_gate::{CallerFloor, caller_floor, mask_envelope};
+use crate::routes::stream_floor_gate::StreamGate;
 
 pub struct CompiledChainTailInvocation {
     pub keep_alive_secs: u64,
@@ -127,6 +128,12 @@ impl CompiledChainTailInvocation {
         let hub = ctx.state.event_streams.clone();
         let events_svc = ctx.state.events.clone();
         let keep_alive_secs = self.keep_alive_secs;
+        let mut gate = StreamGate::open(
+            &ctx.state,
+            ctx.principal.as_ref(),
+            floor,
+            last_event_id.is_some(),
+        )?;
 
         let stream = async_stream::stream! {
             yield Ok(RouteStreamEnvelope::new(
@@ -177,7 +184,9 @@ impl CompiledChainTailInvocation {
                                 if !owners.admits(&ev.thread_id) {
                                     continue;
                                 }
-                                yield Ok(envelope_for_persisted_floored(ev, floor.as_deref()));
+                                for envelope in gate.persisted(ev) {
+                                    yield Ok(envelope);
+                                }
                             }
                             if page.next_cursor.is_none() {
                                 drained = true;
@@ -185,7 +194,7 @@ impl CompiledChainTailInvocation {
                         }
                         Err(e) => {
                             yield Ok(mask_envelope(
-                                floor.as_deref(),
+                                gate.floor(),
                                 error_envelope(
                                     "replay_failed",
                                     &format!("chain replay failed: {e:#}"),
@@ -212,7 +221,9 @@ impl CompiledChainTailInvocation {
                                 if !admitted {
                                     continue;
                                 }
-                                yield Ok(envelope_for_persisted_floored(&ev, floor.as_deref()));
+                                for envelope in gate.persisted(&ev) {
+                                    yield Ok(envelope);
+                                }
                                 continue;
                             }
                             if ev.chain_seq <= cursor {
@@ -220,7 +231,9 @@ impl CompiledChainTailInvocation {
                             }
                             cursor = ev.chain_seq;
                             if admitted {
-                                yield Ok(envelope_for_persisted_floored(&ev, floor.as_deref()));
+                                for envelope in gate.persisted(&ev) {
+                                    yield Ok(envelope);
+                                }
                             }
                             if is_terminal(&ev.event_type) {
                                 // Thread settled; chain may continue —

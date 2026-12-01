@@ -13,13 +13,14 @@ use ryeos_api::routes::invocation::{
 use ryeos_api::routes::response_modes::event_stream_mode::{
     EventStreamStrategy, StreamSourceCompiler,
 };
-use ryeos_api::routes::secret_floor_gate::{CallerFloor, caller_floor, mask_envelope};
+use ryeos_api::routes::secret_floor_gate::{caller_floor, mask_envelope};
+use ryeos_api::routes::stream_floor_gate::StreamGate;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::PersistedEventRecord;
 use ryeos_app::stream_envelope::RouteStreamEnvelope;
 use ryeos_engine::route_raw::{RawRequestBody, RawRouteSpec};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::handlers::ui_seat::paired_read::{FixedTransferCut, read_live_root_cut};
 use crate::handlers::ui_seat::{
@@ -74,16 +75,29 @@ fn replay_event_chunks<T: serde::Serialize>(
     Ok(chunks)
 }
 
-/// Every frame of the stream as the seat receives it. Each whole frame, a
-/// proof or an interval of verified records, is matched against the node's
-/// secrets before it is framed; `floor` is `None` only for the operator.
+/// Every frame of the stream as the seat receives it. Each record of a frame
+/// that carries an interval of verified records passes the stream's gate in
+/// order, so a secret split across two records is masked; a record the gate
+/// withholds is left out, which the seat reads as a skipped position. The
+/// rest of every frame is matched against the node's secrets before it is
+/// framed. The operator's gate changes nothing.
 fn floored_frames(
     mut receiver: tokio::sync::mpsc::Receiver<RouteStreamEnvelope>,
-    floor: CallerFloor,
+    mut gate: StreamGate,
 ) -> impl tokio_stream::Stream<Item = Result<RouteStreamEnvelope, std::convert::Infallible>> {
     async_stream::stream! {
-        while let Some(frame) = receiver.recv().await {
-            yield Ok::<_, std::convert::Infallible>(mask_envelope(floor.as_deref(), frame));
+        while let Some(mut frame) = receiver.recv().await {
+            if gate.floor().is_some()
+                && let Some(Value::Array(events)) = frame.payload.get_mut("events")
+            {
+                let taken = std::mem::take(events);
+                for mut event in taken {
+                    if gate.record_in_place(&mut event) {
+                        events.push(event);
+                    }
+                }
+            }
+            yield Ok::<_, std::convert::Infallible>(mask_envelope(gate.floor(), frame));
         }
     }
 }
@@ -172,6 +186,7 @@ impl CompiledRouteInvocation for CompiledSeatHistoryInvocation {
         // A seat is never the node's operator. Its secret floor is built once
         // for the stream, before any history is read.
         let floor = caller_floor(&ctx.state, ctx.principal.as_ref())?;
+        let gate = StreamGate::open(&ctx.state, ctx.principal.as_ref(), floor, false)?;
         let principal = ctx.principal.ok_or(RouteDispatchError::Unauthorized)?;
         let session_id = principal
             .id
@@ -231,7 +246,7 @@ impl CompiledRouteInvocation for CompiledSeatHistoryInvocation {
                 code: "shutting_down".to_owned(),
                 message: "the daemon is shutting down".to_owned(),
             })?;
-        let events = Box::pin(floored_frames(receiver, floor));
+        let events = Box::pin(floored_frames(receiver, gate));
         Ok(RouteInvocationResult::Stream(RouteEventStream {
             events,
             keep_alive_secs: 15,
@@ -784,24 +799,30 @@ mod tests {
                 .unwrap();
             receiver
         };
-        let floor: CallerFloor = Some(Arc::new(ryeos_app::secret_floor::SecretFloor::from_values(
-            vec![SECRET.to_owned()],
-        )));
+        let floor: ryeos_api::routes::secret_floor_gate::CallerFloor = Some(Arc::new(
+            ryeos_app::secret_floor::SecretFloor::from_values(vec![SECRET.to_owned()]),
+        ));
 
-        let seat: Vec<_> = floored_frames(frames(), floor)
-            .map(Result::unwrap)
-            .collect()
-            .await;
+        let running_texts =
+            ryeos_node_runtime::node_policy::sections::event_storage::shipped_running_texts();
+        let seat: Vec<_> = floored_frames(
+            frames(),
+            StreamGate::without_store(floor, running_texts.clone()),
+        )
+        .map(Result::unwrap)
+        .collect()
+        .await;
         assert_eq!(seat.len(), 1);
         let text = serde_json::to_string(&seat[0]).unwrap();
         assert!(!text.contains(SECRET), "{text}");
         assert!(text.contains(marker), "{text}");
         assert_eq!(seat[0].id.as_deref(), Some("9"));
 
-        let operator: Vec<_> = floored_frames(frames(), None)
-            .map(Result::unwrap)
-            .collect()
-            .await;
+        let operator: Vec<_> =
+            floored_frames(frames(), StreamGate::without_store(None, running_texts))
+                .map(Result::unwrap)
+                .collect()
+                .await;
         assert!(
             serde_json::to_string(&operator[0])
                 .unwrap()

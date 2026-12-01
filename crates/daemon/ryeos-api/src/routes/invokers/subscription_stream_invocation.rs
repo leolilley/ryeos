@@ -14,6 +14,7 @@ use ryeos_app::stream_envelope::RouteStreamEnvelope;
 
 use super::stream_helpers::*;
 use crate::routes::secret_floor_gate::{caller_floor, mask_envelope};
+use crate::routes::stream_floor_gate::StreamGate;
 
 pub struct CompiledSubscriptionStreamInvocation {
     pub keep_alive_secs: u64,
@@ -78,6 +79,12 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
         let state_store_clone = ctx.state.state_store.clone();
         let keep_alive_secs = self.keep_alive_secs;
 
+        let mut gate = StreamGate::open(
+            &ctx.state,
+            ctx.principal.as_ref(),
+            floor,
+            last_seen.is_some(),
+        )?;
         let stream = async_stream::stream! {
             // Subscribe before backfilling so live events arriving during
             // replay are buffered, not missed. The guard reclaims the
@@ -111,7 +118,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
 
                     for ev in &result.events {
                         max_seq = max_seq.max(ev.chain_seq);
-                        yield Ok(envelope_for_persisted_floored(ev, floor.as_deref()));
+                        for envelope in gate.persisted(ev) { yield Ok(envelope); }
                         yielded_any_replay_event = true;
                         if is_terminal(&ev.event_type) {
                             saw_terminal = true;
@@ -140,7 +147,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
                                 }
                                 for ev in &page_result.events {
                                     max_seq = max_seq.max(ev.chain_seq);
-                                    yield Ok(envelope_for_persisted_floored(ev, floor.as_deref()));
+                                    for envelope in gate.persisted(ev) { yield Ok(envelope); }
                                     yielded_any_replay_event = true;
                                     if is_terminal(&ev.event_type) {
                                         return;
@@ -149,7 +156,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
                                 cursor = page_result.next_cursor;
                             }
                             Err(e) => {
-                                yield Ok(mask_envelope(floor.as_deref(), error_envelope("replay_paging_failed", &format!("replay paging failed: {e:#}"))));
+                                yield Ok(mask_envelope(gate.floor(), error_envelope("replay_paging_failed", &format!("replay paging failed: {e:#}"))));
                                 return;
                             }
                         }
@@ -167,14 +174,14 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
                         match sub.recv().await {
                             Ok(ev) => {
                                 if is_ephemeral(&ev) {
-                                    yield Ok(envelope_for_persisted_floored(&ev, floor.as_deref()));
+                                    for envelope in gate.persisted(&ev) { yield Ok(envelope); }
                                     continue;
                                 }
                                 if ev.chain_seq <= current_max {
                                     continue;
                                 }
                                 current_max = ev.chain_seq;
-                                yield Ok(envelope_for_persisted_floored(&ev, floor.as_deref()));
+                                for envelope in gate.persisted(&ev) { yield Ok(envelope); }
                                 if is_terminal(&ev.event_type) {
                                     return;
                                 }
@@ -206,7 +213,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
                                             for ev in &page.events {
                                                 lag_max = lag_max.max(ev.chain_seq);
                                                 if ev.chain_seq > current_max {
-                                                    yield Ok(envelope_for_persisted_floored(ev, floor.as_deref()));
+                                                    for envelope in gate.persisted(ev) { yield Ok(envelope); }
                                                     if is_terminal(&ev.event_type) {
                                                         return;
                                                     }
@@ -230,7 +237,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
                                     {
                                         return;
                                     }
-                                    yield Ok(mask_envelope(floor.as_deref(), error_envelope("replay_failed", &err_msg)));
+                                    yield Ok(mask_envelope(gate.floor(), error_envelope("replay_failed", &err_msg)));
                                     return;
                                 }
 
@@ -249,7 +256,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
                     }
                 }
                 Err(e) => {
-                    yield Ok(mask_envelope(floor.as_deref(), error_envelope("initial_replay_failed", &format!("replay failed: {e}"))));
+                    yield Ok(mask_envelope(gate.floor(), error_envelope("initial_replay_failed", &format!("replay failed: {e}"))));
                     return;
                 }
             }

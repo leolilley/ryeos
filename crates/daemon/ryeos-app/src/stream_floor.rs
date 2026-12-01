@@ -51,6 +51,14 @@ impl TextStorage {
     }
 }
 
+/// The record that carries an ended text's held tail: the text's last record
+/// with the tail as its text, and the frame that record was served in.
+pub struct ClosingRecord {
+    pub event_type: String,
+    pub payload: Value,
+    pub frame: Value,
+}
+
 /// What to do with one record after the floor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Piece {
@@ -71,6 +79,7 @@ pub struct OpenText {
     pub storage: TextStorage,
     held: Zeroizing<String>,
     template: Value,
+    frame: Value,
 }
 
 impl OpenText {
@@ -141,6 +150,19 @@ impl StreamFloor {
         storage: TextStorage,
         payload: &mut Value,
     ) -> Piece {
+        self.piece_in_frame(event_type, thread_id, storage, payload, &Value::Null)
+    }
+
+    /// [`Self::piece`] for a record served inside `frame`, which a closing
+    /// record of the same text is served in again.
+    pub fn piece_in_frame(
+        &mut self,
+        event_type: &str,
+        thread_id: &str,
+        storage: TextStorage,
+        payload: &mut Value,
+        frame: &Value,
+    ) -> Piece {
         let texts = match self.running_texts_in(event_type, thread_id, payload) {
             Ok(texts) => texts,
             Err(()) => {
@@ -161,7 +183,9 @@ impl StreamFloor {
         mask_value_with(payload, &self.needles);
         let last_piece = is_last_piece(payload);
         for found in texts {
-            let send = self.hold(found, event_type, thread_id, storage, last_piece, payload);
+            let send = self.hold(
+                found, event_type, thread_id, storage, last_piece, payload, frame,
+            );
             if let Some(slot) = payload.pointer_mut(&send.0) {
                 *slot = Value::String(send.1);
             }
@@ -180,6 +204,19 @@ impl StreamFloor {
     ) {
         let mut copy = payload.clone();
         let _ = self.piece(event_type, thread_id, storage, &mut copy);
+    }
+
+    /// The keys of the running texts `payload` carries; empty when it carries
+    /// none or cannot be read as one.
+    pub fn text_keys(&self, event_type: &str, thread_id: &str, payload: &Value) -> Vec<String> {
+        self.running_texts_in(event_type, thread_id, payload)
+            .map(|texts| texts.into_iter().map(|found| found.key).collect())
+            .unwrap_or_default()
+    }
+
+    /// Whether the running text `key` names is open in this stream.
+    pub fn is_open(&self, key: &str) -> bool {
+        self.open.contains_key(key)
     }
 
     /// The open ephemeral texts, to keep in memory for a resume.
@@ -201,7 +238,7 @@ impl StreamFloor {
 
     /// End every open text of `thread_id`: the records that carry their held
     /// tails, in the order the texts opened.
-    pub fn finish_thread(&mut self, thread_id: &str) -> Vec<(String, Value)> {
+    pub fn finish_thread(&mut self, thread_id: &str) -> Vec<ClosingRecord> {
         let keys: Vec<String> = self
             .open
             .iter()
@@ -261,6 +298,7 @@ impl StreamFloor {
         storage: TextStorage,
         last_piece: bool,
         payload: &Value,
+        frame: &Value,
     ) -> (String, String) {
         let first_seen = self.seen.insert(found.key.clone());
         let mut text: &str = &found.text;
@@ -296,6 +334,7 @@ impl StreamFloor {
                 storage,
                 held: Zeroizing::new(held.to_owned()),
                 template: payload.clone(),
+                frame: frame.clone(),
             },
         );
         (found.pointer, send.to_owned())
@@ -351,13 +390,17 @@ fn ceil_char_boundary(text: &str, at: usize) -> usize {
 
 /// The record that carries an ended text's held tail: its last record with
 /// the tail as its text. `None` when nothing is held.
-fn closing_record(text: OpenText) -> Option<(String, Value)> {
+fn closing_record(text: OpenText) -> Option<ClosingRecord> {
     if text.held.is_empty() {
         return None;
     }
-    let mut record = text.template;
-    *record.pointer_mut(&text.text_pointer)? = Value::String(text.held.to_string());
-    Some((text.event_type, record))
+    let mut payload = text.template;
+    *payload.pointer_mut(&text.text_pointer)? = Value::String(text.held.to_string());
+    Some(ClosingRecord {
+        event_type: text.event_type,
+        payload,
+        frame: text.frame,
+    })
 }
 
 #[cfg(test)]
@@ -399,8 +442,8 @@ mod tests {
                 floor.piece("cognition_usage", "T1", TextStorage::Durable, &mut usage);
             }
         }
-        for (_, record) in floor.finish_thread("T1") {
-            seen.push_str(record["delta"].as_str().unwrap());
+        for closing in floor.finish_thread("T1") {
+            seen.push_str(closing.payload["delta"].as_str().unwrap());
         }
         seen
     }

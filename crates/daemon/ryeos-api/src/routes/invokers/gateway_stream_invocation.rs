@@ -26,6 +26,7 @@ use ryeos_runtime::authorizer::AuthorizationPolicy;
 
 use super::stream_helpers::*;
 use crate::routes::secret_floor_gate::{caller_floor, mask_envelope};
+use crate::routes::stream_floor_gate::StreamGate;
 use ryeos_app::secret_floor::SecretFloor;
 
 pub struct CompiledGatewayStreamInvocation {
@@ -669,6 +670,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
         let keep_alive_secs = self.keep_alive_secs;
         let launch_timings = ctx.launch_timings.clone();
 
+        let mut gate = StreamGate::open(&ctx.state, ctx.principal.as_ref(), floor, false)?;
         let stream = async_stream::stream! {
             // Keep the span alive for the stream lifetime without entering it
             // across awaits. An entered tracing guard is thread-local and can
@@ -700,7 +702,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                     if let Some(timings) = launch_timings.as_ref() {
                         timings.emit("gateway_stream_launch_failed");
                     }
-                    yield Ok(mask_envelope(floor.as_deref(), envelope));
+                    yield Ok(mask_envelope(gate.floor(), envelope));
                     return;
                 }
             };
@@ -740,12 +742,12 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                             Ok(ev) => {
                                 let event_type = ev.event_type.clone();
                                 if is_ephemeral(&ev) {
-                                    yield Ok(envelope_for_persisted_floored(&ev, floor.as_deref()));
+                                    for envelope in gate.persisted(&ev) { yield Ok(envelope); }
                                     continue;
                                 }
                                 if ev.chain_seq > current_max {
                                     current_max = ev.chain_seq;
-                                    yield Ok(envelope_for_persisted_floored(&ev, floor.as_deref()));
+                                    for envelope in gate.persisted(&ev) { yield Ok(envelope); }
                                 }
                                 if is_terminal(&event_type) {
                                     return;
@@ -772,7 +774,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                                             for ev in &page_result.events {
                                                 if ev.chain_seq > lag_max {
                                                     lag_max = ev.chain_seq;
-                                                    yield Ok(envelope_for_persisted_floored(ev, floor.as_deref()));
+                                                    for envelope in gate.persisted(ev) { yield Ok(envelope); }
                                                     if is_terminal(&ev.event_type) {
                                                         return;
                                                     }
@@ -797,7 +799,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                                     {
                                         return;
                                     }
-                                    yield Ok(mask_envelope(floor.as_deref(), error_envelope("replay_failed", &err_msg)));
+                                    yield Ok(mask_envelope(gate.floor(), error_envelope("replay_failed", &err_msg)));
                                     return;
                                 }
 
@@ -821,12 +823,12 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                                     match sub.try_recv() {
                                         Ok(ev) => {
                                             if is_ephemeral(&ev) {
-                                                yield Ok(envelope_for_persisted_floored(&ev, floor.as_deref()));
+                                                for envelope in gate.persisted(&ev) { yield Ok(envelope); }
                                                 continue;
                                             }
                                             if ev.chain_seq > current_max {
                                                 current_max = ev.chain_seq;
-                                                yield Ok(envelope_for_persisted_floored(&ev, floor.as_deref()));
+                                                for envelope in gate.persisted(&ev) { yield Ok(envelope); }
                                             }
                                             if is_terminal(&ev.event_type) {
                                                 return;
@@ -859,7 +861,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                                             for ev in &page_result.events {
                                                 if ev.chain_seq > current_max {
                                                     current_max = ev.chain_seq;
-                                                    yield Ok(envelope_for_persisted_floored(ev, floor.as_deref()));
+                                                    for envelope in gate.persisted(ev) { yield Ok(envelope); }
                                                     if is_terminal(&ev.event_type) {
                                                         saw_terminal = true;
                                                         break;
@@ -875,7 +877,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                                             next_after = Some(current_max);
                                         }
                                         Err(e) => {
-                                            yield Ok(mask_envelope(floor.as_deref(), error_envelope("post_launch_replay_failed", &format!("post-launch replay failed: {e:#}"))));
+                                            yield Ok(mask_envelope(gate.floor(), error_envelope("post_launch_replay_failed", &format!("post-launch replay failed: {e:#}"))));
                                             return;
                                         }
                                     }
@@ -899,7 +901,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                                         &format!("launch failed: {e}"),
                                     ),
                                 };
-                                yield Ok(mask_envelope(floor.as_deref(), envelope));
+                                yield Ok(mask_envelope(gate.floor(), envelope));
                                 return;
                             }
                             Err(_) => {
