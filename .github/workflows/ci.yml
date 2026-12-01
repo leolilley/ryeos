@@ -57,6 +57,11 @@ on:
         default: none
         type: choice
         options: [none, green, red]
+      bundle_bin_cache_branch:
+        description: "Bundle refresh reuses and saves payload binaries from this branch's own runs instead of next's (the cache's staleness proof); never next's entries"
+        required: true
+        default: false
+        type: boolean
       rust_2024_audit:
         description: "Inventory Rust 2024 compatibility diagnostics"
         required: true
@@ -409,6 +414,11 @@ jobs:
       - name: Check build-support input rebuild planning
         run: python3 -B tests/e2e/authoring-environment/test_rebuild_build_support_inputs.py
 
+      - name: Check the bundle payload binary cache
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/test-bundle-bin-cache.py
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/bundle-bin-cache.py --root . check-scope
+
       - name: Check development host tools
         run: python3 tests/development/dev_host_tools.py
 
@@ -745,8 +755,11 @@ jobs:
     needs: [reuse, classify]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
+    permissions:
+      actions: read
+      contents: read
     timeout-minutes: 90
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || inputs.bundle_bin_cache_branch || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -775,13 +788,46 @@ jobs:
       - name: Prepare the runner
         run: ./scripts/ci/prepare-runner.sh
 
+      # Payload binaries whose recorded build inputs are unchanged are reused
+      # from an earlier run's entries, each verified first; the rest are built.
+      # Every bundle is signed fresh either way. The job summary lists each
+      # package as hit (with its entry key) or rebuilt (with the reason).
+      - name: Reuse verified payload binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.bundle_bin_cache_branch && github.ref != 'refs/heads/next' && 'branch' || 'next' }}
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/bundle-bin-cache.py --root . restore \
+            --bundle-set development --profile test --plan "$RUNNER_TEMP/bundle-bin-plan" --source "$SOURCE"
+
       - name: Refresh and sign the bundle sources
         # --refresh-bundles populates + dev-key-signs the bundle bin trees the
         # live-registry tests load from. The release build graph lives in a
-        # disposable target that the gate removes afterwards.
+        # disposable target, kept until the next step has read its dep-info.
         env:
           GATE_BUNDLE_TARGET_DIR: ${{ runner.temp }}/ryeos-bundle-target
-        run: ./scripts/gate.sh --refresh-bundles --no-tests
+          GATE_BUNDLE_KEEP_TARGET: "1"
+        run: |
+          GATE_BUNDLE_SELECTION="$(cat "$RUNNER_TEMP/bundle-bin-plan/selection")" ./scripts/gate.sh --refresh-bundles --no-tests
+
+      - name: Record the payload binary entries
+        run: |
+          python3 -I -B .ryeos/tools/ryeos/development/runner-host/lib/bundle-bin-cache.py --root . record \
+            --bundle-set development --profile test --plan "$RUNNER_TEMP/bundle-bin-plan" \
+            --target "$RUNNER_TEMP/ryeos-bundle-target" --out "$RUNNER_TEMP/bundle-bins"
+          rm -rf "$RUNNER_TEMP/ryeos-bundle-target"
+
+      # Entries are saved only by runs on next, or by a branch's own proof
+      # dispatch; lookups take next's entries only from runs on next.
+      - name: Upload the payload binary entries
+        if: ${{ github.ref == 'refs/heads/next' || inputs.bundle_bin_cache_branch }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: bundle-bins-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle-bins
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 7
 
       - name: Pack the refreshed bundle state
         run: |
