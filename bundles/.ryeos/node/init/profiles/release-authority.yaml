@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:03:48Z:96d55ed6b578c814642b3fa1d736f034122ca501aeb5e7e8d46d7f49572f75f8:ahbFikAfWlwq3qUZpKNxwR8cIjag/uvYqaR3EFOTkUp8zdcS3i+gkjyFEqVDSXY3d/1uxvLx9exdH9ABtsoyDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T08:21:50Z:f8d6dfc6d6b428c9a0a956e6476ef1c5e4d7598b760c1df5ae41d1178a4b2c29:f3+9qDEtx1N42/zW1nRksYKxrYX0JxyrVeMNwUUlNlWZiN72F0086Q4V+AA94Kx05CJ19u2eUU6of6P8WzadAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -503,7 +503,7 @@ policies:
       - "__pycache__/"
       - "node_modules/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     limits:
       max_depth: 11
@@ -535,6 +535,7 @@ policies:
         store_budget_bytes: 4294967296
         minimum_free_bytes: 2147483648
         max_attempts: 3
+        offline_only_activation_refs: []
   persistent_sessions:
     schema: 1
     enabled: true
