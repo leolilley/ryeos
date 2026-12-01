@@ -462,19 +462,11 @@ impl SchedulerContext for AppSchedulerContext {
                         // A snapshot schedule fires as the project it was
                         // registered under, though its head may have moved
                         // since, and only while the registrant's key still
-                        // speaks for that project's owner: a re-pin or an
-                        // unlink leaves the fire with no project identity.
-                        Some(identity)
-                            if ryeos_app::project_owner::owner_principal(
-                                &state,
-                                execution.principal_id(),
-                            )
-                            .is_ok_and(|owner| &owner == identity.owner()) =>
-                        {
-                            ryeos_engine::contracts::LogicalProject::Stated(identity.clone())
-                        }
-                        Some(_) => ryeos_engine::contracts::LogicalProject::Absent(
-                            ryeos_engine::contracts::LogicalProjectAbsence::NotStated,
+                        // speaks for that project's owner.
+                        Some(identity) => ryeos_app::project_owner::sealed_fire_project(
+                            &state,
+                            execution.principal_id(),
+                            identity,
                         ),
                         None => {
                             ryeos_api::routes::response_modes::execute_mode::admission_signer_project(

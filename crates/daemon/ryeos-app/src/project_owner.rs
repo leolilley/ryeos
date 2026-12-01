@@ -75,6 +75,36 @@ pub fn key_owns_project(
     speaks_for(state, key, project.owner())
 }
 
+/// The project a fire of a sealed schedule runs as: the identity sealed at
+/// registration, only while the registrant's `key` still speaks for that
+/// identity's owner on this node. A rotated successor key still speaks for
+/// its chain root's principal; a key re-pinned or linked to another
+/// principal, a revoked or retired key, or a store without the registry
+/// leaves the fire with no project identity rather than refusing it, so the
+/// launch is judged as any launch with no stated project.
+pub fn sealed_fire_project_in(
+    trust: &TrustStore,
+    key: &str,
+    sealed: &ryeos_state::project_identity::ProjectIdentity,
+) -> ryeos_engine::contracts::LogicalProject {
+    if speaks_for_in(trust, key, sealed.owner()) {
+        ryeos_engine::contracts::LogicalProject::Stated(sealed.clone())
+    } else {
+        ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::NotStated,
+        )
+    }
+}
+
+/// [`sealed_fire_project_in`] against the running node's registry.
+pub fn sealed_fire_project(
+    state: &crate::state::AppState,
+    key: &str,
+    sealed: &ryeos_state::project_identity::ProjectIdentity,
+) -> ryeos_engine::contracts::LogicalProject {
+    sealed_fire_project_in(&state.engine.trust_store, key, sealed)
+}
+
 /// Refuse unless `key` speaks for `owner`, naming both.
 pub fn require_speaks_for_in(trust: &TrustStore, key: &str, owner: &PrincipalId) -> Result<()> {
     if speaks_for_in(trust, key, owner) {
@@ -294,6 +324,71 @@ mod tests {
         assert!(
             format!("{retired:#}").contains("owner_key_not_active"),
             "{retired:#}"
+        );
+    }
+
+    #[test]
+    fn a_sealed_fire_states_its_project_only_while_the_key_speaks_for_its_owner() {
+        use ryeos_engine::contracts::{LogicalProject, LogicalProjectAbsence};
+        use ryeos_state::project_identity::{ProjectIdentity, ProjectName};
+        let node = SigningKey::from_bytes(&[1u8; 32]).verifying_key();
+        let root = SigningKey::from_bytes(&[2u8; 32]);
+        let successor = SigningKey::from_bytes(&[3u8; 32]);
+        let revoked = SigningKey::from_bytes(&[6u8; 32]);
+        let root_fp = compute_fingerprint(&root.verifying_key());
+        let successor_fp = compute_fingerprint(&successor.verifying_key());
+        let revoked_fp = compute_fingerprint(&revoked.verifying_key());
+        let succeeded = TrustEvent {
+            schema: "x".into(),
+            seq: 1,
+            previous: None,
+            kind: TrustEventKind::Succeeded,
+            signer: successor_fp.clone(),
+            record_digest: String::new(),
+            request_digest: String::new(),
+            operator: String::new(),
+            predecessor: Some(root_fp.clone()),
+        };
+        let trust = TrustStore::from_registry(
+            node,
+            vec![
+                record(&root, SignerStatus::Retired),
+                record(&successor, SignerStatus::Active),
+                record(&revoked, SignerStatus::Revoked),
+            ],
+        )
+        .unwrap()
+        .with_succession_chain(std::slice::from_ref(&succeeded));
+        let name: ProjectName = "sealed-project".parse().unwrap();
+        let sealed_for = |owner: PrincipalId| ProjectIdentity::new(owner, name.clone());
+        let absent = LogicalProject::Absent(LogicalProjectAbsence::NotStated);
+
+        // Sealed under the chain root's principal: the rotated successor
+        // still speaks for it, so the fire states the sealed identity.
+        let root_project = sealed_for(solo(&root_fp));
+        assert_eq!(
+            sealed_fire_project_in(&trust, &successor_fp, &root_project),
+            LogicalProject::Stated(root_project.clone())
+        );
+        // Sealed under the successor's own solo principal, which the key no
+        // longer resolves to: the owner changed, so no identity is stated.
+        assert_eq!(
+            sealed_fire_project_in(&trust, &successor_fp, &sealed_for(solo(&successor_fp))),
+            absent
+        );
+        // The retired root and a revoked key speak for no one.
+        assert_eq!(
+            sealed_fire_project_in(&trust, &root_fp, &root_project),
+            absent
+        );
+        assert_eq!(
+            sealed_fire_project_in(&trust, &revoked_fp, &sealed_for(solo(&revoked_fp))),
+            absent
+        );
+        // A store without the node registry states nothing.
+        assert_eq!(
+            sealed_fire_project_in(&TrustStore::empty(), &successor_fp, &root_project),
+            absent
         );
     }
 
