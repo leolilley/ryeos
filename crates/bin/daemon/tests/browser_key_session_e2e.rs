@@ -196,7 +196,7 @@ async fn a_key_bound_session_needs_its_key_on_every_request() -> anyhow::Result<
     std::fs::remove_file(
         harness
             .state_path
-            .join(".ai/node/auth/authorized_keys")
+            .join(".ryeos/node/auth/authorized_keys")
             .join(format!("{fingerprint}.toml")),
     )?;
     let (status, answer) = send(
