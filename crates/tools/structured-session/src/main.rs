@@ -10340,7 +10340,8 @@ server.serve_forever()
         let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
         let mut loaded = Vec::new();
         for bundle in std::fs::read_dir(&bundles).unwrap() {
-            let Ok(workers) = std::fs::read_dir(bundle.unwrap().path().join(".ryeos/workers")) else {
+            let Ok(workers) = std::fs::read_dir(bundle.unwrap().path().join(".ryeos/workers"))
+            else {
                 continue;
             };
             for worker in workers {
