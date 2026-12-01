@@ -48,6 +48,9 @@ const TARGET_SCOPES: &[&str] = &[
 const RELAY_PATH: &str = "/remote/stream-relay";
 const DESCRIPTOR_EVENT: &str = "remote_stream_descriptor";
 const SUMMARY_EVENT: &str = "remote_execute_completed";
+const RESULT_DESCRIPTOR_EVENT: &str = "remote_stream_result_descriptor";
+const RESULT_FETCHED_EVENT: &str = "remote_stream_result_fetched";
+const LAUNCH_RESULT_SCHEMA: &str = "ryeos-launch-result-attestation-v1";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(90);
 
 fn hosted_node_key() -> SigningKey {
@@ -573,6 +576,90 @@ impl Pair {
             .count())
     }
 
+    /// Read the run's stream up to the result descriptor ORIGIN sends after
+    /// the relayed terminal event.
+    async fn result_descriptor(&self, run: &mut Sse, thread: &str) -> Result<Value> {
+        let frames = run
+            .until(|frame| {
+                matches!(
+                    frame.event.as_str(),
+                    RESULT_DESCRIPTOR_EVENT | SUMMARY_EVENT | "stream_error"
+                )
+            })
+            .await?;
+        let last = frames.last().context("no last frame")?;
+        ensure!(
+            last.event == RESULT_DESCRIPTOR_EVENT,
+            "expected the result descriptor, got {last:?}"
+        );
+        let descriptor = last.data.clone();
+        ensure!(descriptor["thread_id"] == thread, "{descriptor}");
+        ensure!(
+            descriptor["audience"] == self.hosted_audience(),
+            "{descriptor}"
+        );
+        let launch = descriptor["launch_id"].as_str().context("launch id")?;
+        ensure!(
+            descriptor["path"] == format!("/launches/{launch}/result"),
+            "{descriptor}"
+        );
+        Ok(descriptor)
+    }
+
+    /// Sign the result read as U1 and hand it to ORIGIN's relay.
+    async fn read_result(&self, descriptor: &Value) -> Result<Frame> {
+        let u1 = common::fast_fixture::user_signing_key();
+        let path = descriptor["path"].as_str().context("result path")?;
+        let signed = SignedOpen::sign(&u1, path, &self.hosted_audience());
+        let response = self
+            .relay_open(&u1, descriptor, path, None, &signed)
+            .await?;
+        ensure!(
+            response.status().is_success(),
+            "result read: {} {}",
+            response.status(),
+            response.text().await.unwrap_or_default()
+        );
+        Sse::new(response)
+            .next()
+            .await?
+            .context("no result read frame")
+    }
+
+    /// Finish the run as a client does: the result read, then the summary,
+    /// which is the destination's signed launch result.
+    async fn finish(&self, run: &mut Sse, thread: &str) -> Result<Value> {
+        let descriptor = self.result_descriptor(run, thread).await?;
+        let fetched = self.read_result(&descriptor).await?;
+        ensure!(
+            fetched.event == RESULT_FETCHED_EVENT,
+            "result read: {fetched:?}"
+        );
+        let frames = run
+            .until(|frame| frame.event == SUMMARY_EVENT || frame.event == "stream_error")
+            .await?;
+        let last = frames.last().context("no last frame")?;
+        ensure!(last.event == SUMMARY_EVENT, "the run ended with {last:?}");
+        let summary = &last.data;
+        ensure!(
+            summary["thread"]["thread_id"] == thread,
+            "summary: {summary}"
+        );
+        ensure!(
+            summary["thread"]["status"] == "completed",
+            "summary: {summary}"
+        );
+        ensure!(
+            summary["launch_id"] == descriptor["launch_id"],
+            "summary: {summary}"
+        );
+        ensure!(
+            summary["result_attestation"]["schema"] == LAUNCH_RESULT_SCHEMA,
+            "summary: {summary}"
+        );
+        Ok(summary.clone())
+    }
+
     /// ORIGIN's sync job `job_id`, as its operator U1 inspects it.
     async fn origin_job(&self, job_id: &str) -> Result<Value> {
         let response = self
@@ -634,25 +721,6 @@ fn assert_exactly_once(relayed: &[i64], hosted: &[i64]) -> Result<()> {
     Ok(())
 }
 
-async fn summary(stream: &mut Sse, thread: &str) -> Result<Value> {
-    let frames = stream
-        .until(|frame| frame.event == SUMMARY_EVENT || frame.event == "stream_error")
-        .await?;
-    let last = frames.last().context("no last frame")?;
-    ensure!(last.event == SUMMARY_EVENT, "the run ended with {last:?}");
-    ensure!(
-        last.data["thread"]["thread_id"] == thread,
-        "summary: {}",
-        last.data
-    );
-    ensure!(
-        last.data["thread"]["status"] == "completed",
-        "summary: {}",
-        last.data
-    );
-    Ok(last.data.clone())
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_remote_stream_relays_the_target_threads_events_in_order_and_ends_with_the_pull_summary()
 -> Result<()> {
@@ -669,7 +737,7 @@ async fn a_remote_stream_relays_the_target_threads_events_in_order_and_ends_with
     let relayed = relayed_sequences(&pair, &frames, &thread)?;
     assert_exactly_once(&relayed, &pair.hosted_sequences(&thread).await?)?;
 
-    summary(&mut run, &thread).await?;
+    pair.finish(&mut run, &thread).await?;
     ensure!(
         pair.hosted_tool_launches().await? == 1,
         "HOSTED holds one launch"
@@ -699,7 +767,7 @@ async fn a_dropped_target_stream_resumes_without_re_executing() -> Result<()> {
     relayed.extend(relayed_sequences(&pair, &after, &thread)?);
     assert_exactly_once(&relayed, &pair.hosted_sequences(&thread).await?)?;
 
-    summary(&mut run, &thread).await?;
+    pair.finish(&mut run, &thread).await?;
     ensure!(
         pair.hosted_tool_launches().await? == 1,
         "the resume never re-executed"
@@ -772,7 +840,7 @@ async fn a_stream_for_another_principals_thread_is_refused_at_the_target() -> Re
         .await?
         .until(|frame| is_terminal(&frame.event))
         .await?;
-    summary(&mut run, &thread).await?;
+    pair.finish(&mut run, &thread).await?;
     Ok(())
 }
 
@@ -813,7 +881,7 @@ async fn a_replayed_stream_open_is_refused() -> Result<()> {
         response.status()
     );
 
-    summary(&mut run, &thread).await?;
+    pair.finish(&mut run, &thread).await?;
     Ok(())
 }
 
@@ -852,7 +920,7 @@ async fn a_stream_open_for_another_thread_is_refused() -> Result<()> {
         .await?
         .until(|frame| is_terminal(&frame.event))
         .await?;
-    summary(&mut run, &thread).await?;
+    pair.finish(&mut run, &thread).await?;
     Ok(())
 }
 
@@ -884,7 +952,7 @@ async fn a_child_owned_by_someone_else_is_absent_from_the_relayed_stream() -> Re
             .any(|frame| frame.data.to_string().contains(&foreign)),
         "a frame of a thread U1 does not own was relayed"
     );
-    summary(&mut run, &thread).await?;
+    pair.finish(&mut run, &thread).await?;
     Ok(())
 }
 
@@ -959,5 +1027,220 @@ async fn a_caller_that_disconnects_leaves_the_job_to_recovery_and_ends_the_relay
     let job = pair.origin_job(&job_id).await?;
     ensure!(job["state"] == "running", "job: {job}");
     ensure!(job["phase"] == "remote_streaming", "job: {job}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_streamed_run_pulls_only_after_the_attested_result_verifies() -> Result<()> {
+    let pair = start_pair().await?;
+
+    // A result read the destination refuses: its signed request was already
+    // spent straight at HOSTED, so HOSTED refuses the relayed replay and
+    // ORIGIN settles nothing from any other read.
+    let (mut refused_run, descriptor) = pair.launch().await?;
+    let refused_thread = descriptor["thread_id"].as_str().unwrap().to_owned();
+    let refused_job = descriptor["job_id"].as_str().unwrap().to_owned();
+    pair.relay(&descriptor, None)
+        .await?
+        .until(|frame| is_terminal(&frame.event))
+        .await?;
+    let result = pair
+        .result_descriptor(&mut refused_run, &refused_thread)
+        .await?;
+    let path = result["path"].as_str().unwrap().to_owned();
+    let u1 = common::fast_fixture::user_signing_key();
+    let signed = SignedOpen::sign(&u1, &path, &pair.hosted_audience());
+    let spent = pair.hosted_get(&signed, &path).await?;
+    ensure!(
+        spent.status().is_success(),
+        "direct read: {}",
+        spent.status()
+    );
+    let response = pair.relay_open(&u1, &result, &path, None, &signed).await?;
+    ensure!(response.status().is_success(), "relay of a spent read");
+    let refusal = Sse::new(response).next().await?.context("relay frame")?;
+    ensure!(
+        refusal.event == "stream_error" && refusal.data["code"] == "remote_stream_open_refused",
+        "relay of a spent read: {refusal:?}"
+    );
+    let frames = refused_run
+        .until(|frame| frame.event == "stream_error" || frame.event == SUMMARY_EVENT)
+        .await?;
+    let ended = frames.last().unwrap();
+    ensure!(
+        ended.event == "stream_error" && ended.data["code"] == "remote_stream_result_unattested",
+        "run without a verified result: {ended:?}"
+    );
+    ensure!(ended.data["job_id"] == refused_job, "{ended:?}");
+    let job = pair.origin_job(&refused_job).await?;
+    ensure!(job["state"] == "failed", "job: {job}");
+    ensure!(
+        job["phase"] == "remote_stream_result_unattested",
+        "job: {job}"
+    );
+
+    // A verified result: the job is still streaming after the terminal
+    // event, and settles only once the signed read verified.
+    let (mut run, descriptor) = pair.launch().await?;
+    let thread = descriptor["thread_id"].as_str().unwrap().to_owned();
+    let job_id = descriptor["job_id"].as_str().unwrap().to_owned();
+    pair.relay(&descriptor, None)
+        .await?
+        .until(|frame| is_terminal(&frame.event))
+        .await?;
+    let job = pair.origin_job(&job_id).await?;
+    ensure!(
+        job["state"] == "running" && job["phase"] == "remote_streaming",
+        "job before the signed read: {job}"
+    );
+    pair.finish(&mut run, &thread).await?;
+    let job = pair.origin_job(&job_id).await?;
+    ensure!(
+        job["state"] == "completed",
+        "job after the signed read: {job}"
+    );
+    Ok(())
+}
+
+/// The mock-provider config, pointing at `base_url`.
+fn plant_provider(root: &Path, base_url: &str, signer: &SigningKey) -> Result<()> {
+    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    std::fs::create_dir_all(&dir)?;
+    let body = format!(
+        r#"family: chat_completions
+transport:
+  kind: remote_http
+  base_url: "{base_url}"
+body_template:
+  model: "{{model}}"
+  messages: "{{messages}}"
+  tools: "{{tools}}"
+  stream: "{{stream}}"
+auth: {{}}
+headers: {{}}
+schemas:
+  streaming:
+    mode: delta_merge
+  output_limit: {{path: max_tokens, semantics: provider_native_output_tokens}}
+pricing:
+  input_per_million: "0.0"
+  output_per_million: "0.0"
+"#
+    );
+    let signed = lillux::signature::sign_content(&body, signer, "#", None);
+    std::fs::write(dir.join("mock.yaml"), signed)?;
+    Ok(())
+}
+
+/// A project whose directive asks the mock provider, with routing to it.
+fn plant_waiting_project(project: &Path, signer: &SigningKey) -> Result<()> {
+    let config = project.join(".ai/config/ryeos-runtime");
+    std::fs::create_dir_all(&config)?;
+    let routing = "tiers:\n  general:\n    provider: mock\n    model: mock-model\n    context_window: 200000\n";
+    std::fs::write(
+        config.join("model_routing.yaml"),
+        lillux::signature::sign_content(routing, signer, "#", None),
+    )?;
+    let directives = project.join(".ai/directives/test");
+    std::fs::create_dir_all(&directives)?;
+    let directive = "---\nname: waits\ncategory: \"test\"\ndescription: \"Waits on a provider that never answers\"\nmodel:\n  tier: general\n---\nSay hello.\n";
+    std::fs::write(
+        directives.join("waits.md"),
+        lillux::signature::sign_content(directive, signer, "<!--", Some("-->")),
+    )?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_launch_result_read_refuses_another_principal_and_a_running_launch() -> Result<()> {
+    // A provider that accepts connections and never answers keeps the
+    // launch running for as long as the test needs it.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let silent = format!("http://{}", listener.local_addr()?);
+    let _silent = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            held.push(socket);
+        }
+    });
+    let u2 = u2_key();
+    let (node, fixture) = DaemonHarness::start_fast_with(
+        |state_path, _, fixture| {
+            common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
+            common::fast_fixture::register_config_fixture_bundle(
+                state_path,
+                "fixture-remote-stream-silent-provider",
+                fixture,
+                |root| plant_provider(root, &silent, &fixture.publisher),
+            )?;
+            authorize_local_client(state_path, fixture, &u2, &[])
+        },
+        |_| {},
+    )
+    .await?;
+    let project = tempfile::tempdir()?;
+    plant_waiting_project(project.path(), &fixture.publisher)?;
+
+    let launch = "L-0123456789abcdef0123456789abcdef";
+    let (status, body) = node
+        .post_json(
+            "/execute/launch",
+            json!({
+                "item_ref": "directive:test/waits",
+                "launch_id": launch,
+                "ref_bindings": {"model": "directive:test/waits"},
+                "project_path": project.path().to_str().unwrap(),
+                "parameters": {},
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
+                    ryeos_app::execution_policy::ExecutionResponse::Accepted,
+                ),
+            }),
+        )
+        .await?;
+    ensure!(
+        status == reqwest::StatusCode::ACCEPTED,
+        "launch: {status} {body}"
+    );
+
+    let http = reqwest::Client::new();
+    let read = |key: SigningKey, launch: &'static str| {
+        let http = http.clone();
+        let bind = node.bind;
+        let node_key = fixture.node.clone();
+        async move {
+            let path = format!("/launches/{launch}/result");
+            let mut request = http.get(format!("http://{bind}{path}"));
+            for (name, value) in
+                common::build_signed_headers_for_bytes(&key, &node_key, "GET", &path, &[])
+            {
+                request = request.header(name, value);
+            }
+            let response = request.send().await?;
+            let status = response.status();
+            let body: Value = response.json().await.unwrap_or(Value::Null);
+            anyhow::Ok((status, body))
+        }
+    };
+
+    // The owner's launch has not settled.
+    let (status, body) = read(fixture.user.clone(), launch).await?;
+    ensure!(
+        status == reqwest::StatusCode::CONFLICT && body["code"] == "launch_not_terminal",
+        "running launch: {status} {body}"
+    );
+
+    // Another principal is answered exactly as for a launch that does not
+    // exist.
+    let foreign = read(u2.clone(), launch).await?;
+    let missing = read(u2, "L-ffffffffffffffffffffffffffffffff").await?;
+    ensure!(
+        foreign.0 == reqwest::StatusCode::NOT_FOUND,
+        "foreign: {foreign:?}"
+    );
+    ensure!(
+        foreign == missing,
+        "foreign {foreign:?} != missing {missing:?}"
+    );
+    drop(project);
     Ok(())
 }

@@ -12,6 +12,13 @@
 //! The binding of a forward job to its destination thread, owned by the caller
 //! that launched it, lives in memory exactly as long as the forward that made
 //! it. The relay refuses every open that does not match a live binding.
+//!
+//! Once the relayed stream has carried the thread's terminal event, the
+//! forward sends a second descriptor: the destination's signed read of the
+//! launch's result. The caller signs that read the same way and hands it to
+//! the same relay route; this node co-signs it, fetches the answer and hands
+//! it to the forward, which pulls nothing until the destination's signature
+//! over it verifies.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -105,6 +112,45 @@ impl StreamDescriptor {
 /// The relay route path on the forwarding node.
 pub const RELAY_PATH: &str = "/remote/stream-relay";
 
+/// Event type of the descriptor of the destination's signed result read,
+/// sent after the relayed thread's terminal event.
+pub const RESULT_DESCRIPTOR_EVENT: &str = "remote_stream_result_descriptor";
+/// Event type of the relay's answer to a result read it fetched and handed to
+/// the forward.
+pub const RESULT_FETCHED_EVENT: &str = "remote_stream_result_fetched";
+/// The result read was opened before the thread's terminal event.
+pub const RESULT_NOT_READY: &str = "remote_stream_result_not_ready";
+/// The destination's result read was missing, refused, or its signature did
+/// not verify; nothing is pulled.
+pub const RESULT_UNATTESTED: &str = "remote_stream_result_unattested";
+
+/// The second descriptor of a streamed forward: the destination's signed read
+/// of the launch's result, for the caller to sign.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultDescriptor {
+    pub job_id: String,
+    pub target_site_id: String,
+    pub audience: String,
+    pub launch_id: String,
+    pub thread_id: String,
+    pub method: String,
+    pub path: String,
+    pub relay_path: String,
+}
+
+impl ResultDescriptor {
+    pub fn envelope(&self) -> RouteStreamEnvelope {
+        RouteStreamEnvelope::new(
+            RESULT_DESCRIPTOR_EVENT,
+            serde_json::to_value(self).expect("result descriptor serializes"),
+        )
+    }
+}
+
+/// Largest result read answer the relay accepts.
+const RESULT_READ_MAX_BYTES: usize = 4 * 1024 * 1024;
+
 /// What the relay learns that the forward waits on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelaySignal {
@@ -114,6 +160,11 @@ pub enum RelaySignal {
     Dropped,
     /// The destination could not be reached to open the stream.
     Unreachable(String),
+    /// The destination answered the caller's signed result read. `body` is
+    /// unverified; `request_digest` is the read's own signed request.
+    ResultFetched { body: Value, request_digest: String },
+    /// The destination refused or could not answer the result read.
+    ResultRefused(String),
 }
 
 struct Binding {
@@ -122,6 +173,10 @@ struct Binding {
     audience: String,
     base_url: String,
     path: String,
+    result_path: String,
+    /// Set once the forward has seen the thread's terminal event; the result
+    /// read is refused before.
+    result_open: bool,
     signals: mpsc::UnboundedSender<RelaySignal>,
 }
 
@@ -156,6 +211,8 @@ pub struct NewBinding<'a> {
     pub audience: &'a str,
     pub base_url: &'a str,
     pub path: &'a str,
+    /// The destination's signed read of the launch's result.
+    pub result_path: &'a str,
 }
 
 /// Bind a forward job to its destination thread stream for its owner. The
@@ -170,6 +227,8 @@ pub fn bind(new: NewBinding<'_>) -> (BindingGuard, mpsc::UnboundedReceiver<Relay
             audience: new.audience.to_owned(),
             base_url: new.base_url.to_owned(),
             path: new.path.to_owned(),
+            result_path: new.result_path.to_owned(),
+            result_open: false,
             signals,
         },
     );
@@ -179,6 +238,14 @@ pub fn bind(new: NewBinding<'_>) -> (BindingGuard, mpsc::UnboundedReceiver<Relay
         },
         receiver,
     )
+}
+
+/// Let the caller open the result read of `job_id`: its relayed stream has
+/// carried the thread's terminal event.
+pub fn open_result_read(job_id: &str) {
+    if let Some(binding) = bindings().get_mut(job_id) {
+        binding.result_open = true;
+    }
 }
 
 /// The request a caller signs for the destination stream, as carried in the
@@ -240,7 +307,18 @@ pub struct AdmittedOpen {
     pub url: String,
     pub after: Option<i64>,
     pub headers: Vec<(&'static str, String)>,
+    pub kind: OpenKind,
     signals: mpsc::UnboundedSender<RelaySignal>,
+}
+
+/// Which of the forward's two destination reads an open is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenKind {
+    /// The thread's event stream, relayed frame by frame.
+    Stream,
+    /// The launch's signed result, handed to the forward to verify.
+    /// `request_digest` is the read's own signed request.
+    Result { request_digest: String },
 }
 
 impl AdmittedOpen {
@@ -260,7 +338,7 @@ pub fn admit_open(
     caller_id: &str,
     request: &RelayOpenRequest,
 ) -> Result<AdmittedOpen, RelayRefusal> {
-    let (target_site_id, audience, base_url, path, signals) = {
+    let (target_site_id, audience, base_url, path, result_path, result_open, signals) = {
         let map = bindings();
         let binding = map
             .get(&request.job_id)
@@ -277,6 +355,8 @@ pub fn admit_open(
             binding.audience.clone(),
             binding.base_url.clone(),
             binding.path.clone(),
+            binding.result_path.clone(),
+            binding.result_open,
             binding.signals.clone(),
         )
     };
@@ -287,13 +367,29 @@ pub fn admit_open(
             "the stream request names another destination than the forward's",
         ));
     }
-    if request.path != path {
+    let result_read = request.path == result_path;
+    if request.path != path && !result_read {
         return Err(RelayRefusal::new(
             PATH_REFUSED,
             403,
-            "the signed path is not the stream of the thread this forward launched",
+            "the signed path is neither the stream of the thread this forward launched nor its result read",
         ));
     }
+    if result_read && !result_open {
+        return Err(RelayRefusal::new(
+            RESULT_NOT_READY,
+            409,
+            "the result read opens only after the thread's terminal event",
+        ));
+    }
+    if result_read && request.after.is_some() {
+        return Err(RelayRefusal::new(
+            OPEN_CURSOR_INVALID,
+            400,
+            "the result read takes no cursor",
+        ));
+    }
+    let path = request.path.clone();
     if request.signed.key_id != caller_id {
         return Err(RelayRefusal::new(
             SIGNER_MISMATCH,
@@ -367,16 +463,25 @@ pub fn admit_open(
             "x-ryeos-forwarding-signature",
             base64::engine::general_purpose::STANDARD.encode(forwarding_signature.to_bytes()),
         ),
-        ("accept", "text/event-stream".to_owned()),
     ];
-    if let Some(after) = request.after {
-        headers.push(("last-event-id", after.to_string()));
-    }
+    let kind = if result_read {
+        headers.push(("accept", "application/json".to_owned()));
+        OpenKind::Result {
+            request_digest: content_hash,
+        }
+    } else {
+        headers.push(("accept", "text/event-stream".to_owned()));
+        if let Some(after) = request.after {
+            headers.push(("last-event-id", after.to_string()));
+        }
+        OpenKind::Stream
+    };
     Ok(AdmittedOpen {
         target_site_id,
         url: format!("{}{}", base_url.trim_end_matches('/'), path),
         after: request.after,
         headers,
+        kind,
         signals,
     })
 }
@@ -446,15 +551,70 @@ pub fn relay(
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
             let body = serde_json::from_str::<Value>(&body).unwrap_or(Value::String(body));
+            if matches!(admitted.kind, OpenKind::Result { .. }) {
+                admitted.signal(RelaySignal::ResultRefused(format!(
+                    "the destination refused the result read with status {}",
+                    status.as_u16()
+                )));
+            }
             yield Ok(relay_error(
                 OPEN_REFUSED,
-                "the destination refused the stream request",
+                "the destination refused the request",
                 serde_json::json!({
                     "retryable": false,
                     "status": status.as_u16(),
                     "target": body,
                 }),
             ));
+            return;
+        }
+
+        // The result read: its answer goes to the forward, unverified, and
+        // never to the caller; the forward verifies it before any pull.
+        if let OpenKind::Result { request_digest } = &admitted.kind {
+            let mut bytes = Vec::new();
+            let mut fault = None;
+            loop {
+                match response.chunk().await {
+                    Ok(Some(chunk)) => {
+                        bytes.extend_from_slice(&chunk);
+                        if bytes.len() > RESULT_READ_MAX_BYTES {
+                            fault = Some("the result read answer is too large".to_owned());
+                            break;
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(error) => {
+                        fault = Some(format!("the result read answer was cut: {error}"));
+                        break;
+                    }
+                }
+            }
+            let body = match fault {
+                Some(fault) => Err(fault),
+                None => serde_json::from_slice::<Value>(&bytes)
+                    .map_err(|error| format!("the result read answer is not JSON: {error}")),
+            };
+            match body {
+                Ok(body) => {
+                    admitted.signal(RelaySignal::ResultFetched {
+                        body,
+                        request_digest: request_digest.clone(),
+                    });
+                    yield Ok(RouteStreamEnvelope::new(
+                        RESULT_FETCHED_EVENT,
+                        serde_json::json!({"site_id": admitted.target_site_id}),
+                    ));
+                }
+                Err(detail) => {
+                    admitted.signal(RelaySignal::ResultRefused(detail.clone()));
+                    yield Ok(relay_error(
+                        RESULT_UNATTESTED,
+                        &detail,
+                        serde_json::json!({"retryable": false}),
+                    ));
+                }
+            }
             return;
         }
 
@@ -629,6 +789,7 @@ mod tests {
             audience: "fp:target",
             base_url: "http://127.0.0.1:1",
             path: "/threads/T-1/events/stream",
+            result_path: "/launches/L-0123456789abcdef0123456789abcdef/result",
         });
         assert!(bindings().contains_key(&job_id));
         drop(guard);

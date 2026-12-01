@@ -15,6 +15,12 @@
 //! The forwarding node verifies the attestation with the remote key pinned
 //! by `remote configure` before it reads anything from the result. A result
 //! without an attestation, or with one that does not verify, is refused.
+//!
+//! A finished accepted launch's result is read through its own signed read
+//! (`GET /launches/{launch_id}/result`) and signed under a separate schema,
+//! `ryeos-launch-result-attestation-v1`, which binds the read's request
+//! digest, the launch id, its root thread id, the item ref the launch ran and
+//! the result digest.
 
 use base64::Engine;
 use lillux::crypto::{Signature, Signer, Verifier, VerifyingKey};
@@ -163,10 +169,238 @@ pub fn verify(
     })
 }
 
+/// Domain-separating schema of a signed launch result read
+/// (`GET /launches/{launch_id}/result`).
+pub const LAUNCH_RESULT_ATTESTATION_SCHEMA: &str = "ryeos-launch-result-attestation-v1";
+
+/// The facts a launch result attestation binds besides the signer and the
+/// result: the read's own signed request, and the launch, its root thread and
+/// the item the launch ran.
+#[derive(Debug, Clone, Copy)]
+pub struct LaunchResultBinding<'a> {
+    /// `ryeos-request-v1` content hash of the signed read that asked for it.
+    pub request_digest: &'a str,
+    pub launch_id: &'a str,
+    pub thread_id: &'a str,
+    pub item_ref: &'a str,
+}
+
+fn launch_statement_hash(
+    signer: &str,
+    binding: &LaunchResultBinding<'_>,
+    result_digest: &str,
+) -> Result<String, ResultAttestationError> {
+    let statement = serde_json::json!({
+        "schema": LAUNCH_RESULT_ATTESTATION_SCHEMA,
+        "signer": signer,
+        "request_digest": binding.request_digest,
+        "launch_id": binding.launch_id,
+        "thread_id": binding.thread_id,
+        "item_ref": binding.item_ref,
+        "result_digest": result_digest,
+    });
+    let canonical = lillux::cas::canonical_json(&statement).map_err(|_| {
+        ResultAttestationError::Invalid("attestation statement is not encodable".into())
+    })?;
+    Ok(lillux::cas::sha256_hex(canonical.as_bytes()))
+}
+
+/// Executing-node side: sign a finished launch's result `body` for the read
+/// and launch `binding` names, and attach the attestation to `body`.
+pub fn attest_launch_result(
+    body: &mut Value,
+    identity: &NodeIdentity,
+    binding: &LaunchResultBinding<'_>,
+) -> Result<(), ResultAttestationError> {
+    let signer = identity.principal_id();
+    let result_digest = result_digest(body)?;
+    let hash = launch_statement_hash(&signer, binding, &result_digest)?;
+    let signature = Signer::sign(identity.signing_key(), hash.as_bytes());
+    let attestation = serde_json::json!({
+        "schema": LAUNCH_RESULT_ATTESTATION_SCHEMA,
+        "signer": signer,
+        "request_digest": binding.request_digest,
+        "launch_id": binding.launch_id,
+        "thread_id": binding.thread_id,
+        "item_ref": binding.item_ref,
+        "result_digest": result_digest,
+        "signature": base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+    });
+    body.as_object_mut()
+        .ok_or_else(|| ResultAttestationError::Invalid("result is not a JSON object".into()))?
+        .insert(ATTESTATION_FIELD.to_string(), attestation);
+    Ok(())
+}
+
+/// Forwarding-node side: prove a launch result `body` was signed by the
+/// pinned remote key for exactly the read this node co-signed and the launch,
+/// thread and item it bound when the launch was accepted. Kept apart from
+/// [`verify`] so each schema keeps its own verifier.
+pub fn verify_launch_result(
+    body: &Value,
+    expected_signer: &str,
+    pinned_key: &VerifyingKey,
+    binding: &LaunchResultBinding<'_>,
+) -> Result<(), ResultAttestationError> {
+    let attestation = body
+        .get(ATTESTATION_FIELD)
+        .ok_or(ResultAttestationError::Missing)?
+        .as_object()
+        .ok_or_else(|| ResultAttestationError::Invalid("attestation is not an object".into()))?;
+    let field = |name: &'static str| {
+        attestation
+            .get(name)
+            .and_then(Value::as_str)
+            .ok_or_else(|| ResultAttestationError::Invalid(format!("attestation omits {name}")))
+    };
+    let schema = field("schema")?;
+    if schema != LAUNCH_RESULT_ATTESTATION_SCHEMA {
+        return Err(ResultAttestationError::Invalid(format!(
+            "attestation schema '{schema}' is not '{LAUNCH_RESULT_ATTESTATION_SCHEMA}'"
+        )));
+    }
+    let signer = field("signer")?;
+    if signer != expected_signer {
+        return Err(ResultAttestationError::Invalid(format!(
+            "attestation signer '{signer}' is not the pinned remote '{expected_signer}'"
+        )));
+    }
+    for (name, expected) in [
+        ("request_digest", binding.request_digest),
+        ("launch_id", binding.launch_id),
+        ("thread_id", binding.thread_id),
+        ("item_ref", binding.item_ref),
+    ] {
+        let attested = field(name)?;
+        if attested != expected {
+            return Err(ResultAttestationError::Invalid(format!(
+                "attestation binds {name} '{attested}', not '{expected}'"
+            )));
+        }
+    }
+    for (name, expected) in [
+        ("launch_id", binding.launch_id),
+        ("thread_id", binding.thread_id),
+    ] {
+        if body.get(name).and_then(Value::as_str) != Some(expected) {
+            return Err(ResultAttestationError::Invalid(format!(
+                "the result names another {name} than its attestation"
+            )));
+        }
+    }
+    let attested_result = field("result_digest")?;
+    let actual_result = result_digest(body)?;
+    if attested_result != actual_result {
+        return Err(ResultAttestationError::Invalid(
+            "attestation result_digest does not match the returned result".into(),
+        ));
+    }
+    let signature_bytes = base64::engine::general_purpose::STANDARD
+        .decode(field("signature")?)
+        .map_err(|_| ResultAttestationError::Invalid("signature is not base64".into()))?;
+    let signature = Signature::from_slice(&signature_bytes)
+        .map_err(|_| ResultAttestationError::Invalid("signature is malformed".into()))?;
+    let hash = launch_statement_hash(signer, binding, &actual_result)?;
+    pinned_key.verify(hash.as_bytes(), &signature).map_err(|_| {
+        ResultAttestationError::Invalid(
+            "signature does not verify under the pinned remote key".into(),
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use lillux::crypto::{EncodePrivateKey, SigningKey};
+
+    const LAUNCH: &str = "L-0123456789abcdef0123456789abcdef";
+
+    fn launch_binding<'a>(
+        request: &'a str,
+        launch: &'a str,
+        thread: &'a str,
+    ) -> LaunchResultBinding<'a> {
+        LaunchResultBinding {
+            request_digest: request,
+            launch_id: launch,
+            thread_id: thread,
+            item_ref: ITEM,
+        }
+    }
+
+    fn launch_result(launch: &str, thread: &str) -> Value {
+        let mut body = result();
+        body["launch_id"] = Value::String(launch.to_owned());
+        body["thread_id"] = Value::String(thread.to_owned());
+        body
+    }
+
+    #[test]
+    fn a_launch_result_attestation_bound_to_another_launch_or_request_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = identity(7, dir.path());
+        let mut body = launch_result(LAUNCH, "T-1");
+        attest_launch_result(&mut body, &remote, &launch_binding(REQUEST, LAUNCH, "T-1")).unwrap();
+        let check = |body: &Value, binding: LaunchResultBinding<'_>| {
+            verify_launch_result(
+                body,
+                &remote.principal_id(),
+                remote.verifying_key(),
+                &binding,
+            )
+        };
+        check(&body, launch_binding(REQUEST, LAUNCH, "T-1")).unwrap();
+
+        let other_request = "2".repeat(64);
+        let other_launch = "L-ffffffffffffffffffffffffffffffff";
+        for binding in [
+            launch_binding(&other_request, LAUNCH, "T-1"),
+            launch_binding(REQUEST, other_launch, "T-1"),
+            launch_binding(REQUEST, LAUNCH, "T-2"),
+            LaunchResultBinding {
+                item_ref: "tool:other/run",
+                ..launch_binding(REQUEST, LAUNCH, "T-1")
+            },
+        ] {
+            assert!(
+                matches!(
+                    check(&body, binding),
+                    Err(ResultAttestationError::Invalid(_))
+                ),
+                "{binding:?}"
+            );
+        }
+
+        // Rebinding the attestation to another launch breaks the signature.
+        let mut rebound = launch_result(other_launch, "T-1");
+        rebound[ATTESTATION_FIELD] = body[ATTESTATION_FIELD].clone();
+        rebound[ATTESTATION_FIELD]["launch_id"] = Value::String(other_launch.to_owned());
+        assert!(matches!(
+            check(&rebound, launch_binding(REQUEST, other_launch, "T-1")),
+            Err(ResultAttestationError::Invalid(_))
+        ));
+
+        // A tampered result, an execute attestation, and none at all.
+        let mut tampered = body.clone();
+        tampered["result_project_snapshot_hash"] = Value::String("b".repeat(64));
+        assert!(matches!(
+            check(&tampered, launch_binding(REQUEST, LAUNCH, "T-1")),
+            Err(ResultAttestationError::Invalid(_))
+        ));
+        let mut execute_signed = launch_result(LAUNCH, "T-1");
+        attest(&mut execute_signed, &remote, REQUEST, ITEM).unwrap();
+        assert!(matches!(
+            check(&execute_signed, launch_binding(REQUEST, LAUNCH, "T-1")),
+            Err(ResultAttestationError::Invalid(_))
+        ));
+        assert_eq!(
+            check(
+                &launch_result(LAUNCH, "T-1"),
+                launch_binding(REQUEST, LAUNCH, "T-1")
+            ),
+            Err(ResultAttestationError::Missing)
+        );
+    }
 
     fn identity(seed: u8, dir: &std::path::Path) -> NodeIdentity {
         let key = SigningKey::from_bytes(&[seed; 32]);

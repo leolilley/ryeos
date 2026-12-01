@@ -573,6 +573,11 @@ class = "owner_filtered"
 handler_fns = ["handle"]
 filter = ["cancel_launch_planning(&req.launch_id, &ctx.fingerprint)"]
 
+[services."launch/result"]
+class = "owner_filtered"
+handler_fns = ["handle", "not_terminal", "launch_result_body"]
+filter = ["launch_planning_status(", "require_owner("]
+
 [services."launch/status"]
 class = "owner_filtered"
 handler_fns = ["handle"]

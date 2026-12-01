@@ -2524,6 +2524,24 @@ async fn admit_execution_with_publication(
                     )
                         .into());
                 }
+                Err(crate::remote::forward::RemoteForwardError::StreamResultUnattested {
+                    job_id,
+                    reason,
+                }) => {
+                    return Ok((
+                        StatusCode::BAD_GATEWAY,
+                        json!({
+                            "code": crate::remote::stream_relay::RESULT_UNATTESTED,
+                            "error": format!(
+                                "the destination's result was not signed for this run; nothing was pulled: {reason}"
+                            ),
+                            "job_id": job_id,
+                            "target_site_id": plan.target_site_id,
+                            "retryable": false,
+                        }),
+                    )
+                        .into());
+                }
                 Err(e) => {
                     let dispatch_err = map_forward_error_to_dispatch(&e, &plan.target_site_id);
                     return Ok(dispatch_error_response(dispatch_err));
@@ -2974,10 +2992,10 @@ fn map_forward_error_to_dispatch(
                 ),
             }
         }
-        RemoteForwardError::StreamPullUnattested => {
-            ryeos_executor::dispatch_error::DispatchError::TargetSiteUnsupported {
+        RemoteForwardError::StreamResultUnattested { .. } => {
+            ryeos_executor::dispatch_error::DispatchError::TargetSiteForwardBadGateway {
                 target_site_id: target_site_id.to_string(),
-                reason: format!("[{}] {e}", e.code()),
+                detail: format!("[{}] {e}", e.code()),
             }
         }
         RemoteForwardError::StreamLost { .. } => {

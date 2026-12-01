@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T02:01:48Z:5bd62f5697121bb1b6754025088b1c5e211618e7ed4c8a15f10ab1a85190f8c1:cr0EGaZS57lnOPbtM4cSDrzJHaKu5xjCV8raXE+3Aa+geXs+XuDPtAuvTRIyR/tJ+JR/aULFAsX+QN4F0CcjBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T02:09:58Z:3fabfa46c8f0ca0f60e16fc04a337b237a58e776f713c24e0bc74cc74558f869:ZlR6Re0jk1XgxnlkMk/ZAvVVQbp7NRkfwQDuqutwlWXfYxyoZIYOqz6yPoTJikVb+URWfowODOxHzLZ064AXDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -157,21 +157,28 @@ destination executes the item as its own local launch in accepted mode.
 2. The node never opens the destination stream itself. The client signs a
    request for exactly that `path` with the destination as audience, and posts
    it to `POST /remote/stream-relay`.
-3. When the relayed thread's terminal event has arrived, the node pulls and
-   applies the result as `POST /execute` does. The last frame is
-   `remote_execute_completed`, whose body is the body `POST /execute` returns.
+3. When the relayed thread's terminal event has arrived, the node sends a
+   second frame, `remote_stream_result_descriptor`: `job_id`,
+   `target_site_id`, `audience`, `launch_id`, `thread_id`, `method` (`GET`),
+   `path` (the destination's `/launches/{launch_id}/result`) and
+   `relay_path`. The client signs that read the same way and posts it to
+   `POST /remote/stream-relay`; the relay answers
+   `remote_stream_result_fetched` and hands the answer to the run.
+4. The node verifies the destination's `ryeos-launch-result-attestation-v1`
+   signature over the answer with the key pinned by `remote configure`, for
+   exactly that read, the launch id and thread id bound when the launch was
+   accepted, and the item ref it sent. Only then does it pull and apply the
+   result as `POST /execute` does. The last frame is
+   `remote_execute_completed`: the destination's signed launch result.
 
 Refusals and failures:
 
 - Any `response` other than `wait` is refused before anything runs: HTTP 400,
   `remote_stream_launch_mode_unsupported`.
-- A policy that asks for a result generation to pull and apply (a retained
-  or current-head copy-on-write result) is refused before anything is pushed,
-  `remote_stream_pull_unattested`: the destination thread's terminal facts
-  reach the node only through an unsigned thread read, which may settle a run
-  that pulls nothing and serve as display data, never feed a pull or an
-  apply. Such a run goes through `POST /execute`, whose result the
-  destination signs for its request.
+- A result read that is missing, refused, or whose signature does not verify
+  ends the stream with a `stream_error` frame,
+  `remote_stream_result_unattested`, naming `job_id`. The sync job fails and
+  nothing is pulled. No unsigned thread read ever feeds a pull or an apply.
 - A destination that stops before the terminal event ends the stream with a
   `stream_error` frame, `remote_stream_lost`, naming `job_id`. The sync job is
   left `retryable` for sync-job recovery; nothing is pulled.
@@ -212,7 +219,32 @@ Authenticated.
   caller's), `remote_stream_open_stale` and
   `remote_stream_open_signature_invalid` (401),
   `remote_stream_open_replayed` (409: the node already relayed that exact
-  signed request), `remote_stream_open_cursor_invalid` (400).
+  signed request), `remote_stream_open_cursor_invalid` (400),
+  `remote_stream_result_not_ready` (409: the result read before the thread's
+  terminal event).
+- **Result read:** a request whose `path` is the run's result read (from
+  `remote_stream_result_descriptor`) is fetched for the run, not relayed: the
+  stream carries one frame, `remote_stream_result_fetched`, or a
+  `stream_error`.
+
+### `GET /launches/{launch_id}/result`
+
+The signed terminal result of one accepted launch. Authenticated; owner-bound
+exactly as `GET /launches/{launch_id}`: a launch that is not the caller's
+answers as one that does not exist (404).
+
+- **Source:** `service:launch/result`
+- **Response:** `{ launch_id, thread_id, thread: { thread_id, chain_root_id,
+  status, successor_thread_id }, result: { outcome_code, result },
+  result_project_snapshot_hash, result_attestation }`
+- **Attestation:** `result_attestation` is the node's signature under schema
+  `ryeos-launch-result-attestation-v1`, binding `signer`, `request_digest`
+  (this read's own signed request), `launch_id`, `thread_id`, `item_ref` (the
+  item the launch ran) and `result_digest` (the answer without its
+  attestation). A forwarding node verifies it with the key it pinned for this
+  node before it pulls anything.
+- **Refusals:** `launch_not_terminal` (409) while the launch's thread has not
+  settled.
 
 ## Discovery and Identity Routes
 

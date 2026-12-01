@@ -74,6 +74,7 @@ pub mod ingest_ignore;
 pub mod items_effective;
 pub mod items_revised;
 pub mod launch_cancel;
+pub mod launch_result;
 pub mod launch_status;
 pub mod maintenance_gc;
 #[cfg(feature = "model-provider-setup")]
@@ -221,6 +222,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     project_status::DESCRIPTOR,
     project_snapshot_status::DESCRIPTOR,
     launch_cancel::DESCRIPTOR,
+    launch_result::DESCRIPTOR,
     launch_status::DESCRIPTOR,
     threads_list::DESCRIPTOR,
     threads_get::DESCRIPTOR,

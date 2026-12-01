@@ -1566,6 +1566,10 @@ async fn post_to_daemon_streaming(
     let presenter = std::sync::Mutex::new(presenter);
     let (descriptors, mut descriptor_received) =
         tokio::sync::mpsc::unbounded_channel::<crate::remote_stream::StreamDescriptor>();
+    // The result descriptor arrives as raw data: it is admitted against the
+    // run's stream descriptor, which only the relay side holds.
+    let (result_descriptors, mut result_descriptor_received) =
+        tokio::sync::mpsc::unbounded_channel::<String>();
     let transport = {
         let main = crate::transport::http::post_json_streaming(&url, &headers, &body_bytes, |ev| {
             if ev.event == crate::remote_stream::DESCRIPTOR_EVENT {
@@ -1586,6 +1590,10 @@ async fn post_to_daemon_streaming(
                         true
                     }
                 };
+            }
+            if ev.event == crate::remote_stream::RESULT_DESCRIPTOR_EVENT {
+                let _ = result_descriptors.send(ev.data.clone());
+                return false;
             }
             if ev.event == crate::remote_stream::SUMMARY_EVENT {
                 remote_summary = serde_json::from_str::<Value>(&ev.data).ok();
@@ -1632,6 +1640,20 @@ async fn post_to_daemon_streaming(
                 &discovered.base_url,
                 &discovered.principal_id,
                 |frame| lock_presenter(&presenter).stream_event(frame),
+            )
+            .await?;
+            // After the terminal frame, the node asks for the destination's
+            // signed result read; this client signs it, the node verifies it.
+            let Some(data) = result_descriptor_received.recv().await else {
+                return Ok(());
+            };
+            let result = crate::remote_stream::admit_result_descriptor(&data, &descriptor)
+                .map_err(|detail| CliError::Local { detail })?;
+            crate::remote_stream::fetch_result(
+                &result,
+                &signer,
+                &discovered.base_url,
+                &discovered.principal_id,
             )
             .await
         };

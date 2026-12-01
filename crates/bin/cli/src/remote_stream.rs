@@ -21,6 +21,11 @@ use crate::transport::signing::Signer;
 pub const DESCRIPTOR_EVENT: &str = "remote_stream_descriptor";
 /// Event type of the frame carrying the run's result.
 pub const SUMMARY_EVENT: &str = "remote_execute_completed";
+/// Event type of the second descriptor: the destination's signed read of
+/// the launch's result, sent after the thread's terminal event.
+pub const RESULT_DESCRIPTOR_EVENT: &str = "remote_stream_result_descriptor";
+/// The relay's answer once it fetched the result read for the node.
+const RESULT_FETCHED_EVENT: &str = "remote_stream_result_fetched";
 /// The relay's code for a destination stream that ended early.
 const DROPPED: &str = "remote_stream_dropped";
 /// Fresh opens after drops, in a row, before the client gives up.
@@ -105,6 +110,114 @@ pub fn admit_descriptor(
 fn is_thread_terminal(event: &str) -> bool {
     ryeos_state::event_types::thread_terminal_outcome(event).is_some()
         || event == "thread_continued"
+}
+
+/// The destination's signed result read of this client's own run.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultDescriptor {
+    pub job_id: String,
+    pub target_site_id: String,
+    pub audience: String,
+    pub launch_id: String,
+    pub thread_id: String,
+    pub method: String,
+    pub path: String,
+    pub relay_path: String,
+}
+
+/// Admit the result descriptor of the run `stream` describes: the same job,
+/// site, audience, thread and relay route, a `GET`, and a clean path that
+/// holds the launch id as one whole segment.
+pub fn admit_result_descriptor(
+    data: &str,
+    stream: &StreamDescriptor,
+) -> Result<ResultDescriptor, String> {
+    let descriptor: ResultDescriptor = serde_json::from_str(data)
+        .map_err(|error| format!("malformed remote result descriptor: {error}"))?;
+    if descriptor.job_id != stream.job_id
+        || descriptor.target_site_id != stream.target_site_id
+        || descriptor.audience != stream.audience
+        || descriptor.thread_id != stream.thread_id
+        || descriptor.relay_path != stream.relay_path
+        || descriptor.method != "GET"
+    {
+        return Err("the result descriptor does not name this run's launch".into());
+    }
+    let launch = &descriptor.launch_id;
+    let canonical_launch = launch.len() == 34
+        && launch.starts_with("L-")
+        && launch[2..].bytes().all(|byte| byte.is_ascii_hexdigit());
+    let path = &descriptor.path;
+    let segments: Vec<&str> = path.split('/').collect();
+    if !canonical_launch
+        || !path.starts_with('/')
+        || path.contains(['?', '#', '%', '\\'])
+        || segments.iter().any(|segment| *segment == "..")
+        || segments
+            .iter()
+            .filter(|segment| **segment == launch)
+            .count()
+            != 1
+    {
+        return Err(format!(
+            "the result descriptor path '{path}' is not the result read of launch '{launch}'"
+        ));
+    }
+    Ok(descriptor)
+}
+
+/// Sign the destination's result read for `descriptor` with this client's own
+/// key and hand it to the node's relay, which fetches it and verifies the
+/// destination's signature before it pulls anything. The run's result then
+/// arrives on the run's own stream.
+pub async fn fetch_result(
+    descriptor: &ResultDescriptor,
+    signer: &Signer,
+    base_url: &str,
+    node_audience: &str,
+) -> Result<(), CliError> {
+    let inner = signer.sign("GET", &descriptor.path, &[], &descriptor.audience)?;
+    let body = serde_json::json!({
+        "job_id": descriptor.job_id,
+        "target_site_id": descriptor.target_site_id,
+        "audience": descriptor.audience,
+        "path": descriptor.path,
+        "after": null,
+        "signed": {
+            "key_id": inner.key_id,
+            "timestamp": inner.timestamp,
+            "nonce": inner.nonce,
+            "signature": inner.signature,
+        },
+    });
+    let body_bytes = serde_json::to_vec(&body).expect("infallible: Value serialization");
+    let headers = signer.sign("POST", &descriptor.relay_path, &body_bytes, node_audience)?;
+    let url = format!("{base_url}{}", descriptor.relay_path);
+    let mut outcome: Option<Result<(), String>> = None;
+    crate::transport::http::post_json_streaming(&url, &headers, &body_bytes, |ev| {
+        if ev.event == RESULT_FETCHED_EVENT {
+            outcome = Some(Ok(()));
+        } else {
+            let data: Value = serde_json::from_str(&ev.data).unwrap_or(Value::Null);
+            outcome = Some(Err(format!(
+                "{}: {}",
+                data.get("code")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&ev.event),
+                data.get("error").and_then(Value::as_str).unwrap_or("")
+            )));
+        }
+        true
+    })
+    .await?;
+    match outcome {
+        Some(Ok(())) => Ok(()),
+        Some(Err(detail)) => Err(CliError::Local { detail }),
+        None => Err(CliError::Local {
+            detail: "the relay ended without answering the result read".into(),
+        }),
+    }
 }
 
 /// What a relayed frame is, once unwrapped.
@@ -300,6 +413,46 @@ mod tests {
                 "{path} {site}"
             );
         }
+    }
+
+    #[test]
+    fn a_result_descriptor_must_name_this_runs_launch() {
+        let stream = admit_descriptor(
+            &descriptor_json("/threads/T-abc/events/stream", "site:target"),
+            Some("site:target"),
+        )
+        .unwrap();
+        let launch = "L-0123456789abcdef0123456789abcdef";
+        let result = |job: &str, thread: &str, path: &str| {
+            serde_json::json!({
+                "job_id": job,
+                "target_site_id": "site:target",
+                "audience": "fp:target",
+                "launch_id": launch,
+                "thread_id": thread,
+                "method": "GET",
+                "path": path,
+                "relay_path": "/remote/stream-relay",
+            })
+            .to_string()
+        };
+        let good = format!("/launches/{launch}/result");
+        assert!(
+            admit_result_descriptor(&result("remote-execute:1", "T-abc", &good), &stream).is_ok()
+        );
+        assert!(
+            admit_result_descriptor(&result("remote-execute:2", "T-abc", &good), &stream).is_err()
+        );
+        assert!(
+            admit_result_descriptor(&result("remote-execute:1", "T-x", &good), &stream).is_err()
+        );
+        assert!(
+            admit_result_descriptor(
+                &result("remote-execute:1", "T-abc", "/launches/L-other/result"),
+                &stream
+            )
+            .is_err()
+        );
     }
 
     #[test]

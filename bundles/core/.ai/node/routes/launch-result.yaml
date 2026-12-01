@@ -1,0 +1,15 @@
+# ryeos:signed:2026-12-01T02:09:58Z:16f3e2919047d8cfeba996ff108afb7da0f6ae1d4b8ab3ee3218200c22631955:UdiE3iq7BNSSkYRWDnTlNNlLg/Ur+Sj2FZqM3ed1V5ivo/isz96emdHxvcl+PJbWPCOvs8cvyaoZfSnfKhPpDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: core/launch-result
+path: /launches/{launch_id}/result
+methods:
+  - GET
+auth: ryeos_signed
+limits:
+  body_bytes_max: 0
+  timeout_ms: 30000
+  concurrent_max: 64
+response:
+  mode: json
+  source: service:launch/result
+  source_config:
+    launch_id: "${path.launch_id}"
