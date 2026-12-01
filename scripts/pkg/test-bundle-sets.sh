@@ -288,6 +288,19 @@ fi
   assert_rejected ryeos_validate_node_init_root "$invalid_init_root" >/dev/null 2>&1
 )
 
+(
+  claims_root="$(mktemp -d)"
+  trap 'rm -rf "$claims_root"' EXIT
+  mkdir -p "$claims_root/profiles" "$claims_root/publisher-claims"
+  : > "$claims_root/publisher-claims/official.yaml"
+  ryeos_validate_node_init_root "$claims_root"
+  : > "$claims_root/publisher-claims/other.yaml"
+  assert_rejected ryeos_validate_node_init_root "$claims_root" >/dev/null 2>&1
+  rm -f "$claims_root/publisher-claims/other.yaml" "$claims_root/publisher-claims/official.yaml"
+  ln -s /etc/hostname "$claims_root/publisher-claims/official.yaml"
+  assert_rejected ryeos_validate_node_init_root "$claims_root" >/dev/null 2>&1
+)
+
 for profile_name in "${node_init_profiles[@]}"; do
   node_init_profile="$node_init_profile_dir/$profile_name.yaml"
   ryeos_validate_node_init_profile "$profile_name" "$node_init_profile"

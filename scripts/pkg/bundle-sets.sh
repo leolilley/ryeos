@@ -141,11 +141,26 @@ ryeos_validate_node_init_root() {
     return 1
   }
   actual="$(find "$init_dir" -mindepth 1 -maxdepth 1 -printf '%y %f\n' | sort)"
-  [[ "$actual" == "d profiles" ]] || {
-    printf 'node init root contains unsupported authority inputs: %s\n' \
-      "$init_dir" >&2
-    return 1
-  }
+  # Beside the profiles, the only other input is the official publisher's
+  # signed claims document, a single regular file. Its signature is checked
+  # by init against the compiled-in official key.
+  case "$actual" in
+    "d profiles") ;;
+    "d profiles"$'\n'"d publisher-claims")
+      [[ "$(find "$init_dir/publisher-claims" -mindepth 1 -maxdepth 1 -printf '%y %f\n' | sort)" \
+          == "f official.yaml" ]] \
+        && [[ -z "$(find "$init_dir/publisher-claims" -mindepth 1 -maxdepth 1 -links +1 -print -quit)" ]] || {
+        printf 'node init publisher-claims must hold only official.yaml as a regular file: %s\n' \
+          "$init_dir" >&2
+        return 1
+      }
+      ;;
+    *)
+      printf 'node init root contains unsupported authority inputs: %s\n' \
+        "$init_dir" >&2
+      return 1
+      ;;
+  esac
 }
 
 # Validate the packaging-level structure of one publisher-authored init profile.
