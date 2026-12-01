@@ -26,10 +26,10 @@ use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use ryeos_app::state::AppState;
 use ryeos_engine::trust::{
-    Closure, INDEX_VALIDITY_SECS, IndexEntry, IndexLane, MAX_PUBLICATION_MANIFEST_BYTES,
-    PUBLICATION_INDEX_SCHEMA, PublicationIndexBody, PublicationLedger, PublicationManifest,
-    PublicationRefusal, PublicationStatus, ServedIndex, StoredPublication, is_publication_hash,
-    is_publication_id, load_publication, served_ledger_path,
+    Closure, IndexEntry, IndexLane, MAX_PUBLICATION_MANIFEST_BYTES, PUBLICATION_INDEX_SCHEMA,
+    PublicationIndexBody, PublicationLedger, PublicationManifest, PublicationRefusal,
+    PublicationStatus, ServedIndex, StoredPublication, is_publication_hash, is_publication_id,
+    load_publication, served_ledger_path,
 };
 use ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy;
 use serde_json::{Value, json};
@@ -623,12 +623,18 @@ fn index(app: &AppState) -> Result<Served, Refused> {
     entries.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
     entries
         .dedup_by(|later, earlier| later.name == earlier.name && later.version == earlier.version);
+    // How long the index stays valid is the node's signed policy.
+    let validity_secs = app
+        .node_policy
+        .require::<PublicationPolicy>()
+        .map_err(Refused::unavailable)?
+        .index_validity_secs;
     let mut body = PublicationIndexBody {
         schema: PUBLICATION_INDEX_SCHEMA.to_owned(),
         node_fingerprint: lillux::signature::compute_fingerprint(&node_key),
         sequence: 0,
         generated_at: lillux::time::iso8601_from_unix_secs(now),
-        valid_until: lillux::time::iso8601_from_unix_secs(now + INDEX_VALIDITY_SECS),
+        valid_until: lillux::time::iso8601_from_unix_secs(now + validity_secs),
         entries,
     };
     let digest = body.entries_digest().map_err(Refused::unavailable)?;

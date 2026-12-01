@@ -596,6 +596,17 @@ async fn read_index(h: &DaemonHarness, fixture: &FastFixture) -> ServedIndex {
     index
         .verify(&fixture.node.verifying_key(), lillux::time::unix_secs_now())
         .expect("the index verifies against the node key");
+    // How long it stays valid is the node's signed policy, which every shipped
+    // profile sets the same.
+    let generated = lillux::time::unix_secs_from_iso8601(&index.body.generated_at).unwrap();
+    let valid_until = lillux::time::unix_secs_from_iso8601(&index.body.valid_until).unwrap();
+    assert_eq!(
+        valid_until - generated,
+        ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy::as_shipped()
+            .index_validity_secs,
+        "{:#?}",
+        index.body
+    );
     index
 }
 
