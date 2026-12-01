@@ -322,6 +322,65 @@ async fn a_turn_cut_at_the_output_limit_is_recovered() {
     );
 }
 
+/// The model-visible result a stub request carries for `call_id`.
+fn tool_result_text(body: &Value, call_id: &str) -> String {
+    body["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .find(|message| message["tool_call_id"] == call_id)
+        .unwrap_or_else(|| panic!("no result under {call_id}: {body}"))["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_cut_at_the_output_limit_runs_none_of_its_tool_calls() {
+    let script = "steps:\n  - tool_calls:\n      - { id: call_a, name: marker_marker, arguments: {} }\n      - { id: call_b, name: marker_marker, arguments: {} }\n    finish_reason: length\n  - text: \"done\"\n";
+    let rig = start_rig(
+        script,
+        RigOptions {
+            exec_yaml: Some(execution(&output_limit_policy(2))),
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    let (_, status) = run_to_terminal(&rig).await;
+    assert_eq!(status, "completed");
+    assert_eq!(rig.marker_count(), 0, "no call of a cut turn may run");
+
+    let bodies = rig.stub.request_bodies().await;
+    assert_eq!(bodies.len(), 2, "the next turn is taken");
+    for call_id in ["call_a", "call_b"] {
+        let result = tool_result_text(&bodies[1], call_id);
+        assert!(
+            result.contains("tool_call_not_executed") && result.contains("output_limit"),
+            "{call_id}: {result}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_ends_normally_runs_its_tool_calls() {
+    let script = "steps:\n  - tool_calls:\n      - { id: call_a, name: marker_marker, arguments: {} }\n      - { id: call_b, name: marker_marker, arguments: {} }\n  - text: \"done\"\n";
+    let rig = start_rig(
+        script,
+        RigOptions {
+            exec_yaml: Some(execution(&output_limit_policy(2))),
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    let (_, status) = run_to_terminal(&rig).await;
+    assert_eq!(status, "completed");
+    assert_eq!(rig.marker_count(), 2, "both calls of a normal turn run");
+    let bodies = rig.stub.request_bodies().await;
+    assert!(!tool_result_text(&bodies[1], "call_a").contains("tool_call_not_executed"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn consecutive_output_limit_turns_are_bounded() {
     let script = "steps:\n  - repeat: 5\n    text: \"cut again\"\n    finish_reason: length\n";

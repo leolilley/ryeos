@@ -1861,8 +1861,12 @@ fn ensure_qualified_binary_dependency(
     if source.name == target.name {
         return Ok(());
     }
-    let source_needs = source.requires_kinds.iter().chain(source.uses_kinds.iter());
-    if source_needs.clone().any(|kind| {
+    let mut source_needs = source
+        .requires_kinds
+        .iter()
+        .chain(source.uses_kinds.iter())
+        .map(|entry| crate::bundle_requirement::kind_requirement_name(entry));
+    if source_needs.any(|kind| {
         target
             .provides_kinds
             .iter()

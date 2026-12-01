@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T07:50:42Z:642eab83f33525e1e6b5f66569b704bafd9b27f1b0cc1057b0bbfc062fe5fcce:BG7YEjLudwDFZwLHLlL8hiVKtOvBlNdGao5zl2jH9MFk4VyFdYVc1s+ZypO3MyFbjrNBm2kuR/tKqnIzhNyFBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T21:10:52Z:8671bbe8a361c983866224ba966ee5de3f0afd38ae4f22300db1bfc149a56e70:yBrc2e7aabBJ+JILo7R+A7wOdDisScsyhUO/YSEQhkkdIaLx16uY5YkCj98QKsB5f/h2chrX7FeMcH2zUernBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -439,7 +439,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 2
+    schema: 3
     roots: {}
     limits:
       max_depth: 8
@@ -465,6 +465,7 @@ policies:
         store_budget_bytes: 1073741824
         minimum_free_bytes: 1073741824
         max_attempts: 3
+        offline_only_activation_refs: []
   persistent_sessions:
     schema: 1
     enabled: true
