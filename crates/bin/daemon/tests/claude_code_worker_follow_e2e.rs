@@ -1454,3 +1454,87 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
     );
     Ok(())
 }
+
+/// W-34 qualification negative: a session already past its terminal takes no
+/// further contacting command. A completed stub turn leaves its completion
+/// fence; a new route command to that session is refused, and no contacting
+/// fact is written for it, so no provider-contact claim was admitted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_past_its_completed_turn_refuses_a_new_contacting_command() -> Result<()> {
+    let (mut daemon, fixture) = start_node().await?;
+    let project = common::process_scopes::tempdir()?;
+    plant_turn_graph(
+        project.path(),
+        &fixture.publisher,
+        "done",
+        TURN_ITEM,
+        Some(&json!({"stub": {}})),
+        None,
+        &completed_stub(),
+    )?;
+    let Some(finished) = run_turn(&mut daemon, project.path(), "done").await? else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        finished.probe["outcome_kind"] == json!("completed"),
+        "the first turn must complete: {:#}",
+        finished.probe
+    );
+    let worker_chain = finished.probe["child_thread_id"]
+        .as_str()
+        .context("the completed turn names no child thread")?
+        .to_owned();
+    let project_path = project
+        .path()
+        .to_str()
+        .context("project path is not UTF-8")?;
+    let (status, session) = daemon
+        .post_execute(
+            "service:worker-executions/status",
+            project_path,
+            json!({ "chain_root_id": worker_chain }),
+        )
+        .await?;
+    anyhow::ensure!(status.is_success(), "status failed: {status} {session:#}");
+    anyhow::ensure!(
+        !session
+            .pointer("/result/completion_fence")
+            .is_none_or(Value::is_null),
+        "a completed turn must leave its completion fence: {session:#}"
+    );
+    let contacting_before = daemon
+        .principal_events()
+        .await
+        .iter()
+        .filter(|(_, event, _)| event == "hosted_command.contacting")
+        .count();
+
+    let (status, refusal) = daemon
+        .post_execute(
+            "service:worker-executions/command",
+            project_path,
+            json!({
+                "chain_root_id": worker_chain,
+                "idempotency_key": "w34-after-terminal",
+                "route_id": "turn.start",
+                "payload": {"prompt": "again", "stub": {}},
+            }),
+        )
+        .await?;
+    eprintln!("new command after the terminal: {status} {refusal:#}");
+    anyhow::ensure!(
+        !status.is_success(),
+        "a session past its terminal must refuse a new contacting command: {status} {refusal:#}"
+    );
+    let contacting_after = daemon
+        .principal_events()
+        .await
+        .iter()
+        .filter(|(_, event, _)| event == "hosted_command.contacting")
+        .count();
+    anyhow::ensure!(
+        contacting_after == contacting_before,
+        "the refused command wrote a contacting fact ({contacting_before} -> {contacting_after})"
+    );
+    Ok(())
+}
