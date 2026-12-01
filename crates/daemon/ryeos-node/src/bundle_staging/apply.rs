@@ -73,11 +73,20 @@ pub enum ApplyRefusalCode {
     /// The publication's signed offer window has closed: the record's
     /// `not_after` has passed at apply. The bundle is pulled again.
     PublicationOfferExpired,
+    /// A replacement names a bundle that is not installed.
+    BundleNotInstalled,
+    /// The update rules refused replacing the installed publication bundle
+    /// with this stage: the detail starts with the rule's stable code, or
+    /// says the stage is not a publication stage.
+    UpdateRefused,
+    /// The stage is exactly what is installed: the same version from the
+    /// same publication record. There is nothing to apply.
+    UpdateAlreadyCurrent,
 }
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 19] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
@@ -94,6 +103,9 @@ impl ApplyRefusalCode {
         Self::LanePolicyUnavailable,
         Self::LaneNameRefused,
         Self::PublicationOfferExpired,
+        Self::BundleNotInstalled,
+        Self::UpdateRefused,
+        Self::UpdateAlreadyCurrent,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -114,6 +126,9 @@ impl ApplyRefusalCode {
             Self::LanePolicyUnavailable => "lane_policy_unavailable",
             Self::LaneNameRefused => "lane_name_refused",
             Self::PublicationOfferExpired => "publication_offer_expired",
+            Self::BundleNotInstalled => "bundle_not_installed",
+            Self::UpdateRefused => "update_refused",
+            Self::UpdateAlreadyCurrent => "update_already_current",
         }
     }
 

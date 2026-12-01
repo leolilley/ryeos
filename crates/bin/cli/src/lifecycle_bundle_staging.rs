@@ -229,6 +229,8 @@ fn parse_stage(text: &str) -> Result<PlanStage> {
             name: name.to_owned(),
             staged_digest: digest.to_owned(),
             record_hash: record_hash.to_owned(),
+            replace: false,
+            allow_rollback: false,
         }),
         _ => bail!("`--stage {text}` is not `<name>:<tree digest>:<record hash>`"),
     }
