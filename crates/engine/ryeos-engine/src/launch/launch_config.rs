@@ -2047,6 +2047,92 @@ composer: handler:ryeos/core/identity
     }
 
     #[test]
+    fn a_first_match_ceiling_with_a_project_file_first_takes_the_node_value() {
+        let config = scoped_config();
+        let content = TestProjectContent::default()
+            .with_file(".ryeos/config/scoped.yaml", config.document.as_bytes());
+
+        // A node layer behind the project layer, signed by a node-trusted key.
+        let node_key = lillux::crypto::SigningKey::from_bytes(&[134u8; 32]);
+        let node_store = TrustStore::from_signers(vec![crate::trust::TrustedSigner {
+            fingerprint: lillux::signature::compute_fingerprint(&node_key.verifying_key()),
+            verifying_key: node_key.verifying_key(),
+            label: None,
+        }]);
+        let node_dir = tempfile::tempdir().unwrap();
+        let node_ai = node_dir.path().join(crate::AI_DIR);
+        std::fs::create_dir_all(node_ai.join("config")).unwrap();
+        std::fs::write(
+            node_ai.join("config/scoped.yaml"),
+            lillux::signature::sign_content("name: node\n", &node_key, "#", None),
+        )
+        .unwrap();
+
+        let project = identity("registered-project");
+        let store = scoped_store(&config, &project);
+        let checkout = PathBuf::from("/not-opened/generation-7/checkout");
+        let mut roots = project_roots(&checkout);
+        roots.logical_project = LogicalProject::Stated(project);
+        roots.ordered.push(ResolutionRoot {
+            space: ItemSpace::Node,
+            identity: crate::contracts::ItemSourceRoot::Node,
+            label: "node-config".to_string(),
+            ai_root: node_ai,
+            content_root: Some(node_dir.path().to_path_buf()),
+        });
+
+        let mut declarations = ceiling_declarations(&[
+            LaunchItemSpace::Bundle,
+            LaunchItemSpace::Project,
+            LaunchItemSpace::Node,
+        ]);
+        if let Some(LaunchConfigInputDecl::Item { merge, .. }) =
+            declarations.get_mut("scoped_ceiling")
+        {
+            *merge = ConfigMergeMode::FirstMatch;
+        }
+        let parsers = crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors();
+        let set = load_launch_config_snapshots_with_proof_under_project_authority(
+            &declarations,
+            &roots,
+            &parsers,
+            &parsers,
+            &config.kinds,
+            &store,
+            &node_store,
+            &checkout,
+            &content,
+        )
+        .expect("the sibling takes the project file and the ceiling the node file");
+
+        // The project file sorts first, yet the first-match ceiling reads the
+        // node layer and lists only it.
+        match set.snapshots.get("scoped_ceiling") {
+            Some(LaunchConfigSnapshotWire::Item {
+                present: true,
+                value: Some(value),
+                contributors,
+                ..
+            }) => {
+                assert_eq!(value["name"], "node");
+                assert_eq!(contributors.len(), 1);
+                assert_eq!(contributors[0].space, ItemSpaceWire::Node);
+            }
+            other => panic!("the ceiling must take the node value: {other:?}"),
+        }
+        // The sibling read both layers, the project file among them.
+        match set.snapshots.get("scoped") {
+            Some(LaunchConfigSnapshotWire::Item { contributors, .. }) => {
+                let spaces: Vec<_> = contributors.iter().map(|c| c.space).collect();
+                assert_eq!(spaces.len(), 2, "{contributors:?}");
+                assert!(spaces.contains(&ItemSpaceWire::Project));
+                assert!(spaces.contains(&ItemSpaceWire::Node));
+            }
+            other => panic!("the sibling must read the project and node files: {other:?}"),
+        }
+    }
+
+    #[test]
     fn a_contributor_no_input_of_the_item_admits_still_refuses() {
         let config = scoped_config();
         let content = TestProjectContent::default()
