@@ -11,20 +11,35 @@
 # supervises /etc/runit/runsvdir/default: the native service manager that the
 # product's `ryeos node host setup` provisions a host-backed node on.
 #
-# Usage: prepare-runner.sh [--no-scratch] [--host-service]   (GITHUB_ENV must be set)
+# With --free-more it also removes the preinstalled tool caches, browsers,
+# language SDKs and docker images that no workspace test uses: the shards that
+# unpack the whole workspace test archive on / need that space.
+#
+# Usage: prepare-runner.sh [--no-scratch] [--host-service] [--free-more]   (GITHUB_ENV must be set)
 set -euo pipefail
 
 scratch=1
 host_service=0
+free_more=0
 for arg in "$@"; do
     case "$arg" in
         --no-scratch) scratch=0 ;;
         --host-service) host_service=1 ;;
+        --free-more) free_more=1 ;;
         *) echo "unknown argument: $arg" >&2; exit 2 ;;
     esac
 done
 
 sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+if [[ "$free_more" == 1 ]]; then
+    df -h /
+    sudo rm -rf /opt/hostedtoolcache /usr/share/swift /usr/local/share/powershell \
+        /usr/local/share/chromium /opt/microsoft /opt/google /opt/az /usr/local/lib/node_modules \
+        /usr/local/share/boost /usr/lib/jvm /usr/share/miniconda /opt/pipx /usr/local/julia*
+    if command -v docker >/dev/null 2>&1; then
+        sudo docker system prune -af >/dev/null 2>&1 || echo "docker prune failed; continuing"
+    fi
+fi
 df -h /
 
 if [[ "$scratch" == 1 ]]; then
