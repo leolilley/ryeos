@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T01:18:04Z:b2ea381bbc49a5de90de5f28a89af1da4aab0cf842634ab9586bd6174805c163:9DFJ00VRHXmGHdd5bEehSBSnActxU8THRQlZbtXorwPxyN2g5OulADM7Q2o46UYUAOq7g0ggPYuxy8B6sZb9Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T01:21:16Z:89d3242db4843ae383c0b126952824f0b077388b2243e615f80305a69254cca1:ghVRuFv/0TwYDVm59ml3UZe4tCBHEDX0r2FeEp2hsmemD+5oajyDN8PUx2LnLf0x/fnRFaPygDi6vH9xF66OCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
 #
 # Exercises .github/actions/sccache-or-plain/start-or-fall-back.sh with a stub
 # sccache and no network: switched off; a work branch with no keys, some, the
-# read pair (and the write pair present too, which it must not use); next with
+# read pair; a non-next run that can see the write pair (misconfigured); next with
 # the write pair, and next with only the read pair (plain, never read mode); a
 # server that never answers; a node build on next; a publish workflow. Checks
 # what reaches GITHUB_ENV, the server's environment and the step output, and
@@ -72,9 +72,15 @@ d="$(run_case partial "$branch" ci.yml "${shared[@]}" SCCACHE_R2_READ_ACCESS_KEY
 expect "branch, half the read pair: plain, names the missing one" "plain '$d' && grep -q 'missing SCCACHE_R2_READ_SECRET_ACCESS_KEY' '$d/out'"
 expect "branch, half the read pair: no value printed" "quiet '$d'"
 
-d="$(run_case read "$branch" ci.yml "${shared[@]}" "${read_pair[@]}" "${write_pair[@]}")"
+d="$(run_case tripwire "$branch" ci.yml "${shared[@]}" "${read_pair[@]}" "${write_pair[@]}")"
+expect "branch seeing the write pair: plain, misconfigured, names only" "plain '$d' && grep -q 'write credential visible to a non-next run: misconfigured' '$d/out' && quiet '$d'"
+
+d="$(run_case tripwire-plain refs/heads/main ci.yml "${shared[@]}" SCCACHE_R2_WRITE_ACCESS_KEY_ID="$write_id")"
+expect "plain ref seeing a write key: misconfigured" "plain '$d' && grep -q 'misconfigured' '$d/out'"
+
+d="$(run_case read "$branch" ci.yml "${shared[@]}" "${read_pair[@]}")"
 expect "branch: read mode, wrapper set" "grep -q '^RUSTC_WRAPPER=.*rustc-wrapper.sh$' '$d/env' && grep -q 'read mode' '$d/out'"
-expect "branch: server got the read pair, never the write pair" "grep -qx 'AWS_ACCESS_KEY_ID=$read_id' '$d/server-env' && grep -qx 'AWS_SECRET_ACCESS_KEY=$read_key' '$d/server-env' && ! grep -qE '$write_id|$write_key' '$d/server-env'"
+expect "branch: server got the read pair" "grep -qx 'AWS_ACCESS_KEY_ID=$read_id' '$d/server-env' && grep -qx 'AWS_SECRET_ACCESS_KEY=$read_key' '$d/server-env'"
 expect "branch: the server sees no SCCACHE_R2_* name" "! grep -q '^SCCACHE_R2_' '$d/server-env'"
 expect "branch: next's prefix" "grep -qx 'SCCACHE_S3_KEY_PREFIX=ref/next/' '$d/env' && grep -qx 'SCCACHE_S3_KEY_PREFIX=ref/next/' '$d/server-env'"
 expect "branch: bucket, endpoint, region in the job env" "grep -qx 'SCCACHE_BUCKET=stub-bucket' '$d/env' && grep -qx 'SCCACHE_REGION=auto' '$d/env' && grep -qx 'SCCACHE_ENDPOINT=https://stub.invalid' '$d/env'"
@@ -90,7 +96,7 @@ expect "next without the write pair: plain, never read mode" "plain '$d' && grep
 d="$(run_case down "$branch" ci.yml STUB_SCCACHE_FAIL=1 "${shared[@]}" "${read_pair[@]}")"
 expect "server never answers: plain rustc, nothing printed" "grep -qx 'RUSTC_WRAPPER=' '$d/env' && quiet '$d'"
 
-d="$(run_case node-next refs/heads/next remote-node-build.yml "${shared[@]}" "${read_pair[@]}" "${write_pair[@]}")"
+d="$(run_case node-next refs/heads/next remote-node-build.yml "${shared[@]}" "${read_pair[@]}")"
 expect "node build on next: plain, says why" "plain '$d' && grep -q 'refs/heads/next builds with plain rustc in remote-node-build.yml' '$d/out'"
 
 d="$(run_case publish "$branch" publish-ryeosd.yml "${shared[@]}" "${read_pair[@]}")"

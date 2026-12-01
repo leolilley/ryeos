@@ -38,6 +38,11 @@ if ! decision="$(python3 -I -B "$scope" select 2>&1)"; then
     fall_back "the compile cache scope could not be read (${decision##*$'\n'})"
 fi
 read -r mode prefix <<<"$decision"
+# The write pair exists only in the next-only environment. Seen by any run
+# that does not write, it was stored where other refs can read it.
+if [[ "$mode" != write && ( -n "${SCCACHE_R2_WRITE_ACCESS_KEY_ID:-}" || -n "${SCCACHE_R2_WRITE_SECRET_ACCESS_KEY:-}" ) ]]; then
+    fall_back "write credential visible to a non-next run: misconfigured (SCCACHE_R2_WRITE_* must live only in the sccache-next environment)"
+fi
 case "$mode" in
     write) id_name=SCCACHE_R2_WRITE_ACCESS_KEY_ID; key_name=SCCACHE_R2_WRITE_SECRET_ACCESS_KEY ;;
     read) id_name=SCCACHE_R2_READ_ACCESS_KEY_ID; key_name=SCCACHE_R2_READ_SECRET_ACCESS_KEY ;;
