@@ -1852,8 +1852,9 @@ mod tests {
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].name, "pulled");
         assert_eq!(skipped[0].code, "publication_lane_policy_unavailable");
-        // R-35: a skipped laned bundle is not loaded, but its registration
-        // still holds its name and lane in the raw registration set.
+        // A bundle skipped at load because its lane policy is unavailable
+        // keeps its registration: the raw registration set still holds its
+        // name and lane, so a later boot with the policy loads it again.
         let registered = loader.load_registrations().unwrap();
         assert!(
             registered

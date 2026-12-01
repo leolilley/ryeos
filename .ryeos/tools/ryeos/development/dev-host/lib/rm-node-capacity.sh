@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-28T04:04:46Z:fff72d85317671d92fbc23acfb49c00bc9e341d14368a5a11926c483d68c220f:QBcFlPgUM9CUyGM3yFdezfIv3nqYT63vBgxHTX9vZ+3H/arb0u7Dtk6szqXu/lr20tlgeyfhMqsJ/I3WIC1eCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:40:14Z:8fb522ba2baf240370d1597f82274ce682e541ba7ee351d98fa6760a19d2a6ae:YkGuZi1MzHjkhdd+iIZ3PgdUHczgcL2ACaiCNeaH2+nO/gZQEfxEna56UlKSg/cSQNRFQTHd5nZqgCs5eKeGCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -7,7 +7,8 @@
 # rm-node-capacity.sh: keep a roadmap node's native capacity topped up through
 # the node's own operator commands only (G-13).
 #
-#   rm-node-capacity.sh <track> [--below N] [--reason TEXT] [--stop] [--start]
+#   rm-node-capacity.sh <track> --node-root DIR [--below N] [--reason TEXT] [--stop] [--start]
+#     --node-root DIR  the directory that holds each track's folder (required)
 #     --below N    reissue only when the node has N or fewer incarnations left
 #                  (default 2); above that the helper reports and exits 0
 #     --reason T   the reissue's recorded reason (default "roadmap capacity keeper")
@@ -18,16 +19,17 @@
 #                  so an idle node spends no incarnation)
 #
 # The node is the one under /opt/ryeos-rm-<track> with its app root under
-# /home/leo/ryeos-rm/<track>/app; any other track is refused. Each step is
+# <node-root>/<track>/app; a track rm-node-up did not install is refused. Each step is
 # written to the track's lifecycle log.
 set -euo pipefail
 
 usage() { sed -n '/^#   rm-node-capacity.sh/,/^# so an idle/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 1 ]] || usage
 track=$1; shift
-below=2 reason="roadmap capacity keeper" stop=0 start=0
+below=2 reason="roadmap capacity keeper" stop=0 start=0 node_root=
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --node-root) node_root=${2:?}; shift 2 ;;
         --below) below=${2:?}; shift 2 ;;
         --reason) reason=${2:?}; shift 2 ;;
         --stop) stop=1; shift ;;
@@ -36,8 +38,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ $track =~ ^[a-z][a-z0-9-]{0,30}[a-z0-9]$ && $track != stage ]] || { echo "rm-node-capacity: bad track name: $track" >&2; exit 2; }
+[[ -n $node_root ]] || { echo "rm-node-capacity: --node-root DIR is required: the directory that holds each track's folder" >&2; exit 2; }
+[[ $node_root == /* && $node_root != / && -d $node_root && -O $node_root ]] || { echo "rm-node-capacity: --node-root must be an existing absolute directory owned by you, got $node_root" >&2; exit 2; }
+node_root="${node_root%/}"
 [[ $below =~ ^[0-9]+$ ]] || { echo "rm-node-capacity: --below must be a whole number" >&2; exit 2; }
-base="/home/leo/ryeos-rm/$track"
+base="$node_root/$track"
 app_root="$base/app"
 log="$base/lifecycle.log"
 ryeos="/opt/ryeos-rm-$track/bin/ryeos"

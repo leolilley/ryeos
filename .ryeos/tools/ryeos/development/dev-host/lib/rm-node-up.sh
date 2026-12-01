@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-27T16:17:51Z:0bd772a5d02bcf5d3867102186b28c55b173afe447fb04ae6853366334519258:xMwu9yw0qZuhGZ7o93BXWqMjxzG/oQEJ1ivBR2A+XLBRIPvE9lXtQyJUfWx1S3LpBxxhC3D0lBw+o6pyABbYBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T05:40:14Z:3a5fdb024f756a32045723c6259326fb8af4e05367b779e40424ead1d58694ce:9Y1ImM9tz7rEkwO/wGX6kKo0VNp3TtzvfoFdSO36nPG4jChC8ChcXNDZnBbU7yyqpxrcN7OSoqSkHO8Z8kLNDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -7,7 +7,9 @@
 # rm-node-up.sh: take one `Remote node build` CI run to a started roadmap node
 # with a clean `ryeos node doctor`, through the restricted sudoer only.
 #
-#   rm-node-up.sh <track> <profile> <host-class> <run-id> <bind> [options]
+#   rm-node-up.sh <track> <profile> <host-class> <run-id> <bind> --node-root DIR [options]
+#     --node-root DIR    the directory that holds each track's folder (required);
+#                        the node's app root is DIR/<track>/app
 #     --memory-bytes N   enclosing memory ceiling for `host setup` (default 1073741824)
 #     --processes M      task ceiling for `host setup` (default 512)
 #     --scopes yes|no    whether the host class requires process scopes, so one root
@@ -23,22 +25,23 @@
 # Steps, each skipped when the node's lifecycle log already records it, so a
 # restart resumes: staged, installed, initialised, provisioned (only when the
 # class needs process scopes), started, doctor. The stage id is `r<run-id>`.
-# The lifecycle log is /home/leo/ryeos-rm/<track>/lifecycle.log.
+# The lifecycle log is <node-root>/<track>/lifecycle.log.
 #
 # The environment hazard: `ryeos` resolves its node from $RYEOS_APP_ROOT and
 # the user's own data directory when no root is given. This helper exports
 # RYEOS_APP_ROOT to the node's app root and passes --app-root to every command
-# that takes it. It refuses any app root outside /home/leo/ryeos-rm/<track>/app
-# and any bind that is not on 127.0.0.1. Never run it for a build that did not
+# that takes it. It refuses a bind that is not on 127.0.0.1; the app root's
+# admission is the installed root rules' check, which this passes through. Never run it for a build that did not
 # come from `fetch-ci-build.sh` with a recorded run id.
 set -euo pipefail
 
 usage() { sed -n '/^#   rm-node-up.sh/,/^# class needs/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [[ $# -ge 5 ]] || usage
 track=$1 profile=$2 class=$3 run=$4 bind=$5; shift 5
-memory=1073741824 processes=512 bundle_trust=0 throwaway=0 scopes=
+memory=1073741824 processes=512 bundle_trust=0 throwaway=0 scopes= node_root=
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --node-root) node_root=${2:?}; shift 2 ;;
         --memory-bytes) memory=${2:?}; shift 2 ;;
         --processes) processes=${2:?}; shift 2 ;;
         --scopes) scopes=${2:?}; shift 2 ;;
@@ -54,18 +57,20 @@ done
 [[ $bind =~ ^127\.0\.0\.1:[0-9]{1,5}$ ]] || { echo "rm-node-up: the bind must be 127.0.0.1:<port>, got $bind" >&2; exit 2; }
 [[ $memory =~ ^[1-9][0-9]*$ && $processes =~ ^[1-9][0-9]*$ ]] || { echo "rm-node-up: ceilings must be positive integers" >&2; exit 2; }
 [[ $scopes == yes || $scopes == no ]] || { echo "rm-node-up: --scopes yes|no is required: say whether the class's process scopes are required (G-4's table)" >&2; exit 2; }
+[[ -n $node_root ]] || { echo "rm-node-up: --node-root DIR is required: the directory that holds each track's folder" >&2; exit 2; }
+[[ $node_root == /* && $node_root != / && -d $node_root && -O $node_root ]] || { echo "rm-node-up: --node-root must be an existing absolute directory owned by you, got $node_root" >&2; exit 2; }
+node_root="${node_root%/}"
 (( memory <= 1073741824 && processes <= 512 )) || { echo "rm-node-up: ceilings above 1 GiB / 512 processes are refused; the machine is shared" >&2; exit 2; }
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../../../../.." && pwd)"
 stage_id="r$run"
 prefix="/opt/ryeos-rm-$track"
-base="/home/leo/ryeos-rm/$track"
+base="$node_root/$track"
 app_root="$base/app"
 log="$base/lifecycle.log"
 ryeos="$prefix/bin/ryeos"
 fetch="${RM_NODE_FETCH:-/home/leo/projects/ryeos-next/.tmp/ryeos-full-public-20261126/sudoer/fetch-ci-build.sh}"
-[[ $app_root == "/home/leo/ryeos-rm/$track/app" ]] || { echo "rm-node-up: unexpected app root" >&2; exit 2; }
 
 mkdir -p "$base"
 chmod 0755 "$base"
