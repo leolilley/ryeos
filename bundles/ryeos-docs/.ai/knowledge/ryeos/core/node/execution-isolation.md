@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-19T16:51:25Z:a85c1e9b9f9b35a1e35d9429f6ede070fc66f21f6c55d02c41148b3bde1ab96a:G+HViNHJhi5PU30PBFSmi8tgiJnNlKz7oE/aGZtDB6KTO24aUBLPLOq2XF5tAp1ZxpZQuGpui6wpI+D3fiNyDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T02:13:21Z:57dabfda1a4db5cf632fb32d89d119272e6a5498b917fab3de2a90844b769e8b:XRREiPlXKMVKcQ5uYfIUB7E9iqxxXjtuX9Vk6NjntuYRiuD7B3HNj9XrE8FVo5AyGXckI7ToRRapt124EnCdDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, isolation, security, subprocess, node-policy]
@@ -686,8 +686,8 @@ host delegation, the operator performs one explicit local setup after that node
 has been initialized:
 
 ```sh
-ryeos node host setup --confirm [--app-root <existing-node-root>] \
-  [--bind <addr>] [--uds-path <path>]
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count> \
+  [--app-root <existing-node-root>] [--bind <addr>] [--uds-path <path>]
 ```
 
 This is an administrator-maintenance transition, not a worker operation. The

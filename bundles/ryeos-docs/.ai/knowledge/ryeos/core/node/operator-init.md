@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T12:08:20Z:825c11c8be04e4e92ebf6652857899df1325b47bca03df9f0a935a5e4e60d4e7:hg4z9bccLlQyJHLTZ1mY/xpSkbPnTGH9At+LpSNQF277rjXgOUoh+cpXzjPFdsIqCQTQ+LZZEtNxm1B2tGvZAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T02:13:21Z:5fdb06ade87b3a558a731249af108496c44ced9a912838de85720732d07776ea:X576deYOy6YACYDYmzJo/sOne3GSB13JwrYsTaxTgNOi3kWRpTsolRjjy+Kj2CU+0pOHVeY8xwaOSTmc8SYCBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -20,7 +20,8 @@ registrations. The daemon must not substitute for it.
 ryeos init [--source <dir>] [--app-root <dir>] [--trust-file <file>...] [--node-profile <name> --host-class <class>]
 ```
 
-Defaults are `/usr/share/ryeos` for source and the XDG data dir
+Defaults are the bundle tree beside the running binary
+(`<prefix>/share/ryeos`; `/usr/share/ryeos` for the package) for source and the XDG data dir
 (`~/.local/share/ryeos`) for the app root, overridable via `--app-root`
 or `RYEOS_APP_ROOT`. Every fresh initialization requires
 `--node-profile <name>` to select a complete publisher-signed init profile from
@@ -179,11 +180,11 @@ Once, after `ryeos init`, the account that will run the node associates it with
 a native host service:
 
 ```bash
-ryeos node host setup --confirm --node-memory-bytes <bytes> --node-processes <count>
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count>
 ```
 
 The two values are the finite memory and task ceilings that enclose the node
-and its jobs. Host setup runs its own administrator step (do not prefix it with
+and its jobs; the memory ceiling takes bytes or a unit (`8GiB`). Host setup runs its own administrator step (do not prefix it with
 `sudo`), and it elevates only an exact root-owned `ryeosd` that sits beside the
 `ryeos` you ran, in a directory tree root owns and no one else can write: a
 binary under a home prefix is refused. Install under a root-owned prefix (the

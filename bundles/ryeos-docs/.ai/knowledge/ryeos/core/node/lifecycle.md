@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-15T02:27:40Z:1ebc415a4b5ece3471f3901fa82bace966201f819f07cbe64ad83c80a6a61537:w8lEqikhK1+O2TY/BrxClF61FEyr1juOfZ6OF1tMiNlcrdfxDLW8GzoZIsIsdBa21IJWisuD6WC2ZdT2V5HLAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T02:13:21Z:3b4b98bc39e9ec0976610d55f020ab897242fbcbc7058d6b2e6a14b4785e8ebf:Fyh2t9eAXkxZMH0I2a3QHDvN2y1w4nlUeoc+edppDMdWuGjihUb+vvDv09obe9xhLhv/low/7114X7tJEyIFCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, lifecycle, init, start, stop, status, ryeos-node]
@@ -20,7 +20,7 @@ ryeos init --node-profile standard --host-class local
 ryeos start
 ryeos stop
 ryeos node status
-ryeos node host setup --confirm
+ryeos node host setup --confirm --node-memory-bytes <size> --node-processes <count>
 ryeos node host retire --confirm
 ```
 
