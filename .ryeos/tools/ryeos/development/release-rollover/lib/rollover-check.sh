@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T10:07:29Z:01ee56678483f45c60df1f7083f427402cab55c215609d08f2f96f1fcb04a2ee:aanuqyVImAm2mdKrjqWVT+2A7CbEKDdy+Nx46boHqeJYWvLZbAA8/M5hLWEPSqqtjBYJjdc1BFKuezJuXZ26CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T21:22:49Z:fd757c9536e315adc53e514e37110c78ebddd87a43ddc74047debcc8d0ea23c6:1us7HmKN1oJFXe2UjZyCDMjQDVh2m1DqlwZngmpIdrf1/YAdu5h92huP2dxp6caYHvwUAiESF33d4pReUr34AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI and release helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -109,7 +109,13 @@ node_proof_lib="$(cd "$(dirname "$0")/../../node-proof/lib" && pwd)"
 
 cleanup() {
     local status=$?
-    "$node_proof_lib/node-down.sh" --work "$node_dir" || true
+    # Teardown always runs, and its own failure is reported: a node that
+    # cannot be stopped and retired fails the check even when every check
+    # above passed. A failed check keeps its own exit status.
+    if ! "$node_proof_lib/node-down.sh" --work "$node_dir"; then
+        printf 'ROLLOVER-CHECK FAILED: tearing the node down failed (stop or host retire)\n' >&2
+        ((status != 0)) || status=1
+    fi
     rm -rf "$node_dir"
     exit "$status"
 }
