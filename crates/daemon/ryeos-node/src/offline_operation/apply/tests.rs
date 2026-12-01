@@ -2356,11 +2356,11 @@ mod principal_pins {
         let record = record_adding(&[2]);
         let (_, report) = pin_expecting(&fx, &record, &"a".repeat(64));
         assert!(report.applied.is_empty());
-        assert!(
-            format!("{:?}", report.stopped).contains("principal_pin_head_mismatch"),
-            "{:?}",
-            report.stopped
-        );
+        let stopped = format!("{:?}", report.stopped);
+        assert!(stopped.contains("principal_pin_head_mismatch"), "{stopped}");
+        // The refusal never offers the record's own head as the one to expect.
+        let head = record.verify().unwrap().head_digest().to_owned();
+        assert!(!stopped.contains(&head), "{stopped}");
         assert!(
             !principal_pins_dir(fx.path()).exists(),
             "nothing is written"
@@ -2461,7 +2461,6 @@ mod principal_pins {
         assert!(pins_on_disk(&fx).is_empty());
 
         // The withdrawn pin file is put back byte for byte: it stays dead.
-        std::fs::remove_file(&pin_file).unwrap();
         std::fs::write(&pin_file, &saved).unwrap();
         assert!(pins_on_disk(&fx).is_empty());
         let registry = TrustStore::load_node_registry(fx.path()).unwrap();

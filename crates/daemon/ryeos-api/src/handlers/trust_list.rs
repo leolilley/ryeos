@@ -40,18 +40,33 @@ fn view(state: &AppState) -> Result<ryeos_node::trust_registry::RegistryView> {
 /// pinning event.
 fn signer_json(
     view: &ryeos_node::trust_registry::RegistryView,
+    graph: &ryeos_engine::trust::SuccessionGraph,
     fingerprint: &str,
     record: &impl serde::Serialize,
 ) -> Result<Value> {
+    use ryeos_engine::trust::PrincipalKeyState;
     let mut value = serde_json::to_value(record)?;
-    let graph = ryeos_engine::trust::SuccessionGraph::build(&view.records, &view.chain);
     if let Value::Object(map) = &mut value {
         map.insert("pinned_at".to_string(), json!(view.pinned_at(fingerprint)));
         // The project owner this key's signatures speak for, and whether it
         // may still act for it (retired and revoked keys do not).
         map.insert(
             "owner".to_string(),
-            json!(graph.signing_principal_of(fingerprint).ok().flatten()),
+            json!(graph.signing_principal_of(fingerprint, None).ok().flatten()),
+        );
+        // What the principal's pinned record says of this key, when one
+        // names it: `active`, `retired` or `revoked`; null otherwise.
+        map.insert(
+            "record_state".to_string(),
+            json!(
+                graph
+                    .record_state_of(fingerprint)
+                    .map(|(_, state)| match state {
+                        PrincipalKeyState::Active => "active",
+                        PrincipalKeyState::Retired => "retired",
+                        PrincipalKeyState::Revoked => "revoked",
+                    })
+            ),
         );
         map.insert(
             "acts_for_owner".to_string(),
@@ -61,10 +76,28 @@ fn signer_json(
     Ok(value)
 }
 
-fn signers_json(view: &ryeos_node::trust_registry::RegistryView) -> Result<Vec<Value>> {
+/// The registry's succession graph with the principal records the node
+/// pinned, so owners and record states read the same as the node's verifier.
+fn graph(
+    state: &AppState,
+    view: &ryeos_node::trust_registry::RegistryView,
+) -> Result<ryeos_engine::trust::SuccessionGraph> {
+    let app_root = state.config.runtime_root();
+    let node_key = ryeos_engine::trust::load_node_verifying_key(app_root.as_path())?;
+    let pins = ryeos_engine::trust::load_principal_pins(app_root.as_path(), &node_key)?;
+    Ok(
+        ryeos_engine::trust::SuccessionGraph::build(&view.records, &view.chain)
+            .with_principal_records(pins),
+    )
+}
+
+fn signers_json(
+    view: &ryeos_node::trust_registry::RegistryView,
+    graph: &ryeos_engine::trust::SuccessionGraph,
+) -> Result<Vec<Value>> {
     view.records
         .iter()
-        .map(|record| signer_json(view, &record.fingerprint, record))
+        .map(|record| signer_json(view, graph, &record.fingerprint, record))
         .collect()
 }
 
@@ -91,11 +124,11 @@ pub async fn handle_list(_req: ListRequest, state: Arc<AppState>) -> Result<Valu
     let node_fingerprint =
         ryeos_engine::trust::TrustStore::load_node_registry(state.config.runtime_root().as_path())?
             .node_fingerprint();
+    let graph = graph(&state, &view)?;
     Ok(json!({
         "node_fingerprint": node_fingerprint,
-        "signers": signers_json(&view)?,
-        "owners": ryeos_engine::trust::SuccessionGraph::build(&view.records, &view.chain)
-            .principals(),
+        "signers": signers_json(&view, &graph)?,
+        "owners": graph.principals(),
         "registry_digest": view.registry_digest,
         "event_head": head(&view.chain),
     }))
@@ -112,8 +145,9 @@ pub async fn handle_show(req: ShowRequest, state: Arc<AppState>) -> Result<Value
             req.fingerprint)).into());
     };
     let events = events_json(&view, &req.fingerprint);
+    let graph = graph(&state, &view)?;
     Ok(json!({
-        "signer": signer_json(&view, &record.fingerprint, record)?,
+        "signer": signer_json(&view, &graph, &record.fingerprint, record)?,
         "events": events,
         "event_head": head(&view.chain),
     }))
@@ -155,7 +189,7 @@ pub const SHOW_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_engine::trust::{TRUST_EVENT_SCHEMA, TrustEvent, TrustEventKind};
+    use ryeos_engine::trust::{SuccessionGraph, TRUST_EVENT_SCHEMA, TrustEvent, TrustEventKind};
     use ryeos_node::trust_registry::RegistryView;
 
     fn event(seq: u64, kind: TrustEventKind, signer: &str) -> TrustEvent {
@@ -211,9 +245,53 @@ mod tests {
     #[test]
     fn pinned_at_is_the_first_pin_even_after_retire_and_repin() {
         let v = view();
-        let signer = signer_json(&v, "k1", &json!({"fingerprint": "k1"})).unwrap();
+        let g = SuccessionGraph::build(&v.records, &v.chain);
+        let signer = signer_json(&v, &g, "k1", &json!({"fingerprint": "k1"})).unwrap();
         assert_eq!(signer["pinned_at"], "2026-01-01T00:00:00Z");
-        let signer = signer_json(&v, "k2", &json!({"fingerprint": "k2"})).unwrap();
+        let signer = signer_json(&v, &g, "k2", &json!({"fingerprint": "k2"})).unwrap();
         assert_eq!(signer["pinned_at"], "2026-04-04T00:00:00Z");
+    }
+
+    #[test]
+    fn a_pinned_record_shows_its_state_for_the_key_beside_the_owner() {
+        use ryeos_engine::trust::{
+            PrincipalEventKind, PrincipalPinEntry, principal_record_for_tests,
+        };
+        let root = lillux::crypto::SigningKey::from_bytes(&[1u8; 32]);
+        let key = lillux::crypto::SigningKey::from_bytes(&[2u8; 32]);
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
+        let v = view();
+        let graph_with = |later: &[PrincipalEventKind]| {
+            let mut events = vec![(PrincipalEventKind::AddKey, &root, &key)];
+            events.extend(later.iter().map(|kind| (*kind, &root, &key)));
+            let record = principal_record_for_tests(&root, &events).verify().unwrap();
+            let pin = PrincipalPinEntry {
+                principal: record.principal().clone(),
+                pin_id: "pin".into(),
+                record,
+            };
+            SuccessionGraph::build(&v.records, &v.chain).with_principal_records(vec![pin])
+        };
+        let shown = |graph: &SuccessionGraph| {
+            signer_json(
+                &v,
+                graph,
+                &fingerprint,
+                &json!({"fingerprint": fingerprint}),
+            )
+            .unwrap()
+        };
+        assert_eq!(shown(&graph_with(&[]))["record_state"], "active");
+        assert_eq!(
+            shown(&graph_with(&[PrincipalEventKind::RetireKey]))["record_state"],
+            "retired"
+        );
+        let revoked = shown(&graph_with(&[PrincipalEventKind::RevokeKey]));
+        assert_eq!(revoked["record_state"], "revoked");
+        // A revoked key speaks for no one on its own.
+        assert!(revoked["owner"].is_null());
+        // A key no record names has no record state.
+        let plain = SuccessionGraph::build(&v.records, &v.chain);
+        assert!(shown(&plain)["record_state"].is_null());
     }
 }

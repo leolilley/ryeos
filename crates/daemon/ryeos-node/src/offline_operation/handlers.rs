@@ -1722,7 +1722,7 @@ fn registration_owner(
         .filter_map(|record| {
             trust.succession().and_then(|graph| {
                 graph
-                    .signing_principal_of(&record.fingerprint)
+                    .signing_principal_of(&record.fingerprint, None)
                     .ok()
                     .flatten()
             })
@@ -1999,8 +1999,10 @@ pub(super) fn principal_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     let (record, verified) = parse_principal_record(ctx.inputs.require("record")?)?;
     ensure!(
         verified.head_digest() == arguments.expected_head_digest,
-        "principal_pin_head_mismatch: the record's head is {} and the request expects {}",
-        verified.head_digest(),
+        // The record's own head is not shown, so it is never copied into a
+        // retried request as the expected head.
+        "principal_pin_head_mismatch: the record's head is not the expected head {}; confirm \
+         the head with the person whose record this is, out of band",
         arguments.expected_head_digest
     );
     let report = principal_pin_plan(ctx.app_root, &verified)?;

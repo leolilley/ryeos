@@ -618,6 +618,18 @@ pub fn principal_record_for_tests(
     root: &SigningKey,
     events: &[(PrincipalEventKind, &SigningKey, &SigningKey)],
 ) -> PrincipalRecord {
+    principal_record_vouching_for_tests(root, events, &[])
+}
+
+/// [`principal_record_for_tests`] whose `vouch` events (signer, subject)
+/// carry `vouched`, the statement digests the record vouches for (sorted and
+/// unique as the verifier requires).
+#[cfg(any(test, feature = "test-support"))]
+pub fn principal_record_vouching_for_tests(
+    root: &SigningKey,
+    events: &[(PrincipalEventKind, &SigningKey, &SigningKey)],
+    vouched: &[String],
+) -> PrincipalRecord {
     use base64::Engine as _;
 
     use ryeos_state::principal_id::PRINCIPAL_ID_V1_PREFIX;
@@ -647,7 +659,11 @@ pub fn principal_record_for_tests(
             kind: *kind,
             subject: fingerprint(subject),
             subject_public: (*kind == PrincipalEventKind::AddKey).then(|| public(subject)),
-            vouched: Vec::new(),
+            vouched: if *kind == PrincipalEventKind::Vouch {
+                vouched.to_vec()
+            } else {
+                Vec::new()
+            },
             signer: fingerprint(signer),
             signer_public: public(signer),
         };

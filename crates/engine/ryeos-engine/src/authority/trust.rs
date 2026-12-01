@@ -632,7 +632,7 @@ impl TrustStore {
             .map(|entry| {
                 (
                     entry.fingerprint.clone(),
-                    self.signing_principal_of(&entry.fingerprint),
+                    self.signing_principal_of(&entry.fingerprint, None),
                 )
             })
             .collect();
@@ -729,17 +729,53 @@ impl TrustStore {
         graph.ownership_of_at(key.strip_prefix("fp:").unwrap_or(key), now_secs)
     }
 
-    /// The principal a signature by `key` speaks for when verified: its
-    /// chain root's solo principal for an active or retired key; `None` for
-    /// a revoked key, a key with no record, a corrupt chain, or a store with
-    /// no registry graph. For judging signed items and stored statements,
-    /// never for acting.
-    pub fn signing_principal_of(&self, key: &str) -> Option<PrincipalId> {
+    /// The principal a signature by `key` speaks for when verified: the
+    /// principal a pinned record gives it, else its chain root's solo
+    /// principal, for an active or retired key; `None` for a key the
+    /// registry revoked, one its record revoked and does not vouch
+    /// `statement_digest` for, a key with no record, a corrupt chain, a
+    /// record conflict, or a store with no registry graph. For judging signed
+    /// items and stored statements, never for acting.
+    pub fn signing_principal_of(
+        &self,
+        key: &str,
+        statement_digest: Option<&str>,
+    ) -> Option<PrincipalId> {
         self.succession
             .as_deref()?
-            .signing_principal_of(key.strip_prefix("fp:").unwrap_or(key))
+            .signing_principal_of(key.strip_prefix("fp:").unwrap_or(key), statement_digest)
             .ok()
             .flatten()
+    }
+
+    /// Refuse a signer that a pinned principal record names when the record
+    /// disowns it for an item with content hash `content_hash`: a key the
+    /// record revoked and does not vouch that hash for is
+    /// `principal_key_revoked`, and a key the record names for a principal
+    /// other than its lineage or key links give it is `owner_record_conflict`.
+    /// A retired key verifies. A key no record names is not judged here.
+    fn check_principal_record(&self, key: &str, content_hash: &str) -> Result<(), TrustError> {
+        let Some(graph) = self.succession.as_deref() else {
+            return Ok(());
+        };
+        let bare = key.strip_prefix("fp:").unwrap_or(key);
+        let Some((principal, state)) = graph.record_state_of(bare) else {
+            return Ok(());
+        };
+        match graph.signing_principal_of(bare, Some(content_hash)) {
+            Err(refusal @ OwnerRefusal::RecordConflict { .. }) => {
+                Err(TrustError::OwnerRecordConflict {
+                    reason: refusal.to_string(),
+                })
+            }
+            Ok(None) if state == PrincipalKeyState::Revoked => {
+                Err(TrustError::PrincipalKeyRevoked {
+                    fingerprint: bare.to_owned(),
+                    principal: principal.as_text(),
+                })
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Whether `key` speaks for `principal` on this node. Decides project
@@ -928,7 +964,7 @@ impl TrustStore {
             // Verification follows "retired verifies, revoked does not", so
             // an `own:` scope is judged on the signing principal, not on
             // whether the key may still act.
-            let owner = self.signing_principal_of(fingerprint);
+            let owner = self.signing_principal_of(fingerprint, Some(content_digest));
             if record
                 .scope
                 .admits(context.space, context.kind, context.project, owner.as_ref())
@@ -1169,6 +1205,10 @@ pub fn verify_item_signature_with_hash(
         }
         .into());
     }
+
+    // A key the signer's own principal revoked verifies only items its
+    // record vouches for, whatever the registry holds for the key.
+    trust_store.check_principal_record(fingerprint, actual_hash)?;
 
     // Look up signer in trust store
     match trust_store.get(fingerprint) {
@@ -2135,9 +2175,9 @@ mod tests {
             .with_succession_chain(std::slice::from_ref(&succeeded))
         };
         let retired = store_with(SignerStatus::Retired);
-        let principal = retired.signing_principal_of(&root_fp).unwrap();
+        let principal = retired.signing_principal_of(&root_fp, None).unwrap();
         assert_eq!(
-            retired.signing_principal_of(&successor_fp),
+            retired.signing_principal_of(&successor_fp, None),
             Some(principal.clone())
         );
         let demo = LogicalProject::Stated(format!("{principal}/demo").parse().unwrap());
@@ -2157,7 +2197,7 @@ mod tests {
         // A revoked key's items verify nowhere, and it has no signing
         // principal for own:.
         let revoked = store_with(SignerStatus::Revoked);
-        assert_eq!(revoked.signing_principal_of(&root_fp), None);
+        assert_eq!(revoked.signing_principal_of(&root_fp, None), None);
         assert!(verify_item_signature(&content, &header, &envelope, &revoked, &ctx).is_err());
     }
 
@@ -2212,6 +2252,94 @@ mod tests {
                 .projects
                 .is_empty()
         );
+    }
+
+    /// A store whose registry-active `own:demo` project author is named by a
+    /// principal record rooted at another key, where the record applies
+    /// `later` to the author and its `vouch` events carry `vouched`. Returns
+    /// the store, the project the author's principal owns and the author's
+    /// signed item.
+    fn record_pinned_author_store(
+        later: &[crate::authority::trust::PrincipalEventKind],
+        vouch_item: bool,
+    ) -> (
+        TrustStore,
+        LogicalProject,
+        (String, SignatureEnvelope, SignatureHeader),
+    ) {
+        use crate::authority::trust::{PrincipalEventKind, principal_record_vouching_for_tests};
+        let (author_sk, author_vk, author_fp) = gen_key();
+        let (_, node_vk, _) = gen_key2();
+        let root = SigningKey::from_bytes(&[5u8; 32]);
+        let item = signed_with_header(&author_sk, &author_fp);
+        let vouched = if vouch_item {
+            vec![item.2.content_hash.clone()]
+        } else {
+            Vec::new()
+        };
+        let mut events = vec![(PrincipalEventKind::AddKey, &root, &author_sk)];
+        events.extend(later.iter().map(|kind| (*kind, &root, &author_sk)));
+        let record = principal_record_vouching_for_tests(&root, &events, &vouched)
+            .verify()
+            .unwrap();
+        let principal = record.principal().clone();
+        let pin = PrincipalPinEntry {
+            principal: principal.clone(),
+            pin_id: "pin".into(),
+            record,
+        };
+        let store = TrustStore::from_registry(
+            node_vk,
+            vec![record_for(
+                &author_vk,
+                SignerRole::ProjectAuthor,
+                vec![SignerSpace::Project],
+                &["*"],
+                &["own:demo"],
+                SignerStatus::Active,
+            )],
+        )
+        .unwrap()
+        .with_succession_chain(&[])
+        .with_principal_records(vec![pin]);
+        let demo = LogicalProject::Stated(format!("{principal}/demo").parse().unwrap());
+        (store, demo, item)
+    }
+
+    #[test]
+    fn a_key_its_principal_revoked_is_refused_unless_the_record_vouches_for_the_item() {
+        use crate::authority::trust::PrincipalEventKind;
+        // Revoked in the record, nothing vouched: refused by name.
+        let (store, demo, (content, envelope, header)) =
+            record_pinned_author_store(&[PrincipalEventKind::RevokeKey], false);
+        let ctx = SignerContext::project("tool", &demo);
+        let refused =
+            verify_item_signature(&content, &header, &envelope, &store, &ctx).unwrap_err();
+        match refused {
+            EngineError::Trust(error) => {
+                assert_eq!(error.code(), "principal_key_revoked");
+                assert!(error.to_string().contains("principal_key_revoked"));
+            }
+            other => panic!("expected a trust refusal, got {other:?}"),
+        }
+        // Revoked and vouched for this exact content: verifies.
+        let (store, demo, (content, envelope, header)) = record_pinned_author_store(
+            &[PrincipalEventKind::RevokeKey, PrincipalEventKind::Vouch],
+            true,
+        );
+        let ctx = SignerContext::project("tool", &demo);
+        let (class, _) = verify_item_signature(&content, &header, &envelope, &store, &ctx).unwrap();
+        assert_eq!(class, TrustClass::Trusted);
+    }
+
+    #[test]
+    fn a_key_its_principal_retired_still_verifies_its_items() {
+        use crate::authority::trust::PrincipalEventKind;
+        let (store, demo, (content, envelope, header)) =
+            record_pinned_author_store(&[PrincipalEventKind::RetireKey], false);
+        let ctx = SignerContext::project("tool", &demo);
+        let (class, _) = verify_item_signature(&content, &header, &envelope, &store, &ctx).unwrap();
+        assert_eq!(class, TrustClass::Trusted);
     }
 
     #[test]
@@ -2565,7 +2693,7 @@ mod tests {
         .unwrap()
         .with_succession_chain(&[]);
         let principal = store
-            .signing_principal_of(&compute_fingerprint(root))
+            .signing_principal_of(&compute_fingerprint(root), None)
             .unwrap();
         (store, principal)
     }

@@ -310,9 +310,11 @@ fn run_principal_pin(argv: &[String], console: &crate::tty::Console) -> Result<(
     arguments.validate()?;
     let (_, verified) = ryeos_node::offline_operation::handlers::parse_principal_record(&bytes)?;
     if verified.head_digest() != args.expect_head {
+        // The record's own head is not shown: the expected head must come
+        // from the person, out of band, never be copied from the record.
         bail!(
-            "principal_pin_head_mismatch: the record's head is {} and --expect-head is {}",
-            verified.head_digest(),
+            "principal_pin_head_mismatch: the record's head is not the expected head {}; \
+             confirm the head with the person whose record this is, out of band",
             args.expect_head
         );
     }

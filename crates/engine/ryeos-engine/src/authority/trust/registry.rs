@@ -191,6 +191,23 @@ pub enum TrustError {
 
     #[error("{reason}")]
     PrincipalPinInvalid { reason: String },
+
+    #[error(
+        "principal_key_revoked: key {fingerprint} is revoked in the record of principal \
+         {principal}, and the record does not vouch for this item. Items a principal's \
+         revoked key signed verify only when the principal's record vouches for their \
+         exact content; sign again with an active key of the principal"
+    )]
+    PrincipalKeyRevoked {
+        fingerprint: String,
+        principal: String,
+    },
+
+    /// A pinned principal record names the signing key for a principal other
+    /// than the one a lineage, a key link or another record gives it. `reason`
+    /// is the ownership refusal's own text.
+    #[error("{reason}")]
+    OwnerRecordConflict { reason: String },
 }
 
 impl TrustError {
@@ -211,6 +228,8 @@ impl TrustError {
             TrustError::EndorsementRecordInvalid { .. } => "endorsement_record_invalid",
             TrustError::KeyLinkRecordInvalid { .. } => "key_link_record_invalid",
             TrustError::PrincipalPinInvalid { .. } => "principal_pin_invalid",
+            TrustError::PrincipalKeyRevoked { .. } => "principal_key_revoked",
+            TrustError::OwnerRecordConflict { .. } => "owner_record_conflict",
         }
     }
 }

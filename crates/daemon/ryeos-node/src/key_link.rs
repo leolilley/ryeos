@@ -107,7 +107,7 @@ pub fn link_key(
         .filter_map(|record| {
             trust.succession().and_then(|graph| {
                 graph
-                    .signing_principal_of(&record.fingerprint)
+                    .signing_principal_of(&record.fingerprint, None)
                     .ok()
                     .flatten()
             })

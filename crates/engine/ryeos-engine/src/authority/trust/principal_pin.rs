@@ -325,7 +325,7 @@ fn assemble(raw: &RawStore) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusa
             record: verified,
         });
     }
-    entries.sort_by(|a, b| a.principal.to_string().cmp(&b.principal.to_string()));
+    entries.sort_by_key(|entry| entry.principal.to_string());
     Ok(entries)
 }
 
@@ -547,10 +547,6 @@ pub fn pin_report(
     }
 }
 
-/// For test fixtures: build a record rooted at `root` from `events`, each
-/// `(kind, signer, subject)`. An `add_key` is signed by the subject too;
-/// nothing is checked, so a fixture may build an invalid record.
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -595,7 +591,7 @@ mod tests {
         let record = root_with(&[(ADD, &root, &a)]);
         let written = write_principal_pin(app_root.path(), &node(), &record, &digest(1)).unwrap();
         let loaded = load(app_root.path()).unwrap();
-        assert_eq!(loaded, [written.clone()]);
+        assert_eq!(loaded, std::slice::from_ref(&written));
         assert_eq!(loaded[0].record.head_seq(), 1);
         assert_eq!(loaded[0].principal.to_string(), record.principal);
     }
