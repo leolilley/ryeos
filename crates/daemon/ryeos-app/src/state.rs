@@ -144,13 +144,13 @@ pub struct AppState {
     pub authorizer: Arc<Authorizer>,
     /// Ingest ignore matcher compiled from the retained node-policy snapshot.
     pub ignore_matcher: Arc<IgnoreMatcher>,
-    /// The `.ai` roots AI-only project sync admits and produces, composed once
+    /// The `.ryeos` roots AI-only project sync admits and produces, composed once
     /// at startup. Consulted only where a tree is admitted or captured; code
     /// that re-reads an already-admitted tree checks the floors alone.
     pub sync_include: Arc<ryeos_state::project_sync::SyncInclude>,
     /// Vault X25519 public key fingerprint. `None` when using
     /// `EmptyVault` or when the vault public key file doesn't exist.
-    /// Populated at startup from `<system>/.ai/node/vault/public_key.pem`.
+    /// Populated at startup from `<system>/.ryeos/node/vault/public_key.pem`.
     pub vault_fingerprint: Option<String>,
     /// Daemon-owned financial accounting ledger (`accounting.sqlite3` plus
     /// its external monotonic anchor). `None` means the ledger failed to

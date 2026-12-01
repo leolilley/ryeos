@@ -7,7 +7,7 @@
 //! implements, and optionally a `default: true` marker used to
 //! disambiguate when more than one runtime serves the same kind.
 //!
-//! At engine init we walk `<bundle_root>/.ai/runtimes/*.yaml` for each
+//! At engine init we walk `<bundle_root>/.ryeos/runtimes/*.yaml` for each
 //! root, verify each file via the trust store (same envelope as kind
 //! schemas: hash-prefix, no shebang), then group by `serves`.
 //!
@@ -501,7 +501,7 @@ pub struct RuntimeRegistry {
 }
 
 impl RuntimeRegistry {
-    /// Walk every `<bundle_root>/.ai/runtimes/*.yaml` for each given
+    /// Walk every `<bundle_root>/.ryeos/runtimes/*.yaml` for each given
     /// root. Parse + verify each via the trust store, group by `serves`.
     /// Multi-default conflict per kind = fail-closed Err.
     pub fn build_from_bundles(
@@ -1443,7 +1443,7 @@ fn validate_launch_contract(yaml_path: &Path, yaml: &RuntimeYaml) -> Result<(), 
         if prefix == crate::AI_DIR || prefix.starts_with(&format!("{}/", crate::AI_DIR)) {
             return runtime_yaml_error(
                 yaml_path,
-                "launch evidence attachments cannot target the .ai control namespace",
+                "launch evidence attachments cannot target the .ryeos control namespace",
             );
         }
     }
@@ -1680,7 +1680,7 @@ mod tests {
         let bundle_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
         let mut checked = 0;
         for bundle in std::fs::read_dir(&bundle_root).unwrap() {
-            let runtimes = bundle.unwrap().path().join(".ai/runtimes");
+            let runtimes = bundle.unwrap().path().join(".ryeos/runtimes");
             if !runtimes.is_dir() {
                 continue;
             }
@@ -1990,12 +1990,12 @@ mod tests {
             max_attachments: 1,
             max_total_bytes: 1024,
             target: Some("worker".to_owned()),
-            destination_prefix: Some(".ai/evidence".to_owned()),
+            destination_prefix: Some(".ryeos/evidence".to_owned()),
             allowed_access: vec![ryeos_handler_protocol::EvidenceAttachmentAccessWire::ReadOnly],
         };
         let error = validate_runtime_yaml(&test_path(), &reserved)
             .expect_err("evidence must not overlap the control namespace");
-        assert!(error.to_string().contains(".ai control namespace"));
+        assert!(error.to_string().contains(".ryeos control namespace"));
     }
 
     #[test]

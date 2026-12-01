@@ -4,8 +4,8 @@
 //! owns and the node's signed record vouches for:
 //!
 //! ```text
-//! <app_root>/.ai/state/bundle-state/<bundle_id>/<namespace>/   0700
-//! <app_root>/.ai/state/bundle-state/<bundle_id>/.home.json     node-signed record
+//! <app_root>/.ryeos/state/bundle-state/<bundle_id>/<namespace>/   0700
+//! <app_root>/.ryeos/state/bundle-state/<bundle_id>/.home.json     node-signed record
 //! ```
 //!
 //! Who may open which namespace is decided elsewhere (the signed manifest backs
@@ -28,7 +28,7 @@ use ryeos_bundle::runtime_authority::{
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde::{Deserialize, Serialize};
 
-/// Directory under `<app_root>/.ai/state` that holds every bundle's homes.
+/// Directory under `<app_root>/.ryeos/state` that holds every bundle's homes.
 pub const BUNDLE_STATE_DIR: &str = "bundle-state";
 /// The node-signed record at the top of one bundle's home.
 pub const HOME_RECORD_NAME: &str = ".home.json";

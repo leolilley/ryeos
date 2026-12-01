@@ -9,14 +9,14 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-SOURCE = ROOT / ".ai/tools/ryeos/development/repository-validation"
+SOURCE = ROOT / ".ryeos/tools/ryeos/development/repository-validation"
 SPEC = importlib.util.spec_from_file_location("validation", SOURCE / "lib/validation.py")
 owner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(owner)
 
 
 def config():
-    raw = (ROOT / ".ai/config/development/ryeos/repository-validation.yaml").read_text()
+    raw = (ROOT / ".ryeos/config/development/ryeos/repository-validation.yaml").read_text()
     return json.loads(raw.split("\n", 1)[1] if raw.startswith("# ryeos:signed:") else raw)
 
 
@@ -27,8 +27,8 @@ class ValidationTests(unittest.TestCase):
     def test_evidence_allowlist_does_not_admit_builds_or_private_state(self):
         allowed = ["development-cargo/README.md", "development-cargo/qualification.json",
                    "repository-validation/README.md", "repository-validation/qualification.json"]
-        ignored = ["development-cargo/target/output", "development-cargo/.ai/state/private",
-                   "repository-validation/output.bin", "repository-validation/.ai/state/private"]
+        ignored = ["development-cargo/target/output", "development-cargo/.ryeos/state/private",
+                   "repository-validation/output.bin", "repository-validation/.ryeos/state/private"]
         for expected, paths in ((False, allowed), (True, ignored)):
             for path in paths:
                 result = subprocess.run(["git", "check-ignore", "--no-index", "-q", "--",
@@ -227,7 +227,7 @@ class ValidationTests(unittest.TestCase):
 
     def test_entries_reuse_existing_python_without_new_worker_grants(self):
         import yaml
-        worker = yaml.safe_load((ROOT / ".ai/config/development/ryeos/worker-environment.yaml").read_text())
+        worker = yaml.safe_load((ROOT / ".ryeos/config/development/ryeos/worker-environment.yaml").read_text())
         for name in ("dependency-layers", "naming", "no-content-wrap", "cli-presentation"):
             source = (SOURCE / (name + ".py")).read_text()
             header = "\n".join(line[2:] for line in source.splitlines()

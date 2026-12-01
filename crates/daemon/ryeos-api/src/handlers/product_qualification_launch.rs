@@ -901,7 +901,7 @@ mod tests {
         _node: tempfile::TempDir,
     }
 
-    /// The bytes of a `.ai/manifest.yaml` declaring `name`.
+    /// The bytes of a `.ryeos/manifest.yaml` declaring `name`.
     fn declaration(name: &str) -> Vec<u8> {
         format!("name: {name}\n").into_bytes()
     }
@@ -965,16 +965,16 @@ mod tests {
         let head = store_ai_only_snapshot(
             &state,
             &[
-                (".ai/manifest.yaml", &declaration(name.as_str())),
-                (".ai/config/gate/head.yaml", b"snapshot: head\n"),
+                (".ryeos/manifest.yaml", &declaration(name.as_str())),
+                (".ryeos/config/gate/head.yaml", b"snapshot: head\n"),
             ],
         );
         // Declares the same project but is not its head.
         let other_snapshot = store_ai_only_snapshot(
             &state,
             &[
-                (".ai/manifest.yaml", &declaration(name.as_str())),
-                (".ai/config/gate/other.yaml", b"snapshot: other\n"),
+                (".ryeos/manifest.yaml", &declaration(name.as_str())),
+                (".ryeos/config/gate/other.yaml", b"snapshot: other\n"),
             ],
         );
         write_head(&state, &principal, &name, &head);
@@ -1054,7 +1054,7 @@ mod tests {
         let name = project_name("other-project");
         let snapshot = store_ai_only_snapshot(
             &fixture.state,
-            &[(".ai/manifest.yaml", &declaration(name.as_str()))],
+            &[(".ryeos/manifest.yaml", &declaration(name.as_str()))],
         );
         let stranger = format!("fp:{}", "c".repeat(64));
         write_head(&fixture.state, &stranger, &name, &snapshot);
@@ -1094,7 +1094,10 @@ mod tests {
         let fixture = gate_fixture();
         let undeclared = store_ai_only_snapshot(
             &fixture.state,
-            &[(".ai/config/gate/undeclared.yaml", b"snapshot: undeclared\n")],
+            &[(
+                ".ryeos/config/gate/undeclared.yaml",
+                b"snapshot: undeclared\n",
+            )],
         );
         let refused = state_pinned_qualification_logical_project(
             &fixture.state,
@@ -1248,13 +1251,13 @@ mod tests {
     #[tokio::test]
     async fn a_stated_project_path_is_a_label_and_the_live_checkout_is_never_resolved() {
         let fixture = gate_fixture();
-        let in_snapshot = ".ai/config/qlr/in-snapshot.yaml";
-        let live_only = ".ai/config/qlr/live-only.yaml";
+        let in_snapshot = ".ryeos/config/qlr/in-snapshot.yaml";
+        let live_only = ".ryeos/config/qlr/live-only.yaml";
         let name = project_name("labelled-project");
         let snapshot = store_ai_only_snapshot(
             &fixture.state,
             &[
-                (".ai/manifest.yaml", &declaration(name.as_str())),
+                (".ryeos/manifest.yaml", &declaration(name.as_str())),
                 (in_snapshot, b"snapshot: true\n"),
             ],
         );
@@ -1330,7 +1333,7 @@ mod tests {
         let name = project_name("release-project");
         let stranger_snapshot = store_ai_only_snapshot(
             &fixture.state,
-            &[(".ai/manifest.yaml", &declaration(name.as_str()))],
+            &[(".ryeos/manifest.yaml", &declaration(name.as_str()))],
         );
         let stranger = format!("fp:{}", "d".repeat(64));
         write_head(&fixture.state, &stranger, &name, &stranger_snapshot);

@@ -493,7 +493,7 @@ mod tests {
                 root: ResolvedAncestor {
                     requested_id: "runtime:ryeos/core/test-runtime".to_string(),
                     resolved_ref: "runtime:ryeos/core/test-runtime".to_string(),
-                    source_path: PathBuf::from("/project/.ai/runtimes/ryeos/core/runtime.yaml"),
+                    source_path: PathBuf::from("/project/.ryeos/runtimes/ryeos/core/runtime.yaml"),
                     source_space: crate::contracts::ItemSpace::Project,
                     source_root: crate::contracts::ItemSourceRoot::Project,
                     trust_class: TrustClass::Unsigned,

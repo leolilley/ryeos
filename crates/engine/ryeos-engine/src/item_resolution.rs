@@ -195,12 +195,12 @@ pub struct ResolutionRoot {
     pub identity: ItemSourceRoot,
     /// Human-readable label, e.g. "project", "bundle:standard"
     pub label: String,
-    /// Path to the `.ai/` directory
+    /// Path to the `.ryeos/` directory
     pub ai_root: PathBuf,
     /// Exact registered content root, when this root was admitted from a
     /// canonical project or bundle registration.
     ///
-    /// A caller that only supplies a loose `.ai` search path does not thereby
+    /// A caller that only supplies a loose `.ryeos` search path does not thereby
     /// grant access to its parent directory. Consumers of named content roots
     /// must require this explicit authority rather than reconstructing it from
     /// filesystem layout.
@@ -238,7 +238,7 @@ impl ResolutionRoots {
         &self.logical_project
     }
 
-    /// Root directory of the project (the parent of its `.ai` root), when a
+    /// Root directory of the project (the parent of its `.ryeos` root), when a
     /// project root participates in this resolution.
     pub fn project_root(&self) -> Option<&Path> {
         self.ordered
@@ -247,8 +247,8 @@ impl ResolutionRoots {
             .and_then(|root| root.ai_root.parent())
     }
 
-    /// Build from already-normalized `.ai` roots.
-    /// The project `.ai` root is ordered first, then bundle `.ai` roots.
+    /// Build from already-normalized `.ryeos` roots.
+    /// The project `.ryeos` root is ordered first, then bundle `.ryeos` roots.
     pub fn from_flat(
         project_ai_root: Option<PathBuf>,
         bundle_ai_roots: Vec<PathBuf>,
@@ -296,7 +296,7 @@ impl ResolutionRoots {
 
     /// Build from canonical source roots. Unlike [`Self::from_flat`], these
     /// inputs are bundle/project directories, so this constructor appends
-    /// `.ai` exactly once.
+    /// `.ryeos` exactly once.
     pub fn from_registered(
         project_root: Option<PathBuf>,
         bundles: &[RegisteredBundleRoot],
@@ -389,7 +389,7 @@ impl ResolutionRoots {
         let expected_ai_root = content_root.join(crate::AI_DIR);
         if root.ai_root != expected_ai_root {
             return Err(EngineError::Internal(format!(
-                "typed source root {identity:?} has incoherent content and .ai roots"
+                "typed source root {identity:?} has incoherent content and .ryeos roots"
             )));
         }
         if let Some(path) = source_path
@@ -435,7 +435,7 @@ impl ResolutionRoots {
     }
 
     /// Return installed bundle content roots in resolution order. Every entry
-    /// must carry an exact bundle identity; labels and `.ai` parents are never
+    /// must carry an exact bundle identity; labels and `.ryeos` parents are never
     /// used to reconstruct authority.
     pub fn authoritative_bundle_roots(&self) -> Result<Vec<&Path>, EngineError> {
         let mut result = Vec::new();
@@ -468,7 +468,7 @@ pub struct ResolutionResult {
     pub winner_root_identity: ItemSourceRoot,
     pub winner_label: String,
     pub matched_ext: String,
-    /// `.ai/` root directory under which the winner was found.
+    /// `.ryeos/` root directory under which the winner was found.
     /// Needed by the path-anchoring validator so it can compute the
     /// expected `<ai_root>/<kind.directory>` base for `match: path`
     /// rules without re-deriving it by walking parent components.
@@ -1054,7 +1054,7 @@ mod tests {
     fn the_signer_project_is_never_the_checkout() {
         let checkout = || {
             ResolutionRoots::from_flat(
-                Some(PathBuf::from("/cache/pinned/ab12/project/.ai")),
+                Some(PathBuf::from("/cache/pinned/ab12/project/.ryeos")),
                 Vec::new(),
                 LogicalProject::Absent(LogicalProjectAbsence::NotStated),
             )
@@ -1094,7 +1094,7 @@ mod tests {
                     name: "inner".to_owned(),
                 },
                 ItemSpace::Bundle,
-                Some(Path::new("/bundles/root/nested/.ai/tools/example.yaml")),
+                Some(Path::new("/bundles/root/nested/.ryeos/tools/example.yaml")),
             )
             .unwrap();
         assert_eq!(
@@ -1108,7 +1108,7 @@ mod tests {
                         name: "outer".to_owned(),
                     },
                     ItemSpace::Bundle,
-                    Some(Path::new("/bundles/root/nested/.ai/tools/example.yaml")),
+                    Some(Path::new("/bundles/root/nested/.ryeos/tools/example.yaml")),
                 )
                 .is_err()
         );
@@ -1118,7 +1118,7 @@ mod tests {
     fn loose_search_and_duplicate_typed_roots_cannot_supply_authority() {
         let loose = ResolutionRoots::from_flat(
             None,
-            vec![PathBuf::from("/bundle/.ai")],
+            vec![PathBuf::from("/bundle/.ryeos")],
             LogicalProject::Absent(LogicalProjectAbsence::Projectless),
         );
         assert!(loose.authoritative_bundle_roots().is_err());
@@ -1133,7 +1133,7 @@ mod tests {
                         name: "same".to_owned(),
                     },
                     label: "diagnostic-a".to_owned(),
-                    ai_root: PathBuf::from("/a/.ai"),
+                    ai_root: PathBuf::from("/a/.ryeos"),
                     content_root: Some(PathBuf::from("/a")),
                 },
                 ResolutionRoot {
@@ -1142,7 +1142,7 @@ mod tests {
                         name: "same".to_owned(),
                     },
                     label: "diagnostic-b".to_owned(),
-                    ai_root: PathBuf::from("/b/.ai"),
+                    ai_root: PathBuf::from("/b/.ryeos"),
                     content_root: Some(PathBuf::from("/b")),
                 },
             ],
@@ -1318,8 +1318,8 @@ mod tests {
                 assert_eq!(
                     candidates,
                     [
-                        PathBuf::from(".ai/tools/demo/x.py"),
-                        PathBuf::from(".ai/tools/demo/x.yaml")
+                        PathBuf::from(".ryeos/tools/demo/x.py"),
+                        PathBuf::from(".ryeos/tools/demo/x.yaml")
                     ]
                 );
             }
@@ -2196,5 +2196,95 @@ mod tests {
                 .map(|(_, v)| v.as_str())
         };
         assert_eq!(field_val("ref"), Some("tool:trace_tool"));
+    }
+
+    /// A project whose superseded control directory holds plausible control
+    /// files (a tool, a node policy section, a trust record and a bundle
+    /// manifest) resolves none of them: every project and bundle read goes
+    /// through a root's control directory, which is `.ryeos`. The same files
+    /// under `.ryeos` are the project's control, resolved by the normal rules
+    /// and its node-owned control paths are denied to a run's writes.
+    #[test]
+    fn a_planted_superseded_control_directory_is_ordinary_content() {
+        use crate::control_directory::SUPERSEDED_CONTROL_DIR;
+        let schema = make_kind_schema("tools", vec![(".py", "python/tool-header")]);
+        let tool = CanonicalRef::parse("tool:planted").unwrap();
+        let plant = |control_root: &Path| {
+            write_item(control_root, "tools", "planted", ".py", "# planted");
+            write_item(
+                control_root,
+                "config/node",
+                "policy",
+                ".yaml",
+                "planted: true\n",
+            );
+            write_item(
+                control_root,
+                "node/trust/signers",
+                "planted",
+                ".toml",
+                "fingerprint = \"0\"\n",
+            );
+            write_item(control_root, "", "manifest", ".yaml", "name: planted\n");
+        };
+
+        let project = tempdir();
+        let bundle = tempdir();
+        plant(&project.join(SUPERSEDED_CONTROL_DIR));
+        plant(&bundle.join(SUPERSEDED_CONTROL_DIR));
+        let registered = [RegisteredBundleRoot {
+            owned_namespaces: Vec::new(),
+            // Named apart from the tool, so the project's own `.ryeos` copy
+            // is not refused as shadowing an installed bundle's namespace.
+            name: "fixture-bundle".to_owned(),
+            canonical_root: bundle.clone(),
+        }];
+        let roots = ResolutionRoots::from_registered(
+            Some(project.clone()),
+            &registered,
+            LogicalProject::Absent(LogicalProjectAbsence::NotRegistered),
+        );
+        for root in &roots.ordered {
+            assert!(
+                root.ai_root.ends_with(crate::AI_DIR),
+                "every control read is under the current directory: {}",
+                root.ai_root.display()
+            );
+        }
+        match resolve_item(&roots, &schema, &tool) {
+            Err(EngineError::ItemNotFound { .. }) => {}
+            other => panic!("a planted tool resolved: {other:?}"),
+        }
+        assert!(enumerate_kind_refs(&roots, &schema, "tool").is_empty());
+        // A node root holding only the old name is refused at start, never
+        // read: its trust records and policy are not loaded.
+        assert!(crate::control_directory::refuse_superseded_control_directory(&project).is_err());
+
+        plant(&project.join(crate::AI_DIR));
+        let (path, space, _) = resolve_item(&roots, &schema, &tool).unwrap();
+        assert_eq!(space, ItemSpace::Project);
+        assert!(path.starts_with(project.join(crate::AI_DIR)));
+        // A run's writes are denied the node-owned control paths, every one
+        // of them under `.ryeos/`; none is under the old name, which is
+        // ordinary project content.
+        let denied = ryeos_state::project_sync::live_execution_denied_control_paths();
+        assert!(!denied.is_empty());
+        for path in &denied {
+            let first = Path::new(path).components().next();
+            assert_eq!(
+                first,
+                Some(std::path::Component::Normal(crate::AI_DIR.as_ref())),
+                "{denied:?}"
+            );
+            assert!(
+                !Path::new(path)
+                    .components()
+                    .any(|part| part.as_os_str() == SUPERSEDED_CONTROL_DIR),
+                "{denied:?}"
+            );
+        }
+
+        fs::remove_dir_all(project).unwrap();
+        fs::remove_dir_all(bundle).unwrap();
     }
 }

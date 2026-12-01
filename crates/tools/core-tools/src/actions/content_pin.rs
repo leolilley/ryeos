@@ -384,7 +384,7 @@ fn open_item_source<'a>(
 )> {
     let ai = project
         .open_child_directory(OsStr::new(ryeos_engine::AI_DIR))?
-        .ok_or_else(|| anyhow!("project has no .ai directory"))?;
+        .ok_or_else(|| anyhow!("project has no .ryeos directory"))?;
     let kind_root = open_directory_relative(&ai, &schema.directory)?;
     let (bare_parent, stem) = bare_id.rsplit_once('/').unwrap_or(("", bare_id));
     let parent = if bare_parent.is_empty() {
@@ -743,7 +743,7 @@ mod tests {
             &project,
             &declarations,
             &ignore,
-            ".ai/graphs/subject.yaml",
+            ".ryeos/graphs/subject.yaml",
             &BTreeSet::from([1]),
             &mut budget,
         )
@@ -757,8 +757,8 @@ mod tests {
     #[test]
     fn selected_self_containing_tree_is_refused_before_authoring() {
         let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join(".ai/graphs")).unwrap();
-        std::fs::write(root.path().join(".ai/graphs/subject.yaml"), b"draft").unwrap();
+        std::fs::create_dir_all(root.path().join(".ryeos/graphs")).unwrap();
+        std::fs::write(root.path().join(".ryeos/graphs/subject.yaml"), b"draft").unwrap();
         let project = lillux::PinnedDirectory::open(root.path()).unwrap().unwrap();
         let ignore =
             ryeos_state::ignore::IgnoreMatcher::from_config(&ryeos_state::ignore::IgnoreConfig {
@@ -766,12 +766,12 @@ mod tests {
             })
             .unwrap();
         let mut declaration = declaration("self", ExternalContentMode::Captured, None);
-        declaration.locator.as_mut().unwrap().path = ".ai".to_owned();
+        declaration.locator.as_mut().unwrap().path = ".ryeos".to_owned();
         let error = observe_all(
             &project,
             &[declaration],
             &ignore,
-            ".ai/graphs/subject.yaml",
+            ".ryeos/graphs/subject.yaml",
             &BTreeSet::from([0]),
         )
         .unwrap_err();

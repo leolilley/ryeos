@@ -630,7 +630,7 @@ mod tests {
     /// signed bundle file itself.
     fn shipped_requires(file: &str) -> ryeos_bundle::runtime_authority::RuntimeRequires {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/codex/.ai/worker-executions/codex")
+            .join("../../../bundles/codex/.ryeos/worker-executions/codex")
             .join(file);
         let document: serde_yaml::Value =
             serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
