@@ -540,7 +540,16 @@ fn supervised_output_overflow_before_release_fails_closed() {
 
     let pending = spawn_awaiting_attachment(request).expect("supervised pending target");
     let pid = pending.pid();
-    std::thread::sleep(Duration::from_millis(100));
+    // Release only once the launcher's overflow has been captured: the claim
+    // is that an overflow seen before release refuses it.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !pending.launcher_output_exceeded() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the launcher's output overflow was never captured"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let error = match pending.release_after_attachment() {
         Ok(running) => {
             running.abort();

@@ -7183,6 +7183,19 @@ impl ProcessAwaitingAttachment {
     /// Release the child only after its exact identity has been durably
     /// attached, then recover the ordinary `RunningProcess` produced by
     /// `Command::spawn` after exec crosses Rust's normal error boundary.
+    /// Whether a supervised launcher's captured output has already exceeded
+    /// its configured bound, which makes release refuse. It only reads the
+    /// capture state, leaving the overflow notice release checks in place. A
+    /// direct child has no captured launcher output and reports false.
+    pub fn launcher_output_exceeded(&self) -> bool {
+        match &self.owner {
+            Some(AttachmentPendingOwner::Supervised { running }) => {
+                running.captured_output_truncated()
+            }
+            _ => false,
+        }
+    }
+
     pub fn release_after_attachment(self) -> Result<RunningProcess, AttachmentReleaseError> {
         self.release_after_attachment_inner(None)
     }
@@ -8709,6 +8722,18 @@ impl RunningProcess {
                 }
             }
         }
+    }
+
+    fn captured_output_truncated(&self) -> bool {
+        [&self.stdout_capture, &self.stderr_capture]
+            .iter()
+            .any(|capture| {
+                capture
+                    .state
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .truncated
+            })
     }
 
     fn validate_attachment_release_ready(&mut self) -> Result<(), String> {
