@@ -820,6 +820,11 @@ mod tests {
     fn a_snapshot_by_a_linked_key_belongs_to_the_person_with_the_acting_key_as_evidence() {
         let dir = tempfile::tempdir().unwrap();
         let (_store, mut state) = crate::state::test_support::build(dir.path()).unwrap();
+        // A node loaded from its registry always has a succession graph;
+        // the bare test state does not, so give it the empty one.
+        let mut engine = (*state.engine).clone();
+        engine.trust_store = engine.trust_store.with_succession_chain(&[]);
+        state.engine = std::sync::Arc::new(engine);
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,
         )
