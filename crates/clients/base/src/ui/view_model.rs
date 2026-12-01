@@ -6319,7 +6319,7 @@ mod tests {
         );
         let rows = project_table(
             &binding,
-            &json!({ "schema": "ryeos.read.threads.list/v1", "rows": [
+            &json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [
                 { "thread_id": "T-ab", "kind": "directive", "item_ref": "directive:ops/base", "status": "running", "requested_by": "fp:claude", "created_at": "2026-06-29T00:00:00Z", "follow": { "display_state": "resume_queued" } },
                 { "thread_id": "T-cd", "kind": "graph", "item_ref": "directive:ops/scan", "status": "failed",  "requested_by": "fp:amp", "created_at": "2026-06-28T00:00:00Z" }
             ]}),
@@ -6563,7 +6563,7 @@ mod tests {
         let key = tile_default_source_key(&core, core.active_view_set().unwrap().focused_tile);
         core.data.sources.insert(
             key.clone(),
-            json!({ "schema": "ryeos.read.threads.list/v1", "rows": [
+            json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [
                 { "thread_id": "T-ab", "status": "running" },
                 { "thread_id": "T-cd", "status": "running" }
             ]}),
@@ -6647,7 +6647,7 @@ mod tests {
         let key = tile_default_source_key(&core, core.active_view_set().unwrap().focused_tile);
         core.data.sources.insert(
             key,
-            json!({ "schema": "ryeos.read.threads.list/v1", "rows": [ { "thread_id": "T-ab", "chain_root_id": "T-ab" } ] }),
+            json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [ { "thread_id": "T-ab", "chain_root_id": "T-ab" } ] }),
         );
 
         let items = available_command_items(&core);
@@ -6829,7 +6829,7 @@ mod tests {
                 .encode();
         core.data.sources.insert(
             source_key,
-            json!({"schema":"ryeos.read.threads.list/v1","rows":[{"thread_id":"T-dialog"}]}),
+            json!({"schema":"ryeos.read.threads.list/v1","coverage":{"state":"observed","reason":"projection_locator_not_exhaustive"},"rows":[{"thread_id":"T-dialog"}]}),
         );
         let items = available_command_items_with_focus(&core, Some(&shared));
         assert!(items.iter().any(|item| matches!(&item.intent,
@@ -6856,7 +6856,7 @@ mod tests {
         let key = tile_default_source_key(&core, core.active_view_set().unwrap().focused_tile);
         core.data.sources.insert(
             key,
-            json!({ "schema": "ryeos.read.threads.list/v1", "rows": [{
+            json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [{
                 "thread_id": "T-ab",
                 "chain_root_id": "T-ab",
                 "kind": "graph",
@@ -7312,7 +7312,7 @@ mod tests {
         core.data.sources.insert(
             crate::ui::source_key::RyeOsSourceInstanceKey::mention(input_tile_key(&core), "line")
                 .encode(),
-            json!({ "schema": "ryeos.read.threads.list/v1", "rows": [
+            json!({ "schema": "ryeos.read.threads.list/v1", "coverage": { "state": "observed", "reason": "projection_locator_not_exhaustive" }, "rows": [
                 { "thread_id": "T-ab", "item_ref": "directive:ops/base" },
                 { "thread_id": "T-cd", "item_ref": "directive:demo/chat" }
             ]}),
