@@ -13,6 +13,9 @@ path = "src/main.rs"
 default = []
 scheduling = ["dep:ryeos-scheduler-service", "ryeos-api/scheduling"]
 model-provider-setup = ["dep:ryeos-directive-definition"]
+# Lets setup run a test-support offer against loopback archive and registry
+# servers a test harness starts. No shipped build enables it.
+test-support = ["model-provider-setup", "ryeos-directive-definition/test-support"]
 
 [dependencies]
 ryeos-node-runtime = { workspace = true }

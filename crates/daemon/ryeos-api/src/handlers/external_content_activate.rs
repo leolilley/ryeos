@@ -1294,13 +1294,7 @@ fn obtain_archive(
         bail!("managed archive acquisition has insufficient node-private free space");
     }
 
-    let client = reqwest::blocking::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(300))
-        .build()
-        .context("build managed archive HTTPS client")?;
+    let client = managed_archive_client()?;
     let mut current_url =
         reqwest::Url::parse(&source.url).context("parse admitted managed activation source URL")?;
     let mut redirect_count = 0usize;
@@ -1531,6 +1525,31 @@ fn retain_verified_archive(
     }
     cache.ensure_path_binding()?;
     Ok(archive)
+}
+
+/// The HTTPS client managed archive downloads use: no proxy, no automatic
+/// redirect, bounded connect and total time, and the public roots. A
+/// test-support build also trusts the fixed loopback test root its harness
+/// serves archives under; a production build has no such root.
+fn managed_archive_client() -> Result<reqwest::blocking::Client> {
+    let builder = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(300));
+    #[cfg(feature = "test-support")]
+    let builder = {
+        use base64::Engine as _;
+        let root = base64::engine::general_purpose::STANDARD
+            .decode(ryeos_app::managed_external_content::loopback_test_tls::ROOT_DER_BASE64)
+            .context("decode the loopback test root")?;
+        builder.add_root_certificate(
+            reqwest::Certificate::from_der(&root).context("parse the loopback test root")?,
+        )
+    };
+    builder
+        .build()
+        .context("build managed archive HTTPS client")
 }
 
 fn admit_redirect_url(
@@ -2695,6 +2714,94 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A loopback server certificate issued by a root nothing trusts.
+    const UNKNOWN_ROOT_SERVER_DER_BASE64: &str = "MIIBsTCCAVigAwIBAgIURdFwTd9r/m2Xp0k9n2g98VHUB7wwCgYIKoZIzj0EAwIwKzEpMCcGA1UEAwwgUnllT1MgbG9vcGJhY2sgdW5rbm93biB0ZXN0IHJvb3QwHhcNMjYxMjAxMDM1ODAyWhcNNDYxMTI2MDM1ODAyWjAtMSswKQYDVQQDDCJSeWVPUyBsb29wYmFjayB1bmtub3duIHRlc3Qgc2VydmVyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE9HpmuBLV9/Cj8pibSQaK/sHM/Z+urEg7gQsk97bhnZys66ovt52Bel5p9RaqFr0HGMkWCRXRMib/tknjCbZ/fqNYMFYwDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCB4AwEwYDVR0lBAwwCgYIKwYBBQUHAwEwIQYDVR0RBBowGIcEfwAAAYcQAAAAAAAAAAAAAAAAAAAAATAKBggqhkjOPQQDAgNHADBEAiBL/SbQ9zSZvMrrfNqcsrcXWta2yfsTHpL8eD0vNjIc+AIgEI9NXXeAPJ4lE/pYPAi0czMO00JGT/ayOaXt7ccr7zw=";
+    const UNKNOWN_ROOT_SERVER_KEY_DER_BASE64: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgP6wxB03KCVxfIxfKvtsmZdjP6KUfaxvZbbkncu8Wy7yhRANCAAT0ema4EtX38KPymJtJBor+wcz9n66sSDuBCyT3tuGdnKzrqi+3nYF6Xmn1FqoWvQcYyRYJFdEyJv+2SeMJtn9+";
+
+    /// Serve one HTTPS request on 127.0.0.1 with the given server identity,
+    /// answering `ok`. Returns the port.
+    fn serve_once_over_loopback_tls(server_der_base64: &str, key_der_base64: &str) -> u16 {
+        use base64::Engine as _;
+        let decode = |value: &str| {
+            base64::engine::general_purpose::STANDARD
+                .decode(value)
+                .expect("test certificate material")
+        };
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![rustls::pki_types::CertificateDer::from(decode(
+                server_der_base64,
+            ))],
+            rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(
+                decode(key_der_base64),
+            )),
+        )
+        .expect("server identity");
+        let config = Arc::new(config);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().expect("local address").port();
+        std::thread::spawn(move || {
+            let Ok((stream, _)) = listener.accept() else {
+                return;
+            };
+            let Ok(connection) = rustls::ServerConnection::new(config) else {
+                return;
+            };
+            let mut tls = rustls::StreamOwned::new(connection, stream);
+            let mut request = Vec::new();
+            let mut byte = [0u8; 1];
+            while !request.ends_with(b"\r\n\r\n") && request.len() < 16 * 1024 {
+                match std::io::Read::read(&mut tls, &mut byte) {
+                    Ok(1) => request.push(byte[0]),
+                    _ => return,
+                }
+            }
+            let _ = std::io::Write::write_all(
+                &mut tls,
+                b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            );
+            let _ = std::io::Write::flush(&mut tls);
+        });
+        port
+    }
+
+    #[test]
+    fn a_download_whose_certificate_chains_to_an_unknown_root_is_refused() {
+        let port = serve_once_over_loopback_tls(
+            UNKNOWN_ROOT_SERVER_DER_BASE64,
+            UNKNOWN_ROOT_SERVER_KEY_DER_BASE64,
+        );
+        let error = managed_archive_client()
+            .expect("client")
+            .get(format!("https://127.0.0.1:{port}/archive.tar.gz"))
+            .send()
+            .expect_err("an unknown root is not trusted");
+        assert!(error.is_connect() || error.is_request(), "{error:?}");
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_test_support_download_trusts_the_loopback_test_root() {
+        use ryeos_app::managed_external_content::loopback_test_tls;
+        let port = serve_once_over_loopback_tls(
+            loopback_test_tls::SERVER_DER_BASE64,
+            loopback_test_tls::SERVER_KEY_DER_BASE64,
+        );
+        let response = managed_archive_client()
+            .expect("client")
+            .get(format!("https://127.0.0.1:{port}/archive.tar.gz"))
+            .send()
+            .expect("the loopback test root is trusted");
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.text().expect("body"), "ok");
+    }
+
     use ryeos_app::managed_external_content::{
         ManagedActivationComponentBounds, ManagedActivationComponentMember,
         ManagedActivationComponentShape, ManagedActivationMember, ManagedComponentStorage,

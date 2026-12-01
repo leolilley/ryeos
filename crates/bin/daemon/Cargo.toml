@@ -41,6 +41,7 @@ handoff-test-support = ["ryeos-api/handoff-test-support", "ryeos-app/test-suppor
 # end-to-end tests in `tests/`.
 test-support = [
   "dep:tempfile",
+  "ryeos-api/test-support",
   "ryeos-app/test-support",
   "ryeos-engine/test-support",
   "ryeos-node/test-support",

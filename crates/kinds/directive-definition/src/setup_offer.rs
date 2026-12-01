@@ -40,6 +40,10 @@ pub struct SetupOffer {
     /// bound to any other class the option is absent, with the reason.
     pub host_classes: Vec<String>,
     pub activation: OfferedActivation,
+    /// An offer a test harness plants: its archives may be served from a
+    /// loopback address with a port. A production build refuses it at load.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test_support: bool,
 }
 
 /// The bundle that carries the offered model.
@@ -101,6 +105,10 @@ impl SetupOffer {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        #[cfg(not(feature = "test-support"))]
+        if self.test_support {
+            return Err("is a test-support offer, which a production build refuses".to_string());
+        }
         if self.schema != SETUP_OFFER_SCHEMA {
             return Err(format!(
                 "schema is `{}`; this build reads only `{SETUP_OFFER_SCHEMA}`",
@@ -150,7 +158,7 @@ impl SetupOffer {
             if !ids.insert(archive.id.as_str()) {
                 return Err(format!("archive `{}` is named twice", archive.id));
             }
-            archive_host(&archive.url)
+            self.archive_url_host(&archive.url)
                 .map_err(|error| format!("archive `{}`: {error}", archive.id))?;
             if archive.bytes == 0 {
                 return Err(format!(
@@ -198,13 +206,20 @@ impl SetupOffer {
             .activation
             .archives
             .iter()
-            .filter_map(|archive| archive_host(&archive.url).ok());
+            .filter_map(|archive| self.archive_url_host(&archive.url).ok());
         for host in archive_hosts.chain(self.activation.redirect_hosts.iter().cloned()) {
             if !hosts.contains(&host) {
                 hosts.push(host);
             }
         }
         hosts
+    }
+
+    /// The host of one of this offer's archive URLs. A test-support offer in a
+    /// test-support build may name a loopback address with a port; every
+    /// other rule of [`archive_host`] holds.
+    pub fn archive_url_host(&self, url: &str) -> Result<String, String> {
+        parse_archive_host(url, self.test_support)
     }
 
     /// Whether a node bound to `host_class` may run the offered model.
@@ -305,11 +320,15 @@ impl SetupOffer {
 /// The host of an archive URL: canonical HTTPS, no userinfo, port, query or
 /// fragment, a lowercase host.
 pub fn archive_host(url: &str) -> Result<String, String> {
+    parse_archive_host(url, false)
+}
+
+fn parse_archive_host(url: &str, test_support_offer: bool) -> Result<String, String> {
     let parsed = Url::parse(url).map_err(|error| format!("url does not parse: {error}"))?;
     if parsed.scheme() != "https"
         || !parsed.username().is_empty()
         || parsed.password().is_some()
-        || parsed.port().is_some()
+        || (parsed.port().is_some() && !(test_support_offer && is_loopback_address(&parsed)))
         || parsed.query().is_some()
         || parsed.fragment().is_some()
     {
@@ -324,6 +343,23 @@ pub fn archive_host(url: &str) -> Result<String, String> {
         ));
     }
     Ok(host.to_string())
+}
+
+/// Whether a URL names a loopback address (127.0.0.0/8 or ::1). Only a
+/// test-support build asks.
+#[cfg(feature = "test-support")]
+fn is_loopback_address(parsed: &Url) -> bool {
+    match parsed.host() {
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        _ => false,
+    }
+}
+
+/// A production build names no loopback exception.
+#[cfg(not(feature = "test-support"))]
+fn is_loopback_address(_parsed: &Url) -> bool {
+    false
 }
 
 fn bounded_text(field: &str, value: &str, max: usize) -> Result<(), String> {
@@ -579,6 +615,52 @@ mod tests {
                 .unwrap_err()
                 .contains("archives")
         );
+    }
+
+    fn test_support_offer() -> Value {
+        let mut value = signed_yaml(OFFERS[0].1);
+        value["test_support"] = Value::Bool(true);
+        value["activation"]["archives"][0]["url"] =
+            Value::from("https://127.0.0.1:8443/runtime.tar.gz");
+        value
+    }
+
+    #[cfg(not(feature = "test-support"))]
+    #[test]
+    fn a_production_build_refuses_a_test_support_offer_at_load() {
+        let error = SetupOffer::from_value("fixture", test_support_offer()).unwrap_err();
+        assert!(error.contains("test-support offer"), "{error}");
+        // Without the flag, a loopback port is refused like any port.
+        let mut value = test_support_offer();
+        value["test_support"] = Value::Bool(false);
+        assert!(
+            SetupOffer::from_value("fixture", value)
+                .unwrap_err()
+                .contains("port")
+        );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_test_support_offer_may_name_only_a_loopback_address_with_a_port() {
+        SetupOffer::from_value("fixture", test_support_offer()).expect("loopback offer");
+        for refused in [
+            "http://127.0.0.1:8443/runtime.tar.gz",
+            "https://releases.example.test:8443/runtime.tar.gz",
+            "https://10.0.0.1:8443/runtime.tar.gz",
+            "https://localhost:8443/runtime.tar.gz",
+        ] {
+            let mut value = test_support_offer();
+            value["activation"]["archives"][0]["url"] = Value::from(refused);
+            assert!(
+                SetupOffer::from_value("fixture", value).is_err(),
+                "{refused}"
+            );
+        }
+        // An offer that is not a test-support offer gets no loopback port.
+        let mut value = test_support_offer();
+        value["test_support"] = Value::Bool(false);
+        assert!(SetupOffer::from_value("fixture", value).is_err());
     }
 
     #[test]

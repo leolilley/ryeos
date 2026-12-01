@@ -929,7 +929,7 @@ fn validate_portable_source_url(value: &str) -> anyhow::Result<()> {
         || parsed.password().is_some()
         || parsed.query().is_some()
         || parsed.fragment().is_some()
-        || parsed.port().is_some()
+        || (parsed.port().is_some() && !loopback_test_source(&parsed))
     {
         bail!("managed activation source must be a canonical HTTPS URL");
     }
@@ -940,6 +940,40 @@ fn validate_portable_source_url(value: &str) -> anyhow::Result<()> {
         bail!("managed activation source host is not canonical");
     }
     Ok(())
+}
+
+/// Whether a source URL names a loopback address, which a test-support build
+/// lets carry a port so its harness can serve archives from an ephemeral
+/// loopback listener. Every other rule still holds: HTTPS only, no userinfo,
+/// query or fragment, and the node policy must still admit the host.
+#[cfg(feature = "test-support")]
+fn loopback_test_source(parsed: &url::Url) -> bool {
+    match parsed.host() {
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        _ => false,
+    }
+}
+
+/// A production build admits no source URL with a port.
+#[cfg(not(feature = "test-support"))]
+fn loopback_test_source(_parsed: &url::Url) -> bool {
+    false
+}
+
+/// The fixed loopback TLS material a test-support build trusts for managed
+/// archive downloads, and the server identity its harness serves them with.
+/// The leaf names only 127.0.0.1 and ::1. None of this exists in a production
+/// build.
+#[cfg(feature = "test-support")]
+pub mod loopback_test_tls {
+    /// The root certificate (DER, base64) test-support archive downloads trust
+    /// beside the public roots.
+    pub const ROOT_DER_BASE64: &str = "MIIBljCCATygAwIBAgIUfyK76pJK0p0q/9kl452zws7bAW0wCgYIKoZIzj0EAwIwKTEnMCUGA1UEAwweUnllT1MgbG9vcGJhY2sga25vd24gdGVzdCByb290MB4XDTI2MTIwMTAzNTgwMVoXDTQ2MTEyNjAzNTgwMVowKTEnMCUGA1UEAwweUnllT1MgbG9vcGJhY2sga25vd24gdGVzdCByb290MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQJfOD73W/bqx0ocaSvAPGtKPFSRXuzC1SRKeueFiPo+BguGAavEfHw3aYQIeYp6fr4auOGtwTHF0T29AosT/PKNCMEAwHQYDVR0OBBYEFJqjc/PZYak3XK9+KU5imuSKxc6YMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMCA0gAMEUCIBpkOeJ7Vy2+wHeUs3Ym9wre+ziJ47BMoinlUZwvxi9xAiEAkJdnT6u26a93JhKm9ORFsZLo4GGUjKO/RFhzRrEYFiU=";
+    /// The loopback server certificate (DER, base64), issued by the root above.
+    pub const SERVER_DER_BASE64: &str = "MIIBrTCCAVSgAwIBAgIUcYM0hheURVEm/pncqGKT1YMoFd4wCgYIKoZIzj0EAwIwKTEnMCUGA1UEAwweUnllT1MgbG9vcGJhY2sga25vd24gdGVzdCByb290MB4XDTI2MTIwMTAzNTgwMloXDTQ2MTEyNjAzNTgwMlowKzEpMCcGA1UEAwwgUnllT1MgbG9vcGJhY2sga25vd24gdGVzdCBzZXJ2ZXIwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAR/BBaosN72S7ql2zKvtLxrPPEAP+NWaFtw/hRBrwQ2sazqu3tu2t8iGOMa1xbVii+x1cnsVqmJLvZRUcK6zZaSo1gwVjAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcDATAhBgNVHREEGjAYhwR/AAABhxAAAAAAAAAAAAAAAAAAAAABMAoGCCqGSM49BAMCA0cAMEQCIDvF6/+3yc2Z9gzJjkMC14+00P6SJwcFjRYN34chnby3AiBhPG+voRYaep353hVzXisOJrne4nfpXja+hV59/LsJWQ==";
+    /// The loopback server key (PKCS#8 DER, base64).
+    pub const SERVER_KEY_DER_BASE64: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgabP6tAhh6lnnKaB/DsEE3uT2WEknAChEnHbTO2WzeIuhRANCAAR/BBaosN72S7ql2zKvtLxrPPEAP+NWaFtw/hRBrwQ2sazqu3tu2t8iGOMa1xbVii+x1cnsVqmJLvZRUcK6zZaS";
 }
 
 fn admit_source_url(
@@ -1119,6 +1153,54 @@ fn validate_canonical_ref(label: &str, value: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Source URLs every build refuses, test-support builds included: plain
+    /// HTTP anywhere, an explicit port on any host that is not a loopback
+    /// address, and a loopback name rather than an address.
+    const REFUSED_IN_EVERY_BUILD: [&str; 6] = [
+        "http://releases.example.test/archive.tar.gz",
+        "http://127.0.0.1:8443/archive.tar.gz",
+        "https://releases.example.test:8443/archive.tar.gz",
+        "https://10.0.0.1:8443/archive.tar.gz",
+        "https://localhost:8443/archive.tar.gz",
+        "https://127.0.0.1:8443/archive.tar.gz?token=x",
+    ];
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_test_support_build_admits_a_port_only_on_a_loopback_https_source() {
+        for admitted in [
+            "https://127.0.0.1:8443/archive.tar.gz",
+            "https://127.1.2.3:8443/archive.tar.gz",
+            "https://[::1]:8443/archive.tar.gz",
+            "https://releases.example.test/archive.tar.gz",
+        ] {
+            validate_portable_source_url(admitted)
+                .unwrap_or_else(|error| panic!("{admitted}: {error:#}"));
+        }
+        for refused in REFUSED_IN_EVERY_BUILD {
+            assert!(
+                validate_portable_source_url(refused).is_err(),
+                "{refused} must stay refused in a test-support build"
+            );
+        }
+    }
+
+    #[cfg(not(feature = "test-support"))]
+    #[test]
+    fn a_production_build_refuses_a_port_even_on_a_loopback_source() {
+        for refused in REFUSED_IN_EVERY_BUILD.iter().chain(&[
+            "https://127.0.0.1:8443/archive.tar.gz",
+            "https://[::1]:8443/archive.tar.gz",
+        ]) {
+            assert!(
+                validate_portable_source_url(refused).is_err(),
+                "{refused} must be refused in a production build"
+            );
+        }
+        validate_portable_source_url("https://releases.example.test/archive.tar.gz")
+            .expect("a canonical HTTPS source");
+    }
 
     #[test]
     fn shipped_standard_producer_python_activation_matches_native_authoring_consumer() {

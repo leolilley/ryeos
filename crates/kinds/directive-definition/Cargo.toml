@@ -9,6 +9,11 @@ description = "Directive-kind definition, provider, and launch-preparation domai
 name = "ryeos_directive_definition"
 path = "src/lib.rs"
 
+[features]
+# Admits setup offers a test harness plants, whose archives a loopback server
+# serves. A production build refuses such an offer at load.
+test-support = []
+
 [dependencies]
 anyhow = { workspace = true }
 lillux = { workspace = true }

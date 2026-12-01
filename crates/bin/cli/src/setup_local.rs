@@ -520,7 +520,7 @@ fn check_fetch_hosts(
             reason: reason.clone(),
         })?;
     for archive in &offer.activation.archives {
-        let host = ryeos_directive_definition::archive_host(&archive.url).map_err(|detail| {
+        let host = offer.archive_url_host(&archive.url).map_err(|detail| {
             LocalSetupRefusal::UnnamedFetch {
                 detail: format!("archive `{}`: {detail}", archive.id),
             }
@@ -669,10 +669,47 @@ fn plan_lines(offer: &SetupOffer, data: &PlanData, available: Option<u64>) -> Ve
 /// The pull a confirmed plan makes: the offered name at its exact version,
 /// through the registry the plan named.
 pub(crate) fn pull_parameters(offer: &SetupOffer, registry: &RegistryPin) -> Value {
-    serde_json::json!({
+    #[allow(unused_mut)]
+    let mut parameters = serde_json::json!({
         "source": format!("{}@{}", offer.bundle.name, offer.bundle.version),
         "from": registry.name,
-    })
+    });
+    // A test-support offer pulled from a registry on a loopback address lifts
+    // the pull's refusal of internal hosts, for that pull only. The pull's
+    // every fetch goes to the registry's own origin, so the lift reaches no
+    // other host.
+    #[cfg(feature = "test-support")]
+    if offer.test_support && is_loopback_registry(&registry.url) {
+        parameters["allow_internal"] = Value::Bool(true);
+    }
+    parameters
+}
+
+/// Whether a registry's base URL names a loopback address (127.0.0.0/8 or
+/// ::1). A name such as `localhost` is not an address and does not count.
+#[cfg(feature = "test-support")]
+fn is_loopback_registry(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    let host = match authority.strip_prefix('[') {
+        Some(bracketed) => match bracketed.split_once(']') {
+            Some((host, _)) => host,
+            None => return false,
+        },
+        None => authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host),
+    };
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|address| address.is_loopback())
 }
 
 /// Check a pulled bundle tree against the offer: its manifest must name the
@@ -1996,5 +2033,66 @@ mod tests {
         for (field, changed) in changes {
             assert_ne!(plan_digest(&changed), digest, "{field}");
         }
+    }
+
+    fn loopback_test_offer() -> SetupOffer {
+        let mut offer = offer();
+        offer.test_support = true;
+        offer
+    }
+
+    fn pinned_at(url: &str) -> RegistryPin {
+        RegistryPin {
+            name: "home".to_owned(),
+            url: url.to_owned(),
+            node_fingerprint: "a".repeat(64),
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_test_support_pull_lifts_the_internal_refusal_only_for_a_loopback_registry() {
+        let test_offer = loopback_test_offer();
+        for loopback in [
+            "https://127.0.0.1:9443",
+            "http://127.0.0.1:9443",
+            "https://[::1]:9443",
+        ] {
+            assert_eq!(
+                pull_parameters(&test_offer, &pinned_at(loopback))["allow_internal"],
+                Value::Bool(true),
+                "{loopback}"
+            );
+        }
+        for other in [
+            "https://registry.example.test",
+            "https://10.0.0.1:9443",
+            "https://192.168.1.2",
+            "https://localhost:9443",
+        ] {
+            assert!(
+                pull_parameters(&test_offer, &pinned_at(other))
+                    .get("allow_internal")
+                    .is_none(),
+                "{other}"
+            );
+        }
+        // An ordinary offer never lifts it, even on loopback.
+        assert!(
+            pull_parameters(&offer(), &pinned_at("https://127.0.0.1:9443"))
+                .get("allow_internal")
+                .is_none()
+        );
+    }
+
+    #[cfg(not(feature = "test-support"))]
+    #[test]
+    fn a_production_build_never_lifts_the_internal_refusal_for_setup() {
+        let offer = loopback_test_offer();
+        assert!(
+            pull_parameters(&offer, &pinned_at("https://127.0.0.1:9443"))
+                .get("allow_internal")
+                .is_none()
+        );
     }
 }
