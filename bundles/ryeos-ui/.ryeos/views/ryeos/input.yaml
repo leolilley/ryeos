@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:03:56Z:2a357fc606f3de7e356572935979e46ea2efbe8b989890d1f3f029b5efa10b4b:r68Cmg2AdLiYyvYpcY+yaeeFs+aTE5seE3/wuWEcWIKHCsdlLxbnZWA1sFVfmRSMdosX4gSTHOGP1V3rF2VcCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T07:50:50Z:2a357fc606f3de7e356572935979e46ea2efbe8b989890d1f3f029b5efa10b4b:r68Cmg2AdLiYyvYpcY+yaeeFs+aTE5seE3/wuWEcWIKHCsdlLxbnZWA1sFVfmRSMdosX4gSTHOGP1V3rF2VcCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: input
 version: "1.0.0"
 description: The ryeos-ui chat box - an input buffer that dispatches through the engine route-fold
