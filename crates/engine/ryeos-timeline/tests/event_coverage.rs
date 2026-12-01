@@ -11,7 +11,7 @@ use ryeos_timeline::Definition;
 fn every_registered_event_type_is_declared() {
     let text = std::fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/ryeos-ui/.ai/config/ryeos/ui/timeline/thread.yaml"),
+            .join("../../../bundles/ryeos-ui/.ryeos/config/ryeos/ui/timeline/thread.yaml"),
     )
     .unwrap();
     let definition = Definition::from_yaml(&text).unwrap();

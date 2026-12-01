@@ -31,14 +31,14 @@ def check(caps, where):
 
 class WorkerCapCeilings(unittest.TestCase):
     def test_every_shipped_worker_execution_delegates_tools_only(self):
-        paths = sorted(glob.glob(str(ROOT / "bundles/*/.ai/worker-executions/**/*.yaml"), recursive=True))
+        paths = sorted(glob.glob(str(ROOT / "bundles/*/.ryeos/worker-executions/**/*.yaml"), recursive=True))
         self.assertTrue(paths, "no worker executions found")
         for path in paths:
             config = (load(path) or {}).get("config") or {}
             check(config.get("workload_client_delegation_caps"), path)
 
     def test_every_shipped_profile_ceiling_is_tools_only(self):
-        paths = sorted(glob.glob(str(ROOT / "bundles/.ai/node/init/profiles/*.yaml")))
+        paths = sorted(glob.glob(str(ROOT / "bundles/.ryeos/node/init/profiles/*.yaml")))
         self.assertTrue(paths, "no init profiles found")
         for path in paths:
             execution = ((load(path) or {}).get("policies") or {}).get("execution") or {}

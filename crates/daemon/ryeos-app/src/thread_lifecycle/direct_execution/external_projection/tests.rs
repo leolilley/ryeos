@@ -651,7 +651,7 @@ fn external_direct_source_mount_refuses_any_retained_identity_or_destination_sub
     let records = source_records(&"a".repeat(64));
     for (field, value) in [
         ("authority_id", json!("substituted")),
-        ("destination", json!("/workspace/.ai/tools/test")),
+        ("destination", json!("/workspace/.ryeos/tools/test")),
         ("bytes", json!(4)),
     ] {
         let mut fixture = Fixture::with_source(&records);

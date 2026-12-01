@@ -523,7 +523,7 @@ fn validate_output_path(path: &str) -> anyhow::Result<()> {
     if path.len() > super::MAX_EXTERNAL_CONTENT_PATH_BYTES {
         bail!("workspace output root exceeds the external-content path bound");
     }
-    if path == ".ai" || path.starts_with(".ai/") {
+    if path == ".ryeos" || path.starts_with(".ryeos/") {
         bail!("workspace output root cannot reserve the signed project control tree");
     }
     Ok(())

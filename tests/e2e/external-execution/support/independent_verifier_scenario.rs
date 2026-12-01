@@ -210,18 +210,18 @@ impl IndependentVerifierScenario {
             tool["config"]["args"] = json!(["--scoped-resume-race-probe"]);
         }
         let recipe_path = format!(
-            ".ai/config/{}.yaml",
+            ".ryeos/config/{}.yaml",
             self.expected_producer_recipe_ref
                 .strip_prefix("config:")
                 .context("scenario recipe is not a Config")?
         );
         [
             (
-                ".ai/tools/fixtures/codex-runtime/verify.yaml".to_owned(),
+                ".ryeos/tools/fixtures/codex-runtime/verify.yaml".to_owned(),
                 tool,
             ),
             (
-                ".ai/config/fixtures/codex-runtime/qualification.yaml".to_owned(),
+                ".ryeos/config/fixtures/codex-runtime/qualification.yaml".to_owned(),
                 policy,
             ),
             (recipe_path, recipe),
@@ -311,7 +311,8 @@ pub(crate) mod tests {
         let requirement = intended_requirement();
         let repository = ryeos_engine::test_support::workspace_root();
         let environment_source = std::fs::read_to_string(
-            repository.join("bundles/codex/.ai/config/codex/environments/external-authoring.yaml"),
+            repository
+                .join("bundles/codex/.ryeos/config/codex/environments/external-authoring.yaml"),
         )
         .unwrap();
         let environment_definition: Value = serde_yaml::from_str(&environment_source).unwrap();
@@ -598,12 +599,10 @@ pub(crate) mod tests {
         );
         let key = SigningKey::from_bytes(&[47; 32]);
         let sources = second.signed_sources(&key, "2026-09-29T00:00:00Z").unwrap();
-        assert!(
-            sources.contains_key(
-                ".ai/config/fixtures/codex-runtime/direct-codex-empty-candidate.yaml"
-            )
-        );
-        assert!(!sources.contains_key(".ai/config/fixtures/codex-runtime/direct-codex.yaml"));
+        assert!(sources.contains_key(
+            ".ryeos/config/fixtures/codex-runtime/direct-codex-empty-candidate.yaml"
+        ));
+        assert!(!sources.contains_key(".ryeos/config/fixtures/codex-runtime/direct-codex.yaml"));
         second.expected_producer_recipe_ref = "config:fixtures/../escape".into();
         assert!(second.signed_sources(&key, "2026-09-29T00:00:00Z").is_err());
     }

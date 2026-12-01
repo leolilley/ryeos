@@ -2489,7 +2489,7 @@ mod authority_tests {
         value["verified_subject"]["shadowed"] = json!([{
             "label": "bundle:core",
             "space": serde_json::to_value(ItemSpace::Bundle).unwrap(),
-            "path": "/bundles/core/.ai/tools/ryeos/core/evaluate/unchecked.py",
+            "path": "/bundles/core/.ryeos/tools/ryeos/core/evaluate/unchecked.py",
         }]);
         let shadowing: SealedRootExecutionRequest = serde_json::from_value(value).unwrap();
         assert!(shadowing.admitted_subject_shadows_bundle_item());

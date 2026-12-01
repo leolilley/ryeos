@@ -2403,7 +2403,7 @@ mod persistent_placement_credential_tests {
     fn fixture() -> (tempfile::TempDir, InstalledExternalExecutionBinding) {
         let root = tempfile::tempdir().unwrap();
         let identity = ryeos_node_runtime::identity::NodeIdentity::create(
-            &root.path().join(".ai/node/identity/private_key.pem"),
+            &root.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let key = lillux::vault::VaultSecretKey::generate();

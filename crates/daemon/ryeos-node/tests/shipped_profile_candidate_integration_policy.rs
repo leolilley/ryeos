@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use ryeos_node_runtime::node_policy::sections::candidate_integration::CandidateIntegrationPolicy;
 
 fn profiles_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../bundles/.ai/node/init/profiles")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../bundles/.ryeos/node/init/profiles")
 }
 
 #[test]

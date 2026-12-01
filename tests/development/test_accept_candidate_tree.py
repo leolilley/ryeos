@@ -11,7 +11,7 @@ import yaml
 
 TOOL = (
     Path(__file__).resolve().parents[2]
-    / "bundles/core/.ai/tools/ryeos/core/integrate/accept-candidate-tree.py"
+    / "bundles/core/.ryeos/tools/ryeos/core/integrate/accept-candidate-tree.py"
 )
 
 

@@ -13708,7 +13708,7 @@ mod integration_admission_tests {
 
     fn live_kinds() -> KindRegistry {
         KindRegistry::load_base(
-            &[ryeos_engine::test_support::core_bundle_root().join(".ai/node/engine/kinds")],
+            &[ryeos_engine::test_support::core_bundle_root().join(".ryeos/node/engine/kinds")],
             &ryeos_engine::test_support::live_trust_store(),
         )
         .expect("load the core kind registry")
@@ -13732,7 +13732,7 @@ mod integration_admission_tests {
         let (kind, _) = kinds
             .kind_in_directory("tools")
             .expect("a core kind owns the tools directory");
-        let refusal = integration_path_refusal(".ai/tools/p/integrate.py", &kinds)
+        let refusal = integration_path_refusal(".ryeos/tools/p/integrate.py", &kinds)
             .expect("an item path is refused");
         assert_eq!(refusal["reason"], json!("item_root"));
         assert_eq!(refusal["kind"], json!(kind));
@@ -13741,7 +13741,7 @@ mod integration_admission_tests {
     #[test]
     fn an_item_path_no_kind_owns_and_the_item_root_itself_are_refused_with_no_kind() {
         let kinds = KindRegistry::empty();
-        for path in [".ai/revisions/r/1.yaml", ".ai"] {
+        for path in [".ryeos/revisions/r/1.yaml", ".ryeos"] {
             let refusal = integration_path_refusal(path, &kinds)
                 .unwrap_or_else(|| panic!("{path} is refused"));
             assert_eq!(refusal["reason"], json!("item_root"), "{path}");
