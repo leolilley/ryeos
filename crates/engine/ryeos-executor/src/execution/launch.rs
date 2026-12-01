@@ -12814,27 +12814,22 @@ async fn launch_follow_child_with_claim(
 
     // Cancellation tombstones are checked after claiming, so admission and an
     // ancestor cancel cannot race into a spawn. Finalize this never-launched row
-    // and wake its own follow chain immediately.
+    // with the cause the durable facts give — a halt of its cohort by the
+    // shared spend budget, or an ancestor cancel — and wake its own follow
+    // chain immediately. A halt that tombstoned this row while this launch held
+    // its claim left the row to this launcher.
     if state
         .state_store
         .launch_window_is_cancelled(&thread.chain_root_id)?
     {
         let chain_root = thread.chain_root_id.clone();
-        let cancelled = state.threads.finalize_thread_owned(
-            &ryeos_app::thread_lifecycle::ThreadFinalizeParams {
-                thread_id: thread.thread_id.clone(),
-                status: "cancelled".into(),
-                outcome_code: Some("cancelled".into()),
-                result: None,
-                error: Some(json!({"reason":"ancestor_cancelled_before_launch"})),
-                metadata: None,
-                artifacts: Vec::new(),
-                final_cost: None,
-                summary_json: None,
-            },
+        let cause = ryeos_app::cascade::tombstone_cause(&state, &thread)?;
+        ryeos_app::cascade::finalize_tombstoned_launch(
+            &state,
+            &thread.thread_id,
             &launch_owner,
-        );
-        cancelled?;
+            cause,
+        )?;
         state.state_store.discard_window_member(&chain_root)?;
         kick_launch_window_after_discard(&state);
         kick_follow_resume_if_ready(&state, &chain_root);
@@ -12986,82 +12981,6 @@ pub(crate) fn launch_admitted_window_member(state: &AppState, child_thread_id: &
     }
 }
 
-/// The thread at which a chain has settled for good: walk `continued` links
-/// to the tip and return it when it is a HARD terminal. `continued` itself
-/// never counts — the chain lives on in its successor — and a `continued` tip
-/// with no recorded successor is a handoff in flight, not an end.
-fn chain_hard_terminal_tip(
-    state: &AppState,
-    chain_root_id: &str,
-) -> anyhow::Result<Option<ryeos_app::state_store::ThreadDetail>> {
-    use ryeos_state::objects::ThreadStatus;
-    let mut cursor = chain_root_id.to_string();
-    for _ in 0..1024 {
-        let Some(t) = state.state_store.get_thread(&cursor)? else {
-            return Ok(None);
-        };
-        if t.status == ThreadStatus::Continued.as_str() {
-            match t.successor_thread_id {
-                Some(next) => {
-                    cursor = next;
-                    continue;
-                }
-                None => return Ok(None),
-            }
-        }
-        let terminal = ThreadStatus::from_str_lossy(&t.status).is_some_and(|s| s.is_terminal());
-        return Ok(terminal.then_some(t));
-    }
-    Ok(None)
-}
-
-/// Runtime failure code of a provider-attempt reservation refused by the
-/// shared daemon spend ledger.
-const SHARED_BUDGET_REFUSAL_CODE: &str = "budget_exceeded";
-
-/// Whether a settled chain tip failed because the execution budget its cohort
-/// shares refused its provider-attempt reservation. The tip's signed terminal
-/// record must carry the typed runtime failure naming the tip with the ledger
-/// refusal code, and the ledger must record the refusal against the execution
-/// budget. A member stopped by its own directive budget, or by its runtime's
-/// local spend check, never matches.
-fn tip_refused_by_shared_budget(
-    state: &AppState,
-    tip: &ryeos_app::state_store::ThreadDetail,
-) -> anyhow::Result<bool> {
-    if tip.status != ryeos_state::objects::ThreadStatus::Failed.as_str() {
-        return Ok(false);
-    }
-    let Some(record) = state.state_store.get_thread_result_authoritative(
-        &tip.chain_root_id,
-        &tip.thread_id,
-        &tip.status,
-    )?
-    else {
-        return Ok(false);
-    };
-    let Some(error) = record.error else {
-        return Ok(false);
-    };
-    let Ok(failure) = serde_json::from_value::<ryeos_runtime::RuntimeFailure>(error) else {
-        return Ok(false);
-    };
-    if failure.validate().is_err()
-        || failure.diagnostic_locator.thread_id != tip.thread_id
-        || failure.code != SHARED_BUDGET_REFUSAL_CODE
-    {
-        return Ok(false);
-    }
-    // The runtime's code says a ledger refused the reservation, not which
-    // budget did. The ledger records that: only a refusal by the execution
-    // budget, which every sibling of the cohort draws from, halts the window.
-    // A refusal by the member's own narrower directive budget does not.
-    let Some(accounting) = state.accounting.as_ref() else {
-        return Ok(false);
-    };
-    accounting.thread_refused_by_execution_budget(&tip.thread_id)
-}
-
 /// Release the window row of a member whose chain settled at `tip`. A member
 /// refused by the shared spend budget halts its window in the same store step
 /// (see `launch_window_release_halting`); any other member is a plain
@@ -13073,7 +12992,7 @@ fn release_settled_window_member(
     tip: &ryeos_app::state_store::ThreadDetail,
     now_ms: i64,
 ) -> anyhow::Result<ryeos_app::runtime_db::LaunchWindowHalt> {
-    if tip_refused_by_shared_budget(state, tip)? {
+    if ryeos_app::cascade::tip_refused_by_shared_budget(state, tip)? {
         return state.state_store.launch_window_release_halting(
             chain_root_id,
             global_live_fanout_limit(),
@@ -13092,6 +13011,10 @@ fn release_settled_window_member(
 
 /// Settle the members a halting release tombstoned and wake the following
 /// parent once its whole cohort is terminal. Running siblings are untouched.
+/// The halt is already durable, so a crash before this runs, or an error from
+/// it, strands nothing: the startup and periodic tombstoned-member repair
+/// (`ryeos_app::cascade::repair_cancelled_window_members`) settles the same
+/// members with the budget-exhausted cause it reads back from the ledger.
 fn settle_halted_window_members(
     state: &AppState,
     halted_by: &str,
@@ -13105,11 +13028,35 @@ fn settle_halted_window_members(
         cancelled = cancelled.len(),
         "shared spend budget refused a launch-window member — halting its window",
     );
+    // The halt is durable and its members are still `created`: a crash here
+    // leaves exactly the tombstoned, unsettled members recovery must settle.
+    #[cfg(feature = "crash-qualification-test-support")]
+    reach_launch_window_halt_crash_cut();
     let settled = ryeos_app::cascade::settle_budget_halted_members(state, cancelled)?;
     for chain_root_id in &settled {
         kick_follow_resume_if_ready(state, chain_root_id);
     }
     Ok(())
+}
+
+/// Park the settling thread forever at the halted-but-unsettled boundary when
+/// the qualification environment selects it, after announcing it on stderr.
+/// The harness SIGKILLs the daemon there, so the halted members are never
+/// settled by the release that halted them.
+#[cfg(feature = "crash-qualification-test-support")]
+fn reach_launch_window_halt_crash_cut() {
+    const BOUNDARY: &str = "halted_unsettled";
+    let selected = std::env::var_os(ryeos_app::env_contract::LAUNCH_WINDOW_HALT_TEST_CUT_ENV);
+    if selected.as_deref() != Some(OsStr::new(BOUNDARY)) {
+        return;
+    }
+    eprintln!(
+        "{}launch_window_halt:{BOUNDARY}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    loop {
+        std::thread::park();
+    }
 }
 
 /// Release a launch-window slot when a member CHAIN reaches a hard terminal
@@ -13126,7 +13073,7 @@ pub fn kick_launch_window_for_terminal(state: &AppState, chain_root_id: &str) {
             return;
         }
     }
-    let tip = match chain_hard_terminal_tip(state, chain_root_id) {
+    let tip = match ryeos_app::cascade::chain_hard_terminal_tip(state, chain_root_id) {
         Ok(Some(tip)) => tip,
         Ok(None) => return,
         Err(e) => {
@@ -13193,7 +13140,7 @@ pub fn sweep_launch_windows(state: &AppState) {
     match state.state_store.launch_window_launched_members() {
         Ok(members) => {
             for chain in members {
-                let terminal = chain_hard_terminal_tip(state, &chain);
+                let terminal = ryeos_app::cascade::chain_hard_terminal_tip(state, &chain);
                 match terminal {
                     Ok(Some(tip)) => {
                         match release_settled_window_member(state, &chain, &tip, now_ms) {
@@ -13252,7 +13199,7 @@ pub fn prepare_launch_window_recovery(
     let mut outcomes = Vec::new();
 
     for chain_root_id in state.state_store.launch_window_launched_members()? {
-        let Some(tip) = chain_hard_terminal_tip(state, &chain_root_id)? else {
+        let Some(tip) = ryeos_app::cascade::chain_hard_terminal_tip(state, &chain_root_id)? else {
             continue;
         };
         let release = release_settled_window_member(state, &chain_root_id, &tip, now_ms)?;

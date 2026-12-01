@@ -2636,22 +2636,82 @@ async fn wait_for_fanout_children(
     }
 }
 
-/// Six children share a $1 limit that holds one worst-case reservation
-/// ($0.72768), launched through a window of width 2. While the first launched
-/// child holds the only reservation, its launched sibling is refused by the
-/// shared ledger. That refusal halts the cohort: the four members still
-/// waiting for a window slot are never launched — each ends `cancelled` with
-/// outcome `budget_exhausted` and no provider contact — while the running
-/// child is left to finish. The parent graph resumes exactly once, with the
-/// halted members counted in its fan-out receipt.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_fan_out_at_its_limit_stops_launching() {
-    const LIMIT_NANOS: i64 = 1_000_000_000;
-    const CHILDREN: usize = 6;
-    const WIDTH: u32 = 2;
+/// Wait until the fan-out graph has resumed exactly once from its follow
+/// (one `continued` segment and one settled successor) and return its one
+/// fan-out receipt.
+async fn fanout_receipt_after_one_resume(h: &mut DaemonHarness) -> serde_json::Value {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let graph_threads = loop {
+        let graph_threads = fanout_graph_threads(h).await;
+        let resumed = graph_threads
+            .iter()
+            .filter(|t| t.status != "continued")
+            .all(|t| is_terminal_status(&t.status));
+        if graph_threads.len() >= 2 && resumed {
+            break graph_threads;
+        }
+        if std::time::Instant::now() >= deadline {
+            let stderr = h.drain_stderr_nonblocking().await;
+            panic!("the graph never resumed: {graph_threads:#?}\n--- daemon stderr ---\n{stderr}");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    };
+    assert_eq!(
+        graph_threads.len(),
+        2,
+        "the graph resumes exactly once: {graph_threads:#?}"
+    );
+    assert_eq!(
+        graph_threads
+            .iter()
+            .filter(|t| t.status == "continued")
+            .count(),
+        1,
+        "{graph_threads:#?}"
+    );
+    let mut fan_receipts = Vec::new();
+    for thread in &graph_threads {
+        let (status, body) = h
+            .post_execute(
+                "service:threads/receipts",
+                ".",
+                serde_json::json!({ "thread_id": thread.thread_id }),
+            )
+            .await
+            .expect("receipts service reachable");
+        assert_eq!(status, reqwest::StatusCode::OK, "receipts: {body:#}");
+        let receipts = body
+            .pointer("/result/receipts")
+            .and_then(|r| r.as_array())
+            .cloned()
+            .unwrap_or_default();
+        fan_receipts.extend(
+            receipts
+                .into_iter()
+                .filter(|r| r.get("node").and_then(|n| n.as_str()) == Some("fan"))
+                .filter_map(|r| r.get("fanout").cloned()),
+        );
+    }
+    assert_eq!(
+        fan_receipts.len(),
+        1,
+        "one fan-out receipt: {fan_receipts:#?}"
+    );
+    fan_receipts.remove(0)
+}
 
+/// Start a daemon on the hard-budget mock provider, whose answers are held
+/// until the test releases them, and launch a fan-out of `children` sharing a
+/// $1 limit that holds one worst-case reservation ($0.72768) through a launch
+/// window of `width`. `tweak` adjusts the daemon command. Returns the
+/// harness, the mock and the project directory.
+async fn launch_fanout_at_limit(
+    children: usize,
+    width: u32,
+    tweak: impl FnOnce(&mut tokio::process::Command),
+) -> (DaemonHarness, MockProvider, tempfile::TempDir) {
     let mock = MockProvider::start_blocked(
-        (0..CHILDREN + 1)
+        (0..children + 1)
             .map(|index| MockResponse::Text(format!("child answer {index}")))
             .collect(),
     )
@@ -2673,6 +2733,7 @@ async fn a_fan_out_at_its_limit_stops_launching() {
             "RUST_LOG",
             std::env::var("RUST_LOG").unwrap_or_else(|_| "info,ryeosd=debug".into()),
         );
+        tweak(cmd);
     })
     .await
     .expect("start daemon with hard-budget mock provider");
@@ -2686,13 +2747,13 @@ async fn a_fan_out_at_its_limit_stops_launching() {
         "fanout_root",
         "fanout_child",
         Some("1"),
-        WIDTH,
+        width,
         &[],
         &fixture.publisher,
     )
     .expect("plant fan-out graph");
 
-    let items: Vec<String> = (0..CHILDREN).map(|index| format!("item-{index}")).collect();
+    let items: Vec<String> = (0..children).map(|index| format!("item-{index}")).collect();
     let post_fut = h.post_execute(
         "graph:fanout_root",
         project.path().to_str().unwrap(),
@@ -2708,6 +2769,24 @@ async fn a_fan_out_at_its_limit_stops_launching() {
             }
         };
     assert_eq!(status, reqwest::StatusCode::OK, "body={body:#}");
+    (h, mock, project)
+}
+
+/// Six children share a $1 limit that holds one worst-case reservation
+/// ($0.72768), launched through a window of width 2. While the first launched
+/// child holds the only reservation, its launched sibling is refused by the
+/// shared ledger. That refusal halts the cohort: the four members still
+/// waiting for a window slot are never launched — each ends `cancelled` with
+/// outcome `budget_exhausted` and no provider contact — while the running
+/// child is left to finish. The parent graph resumes exactly once, with the
+/// halted members counted in its fan-out receipt.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fan_out_at_its_limit_stops_launching() {
+    const LIMIT_NANOS: i64 = 1_000_000_000;
+    const CHILDREN: usize = 6;
+    const WIDTH: u32 = 2;
+
+    let (mut h, mock, project) = launch_fanout_at_limit(CHILDREN, WIDTH, |_| {}).await;
 
     // While the first launched child holds the only reservation, every other
     // member settles: the refused sibling and the four halted members.
@@ -2835,72 +2914,126 @@ async fn a_fan_out_at_its_limit_stops_launching() {
 
     // The parent graph resumes exactly once, and its fan-out receipt counts
     // the halted members apart from the other failures.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    let graph_threads = loop {
-        let graph_threads = fanout_graph_threads(&h).await;
-        let resumed = graph_threads
-            .iter()
-            .filter(|t| t.status != "continued")
-            .all(|t| is_terminal_status(&t.status));
-        if graph_threads.len() >= 2 && resumed {
-            break graph_threads;
-        }
-        if std::time::Instant::now() >= deadline {
-            let stderr = h.drain_stderr_nonblocking().await;
-            panic!("the graph never resumed: {graph_threads:#?}\n--- daemon stderr ---\n{stderr}");
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    };
+    let fan_receipt = fanout_receipt_after_one_resume(&mut h).await;
     assert_eq!(
-        graph_threads.len(),
-        2,
-        "the graph resumes exactly once: {graph_threads:#?}"
+        fan_receipt["budget_exhausted"],
+        serde_json::json!(CHILDREN - WIDTH as usize),
+        "{fan_receipt:#?}"
     );
     assert_eq!(
-        graph_threads
-            .iter()
-            .filter(|t| t.status == "continued")
-            .count(),
-        1,
-        "{graph_threads:#?}"
+        fan_receipt["failed"],
+        serde_json::json!(CHILDREN - 1),
+        "{fan_receipt:#?}"
     );
-    let mut fan_receipts = Vec::new();
-    for thread in &graph_threads {
-        let (status, body) = h
-            .post_execute(
-                "service:threads/receipts",
-                ".",
-                serde_json::json!({ "thread_id": thread.thread_id }),
-            )
+
+    drop(project);
+    drop(mock);
+}
+
+/// The fan-out at its shared limit, with the daemon killed after the refusal
+/// halted the cohort's window but before the halted members were settled. The
+/// halt is durable, so the four tombstoned members are still `created` when the
+/// daemon dies. On restart, recovery reads the cause back — a sibling refused
+/// by the shared execution budget, no stop in the members' lineage — and
+/// settles each as `cancelled` with outcome `budget_exhausted`, never with the
+/// ancestor-cancel outcome. The join completes: the graph resumes exactly once
+/// and its fan-out receipt counts the four halted members.
+///
+/// Needs a daemon built with `crash-qualification-test-support`.
+#[cfg(feature = "crash-qualification-test-support")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fan_out_halted_before_its_members_settle_settles_them_after_a_restart() {
+    const CHILDREN: usize = 6;
+    const WIDTH: u32 = 2;
+    const CUT: &str = "halted_unsettled";
+
+    let (mut h, mock, project) = launch_fanout_at_limit(CHILDREN, WIDTH, |cmd| {
+        cmd.env(
+            ryeos_app::env_contract::LAUNCH_WINDOW_HALT_TEST_CUT_ENV,
+            CUT,
+        );
+    })
+    .await;
+
+    // The refusal halts the window and the daemon parks before settling.
+    let marker = format!(
+        "{}launch_window_halt:{CUT}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        let stderr = h.drain_stderr_nonblocking().await;
+        if stderr.lines().any(|line| line == marker) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the daemon never reached the launch-window halt cut; stderr:\n{stderr}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let before = fanout_children(&h).await;
+    let unsettled: Vec<String> = before
+        .iter()
+        .filter(|t| t.status == "created")
+        .map(|t| t.thread_id.clone())
+        .collect();
+    assert_eq!(
+        unsettled.len(),
+        CHILDREN - WIDTH as usize,
+        "the halted members are tombstoned but not settled at the cut: {before:#?}"
+    );
+
+    h.kill_daemon().await.expect("kill the daemon at the cut");
+    h.respawn_with(|cmd| {
+        cmd.env(
+            "RUST_LOG",
+            std::env::var("RUST_LOG").unwrap_or_else(|_| "info,ryeosd=debug".into()),
+        );
+    })
+    .await
+    .expect("restart the daemon without the cut");
+    mock.release_responses();
+
+    let listed = wait_for_fanout_children(&mut h, CHILDREN, "children never settled", |listed| {
+        listed.iter().all(|t| is_terminal_status(&t.status))
+    })
+    .await;
+    let (attempts, _accounts) = read_fanout_ledger(&h);
+    let attempted: std::collections::BTreeSet<&str> =
+        attempts.iter().map(|a| a.thread_id.as_str()).collect();
+    for thread_id in &unsettled {
+        assert!(
+            !attempted.contains(thread_id.as_str()),
+            "a halted member reached the ledger: {thread_id}; {attempts:#?}"
+        );
+        let member = listed
+            .iter()
+            .find(|t| &t.thread_id == thread_id)
+            .expect("halted member listed");
+        assert_eq!(member.status, "cancelled", "{listed:#?}");
+        let record = h
+            .get_thread(thread_id)
             .await
-            .expect("receipts service reachable");
-        assert_eq!(status, reqwest::StatusCode::OK, "receipts: {body:#}");
-        let receipts = body
-            .pointer("/result/receipts")
-            .and_then(|r| r.as_array())
-            .cloned()
-            .unwrap_or_default();
-        fan_receipts.extend(
-            receipts
-                .into_iter()
-                .filter(|r| r.get("node").and_then(|n| n.as_str()) == Some("fan"))
-                .filter_map(|r| r.get("fanout").cloned()),
+            .expect("get_thread")
+            .expect("thread exists");
+        assert_eq!(
+            record.pointer("/result/outcome_code"),
+            Some(&serde_json::json!("budget_exhausted")),
+            "recovery settles a halted member as budget exhausted: {record:#}"
+        );
+        assert_eq!(
+            record.pointer("/result/error/code"),
+            Some(&serde_json::json!("budget_exhausted")),
+            "recovery records the typed budget_exhausted failure: {record:#}"
         );
     }
+
+    let fan_receipt = fanout_receipt_after_one_resume(&mut h).await;
     assert_eq!(
-        fan_receipts.len(),
-        1,
-        "one fan-out receipt: {fan_receipts:#?}"
-    );
-    assert_eq!(
-        fan_receipts[0]["budget_exhausted"],
+        fan_receipt["budget_exhausted"],
         serde_json::json!(CHILDREN - WIDTH as usize),
-        "{fan_receipts:#?}"
-    );
-    assert_eq!(
-        fan_receipts[0]["failed"],
-        serde_json::json!(CHILDREN - 1),
-        "{fan_receipts:#?}"
+        "{fan_receipt:#?}"
     );
 
     drop(project);
