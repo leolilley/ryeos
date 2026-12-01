@@ -10,7 +10,7 @@ from unittest import mock
 
 MODULE_PATH = (
     Path(__file__).resolve().parents[1]
-    / ".ai"
+    / ".ryeos"
     / "tools"
     / "central-auth"
     / "lib"
@@ -34,7 +34,7 @@ class CentralAuthTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.app_root = Path(self.tmp.name) / "app-root"
-        self.realm_dir = self.app_root / ".ai" / "state" / "bundle-state" / "central-auth" / "tv"
+        self.realm_dir = self.app_root / ".ryeos" / "state" / "bundle-state" / "central-auth" / "tv"
         self.env = mock.patch.dict(
             os.environ,
             {"RYEOSD_BUNDLE_STATE_HOME": str(self.realm_dir), "RYEOS_APP_ROOT": str(self.app_root)},
@@ -226,7 +226,7 @@ class CentralAuthTest(unittest.TestCase):
             with self.assertRaises(auth.AuthError) as ctx:
                 auth.command_gc(self.base)
         self.assertEqual(ctx.exception.code, "state_home_unavailable")
-        self.assertFalse((self.app_root / ".ai" / "state" / "central-auth").exists())
+        self.assertFalse((self.app_root / ".ryeos" / "state" / "central-auth").exists())
 
     def test_realm_must_match_mounted_namespace(self):
         with self.assertRaises(auth.AuthError) as ctx:

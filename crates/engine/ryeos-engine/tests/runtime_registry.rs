@@ -49,7 +49,7 @@ fn tempdir() -> PathBuf {
 }
 
 fn write_signed_runtime(bundle_root: &Path, name: &str, body: &str) {
-    let runtimes_dir = bundle_root.join(".ai").join("runtimes");
+    let runtimes_dir = bundle_root.join(".ryeos").join("runtimes");
     fs::create_dir_all(&runtimes_dir).unwrap();
     let signed = lillux::signature::sign_content(body, &signing_key(), "#", None);
     fs::write(runtimes_dir.join(format!("{name}.yaml")), signed).unwrap();
@@ -67,7 +67,7 @@ fn with_empty_launch_contract(body: &str, serves: &str) -> String {
 /// `RuntimeServesKindNoExecution` cross-checks (ε.2) accept the
 /// fixture runtime YAMLs that all serve `directive`.
 fn directive_kind_registry(bundle_root: &Path) -> KindRegistry {
-    let kinds_dir = bundle_root.join(".ai/node/engine/kinds/directive");
+    let kinds_dir = bundle_root.join(".ryeos/node/engine/kinds/directive");
     fs::create_dir_all(&kinds_dir).unwrap();
     let schema_body = r##"category: "engine/kinds/directive"
 version: "1.0.0"
@@ -101,7 +101,7 @@ metadata:
 "##;
     let signed = lillux::signature::sign_content(schema_body, &signing_key(), "#", None);
     fs::write(kinds_dir.join("directive.kind-schema.yaml"), signed).unwrap();
-    let kinds_search = bundle_root.join(".ai/node/engine/kinds");
+    let kinds_search = bundle_root.join(".ryeos/node/engine/kinds");
     KindRegistry::load_base(&[kinds_search], &trust_store()).unwrap()
 }
 
@@ -444,7 +444,7 @@ abi_version: v3
 
 #[test]
 fn registry_empty_when_no_bundles_have_runtimes() {
-    let bundle = tempdir(); // no .ai/runtimes/ subdir
+    let bundle = tempdir(); // no .ryeos/runtimes/ subdir
     let registry = RuntimeRegistry::build_from_bundles(
         &[(bundle.clone(), TrustClass::TrustedBundle)],
         &trust_store(),
@@ -632,7 +632,7 @@ fn registry_tampered_yaml_aborts_build() {
     write_signed_runtime(&bundle, "default", MINIMAL_RUNTIME_YAML);
 
     // Mutate one byte in the body without re-signing.
-    let path = bundle.join(".ai/runtimes/default.yaml");
+    let path = bundle.join(".ryeos/runtimes/default.yaml");
     let content = fs::read_to_string(&path).unwrap();
     // Append a comment line so the signed content hash no longer matches.
     let tampered = format!("{content}# tampered\n");
@@ -663,7 +663,7 @@ fn runtime_serves_kind_uses_schema_declared_protocol() {
 
     // Write a kind schema whose protocol is intentionally not a built-in
     // runtime descriptor. Registry construction must not rewrite that choice.
-    let kinds_dir = bundle.join(".ai/node/engine/kinds/fake_kind");
+    let kinds_dir = bundle.join(".ryeos/node/engine/kinds/fake_kind");
     fs::create_dir_all(&kinds_dir).unwrap();
     let schema_body = r##"category: "engine/kinds/fake_kind"
 version: "1.0.0"
@@ -708,7 +708,7 @@ metadata:
         verifying_key: vk,
         label: None,
     }]);
-    let kinds_search = bundle.join(".ai/node/engine/kinds");
+    let kinds_search = bundle.join(".ryeos/node/engine/kinds");
     let kinds = KindRegistry::load_base(&[kinds_search], &kinds_ts).unwrap();
 
     // Write a runtime YAML that serves "fake_kind".
@@ -747,7 +747,7 @@ fn runtime_serves_kind_without_execution_fails() {
     let bundle = tempdir();
 
     // Write a kind schema for "no_exec_kind" with no execution block.
-    let kinds_dir = bundle.join(".ai/node/engine/kinds/no_exec_kind");
+    let kinds_dir = bundle.join(".ryeos/node/engine/kinds/no_exec_kind");
     fs::create_dir_all(&kinds_dir).unwrap();
     let schema_body = r##"category: "engine/kinds/no_exec_kind"
 version: "1.0.0"
@@ -779,7 +779,7 @@ metadata:
         verifying_key: vk,
         label: None,
     }]);
-    let kinds_search = bundle.join(".ai/node/engine/kinds");
+    let kinds_search = bundle.join(".ryeos/node/engine/kinds");
     let kinds = KindRegistry::load_base(&[kinds_search], &kinds_ts).unwrap();
 
     write_signed_runtime(

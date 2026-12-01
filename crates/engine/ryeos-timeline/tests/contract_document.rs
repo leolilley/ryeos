@@ -15,7 +15,7 @@ use serde_json::Value;
 fn read(relative: &str) -> String {
     std::fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/ryeos-ui/.ai/knowledge/ryeos/ui")
+            .join("../../../bundles/ryeos-ui/.ryeos/knowledge/ryeos/ui")
             .join(relative),
     )
     .unwrap_or_else(|error| panic!("{relative} is part of the repository: {error}"))

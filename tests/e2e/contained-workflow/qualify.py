@@ -17,8 +17,8 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[3]
-TOOL = ROOT / ".ai/tools/ryeos/development/hosted-oci-runtime/verify.py"
-CONFIG = ROOT / ".ai/config/development/ryeos/hosted-oci-runtime.yaml"
+TOOL = ROOT / ".ryeos/tools/ryeos/development/hosted-oci-runtime/verify.py"
+CONFIG = ROOT / ".ryeos/config/development/ryeos/hosted-oci-runtime.yaml"
 MAX_BYTES = 262144
 
 

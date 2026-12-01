@@ -75,7 +75,7 @@ class ContainedWorkflowPackagingTests(unittest.TestCase):
         self.assertNotIn("provision_host_delegation", host_runtime)
 
     def test_signed_profile_requires_scopes_and_enforcement(self):
-        profile = (ROOT / "bundles/.ai/node/init/profiles/contained-workflow.yaml").read_text()
+        profile = (ROOT / "bundles/.ryeos/node/init/profiles/contained-workflow.yaml").read_text()
         self.assertTrue(profile.startswith("# ryeos:signed:"))
         self.assertRegex(profile, r"(?m)process_scopes:\n(?:[^\n]*\n){0,5}[^\S\n]+mode: required")
         self.assertRegex(profile, r"(?m)^\s+mode: enforce$")

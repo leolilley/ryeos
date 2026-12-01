@@ -731,7 +731,7 @@ mod tests {
         };
         let file_hash = cas.store_object(&file.to_value()).unwrap();
         let tree = ProjectTree {
-            files: BTreeMap::from([(".ai/tools/example.yaml".to_owned(), file_hash.clone())]),
+            files: BTreeMap::from([(".ryeos/tools/example.yaml".to_owned(), file_hash.clone())]),
         };
         let tree_hash = cas.store_object(&tree.to_value()).unwrap();
         let policy = ProjectSnapshotPolicy::from_matcher(
@@ -779,7 +779,7 @@ mod tests {
             fixture.policy_hash
         );
         assert_eq!(
-            closure.tree().files()[".ai/tools/example.yaml"].blob_hash,
+            closure.tree().files()[".ryeos/tools/example.yaml"].blob_hash,
             fixture.blob_hash
         );
     }
@@ -816,7 +816,7 @@ mod tests {
         assert!(VerifiedProjectSnapshotClosure::load(&fixture.cas, &missing_policy_hash).is_err());
 
         let tree = ProjectTree {
-            files: BTreeMap::from([(".ai/tools/missing.yaml".to_owned(), missing_hash.clone())]),
+            files: BTreeMap::from([(".ryeos/tools/missing.yaml".to_owned(), missing_hash.clone())]),
         };
         let tree_hash = fixture.cas.store_object(&tree.to_value()).unwrap();
         assert!(
@@ -835,7 +835,7 @@ mod tests {
             .unwrap();
         let tree = ProjectTree {
             files: BTreeMap::from([(
-                ".ai/tools/missing-blob.yaml".to_owned(),
+                ".ryeos/tools/missing-blob.yaml".to_owned(),
                 missing_blob_file_hash,
             )]),
         };
@@ -935,12 +935,12 @@ mod tests {
             std::process::id(),
             rand::random::<u64>()
         ));
-        std::fs::create_dir_all(root.join(".ai/tools")).unwrap();
+        std::fs::create_dir_all(root.join(".ryeos/tools")).unwrap();
         let contents = b"name: example\n";
-        std::fs::write(root.join(".ai/tools/example.yaml"), contents).unwrap();
+        std::fs::write(root.join(".ryeos/tools/example.yaml"), contents).unwrap();
         let pinned = lillux::PinnedDirectory::open(&root).unwrap().unwrap();
         let expected_tree = Arc::new(BTreeMap::from([(
-            ".ai/tools/example.yaml".to_owned(),
+            ".ryeos/tools/example.yaml".to_owned(),
             ProjectFile {
                 blob_hash: lillux::sha256_hex(contents),
                 size: contents.len() as u64,
@@ -967,14 +967,14 @@ mod tests {
     fn child_mutation_invalidates_pinned_materialization() {
         let (root, materialization) = fixture();
         assert!(materialization.ensure_path_binding().is_ok());
-        std::fs::write(root.join(".ai/tools/example.yaml"), b"name: changed\n").unwrap();
+        std::fs::write(root.join(".ryeos/tools/example.yaml"), b"name: changed\n").unwrap();
         assert!(materialization.ensure_path_binding().is_err());
     }
 
     #[test]
     fn child_addition_invalidates_pinned_materialization() {
         let (root, materialization) = fixture();
-        std::fs::write(root.join(".ai/tools/shadow.yaml"), b"name: shadow\n").unwrap();
+        std::fs::write(root.join(".ryeos/tools/shadow.yaml"), b"name: shadow\n").unwrap();
         assert!(materialization.ensure_path_binding().is_err());
     }
 
@@ -995,50 +995,50 @@ mod tests {
     fn authoritative_listing_is_prefix_relative_and_reads_from_exact_cas_path() {
         let (root, materialization) = fixture();
         let entries = materialization
-            .authoritative_entries_under(".ai/tools", false, 8)
+            .authoritative_entries_under(".ryeos/tools", false, 8)
             .unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].0, "example.yaml");
 
         let bytes = materialization
-            .authoritative_file_bounded(".ai/tools/example.yaml", 1024)
+            .authoritative_file_bounded(".ryeos/tools/example.yaml", 1024)
             .unwrap()
             .unwrap();
         assert_eq!(bytes, b"name: example\n");
 
-        std::fs::write(root.join(".ai/tools/example.yaml"), b"name: mutated\n").unwrap();
-        std::fs::write(root.join(".ai/tools/shadow.yaml"), b"name: shadow\n").unwrap();
+        std::fs::write(root.join(".ryeos/tools/example.yaml"), b"name: mutated\n").unwrap();
+        std::fs::write(root.join(".ryeos/tools/shadow.yaml"), b"name: shadow\n").unwrap();
         let still_authoritative = materialization
-            .authoritative_file_bounded(".ai/tools/example.yaml", 1024)
+            .authoritative_file_bounded(".ryeos/tools/example.yaml", 1024)
             .unwrap()
             .unwrap();
         assert_eq!(still_authoritative, b"name: example\n");
         let (metadata, exact_bytes) = materialization
-            .authoritative_file_with_metadata_bounded(".ai/tools/example.yaml", 1024)
+            .authoritative_file_with_metadata_bounded(".ryeos/tools/example.yaml", 1024)
             .unwrap()
             .unwrap();
         assert_eq!(exact_bytes, still_authoritative);
         assert_eq!(
             metadata,
-            materialization.expected_tree[".ai/tools/example.yaml"]
+            materialization.expected_tree[".ryeos/tools/example.yaml"]
         );
         assert_eq!(metadata.blob_hash, lillux::sha256_hex(&exact_bytes));
         assert!(
             materialization
                 .authoritative_file_with_metadata_bounded(
-                    ".ai/tools/example.yaml",
+                    ".ryeos/tools/example.yaml",
                     metadata.size - 1
                 )
                 .is_err()
         );
         assert!(
             materialization
-                .authoritative_file_with_metadata_bounded(".ai/tools/shadow.yaml", 1024)
+                .authoritative_file_with_metadata_bounded(".ryeos/tools/shadow.yaml", 1024)
                 .unwrap()
                 .is_none()
         );
         let still_exact = materialization
-            .authoritative_entries_under(".ai/tools", false, 8)
+            .authoritative_entries_under(".ryeos/tools", false, 8)
             .unwrap();
         assert_eq!(still_exact.len(), 1);
         assert_eq!(still_exact[0].0, "example.yaml");
@@ -1057,6 +1057,53 @@ mod tests {
             materialization
                 .validates_observed_absence(&escaped)
                 .is_err()
+        );
+    }
+
+    fn is_superseded_layout_refusal(error: &anyhow::Error) -> bool {
+        error.chain().any(|cause| {
+            cause
+                .downcast_ref::<crate::objects::ProjectSnapshotLayoutSuperseded>()
+                .is_some()
+        })
+    }
+
+    /// A head captured before the layout cut is refused typed by the launch
+    /// and materialise readers; the same project captured again (a schema 6
+    /// head whose parent is the old one) loads.
+    #[test]
+    fn a_superseded_layout_head_is_refused_typed_and_a_recaptured_head_loads() {
+        let fixture = stored_snapshot();
+        let current = fixture
+            .cas
+            .get_object(&fixture.snapshot_hash)
+            .unwrap()
+            .unwrap();
+        let mut superseded = current.clone();
+        superseded["schema"] = serde_json::Value::from(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);
+        let superseded_hash = fixture.cas.store_object(&superseded).unwrap();
+
+        let Err(error) = VerifiedProjectSnapshotClosure::load(&fixture.cas, &superseded_hash)
+        else {
+            panic!("a superseded head never materialises");
+        };
+        assert!(is_superseded_layout_refusal(&error), "{error:#}");
+        assert!(format!("{error:#}").contains("capture the project again"));
+        let error = load_project_snapshot_bounded(&fixture.cas, &superseded_hash)
+            .expect_err("a superseded head is never a launch input");
+        assert!(is_superseded_layout_refusal(&error), "{error:#}");
+
+        let recaptured = ProjectSnapshot {
+            parent_hashes: vec![superseded_hash.clone()],
+            created_at: "2026-12-01T00:00:00Z".to_owned(),
+            ..ProjectSnapshot::from_value(&current).unwrap()
+        };
+        let recaptured_hash = fixture.cas.store_object(&recaptured.to_value()).unwrap();
+        let closure = VerifiedProjectSnapshotClosure::load(&fixture.cas, &recaptured_hash).unwrap();
+        assert_eq!(closure.snapshot().parent_hashes, vec![superseded_hash]);
+        assert_eq!(
+            closure.tree().files()[".ryeos/tools/example.yaml"].blob_hash,
+            fixture.blob_hash
         );
     }
 }

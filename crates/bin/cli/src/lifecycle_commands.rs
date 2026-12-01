@@ -895,7 +895,7 @@ fn run_node_host_retire_command(argv: &[String], console: &crate::tty::Console) 
     no_binary_name = true
 )]
 struct NodePolicyGenerationResetArgs {
-    /// Image seed root containing the bundles and `.ai/node/init/profiles/`.
+    /// Image seed root containing the bundles and `.ryeos/node/init/profiles/`.
     /// It is measured; the request pins its digest. Defaults to the bundle
     /// tree beside the running binary (`<prefix>/share/ryeos`).
     #[arg(long)]
@@ -921,7 +921,7 @@ struct NodePolicyGenerationResetArgs {
     #[arg(long)]
     substrate_image_digest: Option<String>,
 
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -1075,7 +1075,7 @@ struct NodePolicyApplyArgs {
     /// Unsigned YAML policy source outside the live node-policy namespace.
     source: PathBuf,
 
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -1168,7 +1168,7 @@ fn run_node_policy_apply_command(argv: &[String], console: &crate::tty::Console)
     no_binary_name = true
 )]
 struct NodeReplayResetArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -1250,7 +1250,7 @@ fn replay_reset_summary(report: ryeos_state::operational::ReplayIndexResetReport
     no_binary_name = true
 )]
 struct NodeExternalContentResetArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -1339,7 +1339,7 @@ fn run_node_external_content_reset_command(
     no_binary_name = true
 )]
 struct NodeLargeObjectQuarantinePurgeArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -1427,7 +1427,7 @@ fn run_node_large_object_quarantine_purge_command(
     no_binary_name = true
 )]
 struct NodeAuthResetArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -1493,7 +1493,7 @@ fn run_node_auth_reset_command(argv: &[String], console: &crate::tty::Console) -
     no_binary_name = true
 )]
 struct NodeAuthRevokeArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -1572,7 +1572,7 @@ fn run_node_auth_revoke_command(argv: &[String], console: &crate::tty::Console) 
     no_binary_name = true
 )]
 struct ExecutionHistoryScratchArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -1704,7 +1704,7 @@ fn run_execution_history_scratch_command(
     no_binary_name = true
 )]
 struct ExecutionHistoryResetArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -2021,7 +2021,7 @@ fn map_local_err(e: anyhow::Error) -> CliError {
     no_binary_name = true
 )]
 struct IdentityArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -2070,7 +2070,7 @@ fn run_identity_command(argv: &[String], console: &crate::tty::Console) -> Resul
     no_binary_name = true
 )]
 struct InitArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -2083,7 +2083,7 @@ struct InitArgs {
     uds_path: Option<PathBuf>,
 
     /// Source directory containing bundle subdirectories.
-    /// Each immediate child with a `.ai/` subdirectory is installed as a bundle.
+    /// Each immediate child with a `.ryeos/` subdirectory is installed as a bundle.
     /// Defaults to the bundle tree beside the running binary
     /// (`<prefix>/share/ryeos` for `<prefix>/bin/ryeos`).
     /// Override for dev (`bundles`), Docker (`/opt/ryeos`), etc.
@@ -2325,7 +2325,7 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     no_binary_name = true
 )]
 struct SetupArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 }
@@ -2353,7 +2353,7 @@ async fn run_setup_command(argv: &[String], console: &crate::tty::Console) -> Re
     no_binary_name = true
 )]
 struct StatusArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -2416,7 +2416,7 @@ async fn run_status_command(argv: &[String], console: &crate::tty::Console) -> R
     no_binary_name = true
 )]
 struct NodeOfflineFactsArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -2523,7 +2523,7 @@ async fn run_node_offline_operation_facts_command(
     no_binary_name = true
 )]
 struct NodeAllowRestartArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -2581,7 +2581,7 @@ fn run_node_allow_restart_command(argv: &[String], console: &crate::tty::Console
     no_binary_name = true
 )]
 struct NodeCapacityReissueArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -2686,7 +2686,7 @@ fn capacity_reissue_banner(
     no_binary_name = true
 )]
 struct NodeCapacityRepairAccountArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -2780,7 +2780,7 @@ fn capacity_repair_banner(
     no_binary_name = true
 )]
 struct NodeCapacityReanchorArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -2868,7 +2868,7 @@ fn capacity_reanchor_banner(
     no_binary_name = true
 )]
 struct NodeDoctorArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -2964,6 +2964,22 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                 serde_json::json!({ "error": format!("{error:#}") }),
             )),
         }
+    }
+
+    // 1c. The control directory. A root with only the superseded name never
+    //     reaches here (the CLI refuses it at start); with both, the current
+    //     one is the node's and the old one is ignored, never renamed.
+    let control = ryeos_engine::control_directory::ControlDirectories::observe(&config.app_root);
+    if control.both() {
+        checks.push(check(
+            "control_directory",
+            WARN,
+            serde_json::json!({
+                "current": ryeos_engine::AI_DIR,
+                "superseded": ryeos_engine::control_directory::SUPERSEDED_CONTROL_DIR,
+                "note": "both are present; the node reads only the current one and ignores the superseded one, which RyeOS never renames or removes",
+            }),
+        ));
     }
 
     // 2. Lifecycle status + binary/metadata skew (the stale-daemon detection
@@ -3214,7 +3230,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
                 serde_json::json!({
                     "policy": policy_path,
                     "error": format!("{error:#}"),
-                    "fix": "publish a complete valid `.ai/node/policies/` generation; then run `ryeos node doctor` again",
+                    "fix": "publish a complete valid `.ryeos/node/policies/` generation; then run `ryeos node doctor` again",
                 }),
             )),
         }
@@ -3250,7 +3266,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         )),
     }
 
-    // Remote pins: node-signed records under `.ai/node/remotes`. An unsigned
+    // Remote pins: node-signed records under `.ryeos/node/remotes`. An unsigned
     // or edited record, or a leftover unsigned config file, is a failure with
     // the cure named.
     if initialized {
@@ -3263,7 +3279,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
-    // Registry pins: node-signed records under `.ai/node/registries`, the
+    // Registry pins: node-signed records under `.ryeos/node/registries`, the
     // registries a pull by name resolves through.
     if initialized {
         checks.push(registry_pins_check(&config.app_root));
@@ -3276,7 +3292,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
     }
 
     // Live project registrations: node-signed records under
-    // `.ai/node/projects`. Inert until the owner+name trust cut; the rows
+    // `.ryeos/node/projects`. Inert until the owner+name trust cut; the rows
     // report what the cut will trust.
     if initialized {
         checks.extend(project_registration_checks(&config.app_root));
@@ -3564,7 +3580,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
 
     checks.push(quarantine_leftovers_check(
         &config.app_root,
-        &config.app_root.join(".ai").join("state"),
+        &config.app_root.join(".ryeos").join("state"),
     ));
 
     // Held external capacity and credential-profile locks, as the running
@@ -3897,7 +3913,7 @@ fn remote_content_testimonies_check(
 }
 
 /// Doctor row for files a process left under Lillux's quarantine name. In the
-/// pending-transition directory and under `.ai/node` a leftover that records
+/// pending-transition directory and under `.ryeos/node` a leftover that records
 /// its original name is settled at the next start and only warns; a plain one
 /// refuses the start and fails the row. Anywhere else under the app root or the
 /// runtime state dir (thread runtime tree, file cache, GC cache) nothing
@@ -3907,7 +3923,7 @@ fn quarantine_leftovers_check(
     runtime_state_dir: &std::path::Path,
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK, WARN};
-    let node_root = app_root.join(".ai").join("node");
+    let node_root = app_root.join(".ryeos").join("node");
     let pending_root = runtime_state_dir
         .join("recovery")
         .join("thread-projection")
@@ -4522,7 +4538,7 @@ fn sync_apply_quarantine_details(
         "jobs": report.jobs,
         "omitted": report.omitted,
         "details": lines,
-        "note": "the apply's transaction directory is kept untouched under <project>/.ai/state/project-apply-transactions/<transaction id>; surfaces the apply moved aside were not restored",
+        "note": "the apply's transaction directory is kept untouched under <project>/.ryeos/state/project-apply-transactions/<transaction id>; surfaces the apply moved aside were not restored",
         "fix": "inspect each named transaction directory; restore the originals it holds by hand if the project needs them, then remove the directory to clear this warning on the next start. A job whose operation is undecodable has no directory to inspect",
     })
 }
@@ -5343,7 +5359,7 @@ fn ui_browser_sessions_check(
                 FAIL,
                 serde_json::json!({
                     "error": format!("{error:#}"),
-                    "fix": "publish a complete valid `.ai/node/policies/` generation whose ui_browser_sessions section is schema 6 (session_ttl_secs, session_idle_secs, launch_token_ttl_secs, session_scopes, max_art_grants); then run `ryeos node doctor` again",
+                    "fix": "publish a complete valid `.ryeos/node/policies/` generation whose ui_browser_sessions section is schema 6 (session_ttl_secs, session_idle_secs, launch_token_ttl_secs, session_scopes, max_art_grants); then run `ryeos node doctor` again",
                 }),
             )
         }
@@ -5643,7 +5659,7 @@ fn trust_identity_checks(app_root: &Path) -> Vec<ryeos_core_tools::actions::doct
             FAIL,
             serde_json::json!({
                 "corrupt": corrupt,
-                "fix": "the signer registry's succession events loop; restore .ai/node/trust from a backup of the node state",
+                "fix": "the signer registry's succession events loop; restore .ryeos/node/trust from a backup of the node state",
             }),
         )
     });
@@ -5752,7 +5768,7 @@ fn project_registration_checks(
                     FAIL,
                     serde_json::json!({
                         "error": format!("{error:#}"),
-                        "fix": "remove the unsigned, edited or stray entry under .ai/node/projects, then register the checkout again with `ryeos project register`",
+                        "fix": "remove the unsigned, edited or stray entry under .ryeos/node/projects, then register the checkout again with `ryeos project register`",
                     }),
                 ),
                 check(
@@ -5795,7 +5811,7 @@ fn project_registration_checks(
         for path in &loaded.registration.paths {
             // The source manifest is read only to compare its name with the
             // manifest's; it never decides identity.
-            let source = std::fs::read(path.join(".ai/manifest.source.yaml"))
+            let source = std::fs::read(path.join(".ryeos/manifest.source.yaml"))
                 .ok()
                 .and_then(|bytes| {
                     ryeos_state::project_identity::ProjectDeclaration::parse(&bytes).ok()
@@ -5813,7 +5829,7 @@ fn project_registration_checks(
                     "checkout": path,
                     "manifest_source_name": source.name.as_str(),
                     "manifest_name": manifest.name.as_str(),
-                    "fix": "regenerate .ai/manifest.yaml from .ai/manifest.source.yaml with `ryeos bundle manifest-sign <checkout>` before registering",
+                    "fix": "regenerate .ryeos/manifest.yaml from .ryeos/manifest.source.yaml with `ryeos bundle manifest-sign <checkout>` before registering",
                 }));
             }
             let declared = ryeos_node::project_registry::inspect_checkout(app_root, path);
@@ -5828,7 +5844,7 @@ fn project_registration_checks(
                     "identity": identity,
                     "path": path,
                     "problem": problem,
-                    "fix": format!("restore the checkout's .ai/manifest.yaml (name: {}) or `ryeos project unregister {} --name {}`", identity.name(), path.display(), identity.name()),
+                    "fix": format!("restore the checkout's .ryeos/manifest.yaml (name: {}) or `ryeos project unregister {} --name {}`", identity.name(), path.display(), identity.name()),
                 }));
             }
         }
@@ -6050,7 +6066,7 @@ fn bundle_state_checks(
             serde_json::json!({
                 "homes": homes.iter().map(describe).collect::<Vec<_>>(),
                 "unsound": unsound.iter().map(|home| home.bundle_id.clone()).collect::<Vec<_>>(),
-                "fix": "a home whose record is missing, foreign or tampered, whose namespace name is invalid, or whose directory is wider than 0700 was not made by this node or was changed; move it out of .ai/state/bundle-state, or restore it from a verified `ryeos node bundle-state export`",
+                "fix": "a home whose record is missing, foreign or tampered, whose namespace name is invalid, or whose directory is wider than 0700 was not made by this node or was changed; move it out of .ryeos/state/bundle-state, or restore it from a verified `ryeos node bundle-state export`",
             }),
         )
     }];
@@ -6080,7 +6096,7 @@ fn bundle_state_checks(
             serde_json::json!({
                 "bundles": homes.iter().map(|home| home.bundle_id.clone()).collect::<Vec<_>>(),
                 "note": "isolation is not enforced on this node, so a bundle's state home is a convention, not a boundary: a process running as the same user can read every bundle's state",
-                "fix": "enforce isolation in the signed node policy (`.ai/node/policies/isolation.yaml`)",
+                "fix": "enforce isolation in the signed node policy (`.ryeos/node/policies/isolation.yaml`)",
             }),
         ),
     });
@@ -6282,7 +6298,7 @@ fn node_policy_failure_detail(
         }),
         None => serde_json::json!({
             "error": format!("{error:#}"),
-            "fix": "publish a complete valid `.ai/node/policies/` generation; then run `ryeos node doctor` again",
+            "fix": "publish a complete valid `.ryeos/node/policies/` generation; then run `ryeos node doctor` again",
         }),
     }
 }
@@ -6363,7 +6379,7 @@ fn isolation_mode_advice(enforced: bool) -> (&'static str, Option<IsolationAdvic
     (
         WARN,
         Some(IsolationAdvice {
-            warning: "isolation is disabled: runs execute as the daemon user, can read the operator key on the volume and write any `.ai/` path, and the live-run floors hold only under an enforced lane",
+            warning: "isolation is disabled: runs execute as the daemon user, can read the operator key on the volume and write any `.ryeos/` path, and the live-run floors hold only under an enforced lane",
             fix: "re-initialize on a host class with an enforced lane (for example `--host-class local`), or cut a policy generation whose host class has `mode: enforce`; `--host-class local_unconfined` is the explicit opt-out that keeps this state",
         }),
     )
@@ -6376,7 +6392,7 @@ fn isolation_mode_advice(enforced: bool) -> (&'static str, Option<IsolationAdvic
     no_binary_name = true
 )]
 struct StartArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -6628,7 +6644,7 @@ fn ryeosd_installed_after_daemon_started(metadata: &ryeos_node::DaemonMetadata) 
     no_binary_name = true
 )]
 struct StopArgs {
-    /// App root (parent of `.ai/`). Defaults to XDG data dir / ryeos.
+    /// App root (parent of `.ryeos/`). Defaults to XDG data dir / ryeos.
     #[arg(long)]
     app_root: Option<PathBuf>,
 
@@ -6971,8 +6987,8 @@ mod tests {
     #[test]
     fn doctor_lists_every_quarantine_leftover_with_its_path() {
         let app = tempfile::tempdir().unwrap();
-        let state = app.path().join(".ai").join("state");
-        let node = app.path().join(".ai").join("node").join("routes");
+        let state = app.path().join(".ryeos").join("state");
+        let node = app.path().join(".ryeos").join("node").join("routes");
         let threads = app.path().join("threads").join("t1");
         for dir in [&state, &node, &threads] {
             std::fs::create_dir_all(dir).unwrap();
@@ -7076,7 +7092,7 @@ mod tests {
                 section: "external_execution".into(),
                 id: "w9".into(),
                 schema: 19,
-                file: "/node/.ai/node/external_execution/w9.yaml".into(),
+                file: "/node/.ryeos/node/external_execution/w9.yaml".into(),
                 reason: "signed under retired schema 19".into(),
             }],
         };
@@ -7157,7 +7173,7 @@ mod tests {
             std::fs::create_dir_all(&state_dir).unwrap();
             assert_eq!(sync_apply_quarantine_check(app.path()).status, OK);
 
-            let transaction = "/work/proj/.ai/state/project-apply-transactions/tx-1";
+            let transaction = "/work/proj/.ryeos/state/project-apply-transactions/tx-1";
             write_report(
                 &state_dir,
                 vec![
@@ -7311,7 +7327,7 @@ mod tests {
             "{}",
             advice.warning
         );
-        assert!(advice.warning.contains(".ai/"), "{}", advice.warning);
+        assert!(advice.warning.contains(".ryeos/"), "{}", advice.warning);
         assert!(advice.fix.contains("re-initialize"), "{}", advice.fix);
         assert!(advice.fix.contains("mode: enforce"), "{}", advice.fix);
         let (status, advice) = isolation_mode_advice(true);
@@ -7354,7 +7370,7 @@ mod tests {
         assert!(
             !root
                 .path()
-                .join(".ai/config/onboarding/native-capacity-reissuance.json")
+                .join(".ryeos/config/onboarding/native-capacity-reissuance.json")
                 .exists()
         );
         drop(held);
@@ -7365,7 +7381,7 @@ mod tests {
             format!("{error:#}").contains("not initialized"),
             "{error:#}"
         );
-        assert!(!root.path().join(".ai/config/onboarding").exists());
+        assert!(!root.path().join(".ryeos/config/onboarding").exists());
     }
 
     #[test]
@@ -7402,7 +7418,7 @@ mod tests {
             format!("{error:#}").contains("not initialized"),
             "{error:#}"
         );
-        assert!(!root.path().join(".ai/node/native-capacity").exists());
+        assert!(!root.path().join(".ryeos/node/native-capacity").exists());
     }
 
     #[test]
@@ -7698,7 +7714,7 @@ mod tests {
             NodePolicySectionsMissing, POLICY_GENERATION_RESET_COMMAND,
         };
         let error = anyhow::Error::new(NodePolicySectionsMissing {
-            directory: PathBuf::from("/node/.ai/node/policies"),
+            directory: PathBuf::from("/node/.ryeos/node/policies"),
             sections: vec!["event_storage".to_owned()],
         })
         .context("load verified node policy generation");
@@ -7781,10 +7797,10 @@ mod tests {
         body["schema"] = serde_json::json!(5);
         body.as_object_mut().unwrap().remove("max_art_grants");
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
-            &app_root.join(".ai/node/identity/private_key.pem"),
+            &app_root.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
-        let path = app_root.join(".ai/node/policies/ui_browser_sessions.yaml");
+        let path = app_root.join(".ryeos/node/policies/ui_browser_sessions.yaml");
         std::fs::remove_file(&path).unwrap();
         std::fs::write(
             &path,

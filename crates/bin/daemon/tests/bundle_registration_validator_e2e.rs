@@ -2,7 +2,7 @@
 //! loader at start-up, and a registration set that does not pass it stops the
 //! node with a stable code.
 //!
-//! Each test starts a real node, stops it, changes `.ai/node/bundles` the way
+//! Each test starts a real node, stops it, changes `.ryeos/node/bundles` the way
 //! a hostile or careless operator could, reseals the initialised state so the
 //! change is not caught by the completion record instead, and starts it again.
 
@@ -16,11 +16,11 @@ use common::fast_fixture::{FastFixture, seal_initialized_state};
 /// A registration the node key did not sign: its body is valid, its signer is
 /// a pinned publisher key.
 fn plant_publisher_signed_registration(state: &Path, fixture: &FastFixture) {
-    let bundle = state.join(".ai/bundles/extra");
+    let bundle = state.join(".ryeos/bundles/extra");
     std::fs::create_dir_all(&bundle).expect("create the bundle directory");
     let body = format!("kind: node\npath: {}\n", bundle.display());
     let signed = lillux::signature::sign_content(&body, &fixture.publisher, "#", None);
-    std::fs::write(state.join(".ai/node/bundles/extra.yaml"), signed)
+    std::fs::write(state.join(".ryeos/node/bundles/extra.yaml"), signed)
         .expect("write the registration");
 }
 
@@ -52,7 +52,7 @@ async fn a_node_with_no_registration_directory_does_not_start() {
         .expect("the node starts with its own registrations");
     h.kill_daemon().await.expect("stop the node");
 
-    std::fs::remove_dir_all(h.state_path.join(".ai/node/bundles"))
+    std::fs::remove_dir_all(h.state_path.join(".ryeos/node/bundles"))
         .expect("remove the registration directory");
     // Resealing may itself refuse without registrations; the start-up check
     // under test is the loader's, so a stale completion record is acceptable
