@@ -2264,6 +2264,24 @@ pub fn current_executable_digest() -> Result<String, String> {
     Err("the running executable cannot be measured on this platform".to_owned())
 }
 
+/// Absolute path of the executable image running this process, as the
+/// kernel names it. Callers that execute or measure a file beside it open
+/// that file through their own descriptor checks; this path selects, it
+/// never authorizes.
+pub fn current_executable_path() -> Result<std::path::PathBuf, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let path = std::fs::read_link("/proc/self/exe")
+            .map_err(|error| format!("read the running executable's path: {error}"))?;
+        if !path.is_absolute() {
+            return Err("the running executable's path is not absolute".to_owned());
+        }
+        Ok(path)
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err("the running executable's path is unavailable on this platform".to_owned())
+}
+
 /// Prove an inherited descriptor is one connected Unix stream socket.
 pub fn validate_connected_unix_stream_descriptor(fd: u32) -> Result<(), String> {
     imp::validate_connected_unix_stream(fd)

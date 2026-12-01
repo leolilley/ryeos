@@ -1,5 +1,6 @@
-//! `ryeos node bundle-staging apply`: the request builder for the signed
-//! offline operation that activates a staged bundle.
+//! `ryeos node bundle-staging apply` and `apply-plan`: the request builders
+//! for the signed offline operations that activate one staged bundle, or the
+//! stages of a pull's plan in order.
 //!
 //! The command signs the request with the node's own operator key and queues
 //! it in the node's inbox; it applies nothing. The daemon applies it at its
@@ -9,14 +10,17 @@
 //! local operator: a key holding a delegated grant cannot sign this operation.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use ryeos_node::offline_operation::bundle_apply::{
-    BundleApplyStagedArguments, bundle_set_after, installed_bundle_names,
+    BundleApplyStagedArguments, BundleApplyStagedPlanArguments, PlanStage, bundle_set_after,
+    bundle_set_after_plan, installed_bundle_names,
 };
-use ryeos_node::offline_operation::deliver::{DeliveryError, accept_local, local_facts_report};
+use ryeos_node::offline_operation::deliver::{
+    Accepted, DeliveryError, accept_local, local_facts_report,
+};
 use ryeos_node::offline_operation::facts::MANDATORY_FACTS;
 use ryeos_node::offline_operation::sign::{SignDraft, sign_request_now};
 use ryeos_node::offline_operation::table::lookup;
@@ -25,6 +29,7 @@ use serde_json::{Value, json};
 use crate::lifecycle_commands::parse_or_render_help;
 
 const OPERATION: &str = "node.bundle.apply-staged";
+const PLAN_OPERATION: &str = "node.bundle.apply-staged-plan";
 
 #[derive(Parser, Debug)]
 #[command(
@@ -70,39 +75,6 @@ pub fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         return Ok(());
     };
     let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
-    let key_path = crate::lifecycle_offline_operation::operator_key_path(
-        Some(app_root.clone()),
-        args.signing_key.clone(),
-    )?;
-    let key = lillux::crypto::load_signing_key(&key_path)
-        .with_context(|| format!("load the signing key {}", key_path.display()))?;
-    let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
-
-    let report = local_facts_report(&app_root, Some(&signer))?;
-    if report.pointer("/signer/local_operator") != Some(&Value::Bool(true)) {
-        bail!(
-            "{signer} is not this node's own operator key; only the local operator may sign {OPERATION}"
-        );
-    }
-    let node_fingerprint = report
-        .get("node_fingerprint")
-        .and_then(Value::as_str)
-        .context("the node's facts do not name the node")?
-        .to_owned();
-    let spec = lookup(OPERATION).context("this build has no staged-bundle apply operation")?;
-    let facts = report
-        .get("facts")
-        .and_then(Value::as_object)
-        .context("the node's facts report has no `facts` object")?;
-    let mut pins = BTreeMap::new();
-    for fact in MANDATORY_FACTS.iter().chain(spec.preconditions) {
-        let value = facts
-            .get(*fact)
-            .and_then(Value::as_str)
-            .with_context(|| format!("the node's facts do not report `{fact}`"))?;
-        pins.insert((*fact).to_owned(), value.to_owned());
-    }
-
     let installed = installed_bundle_names(&app_root)?;
     let arguments = BundleApplyStagedArguments {
         name: args.name.clone(),
@@ -111,26 +83,12 @@ pub fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
         expected_bundle_set: bundle_set_after(&installed, &args.name, &args.digest)?,
     };
     arguments.validate()?;
-    let delivery = sign_request_now(
-        SignDraft {
-            node_fingerprint,
-            operation: OPERATION.to_owned(),
-            arguments: serde_json::to_value(&arguments)?,
-            inputs: BTreeMap::new(),
-            expected_result: BTreeMap::new(),
-            pins,
-            lifetime_minutes: args.lifetime_minutes,
-            remote: None,
-        },
-        &key,
-    )?;
-    let accepted = accept_local(&app_root, &delivery.request, &BTreeMap::new()).map_err(
-        |error| match error {
-            DeliveryError::Refused(refusal) => {
-                anyhow::anyhow!("the node refused the request: {refusal}")
-            }
-            DeliveryError::Failed(error) => error.context("queue the request"),
-        },
+    let accepted = sign_and_queue(
+        &app_root,
+        args.signing_key.clone(),
+        args.lifetime_minutes,
+        OPERATION,
+        serde_json::to_value(&arguments)?,
     )?;
 
     if args.json {
@@ -169,6 +127,187 @@ pub fn run_apply(argv: &[String], console: &crate::tty::Console) -> Result<()> {
     Ok(())
 }
 
+/// Sign `arguments` for `operation` with the node's own operator key and
+/// queue the request in the node's inbox.
+fn sign_and_queue(
+    app_root: &Path,
+    signing_key: Option<PathBuf>,
+    lifetime_minutes: Option<u32>,
+    operation: &str,
+    arguments: Value,
+) -> Result<Accepted> {
+    let key_path = crate::lifecycle_offline_operation::operator_key_path(
+        Some(app_root.to_path_buf()),
+        signing_key,
+    )?;
+    let key = lillux::crypto::load_signing_key(&key_path)
+        .with_context(|| format!("load the signing key {}", key_path.display()))?;
+    let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+
+    let report = local_facts_report(app_root, Some(&signer))?;
+    if report.pointer("/signer/local_operator") != Some(&Value::Bool(true)) {
+        bail!(
+            "{signer} is not this node's own operator key; only the local operator may sign {operation}"
+        );
+    }
+    let node_fingerprint = report
+        .get("node_fingerprint")
+        .and_then(Value::as_str)
+        .context("the node's facts do not name the node")?
+        .to_owned();
+    let spec =
+        lookup(operation).with_context(|| format!("this build has no `{operation}` operation"))?;
+    let facts = report
+        .get("facts")
+        .and_then(Value::as_object)
+        .context("the node's facts report has no `facts` object")?;
+    let mut pins = BTreeMap::new();
+    for fact in MANDATORY_FACTS.iter().chain(spec.preconditions) {
+        let value = facts
+            .get(*fact)
+            .and_then(Value::as_str)
+            .with_context(|| format!("the node's facts do not report `{fact}`"))?;
+        pins.insert((*fact).to_owned(), value.to_owned());
+    }
+    let delivery = sign_request_now(
+        SignDraft {
+            node_fingerprint,
+            operation: operation.to_owned(),
+            arguments,
+            inputs: BTreeMap::new(),
+            expected_result: BTreeMap::new(),
+            pins,
+            lifetime_minutes,
+            remote: None,
+        },
+        &key,
+    )?;
+    accept_local(app_root, &delivery.request, &BTreeMap::new()).map_err(|error| match error {
+        DeliveryError::Refused(refusal) => {
+            anyhow::anyhow!("the node refused the request: {refusal}")
+        }
+        DeliveryError::Failed(error) => error.context("queue the request"),
+    })
+}
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "ryeos node bundle-staging apply-plan",
+    about = "Queue the signed request that activates the stages of a pull's plan, in order, at the node's next start",
+    long_about = "Signs a `node.bundle.apply-staged-plan` request with this node's operator key and queues it. Nothing is applied now. Give one `--stage` per bundle of the plan in the order `ryeos pull <bundle>@<version>` listed them, dependencies first: each as `<name>:<tree digest>:<record hash>`, from the pull's `stages` (`bundle_name`, `tree_digest`, `record_hash`). At its next start the node applies each stage by the same path as `node bundle-staging apply`, in order. The request pins the bundle set the whole plan leaves, so a bundle installed or removed in between refuses it. A stage that is refused stops the plan: the stages before it stay installed, it and the stages after it stay staged, and the receipt is `partially_applied` with the refusal (see `ryeos node offline-operation list`). Only the node's own operator key can sign this operation.",
+    no_binary_name = true
+)]
+struct ApplyPlanArgs {
+    /// One stage of the plan, as `<name>:<tree digest>:<record hash>`; repeat
+    /// it for each bundle, dependencies first.
+    #[arg(long = "stage", required = true)]
+    stages: Vec<String>,
+
+    /// The operator signing key (PKCS#8 PEM). Defaults to the operator key
+    /// under the app root.
+    #[arg(long)]
+    signing_key: Option<PathBuf>,
+
+    /// How long the request stays valid, in minutes. Defaults to 60; at most
+    /// 1440.
+    #[arg(long)]
+    lifetime_minutes: Option<u32>,
+
+    #[arg(long)]
+    app_root: Option<PathBuf>,
+
+    /// Emit JSON instead of human-readable text.
+    #[arg(long)]
+    json: bool,
+}
+
+/// One `--stage` value: `<name>:<tree digest>:<record hash>`.
+fn parse_stage(text: &str) -> Result<PlanStage> {
+    let mut parts = text.split(':');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(name), Some(digest), Some(record_hash), None) => Ok(PlanStage {
+            name: name.to_owned(),
+            staged_digest: digest.to_owned(),
+            record_hash: record_hash.to_owned(),
+        }),
+        _ => bail!("`--stage {text}` is not `<name>:<tree digest>:<record hash>`"),
+    }
+}
+
+pub fn run_apply_plan(argv: &[String], console: &crate::tty::Console) -> Result<()> {
+    let Some(args) = parse_or_render_help::<ApplyPlanArgs>(argv, console)? else {
+        return Ok(());
+    };
+    let app_root = ryeos_node::NodeConfig::load_local(args.app_root.clone())?.app_root;
+    let bundles = args
+        .stages
+        .iter()
+        .map(String::as_str)
+        .map(parse_stage)
+        .collect::<Result<Vec<_>>>()?;
+    let installed = installed_bundle_names(&app_root)?;
+    let pairs: Vec<(&str, &str)> = bundles
+        .iter()
+        .map(|stage| (stage.name.as_str(), stage.staged_digest.as_str()))
+        .collect();
+    let expected_bundle_set = bundle_set_after_plan(&installed, &pairs)?;
+    let arguments = BundleApplyStagedPlanArguments {
+        bundles,
+        expected_bundle_set,
+    };
+    arguments.validate()?;
+    let accepted = sign_and_queue(
+        &app_root,
+        args.signing_key.clone(),
+        args.lifetime_minutes,
+        PLAN_OPERATION,
+        serde_json::to_value(&arguments)?,
+    )?;
+
+    if args.json {
+        return crate::tty::write_json(&json!({
+            "status": "queued",
+            "operation": accepted.operation,
+            "request_digest": accepted.request_digest,
+            "ledger_head": accepted.ledger_head,
+            "already_queued": accepted.already_queued,
+            "bundles": arguments.bundles,
+            "expected_bundle_set": arguments.expected_bundle_set,
+        }))
+        .map_err(Into::into);
+    }
+    let mut banner = crate::tty::StatusBanner::new(
+        crate::tty::Tone::Success,
+        if accepted.already_queued {
+            "ALREADY QUEUED"
+        } else {
+            "QUEUED"
+        },
+    );
+    banner.detail = Some(
+        "nothing is installed yet; the node applies the plan's stages in order at its next start and records a receipt: applied, refused, or partially_applied"
+            .to_owned(),
+    );
+    let mut rows: Vec<crate::tty::Row> = arguments
+        .bundles
+        .iter()
+        .enumerate()
+        .map(|(position, stage)| {
+            crate::tty::Row::key_value(
+                format!("stage {}", position + 1),
+                format!("{} {}", stage.name, stage.staged_digest),
+            )
+        })
+        .collect();
+    rows.push(crate::tty::Row::key_value(
+        "request",
+        accepted.request_digest.clone(),
+    ));
+    banner.rows = rows;
+    console.status(&banner)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,6 +325,25 @@ mod tests {
             .to_string();
         for flag in ["--name", "--digest", "--replace", "--signing-key", "--json"] {
             assert!(help.contains(flag), "{flag}");
+        }
+    }
+
+    #[test]
+    fn the_plan_operation_is_in_the_compiled_table_and_local_only() {
+        let spec = lookup(PLAN_OPERATION).unwrap();
+        assert!(spec.local_signer_only);
+    }
+
+    #[test]
+    fn a_stage_is_name_digest_and_record_hash() {
+        let digest = "a".repeat(64);
+        let record = "b".repeat(64);
+        let stage = parse_stage(&format!("site:{digest}:{record}")).unwrap();
+        assert_eq!(stage.name, "site");
+        assert_eq!(stage.staged_digest, digest);
+        assert_eq!(stage.record_hash, record);
+        for bad in ["site", "site:x", "site:x:y:z"] {
+            assert!(parse_stage(bad).is_err(), "{bad}");
         }
     }
 }

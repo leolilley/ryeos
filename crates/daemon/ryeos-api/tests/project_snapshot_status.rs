@@ -194,9 +194,14 @@ async fn local_operator_status_reuses_principal_head_comparison_without_creating
     std::fs::write(project.path().join("edited.txt"), b"current workspace edit").unwrap();
     let caller = local_operator(&state);
     let caller_fingerprint = caller.fingerprint.clone();
-    let expected_principal = ryeos_state::refs::principal_storage_key(&caller.fingerprint)
+    let expected_owner = state
+        .engine
+        .trust_store
+        .owner_for(&caller.fingerprint)
         .unwrap()
-        .to_owned();
+        .principal
+        .storage_component();
+    let expected_acting_key = caller.fingerprint.clone();
     let state = Arc::new(state);
     let registry = build_service_registry();
     let result = registry.get(DESCRIPTOR.endpoint).unwrap()(
@@ -207,7 +212,8 @@ async fn local_operator_status_reuses_principal_head_comparison_without_creating
     .await
     .unwrap();
     assert_eq!(result["kind"], "snapshot_status");
-    assert_eq!(result["principal_key"], expected_principal);
+    assert_eq!(result["owner_component"], expected_owner);
+    assert_eq!(result["acting_key"], expected_acting_key);
     assert_eq!(result["baseline"], "principal_head");
     assert_eq!(result["scan_complete"], true);
     assert_eq!(result["dirty"], true);
