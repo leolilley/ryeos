@@ -606,8 +606,9 @@ fn member_hosted_class_matches_the_standard_hosted_class_and_follows_its_matrix(
 
 /// The member profile is the standard profile with only its intended
 /// differences: the host classes it declares (hosted only), the browser-session
-/// scopes (no live project access), sign-up and its membership classes. Any
-/// other section drifting from standard fails here.
+/// scopes (no live project access), sign-up and its membership classes, and
+/// an approval ceiling that accepts no class (deny-only). Any other section
+/// drifting from standard fails here.
 #[test]
 fn member_equals_standard_except_its_intended_differences() {
     let member = load_profile("member");
@@ -659,6 +660,19 @@ fn member_equals_standard_except_its_intended_differences() {
                         .as_mapping_mut()
                         .expect("ui_browser_sessions section")
                         .remove("session_scopes");
+                }
+            }
+            "approval_ceiling" => {
+                assert_eq!(
+                    ours["host_classes"],
+                    serde_yaml::Value::Mapping(Default::default()),
+                    "a member node accepts no worker approval class"
+                );
+                for value in [&mut ours, &mut theirs] {
+                    value
+                        .as_mapping_mut()
+                        .expect("approval_ceiling section")
+                        .remove("host_classes");
                 }
             }
             _ => {}
