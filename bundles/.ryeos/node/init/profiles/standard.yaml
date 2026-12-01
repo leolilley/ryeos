@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:03:48Z:bd38e898a6a60809768113385f7b3e05dfe36347a9e7791203f7c17a798152a7:ruSccclVV8xGC/5npJm/YkAtkgrgdPbFcYiCzdWemNUZcygnhLv+j57Rq7RZnoohwE17a24+ZbKzbP3eDNvuDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:19:03Z:5bcd7f7481800ca8c4dabf5b3bfe601b59019430a03cf6d5ada729e2e443241e:Wnwl67TcK4sVQOLzqOQVbnqmZRlCAjCotI5j0ChiJVTnwF6pJg/+V9w5ZQhxOOQDkaUcFaFQO39dI7iKHrLvAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -638,6 +638,9 @@ policies:
   # disclosure block; an entry here only admits the read, forces or denies
   # parameters, and may narrow the item's fields and bounds further. An event
   # stream route has no item, so its entry keeps the fields it discloses.
+  runtime_products:
+    schema: 1
+    entries: []
   read_disclosure:
     schema: 1
     reads:

@@ -309,7 +309,7 @@ impl NodePolicySection for BundlePublicationPolicySection {
     }
 }
 
-fn validate_hash(value: &str, label: &str) -> anyhow::Result<()> {
+pub(super) fn validate_hash(value: &str, label: &str) -> anyhow::Result<()> {
     if value.len() != 64
         || !value
             .bytes()

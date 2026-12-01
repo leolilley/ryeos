@@ -95,6 +95,7 @@ impl NodePolicyTable {
             Box::new(sections::ui_browser_sessions::UiBrowserSessionPolicySection),
             Box::new(sections::ui_inspection::UiInspectionPolicySection),
             Box::new(sections::read_disclosure::ReadDisclosurePolicySection),
+            Box::new(sections::runtime_products::RuntimeProductsPolicySection),
         ])
         .expect("built-in node-policy table is valid")
     }

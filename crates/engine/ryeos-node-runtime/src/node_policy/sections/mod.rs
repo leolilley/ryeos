@@ -25,6 +25,7 @@ pub mod publication;
 pub mod publication_lane;
 pub mod read_disclosure;
 pub mod recipients;
+pub mod runtime_products;
 pub mod sealed_vault_names;
 pub mod thread_attachments;
 pub mod thread_history;

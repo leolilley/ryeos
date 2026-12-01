@@ -19,7 +19,7 @@ use crate::identity::NodeIdentity;
 
 pub const POLICIES_DIRECTORY: &str = "policies";
 const POLICY_STAGING_DIRECTORY: &str = ".policies.staging";
-const MAX_POLICY_FILES: usize = 32;
+const MAX_POLICY_FILES: usize = 40;
 const MAX_POLICY_DEPTH: usize = 1;
 /// The generation's signed record of which sections an operator applied. The
 /// leading underscore is outside the canonical section-name grammar, so no

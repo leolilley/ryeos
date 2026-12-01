@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:03:47Z:d79c8022a25d48ca30de2558d5fb223ad09df233e15d07b49c99ad02caa989f5:1jwrMQousgPGSvHJITlt0lz85A6v+LgM+CGXc0wQw3DYtSpgkhrS9/XGco860A4NlSLqjOgpxJsBJhWwKWbrBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T18:19:03Z:0df9eef30060dd7cfc5e516e13b9536711671432c3a664ae6ddc59f191d1f953:mGIJJ7GZ84yRfsrRBCsEJb7Tg1XcEreRK1NCC43eTze3bAlW5naaZ8MEX+CUETtF3mx801K+eu2+E24CYXGtCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -631,6 +631,9 @@ policies:
   # disclosure block; an entry here only admits the read, forces or denies
   # parameters, and may narrow the item's fields and bounds further. An event
   # stream route has no item, so its entry keeps the fields it discloses.
+  runtime_products:
+    schema: 1
+    entries: []
   read_disclosure:
     schema: 1
     reads:
