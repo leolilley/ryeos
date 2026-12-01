@@ -1262,7 +1262,8 @@ async fn a_lost_conversation_settles_the_continuation_as_a_worker_failure() -> R
 /// records its contacting fact, the daemon gets a real SIGKILL and a restart,
 /// so the start's recovery decides the command. What this shows is the
 /// recovery path's verdict after a real daemon kill with a stub worker, not a
-/// real model turn: the recovered session is not completed, and the contact
+/// real model turn: the recovered session settles as `outcome_unknown` with
+/// no fence and no candidate, an evaluation of it is refused, and the contact
 /// fact the killed daemon wrote is still readable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result<()> {
@@ -1390,6 +1391,49 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
     }
     eprintln!("session states seen after the kill: {seen:?}");
     eprintln!("final recovered session: {session:#}");
+    // Recovery settles a killed turn as an unknown outcome, never as a
+    // completed one: no fence, no captured candidate, so nothing is left
+    // that evaluation or qualification could accept.
+    let result = session.pointer("/result").context("status has no result")?;
+    anyhow::ensure!(
+        seen.last().map(String::as_str) == Some("terminal"),
+        "recovery never settled the session: {seen:?}"
+    );
+    anyhow::ensure!(
+        result
+            .pointer("/bounded_outcome/kind")
+            .and_then(Value::as_str)
+            == Some("outcome_unknown"),
+        "a killed turn must settle as outcome_unknown: {result:#}"
+    );
+    anyhow::ensure!(
+        result["completion_fence"].is_null()
+            && result["candidate_snapshot_hash"].is_null()
+            && result["candidate_validation_hash"].is_null()
+            && result["candidate_evaluation_hash"].is_null()
+            && result["candidate_qualification"].is_null()
+            && result["publication_result"].is_null(),
+        "a killed turn must leave no fence, candidate, evaluation, qualification or publication: {result:#}"
+    );
+    // An evaluation naming any candidate of that session is refused.
+    let (status, refusal) = daemon
+        .post_execute(
+            "service:worker-executions/start-candidate-evaluation",
+            project.to_str().context("project path is not UTF-8")?,
+            json!({
+                "chain_root_id": worker_chain,
+                "candidate_snapshot_hash": "a".repeat(64),
+                "candidate_validation_hash": "b".repeat(64),
+                "evaluator_item_ref": "tool:ryeos/core/identity/public_key",
+                "launch_id": "L-0123456789abcdef0123456789abcdef",
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        !status.is_success(),
+        "an evaluation of a killed turn's session must be refused: {status} {refusal:#}"
+    );
+    eprintln!("evaluation of the killed turn's session refused: {status} {refusal:#}");
     anyhow::ensure!(
         session
             .pointer("/result/terminal_reason")
