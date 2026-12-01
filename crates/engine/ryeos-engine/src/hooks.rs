@@ -6,7 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use crate::runtime_registry::{ConfigMergeMode, LaunchConfigInputDecl, LaunchItemSpace};
+use crate::runtime_registry::{
+    ConfigMergeMode, LaunchConfigInputDecl, LaunchConfigOtherSpaces, LaunchItemSpace,
+};
 use ryeos_handler_protocol::{ItemSpaceWire, LaunchConfigSnapshotWire, TrustClassWire};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::Value;
@@ -605,6 +607,7 @@ pub fn hook_source_declarations() -> BTreeMap<String, LaunchConfigInputDecl> {
                 merge: ConfigMergeMode::FirstMatch,
                 allowed_spaces: vec![LaunchItemSpace::Bundle],
                 allowed_trust: vec![crate::resolution::TrustClass::TrustedBundle],
+                other_spaces: LaunchConfigOtherSpaces::Refuse,
             },
         ),
         (
@@ -615,6 +618,7 @@ pub fn hook_source_declarations() -> BTreeMap<String, LaunchConfigInputDecl> {
                 merge: ConfigMergeMode::FirstMatch,
                 allowed_spaces: vec![LaunchItemSpace::Node],
                 allowed_trust: vec![crate::resolution::TrustClass::TrustedNode],
+                other_spaces: LaunchConfigOtherSpaces::Refuse,
             },
         ),
         (
@@ -625,6 +629,7 @@ pub fn hook_source_declarations() -> BTreeMap<String, LaunchConfigInputDecl> {
                 merge: ConfigMergeMode::FirstMatch,
                 allowed_spaces: vec![LaunchItemSpace::Project],
                 allowed_trust: vec![crate::resolution::TrustClass::TrustedProject],
+                other_spaces: LaunchConfigOtherSpaces::Refuse,
             },
         ),
     ])
