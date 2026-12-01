@@ -76,44 +76,44 @@ logs/
 .env.*.local
 
 ## User AI spaces (these are user-specific, not part of the system)
-# System bundle .ai/ dirs are INCLUDED
-# Project .ai/knowledge/ is INCLUDED (project documentation)
-/.ai/*
-!.ai/knowledge/
-!/.ai/manifest.source.yaml
-!/.ai/manifest.yaml
-!/.ai/config/
-/.ai/config/*
-!/.ai/config/execution/
-/.ai/config/execution/*
-!/.ai/config/execution/project-snapshot.yaml
-!/.ai/config/execution/execution.yaml
-!/.ai/config/development/
-/.ai/config/development/*
-!/.ai/config/development/ryeos/
-!/.ai/config/development/ryeos/*.yaml
-!/.ai/graphs/
-/.ai/graphs/*
-!/.ai/graphs/ryeos/
-/.ai/graphs/ryeos/*
-!/.ai/graphs/ryeos/development/
-!/.ai/graphs/ryeos/development/**
-!/.ai/tools/
-/.ai/tools/*
-!/.ai/tools/ryeos/
-/.ai/tools/ryeos/*
-!/.ai/tools/ryeos/development/
-!/.ai/tools/ryeos/development/**
+# System bundle .ryeos/ dirs are INCLUDED
+# Project .ryeos/knowledge/ is INCLUDED (project documentation)
+/.ryeos/*
+!.ryeos/knowledge/
+!/.ryeos/manifest.source.yaml
+!/.ryeos/manifest.yaml
+!/.ryeos/config/
+/.ryeos/config/*
+!/.ryeos/config/execution/
+/.ryeos/config/execution/*
+!/.ryeos/config/execution/project-snapshot.yaml
+!/.ryeos/config/execution/execution.yaml
+!/.ryeos/config/development/
+/.ryeos/config/development/*
+!/.ryeos/config/development/ryeos/
+!/.ryeos/config/development/ryeos/*.yaml
+!/.ryeos/graphs/
+/.ryeos/graphs/*
+!/.ryeos/graphs/ryeos/
+/.ryeos/graphs/ryeos/*
+!/.ryeos/graphs/ryeos/development/
+!/.ryeos/graphs/ryeos/development/**
+!/.ryeos/tools/
+/.ryeos/tools/*
+!/.ryeos/tools/ryeos/
+/.ryeos/tools/ryeos/*
+!/.ryeos/tools/ryeos/development/
+!/.ryeos/tools/ryeos/development/**
 # Source-local Tool libraries are authored source, not Python bytecode caches.
-/.ai/tools/ryeos/development/**/__pycache__/
-/.ai/tools/ryeos/development/**/*.pyc
-*/.ai/
-!bundles/.ai/
-!bundles/.ai/**
-!bundles/*/.ai/
+/.ryeos/tools/ryeos/development/**/__pycache__/
+/.ryeos/tools/ryeos/development/**/*.pyc
+*/.ryeos/
+!bundles/.ryeos/
+!bundles/.ryeos/**
+!bundles/*/.ryeos/
 
-## Allow lib/ directories inside .ai/ (not Python build artifacts)
-!**/.ai/**/lib/
+## Allow lib/ directories inside .ryeos/ (not Python build artifacts)
+!**/.ryeos/**/lib/
 
 ## Build artifacts
 *.whl
@@ -155,13 +155,13 @@ crates/bin/daemon/bin/
 crates/bin/daemon/Cargo.lock
 
 ## AI runtime state (cache, objects, threads, graphs — all ephemeral)
-**/.ai/state/
+**/.ryeos/state/
 
 ## E2E test generated knowledge (ephemeral)
-tests/e2e/*/.ai/knowledge/
+tests/e2e/*/.ryeos/knowledge/
 target/
 /target
-tests/e2e/*/.ai/knowledge/agent/threads/
+tests/e2e/*/.ryeos/knowledge/agent/threads/
 
 ## Local binary scratch dir (source installables live in crates/bin/)
 /bin/
@@ -169,16 +169,16 @@ tests/e2e/*/.ai/knowledge/agent/threads/
 ## Bundle CAS + binary artifacts — fully derivable from source.
 ## Single source of truth: scripts/populate-bundles.sh
 ##   - cargo build --release of all bins
-##   - install into bundles/<name>/.ai/bin/<triple>/
+##   - install into bundles/<name>/.ryeos/bin/<triple>/
 ##   - ryeos publish bundles/<name> --key <pem> --owner <label>
 ## Run `./scripts/populate-bundles.sh --key <pem> --owner <label>` (or
 ## `./scripts/gate.sh`) after a fresh checkout. Dockerfile invokes the
 ## same script in the build stage.
-bundles/*/.ai/objects/
-bundles/*/.ai/refs/
-bundles/*/.ai/bin/*/
+bundles/*/.ryeos/objects/
+bundles/*/.ryeos/refs/
+bundles/*/.ryeos/bin/*/
 bundles/*/PUBLISHER_TRUST.toml
-!bundles/.ai/PUBLISHER_TRUST.toml
+!bundles/.ryeos/PUBLISHER_TRUST.toml
 
 # Persistent advisory flock anchors for atomic source-bundle publication.
 # Publisher coordination only: not bundle content, CAS state, or dependency locks.

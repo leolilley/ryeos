@@ -30,7 +30,7 @@ use super::offline_policy::OfflineResetPolicyOwner;
 use super::original_quota_claim::{StaleReservation, live_claims_on, require_operation_suffix};
 use super::{RecoveredApplied, RecoveredReleaseOutcome, RecoveredReservation};
 
-/// The reset's ledger and inspections parent, under `.ai/node`.
+/// The reset's ledger and inspections parent, under `.ryeos/node`.
 pub(super) const LEDGER_DIRECTORY: &str = "offline-reset-quota";
 pub(super) const INSPECTIONS_DIRECTORY: &str = "offline-reset-inspections";
 /// Ledger records of the retired post-acknowledgement account tail.
@@ -165,7 +165,7 @@ pub(super) fn recover_stale(
     let (app_root, runtime) = policy.directories()?;
     let quota = policy.quota()?;
     let Some(node) = app_root
-        .open_child_directory(OsStr::new(".ai"))?
+        .open_child_directory(OsStr::new(".ryeos"))?
         .map(|ai| ai.open_child_directory(OsStr::new("node")))
         .transpose()?
         .flatten()
@@ -309,7 +309,7 @@ fn runtime_names(runtime: &lillux::PinnedDirectory) -> Result<Vec<OsString>> {
 }
 
 /// The observed identity of a regular entry. `owned` names the reset-owned
-/// directory under `.ai/node` holding it; a non-regular entry there is not
+/// directory under `.ryeos/node` holding it; a non-regular entry there is not
 /// the reset's to remove, so it is refused as foreign with its relative path
 /// for removal by hand. Elsewhere it needs the scratch repair.
 fn regular_identity(
@@ -324,7 +324,7 @@ fn regular_identity(
     if entry.entry_type != lillux::PinnedEntryType::Regular {
         let what = format!("{place} entry `{name}` is not a regular file");
         return Err(match owned {
-            Some(parent) => foreign(what, format!(".ai/node/{parent}/{name}")),
+            Some(parent) => foreign(what, format!(".ryeos/node/{parent}/{name}")),
             None => repair(what),
         });
     }
@@ -1104,12 +1104,15 @@ mod tests {
 
     impl Node {
         fn ledger(&self) -> PathBuf {
-            self.config.app_root.join(".ai/node").join(LEDGER_DIRECTORY)
+            self.config
+                .app_root
+                .join(".ryeos/node")
+                .join(LEDGER_DIRECTORY)
         }
         fn inspections(&self) -> PathBuf {
             self.config
                 .app_root
-                .join(".ai/node")
+                .join(".ryeos/node")
                 .join(INSPECTIONS_DIRECTORY)
         }
         fn runtime(&self) -> PathBuf {
@@ -1161,7 +1164,7 @@ mod tests {
         }
         super::super::tests::install_offline_policy(&config, &identity, true);
         for directory in [LEDGER_DIRECTORY, INSPECTIONS_DIRECTORY] {
-            let path = config.app_root.join(".ai/node").join(directory);
+            let path = config.app_root.join(".ryeos/node").join(directory);
             std::fs::create_dir_all(&path).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
@@ -1709,7 +1712,7 @@ mod tests {
                     .and_then(|refusal| refusal.foreign.clone())
                     .unwrap_or_default();
                 assert!(
-                    path.ends_with(&format!("/{name}")) && path.starts_with(".ai/node/"),
+                    path.ends_with(&format!("/{name}")) && path.starts_with(".ryeos/node/"),
                     "{name}: {message}"
                 );
                 assert!(
@@ -1760,7 +1763,7 @@ mod tests {
                 .unwrap_or_default();
             assert_eq!(
                 path,
-                format!(".ai/node/{parent}/{name}"),
+                format!(".ryeos/node/{parent}/{name}"),
                 "{name}: {message}"
             );
             assert!(

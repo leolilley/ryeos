@@ -1,7 +1,7 @@
 //! The only writer of the node signer registry.
 //!
-//! Records live in `<app_root>/.ai/node/trust/signers/<fingerprint>.yaml` and
-//! key events in `<app_root>/.ai/node/trust/events/`. Every file is signed
+//! Records live in `<app_root>/.ryeos/node/trust/signers/<fingerprint>.yaml` and
+//! key events in `<app_root>/.ryeos/node/trust/events/`. Every file is signed
 //! with the node key. A caller proves it holds the node state lock by passing
 //! it; nothing else in the process writes these directories.
 //!
@@ -585,7 +585,7 @@ mod tests {
     fn node_setup() -> (tempfile::TempDir, SigningKey) {
         use base64::Engine as _;
         let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join(".ai/node/identity");
+        let dir = root.path().join(".ryeos/node/identity");
         std::fs::create_dir_all(&dir).unwrap();
         let node = lillux::crypto::create_signing_key(&dir.join("private_key.pem")).unwrap();
         let node_vk = node.verifying_key();

@@ -548,7 +548,7 @@ mod tests {
     #[test]
     fn signs_the_admission_selected_unit_without_parsing_auxiliary_files_as_items() {
         let temp = tempfile::tempdir().unwrap();
-        let namespace = temp.path().join(".ai/tools/example");
+        let namespace = temp.path().join(".ryeos/tools/example");
         std::fs::create_dir_all(namespace.join("lib")).unwrap();
         let owner = namespace.join("program.yaml");
         let helper = namespace.join("lib/helper.py");
@@ -582,7 +582,7 @@ mod tests {
     #[test]
     fn absent_executor_source_scope_does_not_sign_the_kind_namespace() {
         let temp = tempfile::tempdir().unwrap();
-        let namespace = temp.path().join(".ai/tools/example");
+        let namespace = temp.path().join(".ryeos/tools/example");
         std::fs::create_dir_all(&namespace).unwrap();
         let owner = namespace.join("program.yaml");
         let original = "name: program\n";
@@ -608,7 +608,7 @@ mod tests {
     #[test]
     fn refuses_signature_growth_before_writing_any_source_unit_file() {
         let temp = tempfile::tempdir().unwrap();
-        let namespace = temp.path().join(".ai/tools/example");
+        let namespace = temp.path().join(".ryeos/tools/example");
         std::fs::create_dir_all(namespace.join("lib")).unwrap();
         let owner = namespace.join("program.yaml");
         let helper = namespace.join("lib/helper.py");
@@ -640,7 +640,7 @@ mod tests {
     #[test]
     fn retained_long_signatures_are_budgeted_before_any_helper_write() {
         let temp = tempfile::tempdir().unwrap();
-        let namespace = temp.path().join(".ai/tools/example");
+        let namespace = temp.path().join(".ryeos/tools/example");
         std::fs::create_dir_all(namespace.join("lib")).unwrap();
         let owner = namespace.join("program.yaml");
         let retained_helper = namespace.join("lib/retained.py");
@@ -696,7 +696,7 @@ mod tests {
     #[test]
     fn refuses_an_unsigned_sibling_item_before_signing_auxiliary_source() {
         let temp = tempfile::tempdir().unwrap();
-        let namespace = temp.path().join(".ai/tools/example");
+        let namespace = temp.path().join(".ryeos/tools/example");
         std::fs::create_dir_all(namespace.join("lib")).unwrap();
         let owner = namespace.join("program.yaml");
         let sibling = namespace.join("runtime.yaml");

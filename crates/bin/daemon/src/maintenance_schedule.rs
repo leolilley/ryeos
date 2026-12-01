@@ -571,7 +571,7 @@ schedules:
     #[test]
     fn materializes_policy_into_signed_node_spec() {
         let tmp = tempfile::tempdir().unwrap();
-        let node_dir = tmp.path().join(".ai").join("node");
+        let node_dir = tmp.path().join(".ryeos").join("node");
         std::fs::create_dir_all(&node_dir).unwrap();
         let id = identity();
         let trust = trust_store(&id);
@@ -618,7 +618,7 @@ schedules:
     #[test]
     fn refreshes_managed_fields_but_preserves_pause_and_anchor() {
         let tmp = tempfile::tempdir().unwrap();
-        let node_dir = tmp.path().join(".ai").join("node");
+        let node_dir = tmp.path().join(".ryeos").join("node");
         std::fs::create_dir_all(&node_dir).unwrap();
         let id = identity();
         let trust = trust_store(&id);
@@ -648,7 +648,7 @@ schedules:
     #[test]
     fn refuses_to_claim_existing_operator_spec() {
         let tmp = tempfile::tempdir().unwrap();
-        let node_dir = tmp.path().join(".ai").join("node");
+        let node_dir = tmp.path().join(".ryeos").join("node");
         std::fs::create_dir_all(&node_dir).unwrap();
         let id = identity();
         write_operator_schedule(&node_dir, &id, "maintenance-gc");
@@ -670,7 +670,7 @@ schedules:
     #[test]
     fn refuses_owned_schedule_with_other_spec_version_without_replacement() {
         let tmp = tempfile::tempdir().unwrap();
-        let node_dir = tmp.path().join(".ai/node");
+        let node_dir = tmp.path().join(".ryeos/node");
         let id = identity();
         let trust = trust_store(&id);
         let policy = policy(POLICY);
@@ -694,7 +694,7 @@ schedules:
     #[test]
     fn refuses_managed_marker_signed_by_another_trusted_identity() {
         let tmp = tempfile::tempdir().unwrap();
-        let node_dir = tmp.path().join(".ai/node");
+        let node_dir = tmp.path().join(".ryeos/node");
         let id = identity();
         let other = identity();
         let trust = ryeos_engine::trust::TrustStore::from_signers(
@@ -731,7 +731,7 @@ schedules:
     #[test]
     fn refuses_tampered_or_invalid_ownership_metadata_without_replacement() {
         let tmp = tempfile::tempdir().unwrap();
-        let node_dir = tmp.path().join(".ai/node");
+        let node_dir = tmp.path().join(".ryeos/node");
         let id = identity();
         let trust = trust_store(&id);
         let policy = policy(POLICY);
@@ -779,7 +779,7 @@ schedules:
     #[test]
     fn empty_policy_removes_managed_specs_only() {
         let tmp = tempfile::tempdir().unwrap();
-        let node_dir = tmp.path().join(".ai").join("node");
+        let node_dir = tmp.path().join(".ryeos").join("node");
         std::fs::create_dir_all(&node_dir).unwrap();
         let id = identity();
         let trust = trust_store(&id);
@@ -809,7 +809,7 @@ schedules:
     #[test]
     fn empty_policy_never_creates_the_schedules_directory() {
         let tmp = tempfile::tempdir().unwrap();
-        let node_dir = tmp.path().join(".ai").join("node");
+        let node_dir = tmp.path().join(".ryeos").join("node");
         let id = identity();
         let trust = trust_store(&id);
         let empty = NodeMaintenancePolicy {
@@ -837,7 +837,7 @@ schedules:
     #[test]
     fn empty_policy_refuses_a_non_directory_schedules_entry() {
         let tmp = tempfile::tempdir().unwrap();
-        let node_dir = tmp.path().join(".ai").join("node");
+        let node_dir = tmp.path().join(".ryeos").join("node");
         std::fs::create_dir_all(&node_dir).unwrap();
         let id = identity();
         let trust = trust_store(&id);

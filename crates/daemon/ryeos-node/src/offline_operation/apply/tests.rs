@@ -347,7 +347,7 @@ fn an_uninitialized_node_is_left_alone() {
     let root = tempfile::tempdir().unwrap();
     let report = apply_pending_offline_operations(root.path(), &BareHost).unwrap();
     assert_eq!(report.skipped, Some(Skipped::NotInitialized));
-    assert!(!root.path().join(".ai").exists(), "nothing was created");
+    assert!(!root.path().join(".ryeos").exists(), "nothing was created");
 }
 
 // ── Bounds and shape ─────────────────────────────────────────────────────
@@ -2568,7 +2568,7 @@ mod apply_staged {
                 request.replace,
             ));
             let install = || -> anyhow::Result<Value> {
-                let registrations = request.app_root.join(".ai/node/bundles");
+                let registrations = request.app_root.join(".ryeos/node/bundles");
                 std::fs::create_dir_all(&registrations)?;
                 std::fs::write(
                     registrations.join(format!("{}.yaml", request.staged.record.bundle_name)),
@@ -3218,10 +3218,10 @@ mod apply_staged {
         let stages = stage_plan(&fx, &["site", "base"]);
         // `base` is already registered, with an installed tree that is not
         // the staged one.
-        let registrations = fx.path().join(".ai/node/bundles");
+        let registrations = fx.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         std::fs::write(registrations.join("base.yaml"), b"kind: node\n").unwrap();
-        let tree = fx.path().join(".ai/bundles/base");
+        let tree = fx.path().join(".ryeos/bundles/base");
         std::fs::create_dir_all(&tree).unwrap();
         lillux::atomic_write_with_mode(&tree.join("f.txt"), b"another tree", 0o644).unwrap();
         let request = fx.sign(plan_body(&fx, &stages, None));
@@ -3410,12 +3410,12 @@ mod apply_staged {
     }
 
     /// Put the tree a stage holds where an install of it would leave it:
-    /// registered, and under `.ai/bundles/<name>` with the stage's bytes.
+    /// registered, and under `.ryeos/bundles/<name>` with the stage's bytes.
     fn install_like_the_host(fx: &Fixture, name: &str, content: &[u8]) {
-        let registrations = fx.path().join(".ai/node/bundles");
+        let registrations = fx.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         std::fs::write(registrations.join(format!("{name}.yaml")), b"kind: node\n").unwrap();
-        let tree = fx.path().join(".ai/bundles").join(name);
+        let tree = fx.path().join(".ryeos/bundles").join(name);
         std::fs::create_dir_all(&tree).unwrap();
         // The stage digest covers mode 0o644 for the file, whatever the umask.
         lillux::atomic_write_with_mode(&tree.join("f.txt"), content, 0o644).unwrap();

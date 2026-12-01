@@ -48,7 +48,7 @@ fn register_for(
 ) -> (tempfile::TempDir, PathBuf) {
     let folder = tempfile::TempDir::new().unwrap();
     let canonical = folder.path().canonicalize().unwrap();
-    std::fs::create_dir_all(canonical.join(".ai")).unwrap();
+    std::fs::create_dir_all(canonical.join(".ryeos")).unwrap();
     std::fs::write(
         canonical.join(ryeos_state::project_identity::PROJECT_DECLARATION_PATH),
         format!("name: {name}\n"),

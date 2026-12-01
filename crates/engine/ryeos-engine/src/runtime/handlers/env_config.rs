@@ -339,7 +339,7 @@ mod interpreter_resolution_tests {
     //! Pins the Python (and any `local_binary`) interpreter resolution
     //! order: env-var override → project-local search paths → PATH
     //! candidate. This is the contract documented in
-    //! `bundles/ryeos-docs/.ai/knowledge/ryeos/core/runtimes/python-runtime-contract.md`.
+    //! `bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/runtimes/python-runtime-contract.md`.
     use super::*;
     use crate::contracts::{LogicalProject, LogicalProjectAbsence};
     use std::fs;
@@ -348,11 +348,11 @@ mod interpreter_resolution_tests {
         [
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/tools/ryeos/core/runtimes/python/script.yaml",
+                "/../../../bundles/core/.ryeos/tools/ryeos/core/runtimes/python/script.yaml",
             )),
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/tools/ryeos/core/runtimes/python/function.yaml",
+                "/../../../bundles/core/.ryeos/tools/ryeos/core/runtimes/python/function.yaml",
             )),
         ]
         .map(|source| serde_yaml::from_str(source).unwrap())
@@ -382,7 +382,7 @@ mod interpreter_resolution_tests {
             executor_id: format!("tool:test/{name}"),
             resolved_ref: format!("tool:test/{name}"),
             kind: "tool".to_owned(),
-            source_path: PathBuf::from(format!("/sealed/.ai/tools/test/{name}.yaml")),
+            source_path: PathBuf::from(format!("/sealed/.ryeos/tools/test/{name}.yaml")),
             source_space: crate::contracts::ItemSpace::Project,
             source_root: crate::contracts::ItemSourceRoot::Search {
                 label: "compiler-fixture".to_owned(),
@@ -483,7 +483,7 @@ mod interpreter_resolution_tests {
             assert_eq!(tool_path_positions.len(), 1);
             assert_eq!(
                 spec.args[tool_path_positions[0]],
-                crate::contracts::PlanArgument::literal("/sealed/.ai/tools/test/invoked.yaml"),
+                crate::contracts::PlanArgument::literal("/sealed/.ryeos/tools/test/invoked.yaml"),
             );
             assert!(
                 spec.args
@@ -512,7 +512,7 @@ mod interpreter_resolution_tests {
             assert_eq!(spec.env["LAYER"], "wrapper");
             assert_eq!(
                 spec.env["BUILD_PATH"],
-                "/sealed/.ai/tools/test/bin:root:wrapper"
+                "/sealed/.ryeos/tools/test/bin:root:wrapper"
             );
         }
     }

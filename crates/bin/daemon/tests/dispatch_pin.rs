@@ -39,8 +39,8 @@ fn pin_test_signing_key() -> lillux::crypto::SigningKey {
 
 /// Pre-init hook used by the three native-runtime pin tests: pins
 /// `pin_test_signing_key()` in the app root's signer registry, then synthesizes a minimal registered
-/// `pin-fixture` bundle under `<app_root>/.ai/bundles/pin-fixture`
-/// carrying `.ai/runtimes/pin-fake-runtime.yaml` (`kind: runtime`,
+/// `pin-fixture` bundle under `<app_root>/.ryeos/bundles/pin-fixture`
+/// carrying `.ryeos/runtimes/pin-fake-runtime.yaml` (`kind: runtime`,
 /// `serves: pin_fake_kind`, `binary_ref: bin/<triple>/pin-fake-runtime`)
 /// plus the `pin_fake_kind` schema. The v0.5.11 space collapse removed
 /// the user-space resolution tier, so registries scan registered
@@ -66,12 +66,12 @@ fn install_pin_runtime(
         ryeos_engine::trust::SignerScope::everywhere(),
     );
 
-    let bundle_root = state_path.join(".ai/bundles/pin-fixture");
+    let bundle_root = state_path.join(".ryeos/bundles/pin-fixture");
     std::fs::create_dir_all(&bundle_root)?;
 
     // ε.2: synth runtimes serve a kind that must be registered. Install
     // a minimal `pin_fake_kind` schema delegating to the runtime registry.
-    let kind_dir = bundle_root.join(".ai/node/engine/kinds/pin_fake_kind");
+    let kind_dir = bundle_root.join(".ryeos/node/engine/kinds/pin_fake_kind");
     std::fs::create_dir_all(&kind_dir)?;
     let kind_body = r##"category: "engine/kinds/pin_fake_kind"
 version: "1.0.0"
@@ -104,7 +104,7 @@ metadata:
     let signed_kind = lillux::signature::sign_content(kind_body, &sk, "#", None);
     std::fs::write(kind_dir.join("pin_fake_kind.kind-schema.yaml"), signed_kind)?;
 
-    let runtimes_dir = bundle_root.join(".ai/runtimes");
+    let runtimes_dir = bundle_root.join(".ryeos/runtimes");
     std::fs::create_dir_all(&runtimes_dir)?;
     let binary_ref = common::fast_fixture::install_signed_bundle_binary(
         &bundle_root,
@@ -245,7 +245,7 @@ async fn synth_tool_request(
     h: &DaemonHarness,
 ) -> (reqwest::StatusCode, serde_json::Value, tempfile::TempDir) {
     let project = tempfile::tempdir().expect("project tempdir");
-    let tools_dir = project.path().join(".ai").join("tools");
+    let tools_dir = project.path().join(".ryeos").join("tools");
     std::fs::create_dir_all(&tools_dir).expect("mkdir tools");
     let body = r#"#!/usr/bin/env python3
 # ryeos-tool:

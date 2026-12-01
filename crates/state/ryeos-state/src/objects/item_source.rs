@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 /// A single file captured from a project snapshot.
 #[derive(Debug, Clone)]
 pub struct ItemSource {
-    /// Canonical project-relative path (e.g. ".ai/directives/test/simple.md").
+    /// Canonical project-relative path (e.g. ".ryeos/directives/test/simple.md").
     pub item_ref: String,
     /// SHA-256 hash of the content blob in CAS.
     pub content_blob_hash: String,
@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn roundtrip() {
         let original = ItemSource {
-            item_ref: ".ai/directives/test/simple.md".to_string(),
+            item_ref: ".ryeos/directives/test/simple.md".to_string(),
             content_blob_hash: "ab".repeat(32),
             integrity: "ed25519:fp123".to_string(),
             signature_info: None,
