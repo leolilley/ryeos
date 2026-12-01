@@ -1257,7 +1257,7 @@ async fn a_lost_conversation_settles_the_continuation_as_a_worker_failure() -> R
     Ok(())
 }
 
-/// W-34 qualification negative: a daemon killed while a bounded turn is in
+/// Qualification negative: a daemon killed while a bounded turn is in
 /// flight. The stub holds the turn after `turn.start`; once the worker chain
 /// records its contacting fact, the daemon gets a real SIGKILL and a restart,
 /// so the start's recovery decides the command. What this shows is the
@@ -1464,7 +1464,7 @@ async fn a_daemon_killed_mid_turn_recovers_the_turn_as_not_completed() -> Result
     Ok(())
 }
 
-/// W-34 qualification negative: a session already past its terminal takes no
+/// Qualification negative: a session already past its terminal takes no
 /// further contacting command. A completed stub turn leaves its completion
 /// fence; a new route command to that session is refused, and no contacting
 /// fact is written for it, so no provider-contact claim was admitted.
