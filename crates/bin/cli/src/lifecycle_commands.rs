@@ -5667,14 +5667,15 @@ fn host_services_check(
         );
     }
     if orphaned.is_empty() {
-        return check(
-            "host_services",
-            OK,
-            serde_json::json!({
-                "services": services.len(),
-                "unrecognized": unrecognized,
-            }),
-        );
+        let mut detail = serde_json::json!({
+            "services": services.len(),
+            "unrecognized": unrecognized,
+        });
+        // Informational only: setup's receipt stated this once.
+        if let Ok(Some(lillux::LogRootAdmission::Found)) = lillux::host_log_root_admission() {
+            detail["log_root"] = "admitted as found at setup (not created by Lillux)".into();
+        }
+        return check("host_services", OK, detail);
     }
     check(
         "host_services",

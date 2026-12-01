@@ -821,7 +821,9 @@ fn list_in(
     };
     let mut associations = Vec::new();
     for entry in entries {
-        if entry.entry_type != PinnedEntryType::Directory {
+        if entry.name == OsStr::new(HOST_LOG_ROOT_RECORD)
+            || entry.entry_type != PinnedEntryType::Directory
+        {
             continue;
         }
         let Some(name) = entry.name.to_str() else {
@@ -919,7 +921,11 @@ fn stop_supervised(directory: PinnedDirectory) -> Result<()> {
     service.wait_down(SERVICE_STOP_TIMEOUT)
 }
 
-fn remove_service_logs(layout: &RunitLayout, name: &str) -> Result<bool> {
+fn remove_service_logs(
+    layout: &RunitLayout,
+    name: &str,
+    expected: &HostServiceLaunch,
+) -> Result<bool> {
     let Some(root) = layout.open_logs()? else {
         return Ok(false);
     };
@@ -940,6 +946,17 @@ fn remove_service_logs(layout: &RunitLayout, name: &str) -> Result<bool> {
     let Some(logs) = root.open_child_directory(OsStr::new(name))? else {
         return Ok(false);
     };
+    // Only the directory setup gave the service's own account is removed;
+    // another account's directory under that name is never removed by name.
+    let (uid, _) = expected.account.unix_ids().map_err(anyhow::Error::msg)?;
+    let (found_uid, found_gid, found_mode) = logs.owner_group_mode()?;
+    if found_uid != uid {
+        return Err(log_refusal(
+            root.path().join(name),
+            format!("owner {found_uid}:{found_gid} mode {found_mode:04o}, not uid {uid}"),
+            "with the node stopped, check it is not another account's data and remove it by hand",
+        ));
+    }
     logs.remove_contents_recursive_bounded(RETIRE_REMOVAL_BUDGET)?;
     if root
         .remove_empty_child_if_same(OsStr::new(name), &logs)?
@@ -1205,7 +1222,9 @@ fn admit_log_root(
 /// Whether any Lillux association is still published in `services`.
 fn any_association(services: &PinnedDirectory) -> Result<bool> {
     for entry in services.entries_no_follow_bounded(MAX_LISTED_SERVICES)? {
-        if entry.entry_type != PinnedEntryType::Directory {
+        if entry.name == OsStr::new(HOST_LOG_ROOT_RECORD)
+            || entry.entry_type != PinnedEntryType::Directory
+        {
             continue;
         }
         let Some(name) = entry.name.to_str() else {
@@ -1271,12 +1290,8 @@ fn inspect_service_logs(
             .open_base(&layout.services)?
             .context("runit service directory is absent")?;
         match require_host_log_root(&services, &root, layout.owner)? {
-            Some(LogRootAdmission::Found) => bail!(
-                "the log root {} was admitted as found at setup, not created by Lillux; \
-                 check it is the directory you expect",
-                root.path().display()
-            ),
-            Some(LogRootAdmission::Created) => Ok(()),
+            // Found or created: setup's receipt stated which, once.
+            Some(_) => Ok(()),
             None => bail!(
                 "no log-root identity is recorded for this host; run `ryeos node host setup \
                  --confirm` again with the node stopped"
@@ -1316,7 +1331,7 @@ fn retire_in(
         // An interrupted retirement can leave its activation link or logs.
         // Both are named exactly by this association and nothing else.
         activation.remove_symlink_if_target(OsStr::new(name), target)?;
-        remove_service_logs(layout, name)?;
+        remove_service_logs(layout, name, expected)?;
         remove_host_log_root_unused(&services, layout.owner)?;
         return Ok(false);
     };
@@ -1345,7 +1360,7 @@ fn retire_in(
     {
         bail!("host service directory `{name}` was not empty after removal");
     }
-    remove_service_logs(layout, name)?;
+    remove_service_logs(layout, name, expected)?;
     remove_host_log_root_unused(&services, layout.owner)?;
     Ok(true)
 }
@@ -1580,6 +1595,16 @@ mod tests {
         }
     }
 
+    /// A launch whose account is the test account, so the log directories the
+    /// fixture makes are owned by the account the launch names.
+    fn launch_for(fixture: &Fixture) -> HostServiceLaunch {
+        let (uid, gid) = current_ids(&fixture.layout.logs);
+        let mut launch = serde_json::to_value(launch(serde_json::json!({}))).unwrap();
+        launch["account"]["uid"] = uid.into();
+        launch["account"]["gid"] = gid.into();
+        serde_json::from_value(launch).unwrap()
+    }
+
     fn current_ids(path: &Path) -> (u32, u32) {
         use std::os::unix::fs::MetadataExt as _;
         let metadata = std::fs::metadata(path).unwrap();
@@ -1687,7 +1712,7 @@ mod tests {
     #[test]
     fn a_renamed_in_log_root_is_refused_by_identity_and_nothing_is_removed() {
         let fixture = Fixture::new();
-        let expected = launch(serde_json::json!({}));
+        let expected = launch_for(&fixture);
         fixture.associate("ryeos-swapped", &expected);
         fixture.associate("ryeos-half", &expected);
         std::fs::remove_dir_all(fixture.service("ryeos-half")).unwrap();
@@ -1766,6 +1791,42 @@ mod tests {
         fixture.record_log_root(LogRootAdmission::Created);
         remove_host_log_root_unused(&services, layout.owner).unwrap();
         assert!(record.exists(), "an association remains");
+    }
+
+    /// The host record sits among the service directories but is never a
+    /// service: listing skips it by its exact name and finds only the real
+    /// association.
+    #[test]
+    fn the_host_log_root_record_is_never_listed_as_a_service() {
+        let fixture = Fixture::new();
+        assert!(fixture.layout.services.join(HOST_LOG_ROOT_RECORD).exists());
+        assert!(list_in(&fixture.layout, "").unwrap().unwrap().is_empty());
+        let expected = launch_for(&fixture);
+        fixture.associate("ryeos-listed", &expected);
+        let listed = list_in(&fixture.layout, "").unwrap().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "ryeos-listed");
+    }
+
+    /// A directory under the service's name that the service's own account
+    /// does not own is refused, and nothing in it is removed.
+    #[test]
+    fn retire_refuses_a_service_log_directory_owned_by_another_account() {
+        let fixture = Fixture::new();
+        let mut expected = serde_json::to_value(launch_for(&fixture)).unwrap();
+        fixture.associate("ryeos-owned", &launch_for(&fixture));
+        let uid = expected["account"]["uid"].as_u64().unwrap();
+        expected["account"]["uid"] = (uid + 1).into();
+        let expected: HostServiceLaunch = serde_json::from_value(expected).unwrap();
+        // The record names the real account, so retire first refuses the
+        // different launch; the owner refusal is checked on the log child
+        // directly.
+        let root = PinnedDirectory::open(&fixture.layout.logs)
+            .unwrap()
+            .unwrap();
+        let error = remove_service_logs(&fixture.layout, "ryeos-owned", &expected).unwrap_err();
+        assert!(refusal(&error).found.contains("not uid"), "{error:#}");
+        assert!(root.path().join("ryeos-owned").join("current").exists());
     }
 
     /// Under an admitted group-writable parent, a look-alike log root planted
@@ -1912,7 +1973,7 @@ mod tests {
     #[test]
     fn retire_removes_link_service_and_logs() {
         let fixture = Fixture::new();
-        let expected = launch(serde_json::json!({}));
+        let expected = launch_for(&fixture);
         fixture.associate("ryeos-dead", &expected);
 
         assert!(retire_in(&fixture.layout, "ryeos-dead", &expected, &never_stop).unwrap());
@@ -1927,7 +1988,7 @@ mod tests {
     #[test]
     fn retire_finishes_an_interrupted_retirement() {
         let fixture = Fixture::new();
-        let expected = launch(serde_json::json!({}));
+        let expected = launch_for(&fixture);
         fixture.associate("ryeos-half", &expected);
         std::fs::remove_dir_all(fixture.service("ryeos-half")).unwrap();
 
@@ -1939,7 +2000,7 @@ mod tests {
     #[test]
     fn retire_refuses_foreign_service() {
         let fixture = Fixture::new();
-        let expected = launch(serde_json::json!({}));
+        let expected = launch_for(&fixture);
 
         // Recorded launch differs from the inspected one.
         fixture.associate("ryeos-other", &other_launch());
@@ -2000,7 +2061,7 @@ mod tests {
     #[test]
     fn retire_stops_a_live_supervisor_and_waits_for_it_to_exit() {
         let fixture = Fixture::new();
-        let expected = launch(serde_json::json!({}));
+        let expected = launch_for(&fixture);
         fixture.associate("ryeos-live", &expected);
         let supervisor = hold_supervisor(&fixture, "ryeos-live");
         let stopped = std::cell::Cell::new(0);
@@ -2029,7 +2090,7 @@ mod tests {
     #[test]
     fn list_reads_recorded_app_root() {
         let fixture = Fixture::new();
-        let expected = launch(serde_json::json!({}));
+        let expected = launch_for(&fixture);
         fixture.associate("ryeos-a", &expected);
         fixture.associate("other-b", &other_launch());
         fixture.associate("ryeos-c", &other_launch());
