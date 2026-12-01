@@ -276,11 +276,11 @@ def main():
     if args.command_timeout < 1 or not args.daemon_url.startswith(("http://", "https://")):
         parser.error("positive timeout and explicit daemon URL required")
     definition_paths = [path.relative_to(Path(__file__).parent / "project")
-                        for path in (Path(__file__).parent / "project" / ".ai").rglob("*.yaml")]
+                        for path in (Path(__file__).parent / "project" / ".ryeos").rglob("*.yaml")]
     first = {path: (args.project_a / path).read_bytes() for path in definition_paths}
     second = {path: (args.project_b / path).read_bytes() for path in definition_paths}
     if not first or first != second:
-        parser.error("the two projects must have byte-identical signed .ai definitions")
+        parser.error("the two projects must have byte-identical signed .ryeos definitions")
     if (args.project_a / "variant.txt").read_bytes() == (args.project_b / "variant.txt").read_bytes():
         parser.error("the two regular input files must differ")
     args.evidence_dir.mkdir(exist_ok=False)

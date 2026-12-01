@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-27T16:11:42Z:7eb43ab8a943027e3a1bca74fdd3c85b080f3ffb79997ddbb2559d42936ab11a:MmAkIrX12tJCYGulRZklYrRwotvV3QhXUBzJowsbMHBVs+o9xMwgNlib/lQdNfhGRFRysF7StSSf+p/4xJUqAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:2124bf3fb956e20937d6dffc259c881ad7fcdc6563f85637995b60093bf70b3a:KjPy/eAR3lEQG3ov5Ad3xlN9BVx1lvAOcKyFsRR0DCPQl+gSNbgj1XjIur9wvx74sXaQKpLAxC2xsgM+LMRjCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Bundle-owned conformance checks for the claude-code provider data.
 
 These checks pin the authored shape the Rust validators judge: the profile
@@ -24,11 +24,11 @@ import yaml
 
 
 BUNDLE = Path(__file__).resolve().parent
-SOURCE = BUNDLE / ".ai/workers/claude-code/lib/hosted"
+SOURCE = BUNDLE / ".ryeos/workers/claude-code/lib/hosted"
 PROFILE = SOURCE / "structured-session.profile.json"
 WORKERS = {
-    "hosted": BUNDLE / ".ai/workers/claude-code/hosted.yaml",
-    "trusted-hosted": BUNDLE / ".ai/workers/claude-code/trusted-hosted.yaml",
+    "hosted": BUNDLE / ".ryeos/workers/claude-code/hosted.yaml",
+    "trusted-hosted": BUNDLE / ".ryeos/workers/claude-code/trusted-hosted.yaml",
 }
 # Each environment: its worker and the secrets it delivers. A model key
 # (optionally through a gateway) or a Claude subscription token.
@@ -41,12 +41,12 @@ ENVIRONMENTS = {
     "subscription-trusted-lane": ("trusted-hosted", SUBSCRIPTION_NAMES),
 }
 EXECUTIONS = {
-    "bounded-turn": BUNDLE / ".ai/worker-executions/claude-code/bounded-turn.yaml",
-    "bounded-turn-read-only": BUNDLE / ".ai/worker-executions/claude-code/bounded-turn-read-only.yaml",
-    "bounded-turn-recovery": BUNDLE / ".ai/worker-executions/claude-code/bounded-turn-recovery.yaml",
-    "bounded-turn-continue": BUNDLE / ".ai/worker-executions/claude-code/bounded-turn-continue.yaml",
+    "bounded-turn": BUNDLE / ".ryeos/worker-executions/claude-code/bounded-turn.yaml",
+    "bounded-turn-read-only": BUNDLE / ".ryeos/worker-executions/claude-code/bounded-turn-read-only.yaml",
+    "bounded-turn-recovery": BUNDLE / ".ryeos/worker-executions/claude-code/bounded-turn-recovery.yaml",
+    "bounded-turn-continue": BUNDLE / ".ryeos/worker-executions/claude-code/bounded-turn-continue.yaml",
 }
-ACTIVATION_DOC = BUNDLE / ".ai/knowledge/claude-code/hosted-activation.md"
+ACTIVATION_DOC = BUNDLE / ".ryeos/knowledge/claude-code/hosted-activation.md"
 CLAUDE_FILE_SHA256 = "a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026"
 CLAUDE_FILE_SIZE = 402325736
 CLAUDE_CHUNK_BYTES = 64 * 1024 * 1024
@@ -288,7 +288,7 @@ class ClaudeCodeContractTests(unittest.TestCase):
 
     def test_environments_deliver_one_auth_path_and_name_their_worker(self) -> None:
         for name, (worker, names) in ENVIRONMENTS.items():
-            environment = load_yaml(BUNDLE / f".ai/config/claude-code/environments/{name}.yaml")
+            environment = load_yaml(BUNDLE / f".ryeos/config/claude-code/environments/{name}.yaml")
             self.assertEqual(environment["schema"], "ryeos.worker_environment.v7", name)
             self.assertEqual(environment["worker_ref"], f"worker:claude-code/{worker}", name)
             self.assertEqual(
@@ -337,8 +337,8 @@ class ClaudeCodeContractTests(unittest.TestCase):
         # download whose bytes differ from the pinned archive and member
         # digests, so a wrong digest here fails activation, never launch.
         for name in ENVIRONMENTS:
-            environment = load_yaml(BUNDLE / f".ai/config/claude-code/environments/{name}.yaml")
-            activation = load_yaml(BUNDLE / f".ai/config/claude-code/activation/{name}.yaml")
+            environment = load_yaml(BUNDLE / f".ryeos/config/claude-code/environments/{name}.yaml")
+            activation = load_yaml(BUNDLE / f".ryeos/config/claude-code/activation/{name}.yaml")
             self.assertEqual(activation["schema"], "ryeos.external_content_activation.v3", name)
             self.assertEqual(activation["consumer_ref"], f"config:claude-code/environments/{name}")
             (source,) = activation["sources"]

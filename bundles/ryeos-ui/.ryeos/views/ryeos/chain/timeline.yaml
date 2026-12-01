@@ -1,0 +1,93 @@
+# ryeos:signed:2026-12-01T05:08:37Z:4fb7f9d5ce8b5afcb481f143f2a02f709a1f930ad23f49ab5c4800e65b7d8758:Y0TW3Xzj5wwz/+j36xDhnb/lAvTslVuvpSgGUFACdBm4oXxBf+ffHCIpoETmd+hb58YMH9upSq+cUmUj6wqqAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: chain-timeline
+title: Execution Tree
+version: "1.0.0"
+description: Timeline of the input route's conversation chain, folded by the daemon's timeline service
+
+widget: timeline
+sources:
+  default:
+    ref: service:ui/ryeos-ui/timeline/thread
+    params:
+      chain_root_id: "@facet:input.route.chain_root"
+      limit: "@facet:timeline.window.limit|200"
+    collection: items
+    dynamic_parameters: [since_chain_seq]
+  raw:
+    ref: service:ui/ryeos-ui/timeline/raw
+    role: timeline_raw
+    params:
+      chain_root_id: "@facet:input.route.chain_root"
+      from_chain_seq: ""
+      to_chain_seq: ""
+    dynamic_parameters: [from_chain_seq, to_chain_seq]
+    activation: on_demand
+    refresh: {}
+projections:
+  expand:
+    fields:
+      - id
+      - type
+      - state
+      - thread
+      - slots.body
+      - slots.detail
+      - slots.reason
+      - slots.tool
+      - slots.target
+# Activating the "N older" line widens the window: the service names the wider
+# limit and the affordance writes it to the facet the source reads.
+selection:
+  activate: older
+affordances:
+  - id: older
+    label: Load older
+    invoke:
+      plane: ui
+      facet: timeline.window
+      value:
+        limit: "{record.next_limit}"
+  # Answering a docked pending ask: the digest-fenced service the approvals
+  # views call. A client lists these beside an ask only where the surface
+  # admits them. The record is the ask's own fields plus the chain id.
+  - id: accept
+    label: Approve
+    producer: selection
+    # Offered only where the request allows accepting it; otherwise Decline is
+    # the only answer.
+    visible_when:
+      all:
+        - { field: type, equals: ask }
+        - { field: state, equals: pending }
+        - { field: accept_allowed, equals: true }
+    invoke:
+      plane: rye
+      ref: service:worker-executions/resolve-approval
+      args:
+        chain_root_id: "{record.chain_root_id}"
+        approval_id: "{record.approval_id}"
+        request_digest: "{record.request_digest}"
+        option_set_digest: "{record.option_set_digest}"
+        review_digest: "{record.review_digest}"
+        accept: true
+      notice: Approval accepted
+  - id: decline
+    label: Decline
+    producer: selection
+    visible_when:
+      all:
+        - { field: type, equals: ask }
+        - { field: state, equals: pending }
+    invoke:
+      plane: rye
+      ref: service:worker-executions/resolve-approval
+      args:
+        chain_root_id: "{record.chain_root_id}"
+        approval_id: "{record.approval_id}"
+        request_digest: "{record.request_digest}"
+        option_set_digest: "{record.option_set_digest}"
+        review_digest: "{record.review_digest}"
+        accept: false
+      notice: Approval declined
+refresh:
+  on_hint: thread

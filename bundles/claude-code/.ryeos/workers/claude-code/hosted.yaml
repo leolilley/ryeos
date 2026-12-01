@@ -1,0 +1,42 @@
+# ryeos:signed:2026-12-01T05:08:36Z:b4ef7bf1663c9fade1d0ede93723033f92f1a3bd6bdf664a6d0b02a21dd83805:hBRRaCk2r+t3EFztykw+iIiHsUlf9QXueTUpt66szAUC8rWX1SqDwQWXXefNBNFIrMOx+LdPLFbe6rN9462uCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "claude-code"
+version: "0.1.0"
+executor_id: "@subprocess"
+description: "Claude Code adapter profile for one RyeOS session-bound worker execution."
+execution_protocol: protocol:ryeos/core/structured_session
+external_product_slots: []
+supported_target:
+  os: linux
+  arch: x86_64
+  resources: []
+
+# RLIMIT_NPROC is shared by the daemon's real UID rather than scoped to this
+# process tree. The kind-owned compiler caps and freezes this signed override;
+# RyeOS separately limits session groups and total dedicated workers.
+session_resources:
+  real_uid_process_limit: 4096
+
+source:
+  root: "lib/hosted"
+  entry: "structured-session.profile.json"
+  digest: "efce7449a2584ef33f1cf4ac7fe2a84c6f2f328d67891b30de5db27c48343e97"
+
+# The workload executable is this bundle's own signed binary, captured at
+# admission. It is mounted in the execution runtime namespace so it never
+# creates a mountpoint in the project copy.
+external_content:
+  - id: adapter
+    kind: file
+    bundle_binary: "bin:claude-code-adapter"
+    mode: captured
+    mount_root: execution_runtime
+    mount: claude-code-adapter
+
+config:
+  command: "bin:core/ryeos-structured-session-bridge"
+  args: ["${source.entry}"]
+  env:
+    PATH: ""
+    LANG: "C"
+    LC_ALL: "C"
+  timeout_secs: 0

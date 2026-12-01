@@ -2,7 +2,7 @@
 //!
 //! Operational registrations and executable declarations belong to
 //! the App node-configuration loader. This module owns the distinct authority boundary:
-//! one complete atomic node-signed generation under `.ai/node/policies/`.
+//! one complete atomic node-signed generation under `.ryeos/node/policies/`.
 
 use std::any::Any;
 use std::collections::BTreeMap;

@@ -19,9 +19,9 @@ development_owner='RyeOS Development'
 grep -Fxq "owner = \"$development_owner\"" \
     "$root/.dev-keys/PUBLISHER_DEV_TRUST.toml"
 grep -Fxq "owner = \"$development_owner\"" \
-    "$root/bundles/.ai/PUBLISHER_TRUST.toml"
+    "$root/bundles/.ryeos/PUBLISHER_TRUST.toml"
 cmp -s "$root/.dev-keys/PUBLISHER_DEV_TRUST.toml" \
-    "$root/bundles/.ai/PUBLISHER_TRUST.toml"
+    "$root/bundles/.ryeos/PUBLISHER_TRUST.toml"
 grep -Fq 'owner="RyeOS Development"' \
     "$root/scripts/pkg/install-local-direct.sh"
 grep -Fq 'OWNER="${OWNER:-RyeOS Development}"' "$root/scripts/gate.sh"
@@ -41,7 +41,7 @@ expect_rejected() {
 source_dir="$tmp/source"
 dev_fingerprint="741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea"
 dev_public_key="sDKyQ9rFxIduNjGtXq6aTrLlAg39177NzCT1+YYqpRk="
-root_trust="$source_dir/.ai/PUBLISHER_TRUST.toml"
+root_trust="$source_dir/.ryeos/PUBLISHER_TRUST.toml"
 bundle_trust="$source_dir/core/PUBLISHER_TRUST.toml"
 mkdir -p "$(dirname "$root_trust")" "$(dirname "$bundle_trust")"
 printf 'public_key = "ed25519:%s"\nfingerprint = "%s"\n' \
@@ -87,24 +87,24 @@ expect_rejected validate_source_publisher_trust "$tmp/missing.toml" 1 "$official
 # signed complete-generation validator without a profile fallback.
 install_policy_root="$tmp/install-policy-root"
 build_install_init_profile_args \
-    "$install_policy_root/.ai/node/policies" standard 0 local
+    "$install_policy_root/.ryeos/node/policies" standard 0 local
 [[ "${INSTALL_INIT_PROFILE_ARGS[*]}" == "--node-profile standard --host-class local" ]]
 expect_rejected build_install_init_profile_args \
-    "$install_policy_root/.ai/node/policies" standard 0 ""
+    "$install_policy_root/.ryeos/node/policies" standard 0 ""
 [[ "$INSTALL_PUBLISH_INITIAL_POLICY" -eq 1 ]]
-mkdir -p "$install_policy_root/.ai/node/policies"
+mkdir -p "$install_policy_root/.ryeos/node/policies"
 build_install_init_profile_args \
-    "$install_policy_root/.ai/node/policies" standard 0 local
+    "$install_policy_root/.ryeos/node/policies" standard 0 local
 [[ ${#INSTALL_INIT_PROFILE_ARGS[@]} -eq 0 ]]
 [[ "$INSTALL_PUBLISH_INITIAL_POLICY" -eq 0 ]]
-rm -rf "$install_policy_root/.ai/node/policies"
-: > "$install_policy_root/.ai/node/policies"
+rm -rf "$install_policy_root/.ryeos/node/policies"
+: > "$install_policy_root/.ryeos/node/policies"
 build_install_init_profile_args \
-    "$install_policy_root/.ai/node/policies" standard 0 local
+    "$install_policy_root/.ryeos/node/policies" standard 0 local
 [[ ${#INSTALL_INIT_PROFILE_ARGS[@]} -eq 0 ]]
 [[ "$INSTALL_PUBLISH_INITIAL_POLICY" -eq 0 ]]
 build_install_init_profile_args \
-    "$install_policy_root/.ai/node/policies" hosted-workflow 1 hosted
+    "$install_policy_root/.ryeos/node/policies" hosted-workflow 1 hosted
 [[ "${INSTALL_INIT_PROFILE_ARGS[*]}" == "--node-profile hosted-workflow --host-class hosted --replace-node-policy-generation --confirm-node-policy-generation-replacement" ]]
 [[ "$INSTALL_PUBLISH_INITIAL_POLICY" -eq 1 ]]
 
@@ -128,14 +128,14 @@ expect_rejected validate_source_publisher_trust "$forged_trust" 0 "$official_fin
 # Only publisher docs in the selected source boundary become init arguments.
 # A stale/unrelated document below the package share directory is not authority.
 installed_share="$tmp/installed-share"
-mkdir -p "$installed_share/.ai" "$installed_share/core" "$installed_share/residual"
-cp "$root_trust" "$installed_share/.ai/PUBLISHER_TRUST.toml"
+mkdir -p "$installed_share/.ryeos" "$installed_share/core" "$installed_share/residual"
+cp "$root_trust" "$installed_share/.ryeos/PUBLISHER_TRUST.toml"
 cp "$bundle_trust" "$installed_share/core/PUBLISHER_TRUST.toml"
 cp "$forged_trust" "$installed_share/residual/PUBLISHER_TRUST.toml"
 collect_selected_source_trust_args "$installed_share" core
 [[ ${#SELECTED_SOURCE_TRUST_ARGS[@]} -eq 4 ]]
 [[ "${SELECTED_SOURCE_TRUST_ARGS[0]}" == "--trust-file" ]]
-[[ "${SELECTED_SOURCE_TRUST_ARGS[1]}" == "$installed_share/.ai/PUBLISHER_TRUST.toml" ]]
+[[ "${SELECTED_SOURCE_TRUST_ARGS[1]}" == "$installed_share/.ryeos/PUBLISHER_TRUST.toml" ]]
 [[ "${SELECTED_SOURCE_TRUST_ARGS[2]}" == "--trust-file" ]]
 [[ "${SELECTED_SOURCE_TRUST_ARGS[3]}" == "$installed_share/core/PUBLISHER_TRUST.toml" ]]
 
@@ -147,7 +147,7 @@ rm "$installed_share/core/PUBLISHER_TRUST.toml"
 collect_selected_source_trust_args "$installed_share" core
 [[ ${#SELECTED_SOURCE_TRUST_ARGS[@]} -eq 2 ]]
 [[ "${SELECTED_SOURCE_TRUST_ARGS[0]}" == "--trust-file" ]]
-[[ "${SELECTED_SOURCE_TRUST_ARGS[1]}" == "$installed_share/.ai/PUBLISHER_TRUST.toml" ]]
+[[ "${SELECTED_SOURCE_TRUST_ARGS[1]}" == "$installed_share/.ryeos/PUBLISHER_TRUST.toml" ]]
 [[ " ${SELECTED_SOURCE_TRUST_ARGS[*]} " != *" $installed_share/residual/PUBLISHER_TRUST.toml "* ]]
 
 # Incremental installation may copy only a complete publisher-built payload.
@@ -155,14 +155,14 @@ collect_selected_source_trust_args "$installed_share" core
 # before it can replace a bootable installed bundle.
 payload_root="$tmp/payload-root"
 mkdir -p \
-    "$payload_root/bundles/core/.ai/refs/bundles" \
-    "$payload_root/bundles/core/.ai/objects" \
-    "$payload_root/bundles/browser/.ai"
+    "$payload_root/bundles/core/.ryeos/refs/bundles" \
+    "$payload_root/bundles/core/.ryeos/objects" \
+    "$payload_root/bundles/browser/.ryeos"
 printf 'manifest-object-ref\n' \
-    >"$payload_root/bundles/core/.ai/refs/bundles/manifest"
+    >"$payload_root/bundles/core/.ryeos/refs/bundles/manifest"
 require_closed_source_bundle_payloads "$payload_root" core
 expect_rejected require_closed_source_bundle_payloads "$payload_root" core browser
-rm "$payload_root/bundles/core/.ai/refs/bundles/manifest"
+rm "$payload_root/bundles/core/.ryeos/refs/bundles/manifest"
 expect_rejected require_closed_source_bundle_payloads "$payload_root" core
 
 echo "publisher trust policy cases passed"

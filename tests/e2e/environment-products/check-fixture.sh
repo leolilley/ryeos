@@ -2,9 +2,9 @@
 set -euo pipefail
 
 fixture_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-tool=$fixture_root/project/.ai/tools/test/produce.yaml
-wrapper=$fixture_root/project/.ai/graphs/test/recorded-producer.yaml
-producer_graph=$fixture_root/project/.ai/graphs/test/two-products.yaml
+tool=$fixture_root/project/.ryeos/tools/test/produce.yaml
+wrapper=$fixture_root/project/.ryeos/graphs/test/recorded-producer.yaml
+producer_graph=$fixture_root/project/.ryeos/graphs/test/two-products.yaml
 portability_runner=$fixture_root/run-portability-acceptance.sh
 
 for dependency in awk base64 cmp cp find grep mktemp python3 readlink stat; do
@@ -203,17 +203,17 @@ qualification_bundle=$disposable/qualification-bundle
 "$fixture_root/prepare-qualification-bundle.sh" \
   "$observed_manifest" \
   "$qualification_bundle" >/dev/null
-verifier=$qualification_bundle/environment-qualification/.ai/tools/test/verify-runtime.yaml
-policy=$qualification_bundle/environment-qualification/.ai/config/test/runtime-qualification.yaml
-worker=$qualification_bundle/codex/.ai/workers/fixture/hosted.yaml
-enrollment_worker=$qualification_bundle/codex/.ai/workers/fixture/enrollment.yaml
-login=$qualification_bundle/codex/.ai/worker-executions/fixture/login.yaml
-session=$qualification_bundle/codex/.ai/worker-executions/fixture/session.yaml
-profile=$qualification_bundle/codex/.ai/workers/fixture/lib/hosted/profile.json
+verifier=$qualification_bundle/environment-qualification/.ryeos/tools/test/verify-runtime.yaml
+policy=$qualification_bundle/environment-qualification/.ryeos/config/test/runtime-qualification.yaml
+worker=$qualification_bundle/codex/.ryeos/workers/fixture/hosted.yaml
+enrollment_worker=$qualification_bundle/codex/.ryeos/workers/fixture/enrollment.yaml
+login=$qualification_bundle/codex/.ryeos/worker-executions/fixture/login.yaml
+session=$qualification_bundle/codex/.ryeos/worker-executions/fixture/session.yaml
+profile=$qualification_bundle/codex/.ryeos/workers/fixture/lib/hosted/profile.json
 [[ -f $verifier && -f $policy && -f $worker && -f $enrollment_worker ]]
 [[ -f $login && -f $session && -f $profile ]]
-[[ ! -e $qualification_bundle/environment-qualification/.ai/workers ]]
-[[ ! -e $qualification_bundle/environment-qualification/.ai/worker-executions ]]
+[[ ! -e $qualification_bundle/environment-qualification/.ryeos/workers ]]
+[[ ! -e $qualification_bundle/environment-qualification/.ryeos/worker-executions ]]
 grep -F -q -- 'bin:core/ryeos-structured-session-bridge' "$worker"
 grep -F -q -- 'bin:core/ryeos-structured-session-bridge' "$enrollment_worker"
 [[ $(grep -F -c -- "$expected_manifest" "$verifier") -eq 2 ]]
@@ -223,25 +223,25 @@ grep -F -q -- 'verifier_ref: tool:test/verify-runtime' "$policy"
 grep -F -q -- 'subject_declaration_id: subject' "$policy"
 grep -F -q -- 'allowed_claims: [runtime_program_executed]' "$policy"
 grep -F -q -- 'policy_ref: config:test/runtime-qualification' \
-  "$disposable/project/.ai/config/test/two-products.yaml"
+  "$disposable/project/.ryeos/config/test/two-products.yaml"
 grep -F -q -- 'name: distribution_to_consumer' \
-  "$disposable/project/.ai/config/test/two-products.yaml"
+  "$disposable/project/.ryeos/config/test/two-products.yaml"
 grep -F -q -- 'policy_ref: null' \
-  "$disposable/project/.ai/config/test/two-products.yaml"
+  "$disposable/project/.ryeos/config/test/two-products.yaml"
 grep -F -q -- "expected_manifest_hash: $expected_manifest" \
-  "$disposable/project/.ai/config/test/two-products.yaml"
+  "$disposable/project/.ryeos/config/test/two-products.yaml"
 grep -F -q -- "expected_manifest_hash: $expected_distribution_manifest" \
-  "$disposable/project/.ai/config/test/two-products.yaml"
+  "$disposable/project/.ryeos/config/test/two-products.yaml"
 [[ $(grep -F -c -- 'expected_manifest_hash:' \
-  "$disposable/project/.ai/config/test/two-products.yaml") -eq 2 ]]
+  "$disposable/project/.ryeos/config/test/two-products.yaml") -eq 2 ]]
 grep -F -q -- 'mount_root: execution_runtime' \
-  "$disposable/project/.ai/config/test/runtime-consumer.yaml"
+  "$disposable/project/.ryeos/config/test/runtime-consumer.yaml"
 grep -F -q -- 'mount_root: project' \
-  "$disposable/project/.ai/config/test/runtime-consumer.yaml"
+  "$disposable/project/.ryeos/config/test/runtime-consumer.yaml"
 grep -F -q -- 'mount: fixture-distribution' \
-  "$disposable/project/.ai/config/test/runtime-consumer.yaml"
+  "$disposable/project/.ryeos/config/test/runtime-consumer.yaml"
 [[ $(grep -F -c -- 'relationship_ref: config:test/two-products' \
-  "$disposable/project/.ai/config/test/runtime-consumer.yaml") -eq 2 ]]
+  "$disposable/project/.ryeos/config/test/runtime-consumer.yaml") -eq 2 ]]
 grep -F -q -- 'filesystem_authority: node_policy' "$tool"
 grep -F -q -- 'network_authority: isolated' "$tool"
 grep -F -q -- 'filesystem_authority: captured_execution' "$verifier"

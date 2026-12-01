@@ -1,0 +1,29 @@
+# ryeos:signed:2026-12-01T05:08:36Z:c0c5157e760716b90ad9124e1f456d375d9a55d1d90b90a8fa043b4789edf638:rYHDTgi1XJ8IEvW6MPBEk+7hARvr00NKH5niOgkvawOGdjoJjWZE8OaeyV2Bfh6H+ShKo151DXzaM7FFlD7mBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: worker-executions
+name: approvals
+kind: service
+endpoint: worker-executions.approvals
+description: List pending owner-authorized worker execution approvals.
+required_caps: ["ryeos.execute.service.worker-executions/approvals"]
+schema: {chain_root_id: string}
+disclosure:
+  principal:
+    - "/approvals/*/chain_root_id"
+    - "/approvals/*/placement_thread_id"
+    - "/approvals/*/approval_id"
+    - "/approvals/*/worker_boot_epoch"
+    - "/approvals/*/request_digest"
+    - "/approvals/*/option_set_digest"
+    - "/approvals/*/replies"
+    - "/approvals/*/review_required"
+    - "/approvals/*/review_digest"
+    - "/approvals/*/review_event"
+    - "/approvals/*/operation_class"
+    - "/approvals/*/requested_authority/accept_allowed"
+    - "/approvals/*/state"
+    - "/approvals/*/expires_at_ms"
+    - "/approvals/*/created_at_ms"
+  interim_free_text:
+    - "/approvals/*/requested_authority/display"  # removed by: per-chain publication
+  max_items: 256
+  max_result_bytes: 262144

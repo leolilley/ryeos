@@ -2843,7 +2843,7 @@ mod tests {
     #[test]
     fn authored_profiles_compile_from_the_exact_local_source_set() {
         let root = crate::test_support::workspace_root()
-            .join("bundles/codex/.ai/workers/codex/lib/hosted");
+            .join("bundles/codex/.ryeos/workers/codex/lib/hosted");
         fn collect(root: &Path, dir: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
             for entry in std::fs::read_dir(dir).unwrap() {
                 let entry = entry.unwrap();
@@ -2973,7 +2973,7 @@ mod tests {
     #[test]
     fn opencode_http_profile_compiles_from_the_exact_local_source_set() {
         let root = crate::test_support::workspace_root()
-            .join("bundles/opencode/.ai/workers/opencode/lib/hosted");
+            .join("bundles/opencode/.ryeos/workers/opencode/lib/hosted");
         fn collect(root: &Path, dir: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
             for entry in std::fs::read_dir(dir).unwrap() {
                 let entry = entry.unwrap();
@@ -3033,7 +3033,7 @@ mod tests {
 
     #[test]
     fn claude_code_stdio_profile_compiles_from_the_exact_local_source_set() {
-        let files = bundle_source_set("bundles/claude-code/.ai/workers/claude-code/lib/hosted");
+        let files = bundle_source_set("bundles/claude-code/.ryeos/workers/claude-code/lib/hosted");
         let admitted = compile(&files["structured-session.profile.json"], &files)
             .expect("the authored claude-code profile must compile from its local source set");
         let contract = &admitted.contract;
@@ -3080,7 +3080,8 @@ mod tests {
     }
 
     fn claude_code_profile_with(mutate: impl FnOnce(&mut Value)) -> Result<()> {
-        let mut files = bundle_source_set("bundles/claude-code/.ai/workers/claude-code/lib/hosted");
+        let mut files =
+            bundle_source_set("bundles/claude-code/.ryeos/workers/claude-code/lib/hosted");
         let mut profile: Value =
             serde_json::from_slice(&files["structured-session.profile.json"]).unwrap();
         mutate(&mut profile);

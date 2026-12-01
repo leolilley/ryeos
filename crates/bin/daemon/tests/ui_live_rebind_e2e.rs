@@ -73,7 +73,7 @@ fn operator_signs_view(
     marker: &str,
 ) -> u64 {
     use ryeos_node_runtime::item_revision::{ActorRole, ChainItem, Change, append};
-    let relative = ".ai/views/acme/notes.yaml";
+    let relative = ".ryeos/views/acme/notes.yaml";
     let before = std::fs::read(project.join(relative)).ok();
     let after = write_signed(project, relative, &view_body(marker), operator);
     append(
@@ -543,13 +543,13 @@ async fn a_live_seat_picks_up_a_revised_project_view_through_hint_revise_and_reb
     let project = guard.path().canonicalize()?;
     write_signed(
         &project,
-        ".ai/surfaces/acme/ui/notes.yaml",
+        ".ryeos/surfaces/acme/ui/notes.yaml",
         SURFACE_BODY,
         &operator,
     );
     write_signed(
         &project,
-        ".ai/view_sets/acme/notes.yaml",
+        ".ryeos/view_sets/acme/notes.yaml",
         VIEW_SET_BODY,
         &operator,
     );
@@ -1005,29 +1005,29 @@ fn lapse_checkout(
     operator: &lillux::crypto::SigningKey,
 ) -> std::path::PathBuf {
     let root = parent.join(directory);
-    std::fs::create_dir_all(root.join(".ai")).expect("checkout .ai");
+    std::fs::create_dir_all(root.join(".ryeos")).expect("checkout .ryeos");
     declare(&root, name);
     write_signed(
         &root,
-        ".ai/surfaces/acme/ui/lapse.yaml",
+        ".ryeos/surfaces/acme/ui/lapse.yaml",
         LAPSE_SURFACE_BODY,
         operator,
     );
     write_signed(
         &root,
-        ".ai/view_sets/acme/lapse.yaml",
+        ".ryeos/view_sets/acme/lapse.yaml",
         LAPSE_VIEW_SET_BODY,
         operator,
     );
     write_signed(
         &root,
-        ".ai/views/acme/lapse-free.yaml",
+        ".ryeos/views/acme/lapse-free.yaml",
         LAPSE_FREE_VIEW_BODY,
         operator,
     );
     write_signed(
         &root,
-        ".ai/views/acme/lapse-pinned.yaml",
+        ".ryeos/views/acme/lapse-pinned.yaml",
         LAPSE_PINNED_VIEW_BODY,
         operator,
     );
@@ -1036,7 +1036,7 @@ fn lapse_checkout(
 
 /// Make `root`'s tree declare the project name `name`.
 fn declare(root: &std::path::Path, name: &str) {
-    std::fs::write(root.join(".ai/manifest.yaml"), format!("name: {name}\n"))
+    std::fs::write(root.join(".ryeos/manifest.yaml"), format!("name: {name}\n"))
         .expect("declare the project name");
 }
 

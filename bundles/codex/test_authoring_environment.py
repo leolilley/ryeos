@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T21:01:51Z:cf6a74702412610a9005a738c9e0d8c382b69e0d0e4308beece1b6850f45325b:wFI/MznadWO4Qx1PMWkFTlbCLYOAFGcIxkTRLut7KRST4N26Fq3G34i7PGhfHOyO1flcDSqGr4DaJYMryjJNDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T22:08:44Z:1c3ebe0ca6d4cf5f03307a4c01047c595aec04b6cfc9876434c8a472982c1a18:wwrH2LhW2PNcRtqGb41UA1DoL4ZmcLoQKfrUvnC4jbNdkOm+9aXnz6Z+oH9YH+zH4LUDOiRqNQ94ZZngeYxqCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Data contracts for the explicit authoring worker/environment composition."""
 
 import copy
@@ -14,7 +14,7 @@ import yaml
 
 BUNDLE = Path(__file__).resolve().parent
 REPOSITORY = BUNDLE.parent.parent
-SOURCE = BUNDLE / ".ai/workers/codex/lib/hosted"
+SOURCE = BUNDLE / ".ryeos/workers/codex/lib/hosted"
 AUTHORING_E2E = REPOSITORY / "tests/e2e/authoring-environment"
 # The authoring-tools runtime the local-class origin produced
 # (tests/e2e/development-cargo/remote-environment-preparation.json,
@@ -37,14 +37,14 @@ def module(name, path):
 class AuthoringEnvironmentTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.environment = load(".ai/config/codex/environments/authoring.yaml")
-        cls.default = load(".ai/config/codex/environments/default.yaml")
-        cls.worker = load(".ai/workers/codex/hosted-authoring.yaml")
-        cls.default_worker = load(".ai/workers/codex/hosted.yaml")
+        cls.environment = load(".ryeos/config/codex/environments/authoring.yaml")
+        cls.default = load(".ryeos/config/codex/environments/default.yaml")
+        cls.worker = load(".ryeos/workers/codex/hosted-authoring.yaml")
+        cls.default_worker = load(".ryeos/workers/codex/hosted.yaml")
         cls.selection = json.loads((AUTHORING_E2E / "selection.json").read_text())
 
     def test_guest_runtime_producer_uses_exact_command_without_protected_env_override(self):
-        producer = load(".ai/tools/codex/guest-runtime/produce.yaml")
+        producer = load(".ryeos/tools/codex/guest-runtime/produce.yaml")
         self.assertEqual(producer["config"]["command"],
                          "bin:codex/ryeos-codex-guest-runtime-producer")
         self.assertEqual(producer["filesystem_authority"], "captured_execution")
@@ -56,10 +56,10 @@ class AuthoringEnvironmentTests(unittest.TestCase):
     def test_default_and_login_remain_minimal(self):
         self.assertEqual([item["id"] for item in self.default["external_content"]], ["command-tools"])
         self.assertEqual(self.default["configuration"]["process_environment"], {})
-        self.assertNotIn("authoring", json.dumps(load(".ai/worker-executions/codex/login.yaml")))
+        self.assertNotIn("authoring", json.dumps(load(".ryeos/worker-executions/codex/login.yaml")))
         self.assertNotIn(
             "authoring",
-            json.dumps(load(".ai/worker-executions/codex/trusted-login.yaml")),
+            json.dumps(load(".ryeos/worker-executions/codex/trusted-login.yaml")),
         )
         self.assertEqual(self.default["worker_ref"], "worker:codex/hosted")
 
@@ -103,7 +103,7 @@ class AuthoringEnvironmentTests(unittest.TestCase):
 
     def test_worker_kind_admits_the_optional_filesystem_narrowing(self):
         kind = yaml.safe_load((REPOSITORY /
-            "bundles/core/.ai/node/engine/kinds/worker/worker.kind-schema.yaml").read_text())
+            "bundles/core/.ryeos/node/engine/kinds/worker/worker.kind-schema.yaml").read_text())
         self.assertEqual(kind["execution"]["filesystem_authority_ceiling"], {
             "path": ["filesystem_authority"], "default": "node_policy"
         })
@@ -199,16 +199,16 @@ class AuthoringEnvironmentTests(unittest.TestCase):
             "shell_environment_policy"]
         self.assertEqual(policy["inherit"], "all")
         development = yaml.safe_load((REPOSITORY /
-            ".ai/config/development/ryeos/worker-environment.yaml").read_text())
+            ".ryeos/config/development/ryeos/worker-environment.yaml").read_text())
         for environment in (self.environment, development):
             for name in environment["configuration"]["process_environment"]:
                 self.assertEqual(policy["filters"].get(name), "include", name)
 
     def test_current_production_contract_selects_fresh_utility_products(self):
         production = module("authoring_production", REPOSITORY /
-            ".ai/tools/ryeos/development/authoring-environment-production/lib/production.py")
+            ".ryeos/tools/ryeos/development/authoring-environment-production/lib/production.py")
         config = yaml.safe_load((REPOSITORY /
-            ".ai/config/development/ryeos/authoring-environment-inputs.yaml").read_text())
+            ".ryeos/config/development/ryeos/authoring-environment-inputs.yaml").read_text())
         production.validate_config(config)
         # This is the current producer's source contract, not reproduction of
         # the separately retained September 6/7 literal-baseline evidence.
@@ -223,11 +223,11 @@ class AuthoringEnvironmentTests(unittest.TestCase):
         self.assertNotIn("environment/bin/sed", config["files"])
         self.assertEqual(len(production.REQUIRED_COMMANDS), 43)
         graph = yaml.safe_load((REPOSITORY /
-            ".ai/graphs/ryeos/development/authoring-environment-production.yaml").read_text())
+            ".ryeos/graphs/ryeos/development/authoring-environment-production.yaml").read_text())
         self.assertEqual({slot["id"] for slot in graph["external_product_slots"]},
                          {"assembly-inputs", "built-utilities"})
         for operation in ("assemble", "verify"):
-            text = (REPOSITORY / ".ai/tools/ryeos/development/authoring-environment-production" /
+            text = (REPOSITORY / ".ryeos/tools/ryeos/development/authoring-environment-production" /
                     (operation + ".py")).read_text()
             header = text.split("# ryeos-tool:\n", 1)[1].split("\n\n", 1)[0]
             definition = yaml.safe_load("\n".join(line.removeprefix("# ") for line in header.splitlines()))

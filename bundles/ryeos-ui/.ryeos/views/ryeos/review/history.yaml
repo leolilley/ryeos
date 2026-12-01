@@ -1,0 +1,44 @@
+# ryeos:signed:2026-12-01T05:08:37Z:212abba573d2d4acb555df9abef3a5bad2645437a1fbcd2891044aefa068d7eb:RpZnQSgIxNCcX8HI4qKDA1EhkZni9DWmLAY5PtZEJGpyqSNVZbRMT0dikVCP8WqP9iBJkwopzUEulb8qgm26CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: assistant-review-history
+title: Decision history
+version: "1.0.0"
+description: Settled, expired, and stale hosted-worker approval decisions
+
+widget: table
+sources:
+  default:
+    ref: service:ui/ryeos-ui/work/approval-history
+    params: { limit: 200, project: current }
+    collection: history
+
+projections:
+  columns:
+    - { label: operation, field: operation_class, present: words }
+    - { label: decision, field: decision, fallback: none, present: words }
+    - { label: state, field: state, present: words }
+    - { label: resolved, field: resolved_at_ms }
+  expand:
+    fields: [chain_root_id, placement_thread_id, approval_id, worker_boot_epoch, request_digest, option_set_digest, review_digest, requested_authority, decision_principal, created_at_ms, delivery_settled_at_ms]
+  tone:
+    field: state
+    map: { delivery_settled: good, expired: warn, stale_epoch: neutral }
+    default: neutral
+
+selection:
+  activate: inspect_work
+affordances:
+  - id: inspect_work
+    label: Open work
+    producer: selection
+    invoke:
+      plane: ui
+      facet: selection
+      merge:
+        work:
+          thread: "{record.placement_thread_id}"
+          chain_root: "{record.chain_root_id}"
+      open_view: view:ryeos/work/overview
+      drill: true
+
+refresh:
+  on_hint: [thread, activity]

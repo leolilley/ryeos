@@ -17,7 +17,7 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(
             probe.PRODUCTION_OWNER,
             HERE.parents[2]
-            / ".ai/tools/ryeos/development/authoring-environment-production/lib/production.py",
+            / ".ryeos/tools/ryeos/development/authoring-environment-production/lib/production.py",
         )
         self.assertTrue(probe.PRODUCTION_OWNER.is_file())
         self.assertTrue((probe.HERE / "probe.sh").is_file())

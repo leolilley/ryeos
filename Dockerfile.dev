@@ -56,7 +56,7 @@ COPY target/release/ryeos              /usr/local/bin/ryeos
 COPY target/release/ryeos-core-tools   /usr/local/bin/ryeos-core-tools
 
 # Already-published bundles (CAS rebuilt by populate-bundles.sh).
-COPY bundles/.ai         /opt/ryeos/.ai
+COPY bundles/.ryeos         /opt/ryeos/.ryeos
 COPY bundles/core        /opt/ryeos/core
 COPY bundles/scheduling /opt/ryeos/scheduling
 COPY bundles/knowledge /opt/ryeos/knowledge
