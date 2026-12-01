@@ -311,9 +311,9 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
         holdings.digests
     );
     assert!(
-        holdings
-            .digests
-            .contains(&whole_file_digest(&bundle_root.join(".ryeos/manifest.yaml"))?),
+        holdings.digests.contains(&whole_file_digest(
+            &bundle_root.join(".ryeos/manifest.yaml")
+        )?),
         "the installed manifest is held"
     );
 
@@ -384,7 +384,10 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
         "install names the retired signer refusal:\n{stderr}"
     );
     assert!(
-        !app_root.join(".ryeos/bundles").join(SUCCESSOR_BUNDLE).exists(),
+        !app_root
+            .join(".ryeos/bundles")
+            .join(SUCCESSOR_BUNDLE)
+            .exists(),
         "the refused bundle was not installed"
     );
     assert!(

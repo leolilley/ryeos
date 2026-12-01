@@ -1086,7 +1086,7 @@ composed_value_contract:
     /// one item signed by another key. Returns the bundle root.
     fn bundle_tree(root: &Path, name: &str, publisher: &SigningKey) -> std::path::PathBuf {
         let bundle = root.join("bundles").join(name);
-        let ai = bundle.join(".ai");
+        let ai = bundle.join(ryeos_engine::AI_DIR);
         let sign = |body: &str| lillux::signature::sign_content(body, publisher, "#", None);
         write_fixture(
             &ai.join("manifest.yaml"),
@@ -1117,7 +1117,9 @@ composed_value_contract:
         let body =
             serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle })).unwrap();
         write_fixture(
-            &root.join(".ryeos/node/bundles").join(format!("{name}.yaml")),
+            &root
+                .join(".ryeos/node/bundles")
+                .join(format!("{name}.yaml")),
             lillux::signature::sign_content(&body, node, "#", None).as_bytes(),
         );
     }
@@ -1190,7 +1192,7 @@ composed_value_contract:
             0o600
         );
         let held = holdings_of(root.path(), &fp);
-        let ai = bundle.join(".ai");
+        let ai = bundle.join(ryeos_engine::AI_DIR);
         let mut expected = BTreeSet::new();
         for signed in [
             "manifest.yaml",
