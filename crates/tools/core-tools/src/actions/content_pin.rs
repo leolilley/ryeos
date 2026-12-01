@@ -59,8 +59,8 @@ struct AuthoringContext {
 
 /// Run the content-pin transaction in the operator's own process.
 ///
-/// It loads the node's registered engine generation and the operator signing
-/// key from `app_root`, observes the project's production manifests and
+/// It loads the node's registered engine generation from `app_root`, signs with
+/// the key the caller selected, observes the project's production manifests and
 /// rewrites the pinned item. It owns no CAS, thread, scheduler, or runtime
 /// handle and never opens node state.
 pub fn run_content_pin(
@@ -68,11 +68,12 @@ pub fn run_content_pin(
     item_ref: &str,
     project_path: &Path,
     options: &ContentPinOptions,
+    signing_key: &lillux::crypto::SigningKey,
 ) -> Result<ContentPinReport> {
     let project_root = lillux::PinnedDirectory::open(project_path)?
         .ok_or_else(|| anyhow!("project root is unavailable"))?;
     let _project_lock = project_root.lock_exclusive()?;
-    let authoring = sign::load_offline_authoring(app_root)?;
+    let authoring = sign::load_offline_authoring(app_root, signing_key)?;
     let context = AuthoringContext {
         kinds: authoring.kinds,
         parsers: authoring.parsers,

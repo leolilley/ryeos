@@ -84,8 +84,9 @@ pub fn run_item_remove(
     app_root: &Path,
     item_ref: &str,
     project_path: &Path,
+    signing_key: &lillux::crypto::SigningKey,
 ) -> Result<ItemRemoveReport> {
-    let authoring = super::sign::load_offline_authoring(app_root)?;
+    let authoring = super::sign::load_offline_authoring(app_root, signing_key)?;
     remove_item(
         &authoring.kinds,
         &authoring.signing_key,

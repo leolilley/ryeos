@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-14T11:51:10Z:a8d0327eed80500fc6d96f65fe1783788d40ab143da4b8a13cdd42fc532d761b:505KlNmlmCWvxWapnPge6fereBzhMR+UhK1iZ9ERxS0e6e0XdZCLaM7Hzd57sqAOkL3EuGt07j9zMR5ypJhPDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:17:39Z:7f017cc48be1013052d3ebdf606fbdeee6eea0d083323d08263ab2c434ca202f:tkbwKy5ZcqUYh+Kcx7m8Gr8CxuYY7z5ItpFxrtHmTqKdWhGjrhM6vV2z3s8uxji41yOCweH0OqccQpwNmSOgBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/tools
 tags: [tool, sign, signatures, authoring]
@@ -8,13 +8,20 @@ description: Core signing and content-pin authoring reference.
 
 # Sign and content-pin authoring
 
-Invariant: the sign tool signs project/user items with the operator key; system bundle items are signed by publishers during bundle publish.
+Invariant: `ryeos sign` signs project/user items with the operator key; system bundle items are signed by publishers during bundle publish.
 
 Signing runs in the CLI, in the operator's own process, whether the daemon is
 healthy or stopped. The daemon holds no operator private key and exposes no
-signing service; the CLI reads the operator key from its own key directory and
-verifies items against the node's registered kind, parser and trust generation.
-Ordinary signing does not require a stop/start cycle.
+signing service, and no tool item, thread, graph or subprocess signs with the
+operator key. The CLI takes the key through the client key selector
+(`RYEOS_CLIENT_KEY` when set, else the operator key under the app root), requires
+it to be an active operator signer of the node, and passes it to the signing
+code, which reads no key file of its own. It verifies items against the node's
+registered kind, parser and trust generation. Ordinary signing does not require
+a stop/start cycle.
+
+This is defence in depth. It does not hide a readable key file from a process of
+the same OS user on a host whose jobs are not enclosed.
 
 ```bash
 ryeos sign <canonical-ref> --project <dir>
@@ -26,9 +33,8 @@ state and system bundles are separate authoring authorities; bundle items are
 signed by publishers.
 
 The command is a local CLI handler. It performs no runtime launch or thread
-recording and takes only the registered-generation read lock.
-`tool:ryeos/core/sign` remains implementation vocabulary; it is not a separate
-ambient signing authority.
+recording and takes only the registered-generation read lock. `ryeos bundle sign`
+is the same kind of handler for a bundle source tree.
 
 ## Completing an external-content pin
 

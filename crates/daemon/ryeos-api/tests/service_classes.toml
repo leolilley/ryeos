@@ -193,9 +193,6 @@ handler_fns = ["handle"]
 [services."bundle/remove"]
 class = "operator_only"
 
-[services."bundle/sign"]
-class = "operator_only"
-
 [services."bundle/smoke"]
 class = "operator_only"
 handler_fns = ["handle"]

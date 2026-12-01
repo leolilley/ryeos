@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:b39f5b701885884a5a098389ee8ca83860abc7444943cec323c2344e46ac1a19:mpma31uuThquZ1EevAJG8AudlCoyc/bbzJ0Z6MYUGY1dcoqv7aEX6zVHpeuxDLV7i98GZyxVXfNPvVcALXsXAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:17:39Z:6c0c2a8a965a7ed55a31ca915cce7a34e565f5566f8c29cef6c3fc2c616b3061:s6TQYoQIQqSniqyC0S2bAbxclC+1lgE9BbMC9ibLk5L05MQPrXwn22pRak/x81u3AbhItEL1Zn/KW0P9+UT8DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, addressing, refs]
@@ -28,7 +28,7 @@ The kind determines which subdirectory of `.ryeos/` to look in:
 | Kind        | Directory     | Example                                                             |
 | ----------- | ------------- | ------------------------------------------------------------------- |
 | `directive` | `directives/` | `directive:my/deploy` → `directives/my/deploy.md`                   |
-| `tool`      | `tools/`      | `tool:ryeos/core/sign` → `tools/ryeos/core/sign.yaml`               |
+| `tool`      | `tools/`      | `tool:ryeos/core/fetch` → `tools/ryeos/core/fetch.yaml`               |
 | `knowledge` | `knowledge/`  | `knowledge:ryeos/core/signing` → `knowledge/ryeos/core/signing.md`  |
 | `config`    | `config/`     | `config:execution/execution` → `config/execution/execution.yaml`    |
 | `graph`     | `graphs/`     | `graph:my/pipeline` → `graphs/my/pipeline.yaml`                     |

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:30Z:ce890d3acc2cf16f91530ffb37c917bcd7ca14ad206551ae1825286eef1847ac:A7KfdgRljNXgXDID8epfNL4RKg0kuAfcs7BJwr9K3EkQdxDrck51S0qnmmjNz2gc6rGCozWsNeUGiRrC0t1bDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T05:17:39Z:54a882d758ae64435a2c50cccb7fc6e1fc09a0c065e5812dc3d6329def60e003:8asM9dDRHaLK26G8LgX8gHcI/NmAyPd52ZDRPku3RtavaFgfefIhTht/Rfp8IzJwZNaJCgVrkoASjP9eDVlaDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -51,7 +51,7 @@ category: "engine/kinds/tool"             # kind schemas
 
 Canonical refs follow the category namespace:
 ```
-tool:ryeos/core/sign
+tool:ryeos/core/fetch
 handler:ryeos/core/extends-chain
 parser:ryeos/core/yaml/yaml
 protocol:ryeos/core/runtime
@@ -79,7 +79,7 @@ The MCP server (`ryeosd-mcp`, package `ryeosd-mcp`) exposes a
 **single tool** named `cli`:
 
 ```json
-{"tool": "cli", "args": ["fetch", "tool:ryeos/core/sign"], "project_path": "/path"}
+{"tool": "cli", "args": ["fetch", "tool:ryeos/core/fetch"], "project_path": "/path"}
 ```
 
 The server discovers the CLI binary in order:
