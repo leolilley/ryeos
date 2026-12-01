@@ -961,15 +961,14 @@ fn describe(app: &AppState, id: &str) -> Result<Served, Refused> {
 /// signer: the frozen manifest's publisher, or the channel pointer's signer.
 fn check_stored_publisher_key(app: &AppState, record: &PublicationRecord) -> Result<(), Refused> {
     let expected = match &record.root {
-        PublicationRoot::BundleExport { manifest_hash } => {
-            load_manifest(app, manifest_hash)
-                .map_err(Refused::from_refusal)?
-                .manifest
-                .publisher_fingerprint
-        }
+        PublicationRoot::BundleExport { manifest_hash } => load_manifest(app, manifest_hash)
+            .map_err(Refused::from_refusal)?
+            .manifest
+            .publisher_fingerprint
+            .clone(),
         PublicationRoot::CatalogChannelPointer { pointer_hash } => {
             let (_, pointer) = load_pointer(app, pointer_hash).map_err(Refused::from_refusal)?;
-            pointer.publisher
+            pointer.publisher.clone()
         }
     };
     record
