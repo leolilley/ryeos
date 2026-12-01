@@ -25,7 +25,7 @@ fn root() -> PathBuf {
 
 /// (surface name, lane name, pattern) for every pattern every Surface declares.
 fn lane_patterns() -> Vec<(String, &'static str, String)> {
-    let dir = root().join("bundles/ryeos-ui/.ai/surfaces/ryeos/ui");
+    let dir = root().join("bundles/ryeos-ui/.ryeos/surfaces/ryeos/ui");
     let mut out = Vec::new();
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
@@ -62,7 +62,7 @@ fn is_wildcard(pattern: &str) -> bool {
 fn service_items() -> std::collections::BTreeMap<String, serde_yaml::Value> {
     let mut out = std::collections::BTreeMap::new();
     for bundle in std::fs::read_dir(root().join("bundles")).unwrap() {
-        let services = bundle.unwrap().path().join(".ai/services");
+        let services = bundle.unwrap().path().join(".ryeos/services");
         collect(&services, &services, &mut out);
     }
     out
@@ -181,7 +181,7 @@ fn no_ceiling_names_a_service_nothing_in_the_bundle_uses() {
             }
         }
     }
-    let ui = root().join("bundles/ryeos-ui/.ai");
+    let ui = root().join("bundles/ryeos-ui/.ryeos");
     let mut used = BTreeSet::new();
     walk(&ui.join("views"), &mut used);
     walk(&ui.join("surfaces"), &mut used);
@@ -207,7 +207,7 @@ fn no_ceiling_names_a_service_nothing_in_the_bundle_uses() {
 /// not list, fails.
 #[test]
 fn every_root_ceiling_is_exactly_its_subtree_union() {
-    let ai = root().join("bundles/ryeos-ui/.ai");
+    let ai = root().join("bundles/ryeos-ui/.ryeos");
     let load = |kind_dir: &str, reference: &str, prefix: &str| -> Option<serde_yaml::Value> {
         let rel = reference.strip_prefix(prefix)?;
         let path = ai.join(kind_dir).join(format!("{rel}.yaml"));

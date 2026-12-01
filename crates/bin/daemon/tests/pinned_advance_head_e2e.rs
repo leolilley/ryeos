@@ -74,7 +74,7 @@ fn plant_declaration(project_dir: &Path) -> Result<()> {
 /// window to move HEAD while the run holds its pinned base. If isolation hides
 /// the gate path the wait simply times out and the run continues.
 fn plant_writing_tool(project_dir: &Path, signer: &SigningKey) -> Result<()> {
-    let tool_dir = project_dir.join(".ai/tools/advance");
+    let tool_dir = project_dir.join(".ryeos/tools/advance");
     std::fs::create_dir_all(&tool_dir)?;
     let body = format!(
         r#"# ryeos-tool:
@@ -109,7 +109,7 @@ print(json.dumps({{"written": True}}))
 /// `graph:advance_graph`: one action node running `tool:advance/write`, so the
 /// same publication goes through the managed graph runtime lane.
 fn plant_writing_graph(project_dir: &Path, signer: &SigningKey) -> Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"

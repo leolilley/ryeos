@@ -913,13 +913,13 @@ mod tests {
     fn shipped_openings_declare_their_placement() {
         let read = |yaml: &str| -> serde_json::Value { serde_yaml::from_str(yaml).unwrap() };
         let surfaces = read(include_str!(
-            "../../../../../../bundles/ryeos-ui/.ai/views/ryeos/surfaces/list.yaml"
+            "../../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/surfaces/list.yaml"
         ));
         let library = read(include_str!(
-            "../../../../../../bundles/ryeos-ui/.ai/views/ryeos/view-sets/library.yaml"
+            "../../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/view-sets/library.yaml"
         ));
         let projects = read(include_str!(
-            "../../../../../../bundles/ryeos-ui/.ai/views/ryeos/projects/list.yaml"
+            "../../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/projects/list.yaml"
         ));
         let placement = serde_json::json!({ "kind": "new_surface" });
         for (view, id, expected_placement, expected_selection) in [
@@ -994,11 +994,11 @@ mod tests {
     #[test]
     fn shipped_admission_openers_bind_the_prepared_creation_id() {
         let projects: serde_json::Value = serde_yaml::from_str(include_str!(
-            "../../../../../../bundles/ryeos-ui/.ai/views/ryeos/projects/list.yaml"
+            "../../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/projects/list.yaml"
         ))
         .unwrap();
         let library: serde_json::Value = serde_yaml::from_str(include_str!(
-            "../../../../../../bundles/ryeos-ui/.ai/views/ryeos/view-sets/library.yaml"
+            "../../../../../../bundles/ryeos-ui/.ryeos/views/ryeos/view-sets/library.yaml"
         ))
         .unwrap();
         for (view, id, purpose, service) in [

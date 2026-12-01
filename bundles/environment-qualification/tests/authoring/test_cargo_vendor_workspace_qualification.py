@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-16T09:33:55Z:69ef04b73d78cdf531e6bdc2a855f2af07ff06f3991f729d2692ae275859be8f:fhDJugGa4j/Q6NmPb4TWriL5i8EETLQP591WVRANdD69v0ZY8o0dQ9zV7CKITHpRHfgv+g/Z9bU7zy7cUZ6DBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-11-30T09:22:29Z:dfb6967618003585c10ebbd1e5a12cb5f7d9326400e23f13bed70c6e680a0821:1Fn0bFt8z/w9YYEAtgShaHFaqzjZmswuYs7e/q1l4jFDvviygu8UqGS9z/7BImgp129laONG5RgFlUEUDCoWCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Regression coverage for qualifying the admitted workspace's vendor closure."""
 import importlib.util
 import json
@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 
-TOOL = Path(__file__).resolve().parents[4] / "bundles/environment-qualification/.ai/tools/ryeos/environments/qualification/cargo-vendor.py"
+TOOL = Path(__file__).resolve().parents[4] / "bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification/cargo-vendor.py"
 SPEC = importlib.util.spec_from_file_location("vendor_workspace_qualification", TOOL)
 VENDOR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VENDOR)
@@ -20,7 +20,7 @@ SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 
 class VendorWorkspaceQualificationTests(unittest.TestCase):
     def test_release_authority_preserves_nested_vendor_target_sources(self):
-        profile = TOOL.parents[7] / "bundles/.ai/node/init/profiles/release-authority.yaml"
+        profile = TOOL.parents[7] / "bundles/.ryeos/node/init/profiles/release-authority.yaml"
         text = profile.read_text()
         self.assertIn('      - "/target/"', text)
         self.assertNotIn('      - "target/"', text)

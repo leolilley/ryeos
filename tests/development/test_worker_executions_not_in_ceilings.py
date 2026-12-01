@@ -38,7 +38,7 @@ def forbidden_in_ceilings(node, path=()):
 
 
 def shipped_yaml():
-    # rglob, not glob: the shipped items live under hidden `.ai` directories.
+    # rglob, not glob: the shipped items live under hidden `.ryeos` directories.
     bundles = ROOT / "bundles"
     return sorted(str(p) for suffix in ("yaml", "yml") for p in bundles.rglob(f"*.{suffix}"))
 

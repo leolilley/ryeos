@@ -1,0 +1,26 @@
+# ryeos:signed:2026-11-30T09:22:29Z:9d8d96181ef244a9222c3328920ab6f16e19b908028f83a8b07a583bb91dfe81:AOb965ccPc4m9ytN39ZRGrjfGVm+R1+1U20YMcy+nXPjsnFUQJl6ucAbC5iGN/4IZ98Z3yp7EqWt692K2gN9Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "ryeos/core/bundle"
+name: "manifest-sign"
+executor_id: "@subprocess"
+execution_protocol: "protocol:ryeos/core/tool_callback"
+required_caps: []
+description: "Generate and sign .ryeos/manifest.yaml from .ryeos/manifest.source.yaml without running the full publish pipeline."
+
+config:
+  command: "bin:ryeos-core-tools"
+  args:
+    - "manifest-sign"
+    - "--stdin-json"
+  input_data: "${params_json}"
+  timeout_secs: 120
+
+config_schema:
+  type: object
+  properties:
+    source:
+      type: string
+      description: "Bundle source directory containing .ryeos/."
+    name:
+      type: string
+      description: "Effective bundle id the manifest must carry (first bare-id segment of the bundle's item refs). Defaults to the name declared by .ryeos/manifest.source.yaml."
+  required: [source]

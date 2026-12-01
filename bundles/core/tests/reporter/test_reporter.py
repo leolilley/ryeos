@@ -14,7 +14,7 @@ import unittest
 
 TOOLS = (
     pathlib.Path(__file__).resolve().parents[2]
-    / ".ai" / "tools" / "ryeos" / "core" / "reporter"
+    / ".ryeos" / "tools" / "ryeos" / "core" / "reporter"
 )
 
 

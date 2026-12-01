@@ -52,7 +52,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 /// cuts a machine continuation, so the run walks across four threads with no
 /// tool/LLM dependency — fully deterministic.
 fn plant_segment_chain_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -91,7 +91,7 @@ config:
 /// explicitly retryable failures, so this routes directly to `on_error` and the
 /// segment successor terminates cleanly without emitting a retry milestone.
 fn plant_retry_segment_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"
