@@ -36,6 +36,9 @@ pub struct DirectiveHeader {
     /// Opt-in plan tool: absent means the directive has none.
     #[serde(default)]
     pub plan: Option<PlanSpec>,
+    /// Opt-in delegation tools: absent means the directive can start none.
+    #[serde(default)]
+    pub delegates: Option<DelegateSpec>,
 }
 
 /// Ceilings the runtime puts on a directive's plan tool.
@@ -68,10 +71,79 @@ impl PlanSpec {
     }
 }
 
+/// Ceilings the runtime puts on a directive's delegation tools.
+pub const DELEGATE_MAX_REFS: usize = 16;
+pub const DELEGATE_MAX_REF_BYTES: usize = 256;
+pub const DELEGATE_MAX_WAIT_SECONDS: u64 = 900;
+pub const DELEGATE_DEFAULT_WAIT_SECONDS: u64 = 120;
+
+fn default_delegate_wait_seconds() -> u64 {
+    DELEGATE_DEFAULT_WAIT_SECONDS
+}
+
+/// The signed header field `delegates`: which directives this directive may
+/// start as delegates, whether it may finish while one is still running, and
+/// how long it waits for the outstanding ones before it must finish.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DelegateSpec {
+    /// Canonical `directive:` refs a `delegate` call may name; nothing else.
+    pub refs: Vec<String>,
+    /// With `true` the run may finish with delegates still running; their
+    /// handles are recorded as detached. The default waits for them.
+    #[serde(default)]
+    pub detach: bool,
+    /// The longest the run waits for outstanding delegates before it ends
+    /// failed with `delegate_outstanding`.
+    #[serde(default = "default_delegate_wait_seconds")]
+    pub wait_seconds: u64,
+}
+
+impl DelegateSpec {
+    pub fn validate(&self) -> Result<()> {
+        if self.refs.is_empty() || self.refs.len() > DELEGATE_MAX_REFS {
+            anyhow::bail!(
+                "delegates.refs must hold 1..={DELEGATE_MAX_REFS} refs, got {}",
+                self.refs.len()
+            );
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for reference in &self.refs {
+            let valid = reference.len() <= DELEGATE_MAX_REF_BYTES
+                && reference
+                    .strip_prefix("directive:")
+                    .is_some_and(|rest| !rest.is_empty())
+                && !reference
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace());
+            if !valid {
+                anyhow::bail!(
+                    "delegates.refs entry `{}` must be a `directive:` ref of at most \
+                     {DELEGATE_MAX_REF_BYTES} bytes with no whitespace",
+                    reference.escape_debug()
+                );
+            }
+            if !seen.insert(reference.as_str()) {
+                anyhow::bail!("delegates.refs lists `{reference}` twice");
+            }
+        }
+        if self.wait_seconds == 0 || self.wait_seconds > DELEGATE_MAX_WAIT_SECONDS {
+            anyhow::bail!(
+                "delegates.wait_seconds must be 1..={DELEGATE_MAX_WAIT_SECONDS}, got {}",
+                self.wait_seconds
+            );
+        }
+        Ok(())
+    }
+}
+
 impl DirectiveHeader {
     fn validate(&self) -> Result<()> {
         if let Some(plan) = &self.plan {
             plan.validate()?;
+        }
+        if let Some(delegates) = &self.delegates {
+            delegates.validate()?;
         }
         if let Some(hooks) = &self.hooks {
             for (index, hook) in hooks.iter().enumerate() {
@@ -192,6 +264,7 @@ pub const DIRECTIVE_EFFECTIVE_HEADER_KEYS: &[&str] = &[
     "continuation",
     "return_nudge",
     "plan",
+    "delegates",
 ];
 
 /// Parse the execution-facing header from one already-composed directive.
@@ -374,6 +447,35 @@ pub struct OutputSpec {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn delegates_accepts_directive_refs_and_rejects_everything_else() {
+        let ok = |value: serde_json::Value| {
+            serde_json::from_value::<DelegateSpec>(value)
+                .map_err(anyhow::Error::from)
+                .and_then(|spec| spec.validate().map(|()| spec))
+        };
+        let spec = ok(json!({"refs": ["directive:team/reviewer"]})).unwrap();
+        assert!(!spec.detach);
+        assert_eq!(spec.wait_seconds, DELEGATE_DEFAULT_WAIT_SECONDS);
+        assert!(ok(json!({"refs": ["directive:a/b"], "detach": true, "wait_seconds": 30})).is_ok());
+        for bad in [
+            json!({"refs": []}),
+            json!({"refs": ["tool:a/b"]}),
+            json!({"refs": ["directive:"]}),
+            json!({"refs": ["directive:a b"]}),
+            json!({"refs": ["directive:a/b", "directive:a/b"]}),
+            json!({"refs": ["directive:a/b"], "wait_seconds": 0}),
+            json!({"refs": ["directive:a/b"], "wait_seconds": DELEGATE_MAX_WAIT_SECONDS + 1}),
+            json!({"refs": ["directive:a/b"], "unknown": 1}),
+        ] {
+            assert!(ok(bad.clone()).is_err(), "{bad}");
+        }
+        let many: Vec<String> = (0..=DELEGATE_MAX_REFS)
+            .map(|n| format!("directive:a/{n}"))
+            .collect();
+        assert!(ok(json!({"refs": many})).is_err());
+    }
 
     #[test]
     fn limits_accept_the_run_deadline_share_and_reject_unknown_deadline_keys() {

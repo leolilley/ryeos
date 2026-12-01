@@ -28,7 +28,7 @@ use super::validate_object_kind;
 /// item identity rather than the predecessor tagged config wrapper.
 /// v12: live project authority records fixed-parent confinement and the
 /// admitted execution namespace as the symlink boundary.
-pub const THREAD_SNAPSHOT_SCHEMA_VERSION: u32 = 13;
+pub const THREAD_SNAPSHOT_SCHEMA_VERSION: u32 = 14;
 
 /// Maximum compact-JSON bytes retained across a terminal snapshot's result and
 /// error values. Terminal content has its own bounded contract: it is not an
@@ -435,9 +435,9 @@ pub struct CapturedNodeHistoryPolicyProvenance {
 
 impl CapturedNodeHistoryPolicyProvenance {
     fn validate(&self) -> anyhow::Result<()> {
-        if self.path != Path::new(".ai/node/policies/thread_history.yaml") {
+        if self.path != Path::new(".ryeos/node/policies/thread_history.yaml") {
             anyhow::bail!(
-                "captured node history policy path must be exactly .ai/node/policies/thread_history.yaml"
+                "captured node history policy path must be exactly .ryeos/node/policies/thread_history.yaml"
             );
         }
         validate_canonical_hash(
@@ -454,7 +454,7 @@ impl CapturedNodeHistoryPolicyProvenance {
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_policy() -> Self {
         Self {
-            path: PathBuf::from(".ai/node/policies/thread_history.yaml"),
+            path: PathBuf::from(".ryeos/node/policies/thread_history.yaml"),
             space: CapturedItemSpace::Node,
             content_hash: "44".repeat(32),
             signer_fingerprint: "55".repeat(32),
@@ -755,7 +755,9 @@ pub struct ThreadSnapshot {
     /// The thread that spawned or continued this thread (if any).
     #[serde(deserialize_with = "deserialize_required_option")]
     pub upstream_thread_id: Option<String>,
-    /// Who requested the execution (e.g. "user:alice").
+    /// The launching principal: the acting key's fingerprint, fixed at launch
+    /// and never rewritten. It is distinct from the owner of the work, which
+    /// the `thread_created` event stamps.
     #[serde(deserialize_with = "deserialize_required_option")]
     pub requested_by: Option<String>,
     /// Normalized local project root captured at execution creation. Remote and
@@ -1743,7 +1745,7 @@ mod tests {
     fn signed_node_policy_requires_the_exact_current_relative_path() {
         let mut policy = signed_node_policy();
         assert!(policy.validate().is_ok());
-        policy.path = PathBuf::from("/app/.ai/node/policies/thread_history.yaml");
+        policy.path = PathBuf::from("/app/.ryeos/node/policies/thread_history.yaml");
         assert!(policy.validate().is_err());
     }
 

@@ -9987,7 +9987,7 @@ pub mod test_support {
             state
                 .config
                 .app_root
-                .join(".ai/state/test-external-placement-secrets.enc"),
+                .join(".ryeos/state/test-external-placement-secrets.enc"),
             lillux::vault::VaultSecretKey::generate(),
         ));
     }
@@ -10331,6 +10331,7 @@ pub mod test_support {
                                 base_snapshot: base_snapshot_hash,
                                 project_path: project_root,
                                 mount_identity: None,
+                                declared_placeholders: &[],
                             },
                             &|held| {
                                 let identity = crate::process::execution_process_identity_from_lillux(
@@ -10645,7 +10646,7 @@ pub mod test_support {
             state
                 .config
                 .app_root
-                .join(".ai/state/test-external-secrets.enc"),
+                .join(".ryeos/state/test-external-secrets.enc"),
             lillux::vault::VaultSecretKey::generate(),
         ));
         state.vault = vault.clone();
@@ -10840,6 +10841,7 @@ pub mod test_support {
                                     base_snapshot: &reservation.base_snapshot_hash,
                                     project_path: project_root,
                                     mount_identity: None,
+                                    declared_placeholders: &[],
                                 },
                                 &|held| {
                                     let identity = crate::process::execution_process_identity_from_lillux(

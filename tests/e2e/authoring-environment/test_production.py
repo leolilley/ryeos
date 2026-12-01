@@ -13,7 +13,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
-OWNER = ROOT / ".ai/tools/ryeos/development/authoring-environment-production"
+OWNER = ROOT / ".ryeos/tools/ryeos/development/authoring-environment-production"
 sys.path.insert(0, str(OWNER / "lib"))
 import utilities
 SPEC = importlib.util.spec_from_file_location("authoring_production", OWNER / "lib/production.py")

@@ -210,7 +210,7 @@ async fn cli_maintenance_gc_token_command_runs_with_default_params() {
     let (h, _fixture) = DaemonHarness::start_fast().await.expect("start daemon");
     let ryeos = ryeos_binary();
 
-    let cas_root = h.state_path.join(".ai/state/objects");
+    let cas_root = h.state_path.join(".ryeos/state/objects");
     let orphan_hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let orphan_object = lillux::shard_path(&cas_root, "objects", orphan_hash, ".json");
     std::fs::create_dir_all(orphan_object.parent().expect("orphan parent"))
@@ -257,7 +257,7 @@ async fn cli_maintenance_gc_token_command_runs_with_default_params() {
         orphan_object.display()
     );
 
-    let gc_log = h.state_path.join(".ai/state/logs/gc.jsonl");
+    let gc_log = h.state_path.join(".ryeos/state/logs/gc.jsonl");
     let gc_log_body = std::fs::read_to_string(&gc_log)
         .unwrap_or_else(|err| panic!("read GC event log {}: {err}", gc_log.display()));
     assert!(
@@ -511,7 +511,7 @@ async fn state_lock_prevents_concurrent_daemons() {
 }
 
 // ── Test 11: Symlinked node config items are rejected (Gate 12 daemon-spawn) ──
-//   The node_config loader must reject symlinks in `.ai/node/bundles/`.
+//   The node_config loader must reject symlinks in `.ryeos/node/bundles/`.
 //   A symlinked YAML placed in the state bundles dir must cause daemon
 //   startup to fail. This closes the TODO at cleanup_invariants.rs:405.
 
@@ -519,7 +519,7 @@ async fn state_lock_prevents_concurrent_daemons() {
 async fn symlinked_node_config_rejected_at_startup() {
     let result = DaemonHarness::start_fast_with(
         |state_path, _user_space, _fixture| {
-            let bundles_dir = state_path.join(".ai").join("node").join("bundles");
+            let bundles_dir = state_path.join(".ryeos").join("node").join("bundles");
             std::fs::create_dir_all(&bundles_dir)?;
             let link_target = bundles_dir.join("adversarial.yaml");
             #[cfg(unix)]
@@ -571,7 +571,7 @@ async fn daemon_startup_proves_bundle_yamls_parse() {
 }
 
 // ── Node state signed by a pinned non-node key is refused at startup ──
-//   Everything under the app root's `.ai/node/` is node state. A route there
+//   Everything under the app root's `.ryeos/node/` is node state. A route there
 //   signed by the fixture publisher (a pinned, item-trusted key) must not
 //   load: startup refuses it with `node_document_wrong_signer`.
 
@@ -579,7 +579,7 @@ async fn daemon_startup_proves_bundle_yamls_parse() {
 async fn app_root_route_signed_by_publisher_is_refused_at_startup() {
     let result = DaemonHarness::start_fast_with(
         |state_path, _user_space, fixture| {
-            let routes_dir = state_path.join(".ai").join("node").join("routes");
+            let routes_dir = state_path.join(".ryeos").join("node").join("routes");
             std::fs::create_dir_all(&routes_dir)?;
             let body = r#"id: planted/publisher
 path: /planted/publisher
@@ -629,7 +629,7 @@ response:
 async fn legacy_section_field_rejected_at_startup() {
     let result = DaemonHarness::start_fast_with(
         |state_path, _user_space, fixture| {
-            let routes_dir = state_path.join(".ai").join("node").join("routes");
+            let routes_dir = state_path.join(".ryeos").join("node").join("routes");
             std::fs::create_dir_all(&routes_dir)?;
             let body = r#"section: routes
 id: legacy/section

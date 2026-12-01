@@ -13,7 +13,7 @@ import yaml
 
 TOOL = (
     Path(__file__).resolve().parents[2]
-    / "bundles/core/.ai/tools/ryeos/core/evaluate/declared.py"
+    / "bundles/core/.ryeos/tools/ryeos/core/evaluate/declared.py"
 )
 spec = importlib.util.spec_from_file_location("declared_evaluator", TOOL)
 declared = importlib.util.module_from_spec(spec)
@@ -132,12 +132,13 @@ class DeclaredEvaluator(unittest.TestCase):
         """Each `worker session evaluate` example names a tool and an --input that
         its config_schema accepts once the daemon has sealed what only it may set."""
         root = Path(__file__).resolve().parents[2]
-        command = root / "bundles/core/.ai/node/commands/worker-session-evaluate.yaml"
+        command = root / "bundles/core/.ryeos/node/commands/worker-session-evaluate.yaml"
         text = "\n".join(
             line for line in command.read_text().splitlines() if not line.startswith("# ryeos:signed")
         )
         examples = yaml.safe_load(text)["help"]["examples"]
-        sealed_by_the_daemon = {"base_config", "changed_paths"}
+        sealed_always = {"candidate_snapshot_hash", "base_snapshot_hash"}
+        sealed_with_base_config = {"base_config", "changed_paths"}
         seen = set()
         for example in examples:
             tool = re.search(r"tool:ryeos/core/evaluate/(\w+)", example).group(1)
@@ -146,8 +147,10 @@ class DeclaredEvaluator(unittest.TestCase):
             body = json.loads(raw)
             self.assertIn("launch_id", body)
             parameters = dict(body.get("evaluator_parameters", {}))
+            self.assertFalse(set(parameters) & (sealed_always | sealed_with_base_config), f"{tool}: an example names a parameter only the daemon seals")
+            parameters.update({key: "0" * 64 for key in sealed_always})
             header = []
-            for line in (root / f"bundles/core/.ai/tools/ryeos/core/evaluate/{tool}.py").read_text().splitlines():
+            for line in (root / f"bundles/core/.ryeos/tools/ryeos/core/evaluate/{tool}.py").read_text().splitlines():
                 if line.startswith("#   config_schema:"):
                     header.append("config_schema:")
                 elif header and line.startswith("#     "):
@@ -156,7 +159,7 @@ class DeclaredEvaluator(unittest.TestCase):
                     break
             schema = yaml.safe_load("\n".join(header))["config_schema"]
             if "evaluator_base_config_ref" in body:
-                parameters.update({key: {} for key in sealed_by_the_daemon & set(schema["properties"])})
+                parameters.update({key: {} for key in sealed_with_base_config & set(schema["properties"])})
             self.assertTrue(set(schema["required"]) <= set(parameters), f"{tool}: {sorted(set(schema['required']) - set(parameters))} missing")
             self.assertTrue(set(parameters) <= set(schema["properties"]), f"{tool}: {sorted(set(parameters) - set(schema['properties']))} not in the schema")
             for name, spec in schema["properties"].items():
@@ -311,8 +314,8 @@ class DeclaredEvaluator(unittest.TestCase):
         self.assertEqual(result["evidence"]["config_ref"], REF)
 
     def test_a_candidate_cannot_declare_its_own_checks(self):
-        (self.root / ".ai/config/ryeos/core/evaluate").mkdir(parents=True)
-        (self.root / ".ai/config/ryeos/core/evaluate/checks.yaml").write_text(
+        (self.root / ".ryeos/config/ryeos/core/evaluate").mkdir(parents=True)
+        (self.root / ".ryeos/config/ryeos/core/evaluate/checks.yaml").write_text(
             "checks: [{id: x, kind: path_exists, path: data.json}]\n"
         )
         result = run(self.root, None)

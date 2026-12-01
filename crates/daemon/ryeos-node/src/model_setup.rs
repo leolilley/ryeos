@@ -10,20 +10,31 @@ const MANAGED_MARKER: &str = "# ryeos:onboarding-managed-model-route:v1";
 const MAX_MODEL_ROUTE_BYTES: u64 = 64 * 1024;
 const MAX_OPERATOR_KEY_BYTES: u64 = 32 * 1024;
 
+/// The tier every managed route must carry: the model the person picked.
+pub const DEFAULT_MODEL_TIER: &str = "general";
+const MAX_MANAGED_TIERS: usize = 64;
+
+/// One routing tier the managed route sends to the chosen provider.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ManagedTierRoute {
+    pub tier: String,
+    pub model_name: String,
+    pub context_window: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct PersistModelRouteOptions {
     pub app_root: PathBuf,
     pub provider_id: String,
-    pub model_name: String,
-    pub context_window: u64,
+    /// Every tier the managed route writes, `general` among them, each once.
+    pub routes: Vec<ManagedTierRoute>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PersistModelRouteReport {
     pub path: PathBuf,
     pub provider_id: String,
-    pub model_name: String,
-    pub context_window: u64,
+    pub routes: Vec<ManagedTierRoute>,
     pub replaced_managed_route: bool,
 }
 
@@ -31,10 +42,7 @@ pub fn persist_default_model_route(
     options: &PersistModelRouteOptions,
 ) -> Result<PersistModelRouteReport> {
     validate_identifier("provider_id", &options.provider_id, 128)?;
-    validate_model_name(&options.model_name)?;
-    if options.context_window == 0 {
-        bail!("default model context_window must be greater than zero");
-    }
+    validate_routes(&options.routes)?;
     let path = options
         .app_root
         .join(ryeos_engine::AI_DIR)
@@ -86,12 +94,7 @@ pub fn persist_default_model_route(
         }
         None => false,
     };
-    let body = format!(
-        "{MANAGED_MARKER}\ncategory: ryeos-runtime\ntiers:\n  general:\n    provider: {}\n    model: {}\n    context_window: {}\n",
-        yaml_scalar(&options.provider_id),
-        yaml_scalar(&options.model_name),
-        options.context_window
-    );
+    let body = managed_route_body(&options.provider_id, &options.routes);
     let signed = lillux::signature::sign_content(&body, &signing_key, "#", None);
     parent
         .atomic_write_if_same(
@@ -105,10 +108,47 @@ pub fn persist_default_model_route(
     Ok(PersistModelRouteReport {
         path,
         provider_id: options.provider_id.clone(),
-        model_name: options.model_name.clone(),
-        context_window: options.context_window,
+        routes: options.routes.clone(),
         replaced_managed_route,
     })
+}
+
+fn validate_routes(routes: &[ManagedTierRoute]) -> Result<()> {
+    if routes.len() > MAX_MANAGED_TIERS {
+        bail!("a managed model route carries at most {MAX_MANAGED_TIERS} tiers");
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for route in routes {
+        validate_identifier("tier", &route.tier, 64)?;
+        validate_model_name(&route.model_name)?;
+        if route.context_window == 0 {
+            bail!(
+                "tier {} context_window must be greater than zero",
+                route.tier
+            );
+        }
+        if !seen.insert(route.tier.as_str()) {
+            bail!("tier {} is named twice in one managed route", route.tier);
+        }
+    }
+    if !seen.contains(DEFAULT_MODEL_TIER) {
+        bail!("a managed model route must carry the {DEFAULT_MODEL_TIER} tier");
+    }
+    Ok(())
+}
+
+fn managed_route_body(provider_id: &str, routes: &[ManagedTierRoute]) -> String {
+    let mut body = format!("{MANAGED_MARKER}\ncategory: ryeos-runtime\ntiers:\n");
+    for route in routes {
+        body.push_str(&format!(
+            "  {}:\n    provider: {}\n    model: {}\n    context_window: {}\n",
+            route.tier,
+            yaml_scalar(provider_id),
+            yaml_scalar(&route.model_name),
+            route.context_window
+        ));
+    }
+    body
 }
 
 fn verify_managed_route(
@@ -176,12 +216,109 @@ mod tests {
     fn app_root() -> (tempfile::TempDir, PathBuf) {
         let temp = tempfile::tempdir().expect("temporary app root");
         let root = temp.path().to_path_buf();
-        let key_path = root.join(".ai/node/operator/signing/private_key.pem");
+        let key_path = root.join(".ryeos/node/operator/signing/private_key.pem");
         fs::create_dir_all(key_path.parent().expect("key parent")).expect("key directory");
         let key = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
         let pem = key.to_pkcs8_pem(Default::default()).expect("encode key");
         lillux::atomic_write_private(&key_path, pem.as_bytes()).expect("write key");
         (temp, root)
+    }
+
+    fn route(tier: &str, model_name: &str, context_window: u64) -> ManagedTierRoute {
+        ManagedTierRoute {
+            tier: tier.to_string(),
+            model_name: model_name.to_string(),
+            context_window,
+        }
+    }
+
+    fn general(model_name: &str, context_window: u64) -> ManagedTierRoute {
+        route(DEFAULT_MODEL_TIER, model_name, context_window)
+    }
+
+    #[test]
+    fn setup_writes_the_tiers_the_provider_names() {
+        let (_temp, root) = app_root();
+        let report = persist_default_model_route(&PersistModelRouteOptions {
+            app_root: root,
+            provider_id: "verified-provider".to_string(),
+            routes: vec![
+                general("model/chosen", 200_000),
+                route("high", "model/high", 200_000),
+                route("max", "model/max", 100_000),
+            ],
+        })
+        .expect("managed route");
+        assert_eq!(report.routes.len(), 3);
+        let source = fs::read_to_string(&report.path).expect("route source");
+        let body = source
+            .split_once('\n')
+            .map(|(_, body)| body)
+            .expect("signed body");
+        let parsed: serde_yaml::Value = serde_yaml::from_str(body).expect("route yaml");
+        let tiers = parsed["tiers"].as_mapping().expect("tiers");
+        assert_eq!(tiers.len(), 3);
+        for (tier, model, window) in [
+            ("general", "model/chosen", 200_000),
+            ("high", "model/high", 200_000),
+            ("max", "model/max", 100_000),
+        ] {
+            let entry = &parsed["tiers"][tier];
+            assert_eq!(
+                entry["provider"].as_str(),
+                Some("verified-provider"),
+                "{tier}"
+            );
+            assert_eq!(entry["model"].as_str(), Some(model), "{tier}");
+            assert_eq!(entry["context_window"].as_u64(), Some(window), "{tier}");
+        }
+        verify_managed_route(
+            &source,
+            &signing_key(&report.path).verifying_key(),
+            &lillux::crypto::fingerprint(&signing_key(&report.path).verifying_key()),
+        )
+        .expect("signed managed route");
+    }
+
+    #[test]
+    fn a_route_without_general_or_with_a_tier_twice_is_refused() {
+        let (_temp, root) = app_root();
+        for (routes, expected) in [
+            (
+                vec![route("high", "model", 1)],
+                "must carry the general tier",
+            ),
+            (
+                vec![general("model", 1), route("general", "other", 1)],
+                "named twice",
+            ),
+            (vec![general("model", 0)], "greater than zero"),
+            (vec![general("model", 1), route("bad tier", "m", 1)], "tier"),
+        ] {
+            let error = persist_default_model_route(&PersistModelRouteOptions {
+                app_root: root.clone(),
+                provider_id: "verified-provider".to_string(),
+                routes,
+            })
+            .expect_err("invalid route set");
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+        assert!(
+            !root
+                .join(".ryeos/config/ryeos-runtime/model_routing.yaml")
+                .exists()
+        );
+    }
+
+    fn signing_key(route_path: &std::path::Path) -> lillux::crypto::SigningKey {
+        // The route sits at <root>/.ryeos/config/ryeos-runtime/model_routing.yaml.
+        let root = route_path
+            .ancestors()
+            .nth(4)
+            .expect("app root above the route");
+        let pem = fs::read_to_string(root.join(".ryeos/node/operator/signing/private_key.pem"))
+            .expect("operator key");
+        lillux::crypto::SigningKey::from_pkcs8_pem(&pem).expect("parse key")
     }
 
     #[test]
@@ -190,8 +327,7 @@ mod tests {
         let first = persist_default_model_route(&PersistModelRouteOptions {
             app_root: root.clone(),
             provider_id: "verified-provider".to_string(),
-            model_name: "model/one".to_string(),
-            context_window: 128_000,
+            routes: vec![general("model/one", 128_000)],
         })
         .expect("first route");
         assert!(!first.replaced_managed_route);
@@ -202,8 +338,7 @@ mod tests {
         let second = persist_default_model_route(&PersistModelRouteOptions {
             app_root: root,
             provider_id: "verified-provider".to_string(),
-            model_name: "model/two".to_string(),
-            context_window: 200_000,
+            routes: vec![general("model/two", 200_000)],
         })
         .expect("second route");
         assert!(second.replaced_managed_route);
@@ -212,14 +347,13 @@ mod tests {
     #[test]
     fn operator_authored_route_is_never_overwritten() {
         let (_temp, root) = app_root();
-        let path = root.join(".ai/config/ryeos-runtime/model_routing.yaml");
+        let path = root.join(".ryeos/config/ryeos-runtime/model_routing.yaml");
         fs::create_dir_all(path.parent().expect("route parent")).expect("route directory");
         fs::write(&path, "tiers: {}\n").expect("operator route");
         let error = persist_default_model_route(&PersistModelRouteOptions {
             app_root: root,
             provider_id: "verified-provider".to_string(),
-            model_name: "model".to_string(),
-            context_window: 128_000,
+            routes: vec![general("model", 128_000)],
         })
         .expect_err("operator route must be preserved");
         assert!(
@@ -236,14 +370,13 @@ mod tests {
     #[test]
     fn forged_managed_marker_does_not_authorize_replacement() {
         let (_temp, root) = app_root();
-        let path = root.join(".ai/config/ryeos-runtime/model_routing.yaml");
+        let path = root.join(".ryeos/config/ryeos-runtime/model_routing.yaml");
         fs::create_dir_all(path.parent().expect("route parent")).expect("route directory");
         fs::write(&path, format!("{MANAGED_MARKER}\ntiers: {{}}\n")).expect("forged route");
         let error = persist_default_model_route(&PersistModelRouteOptions {
             app_root: root,
             provider_id: "verified-provider".to_string(),
-            model_name: "model".to_string(),
-            context_window: 128_000,
+            routes: vec![general("model", 128_000)],
         })
         .expect_err("unsigned marker must not be trusted");
         assert!(

@@ -1286,6 +1286,12 @@ pub async fn execute_service_verified(
                 ))
             })
             .transpose()?;
+        // The dispatching execution's chain root, read from its own thread
+        // record: the only source of a handler's invoking chain root. A direct
+        // invocation was dispatched by no execution and carries none.
+        let invoking_chain_root = inline_parent
+            .as_ref()
+            .map(|parent| parent.chain_root_id.clone());
         // Take the handler task's place in the state-task tracker before any
         // registration or write: a daemon that is shutting down refuses here,
         // leaving no running root behind, and the spawn below cannot be
@@ -1301,11 +1307,14 @@ pub async fn execute_service_verified(
         // post-commit step unwinds or returns an error, the exact registered
         // owner remains responsible for terminal settlement.
         lifecycle_guard.arm_terminal();
-        let launch_metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::default()
-            .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler)
-            .with_in_process_lifecycle_authority(
-                ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_NON_RECOVERABLE,
-            );
+        let launch_metadata = ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted(format!(
+            "sha256:{}",
+            state.node_policy.generation_digest()
+        ))
+        .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler)
+        .with_in_process_lifecycle_authority(
+            ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_NON_RECOVERABLE,
+        );
         match inline_parent.as_ref() {
             Some(parent) => {
                 let inherited_stop = state.threads.create_recorded_service_child(
@@ -1351,6 +1360,7 @@ pub async fn execute_service_verified(
         let task_service_ref = service_ref.to_string();
         let task_invocation_id = invocation_id.clone();
         let task_launch_origin = service_launch_origin;
+        let task_invoking_chain_root = invoking_chain_root;
         let task_principal = ctx.principal_fingerprint.clone();
         let task_scopes = ctx.caller_scopes.clone();
         let task_current_site_id = ctx.plan_ctx.current_site_id.clone();
@@ -1369,7 +1379,8 @@ pub async fn execute_service_verified(
                     &task_origin_site_id,
                 )?
                 .with_recorded_service_root_id(task_invocation_id.clone())?
-                .with_launch_origin_chain(task_launch_origin);
+                .with_launch_origin_chain(task_launch_origin)
+                .with_invoking_chain_root(task_invoking_chain_root);
                 let handler = task_state
                     .services
                     .get(&task_endpoint)
@@ -1470,7 +1481,10 @@ pub async fn execute_service_verified(
             &ctx.caller_scopes,
             &ctx.plan_ctx.current_site_id,
             &ctx.plan_ctx.origin_site_id,
-        )?;
+        )?
+        // Only a recorded call has a dispatching thread to read a chain root
+        // from; a trusted local context never carries one in.
+        .with_invoking_chain_root(None);
         let handler = state
             .services
             .get(&endpoint)

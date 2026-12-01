@@ -11,6 +11,7 @@
 pub const STATE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::new("state");
 
 pub mod admission;
+pub mod backend_stamp;
 pub mod bundle_events;
 pub mod bundle_outbox;
 pub mod capability;
@@ -23,6 +24,7 @@ pub mod head_advance;
 pub mod head_cache;
 pub mod ignore;
 pub mod immutable_testimony;
+pub mod job_attestation;
 pub mod large_object_store;
 pub mod locators;
 pub mod node_guarantees;

@@ -7180,6 +7180,19 @@ impl ProcessAwaitingAttachment {
         self.pidfd.as_fd()
     }
 
+    /// Whether a supervised launcher's captured output has already exceeded
+    /// its configured bound, which makes release refuse. It only reads the
+    /// capture state, leaving the overflow notice release checks in place. A
+    /// direct child has no captured launcher output and reports false.
+    pub fn launcher_output_exceeded(&self) -> bool {
+        match &self.owner {
+            Some(AttachmentPendingOwner::Supervised { running }) => {
+                running.captured_output_truncated()
+            }
+            _ => false,
+        }
+    }
+
     /// Release the child only after its exact identity has been durably
     /// attached, then recover the ordinary `RunningProcess` produced by
     /// `Command::spawn` after exec crosses Rust's normal error boundary.
@@ -8709,6 +8722,18 @@ impl RunningProcess {
                 }
             }
         }
+    }
+
+    fn captured_output_truncated(&self) -> bool {
+        [&self.stdout_capture, &self.stderr_capture]
+            .iter()
+            .any(|capture| {
+                capture
+                    .state
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .truncated
+            })
     }
 
     fn validate_attachment_release_ready(&mut self) -> Result<(), String> {
@@ -14538,6 +14563,147 @@ pub fn lib_run_as_account(
     }
 }
 
+/// Why [`lib_run_in_caller_session`] did not run, or how it failed.
+#[derive(Debug)]
+pub enum CallerSessionError {
+    /// A timeout was asked for. The child shares the caller's process group,
+    /// so neither a group kill (it would hit the caller) nor an exact-child
+    /// kill (an elevation utility's real command would keep running) can end
+    /// it safely. Refused before any fork.
+    TimeoutRefused,
+    /// A request field this spawn does not carry, named. Refused before any
+    /// fork.
+    Unsupported(&'static str),
+    /// The fork barrier refused process creation.
+    ForkCustody(String),
+    /// The inherited descriptors could not be configured.
+    InheritedDescriptors(String),
+    /// Process creation failed.
+    Spawn(std::io::Error),
+    /// Waiting for the child failed.
+    Wait(std::io::Error),
+}
+
+impl std::fmt::Display for CallerSessionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TimeoutRefused => f.write_str("a caller-session child cannot be given a timeout"),
+            Self::Unsupported(field) => {
+                write!(f, "a caller-session child does not take `{field}`")
+            }
+            Self::ForkCustody(refusal) => write!(f, "fork custody: {refusal}"),
+            Self::InheritedDescriptors(error) => write!(f, "inherited descriptors: {error}"),
+            Self::Spawn(error) => write!(f, "spawn: {error}"),
+            Self::Wait(error) => write!(f, "wait: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for CallerSessionError {}
+
+/// How long a caller-session spawn waits for the fork barrier.
+#[cfg(unix)]
+const CALLER_SESSION_BARRIER_WAIT: Duration = Duration::from_secs(30);
+
+/// Run one interactive child in the caller's own session and foreground
+/// process group, through the fork barrier, and wait for it.
+///
+/// Every other barriered spawn starts a new session, which detaches the child
+/// from the controlling terminal; a terminal program, or an elevation utility
+/// that prompts on the terminal, needs the caller's. The child gets this
+/// process's terminal on stdout and stderr, and on stdin unless `stdin_data`
+/// is `Some("")`, which gives it `/dev/null`. Its environment is exactly
+/// `envs`. `argv0`, `cwd` and `inherited_fds` apply as for other spawns.
+///
+/// The child is not this process's to signal as a group, so nothing here
+/// signals it: a timeout, resource limits, descriptor mappings, supervised
+/// status and stdin content are refused before any fork.
+#[cfg(unix)]
+pub fn lib_run_in_caller_session(
+    request: SubprocessRequest,
+) -> Result<process::ExitStatus, CallerSessionError> {
+    run_in_caller_session_with(request, None)
+}
+
+/// [`lib_run_in_caller_session`] with an optional hook run in the child after
+/// the barrier's scrub and the inherited-descriptor setup, just before exec.
+/// Only this module's tests pass one.
+#[cfg(unix)]
+fn run_in_caller_session_with(
+    request: SubprocessRequest,
+    before_exec: Option<Box<dyn FnMut() -> std::io::Result<()> + Send + Sync>>,
+) -> Result<process::ExitStatus, CallerSessionError> {
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::process::CommandExt as _;
+
+    if request_timeout_duration(request.timeout).is_some() {
+        return Err(CallerSessionError::TimeoutRefused);
+    }
+    if request.limits.is_some() {
+        return Err(CallerSessionError::Unsupported("limits"));
+    }
+    if !request.inherited_fd_mappings.is_empty() {
+        return Err(CallerSessionError::Unsupported("inherited_fd_mappings"));
+    }
+    if request.supervised_status.is_some() {
+        return Err(CallerSessionError::Unsupported("supervised_status"));
+    }
+    let null_stdin = match request.stdin_data.as_deref() {
+        None => false,
+        Some("") => true,
+        Some(_) => return Err(CallerSessionError::Unsupported("stdin_data")),
+    };
+
+    let mut command = process::Command::new(&request.cmd);
+    if let Some(argv0) = &request.argv0 {
+        command.arg0(argv0);
+    }
+    command
+        .args(&request.args)
+        .env_clear()
+        .envs(request.envs.iter().map(|(key, value)| (key, value)))
+        .stdin(if null_stdin {
+            Stdio::null()
+        } else {
+            Stdio::inherit()
+        })
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    if let Some(cwd) = &request.cwd {
+        command.current_dir(cwd);
+    }
+    // The scrub is installed first, so it runs before every hook below. No
+    // setsid and no setpgid: the child stays in this session and group.
+    let mut preserved = BTreeSet::from([0, 1, 2]);
+    preserved.extend(
+        request
+            .inherited_fds
+            .iter()
+            .map(|file| file.file().as_raw_fd()),
+    );
+    let custody = prepare_command_fork_custody(
+        &mut command,
+        &preserved,
+        Instant::now() + CALLER_SESSION_BARRIER_WAIT,
+    )
+    .map_err(CallerSessionError::ForkCustody)?;
+    configure_inherited_fds(&mut command, &request.inherited_fds)
+        .map_err(CallerSessionError::InheritedDescriptors)?;
+    if let Some(hook) = before_exec {
+        // SAFETY: only this module's tests pass a hook, and theirs call only
+        // async-signal-safe functions.
+        unsafe {
+            command.pre_exec(hook);
+        }
+    }
+    let mut child = spawn_command_with_fork_custody(&mut command, Some(custody))
+        .map_err(CallerSessionError::Spawn)?;
+    // The inherited descriptors stay open in this process until the child
+    // has exec'd, which `spawn` has now proved.
+    drop(request);
+    child.wait().map_err(CallerSessionError::Wait)
+}
+
 pub fn lib_run_inherited_stdio(request: SubprocessRequest) -> SubprocessResult {
     match lib_spawn_inherited_stdio(request) {
         Ok(running) => running.wait(),
@@ -16750,5 +16916,277 @@ mod capture_drain_stop_race_tests {
         let state = run_drain(reader, &stop);
         drop(writer);
         assert_eq!(state.bytes, b"buffered");
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod caller_session_tests {
+    use super::*;
+
+    fn request(cmd: &str, args: &[&str]) -> SubprocessRequest {
+        SubprocessRequest {
+            cmd: cmd.to_owned(),
+            argv0: None,
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            cwd: None,
+            envs: vec![("PATH".to_owned(), std::env::var("PATH").unwrap_or_default())],
+            stdin_data: Some(String::new()),
+            timeout: 0.0,
+            limits: None,
+            inherited_fds: Vec::new(),
+            inherited_fd_mappings: Vec::new(),
+            supervised_status: None,
+        }
+    }
+
+    /// The process group and session of the process `/proc/<pid>/stat` names
+    /// in the file the child wrote.
+    fn group_and_session(stat_line: &str) -> (i64, i64) {
+        // Fields after the parenthesised name: state ppid pgrp session ...
+        let rest = &stat_line[stat_line.rfind(')').expect("stat name") + 2..];
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        (fields[2].parse().unwrap(), fields[3].parse().unwrap())
+    }
+
+    /// A caller-session child stays in this process's session and process
+    /// group, where a `run_inherited_stdio` child leads its own.
+    #[test]
+    fn a_caller_session_child_keeps_the_callers_session_and_group() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let out = temp.path().join("stat");
+        let script = format!("cat /proc/$$/stat > '{}'", out.display());
+        let status = lib_run_in_caller_session(request("sh", &["-c", &script]))
+            .expect("run in the caller's session");
+        assert!(status.success());
+        let (group, session) = group_and_session(&std::fs::read_to_string(&out).unwrap());
+        // SAFETY: plain queries of this process.
+        let (own_group, own_session) = unsafe { (libc::getpgrp() as i64, libc::getsid(0) as i64) };
+        assert_eq!(
+            group, own_group,
+            "the child left the caller's process group"
+        );
+        assert_eq!(session, own_session, "the child left the caller's session");
+
+        let mut detached = request("sh", &["-c", &script]);
+        detached.stdin_data = None;
+        let result = lib_run_inherited_stdio(detached);
+        assert!(result.success, "{}", result.stderr);
+        let (group, session) = group_and_session(&std::fs::read_to_string(&out).unwrap());
+        assert_ne!(
+            session, own_session,
+            "an ordinary barriered child starts its own session"
+        );
+        assert_ne!(group, own_group);
+    }
+
+    const TERMINAL_CHILD: &str = "LILLUX_CALLER_SESSION_TERMINAL_CHILD";
+
+    /// The terminal a child can use, and its process group against the
+    /// terminal's foreground group, read from the shell it runs.
+    fn terminal_view(
+        out: &std::path::Path,
+        mut request_for: impl FnMut(&str) -> bool,
+    ) -> (String, i64, i64) {
+        // The probe runs in a subshell: a POSIX shell exits when a
+        // redirection on a special builtin fails, which would end the
+        // script before it reports "notty".
+        let script = format!(
+            "{{ if ( : </dev/tty ) 2>/dev/null; then echo tty; else echo notty; fi; cat /proc/$$/stat; }} > '{}'",
+            out.display()
+        );
+        assert!(request_for(&script), "the child shell failed");
+        let text = std::fs::read_to_string(out).unwrap();
+        let (first, stat) = text.split_once('\n').expect("two parts");
+        let rest = &stat[stat.rfind(')').expect("stat name") + 2..];
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        // After the name: state ppid pgrp session tty_nr tpgid ...
+        (
+            first.to_owned(),
+            fields[2].parse().unwrap(),
+            fields[5].parse().unwrap(),
+        )
+    }
+
+    /// With a terminal as its controlling terminal, this process's
+    /// caller-session child can open `/dev/tty` and is in the terminal's
+    /// foreground process group, while a `run_inherited_stdio` child (a new
+    /// session) has no terminal at all. It runs in a fresh copy of this test
+    /// binary that is given a pseudo-terminal as its controlling terminal.
+    #[test]
+    fn a_caller_session_child_keeps_the_callers_terminal() {
+        if std::env::var_os(TERMINAL_CHILD).is_some() {
+            assert!(
+                std::fs::File::open("/dev/tty").is_ok(),
+                "precondition: this process has a controlling terminal"
+            );
+            let temp = tempfile::tempdir().expect("tempdir");
+            let out = temp.path().join("view");
+            let (tty, group, foreground) = terminal_view(&out, |script| {
+                lib_run_in_caller_session(request("sh", &["-c", script]))
+                    .expect("run in the caller's session")
+                    .success()
+            });
+            assert_eq!(
+                tty, "tty",
+                "a caller-session child could not open the terminal"
+            );
+            assert_eq!(
+                group, foreground,
+                "a caller-session child is not in the terminal's foreground group"
+            );
+            let (tty, _, _) = terminal_view(&out, |script| {
+                let mut detached = request("sh", &["-c", script]);
+                detached.stdin_data = None;
+                lib_run_inherited_stdio(detached).success
+            });
+            assert_eq!(
+                tty, "notty",
+                "a new-session child still had a controlling terminal"
+            );
+            return;
+        }
+        use std::os::unix::process::CommandExt as _;
+        // SAFETY: plain pseudo-terminal calls on a descriptor this test owns.
+        let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+        assert!(master >= 0, "open a pseudo-terminal");
+        let mut name = [0 as libc::c_char; 128];
+        unsafe {
+            assert_eq!(libc::grantpt(master), 0);
+            assert_eq!(libc::unlockpt(master), 0);
+            assert_eq!(libc::ptsname_r(master, name.as_mut_ptr(), name.len()), 0);
+        }
+        // SAFETY: ptsname_r wrote a NUL-terminated name into the buffer.
+        let slave = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }.to_owned();
+        let mut command = process::Command::new(std::env::current_exe().expect("test binary"));
+        command
+            .args([
+                "--exact",
+                "exec::caller_session_tests::a_caller_session_child_keeps_the_callers_terminal",
+                "--test-threads",
+                "1",
+                "--nocapture",
+            ])
+            .env(TERMINAL_CHILD, "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // SAFETY: setsid, open and ioctl are async-signal-safe, and the name
+        // was allocated before the fork.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let terminal = libc::open(slave.as_ptr(), libc::O_RDWR);
+                if terminal < 0 || libc::ioctl(terminal, libc::TIOCSCTTY, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let output = command.output().expect("run the terminal child");
+        // SAFETY: the master descriptor is owned here and closed once.
+        unsafe { libc::close(master) };
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "the terminal child failed: {stdout}{stderr}"
+        );
+        assert!(
+            stdout.contains("1 passed"),
+            "the terminal child ran no test: {stdout}"
+        );
+    }
+
+    /// A timeout, and every field this spawn does not carry, is refused
+    /// before any fork.
+    #[test]
+    fn a_timeout_or_an_unsupported_field_is_refused_before_any_fork() {
+        let mut timed = request("true", &[]);
+        timed.timeout = 1.0;
+        assert!(matches!(
+            lib_run_in_caller_session(timed),
+            Err(CallerSessionError::TimeoutRefused)
+        ));
+        let mut fed = request("true", &[]);
+        fed.stdin_data = Some("input".to_owned());
+        assert!(matches!(
+            lib_run_in_caller_session(fed),
+            Err(CallerSessionError::Unsupported("stdin_data"))
+        ));
+        let mut limited = request("true", &[]);
+        limited.limits = Some(SubprocessLimits::default());
+        assert!(matches!(
+            lib_run_in_caller_session(limited),
+            Err(CallerSessionError::Unsupported("limits"))
+        ));
+    }
+
+    /// A caller-session child is created through the fork barrier: held just
+    /// before exec, it keeps none of this process's exact operational locks,
+    /// so another thread releases and re-takes one and succeeds once the child
+    /// is let go. (The raw-spawn exposure this removes is shown by
+    /// `child_group`'s `a_raw_spawn_held_before_exec_keeps_a_released_lock`.)
+    #[test]
+    fn a_held_caller_session_child_does_not_keep_a_released_lock() {
+        use std::io::{Read as _, Write as _};
+        use std::os::fd::FromRawFd as _;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let lock_path = temp.path().join("state.lock");
+        let lock = crate::locks::ExactExclusiveFileLock::acquire(&lock_path).expect("exact lock");
+        let mut reached = [0; 2];
+        let mut release = [0; 2];
+        // SAFETY: pipe2 fills two descriptors on success.
+        unsafe {
+            assert_eq!(libc::pipe2(reached.as_mut_ptr(), libc::O_CLOEXEC), 0);
+            assert_eq!(libc::pipe2(release.as_mut_ptr(), libc::O_CLOEXEC), 0);
+        }
+        // SAFETY: each descriptor was just created and is owned once.
+        let mut reached_reader = unsafe { std::fs::File::from_raw_fd(reached[0]) };
+        let mut release_writer = unsafe { std::fs::File::from_raw_fd(release[1]) };
+        let (child_reached, child_release) = (reached[1], release[0]);
+        let runner = std::thread::spawn(move || {
+            run_in_caller_session_with(
+                request("true", &[]),
+                Some(Box::new(move || {
+                    let byte = 1u8;
+                    let mut buffer = 0u8;
+                    // SAFETY: async-signal-safe write and read of one byte on
+                    // descriptors open in the child.
+                    unsafe {
+                        libc::write(child_reached, (&byte as *const u8).cast(), 1);
+                        libc::read(child_release, (&mut buffer as *mut u8).cast(), 1);
+                    }
+                    Ok(())
+                })),
+            )
+        });
+        let mut byte = [0u8; 1];
+        reached_reader
+            .read_exact(&mut byte)
+            .expect("the child reached the hold");
+        let retaker = {
+            let lock_path = lock_path.clone();
+            std::thread::spawn(move || {
+                drop(lock);
+                crate::locks::ExactExclusiveFileLock::acquire_existing_read_only(&lock_path)
+                    .map(drop)
+                    .map_err(|error| format!("{error:#}"))
+            })
+        };
+        release_writer
+            .write_all(&[1])
+            .expect("release the held child");
+        let status = runner
+            .join()
+            .expect("runner thread")
+            .expect("caller-session run");
+        assert!(status.success());
+        retaker
+            .join()
+            .expect("re-take thread")
+            .expect("a same-process re-take was refused while a caller-session child was held");
     }
 }

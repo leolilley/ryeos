@@ -45,6 +45,7 @@ fn create_thread(state: &AppState, thread_id: &str, owner: &str) {
             origin_site_id: "site:test".to_owned(),
             upstream_thread_id: None,
             requested_by: Some(owner.to_owned()),
+            backend_kind: None,
             project_root: None,
             project_authority,
             base_project_snapshot_hash: Some(base),
@@ -150,7 +151,7 @@ fn a_body_over_the_items_bound_is_refused_not_cut() {
     let item: Value = serde_yaml::from_str(
         &std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../bundles/core/.ai/services/threads/result.yaml"),
+                .join("../../../bundles/core/.ryeos/services/threads/result.yaml"),
         )
         .unwrap(),
     )

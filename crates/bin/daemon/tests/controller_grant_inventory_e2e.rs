@@ -459,11 +459,11 @@ impl Controller {
             }
         };
         let (harness, fixture) = started.expect("start the controller daemon");
-        // A live project is a directory holding `.ai`; without it the launch
+        // A live project is a directory holding `.ryeos`; without it the launch
         // is refused as a malformed request before any capability is judged.
         let project = tempfile::tempdir().expect("project tempdir");
         std::fs::create_dir_all(project.path().join(ryeos_engine::AI_DIR))
-            .expect("create the project .ai directory");
+            .expect("create the project .ryeos directory");
         Self {
             harness,
             fixture,
@@ -749,7 +749,7 @@ fn the_offline_compose_scope_is_grant_only() {
 /// Every granted service ships as a core service item.
 #[test]
 fn every_granted_service_ships_as_a_core_service_item() {
-    let root = ryeos_engine::test_support::workspace_root().join("bundles/core/.ai/services");
+    let root = ryeos_engine::test_support::workspace_root().join("bundles/core/.ryeos/services");
     for service in OPERATOR_SERVICES.into_iter().chain(SINGLE_SERVICES) {
         assert!(
             root.join(format!("{service}.yaml")).is_file(),

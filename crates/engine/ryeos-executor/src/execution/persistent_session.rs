@@ -3257,12 +3257,12 @@ fn start_capsule_process(
 }
 
 /// Create a daemon-owned execution view under RyeOS's code-enforced
-/// `.ai/cache` snapshot exclusion. Disabled-isolation launches can materialize
+/// `.ryeos/cache` snapshot exclusion. Disabled-isolation launches can materialize
 /// immutable runtime inputs here without adding them to the project candidate.
 pub(crate) fn create_node_owned_runtime_view(workspace: &Path) -> Result<lillux::PinnedDirectory> {
     let mut current = lillux::PinnedDirectory::open(workspace)?
         .ok_or_else(|| anyhow!("persistent-session workspace is missing"))?;
-    for component in [".ai", "cache", "ryeos-runtime"] {
+    for component in [".ryeos", "cache", "ryeos-runtime"] {
         current = current
             .open_or_create_child(std::ffi::OsStr::new(component), 0o700)
             .with_context(|| format!("open node-owned runtime-view component `{component}`"))?;
@@ -3354,7 +3354,7 @@ pub(crate) fn prepare_retained_session_process_environment(
             _ => bail!("runtime-view preparation contradicts its admitted workspace authority"),
         };
         for (name, relative_path) in runtime_views {
-            let mut relative = PathBuf::from(".ai/cache/ryeos-runtime");
+            let mut relative = PathBuf::from(".ryeos/cache/ryeos-runtime");
             if relative_path != "." {
                 relative.push(relative_path);
             }
@@ -3514,7 +3514,7 @@ fn prepare_external_guest_inputs(
 
     for (name, value) in &capsule.process_environment {
         if let SessionProcessEnvironmentValue::RuntimeViewDirectory { relative_path } = value {
-            let mut relative = PathBuf::from(".ai/cache/ryeos-runtime");
+            let mut relative = PathBuf::from(".ryeos/cache/ryeos-runtime");
             if relative_path != "." {
                 relative.push(relative_path);
             }
@@ -4088,7 +4088,9 @@ fn spawn_capsule_process_held(
         leases.extend(evidence_leases);
     }
     let source = if state.isolation.is_enforced() {
-        super::source_closure::bind_source(state, &resolution, workspace, source_placement)?
+        // Enforced sessions place source in the execution runtime, which has
+        // no copy-on-write base and so declares no placeholder.
+        super::source_closure::bind_source(state, &resolution, workspace, source_placement, None)?
     } else {
         super::source_closure::bind_source_in_private_workspace_with_budget(
             state,
@@ -4510,10 +4512,13 @@ pub fn start_exclusive_capsule(
     // Reuse root admission, not a synthetic worker thread or another registry.
     // Both current LaunchOwner and exact mount incarnation are checked before
     // any realization preparation or subprocess contact can use this view.
+    // An enforced session binds its source in the execution runtime, never
+    // in the project, so it declares no overlay placeholders.
     let workspace_view = super::runner::borrow_bound_workspace_view(
         state,
         Some(&workspace_lifeline),
         &identity.placement_thread_id,
+        &[],
     )?;
     let owned_external_workspace = (capsule.external_candidate.is_some()
         && workspace_view.is_none())
@@ -6269,19 +6274,19 @@ mod tests {
         let view = create_node_owned_runtime_view(workspace.path()).unwrap();
         assert_eq!(
             view.path().strip_prefix(workspace.path()).unwrap(),
-            std::path::Path::new(".ai/cache/ryeos-runtime")
+            std::path::Path::new(".ryeos/cache/ryeos-runtime")
         );
         assert!(
             ryeos_state::project_sync::is_project_snapshot_floor_excluded(
-                ".ai/cache/ryeos-runtime/structured-session"
+                ".ryeos/cache/ryeos-runtime/structured-session"
             )
         );
 
         let colliding_workspace = tempfile::tempdir().unwrap();
-        symlink("/tmp", colliding_workspace.path().join(".ai")).unwrap();
+        symlink("/tmp", colliding_workspace.path().join(".ryeos")).unwrap();
         let error = create_node_owned_runtime_view(colliding_workspace.path()).unwrap_err();
         assert!(
-            format!("{error:#}").contains("runtime-view component `.ai`"),
+            format!("{error:#}").contains("runtime-view component `.ryeos`"),
             "got {error:#}"
         );
     }
@@ -6324,8 +6329,12 @@ mod tests {
             prepared.runtime_view_delivery,
             SessionRuntimeViewDelivery::MountedNamespace { .. }
         ));
-        assert!(original.join(".ai/cache/ryeos-runtime/cargo/home").is_dir());
-        assert!(!workspace.join(".ai").exists());
+        assert!(
+            original
+                .join(".ryeos/cache/ryeos-runtime/cargo/home")
+                .is_dir()
+        );
+        assert!(!workspace.join(".ryeos").exists());
         assert!(
             prepare_session_process_environment(
                 &capsule,
@@ -6349,7 +6358,7 @@ mod tests {
             SessionRuntimeViewDelivery::DescriptorWorkspace
         ));
         assert!(mounts.is_empty());
-        assert!(!workspace.join(".ai").exists());
+        assert!(!workspace.join(".ryeos").exists());
 
         let (scratch, mounts) = prepare_session_process_environment(
             &capsule,
@@ -6366,7 +6375,7 @@ mod tests {
         assert_eq!(mounts.len(), 1);
         assert!(
             workspace
-                .join(".ai/cache/ryeos-runtime/cargo/home")
+                .join(".ryeos/cache/ryeos-runtime/cargo/home")
                 .is_dir()
         );
     }

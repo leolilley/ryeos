@@ -335,7 +335,7 @@ async fn files_list_truncates_large_directories() {
 async fn item_inspect_raw_is_bounded_and_lossy() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let project = tempfile::TempDir::new().unwrap();
-    let tool_dir = project.path().join(".ai/tools/test");
+    let tool_dir = project.path().join(".ryeos/tools/test");
     std::fs::create_dir_all(&tool_dir).unwrap();
     let mut bytes = vec![b'a'; 256 * 1024 + 64];
     bytes[10] = 0xff;
@@ -426,6 +426,7 @@ async fn usage_observes_only_signed_subjects_owned_by_projectless_caller() {
                 origin_site_id: "site:testhost".into(),
                 upstream_thread_id: None,
                 requested_by: Some(principal.into()),
+                backend_kind: None,
                 project_root: None,
                 project_authority: ExecutionProjectAuthority::Projectless {
                     environment: EnvironmentAuthority::None,
@@ -498,6 +499,7 @@ async fn activity_returns_only_signed_subjects_owned_by_projectless_caller() {
                 origin_site_id: "site:testhost".into(),
                 upstream_thread_id: None,
                 requested_by: Some(principal.into()),
+                backend_kind: None,
                 project_root: None,
                 project_authority: ExecutionProjectAuthority::Projectless {
                     environment: EnvironmentAuthority::None,
@@ -638,6 +640,7 @@ async fn activity_of_a_project_seat_excludes_collaborator_and_other_project_thre
                 origin_site_id: "site:testhost".into(),
                 upstream_thread_id: None,
                 requested_by: Some(principal.into()),
+                backend_kind: None,
                 project_root: root,
                 project_authority: authority,
                 base_project_snapshot_hash: None,
@@ -744,6 +747,7 @@ async fn activity_reports_windowed_usage_for_seat_attributed_launches() {
                 origin_site_id: "site:testhost".into(),
                 upstream_thread_id: None,
                 requested_by: Some(principal.into()),
+                backend_kind: None,
                 project_root: None,
                 project_authority: ExecutionProjectAuthority::Projectless {
                     environment: EnvironmentAuthority::None,

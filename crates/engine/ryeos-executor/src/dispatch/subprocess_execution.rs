@@ -1138,19 +1138,24 @@ async fn dispatch_tool_subprocess(
         let resolved_clone = resolved.clone();
         let workspace_lifeline = provenance.workspace_lifeline();
         let validation_isolation = state.isolation.clone();
+        let validation_lifecycle = request.lifecycle_authority;
         let validated = tokio::task::spawn_blocking(move || {
             let _workspace_lifeline = workspace_lifeline;
             ryeos_app::thread_lifecycle::validate_item(
                 &validation_engine,
                 &resolved_clone,
                 validation_isolation.as_ref(),
+                &validation_lifecycle,
             )
         })
         .await
         .map_err(|e| DispatchError::SubprocessRunFailed {
             item_ref: resolved.item_ref.clone(),
             detail: format!("validate_only join failure: {e}"),
-        })??;
+        })?
+        .map_err(|error| {
+            typed_interpreter_refusal(&error).unwrap_or(DispatchError::Internal(error))
+        })?;
 
         let source_project_root = resolved
             .root_admission
@@ -1450,6 +1455,34 @@ fn validate_direct_source_closure(
     .map_err(DispatchError::Internal)
 }
 
+/// The node's interpreter refusals keep their own codes: an interpreter the
+/// node will not run is a policy refusal, and a missing one is not found.
+/// Neither is a subprocess failure.
+fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
+    use ryeos_engine::error::{
+        EngineError, INTERPRETER_NOT_ADMITTED_CODE, RUNTIME_BINARY_NOT_FOUND_CODE,
+    };
+    error
+        .chain()
+        .find_map(|cause| match cause.downcast_ref::<EngineError>()? {
+            refusal @ EngineError::InterpreterNotAdmitted { .. } => {
+                Some(DispatchError::LaunchPolicyForbidden {
+                    code: INTERPRETER_NOT_ADMITTED_CODE.to_owned(),
+                    message: refusal.to_string(),
+                    binding: None,
+                })
+            }
+            missing @ EngineError::RuntimeBinaryNotFound { .. } => {
+                Some(DispatchError::LaunchResourceNotFound {
+                    code: RUNTIME_BINARY_NOT_FOUND_CODE.to_owned(),
+                    message: missing.to_string(),
+                    binding: None,
+                })
+            }
+            _ => None,
+        })
+}
+
 fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
     // The runner reads declared secrets only after admission verification;
     // their refusal keeps its public class rather than a subprocess failure.
@@ -1486,6 +1519,9 @@ fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
                 DispatchError::Internal(anyhow::anyhow!("vault read failed: {error:#}"))
             }
         };
+    }
+    if let Some(refusal) = typed_interpreter_refusal(&error) {
+        return refusal;
     }
     // A live project authority the tool could never see keeps its stable
     // typed refusal instead of the generic subprocess failure.
@@ -1628,6 +1664,37 @@ mod runner_error_tests {
     use super::*;
 
     #[test]
+    fn interpreter_not_admitted_keeps_its_code() {
+        let error = anyhow::Error::new(ryeos_engine::error::EngineError::InterpreterNotAdmitted {
+            command: "/opt/venv/bin/python".into(),
+            canonical: "/opt/venv/bin/python3.12".into(),
+            rule: ryeos_engine::error::InterpreterRule::OutsideRuntimeSurfaces,
+        })
+        .context("capture direct executable identity")
+        .context("spawn item");
+        let mapped = map_runner_error("tool:test/run".to_owned(), error);
+        let DispatchError::LaunchPolicyForbidden { code, message, .. } = mapped else {
+            panic!("an inadmissible interpreter must keep its policy code: {mapped:?}");
+        };
+        assert_eq!(code, "interpreter_not_admitted");
+        assert!(message.contains("/opt/venv/bin/python"), "{message}");
+        assert!(message.contains("/usr, /bin, /lib, /lib64"), "{message}");
+    }
+
+    #[test]
+    fn runtime_binary_not_found_keeps_its_code() {
+        let error = anyhow::Error::new(ryeos_engine::error::EngineError::RuntimeBinaryNotFound {
+            binary: "python3".to_owned(),
+        })
+        .context("plan build failed");
+        let mapped = map_runner_error("tool:test/run".to_owned(), error);
+        let DispatchError::LaunchResourceNotFound { code, .. } = mapped else {
+            panic!("a missing interpreter must keep its own code: {mapped:?}");
+        };
+        assert_eq!(code, "runtime_binary_not_found");
+    }
+
+    #[test]
     fn ordinary_spawn_failure_preserves_its_bounded_cause_chain() {
         let error = anyhow::anyhow!("lillux refused exact mount authority").context("spawn item");
         let mapped = map_runner_error("tool:test/run".to_owned(), error);
@@ -1721,7 +1788,7 @@ mod direct_protocol_tests {
             signer_fingerprint: "2".repeat(64),
             descriptor: serde_yaml::from_str(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/protocols/ryeos/core/tool_streaming.yaml"
+                "/../../../bundles/core/.ryeos/protocols/ryeos/core/tool_streaming.yaml"
             )))
             .unwrap(),
             trust_class: ryeos_engine::resolution::TrustClass::TrustedBundle,
@@ -1743,7 +1810,7 @@ mod direct_protocol_tests {
         let mut protocol = streaming();
         protocol.descriptor = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/protocols/ryeos/core/qualification_consumer_callback.yaml"
+            "/../../../bundles/core/.ryeos/protocols/ryeos/core/qualification_consumer_callback.yaml"
         )))
         .unwrap();
         // Canonical label cannot determine the mechanics or grant readiness.
@@ -1810,7 +1877,7 @@ mod direct_protocol_tests {
         let mut original = streaming();
         original.descriptor = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/protocols/ryeos/core/qualification_consumer_callback.yaml"
+            "/../../../bundles/core/.ryeos/protocols/ryeos/core/qualification_consumer_callback.yaml"
         )))
         .unwrap();
         let mut changed = original.clone();
@@ -1849,11 +1916,11 @@ mod direct_protocol_tests {
         for body in [
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/protocols/ryeos/core/opaque.yaml"
+                "/../../../bundles/core/.ryeos/protocols/ryeos/core/opaque.yaml"
             )),
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/protocols/ryeos/core/tool_streaming.yaml"
+                "/../../../bundles/core/.ryeos/protocols/ryeos/core/tool_streaming.yaml"
             )),
         ] {
             let mut protocol = streaming();

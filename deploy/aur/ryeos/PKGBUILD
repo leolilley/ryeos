@@ -21,7 +21,7 @@ options=('!strip' '!lto')
 depends=('gcc-libs' 'glibc' 'python')
 
 # cc needed for bundled libsqlite3-sys C compilation
-makedepends=('rust' 'cargo' 'cc')
+makedepends=('rust' 'cargo' 'cc' 'python-cryptography')
 
 source=(
     "$pkgname-$pkgver.tar.gz::https://github.com/leolilley/ryeos/archive/refs/tags/v${pkgver}.tar.gz"
@@ -32,14 +32,33 @@ sha256sums=(
     'RELEASE_BUNDLE_ARCHIVE_SHA256'
 )
 
+# The node pair is built exactly as the release's standard image builds it: the
+# standard set's features, read from the repository's one list, one Cargo
+# invocation per package, then the daemon's compiled features checked.
+_ryeos_standard_features() {
+    source scripts/pkg/bundle-sets.sh
+    source scripts/pkg/composition-features.sh
+    features=()
+    local package selected
+    for package in ryeosd ryeos-cli; do
+        selected="$(ryeos_bundle_set_cargo_features standard "$package")" || return 1
+        [[ -z "$selected" ]] || features+=("$selected")
+    done
+}
+
 build() {
     cd "ryeos-${pkgver}"
-    cargo build --release --locked
+    _ryeos_standard_features
+    RYEOS_PAIR_TARGET_DIR="$PWD/target" ryeos_build_daemon_pair aur-standard
+    ryeos_assert_compiled_features aur-standard target/release/ryeosd
+    cargo build --release --locked -p lillux
 }
 
 check() {
     cd "ryeos-${pkgver}"
-    cargo test --release --locked
+    _ryeos_standard_features
+    RYEOS_PAIR_TARGET_DIR="$PWD/target" ryeos_test_daemon_pair aur-standard
+    cargo test --release --locked -p lillux --lib --bins
 }
 
 package() {
@@ -50,15 +69,15 @@ package() {
     # by the release pipeline under the publisher key built into `ryeos init`.
     # Never regenerate or re-sign this production content in makepkg.
     local bundle_source="$srcdir/ryeos-bundles-${pkgver}-x86_64"
-    [[ -d "$bundle_source/.ai" ]] || {
-        error "official bundle artifact is missing its source-root .ai directory"
+    [[ -d "$bundle_source/.ryeos" ]] || {
+        error "official bundle artifact is missing its source-root .ryeos directory"
         return 1
     }
 
     # ── User-facing binaries ──────────────────────────────────
     # Only the primary entry points go in /usr/bin/.
     # All handler/runtime/tool binaries live inside bundles
-    # under /usr/share/ryeos/<name>/.ai/bin/<triple>/ and are
+    # under /usr/share/ryeos/<name>/.ryeos/bin/<triple>/ and are
     # resolved via bin: references at dispatch time.
     install -Dm755 target/release/ryeosd                "$pkgdir/usr/bin/ryeosd"
     install -Dm755 target/release/ryeos                 "$pkgdir/usr/bin/ryeos"
@@ -69,13 +88,13 @@ package() {
     # source and verifies this material against its hardcoded official publisher
     # key. Fresh init deliberately refuses an absent init profile.
     mkdir -p "$pkgdir/usr/share/ryeos"
-    cp -a "$bundle_source/.ai" "$pkgdir/usr/share/ryeos/.ai"
+    cp -a "$bundle_source/.ryeos" "$pkgdir/usr/share/ryeos/.ryeos"
     for bundle_dir in "$bundle_source"/*/; do
-        [[ -d "$bundle_dir/.ai" ]] || continue
+        [[ -d "$bundle_dir/.ryeos" ]] || continue
         name=$(basename "$bundle_dir")
         mkdir -p "$pkgdir/usr/share/ryeos/$name"
-        cp -a "$bundle_dir/.ai" "$pkgdir/usr/share/ryeos/$name/.ai"
-        # Preserve signed, bundle-owned runtime specifications outside .ai.
+        cp -a "$bundle_dir/.ryeos" "$pkgdir/usr/share/ryeos/$name/.ryeos"
+        # Preserve signed, bundle-owned runtime specifications outside .ryeos.
         if [[ -d "$bundle_dir/specs" && ! -L "$bundle_dir/specs" ]]; then
             cp -a "$bundle_dir/specs" "$pkgdir/usr/share/ryeos/$name/specs"
         fi

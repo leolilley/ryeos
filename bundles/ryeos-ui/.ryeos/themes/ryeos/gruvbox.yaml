@@ -1,0 +1,28 @@
+# ryeos:signed:2026-11-30T21:11:24Z:0111b69313dda3b62f10a311bb4873048d3955befd63a6dedee7ca311e3bed05:HFLb3Ci0BbKEZr4HLFXCohuZ8rkRsK+RjVIyUlM3w5Is/17j8YfX8j96xQvCz+aPpo6KtAToawX7zgaI0yTwBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+id: gruvbox
+title: Gruvbox
+palette:
+  bg: "#1d2021"
+  ink: "#ebdbb2"
+  accent: "#fe8019"
+  good: "#b8bb26"
+  warn: "#fabd2f"
+  danger: "#fb4934"
+# The picture drawn behind each Surface. The daemon resolves the picture
+# ref, so a re-signed picture follows this theme without an edit here.
+surface_grounds:
+  "surface:ryeos/ui/base": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/lens": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/workbench": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/project": { picture: "picture:ryeos/piranesi-tower", role: hero }
+  "surface:ryeos/ui/node": { picture: "picture:ryeos/piranesi-tower", role: hero }
+  "surface:ryeos/ui/base-observe": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/lens-observe": { picture: "picture:ryeos/marble-youth", role: hero }
+  "surface:ryeos/ui/member-home": { picture: "picture:ryeos/marble-youth", role: hero }
+# Pictures for a subject that has none of its own, by slot. A subject takes
+# the entry at sha256(subject key) mod list length.
+grounds:
+  project:
+    - { picture: "picture:ryeos/marble-youth", role: card }
+    - { picture: "picture:ryeos/marble-polykleitos", role: card }
+    - { picture: "picture:ryeos/piranesi-tower", role: card }

@@ -1089,6 +1089,17 @@ impl SealedRootExecutionRequest {
         ryeos_state::objects::canonical_value_digest(&self.parameters)
     }
 
+    /// Digest of one named top-level parameter sealed into this admitted root,
+    /// or `None` when the sealed parameters do not carry it. Lets a consumer
+    /// compare a single sealed input across two admitted roots without the
+    /// parameter's value leaving this type.
+    pub fn admitted_parameter_digest(&self, name: &str) -> Result<Option<String>> {
+        self.parameters
+            .get(name)
+            .map(ryeos_state::objects::canonical_value_digest)
+            .transpose()
+    }
+
     /// Private producer input for this exact admitted qualification root.
     /// The callback may select a signed scenario, but cannot replace the
     /// verifier's sealed parameters or receive a second input authority.
@@ -2214,6 +2225,11 @@ impl SealedRootExecutionRequest {
             evaluator_origin_chain: capsule.evaluator_origin_chain.clone(),
             executor_ref: Some(capsule.executor_ref.clone()),
             runtime_ref: Some(capsule.runtime_ref.clone()),
+            // The adopting node records its own directory: the source's
+            // device, inode and boot say nothing about this host.
+            live_root_identity: crate::launch_metadata::ResumeContext::live_root_identity_for(
+                &rebind.target_project_authority,
+            )?,
         };
         target_resume.authoritative_project_identity()?;
 
@@ -2473,7 +2489,7 @@ mod authority_tests {
         value["verified_subject"]["shadowed"] = json!([{
             "label": "bundle:core",
             "space": serde_json::to_value(ItemSpace::Bundle).unwrap(),
-            "path": "/bundles/core/.ai/tools/ryeos/core/evaluate/unchecked.py",
+            "path": "/bundles/core/.ryeos/tools/ryeos/core/evaluate/unchecked.py",
         }]);
         let shadowing: SealedRootExecutionRequest = serde_json::from_value(value).unwrap();
         assert!(shadowing.admitted_subject_shadows_bundle_item());
@@ -3299,6 +3315,15 @@ mod authority_tests {
         project_path: &str,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority,
     ) -> crate::launch_metadata::ResumeContext {
+        let live_root_identity = matches!(
+            &project_authority,
+            ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+        )
+        .then(|| lillux::DirectoryIdentity {
+            boot_id: None,
+            dev: 1,
+            ino: 1,
+        });
         crate::launch_metadata::ResumeContext {
             kind: "graph_run".to_string(),
             item_ref: "graph:test/storage-fixture".to_string(),
@@ -3332,6 +3357,7 @@ mod authority_tests {
             evaluator_origin_chain: None,
             executor_ref: Some("native:storage-fixture".to_string()),
             runtime_ref: Some("runtime:storage-fixture".to_string()),
+            live_root_identity,
         }
     }
 

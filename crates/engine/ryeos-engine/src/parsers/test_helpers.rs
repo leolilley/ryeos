@@ -4,7 +4,7 @@
 //! YAML on disk.
 //!
 //! Configs intentionally mirror the live bundle
-//! (`bundles/core/.ai/parsers/...`) so unit tests don't drift
+//! (`bundles/core/.ryeos/parsers/...`) so unit tests don't drift
 //! from production semantics. The `HandlerRegistry` is loaded from
 //! `bundles/core/` so dispatch routes through the real signed
 //! handler binaries — there is NO native-handler fallback in the

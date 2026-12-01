@@ -398,8 +398,19 @@ fn an_untrusted_publisher_is_refused_with_the_pin_command() {
     assert_eq!(refusal.code(), "publication_publisher_unpinned");
     assert!(refusal.to_string().contains("ryeos trust pin"), "{refusal}");
     assert!(refusal.to_string().contains(&"c".repeat(64)), "{refusal}");
+    // The node key is trusted, but only for node state: a bundle it signed
+    // would not verify at apply, so it is not admitted as a publisher.
     manifest.publisher_fingerprint = node_fp();
-    assert!(check_publisher_pinned(&trust, &manifest).is_ok());
+    let refusal = check_publisher_pinned(&trust, &manifest).unwrap_err();
+    assert_eq!(refusal.code(), "publication_publisher_unpinned");
+    // A signer trusted for bundles is.
+    let publisher = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
+        fingerprint: "c".repeat(64),
+        verifying_key: node_key().verifying_key(),
+        label: None,
+    }]);
+    manifest.publisher_fingerprint = "c".repeat(64);
+    assert!(check_publisher_pinned(&publisher, &manifest).is_ok());
 }
 
 // ── The blob source seam ────────────────────────────────────────────
@@ -866,6 +877,40 @@ fn core_is_never_pulled() {
 }
 
 #[test]
+fn a_pull_of_a_natively_held_name_is_refused_before_any_blob_moves() {
+    fn record(
+        name: &str,
+        lane: Option<ryeos_engine::trust::BundleLane>,
+    ) -> ryeos_node_runtime::node_config_source::BundleRecord {
+        ryeos_node_runtime::node_config_source::BundleRecord {
+            name: name.to_owned(),
+            lane,
+            path: std::path::PathBuf::from(format!("/node/.ryeos/bundles/{name}")),
+            source_file: std::path::PathBuf::from(format!("/node/.ryeos/node/bundles/{name}.yaml")),
+        }
+    }
+    let laned = ryeos_engine::trust::BundleLane {
+        name: ryeos_engine::trust::BUNDLE_LANE_PUBLICATION.to_owned(),
+        publisher_fingerprint: "a".repeat(64),
+        record_hash: "b".repeat(64),
+        node_fingerprint: "c".repeat(64),
+        bundle_version: "1.0.0".to_owned(),
+        index_sequence: None,
+    };
+    let registered = vec![record("base", None), record("pulled", Some(laned))];
+
+    let refusal = precheck_pull_name("base", &registered).unwrap_err();
+    let shown = format!("{refusal:?}");
+    assert!(shown.contains("bundle_name_held_by_native_lane"), "{shown}");
+    assert!(shown.contains("'base'"), "{shown}");
+
+    // A name held by a laned bundle is the install precheck's to judge, and a
+    // free name passes.
+    precheck_pull_name("pulled", &registered).unwrap();
+    precheck_pull_name("free", &registered).unwrap();
+}
+
+#[test]
 fn the_lane_receipt_says_only_what_the_node_enforces() {
     let default = lane_receipt(
         &"a".repeat(64),
@@ -880,7 +925,7 @@ fn the_lane_receipt_says_only_what_the_node_enforces() {
     assert!(default.contains("items that act only when invoked, under the caller's own grants"));
     assert!(!default.contains("kinds ["), "{default}");
     assert!(
-        default.ends_with("is not checked when a stage is applied."),
+        default.ends_with("and the bundle is pulled again."),
         "{default}"
     );
 
@@ -920,25 +965,61 @@ fn request(json: serde_json::Value) -> Request {
 
 #[test]
 fn a_request_names_exactly_one_complete_form() {
-    let link = json!({"url": "https://h/published/x", "node": "fp:a", "expect": "b"});
+    let link = json!({"source": "https://h/published/x", "node": "fp:a", "expect": "b"});
     assert!(matches!(request(link).form(), Ok(Form::Link { .. })));
-    let registry = json!({"registry": "r", "bundle": "demo", "version": "1.2.3"});
+    let named = json!({"source": "demo@1.2.3", "from": "r"});
     assert!(matches!(
-        request(registry).form(),
-        Ok(Form::Registry { .. })
+        request(named).form(),
+        Ok(Form::Registry {
+            from: Some("r"),
+            bundle: "demo",
+            version: "1.2.3"
+        })
+    ));
+    let sole = json!({"source": "demo@1.2.3"});
+    assert!(matches!(
+        request(sole).form(),
+        Ok(Form::Registry { from: None, .. })
     ));
     for body in [
-        json!({}),
-        json!({"url": "u", "node": "n", "expect": "e", "registry": "r"}),
-        json!({"url": "u", "node": "n"}),
-        json!({"registry": "r", "bundle": "demo"}),
-        json!({"url": "u", "node": "n", "expect": "e", "registry": "r", "bundle": "b", "version": "1.0.0"}),
+        // A link with a registry, or missing a pin.
+        json!({"source": "https://h/published/x", "node": "n", "expect": "e", "from": "r"}),
+        json!({"source": "https://h/published/x", "node": "n"}),
+        // A name with a pin.
+        json!({"source": "demo@1.0.0", "node": "n"}),
+        json!({"source": "demo@1.0.0", "from": "r", "expect": "e"}),
+        // A bare name: a version is required.
+        json!({"source": "demo"}),
+        json!({"source": "demo@"}),
+        json!({"source": "@1.0.0"}),
     ] {
-        let refusal = request(body).form().err().expect("refused");
-        assert_eq!(refusal.code(), "publication_request_form_invalid");
+        let refusal = request(body.clone()).form().err().expect("refused");
+        assert_eq!(refusal.code(), "publication_request_form_invalid", "{body}");
     }
-    // An unknown field is still refused outright.
-    assert!(serde_json::from_value::<Request>(json!({"registry": "r", "extra": 1})).is_err());
+    // No source, or an unknown field, is refused outright.
+    assert!(serde_json::from_value::<Request>(json!({"from": "r"})).is_err());
+    assert!(serde_json::from_value::<Request>(json!({"source": "d@1", "extra": 1})).is_err());
+    assert!(serde_json::from_value::<Request>(json!({"source": "d@1", "registry": "r"})).is_err());
+}
+
+#[test]
+fn a_link_source_that_names_a_local_file_is_refused_by_the_target_check() {
+    // The form check reads only the shape: a scheme makes it a link. The
+    // target check is what refuses a non-network scheme, typed, whatever
+    // allow_internal says, before anything is read or fetched.
+    let body = json!({
+        "source": "file:///etc/passwd",
+        "node": format!("fp:{}", "0".repeat(64)),
+        "expect": "0".repeat(64),
+    });
+    let request = request(body);
+    let Ok(Form::Link { url, .. }) = request.form() else {
+        panic!("a source with a scheme is the link form");
+    };
+    for allow_internal in [false, true] {
+        let refused = parse_target(url, allow_internal).unwrap_err();
+        assert_eq!(refused.code(), "publication_insecure_url", "{refused}");
+    }
 }
 
 #[test]

@@ -11,7 +11,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 official_fp="$("$root/scripts/release/official-publisher-fingerprint.sh")"
 source_dir="$tmp/source"
-mkdir -p "$source_dir/.ai"
+mkdir -p "$source_dir/.ryeos"
 
 write_trust_doc() {
     local path="$1"
@@ -23,15 +23,15 @@ owner = "ryeos-official"
 EOF
 }
 
-write_trust_doc "$source_dir/.ai/PUBLISHER_TRUST.toml"
+write_trust_doc "$source_dir/.ryeos/PUBLISHER_TRUST.toml"
 # shellcheck source=scripts/pkg/bundle-sets.sh
 source "$root/scripts/pkg/bundle-sets.sh"
 while IFS= read -r bundle; do
-    mkdir -p "$source_dir/$bundle/.ai"
-    printf 'name: %s\n' "$bundle" > "$source_dir/$bundle/.ai/manifest.yaml"
+    mkdir -p "$source_dir/$bundle/.ryeos"
+    printf 'name: %s\n' "$bundle" > "$source_dir/$bundle/.ryeos/manifest.yaml"
     write_trust_doc "$source_dir/$bundle/PUBLISHER_TRUST.toml"
 done < <(ryeos_release_archive_bundle_names)
-mkdir -p "$source_dir/.ai/node/init/profiles"
+mkdir -p "$source_dir/.ryeos/node/init/profiles"
 while IFS= read -r node_init_profile; do
     {
         printf 'schema: 1\nexact_bundles:\n'
@@ -40,18 +40,26 @@ while IFS= read -r node_init_profile; do
         # This fixture exercises shell packaging structure. The fake RyeOS
         # below is its type oracle; production packaging uses the real release
         # binary and therefore the live Rust node-policy registry/cardinalities.
-        printf '%s\n' 'policies:' '  fixture_policy:' '    schema: 1'
-    } > "$source_dir/.ai/node/init/profiles/$node_init_profile.yaml"
+        printf '%s\n' 'policies:' '  fixture_policy:' '    schema: 1' \
+            '  isolation:' '    policy:' '      host_classes:' \
+            '        hosted: {}' '        local_unconfined: {}'
+    } > "$source_dir/.ryeos/node/init/profiles/$node_init_profile.yaml"
 done < <(ryeos_node_init_profile_names)
 
 fake_ryeos="$tmp/ryeos"
 cat > "$fake_ryeos" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ " $* " != *" --trust-file "* ]] || {
-    echo "release verification must not accept a trust-file override" >&2
+# Only a rehearsal passes a trust file, and only the development document.
+if [[ " $* " == *" --trust-file "* ]]; then
+    [[ -n "${FAKE_RYEOS_EXPECT_TRUST:-}" && " $* " == *" --trust-file $FAKE_RYEOS_EXPECT_TRUST "* ]] || {
+        echo "release verification must not accept a trust-file override" >&2
+        exit 2
+    }
+elif [[ -n "${FAKE_RYEOS_EXPECT_TRUST:-}" ]]; then
+    echo "a rehearsal init must name the development trust file" >&2
     exit 2
-}
+fi
 [[ "${1:-}" == init ]]
 shift
 app_root=""
@@ -67,27 +75,35 @@ while (( $# > 0 )); do
         --source) source_dir="${2:-}"; shift 2 ;;
         --node-profile) node_profile="${2:-}"; shift 2 ;;
         --host-class) host_class="${2:-}"; shift 2 ;;
+        --trust-file) shift 2 ;;
         --substrate-image-digest) substrate_digest="${2:-}"; shift 2 ;;
         --substrate-protocol) substrate_protocol="${2:-}"; shift 2 ;;
         *) echo "unexpected init argument: $1" >&2; exit 2 ;;
     esac
 done
-[[ -n "$app_root" && -n "$source_dir" && -d "$source_dir/.ai" ]]
+[[ -n "$app_root" && -n "$source_dir" && -d "$source_dir/.ryeos" ]]
 [[ "$substrate_digest" == "sha256:$(printf '0%.0s' {1..64})" ]]
 [[ "$substrate_protocol" == 1 ]]
 # The real gate refuses an app root outside the verification root's storage.
 [[ "$app_root" == "${FAKE_RYEOS_VERIFY_ROOT:?}"/*/* ]]
 mkdir -p "$app_root"
-printf '%s\n' "${node_profile:-none}" >> "${FAKE_RYEOS_CALLS:?}"
-[[ -n "$node_profile" ]] || exit 2
-# The standard profile is preflighted as an unconfined local host; the controller profile as
-# the hosting provider's container class.
-case "$node_profile" in
-    hosted-controller) [[ "$host_class" == hosted ]] ;;
-    *) [[ "$host_class" == local_unconfined ]] ;;
-esac
+if [[ -z "$node_profile" ]]; then
+    printf 'none\n' >> "${FAKE_RYEOS_CALLS:?}"
+    exit 2
+fi
+printf '%s %s\n' "$node_profile" "$host_class" >> "${FAKE_RYEOS_CALLS:?}"
+# One pair can be made to fail, or to be refused by the host for want of an
+# enforced sandbox, to show how packaging answers each.
+if [[ "$node_profile $host_class" == "${FAKE_RYEOS_FAIL_PAIR:-}" ]]; then
+    echo "init failed" >&2
+    exit 1
+fi
+if [[ "$node_profile $host_class" == "${FAKE_RYEOS_HOST_REFUSE_PAIR:-}" ]]; then
+    echo "enforced_lane_admission_refused: no process scopes" >&2
+    exit 1
+fi
 if [[ -n "$node_profile" ]]; then
-    profile="$source_dir/.ai/node/init/profiles/$node_profile.yaml"
+    profile="$source_dir/.ryeos/node/init/profiles/$node_profile.yaml"
     [[ -f "$profile" ]]
     expected_bundles="$(
         sed -n '/^exact_bundles:/,/^policies:/p' "$profile" \
@@ -95,19 +111,19 @@ if [[ -n "$node_profile" ]]; then
             | sort
     )"
     actual_bundles="$(
-        find "$source_dir" -mindepth 1 -maxdepth 1 -type d -exec test -d '{}/.ai' \; -printf '%f\n' \
+        find "$source_dir" -mindepth 1 -maxdepth 1 -type d -exec test -d '{}/.ryeos' \; -printf '%f\n' \
             | sort
     )"
     # Init ignores bundles outside the profile, so the profile's members must
     # all be present but extras are allowed.
     [[ -n "$expected_bundles" ]]
     [[ -z "$(comm -23 <(printf '%s\n' "$expected_bundles") <(printf '%s\n' "$actual_bundles"))" ]]
-    mkdir -p "$app_root/.ai/node/policies"
+    mkdir -p "$app_root/.ryeos/node/policies"
     # Real init writes the signed operator-sections record in every
     # generation it publishes.
-    printf 'sections: []\n' > "$app_root/.ai/node/policies/_operator-sections.yaml"
+    printf 'sections: []\n' > "$app_root/.ryeos/node/policies/_operator-sections.yaml"
     while IFS= read -r policy_name; do
-        printf 'schema: 1\n' > "$app_root/.ai/node/policies/$policy_name.yaml"
+        printf 'schema: 1\n' > "$app_root/.ryeos/node/policies/$policy_name.yaml"
     done < <(
         sed -n '/^policies:/,$p' "$profile" \
             | sed -nE 's/^  ([A-Za-z0-9_-]+):$/\1/p'
@@ -132,7 +148,16 @@ for run in one two; do
         --ryeos-bin "$fake_ryeos" >/dev/null
     # Every verification app root was removed from the verification root.
     [[ -z "$(find "$verify_root" -mindepth 1 -print -quit)" ]]
-    printf '%s\n' none standard hosted-controller > "$tmp/$run/expected-init-calls"
+    # The absent-profile refusal, then every shipped profile under each host
+    # class it declares.
+    {
+        printf 'none\n'
+        # In profile file-name order, as the loop reads them.
+        ryeos_node_init_profile_file_names | LC_ALL=C sort | sed 's/\.yaml$//' \
+            | while IFS= read -r name; do
+            printf '%s hosted\n%s local_unconfined\n' "$name" "$name"
+        done
+    } > "$tmp/$run/expected-init-calls"
     cmp "$tmp/$run/expected-init-calls" "$tmp/$run/init-calls"
     (cd "$tmp/$run" && sha256sum -c ryeos-bundles-1.2.3-x86_64.tar.gz.sha256)
     "$root/scripts/release/verify-bundle-artifact.sh" \
@@ -144,12 +169,12 @@ done
 cmp "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" \
     "$tmp/two/ryeos-bundles-1.2.3-x86_64.tar.gz"
 tar -tzf "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" \
-    | grep -x 'ryeos-bundles-1.2.3-x86_64/core/.ai/manifest.yaml' >/dev/null
+    | grep -x 'ryeos-bundles-1.2.3-x86_64/core/.ryeos/manifest.yaml' >/dev/null
 tar -tzf "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" \
-    | grep -x 'ryeos-bundles-1.2.3-x86_64/.ai/node/init/profiles/hosted-workflow.yaml' >/dev/null
+    | grep -x 'ryeos-bundles-1.2.3-x86_64/.ryeos/node/init/profiles/hosted-workflow.yaml' >/dev/null
 # The controller distribution's bundle outside `standard` is archived too.
 tar -tzf "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" \
-    | grep -x 'ryeos-bundles-1.2.3-x86_64/render-sandbox/.ai/manifest.yaml' >/dev/null
+    | grep -x 'ryeos-bundles-1.2.3-x86_64/render-sandbox/.ryeos/manifest.yaml' >/dev/null
 
 mkdir "$tmp/malformed"
 malformed_checksum="$tmp/malformed/ryeos-bundles-1.2.3-x86_64.tar.gz.sha256"
@@ -166,7 +191,7 @@ fi
 retry_missing_profile="$tmp/retry-missing-profile"
 mkdir -p "$retry_missing_profile/tree"
 tar -xzf "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" -C "$retry_missing_profile/tree"
-rm "$retry_missing_profile/tree/ryeos-bundles-1.2.3-x86_64/.ai/node/init/profiles/hosted-workflow.yaml"
+rm "$retry_missing_profile/tree/ryeos-bundles-1.2.3-x86_64/.ryeos/node/init/profiles/hosted-workflow.yaml"
 missing_profile_archive="$retry_missing_profile/ryeos-bundles-1.2.3-x86_64.tar.gz"
 tar -C "$retry_missing_profile/tree" -czf "$missing_profile_archive" ryeos-bundles-1.2.3-x86_64
 (
@@ -183,7 +208,7 @@ fi
 
 retry_extra_profile="$tmp/retry-extra-profile"
 mkdir -p \
-    "$retry_extra_profile/tree/ryeos-bundles-1.2.3-x86_64/.ai/node/init/profiles/unexpected"
+    "$retry_extra_profile/tree/ryeos-bundles-1.2.3-x86_64/.ryeos/node/init/profiles/unexpected"
 tar -xzf "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" \
     -C "$retry_extra_profile/tree"
 extra_profile_archive="$retry_extra_profile/ryeos-bundles-1.2.3-x86_64.tar.gz"
@@ -201,7 +226,35 @@ if "$root/scripts/release/verify-bundle-artifact.sh" \
     exit 1
 fi
 
-source_node_init_profile="$source_dir/.ai/node/init/profiles/hosted-workflow.yaml"
+# One profile that fails to initialise under one host class stops the release:
+# no archive is written.
+if FAKE_RYEOS_CALLS="$tmp/failing-pair-calls" FAKE_RYEOS_FAIL_PAIR="core hosted" \
+    "$root/scripts/release/package-bundle-artifact.sh" \
+    --version 1.2.3 \
+    --source "$source_dir" \
+    --output "$tmp/failing-pair/ryeos-bundles-1.2.3-x86_64.tar.gz" \
+    --source-date-epoch 1700000000 \
+    --verify-root "$verify_root" \
+    --ryeos-bin "$fake_ryeos" >/dev/null 2>&1; then
+    echo "expected packaging to stop when one profile fails to initialise" >&2
+    exit 1
+fi
+[[ ! -e "$tmp/failing-pair/ryeos-bundles-1.2.3-x86_64.tar.gz" ]]
+
+# A host that cannot provide the enforced sandbox for one pair is reported and
+# the release goes on.
+FAKE_RYEOS_CALLS="$tmp/host-refused-calls" FAKE_RYEOS_HOST_REFUSE_PAIR="core hosted" \
+    "$root/scripts/release/package-bundle-artifact.sh" \
+    --version 1.2.3 \
+    --source "$source_dir" \
+    --output "$tmp/host-refused/ryeos-bundles-1.2.3-x86_64.tar.gz" \
+    --source-date-epoch 1700000000 \
+    --verify-root "$verify_root" \
+    --ryeos-bin "$fake_ryeos" 2>"$tmp/host-refused.log" >/dev/null
+[[ -e "$tmp/host-refused/ryeos-bundles-1.2.3-x86_64.tar.gz" ]]
+grep -q 'host core/hosted: this host cannot provide the enforced sandbox' "$tmp/host-refused.log"
+
+source_node_init_profile="$source_dir/.ryeos/node/init/profiles/hosted-workflow.yaml"
 mv "$source_node_init_profile" "$tmp/hosted-workflow.yaml"
 if FAKE_RYEOS_CALLS="$tmp/missing-source-profile-calls" \
     "$root/scripts/release/package-bundle-artifact.sh" \
@@ -216,7 +269,7 @@ if FAKE_RYEOS_CALLS="$tmp/missing-source-profile-calls" \
 fi
 mv "$tmp/hosted-workflow.yaml" "$source_node_init_profile"
 
-source_contract_profile="$source_dir/.ai/node/init/profiles/standard.yaml"
+source_contract_profile="$source_dir/.ryeos/node/init/profiles/standard.yaml"
 cp "$source_contract_profile" "$tmp/standard.yaml"
 sed -i '/^exact_bundles:$/a\  - unexpected' "$source_contract_profile"
 if FAKE_RYEOS_CALLS="$tmp/mismatched-source-profile-calls" \
@@ -232,7 +285,7 @@ if FAKE_RYEOS_CALLS="$tmp/mismatched-source-profile-calls" \
 fi
 mv "$tmp/standard.yaml" "$source_contract_profile"
 
-mkdir "$source_dir/.ai/node/init/legacy-seed"
+mkdir "$source_dir/.ryeos/node/init/legacy-seed"
 if FAKE_RYEOS_CALLS="$tmp/legacy-init-input-calls" \
     "$root/scripts/release/package-bundle-artifact.sh" \
     --version 1.2.3 \
@@ -244,7 +297,7 @@ if FAKE_RYEOS_CALLS="$tmp/legacy-init-input-calls" \
     echo "expected packaging to reject a parallel legacy init input" >&2
     exit 1
 fi
-rmdir "$source_dir/.ai/node/init/legacy-seed"
+rmdir "$source_dir/.ryeos/node/init/legacy-seed"
 
 retry_fixture="$tmp/retry-private-key"
 mkdir -p "$retry_fixture/tree"
@@ -279,7 +332,7 @@ if FAKE_RYEOS_CALLS="$tmp/private-key-init-calls" \
 fi
 rm "$source_dir/core/leaked.pem"
 
-ln "$source_dir/core/.ai/manifest.yaml" "$source_dir/core/.ai/manifest.hardlink.yaml"
+ln "$source_dir/core/.ryeos/manifest.yaml" "$source_dir/core/.ryeos/manifest.hardlink.yaml"
 if FAKE_RYEOS_CALLS="$tmp/hard-link-init-calls" \
     "$root/scripts/release/package-bundle-artifact.sh" \
     --version 1.2.3 \
@@ -291,7 +344,7 @@ if FAKE_RYEOS_CALLS="$tmp/hard-link-init-calls" \
     echo "expected multiply-linked files to be rejected" >&2
     exit 1
 fi
-rm "$source_dir/core/.ai/manifest.hardlink.yaml"
+rm "$source_dir/core/.ryeos/manifest.hardlink.yaml"
 
 sed -i "s/$official_fp/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff/" \
     "$source_dir/core/PUBLISHER_TRUST.toml"
@@ -317,5 +370,89 @@ if FAKE_RYEOS_CALLS="$tmp/missing-verify-root-calls" \
     --verify-root "$tmp/absent-verify-root" \
     --ryeos-bin "$fake_ryeos" >/dev/null 2>&1; then
     echo "expected a missing verification root to be rejected" >&2
+    exit 1
+fi
+
+# ---- Rehearsal (--rehearsal): the development publisher and only it. ----
+dev_trust="$root/.dev-keys/PUBLISHER_DEV_TRUST.toml"
+dev_fp="$(sed -n 's/^fingerprint = "\(.*\)"$/\1/p' "$dev_trust")"
+dev_owner="$(sed -n 's/^owner = "\(.*\)"$/\1/p' "$dev_trust")"
+[[ -n "$dev_fp" && -n "$dev_owner" ]]
+dev_source="$tmp/dev-source"
+cp -a "$source_dir" "$dev_source"
+while IFS= read -r trust_doc; do
+    cat > "$trust_doc" <<DEV
+public_key = "ed25519:test-fixture"
+fingerprint = "$dev_fp"
+owner = "$dev_owner"
+DEV
+done < <(find "$dev_source" -name PUBLISHER_TRUST.toml)
+
+rehearse() {
+    local name="$1" source="$2"
+    shift 2
+    FAKE_RYEOS_CALLS="$tmp/$name-calls" FAKE_RYEOS_EXPECT_TRUST="$dev_trust" \
+      "$root/scripts/release/package-bundle-artifact.sh" \
+        --version 1.2.3 \
+        --source "$source" \
+        --output "$tmp/$name/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz" \
+        --source-date-epoch 1700000000 \
+        --verify-root "$verify_root" \
+        --ryeos-bin "$fake_ryeos" \
+        --rehearsal "$@"
+}
+
+# A rehearsal of a development-signed tree packages under the rehearsal name,
+# trusts the development document for its inits, and its verifier accepts it.
+rehearse rehearsal-ok "$dev_source" >/dev/null
+rehearsal_archive="$tmp/rehearsal-ok/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz"
+"$root/scripts/release/verify-bundle-artifact.sh" --rehearsal --version 1.2.3 \
+    --archive "$rehearsal_archive" --checksum "$rehearsal_archive.sha256" >/dev/null
+
+# A rehearsal refuses the official publisher.
+if rehearse rehearsal-official "$source_dir" >/dev/null 2>&1; then
+    echo "expected a rehearsal to refuse the official publisher" >&2
+    exit 1
+fi
+[[ ! -e "$tmp/rehearsal-official/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz" ]]
+
+# A rehearsal refuses to run where an official key variable is set.
+if RYEOS_PUBLISHER_KEY=placeholder rehearse rehearsal-keyed "$dev_source" >/dev/null 2>"$tmp/rehearsal-keyed.log"; then
+    echo "expected a rehearsal to refuse an official key in its environment" >&2
+    exit 1
+fi
+grep -q 'rehearsal_with_official_key' "$tmp/rehearsal-keyed.log"
+
+# The normal path refuses a development-signed tree.
+if FAKE_RYEOS_CALLS="$tmp/official-dev-calls" \
+    "$root/scripts/release/package-bundle-artifact.sh" \
+    --version 1.2.3 \
+    --source "$dev_source" \
+    --output "$tmp/official-dev/ryeos-bundles-1.2.3-x86_64.tar.gz" \
+    --source-date-epoch 1700000000 \
+    --verify-root "$verify_root" \
+    --ryeos-bin "$fake_ryeos" >/dev/null 2>&1; then
+    echo "expected the official path to refuse a development-signed tree" >&2
+    exit 1
+fi
+
+# The official verifier refuses a development-signed archive under the
+# official name, and the rehearsal verifier refuses an official one under the
+# rehearsal name.
+mkdir "$tmp/renamed"
+cp "$rehearsal_archive" "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.tar.gz"
+(cd "$tmp/renamed" && sha256sum ryeos-bundles-1.2.3-x86_64.tar.gz > ryeos-bundles-1.2.3-x86_64.tar.gz.sha256)
+if "$root/scripts/release/verify-bundle-artifact.sh" --version 1.2.3 \
+    --archive "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.tar.gz" \
+    --checksum "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.tar.gz.sha256" >/dev/null 2>&1; then
+    echo "expected the official verifier to refuse a development-signed archive" >&2
+    exit 1
+fi
+cp "$tmp/one/ryeos-bundles-1.2.3-x86_64.tar.gz" "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz"
+(cd "$tmp/renamed" && sha256sum ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz > ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz.sha256)
+if "$root/scripts/release/verify-bundle-artifact.sh" --rehearsal --version 1.2.3 \
+    --archive "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz" \
+    --checksum "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz.sha256" >/dev/null 2>&1; then
+    echo "expected the rehearsal verifier to refuse an official archive" >&2
     exit 1
 fi

@@ -653,6 +653,110 @@ impl PinnedDirectoryIdentity {
     }
 }
 
+/// Identity of an open directory within one boot of its host: the device and
+/// inode its descriptor names, with the boot they were read in.
+///
+/// Within one boot `(dev, ino)` is unique among existing files on every
+/// filesystem, and a directory held open cannot have its inode reused. Across
+/// a reboot neither number is stable (devices are renumbered, and inodes are
+/// not reliable on every filesystem), so a comparison across boots proves
+/// nothing and is never made: see [`DirectoryIdentity::compare`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectoryIdentity {
+    /// The kernel boot the numbers were read in; `None` where the host gives
+    /// none.
+    #[serde(deserialize_with = "deserialize_required_nullable_boot_id")]
+    pub boot_id: Option<String>,
+    pub dev: u64,
+    pub ino: u64,
+}
+
+fn deserialize_required_nullable_boot_id<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <Option<String> as serde::Deserialize>::deserialize(deserializer)
+}
+
+/// Why two directory identities were not compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectoryIdentityUnchecked {
+    /// Both boot ids are known and differ: the numbers belong to different
+    /// boots.
+    DifferentBoot,
+    /// One boot id, or both, is unknown.
+    BootIdUnavailable,
+}
+
+impl DirectoryIdentityUnchecked {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DifferentBoot => "different_boot",
+            Self::BootIdUnavailable => "boot_id_unavailable",
+        }
+    }
+}
+
+/// The result of comparing a stored directory identity with a current one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectoryIdentityComparison {
+    /// Same boot, same device and inode.
+    Same,
+    /// Same boot, and the device or inode differs: the directory at the path
+    /// is another directory.
+    Replaced,
+    /// The numbers are not comparable, so nothing is concluded.
+    Unchecked(DirectoryIdentityUnchecked),
+}
+
+impl DirectoryIdentity {
+    /// The identity of the directory behind a pinned directory's open
+    /// descriptor (an `fstat` of the descriptor, not a walk of its path).
+    pub fn of(directory: &PinnedDirectory) -> Result<Self> {
+        #[cfg(not(unix))]
+        {
+            let _ = directory;
+            anyhow::bail!("secure directory identity is unavailable on this platform");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let metadata = directory
+                .directory
+                .metadata()
+                .context("observe the pinned directory's descriptor")?;
+            Ok(Self {
+                boot_id: crate::platform::current_boot_id(),
+                dev: metadata.dev(),
+                ino: metadata.ino(),
+            })
+        }
+    }
+
+    /// Compare this stored identity with the `current` one. The device and
+    /// inode are compared only when both boot ids are known and equal.
+    pub fn compare(&self, current: &Self) -> DirectoryIdentityComparison {
+        match (&self.boot_id, &current.boot_id) {
+            (Some(stored), Some(now)) if stored == now => {
+                if self.dev == current.dev && self.ino == current.ino {
+                    DirectoryIdentityComparison::Same
+                } else {
+                    DirectoryIdentityComparison::Replaced
+                }
+            }
+            (Some(_), Some(_)) => {
+                DirectoryIdentityComparison::Unchecked(DirectoryIdentityUnchecked::DifferentBoot)
+            }
+            _ => DirectoryIdentityComparison::Unchecked(
+                DirectoryIdentityUnchecked::BootIdUnavailable,
+            ),
+        }
+    }
+}
+
 /// Serializable stable identity of an already-open regular file. This omits
 /// mutable size and timestamp observations so an outer recovery owner can bind
 /// a durable child inode across legitimate in-place SQLite transactions while
@@ -2897,6 +3001,52 @@ impl std::io::Seek for PinnedRegularFile {
     }
 }
 
+/// One entry of a bounded, no-follow tree inventory: what a later
+/// inventory must match exactly for the tree to count as unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeInventoryEntry {
+    Directory {
+        mode: u32,
+    },
+    Regular {
+        mode: u32,
+        size: u64,
+        sha256: String,
+    },
+    Symlink {
+        target: Vec<u8>,
+    },
+}
+
+/// A tree's inventory, keyed by `/`-joined relative path.
+pub type TreeInventory = std::collections::BTreeMap<String, TreeInventoryEntry>;
+
+/// The relative path that best names how two inventories differ, or `None`
+/// when they are equal. A differing entry is present in one only, or
+/// different. The first differing file or symlink, in path order, is named,
+/// so a write names the file written rather than a directory it created on
+/// the way; a directory is named only when no file or symlink differs.
+pub fn first_inventory_difference(before: &TreeInventory, after: &TreeInventory) -> Option<String> {
+    let mut paths: Vec<&String> = before.keys().chain(after.keys()).collect();
+    paths.sort();
+    paths.dedup();
+    let differing: Vec<&String> = paths
+        .into_iter()
+        .filter(|path| before.get(*path) != after.get(*path))
+        .collect();
+    let is_directory = |path: &&String| {
+        [before.get(*path), after.get(*path)]
+            .into_iter()
+            .flatten()
+            .all(|entry| matches!(entry, TreeInventoryEntry::Directory { .. }))
+    };
+    differing
+        .iter()
+        .find(|path| !is_directory(path))
+        .or_else(|| differing.first())
+        .map(|path| (*path).clone())
+}
+
 /// Hard limits for one descriptor-relative directory traversal.
 ///
 /// `max_entries` counts every observed child name, including directories and
@@ -3049,7 +3199,15 @@ impl Drop for PreparedAtomicCreate {
 
 impl Drop for PinnedDirectoryLockInner {
     fn drop(&mut self) {
+        // The explicit unlock acts on the shared open file description, so it
+        // also releases the lock for any copy a forked child still holds
+        // before its exec. That is why this descriptor needs no fork-barrier
+        // registration: no child copy can keep a dropped lock held. It covers
+        // this drop only. A descriptor handed out by
+        // `try_into_owned_close_descriptor` skips this unlock, so a plain
+        // close of it does not release while a forked copy exists.
         #[cfg(unix)]
+        // SAFETY: flock on the descriptor this lock owns.
         unsafe {
             libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
         }
@@ -4226,6 +4384,86 @@ impl PinnedDirectory {
         self.entries_no_follow_with_limit(None)
     }
 
+    /// Inventory this tree without following any link: each entry's kind and
+    /// permission bits, a regular file's size and SHA-256, a symlink's target.
+    /// It fails closed: an entry other than a directory, regular file or
+    /// symlink, a non-UTF-8 name, or exceeding `budget` or `max_total_bytes`
+    /// is an error, never a partial inventory.
+    #[cfg(unix)]
+    pub fn inventory_tree_bounded(
+        &self,
+        budget: DirectoryTraversalBudget,
+        max_total_bytes: u64,
+    ) -> Result<TreeInventory> {
+        let mut inventory = TreeInventory::new();
+        let mut total_bytes = 0_u64;
+        let mut pending = vec![(self.try_clone()?, String::new(), 0_usize)];
+        while let Some((directory, prefix, depth)) = pending.pop() {
+            let remaining = budget.max_entries.saturating_sub(inventory.len());
+            for entry in directory.entries_no_follow_bounded(remaining.saturating_add(1))? {
+                if inventory.len() >= budget.max_entries {
+                    anyhow::bail!("tree inventory exceeds {} entries", budget.max_entries);
+                }
+                let name = entry
+                    .name
+                    .to_str()
+                    .ok_or_else(|| anyhow::anyhow!("tree inventory found a non-UTF-8 name"))?
+                    .to_owned();
+                let relative = if prefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                let mode = entry.mode & 0o7777;
+                let recorded = match entry.entry_type {
+                    PinnedEntryType::Directory => {
+                        if depth + 1 > budget.max_depth {
+                            anyhow::bail!("tree inventory exceeds depth {}", budget.max_depth);
+                        }
+                        let child =
+                            directory
+                                .open_child_directory(&entry.name)?
+                                .ok_or_else(|| {
+                                    anyhow::anyhow!("inventoried directory disappeared: {relative}")
+                                })?;
+                        pending.push((child, relative.clone(), depth + 1));
+                        TreeInventoryEntry::Directory { mode }
+                    }
+                    PinnedEntryType::Regular => {
+                        let file = directory
+                            .open_pinned_regular(&entry.name, false)?
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("inventoried file disappeared: {relative}")
+                            })?;
+                        let observation = file.observation()?;
+                        let size = observation.size();
+                        total_bytes = total_bytes.saturating_add(size);
+                        if total_bytes > max_total_bytes {
+                            anyhow::bail!("tree inventory exceeds {max_total_bytes} bytes");
+                        }
+                        TreeInventoryEntry::Regular {
+                            mode,
+                            size,
+                            sha256: file.digest_stable_exact(&observation)?,
+                        }
+                    }
+                    PinnedEntryType::Symlink => TreeInventoryEntry::Symlink {
+                        target: directory
+                            .read_symlink_target(&entry.name, 4096)?
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("inventoried symlink disappeared: {relative}")
+                            })?,
+                    },
+                    other => anyhow::bail!(
+                        "tree inventory found an unclassifiable entry ({other:?}): {relative}"
+                    ),
+                };
+                inventory.insert(relative, recorded);
+            }
+        }
+        Ok(inventory)
+    }
+
     /// Bounded immediate-child enumeration. The limit is enforced while
     /// directory entries are read, before a caller can allocate or filter an
     /// unbounded namespace.
@@ -4932,6 +5170,23 @@ impl PinnedDirectory {
         {
             let _ = (owner, group);
             anyhow::bail!("pinned directory ownership is unavailable on this platform")
+        }
+    }
+
+    /// The ordinary permission bits of this exact open directory inode.
+    pub fn permission_mode(&self) -> Result<u32> {
+        #[cfg(not(unix))]
+        anyhow::bail!("pinned directory permissions are unavailable on this platform");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            Ok(self
+                .directory
+                .metadata()
+                .with_context(|| format!("inspect pinned directory {}", self.path.display()))?
+                .permissions()
+                .mode()
+                & 0o777)
         }
     }
 
@@ -9957,6 +10212,160 @@ fn restore_quarantined_regular(
 
 #[cfg(test)]
 mod tests {
+
+    #[cfg(unix)]
+    mod tree_inventory {
+        use super::super::*;
+
+        const BUDGET: DirectoryTraversalBudget = DirectoryTraversalBudget {
+            max_entries: 64,
+            max_depth: 8,
+        };
+
+        fn inventory(root: &Path) -> Result<TreeInventory> {
+            PinnedDirectory::open(root)?
+                .ok_or_else(|| anyhow::anyhow!("root missing"))?
+                .inventory_tree_bounded(BUDGET, 1 << 20)
+        }
+
+        fn tree() -> tempfile::TempDir {
+            let temporary = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(temporary.path().join(".ryeos/tools/core")).unwrap();
+            std::fs::write(temporary.path().join("README.md"), b"candidate").unwrap();
+            std::fs::write(
+                temporary.path().join(".ryeos/tools/core/run.py"),
+                b"print(1)",
+            )
+            .unwrap();
+            std::os::unix::fs::symlink("README.md", temporary.path().join("link")).unwrap();
+            temporary
+        }
+
+        #[test]
+        fn an_unchanged_tree_matches_and_each_change_names_its_path() {
+            let temporary = tree();
+            let root = temporary.path();
+            let before = inventory(root).unwrap();
+            assert_eq!(
+                first_inventory_difference(&before, &inventory(root).unwrap()),
+                None
+            );
+
+            // A write outside the inventoried root changes nothing.
+            let outside = tempfile::tempdir().unwrap();
+            std::fs::write(outside.path().join("tmp.txt"), b"scratch").unwrap();
+            assert_eq!(
+                first_inventory_difference(&before, &inventory(root).unwrap()),
+                None
+            );
+
+            let changed = |mutate: &dyn Fn(&Path), expected: &str| {
+                let temporary = tree();
+                let root = temporary.path();
+                let before = inventory(root).unwrap();
+                mutate(root);
+                assert_eq!(
+                    first_inventory_difference(&before, &inventory(root).unwrap()).as_deref(),
+                    Some(expected)
+                );
+            };
+            changed(
+                &|root| std::fs::write(root.join("README.md"), b"Candidate").unwrap(),
+                "README.md",
+            );
+            changed(
+                &|root| std::fs::write(root.join("new.txt"), b"x").unwrap(),
+                "new.txt",
+            );
+            changed(
+                &|root| std::fs::remove_file(root.join(".ryeos/tools/core/run.py")).unwrap(),
+                ".ryeos/tools/core/run.py",
+            );
+            changed(
+                &|root| {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    std::fs::set_permissions(
+                        root.join("README.md"),
+                        std::fs::Permissions::from_mode(0o600),
+                    )
+                    .unwrap()
+                },
+                "README.md",
+            );
+            changed(
+                &|root| {
+                    std::fs::remove_file(root.join("link")).unwrap();
+                    std::os::unix::fs::symlink(".ryeos", root.join("link")).unwrap();
+                },
+                "link",
+            );
+            // A write that creates its directory names the file written, not
+            // the new directory that sorts before it.
+            changed(
+                &|root| {
+                    std::fs::create_dir(root.join("src")).unwrap();
+                    std::fs::write(root.join("src/wrote.txt"), b"x").unwrap();
+                },
+                "src/wrote.txt",
+            );
+            changed(
+                &|root| std::fs::write(root.join(".ryeos/tools/core/new.py"), b"x").unwrap(),
+                ".ryeos/tools/core/new.py",
+            );
+            // With no file or symlink changed, the directory is named.
+            changed(
+                &|root| std::fs::create_dir(root.join("empty")).unwrap(),
+                "empty",
+            );
+            changed(
+                &|root| {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    std::fs::set_permissions(
+                        root.join(".ryeos/tools"),
+                        std::fs::Permissions::from_mode(0o700),
+                    )
+                    .unwrap()
+                },
+                ".ryeos/tools",
+            );
+        }
+
+        #[test]
+        fn the_inventory_fails_closed() {
+            let temporary = tree();
+            let root = temporary.path();
+            let fifo =
+                std::ffi::CString::new(root.join("pipe").as_os_str().as_encoded_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+            assert!(inventory(root).is_err(), "an unclassifiable entry refuses");
+            std::fs::remove_file(root.join("pipe")).unwrap();
+
+            let directory = PinnedDirectory::open(root).unwrap().unwrap();
+            assert!(
+                directory
+                    .inventory_tree_bounded(
+                        DirectoryTraversalBudget {
+                            max_entries: 2,
+                            max_depth: 8
+                        },
+                        1 << 20
+                    )
+                    .is_err()
+            );
+            assert!(
+                directory
+                    .inventory_tree_bounded(
+                        DirectoryTraversalBudget {
+                            max_entries: 64,
+                            max_depth: 1
+                        },
+                        1 << 20
+                    )
+                    .is_err()
+            );
+            assert!(directory.inventory_tree_bounded(BUDGET, 4).is_err());
+        }
+    }
     #[test]
     fn declared_modes_normalize_like_observed_ones() {
         assert_eq!(super::normalized_portable_mode(0o500), 0o755);
@@ -12876,6 +13285,172 @@ mod unlink_regular_if_same_tests {
             !directory
                 .unlink_regular_if_same(OsStr::new("moved"), &pin)
                 .unwrap()
+        );
+    }
+
+    fn identity(boot: Option<&str>, dev: u64, ino: u64) -> DirectoryIdentity {
+        DirectoryIdentity {
+            boot_id: boot.map(str::to_owned),
+            dev,
+            ino,
+        }
+    }
+
+    #[test]
+    fn directory_identities_compare_numbers_only_within_one_known_boot() {
+        use DirectoryIdentityComparison::{Replaced, Same, Unchecked};
+        use DirectoryIdentityUnchecked::{BootIdUnavailable, DifferentBoot};
+        let stored = identity(Some("boot-a"), 7, 100);
+        assert_eq!(stored.compare(&identity(Some("boot-a"), 7, 100)), Same);
+        assert_eq!(stored.compare(&identity(Some("boot-a"), 7, 101)), Replaced);
+        assert_eq!(stored.compare(&identity(Some("boot-a"), 8, 100)), Replaced);
+        assert_eq!(
+            stored.compare(&identity(Some("boot-b"), 8, 101)),
+            Unchecked(DifferentBoot)
+        );
+        assert_eq!(
+            stored.compare(&identity(None, 7, 100)),
+            Unchecked(BootIdUnavailable)
+        );
+        assert_eq!(
+            identity(None, 7, 100).compare(&identity(Some("boot-a"), 7, 100)),
+            Unchecked(BootIdUnavailable)
+        );
+        assert_eq!(DifferentBoot.as_str(), "different_boot");
+        assert_eq!(BootIdUnavailable.as_str(), "boot_id_unavailable");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pinned_directory_identity_names_the_open_directory_not_its_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("project");
+        std::fs::create_dir(&path).unwrap();
+        let first = PinnedDirectory::open(&path).unwrap().unwrap();
+        let first_identity = DirectoryIdentity::of(&first).unwrap();
+        // The same directory again is the same identity.
+        let again = PinnedDirectory::open(&path).unwrap().unwrap();
+        assert_eq!(
+            first_identity.compare(&DirectoryIdentity::of(&again).unwrap()),
+            DirectoryIdentityComparison::Same
+        );
+        // Replacing the directory at the path leaves the held descriptor
+        // naming the old inode; the path now names another directory.
+        std::fs::rename(&path, temp.path().join("old")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(
+            DirectoryIdentity::of(&first).unwrap(),
+            first_identity,
+            "the held descriptor still names the admitted directory"
+        );
+        let replaced = PinnedDirectory::open(&path).unwrap().unwrap();
+        let comparison = first_identity.compare(&DirectoryIdentity::of(&replaced).unwrap());
+        if first_identity.boot_id.is_some() {
+            assert_eq!(comparison, DirectoryIdentityComparison::Replaced);
+        } else {
+            assert_eq!(
+                comparison,
+                DirectoryIdentityComparison::Unchecked(
+                    DirectoryIdentityUnchecked::BootIdUnavailable
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_stored_directory_identity_requires_its_boot_id_field() {
+        let with_null: DirectoryIdentity =
+            serde_json::from_str(r#"{"boot_id":null,"dev":1,"ino":2}"#).unwrap();
+        assert_eq!(with_null.boot_id, None);
+        assert!(serde_json::from_str::<DirectoryIdentity>(r#"{"dev":1,"ino":2}"#).is_err());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod directory_lock_drop_tests {
+    use super::*;
+
+    const RAW_SPAWN_CHILD: &str = "LILLUX_DIRECTORY_LOCK_DROP_RAW_CHILD";
+
+    /// Dropping a directory lock releases it even while a raw `Command` child,
+    /// held before exec, has a copy of its description: the same-process
+    /// re-take succeeds at once. It runs in a fresh copy of this test binary,
+    /// because the held raw child would also copy other tests' descriptors.
+    #[test]
+    fn a_dropped_directory_lock_releases_even_while_a_raw_child_holds_a_copy() {
+        if std::env::var_os(RAW_SPAWN_CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "secure_fs::directory_lock_drop_tests::a_dropped_directory_lock_releases_even_while_a_raw_child_holds_a_copy",
+                    "--test-threads",
+                    "1",
+                    "--nocapture",
+                ])
+                .env(RAW_SPAWN_CHILD, "1")
+                .output()
+                .expect("run the raw-spawn child");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success(),
+                "the raw-spawn child failed: {stdout}{stderr}"
+            );
+            assert!(
+                stdout.contains("1 passed"),
+                "the raw-spawn child ran no test: {stdout}"
+            );
+            return;
+        }
+        use std::os::unix::process::CommandExt as _;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let directory = PinnedDirectory::open(temp.path())
+            .unwrap()
+            .expect("pinned directory");
+        let lock = directory.try_lock_exclusive().unwrap().expect("lock");
+        let mut reached = [0; 2];
+        let mut release = [0; 2];
+        // SAFETY: pipe2 fills two descriptors on success.
+        unsafe {
+            assert_eq!(libc::pipe2(reached.as_mut_ptr(), libc::O_CLOEXEC), 0);
+            assert_eq!(libc::pipe2(release.as_mut_ptr(), libc::O_CLOEXEC), 0);
+        }
+        // SAFETY: each descriptor was just created and is owned once here.
+        let mut reached_reader = unsafe { File::from_raw_fd(reached[0]) };
+        let mut release_writer = unsafe { File::from_raw_fd(release[1]) };
+        let (child_reached, child_release) = (reached[1], release[0]);
+        let spawner = std::thread::spawn(move || {
+            let mut command = std::process::Command::new("true");
+            command
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            // SAFETY: the hook makes only async-signal-safe calls (write, read)
+            // on descriptors open in the child.
+            unsafe {
+                command.pre_exec(move || {
+                    let byte = 1u8;
+                    let mut buffer = 0u8;
+                    libc::write(child_reached, (&byte as *const u8).cast(), 1);
+                    libc::read(child_release, (&mut buffer as *mut u8).cast(), 1);
+                    Ok(())
+                });
+            }
+            command.spawn()
+        });
+        let mut byte = [0u8; 1];
+        reached_reader
+            .read_exact(&mut byte)
+            .expect("the child reached the hold");
+        drop(lock);
+        let retaken = directory.try_lock_exclusive().unwrap();
+        release_writer
+            .write_all(&[1])
+            .expect("release the held child");
+        spawner.join().unwrap().expect("raw spawn").wait().unwrap();
+        assert!(
+            retaken.is_some(),
+            "a dropped directory lock stayed held by a raw child's copy"
         );
     }
 }

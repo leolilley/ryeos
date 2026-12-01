@@ -67,8 +67,8 @@ pub fn write_retained_runtime_producer_sources(
             && runtime.path == "products/external-runtime",
         "fixture runtime must use its exact retained input declaration"
     );
-    let graph_path = project.join(".ai/graphs/fixtures/build_runtime.yaml");
-    let recipe_path = project.join(".ai/config/fixtures/build_recipe.yaml");
+    let graph_path = project.join(".ryeos/graphs/fixtures/build_runtime.yaml");
+    let recipe_path = project.join(".ryeos/config/fixtures/build_recipe.yaml");
     for path in [&graph_path, &recipe_path] {
         anyhow::ensure!(
             !path.exists(),

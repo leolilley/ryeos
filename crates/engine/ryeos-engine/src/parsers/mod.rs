@@ -1,6 +1,6 @@
 //! Parsers as tools — subprocess-dispatched via `HandlerRegistry`.
 //!
-//! Parsers are a kind. Descriptors live at `.ai/parsers/**/*.yaml` and
+//! Parsers are a kind. Descriptors live at `.ryeos/parsers/**/*.yaml` and
 //! are addressed by canonical refs of the form `parser:ryeos/core/...`.
 //! The kind identity is implicit from location — there is no
 //! discriminator field on the descriptor.

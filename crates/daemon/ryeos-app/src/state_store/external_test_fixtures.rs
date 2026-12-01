@@ -112,6 +112,15 @@ pub(crate) fn external_fixture_launch_metadata(
         evaluator_origin_chain: None,
         executor_ref: Some("native:storage-fixture".into()),
         runtime_ref: Some("runtime:storage-fixture".into()),
+        live_root_identity: matches!(
+            &project_authority,
+            ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+        )
+        .then(|| lillux::DirectoryIdentity {
+            boot_id: None,
+            dev: 1,
+            ino: 1,
+        }),
     };
     let runtime_key = lillux::crypto::SigningKey::from_bytes(&[21; 32]);
     let runtime_document =
@@ -174,6 +183,52 @@ pub(crate) fn external_fixture_launch_metadata(
     metadata
 }
 
+/// The allocation reservation and retained binding every dedicated-session
+/// test fixture installs for `placement_thread_id`.
+#[cfg(any(test, feature = "test-support"))]
+fn dedicated_session_test_reservation(
+    placement_thread_id: &str,
+    workspace_id: &str,
+    worker_instance_id: &str,
+) -> (
+    runtime_db::external_execution::ExternalAllocationReservation,
+    crate::node_config::sections::external_execution::RetainedExternalExecutionBinding,
+) {
+    use crate::runtime_db::external_execution::{
+        EXTERNAL_ALLOCATION_RESERVATION_SCHEMA, ExternalAllocationOwner,
+        ExternalAllocationReservation, ExternalDedicatedSessionOwner,
+    };
+    let binding =
+        crate::node_config::sections::external_execution::RetainedExternalExecutionBinding::test_fixture();
+    let channel_authority =
+        crate::vault::external_channel::ExternalChannelAuthority::test_fixture(&"3".repeat(64));
+    let now = lillux::time::timestamp_millis();
+    let reservation = ExternalAllocationReservation {
+        schema: EXTERNAL_ALLOCATION_RESERVATION_SCHEMA,
+        placement_thread_id: placement_thread_id.to_owned(),
+        admitted_capsule_hash: "a".repeat(64),
+        owner: ExternalAllocationOwner::DedicatedSession(ExternalDedicatedSessionOwner {
+            workspace_id: workspace_id.to_owned(),
+            worker_instance_id: worker_instance_id.to_owned(),
+            worker_boot_epoch: 1,
+        }),
+        base_snapshot_hash: "b".repeat(64),
+        binding_hash: binding.digest().into(),
+        capacity_owner: binding.capacity_owner().into(),
+        channel_authority_generation: "3".repeat(64),
+        channel_owner_public_key: channel_authority.owner_public_key(),
+        channel_bootstrap_capability_hash: channel_authority.bootstrap_capability_hash(),
+        admitted_adapter_request_base64: None,
+        request_digest: "e".repeat(64),
+        max_active: 1,
+        timeout_seconds: 60,
+        startup_started_at_ms: now,
+        startup_deadline_ms: now + 60_000,
+        contact_deadline_ms: now + 60_000,
+    };
+    (reservation, binding)
+}
+
 impl StateStore {
     /// Install the composed placement as a chain root admitted through the
     /// exact root launch metadata, so the production placement owner finds
@@ -194,6 +249,7 @@ impl StateStore {
             false,
             Some(root_launch_metadata),
             |_| external_placement_test_workspace_binding(reservation),
+            "external-placement-test",
         )
     }
 
@@ -228,6 +284,7 @@ impl StateStore {
             false,
             None,
             prepare_workspace,
+            "external-placement-test",
         )
     }
 
@@ -250,6 +307,7 @@ impl StateStore {
             false,
             Some(root_launch_metadata),
             prepare_workspace,
+            "external-placement-test",
         )
     }
 
@@ -275,6 +333,7 @@ impl StateStore {
             retained_for_review,
             Some(root_launch_metadata),
             prepare_workspace,
+            "external-placement-test",
         )
     }
 
@@ -291,6 +350,7 @@ impl StateStore {
         retained_for_review: bool,
         root_launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
         prepare_workspace: impl FnOnce(&str) -> Result<TestWorkspaceBinding>,
+        credential_home_id: &str,
     ) -> Result<()> {
         let source_root_id = if placement_is_chain_root {
             reservation.placement_thread_id.clone()
@@ -338,6 +398,7 @@ impl StateStore {
                 origin_site_id: "site:composed-test".to_owned(),
                 upstream_thread_id: None,
                 requested_by: Some(owner_principal.to_owned()),
+                backend_kind: None,
                 project_root: Some(project_root.to_path_buf()),
                 project_authority: project_authority.clone(),
                 base_project_snapshot_hash: Some(reservation.base_snapshot_hash.clone()),
@@ -358,6 +419,7 @@ impl StateStore {
             origin_site_id: "site:composed-test".to_owned(),
             upstream_thread_id: (!placement_is_chain_root).then_some(source_root_id.clone()),
             requested_by: Some(owner_principal.to_owned()),
+            backend_kind: None,
             project_root: Some(project_root.to_path_buf()),
             project_authority: project_authority.clone(),
             base_project_snapshot_hash: Some(reservation.base_snapshot_hash.clone()),
@@ -436,7 +498,7 @@ impl StateStore {
                 activation: crate::runtime_db::CredentialActivation::Ceremony,
                 profile_id: &profile,
                 owner_principal,
-                home_id: "external-placement-test",
+                home_id: credential_home_id,
             })?;
         g.runtime_db.acquire_credential_profile(
             &profile,
@@ -487,6 +549,65 @@ impl StateStore {
         Ok(())
     }
 
+    /// Install a dedicated session owned by `owner_principal` over a running
+    /// chain-root placement thread requested by that principal in
+    /// `project_root`, with one already-settled (expired) approval per
+    /// `approvals` entry of `(approval_id, operation_class,
+    /// requested_authority)`. The settled approvals are what the approval
+    /// history of the owner reads. Only a Store whose node is not running
+    /// may be seeded.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_dedicated_session_with_settled_approvals(
+        &self,
+        placement_thread_id: &str,
+        workspace_id: &str,
+        worker_instance_id: &str,
+        owner_principal: &str,
+        project_root: &std::path::Path,
+        approvals: &[(&str, &str, serde_json::Value)],
+    ) -> Result<()> {
+        let (reservation, _binding) = dedicated_session_test_reservation(
+            placement_thread_id,
+            workspace_id,
+            worker_instance_id,
+        );
+        self.install_external_placement_test_fixture_with_workspace_inner(
+            &reservation,
+            None,
+            project_root,
+            owner_principal,
+            true,
+            false,
+            None,
+            |_| external_placement_test_workspace_binding(&reservation),
+            &format!("external-placement-test-{placement_thread_id}"),
+        )?;
+        self.with_runtime_sql_for_test(|connection| {
+            connection.execute(
+                "UPDATE dedicated_session
+                    SET state='turn_running', current_turn_id='turn-seeded'
+                  WHERE placement_thread_id=?1",
+                [placement_thread_id],
+            )?;
+            Ok(())
+        })?;
+        for (approval_id, operation_class, requested_authority) in approvals {
+            // An expiry in the past admits the approval already expired,
+            // which is a settled state the history lists.
+            self.create_dedicated_session_approval(runtime_db::NewDedicatedSessionApproval {
+                placement_thread_id,
+                approval_id,
+                worker_instance_id,
+                worker_boot_epoch: 1,
+                request_digest: &"c".repeat(64),
+                operation_class,
+                requested_authority,
+                expires_at_ms: 1,
+            })?;
+        }
+        Ok(())
+    }
+
     /// Leave in this Store what a daemon that died mid-lease leaves behind: a
     /// running placement thread whose launch claim belongs to another daemon
     /// generation, a dedicated session holding its credential profile lock for
@@ -503,38 +624,13 @@ impl StateStore {
         worker_instance_id: &str,
     ) -> Result<()> {
         use crate::runtime_db::external_execution::{
-            EXTERNAL_ALLOCATION_RESERVATION_SCHEMA, ExternalAllocationOccurrence,
-            ExternalAllocationOwner, ExternalAllocationReservation, ExternalDedicatedSessionOwner,
-            ExternalObservationTiming,
+            ExternalAllocationOccurrence, ExternalObservationTiming,
         };
-        let binding =
-            crate::node_config::sections::external_execution::RetainedExternalExecutionBinding::test_fixture();
-        let channel_authority =
-            crate::vault::external_channel::ExternalChannelAuthority::test_fixture(&"3".repeat(64));
-        let now = lillux::time::timestamp_millis();
-        let reservation = ExternalAllocationReservation {
-            schema: EXTERNAL_ALLOCATION_RESERVATION_SCHEMA,
-            placement_thread_id: placement_thread_id.to_owned(),
-            admitted_capsule_hash: "a".repeat(64),
-            owner: ExternalAllocationOwner::DedicatedSession(ExternalDedicatedSessionOwner {
-                workspace_id: workspace_id.to_owned(),
-                worker_instance_id: worker_instance_id.to_owned(),
-                worker_boot_epoch: 1,
-            }),
-            base_snapshot_hash: "b".repeat(64),
-            binding_hash: binding.digest().into(),
-            capacity_owner: binding.capacity_owner().into(),
-            channel_authority_generation: "3".repeat(64),
-            channel_owner_public_key: channel_authority.owner_public_key(),
-            channel_bootstrap_capability_hash: channel_authority.bootstrap_capability_hash(),
-            admitted_adapter_request_base64: None,
-            request_digest: "e".repeat(64),
-            max_active: 1,
-            timeout_seconds: 60,
-            startup_started_at_ms: now,
-            startup_deadline_ms: now + 60_000,
-            contact_deadline_ms: now + 60_000,
-        };
+        let (reservation, binding) = dedicated_session_test_reservation(
+            placement_thread_id,
+            workspace_id,
+            worker_instance_id,
+        );
         self.install_external_placement_test_fixture_with_workspace_inner(
             &reservation,
             Some(&binding),
@@ -544,6 +640,7 @@ impl StateStore {
             false,
             None,
             |_| external_placement_test_workspace_binding(&reservation),
+            "external-placement-test",
         )?;
         self.claim_external_allocation_contact(placement_thread_id, &reservation.request_digest)?;
         let occurrence = ExternalAllocationOccurrence {
@@ -644,6 +741,7 @@ impl StateStore {
             false,
             None,
             |_| external_placement_test_workspace_binding(&reservation),
+            "external-placement-test",
         )?;
         if seed.lease_admitted {
             self.reserve_external_lease_allocation(

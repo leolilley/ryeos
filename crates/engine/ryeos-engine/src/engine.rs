@@ -50,7 +50,7 @@ pub struct EffectiveItemSource {
     pub path: PathBuf,
     /// Whole-file SHA-256 of the exact root bytes used by resolution.
     pub content_hash: String,
-    /// The installed bundle root (parent of `.ai/`) when the item
+    /// The installed bundle root (parent of `.ryeos/`) when the item
     /// came from an installed bundle space. `None` for project-space
     /// items, or when the resolver cannot determine
     /// the bundle boundary.
@@ -945,7 +945,7 @@ pub struct Engine {
     /// generation; directory basenames are never treated as bundle identity.
     registered_bundle_roots: Vec<crate::item_resolution::RegisteredBundleRoot>,
 
-    /// Operator-owned `.ai/` root. This is intentionally excluded from
+    /// Operator-owned `.ryeos/` root. This is intentionally excluded from
     /// ordinary item resolution and is admitted only for signed launch-config
     /// inputs, between an active project and installed bundles.
     node_config_root: Option<PathBuf>,
@@ -1073,6 +1073,15 @@ impl CheckedEngineGeneration<'_> {
         relative_path: &str,
     ) -> Result<Option<Value>, EngineError> {
         self.engine.load_trusted_bundle_config(relative_path)
+    }
+
+    /// See [`Engine::load_trusted_node_over_bundle_config`].
+    pub fn load_trusted_node_over_bundle_config(
+        &self,
+        relative_path: &str,
+    ) -> Result<Option<Value>, EngineError> {
+        self.engine
+            .load_trusted_node_over_bundle_config(relative_path)
     }
 
     pub fn request_engine_generation_identity(&self) -> &str {
@@ -1628,6 +1637,50 @@ impl Engine {
         };
         crate::config_loading::load_and_verify_trusted_config_file(&layer.path, &load_context)
             .map(Some)
+    }
+
+    /// Load one config the way a projectless launch sees it: every installed
+    /// bundle's layer, then the node's own layer over them, deep-merged in
+    /// that order, each verified as trusted. A project file of the same path
+    /// is never a candidate. `Ok(None)` means no layer carries the file.
+    pub fn load_trusted_node_over_bundle_config(
+        &self,
+        relative_path: &str,
+    ) -> Result<Option<Value>, EngineError> {
+        use crate::config_loading::ConfigLoadContext;
+
+        let roots = self.launch_config_roots(&self.resolution_roots(
+            None,
+            LogicalProject::Absent(LogicalProjectAbsence::Projectless),
+        ));
+        let load_context = ConfigLoadContext {
+            roots: &roots,
+            parsers: &self.parser_dispatcher,
+            kinds: &self.kinds,
+            trust_store: &self.trust_store,
+            project_authority: None,
+        };
+        let mut merged: Option<Value> = None;
+        for root in roots.ordered.iter().rev().filter(|root| {
+            matches!(
+                root.space,
+                crate::contracts::ItemSpace::Bundle | crate::contracts::ItemSpace::Node
+            )
+        }) {
+            let candidate = root.ai_root.join("config").join(relative_path);
+            if !candidate.exists() {
+                continue;
+            }
+            let layer = crate::config_loading::load_and_verify_trusted_config_file(
+                &candidate,
+                &load_context,
+            )?;
+            merged = Some(match merged {
+                Some(base) => crate::config_loading::deep_merge(base, layer),
+                None => layer,
+            });
+        }
+        Ok(merged)
     }
 
     /// The ids of the Configs that installed bundles ship under `prefix`
@@ -2519,7 +2572,7 @@ impl Engine {
 
         // Parse raw document via the **effective** parser dispatcher
         // — the boot dispatcher overlaid by this project's
-        // `.ai/parsers/` if any. Then apply extraction rules from
+        // `.ryeos/parsers/` if any. Then apply extraction rules from
         // the schema.
         let parsed = request_snapshot.parser_dispatcher.dispatch(
             &source_format.parser,
@@ -4628,7 +4681,7 @@ impl Engine {
 
     /// Per-request composite fingerprint that folds in the **effective**
     /// parser registry — i.e. the boot registry overlaid by the
-    /// project's `.ai/parsers/`. Plan caches must key on this so a
+    /// project's `.ryeos/parsers/`. Plan caches must key on this so a
     /// project-local parser change invalidates downstream entries.
     ///
     pub fn effective_registry_fingerprint(
@@ -4669,7 +4722,7 @@ impl Engine {
     /// registry is held by `Arc`).
     ///
     /// With a project root, applies `with_project_overlay` against
-    /// the project's `.ai/parsers/` so descriptors declared inside
+    /// the project's `.ryeos/parsers/` so descriptors declared inside
     /// the project shadow base entries with the same canonical ref.
     pub fn effective_parser_dispatcher(
         &self,
@@ -4695,7 +4748,7 @@ impl Engine {
                 // to verify with. A manually-constructed engine that
                 // forgot to register it would otherwise *silently*
                 // lose its project overlays — turning a project's
-                // `.ai/parsers/` into a no-op the moment a project
+                // `.ryeos/parsers/` into a no-op the moment a project
                 // root is supplied. Fail loud instead so the
                 // misconfiguration surfaces at the first
                 // `resolve` / `build_plan` instead of as a confusing
@@ -5488,7 +5541,7 @@ formats:
             !ordinary
                 .ordered
                 .iter()
-                .any(|root| root.ai_root == Path::new("/node-config/.ai"))
+                .any(|root| root.ai_root == Path::new("/node-config/.ryeos"))
         );
         assert!(
             !ordinary
@@ -5938,7 +5991,7 @@ formats:
             .unwrap();
         assert_eq!(
             project_root.ai_root,
-            PathBuf::from("/workspace/project/.ai")
+            PathBuf::from("/workspace/project/.ryeos")
         );
     }
 
@@ -5961,11 +6014,14 @@ formats:
         assert_eq!(roots.ordered[0].label, "project");
         assert_eq!(
             roots.ordered[0].ai_root,
-            PathBuf::from("/workspace/project/.ai")
+            PathBuf::from("/workspace/project/.ryeos")
         );
         assert_eq!(roots.ordered[1].space, ItemSpace::Bundle);
         assert_eq!(roots.ordered[1].label, "bundle:core");
-        assert_eq!(roots.ordered[1].ai_root, PathBuf::from("/bundles/core/.ai"));
+        assert_eq!(
+            roots.ordered[1].ai_root,
+            PathBuf::from("/bundles/core/.ryeos")
+        );
     }
 
     #[test]
@@ -6607,7 +6663,7 @@ formats:
         fs::write(path, signed).unwrap();
     }
 
-    /// A project's `.ai/parsers/` MUST surface in the per-request
+    /// A project's `.ryeos/parsers/` MUST surface in the per-request
     /// effective fingerprint — otherwise plan caches keyed off the
     /// boot fingerprint would silently serve stale results when a
     /// project ships its own parser overlay.
@@ -6677,7 +6733,7 @@ formats:
     /// End-to-end: `engine.resolve()` MUST go through the per-request
     /// effective dispatcher. The system tool kind cites a parser ref
     /// (`parser:proj/only`) that the boot dispatcher does NOT register
-    /// — only the project's `.ai/parsers/` overlay supplies it. If
+    /// — only the project's `.ryeos/parsers/` overlay supplies it. If
     /// resolve still hit the boot dispatcher this test would fail
     /// with `ParserNotRegistered`.
     #[test]
