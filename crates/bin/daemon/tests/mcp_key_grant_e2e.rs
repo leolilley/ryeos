@@ -73,7 +73,7 @@ fn plant_grant(
 ) -> anyhow::Result<()> {
     let granter = format!("fp:{}", fingerprint(&fixture.user));
     ryeos_node_runtime::identity::create_authorized_key_toml(
-        &state_path.join(".ai/node/auth/authorized_keys"),
+        &state_path.join(".ryeos/node/auth/authorized_keys"),
         &fingerprint(subject),
         &public_key_text(subject)["ed25519:".len()..],
         &scopes.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),

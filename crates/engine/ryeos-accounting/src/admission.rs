@@ -16,6 +16,16 @@ pub struct AdmittedFinancialAuthority {
     pub spend_bound: SpendBoundClass,
 }
 
+impl AdmittedFinancialAuthority {
+    /// The provider and model the sealed authority was derived for, so a
+    /// refusal can name the route it refuses.
+    pub fn route_names(&self) -> Option<(&str, &str)> {
+        let provider = self.authority.get("provider_id")?.as_str()?;
+        let model = self.authority.get("model_name")?.as_str()?;
+        Some((provider, model))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpendBoundClass {

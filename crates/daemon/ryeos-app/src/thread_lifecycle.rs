@@ -222,9 +222,9 @@ pub struct ThreadAttachProcessParams {
     #[serde(default)]
     pub metadata: Option<Value>,
     /// Spawn-time metadata persisted alongside pid/pgid (cancellation
-    /// policy, checkpoint dir, etc.). Defaults to empty so wire
-    /// callers (UDS) that don't set it use the daemon defaults.
-    #[serde(default)]
+    /// policy, checkpoint dir, etc.). Every caller states it: an attach that
+    /// has no launch facts of its own passes metadata naming only the
+    /// generation.
     pub launch_metadata: crate::launch_metadata::RuntimeLaunchMetadata,
 }
 
@@ -4124,6 +4124,7 @@ impl ThreadLifecycleService {
             origin_site_id: request.origin_site_id.clone(),
             upstream_thread_id: None,
             requested_by: request.requested_by.clone(),
+            backend_kind: None,
             project_root: project_authority
                 .project_root_projection()
                 .map(PathBuf::from),
@@ -4194,6 +4195,7 @@ impl ThreadLifecycleService {
             origin_site_id: request.origin_site_id.clone(),
             upstream_thread_id: None,
             requested_by: request.requested_by.clone(),
+            backend_kind: launch_metadata.and_then(|metadata| metadata.launch_driver),
             project_root: project_authority
                 .project_root_projection()
                 .map(PathBuf::from),
@@ -4295,6 +4297,7 @@ impl ThreadLifecycleService {
             origin_site_id: request.origin_site_id.clone(),
             upstream_thread_id: Some(source.thread_id.clone()),
             requested_by: request.requested_by.clone(),
+            backend_kind: launch_metadata.and_then(|metadata| metadata.launch_driver),
             project_root: project_authority
                 .project_root_projection()
                 .map(PathBuf::from),
@@ -4456,6 +4459,7 @@ impl ThreadLifecycleService {
             origin_site_id: params.origin_site_id.clone(),
             upstream_thread_id: params.upstream_thread_id.clone(),
             requested_by: params.requested_by.clone(),
+            backend_kind: None,
             project_root: params.project_root.clone(),
             project_authority: params.project_authority.clone(),
             base_project_snapshot_hash: params.base_project_snapshot_hash.clone(),
@@ -4516,7 +4520,7 @@ impl ThreadLifecycleService {
         let persisted = self
             .state_store
             .create_in_process_root_with_events_and_launch_metadata(
-                &recorded_service_thread_record(&admitted),
+                &recorded_service_thread_record(&admitted, launch_metadata),
                 recorded_service_birth_events(admission),
                 launch_metadata,
                 owner,
@@ -4546,7 +4550,7 @@ impl ThreadLifecycleService {
         let admitted =
             self.admitted_inline_child_create_params(&params, &admission.root, parent)?;
         let (persisted, unspawned) = self.publish_recorded_service_child_birth(
-            &recorded_service_thread_record(&admitted),
+            &recorded_service_thread_record(&admitted, launch_metadata),
             recorded_service_birth_events(admission),
             launch_metadata,
             owner,
@@ -4731,7 +4735,10 @@ fn validate_recorded_service_launch(
     Ok(())
 }
 
-fn recorded_service_thread_record(admitted: &ThreadCreateParams) -> NewThreadRecord {
+fn recorded_service_thread_record(
+    admitted: &ThreadCreateParams,
+    launch_metadata: &crate::launch_metadata::RuntimeLaunchMetadata,
+) -> NewThreadRecord {
     NewThreadRecord {
         thread_id: admitted.thread_id.clone(),
         chain_root_id: admitted.chain_root_id.clone(),
@@ -4743,6 +4750,7 @@ fn recorded_service_thread_record(admitted: &ThreadCreateParams) -> NewThreadRec
         origin_site_id: admitted.origin_site_id.clone(),
         upstream_thread_id: admitted.upstream_thread_id.clone(),
         requested_by: admitted.requested_by.clone(),
+        backend_kind: launch_metadata.launch_driver,
         project_root: admitted.project_root.clone(),
         project_authority: admitted.project_authority.clone(),
         base_project_snapshot_hash: admitted.base_project_snapshot_hash.clone(),
@@ -4860,6 +4868,7 @@ impl ThreadLifecycleService {
             origin_site_id: params.origin_site_id.clone(),
             upstream_thread_id: params.upstream_thread_id.clone(),
             requested_by: params.requested_by.clone(),
+            backend_kind: launch_metadata.launch_driver,
             project_root: params.project_root.clone(),
             project_authority: params.project_authority.clone(),
             base_project_snapshot_hash: params.base_project_snapshot_hash.clone(),
@@ -6035,12 +6044,13 @@ impl ThreadLifecycleService {
     }
 
     /// Recover a `waiting` follow waiter whose child chain already reached a
-    /// non-continued terminal but was never recorded — the crash window between
-    /// persisting the child's terminal and `record_follow_child_terminal`.
+    /// non-continued terminal but was never recorded: the window between
+    /// persisting the child's terminal and `record_follow_child_terminal`, open
+    /// after a crash and, under load, to the periodic follow reconcile.
     /// `reconcile` proper cannot catch it (it skips terminal threads), so without
-    /// this the parent hangs forever. Synthesizes a DEGRADED FAILURE envelope from
-    /// the persisted terminal record (canonical outputs/warnings are gone after a
-    /// restart) and flips the waiter to `ready`. Returns the `follow_key` if it
+    /// this the parent hangs forever. Stores the canonical envelope persisted
+    /// with the terminal, or a DEGRADED FAILURE envelope when the terminal was
+    /// persisted without one, and flips the waiter to `ready`. Returns the `follow_key` if it
     /// flipped, so the caller can drive the parent resume; `None` if the chain is not
     /// yet terminal or no `waiting` waiter awaits it.
     pub fn recover_terminal_follow_child(
@@ -6088,17 +6098,28 @@ impl ThreadLifecycleService {
             // still own it; nothing to recover here.
             None => return Ok(None),
         };
-        let (result, error) = self
-            .get_thread_result(&terminal.thread_id)?
-            .map(|r| (r.result, r.error))
-            .unwrap_or((None, None));
-        let envelope = degraded_follow_envelope(
-            &terminal.thread_id,
-            &terminal.status,
-            result.as_ref(),
-            error.as_ref(),
-            None,
-        );
+        // The canonical envelope is persisted with the terminal itself, so the
+        // recovery hands the parent the same envelope the finalize callback
+        // would have, whichever of the two reaches the waiter first. Only a
+        // terminal persisted without one is degraded.
+        let authority = self
+            .state_store
+            .get_thread_terminal_authority(&terminal.thread_id)?
+            .ok_or_else(|| {
+                anyhow!(
+                    "follow recovery lost the terminal authority of {}",
+                    terminal.thread_id
+                )
+            })?;
+        let envelope = authority.managed_envelope.unwrap_or_else(|| {
+            degraded_follow_envelope(
+                &terminal.thread_id,
+                &terminal.status,
+                authority.result.as_ref(),
+                authority.error.as_ref(),
+                authority.final_cost.as_ref(),
+            )
+        });
         let flipped = self.state_store.mark_follow_child_terminal(
             child_chain_root_id,
             &terminal.thread_id,
@@ -6527,6 +6548,7 @@ impl ThreadLifecycleService {
             origin_site_id: source.origin_site_id.clone(),
             upstream_thread_id: Some(source.thread_id.clone()),
             requested_by: source.requested_by.clone(),
+            backend_kind: successor_launch_metadata.launch_driver,
             project_root: source.project_root.as_ref().map(PathBuf::from),
             base_project_snapshot_hash: expected_resume_context
                 .project_authority
@@ -6593,6 +6615,7 @@ impl ThreadLifecycleService {
             origin_site_id: source.origin_site_id.clone(),
             upstream_thread_id: Some(source.thread_id.clone()),
             requested_by: source.requested_by.clone(),
+            backend_kind: successor_launch_metadata.launch_driver,
             project_root: source.project_root.as_ref().map(PathBuf::from),
             base_project_snapshot_hash: expected_resume_context
                 .project_authority
@@ -6792,6 +6815,29 @@ impl ThreadLifecycleService {
             &thread.chain_root_id,
             thread_id,
             root,
+        )?;
+        self.publish_records(&persisted);
+        Ok(())
+    }
+
+    /// Record, on a resumed live-root run, that its recorded directory
+    /// identity was not compared with the re-admitted directory
+    /// (`live_root_identity_unchecked`), and publish it. `reason` is the
+    /// closed name of why the numbers were not comparable.
+    pub fn record_live_root_identity_unchecked(&self, thread_id: &str, reason: &str) -> Result<()> {
+        let thread = self
+            .state_store
+            .get_thread(thread_id)?
+            .ok_or_else(|| anyhow!("resumed thread not found: {thread_id}"))?;
+        let event_type = ryeos_runtime::RuntimeEventType::LiveRootIdentityUnchecked;
+        let persisted = self.state_store.append_events(
+            &thread.chain_root_id,
+            thread_id,
+            &[NewEventRecord {
+                event_type: event_type.as_str().to_owned(),
+                storage_class: event_type.storage_class().as_str().to_owned(),
+                payload: json!({ "reason": reason }),
+            }],
         )?;
         self.publish_records(&persisted);
         Ok(())
@@ -8657,7 +8703,7 @@ pub(super) fn build_execution_plan_for_request_with_logical_context(
                 selected,
                 logical_project_root,
             )
-            .map_err(|e| anyhow!("current Bundle plan build failed: {e}"))?
+            .map_err(|e| engine_error_in_context("current Bundle plan build failed", e))?
     } else {
         match resolved
             .root_admission
@@ -8693,7 +8739,7 @@ pub(super) fn build_execution_plan_for_request_with_logical_context(
                         filesystem_ceiling,
                         selected,
                     )
-                    .map_err(|e| anyhow!("plan build failed: {e}"))
+                    .map_err(|e| engine_error_in_context("plan build failed", e))
             }
             None if resolved
                 .plan_context
@@ -8715,7 +8761,7 @@ pub(super) fn build_execution_plan_for_request_with_logical_context(
                     filesystem_ceiling,
                     selected,
                 )
-                .map_err(|e| anyhow!("plan build failed: {e}")),
+                .map_err(|e| engine_error_in_context("plan build failed", e)),
         }?
     };
     plan.network_authority_ceiling = project_execution_network_authority_ceiling(engine, resolved)?;
@@ -8833,11 +8879,71 @@ pub fn project_execution_posture(
         .map_err(|error| anyhow!("compile execution posture: {error}"))
 }
 
+/// Wrap an engine error under `label`. The interpreter refusals stay typed in
+/// the error chain so dispatch reports their own codes; every other error
+/// keeps its rendered message.
+pub(crate) fn engine_error_in_context(
+    label: &str,
+    error: ryeos_engine::error::EngineError,
+) -> anyhow::Error {
+    use ryeos_engine::error::EngineError;
+    match error {
+        error @ (EngineError::InterpreterNotAdmitted { .. }
+        | EngineError::RuntimeBinaryNotFound { .. }) => {
+            anyhow::Error::new(error).context(label.to_owned())
+        }
+        other => anyhow!("{label}: {other}"),
+    }
+}
+
+/// Judge a validated plan's command by the node's interpreter rule, as a
+/// restart-recoverable launch's command capture would, so validate refuses
+/// what launch refuses. Only the live and projectless cases are judged, with
+/// the project root capture is given; a content-addressed project is judged
+/// by capture against its materialised workspace. A command that cannot be
+/// canonicalised here is left for capture to report.
+fn refuse_interpreter_outside_runtime_surfaces(
+    resolved: &ResolvedExecutionRequest,
+    plan: &ryeos_engine::contracts::ExecutionPlan,
+) -> Result<()> {
+    let Some(ryeos_engine::contracts::PlanNode::DispatchSubprocess { spec, .. }) =
+        plan.nodes.first()
+    else {
+        return Ok(());
+    };
+    if spec.verified_command.is_some()
+        || ryeos_engine::external_content::parse_realization_command_ref(&spec.cmd)?.is_some()
+    {
+        return Ok(());
+    }
+    let project_root = match &resolved.plan_context.project_context {
+        ProjectContext::LocalPath { path } => Some(path.as_path()),
+        ProjectContext::None => None,
+        ProjectContext::SnapshotHash { .. } | ProjectContext::ProjectRef { .. } => return Ok(()),
+    };
+    let command = Path::new(&spec.cmd);
+    let Ok((canonical, origin)) =
+        ryeos_engine::isolation::classify_command_origin(command, project_root)
+    else {
+        return Ok(());
+    };
+    if origin == ryeos_engine::isolation::CommandOrigin::NotAdmitted {
+        return Err(ryeos_engine::error::EngineError::InterpreterNotAdmitted {
+            command: command.to_path_buf(),
+            canonical,
+            rule: ryeos_engine::error::InterpreterRule::OutsideRuntimeSurfaces,
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// Run verify → trust → build_plan without spawning.
 pub fn validate_item(
     engine: &Engine,
     resolved: &ResolvedExecutionRequest,
     isolation: &ryeos_engine::isolation::IsolationRuntime,
+    lifecycle_authority: &ryeos_state::objects::ExecutionLifecycleAuthority,
 ) -> Result<ValidatedItem> {
     let verified = verified_execution_subject(engine, resolved)?;
     let plan = build_execution_plan_for_request(
@@ -8848,6 +8954,11 @@ pub fn validate_item(
         None,
         ryeos_engine::isolation::IsolationFilesystemAuthorityCeiling::NodePolicy,
     )?;
+    if lifecycle_authority.recovery
+        == ryeos_state::objects::ExecutionRecoveryAuthority::RestartRecoverable
+    {
+        refuse_interpreter_outside_runtime_surfaces(resolved, &plan)?;
+    }
 
     Ok(ValidatedItem {
         trust_class: verified.trust_class,
@@ -8861,6 +8972,34 @@ mod tests {
     use ryeos_engine::resolution::{
         KindComposedView, ResolutionOutput, ResolutionStepName, ResolvedAncestor,
     };
+
+    #[test]
+    fn a_recorded_service_thread_record_stamps_the_in_process_handler_driver() {
+        let params = ThreadCreateParams {
+            thread_id: "T-service".to_owned(),
+            chain_root_id: "T-service".to_owned(),
+            kind: "service_run".to_owned(),
+            item_ref: "service:example".to_owned(),
+            executor_ref: "native:service".to_owned(),
+            launch_mode: "inline".to_owned(),
+            current_site_id: "site:test".to_owned(),
+            origin_site_id: "site:test".to_owned(),
+            upstream_thread_id: None,
+            requested_by: None,
+            project_root: None,
+            project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+            base_project_snapshot_hash: None,
+            usage_subject: None,
+            usage_subject_asserted_by: None,
+            captured_history_policy: None,
+        };
+        let launch_metadata = crate::launch_metadata::RuntimeLaunchMetadata::default()
+            .with_launch_driver(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler);
+        assert_eq!(
+            recorded_service_thread_record(&params, &launch_metadata).backend_kind,
+            Some(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler)
+        );
+    }
 
     #[test]
     fn recorded_service_terminal_json_equality_uses_canonical_cas_numbers() {
@@ -9041,7 +9180,7 @@ mod tests {
         let root = ResolvedAncestor {
             requested_id: "example".to_string(),
             resolved_ref: "directive:example".to_string(),
-            source_path: workspace.join(".ai/directives/example.md"),
+            source_path: workspace.join(".ryeos/directives/example.md"),
             source_space: ItemSpace::Project,
             source_root: ItemSourceRoot::Project,
             trust_class: ResolutionTrustClass::TrustedProject,
@@ -9074,7 +9213,7 @@ mod tests {
         let root = ResolvedAncestor {
             requested_id: "augmentation-runtime".to_string(),
             resolved_ref: "runtime:augmentation-runtime".to_string(),
-            source_path: PathBuf::from("/bundle/.ai/runtimes/augmentation-runtime.yaml"),
+            source_path: PathBuf::from("/bundle/.ryeos/runtimes/augmentation-runtime.yaml"),
             source_space,
             source_root: match source_space {
                 ItemSpace::Project => ItemSourceRoot::Project,
@@ -9475,7 +9614,7 @@ mod tests {
                 ),
                 canonical_ref: CanonicalRef::parse("service:items/effective").unwrap(),
                 kind: "service".to_string(),
-                source_path: PathBuf::from("/bundle/.ai/services/items/effective.yaml"),
+                source_path: PathBuf::from("/bundle/.ryeos/services/items/effective.yaml"),
                 source_space: ItemSpace::Bundle,
                 source_root: ItemSourceRoot::Bundle {
                     name: "fixture".to_owned(),

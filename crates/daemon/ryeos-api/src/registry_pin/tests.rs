@@ -11,8 +11,8 @@ fn node_key() -> SigningKey {
 
 fn app_root() -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("tempdir");
-    std::fs::create_dir_all(root.path().join(".ai/node")).unwrap();
-    std::fs::create_dir_all(root.path().join(".ai/state")).unwrap();
+    std::fs::create_dir_all(root.path().join(".ryeos/node")).unwrap();
+    std::fs::create_dir_all(root.path().join(".ryeos/state")).unwrap();
     root
 }
 
@@ -115,6 +115,68 @@ fn a_pin_round_trips_and_an_absent_one_is_not_pinned() {
             node_fingerprint: fingerprint(),
         }
     );
+}
+
+#[test]
+fn the_pins_are_listed_and_a_name_form_pull_takes_the_only_one() {
+    let root = app_root();
+    let key = node_key().verifying_key();
+    let empty = list_registry_pins_under(root.path(), &key).unwrap();
+    assert_eq!(empty, RegistryPinsReport::default());
+    let error = choose_registry_in(&empty, None).unwrap_err();
+    assert_eq!(error.code(), "registry_choice_required");
+    assert!(
+        error.to_string().contains("no registry is pinned"),
+        "{error}"
+    );
+
+    for name in ["pull-pub", "mirror"] {
+        write_registry_pin(
+            root.path(),
+            &node_key(),
+            name,
+            "https://registry.example",
+            &fingerprint(),
+        )
+        .unwrap();
+    }
+    let both = list_registry_pins_under(root.path(), &key).unwrap();
+    assert_eq!(both.names(), ["mirror", "pull-pub"]);
+    assert!(both.invalid.is_empty());
+    let error = choose_registry_in(&both, None).unwrap_err();
+    assert_eq!(error.code(), "registry_choice_required");
+    assert!(error.to_string().contains("mirror, pull-pub"), "{error}");
+    assert_eq!(choose_registry_in(&both, Some("mirror")).unwrap(), "mirror");
+    assert_eq!(
+        choose_registry_in(&both, Some("../x")).unwrap_err().code(),
+        "registry_name_invalid"
+    );
+
+    assert!(remove_registry_pin(root.path(), "mirror").unwrap());
+    let one = list_registry_pins_under(root.path(), &key).unwrap();
+    assert_eq!(choose_registry_in(&one, None).unwrap(), "pull-pub");
+
+    // A record that does not verify, or a file that is not a pin, is listed
+    // as invalid and stops an unnamed choice.
+    let dir = registry_pins_dir(root.path());
+    std::fs::write(dir.join("notes.txt"), "x").unwrap();
+    std::fs::write(dir.join("forged.yaml"), "schema: x").unwrap();
+    let mixed = list_registry_pins_under(root.path(), &key).unwrap();
+    assert_eq!(mixed.pins.len(), 1);
+    let invalid: Vec<(&str, &str)> = mixed
+        .invalid
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.error.code()))
+        .collect();
+    assert_eq!(
+        invalid,
+        [
+            ("forged", "registry_pin_invalid"),
+            ("notes.txt", "registry_name_invalid")
+        ]
+    );
+    let error = choose_registry_in(&mixed, None).unwrap_err();
+    assert_eq!(error.code(), "registry_choice_required");
 }
 
 #[test]
@@ -283,4 +345,90 @@ fn racing_indexes_on_one_registry_lose_no_update() {
         stored.contains(&digest(8)) && stored.contains("\"sequence\":8"),
         "{stored}"
     );
+}
+
+fn node_identity(root: &Path) -> ryeos_node_runtime::identity::NodeIdentity {
+    std::fs::create_dir_all(root.join(".ryeos/node/identity")).unwrap();
+    ryeos_node_runtime::identity::NodeIdentity::create(
+        &root.join(".ryeos/node/identity/private_key.pem"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_registry_pin_operation_writes_a_record_the_pull_reads_and_unpin_removes_it() {
+    let root = app_root();
+    let identity = node_identity(root.path());
+    let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(root.path()),
+    )
+    .unwrap();
+    let receipt = apply_registry_pin(ryeos_node::offline_operation::RegistryPinWrite {
+        app_root: root.path(),
+        state_lock: &lock,
+        node: &identity,
+        name: "pull-pub",
+        url: "http://127.0.0.1:7461",
+        node_fingerprint: &format!("fp:{}", fingerprint()),
+    })
+    .unwrap();
+    assert_eq!(receipt["registry"], "pull-pub");
+    assert_eq!(receipt["node_fingerprint"], fingerprint());
+    // The test volume holds the node's private key only, so the record is
+    // verified under that identity's key directly.
+    let pin = load_registry_pin_under(root.path(), "pull-pub", identity.verifying_key()).unwrap();
+    assert_eq!(pin.url, "http://127.0.0.1:7461");
+    assert_eq!(pin.node_fingerprint, fingerprint());
+
+    let unpin = |name: &str| {
+        apply_registry_unpin(ryeos_node::offline_operation::RegistryUnpin {
+            app_root: root.path(),
+            state_lock: &lock,
+            name,
+        })
+        .unwrap()
+    };
+    assert_eq!(unpin("pull-pub")["removed"], true);
+    assert_eq!(
+        load_registry_pin_under(root.path(), "pull-pub", identity.verifying_key())
+            .unwrap_err()
+            .code(),
+        "registry_not_pinned"
+    );
+    // A repeated removal converges: nothing to remove, no error.
+    assert_eq!(unpin("pull-pub")["removed"], false);
+}
+
+#[test]
+fn the_registry_operations_refuse_a_traversal_name_before_any_path() {
+    use ryeos_node::offline_operation::handlers::{RegistryPinArguments, RegistryUnpinArguments};
+    for name in [
+        "../x",
+        ".hidden",
+        "a/b",
+        "",
+        &"a".repeat(MAX_REGISTRY_NAME_BYTES + 1),
+    ] {
+        let pin = RegistryPinArguments {
+            name: name.to_owned(),
+            url: "http://127.0.0.1:7461".to_owned(),
+            node_fingerprint: fingerprint(),
+        };
+        assert!(pin.validate().is_err(), "{name:?}");
+        let unpin = RegistryUnpinArguments {
+            name: name.to_owned(),
+        };
+        assert!(unpin.validate().is_err(), "{name:?}");
+        assert_eq!(
+            validate_registry_name(name),
+            Err(RegistryError::NameInvalid),
+            "{name:?}"
+        );
+    }
+    let bad_key = RegistryPinArguments {
+        name: "pull-pub".to_owned(),
+        url: "http://127.0.0.1:7461".to_owned(),
+        node_fingerprint: "fp:abc".to_owned(),
+    };
+    assert!(bad_key.validate().is_err());
 }

@@ -13,18 +13,23 @@ source "$root/scripts/lib/ryeos-terminal.sh"
 ryeos_term_init
 
 usage() {
-    ryeos_term_fail "usage: $0 --version X.Y.Z --archive PATH [--checksum PATH]"
+    ryeos_term_fail "usage: $0 --version X.Y.Z --archive PATH [--checksum PATH] [--rehearsal]"
     exit 2
 }
 
 version=""
 archive=""
 checksum=""
+# A rehearsal archive is signed by the development publisher and only by it;
+# its name is the rehearsal name. Without the flag only the official publisher
+# passes.
+rehearsal=0
 while (($#)); do
     case "$1" in
         --version) version="${2:-}"; shift 2 ;;
         --archive) archive="${2:-}"; shift 2 ;;
         --checksum) checksum="${2:-}"; shift 2 ;;
+        --rehearsal) rehearsal=1; shift ;;
         *) usage ;;
     esac
 done
@@ -35,8 +40,12 @@ done
 }
 [[ -f "$archive" ]] || { ryeos_term_fail "archive missing: $archive"; exit 2; }
 
-archive_name="ryeos-bundles-${version}-x86_64.tar.gz"
-archive_root="${archive_name%.tar.gz}"
+archive_root="ryeos-bundles-${version}-x86_64"
+if ((rehearsal)); then
+    archive_name="${archive_root}.rehearsal.tar.gz"
+else
+    archive_name="${archive_root}.tar.gz"
+fi
 ryeos_term_begin VERIFY "bundle artifact"
 [[ "$(basename "$archive")" == "$archive_name" ]] || {
     ryeos_term_fail "expected archive name $archive_name"
@@ -142,15 +151,15 @@ private_key_markers="$(
     exit 2
 }
 
-grep -qx "$archive_root/.ai/PUBLISHER_TRUST.toml" "$entries" || {
+grep -qx "$archive_root/.ryeos/PUBLISHER_TRUST.toml" "$entries" || {
     ryeos_term_fail "source-root publisher metadata missing"
     exit 2
 }
 # shellcheck source=scripts/pkg/bundle-sets.sh
 source "$root/scripts/pkg/bundle-sets.sh"
 while IFS= read -r bundle; do
-    grep -qx "$archive_root/$bundle/.ai/" "$entries" || {
-        ryeos_term_fail "$bundle/.ai missing"
+    grep -qx "$archive_root/$bundle/.ryeos/" "$entries" || {
+        ryeos_term_fail "$bundle/.ryeos missing"
         exit 2
     }
     grep -qx "$archive_root/$bundle/PUBLISHER_TRUST.toml" "$entries" || {
@@ -159,11 +168,11 @@ while IFS= read -r bundle; do
     }
 done < <(ryeos_release_archive_bundle_names)
 
-ryeos_validate_node_init_root "$stage/.ai/node/init" || {
+ryeos_validate_node_init_root "$stage/.ryeos/node/init" || {
     ryeos_term_fail "source-root node init namespace is not closed"
     exit 2
 }
-node_init_profile_prefix="$archive_root/.ai/node/init/profiles/"
+node_init_profile_prefix="$archive_root/.ryeos/node/init/profiles/"
 expected_node_init_profiles="$(ryeos_node_init_profile_file_names | sort)"
 actual_node_init_profiles="$(awk -v prefix="$node_init_profile_prefix" '
     index($0, prefix) == 1 {
@@ -179,18 +188,30 @@ actual_node_init_profiles="$(awk -v prefix="$node_init_profile_prefix" '
 }
 while IFS= read -r node_init_profile_name; do
     ryeos_validate_node_init_profile \
-        "$node_init_profile_name" "$stage/.ai/node/init/profiles/$node_init_profile_name.yaml" || {
+        "$node_init_profile_name" "$stage/.ryeos/node/init/profiles/$node_init_profile_name.yaml" || {
         ryeos_term_fail "node init-profile contract is invalid: $node_init_profile_name"
         exit 2
     }
 done < <(ryeos_node_init_profile_names)
 
 official_fp="$("$root/scripts/release/official-publisher-fingerprint.sh")"
-trust_doc="$(tar -xOzf "$archive" "$archive_root/.ai/PUBLISHER_TRUST.toml")"
+expected_fp="$official_fp"
+expected_owner=ryeos-official
+if ((rehearsal)); then
+    dev_trust="$root/.dev-keys/PUBLISHER_DEV_TRUST.toml"
+    expected_fp="$(sed -n 's/^[[:space:]]*fingerprint[[:space:]]*=[[:space:]]*"\([0-9A-Fa-f]\{64\}\)"[[:space:]]*$/\1/p' "$dev_trust")"
+    expected_fp="${expected_fp,,}"
+    expected_owner="$(sed -n 's/^[[:space:]]*owner[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p' "$dev_trust")"
+    [[ -n "$expected_fp" && "$expected_fp" != "$official_fp" && "$expected_owner" != ryeos-official ]] || {
+        ryeos_term_fail "a rehearsal never accepts the official publisher"
+        exit 2
+    }
+fi
+trust_doc="$(tar -xOzf "$archive" "$archive_root/.ryeos/PUBLISHER_TRUST.toml")"
 artifact_fp="$(printf '%s\n' "$trust_doc" | sed -n 's/^[[:space:]]*fingerprint[[:space:]]*=[[:space:]]*"\([0-9A-Fa-f]\{64\}\)"[[:space:]]*$/\1/p')"
 artifact_owner="$(printf '%s\n' "$trust_doc" | sed -n 's/^[[:space:]]*owner[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p')"
-[[ "${artifact_fp,,}" == "$official_fp" && "$artifact_owner" == ryeos-official ]] || {
-    ryeos_term_fail "official publisher metadata mismatch"
+[[ "${artifact_fp,,}" == "$expected_fp" && "$artifact_owner" == "$expected_owner" ]] || {
+    ryeos_term_fail "publisher metadata mismatch: the archive is not signed by the publisher this check accepts"
     exit 2
 }
 

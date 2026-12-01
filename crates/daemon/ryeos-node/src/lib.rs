@@ -26,6 +26,7 @@ pub mod operator_layout;
 pub mod project_registry;
 pub mod provider_env;
 mod signed_chain;
+pub mod signer_grants;
 pub mod start;
 pub mod status;
 pub mod stop;
@@ -59,7 +60,8 @@ pub use lifecycle_wire::{
 };
 pub use metadata::DaemonMetadata;
 pub use model_setup::{
-    PersistModelRouteOptions, PersistModelRouteReport, persist_default_model_route,
+    DEFAULT_MODEL_TIER, ManagedTierRoute, PersistModelRouteOptions, PersistModelRouteReport,
+    persist_default_model_route,
 };
 pub use start::{LifecycleStartLock, StartEndpointConfiguration, StartReport};
 pub use status::{LifecycleStatus, StaleDiagnostics, is_ready};

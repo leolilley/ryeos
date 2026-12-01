@@ -114,106 +114,24 @@ pub enum ChildLinkInsertOutcome {
     AlreadyPresent,
 }
 
-/// The slice of a session's spend total reserved for one child, written with
-/// the child's link. `session_key` is the session chain root, so every session
-/// in a chain draws against one total. `usd_nanos` is the accounting money
-/// representation (non-negative integer nanos).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChildSpendDraw {
-    pub usd_nanos: i64,
-    pub session_key: String,
-}
-
-/// The spend columns of one child link, as recorded.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChildLinkSpend {
-    pub draw: Option<ChildSpendDraw>,
-    pub released_usd_nanos: Option<i64>,
-    pub settled_at_ms: Option<i64>,
-}
-
 /// The account limit for a child: the smallest of what the child asked for,
-/// the node's cap, and the draw reserved for it on its link. The draw is the
-/// enforcement of the session total; the child's own account caps its real
-/// spend at this value.
-pub fn child_account_limit(child_request: i64, node_cap: i64, draw: i64) -> i64 {
-    child_request.min(node_cap).min(draw)
+/// the node's cap, and the hold its session budget reserves for it. The hold
+/// enforces the session total; the child's own account caps its real spend at
+/// this value.
+pub fn child_account_limit(child_request: i64, node_cap: i64, hold: i64) -> i64 {
+    child_request.min(node_cap).min(hold)
 }
 
 /// What a settlement releases back to the session. Only a complete usage
-/// status releases the unspent part of the draw (`draw - final_cost`, never
+/// status releases the unspent part of the hold (`hold - final_cost`, never
 /// negative); a partial or unavailable settlement releases nothing, so the
-/// live draw and the released amount stay separate facts.
-pub fn settlement_release_usd_nanos(draw: i64, final_cost: i64, usage_complete: bool) -> i64 {
+/// live hold and the released amount stay separate facts.
+pub fn settlement_release_usd_nanos(hold: i64, final_cost: i64, usage_complete: bool) -> i64 {
     if usage_complete {
-        draw.saturating_sub(final_cost).clamp(0, draw.max(0))
+        hold.saturating_sub(final_cost).clamp(0, hold.max(0))
     } else {
         0
     }
-}
-
-/// One spend-bearing link row, as the integrity check reads it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChildLinkSpendRow {
-    pub child_thread_id: String,
-    pub draw: Option<i64>,
-    pub released: Option<i64>,
-    pub settled_at_ms: Option<i64>,
-    pub session_key: Option<String>,
-}
-
-/// Integrity findings over the link table's spend columns. Used by
-/// `ryeos node doctor` once it can read the runtime store. The table CHECKs
-/// make these states unreachable through the writers; the check finds a store
-/// written around them.
-///
-/// Covered: a release above its draw, a release without a settlement time, a
-/// release without a draw, a settled draw without a release, a draw without a
-/// session key, a negative amount, and a per-session sum of unreleased draws that overflows.
-///
-/// Not covered here, because each needs data the link table does not hold: a
-/// session whose unreleased draws exceed its grant total needs the grant
-/// total (the grant is not stored), and a settled child whose account still
-/// has unsettled spend needs the accounting join. Both are supplied by the
-/// spend unit that writes draws.
-pub fn child_link_spend_findings(rows: &[ChildLinkSpendRow]) -> Vec<String> {
-    let mut findings = Vec::new();
-    let mut sums: BTreeMap<&str, Option<i64>> = BTreeMap::new();
-    for row in rows {
-        let id = &row.child_thread_id;
-        if row.draw.is_some_and(|d| d < 0) || row.released.is_some_and(|r| r < 0) {
-            findings.push(format!("{id}: negative spend amount"));
-        }
-        if row.draw.is_some() && row.session_key.is_none() {
-            findings.push(format!("{id}: draw without a session key"));
-        }
-        if let Some(released) = row.released {
-            match row.draw {
-                None => findings.push(format!("{id}: release without a draw")),
-                Some(draw) if released > draw => {
-                    findings.push(format!("{id}: release {released} exceeds draw {draw}"));
-                }
-                Some(_) => {}
-            }
-            if row.settled_at_ms.is_none() {
-                findings.push(format!("{id}: release without a settlement time"));
-            }
-        }
-        if row.draw.is_some() && row.settled_at_ms.is_some() && row.released.is_none() {
-            findings.push(format!("{id}: settled draw without a release"));
-        }
-        if let (Some(draw), Some(key)) = (row.draw, row.session_key.as_deref()) {
-            let unreleased = draw.saturating_sub(row.released.unwrap_or(0).min(draw));
-            let entry = sums.entry(key).or_insert(Some(0));
-            *entry = entry.and_then(|sum| sum.checked_add(unreleased));
-        }
-    }
-    for (key, sum) in sums {
-        if sum.is_none() {
-            findings.push(format!("session {key}: unreleased draws overflow"));
-        }
-    }
-    findings
 }
 
 /// Durable stop behavior coupled to a child-link write.
@@ -1469,6 +1387,11 @@ pub struct RuntimeActionIntent {
     /// RuntimeActionIntent is the sole durable owner: do not add a parallel
     /// workspace-lease table or a second child-operation ledger.
     pub workspace_operation: Option<RuntimeWorkspaceOperation>,
+    /// Why this detached reservation's child could not be born, set once by
+    /// startup reconcile: a closed outcome code (for example
+    /// `resume_project_not_admitted`). The reservation is kept, because it is
+    /// the operation's one-child authority; this says it will never be born.
+    pub birth_refusal: Option<String>,
 }
 
 /// Read-only projection of one retained workload-client dispatch. The
@@ -1652,6 +1575,7 @@ fn decode_runtime_action_intent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Run
                 )
             })?,
         workspace_operation,
+        birth_refusal: row.get(21)?,
     })
 }
 
@@ -2433,7 +2357,9 @@ CREATE TABLE IF NOT EXISTS runtime_action_intent (
     workspace_input_snapshot_hash TEXT,
     workload_invocation TEXT,
     workspace_input_output_capture_hash TEXT,
+    birth_refusal TEXT,
     created_at_ms INTEGER NOT NULL,
+    CHECK (birth_refusal IS NULL OR mode = 'detached'),
     CHECK (
         mode IN ('detached', 'awaited_root')
         OR (
@@ -2611,25 +2537,11 @@ CREATE TABLE IF NOT EXISTS thread_child_link (
     relation TEXT NOT NULL,
     created_at_ms INTEGER NOT NULL,
     cancel_on_parent_end INTEGER NOT NULL DEFAULT 0 CHECK (cancel_on_parent_end IN (0, 1)),
-    spend_draw_usd_nanos INTEGER CHECK (spend_draw_usd_nanos IS NULL OR spend_draw_usd_nanos >= 0),
-    spend_released_usd_nanos INTEGER CHECK (spend_released_usd_nanos IS NULL OR spend_released_usd_nanos >= 0),
-    settled_at_ms INTEGER,
-    session_key TEXT,
-    CHECK (spend_draw_usd_nanos IS NULL OR session_key IS NOT NULL),
-    CHECK (spend_released_usd_nanos IS NULL
-           OR (spend_draw_usd_nanos IS NOT NULL
-               AND spend_released_usd_nanos <= spend_draw_usd_nanos
-               AND settled_at_ms IS NOT NULL)),
-    CHECK (spend_draw_usd_nanos IS NULL
-           OR settled_at_ms IS NULL
-           OR spend_released_usd_nanos IS NOT NULL)
+    settled_at_ms INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_thread_child_link_parent
     ON thread_child_link(parent_thread_id);
-
-CREATE INDEX IF NOT EXISTS idx_thread_child_link_session
-    ON thread_child_link(session_key);
 
 CREATE TABLE IF NOT EXISTS launch_window (
     child_chain_root_id TEXT PRIMARY KEY,
@@ -3041,7 +2953,40 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // and step), a versioned typed JSON document written once, redacted and
 // bounded. A pre-148 store has no such column, so it is a predecessor and is
 // reset without decoding: `--schema-cut-from 147 --schema-cut-to 148`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 148;
+//
+// Epoch 149: stored `launch_metadata` is launch-metadata schema 42, which adds
+// the required-nullable `live_root_identity` to the resume context (the
+// device, inode and boot of the live project directory as the launch admitted
+// it; present exactly for a live-project run) and the required admitted
+// policy generation (the node policy generation digest the launch was admitted
+// under), so an epoch-148 store holds launch rows without them, which the
+// strict launch decode refuses. The same
+// cut gives `runtime_action_intent` the `birth_refusal` column, written once
+// by startup reconcile when a detached child cannot be born. The same cut
+// carries directive delegation: a directive whose signed header declares
+// `delegates` records each settled delegate as the harness-input kind
+// `delegate_done_turn_<t>_seq_<n>` (origin `delegate`), which a resumed run
+// replays exactly once from the chain's record; no column changes for it. An
+// epoch-148 store is a predecessor and is reset without decoding:
+// `--schema-cut-from 148 --schema-cut-to 149`.
+//
+// Epoch 150: the project control directory is `.ryeos`. Stored
+// rows hold absolute paths under `<app_root>/.ryeos`, and the stored launch
+// authority (`ExecutionProjectAuthority`, embedded in the admitted launch
+// capsule, now schema 42, the thread snapshot, now schema 14, and the worker
+// session restore, now schema 2) denies `.ryeos` control paths only. An
+// epoch-149 store holds paths and authorities under the superseded control
+// directory, so it is a predecessor and is reset without decoding:
+// `--schema-cut-from 149 --schema-cut-to 150`.
+//
+// Epoch 151 takes the session spend draw off `thread_child_link`: the
+// `spend_draw_usd_nanos`, `spend_released_usd_nanos` and `session_key`
+// columns, their CHECKs and the session index go, and the link keeps
+// `settled_at_ms` alone, settled by the child's terminal path or reconcile. No
+// writer ever stored a draw on a link, so nothing is lost, and no session
+// spend is recorded per link. An epoch-150 store is a predecessor and is reset
+// without decoding: `--schema-cut-from 150 --schema-cut-to 151`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 151;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
@@ -5713,6 +5658,12 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                         not_null: false,
                     },
                     sqlite_schema::ColumnSpec {
+                        name: "birth_refusal",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
                         name: "created_at_ms",
                         col_type: "INTEGER",
                         pk: false,
@@ -6127,26 +6078,8 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                         not_null: true,
                     },
                     sqlite_schema::ColumnSpec {
-                        name: "spend_draw_usd_nanos",
-                        col_type: "INTEGER",
-                        pk: false,
-                        not_null: false,
-                    },
-                    sqlite_schema::ColumnSpec {
-                        name: "spend_released_usd_nanos",
-                        col_type: "INTEGER",
-                        pk: false,
-                        not_null: false,
-                    },
-                    sqlite_schema::ColumnSpec {
                         name: "settled_at_ms",
                         col_type: "INTEGER",
-                        pk: false,
-                        not_null: false,
-                    },
-                    sqlite_schema::ColumnSpec {
-                        name: "session_key",
-                        col_type: "TEXT",
                         pk: false,
                         not_null: false,
                     },
@@ -7172,12 +7105,6 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                 name: "idx_thread_child_link_parent",
                 table: "thread_child_link",
                 columns: &["parent_thread_id"],
-                unique: false,
-            },
-            sqlite_schema::IndexSpec {
-                name: "idx_thread_child_link_session",
-                table: "thread_child_link",
-                columns: &["session_key"],
                 unique: false,
             },
             sqlite_schema::IndexSpec {
@@ -9459,6 +9386,15 @@ fn validate_runtime_action_intent_record(intent: &RuntimeActionIntent) -> Result
     }
     if let Some(authority) = &intent.child_project_authority {
         authority.validate()?;
+    }
+    if let Some(code) = &intent.birth_refusal {
+        validate_bounded_runtime_text("runtime action birth refusal", code, 256)?;
+        if !matches!(intent.mode, RuntimeActionMode::Detached) {
+            bail!(
+                "runtime action `{}` carries a birth refusal outside a detached reservation",
+                intent.operation_id
+            );
+        }
     }
     if let Some(operation) = &intent.workspace_operation {
         if !workspace_operation_admitted_in_mode(&intent.mode, operation.access) {
@@ -17781,7 +17717,8 @@ impl RuntimeDb {
                     workspace_worker_instance_id, workspace_worker_boot_epoch,
                     workspace_worker_boot_identity_hash,
                     workspace_project_authority_digest, workspace_grant_digest,
-                    workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                    workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                FROM runtime_action_intent WHERE operation_id=?1",
                 params![operation_id],
                 decode_runtime_action_intent,
@@ -17925,7 +17862,8 @@ impl RuntimeDb {
                         workspace_worker_instance_id, workspace_worker_boot_epoch,
                         workspace_worker_boot_identity_hash,
                         workspace_project_authority_digest, workspace_grant_digest,
-                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                  FROM runtime_action_intent
                  WHERE operation_id=?1 AND mode IN ('detached', 'awaited_root')",
                     params![operation_id],
@@ -18023,6 +17961,29 @@ impl RuntimeDb {
         })
     }
 
+    /// Record, once, why a detached reservation's child cannot be born.
+    /// Compare-and-set from absent: the first refusal stands, and a second
+    /// call (even with the same code) changes nothing. Returns whether this
+    /// call wrote it. The reservation is kept.
+    pub fn set_runtime_action_birth_refusal(
+        &self,
+        operation_id: &str,
+        child_thread_id: &str,
+        code: &str,
+    ) -> Result<bool> {
+        validate_bounded_runtime_text("runtime action birth refusal", code, 256)?;
+        self.conn.with_sql(|conn| {
+            let updated = conn.execute(
+                "UPDATE runtime_action_intent
+                    SET birth_refusal=?3
+                  WHERE operation_id=?1 AND child_thread_id=?2
+                    AND mode='detached' AND birth_refusal IS NULL",
+                params![operation_id, child_thread_id, code],
+            )?;
+            Ok(updated == 1)
+        })
+    }
+
     pub fn get_runtime_action_intent(
         &self,
         operation_id: &str,
@@ -18038,7 +17999,8 @@ impl RuntimeDb {
                         workspace_worker_instance_id, workspace_worker_boot_epoch,
                         workspace_worker_boot_identity_hash,
                         workspace_project_authority_digest, workspace_grant_digest,
-                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                    FROM runtime_action_intent WHERE operation_id=?1",
                     params![operation_id],
                     decode_runtime_action_intent,
@@ -18098,7 +18060,8 @@ impl RuntimeDb {
                         workspace_worker_instance_id, workspace_worker_boot_epoch,
                         workspace_worker_boot_identity_hash,
                         workspace_project_authority_digest, workspace_grant_digest,
-                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                    FROM runtime_action_intent WHERE child_thread_id=?1",
                     params![child_thread_id],
                     decode_runtime_action_intent,
@@ -18122,7 +18085,8 @@ impl RuntimeDb {
                     workspace_worker_instance_id, workspace_worker_boot_epoch,
                     workspace_worker_boot_identity_hash,
                     workspace_project_authority_digest, workspace_grant_digest,
-                    workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                    workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                FROM runtime_action_intent ORDER BY created_at_ms, operation_id",
             )?;
             let intents = statement
@@ -23603,7 +23567,6 @@ impl RuntimeDb {
             relation,
             stop_policy,
             false,
-            None,
         )
     }
 
@@ -23613,13 +23576,6 @@ impl RuntimeDb {
     /// recovery paths replay the link without stating it (`false`) and leave
     /// the recorded value; the spawn that owns the flag replays it as `true`,
     /// which sets it on a link a recovery path happened to record first.
-    ///
-    /// `spend_draw`, when given, is written in the same statement, before the
-    /// child's account exists. A replay never changes a recorded draw: the
-    /// same draw is accepted, a different one is refused, and a replay that
-    /// states none keeps what is recorded. A draw stated on a replay of a link
-    /// that has none is refused rather than added, so a draw exists from the
-    /// link's birth or not at all.
     pub fn record_child_link_with_options(
         &self,
         parent_thread_id: &str,
@@ -23627,15 +23583,13 @@ impl RuntimeDb {
         relation: &str,
         stop_policy: ChildLinkStopPolicy,
         cancel_on_parent_end: bool,
-        spend_draw: Option<&ChildSpendDraw>,
     ) -> Result<(ChildLinkInsertOutcome, Option<StopIntent>)> {
         self.conn.with_sql(|conn| {
             let tx = conn.unchecked_transaction()?;
             let inserted = tx.execute(
                 "INSERT INTO thread_child_link
-                    (child_thread_id, parent_thread_id, relation, created_at_ms, cancel_on_parent_end,
-                     spend_draw_usd_nanos, session_key)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                    (child_thread_id, parent_thread_id, relation, created_at_ms, cancel_on_parent_end)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(child_thread_id) DO NOTHING",
                 params![
                     child_thread_id,
@@ -23643,8 +23597,6 @@ impl RuntimeDb {
                     relation,
                     lillux::time::timestamp_millis(),
                     cancel_on_parent_end,
-                    spend_draw.map(|draw| draw.usd_nanos),
-                    spend_draw.map(|draw| draw.session_key.as_str())
                 ],
             )?;
             let outcome = if inserted == 1 {
@@ -23652,8 +23604,7 @@ impl RuntimeDb {
             } else {
                 let existing = tx
                     .query_row(
-                    "SELECT parent_thread_id, relation, cancel_on_parent_end,
-                            spend_draw_usd_nanos, session_key
+                    "SELECT parent_thread_id, relation, cancel_on_parent_end
                        FROM thread_child_link
                  WHERE child_thread_id = ?1",
                     params![child_thread_id],
@@ -23662,8 +23613,6 @@ impl RuntimeDb {
                             row.get::<_, String>(0)?,
                             row.get::<_, String>(1)?,
                             row.get::<_, bool>(2)?,
-                            row.get::<_, Option<i64>>(3)?,
-                            row.get::<_, Option<String>>(4)?,
                         ))
                     },
                 )
@@ -23679,19 +23628,6 @@ impl RuntimeDb {
                         existing.0,
                         existing.1
                     );
-                }
-                if let Some(draw) = spend_draw {
-                    let same = existing.3 == Some(draw.usd_nanos)
-                        && existing.4.as_deref() == Some(draw.session_key.as_str());
-                    if !same {
-                        bail!(
-                            "child {child_thread_id} link already records spend draw {:?} for session {:?}; refusing replay with draw {} for session {}",
-                            existing.3,
-                            existing.4,
-                            draw.usd_nanos,
-                            draw.session_key
-                        );
-                    }
                 }
                 if cancel_on_parent_end && !existing.2 {
                     tx.execute(
@@ -23773,141 +23709,15 @@ impl RuntimeDb {
         })
     }
 
-    /// The spend columns of the child's link, or `None` when no link has been
-    /// recorded.
-    pub fn child_link_spend(&self, child_thread_id: &str) -> Result<Option<ChildLinkSpend>> {
-        self.conn.with_sql(|conn| {
-            conn.query_row(
-                "SELECT spend_draw_usd_nanos, session_key, spend_released_usd_nanos, settled_at_ms
-                   FROM thread_child_link WHERE child_thread_id=?1",
-                params![child_thread_id],
-                |row| {
-                    let draw: Option<i64> = row.get(0)?;
-                    let session_key: Option<String> = row.get(1)?;
-                    Ok(ChildLinkSpend {
-                        draw: match (draw, session_key) {
-                            (Some(usd_nanos), Some(session_key)) => Some(ChildSpendDraw {
-                                usd_nanos,
-                                session_key,
-                            }),
-                            _ => None,
-                        },
-                        released_usd_nanos: row.get(2)?,
-                        settled_at_ms: row.get(3)?,
-                    })
-                },
-            )
-            .optional()
-            .map_err(Into::into)
-        })
-    }
-
-    /// The draw recorded on the child's link, if any.
-    pub fn child_link_spend_draw(&self, child_thread_id: &str) -> Result<Option<ChildSpendDraw>> {
-        Ok(self
-            .child_link_spend(child_thread_id)?
-            .and_then(|spend| spend.draw))
-    }
-
-    /// The sum over the session of `draw - released` for every link carrying a
-    /// draw (an unreleased draw counts in full). Overflow is refused, never
-    /// wrapped or saturated.
-    pub fn session_unreleased_draw_total(&self, session_key: &str) -> Result<i64> {
-        self.conn.with_sql(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT spend_draw_usd_nanos - COALESCE(spend_released_usd_nanos, 0)
-                   FROM thread_child_link
-                  WHERE session_key = ?1 AND spend_draw_usd_nanos IS NOT NULL",
-            )?;
-            let rows = stmt.query_map(params![session_key], |row| row.get::<_, i64>(0))?;
-            let mut total: i64 = 0;
-            for row in rows {
-                total = total.checked_add(row?).ok_or_else(|| {
-                    anyhow::anyhow!("unreleased spend draws for session {session_key} overflow")
-                })?;
-            }
-            Ok(total)
-        })
-    }
-
-    /// The number of live detached children of the session: dispatch links
-    /// flagged to be cancelled with their parent that have not settled.
-    pub fn session_live_count(&self, session_key: &str) -> Result<u64> {
-        self.conn.with_sql(|conn| {
-            let count: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM thread_child_link
-                  WHERE session_key = ?1 AND relation = 'dispatch'
-                    AND cancel_on_parent_end = 1 AND settled_at_ms IS NULL",
-                params![session_key],
-                |row| row.get(0),
-            )?;
-            Ok(count as u64)
-        })
-    }
-
-    /// Settle the child's link: record `released_usd_nanos` and the settlement
-    /// time in one statement, only when the link carries a draw and is not
-    /// already settled. Returns whether this call settled it. A release above
-    /// the draw is refused. Called only after the child's accounting
-    /// settlement is durable, with the amount derived from the accounting
-    /// record (see [`settlement_release_usd_nanos`]).
-    pub fn release_child_link_draw(
-        &self,
-        child_thread_id: &str,
-        released_usd_nanos: i64,
-        settled_at_ms: i64,
-    ) -> Result<bool> {
-        self.conn.with_sql(|conn| {
-            let draw: Option<Option<i64>> = conn
-                .query_row(
-                    "SELECT spend_draw_usd_nanos FROM thread_child_link WHERE child_thread_id=?1",
-                    params![child_thread_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let draw = draw
-                .ok_or_else(|| anyhow::anyhow!("no child link for {child_thread_id}"))?
-                .ok_or_else(|| anyhow::anyhow!("child link {child_thread_id} carries no spend draw"))?;
-            if released_usd_nanos < 0 || released_usd_nanos > draw {
-                bail!(
-                    "release {released_usd_nanos} for child {child_thread_id} is outside its draw {draw}"
-                );
-            }
-            let updated = conn.execute(
-                "UPDATE thread_child_link
-                    SET spend_released_usd_nanos = ?2, settled_at_ms = ?3
-                  WHERE child_thread_id = ?1 AND settled_at_ms IS NULL",
-                params![child_thread_id, released_usd_nanos, settled_at_ms],
-            )?;
-            Ok(updated == 1)
-        })
-    }
-
-    /// Settle a link that carries no spend draw: record `settled_at_ms` only
-    /// when the link is not already settled. Returns whether this call settled
-    /// it. A link with a draw is refused: it settles through
-    /// [`Self::release_child_link_draw`], after its accounting settlement, and
-    /// must never be settled without its release. An absent link is `Ok(false)`.
+    /// Settle the child's link: record `settled_at_ms` when the link is not
+    /// already settled. Returns whether this call settled it; an absent or
+    /// already settled link is `Ok(false)`. A child's spend is settled in the
+    /// accounting ledger, never on its link.
     pub fn settle_child_link(&self, child_thread_id: &str, settled_at_ms: i64) -> Result<bool> {
         self.conn.with_sql(|conn| {
-            let draw: Option<Option<i64>> = conn
-                .query_row(
-                    "SELECT spend_draw_usd_nanos FROM thread_child_link WHERE child_thread_id=?1",
-                    params![child_thread_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            match draw {
-                None => return Ok(false),
-                Some(Some(_)) => bail!(
-                    "child link {child_thread_id} carries a spend draw; it settles only by releasing it"
-                ),
-                Some(None) => {}
-            }
             let updated = conn.execute(
                 "UPDATE thread_child_link SET settled_at_ms = ?2
-                  WHERE child_thread_id = ?1 AND settled_at_ms IS NULL
-                    AND spend_draw_usd_nanos IS NULL",
+                  WHERE child_thread_id = ?1 AND settled_at_ms IS NULL",
                 params![child_thread_id, settled_at_ms],
             )?;
             Ok(updated == 1)
@@ -23927,30 +23737,6 @@ impl RuntimeDb {
             )?;
             let rows =
                 stmt.query_map(params![after, limit as i64], |row| row.get::<_, String>(0))?;
-            rows.collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(Into::into)
-        })
-    }
-
-    /// Every spend-bearing or settled link row, for [`child_link_spend_findings`].
-    pub fn child_link_spend_rows(&self) -> Result<Vec<ChildLinkSpendRow>> {
-        self.conn.with_sql(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT child_thread_id, spend_draw_usd_nanos, spend_released_usd_nanos,
-                        settled_at_ms, session_key
-                   FROM thread_child_link
-                  WHERE spend_draw_usd_nanos IS NOT NULL OR spend_released_usd_nanos IS NOT NULL
-                     OR settled_at_ms IS NOT NULL OR session_key IS NOT NULL",
-            )?;
-            let rows = stmt.query_map([], |row| {
-                Ok(ChildLinkSpendRow {
-                    child_thread_id: row.get(0)?,
-                    draw: row.get(1)?,
-                    released: row.get(2)?,
-                    settled_at_ms: row.get(3)?,
-                    session_key: row.get(4)?,
-                })
-            })?;
             rows.collect::<std::result::Result<Vec<_>, _>>()
                 .map_err(Into::into)
         })
@@ -25013,6 +24799,58 @@ impl RuntimeDb {
         })
     }
 
+    /// Release a finished member whose refusal ends its whole window, and halt
+    /// that window in the same step: every member of the released row's window
+    /// still awaiting admission is tombstoned, the released row is deleted, and
+    /// only then does global admission run. Admission skips tombstoned rows,
+    /// so nothing from the halted window is admitted now or after a restart,
+    /// while queued members of other windows are admitted as usual. Empty for a
+    /// chain that holds no window row.
+    pub fn launch_window_release_halting(
+        &self,
+        child_chain_root_id: &str,
+        global_live_limit: Option<u32>,
+        now_ms: i64,
+    ) -> Result<LaunchWindowHalt> {
+        self.conn.with_mutable_sql(|conn| {
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Deferred)?;
+            let window_key: Option<String> = tx
+                .query_row(
+                    "SELECT window_key FROM launch_window WHERE child_chain_root_id = ?1",
+                    params![child_chain_root_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(window_key) = window_key else {
+                return Ok(LaunchWindowHalt::default());
+            };
+            let cancelled = {
+                let mut stmt = tx.prepare(
+                    "SELECT child_chain_root_id FROM launch_window
+                      WHERE window_key = ?1 AND launched_at_ms IS NULL AND cancelled_at_ms IS NULL
+                      ORDER BY rowid ASC",
+                )?;
+                stmt.query_map(params![window_key], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            tx.execute(
+                "UPDATE launch_window SET cancelled_at_ms = ?2
+                  WHERE window_key = ?1 AND launched_at_ms IS NULL AND cancelled_at_ms IS NULL",
+                params![window_key, now_ms],
+            )?;
+            tx.execute(
+                "DELETE FROM launch_window WHERE child_chain_root_id = ?1",
+                params![child_chain_root_id],
+            )?;
+            let admitted = self.launch_window_admit_global(global_live_limit, now_ms)?;
+            tx.commit()?;
+            Ok(LaunchWindowHalt {
+                cancelled,
+                admitted,
+            })
+        })
+    }
+
     /// Remove exactly the requested members that are still queued. This is used
     /// by cancellation and intentionally does not admit replacements.
     pub fn launch_window_cancel_queued(
@@ -25171,6 +25009,16 @@ impl RuntimeDb {
             Ok(out)
         })
     }
+}
+
+/// The outcome of a halting launch-window release: the halted window's queued
+/// members that were tombstoned, and the members (of other windows) admitted
+/// into the freed capacity. The caller settles the first and launches the
+/// second.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchWindowHalt {
+    pub cancelled: Vec<String>,
+    pub admitted: Vec<String>,
 }
 
 const FOLLOW_WAITER_COLUMNS: &str = "follow_key, parent_thread_id, parent_chain_root_id, \
@@ -25466,7 +25314,7 @@ mod tests {
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
         );
-        let ledger = tmp.path().join(".ai/node/offline-reset-quota");
+        let ledger = tmp.path().join(".ryeos/node/offline-reset-quota");
         let record = fs::read_dir(&ledger)
             .unwrap()
             .next()
@@ -25480,7 +25328,7 @@ mod tests {
         let name = value["destinations"][1]["directory_name"].as_str().unwrap();
         let expected = tmp
             .path()
-            .join(".ai/node/offline-reset-inspections")
+            .join(".ryeos/node/offline-reset-inspections")
             .join(name);
         assert!(
             !expected.exists(),
@@ -25812,6 +25660,15 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: Some("native:storage-fixture".to_owned()),
             runtime_ref: Some("runtime:storage-fixture".to_owned()),
+            live_root_identity: matches!(
+                &project_authority,
+                ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+            )
+            .then(|| lillux::DirectoryIdentity {
+                boot_id: None,
+                dev: 1,
+                ino: 1,
+            }),
         };
         let runtime_key = lillux::crypto::SigningKey::from_bytes(&[21; 32]);
         let runtime_document =
@@ -31108,7 +30965,7 @@ mod tests {
                 "access": "read_write",
                 "authorized_write_namespaces": ["project"],
                 "confinement": {
-                    "denied_control_paths": [".ai"],
+                    "denied_control_paths": [".ryeos"],
                     "symlink_policy": "descriptor_rooted_no_escape"
                 }
             }
@@ -31206,7 +31063,7 @@ mod tests {
                     "live_access": {
                         "access": "read_write",
                         "authorized_write_namespaces": ["project"],
-                        "denied_control_paths": [".ai"],
+                        "denied_control_paths": [".ryeos"],
                         "symlink_policy": "descriptor_rooted_no_escape"
                     }
                 }
@@ -31635,6 +31492,87 @@ mod tests {
         assert_eq!(
             RuntimeActionMode::parse(awaited.mode.as_str()).unwrap(),
             RuntimeActionMode::AwaitedRoot
+        );
+    }
+
+    #[test]
+    fn a_detached_birth_refusal_is_written_once_and_the_reservation_is_kept() {
+        let (_tmp, db) = fresh_db();
+        let operation_id = "5".repeat(64);
+        let request_hash = "6".repeat(64);
+        db.reserve_runtime_action_intent(
+            &operation_id,
+            "T-parent-chain",
+            "T-parent",
+            RuntimeActionMode::Detached,
+            &request_hash,
+            "T-detached-child",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            db.get_runtime_action_intent(&operation_id)
+                .unwrap()
+                .unwrap()
+                .birth_refusal,
+            None
+        );
+        // A different child identity does not match the reservation.
+        assert!(
+            !db.set_runtime_action_birth_refusal(
+                &operation_id,
+                "T-other-child",
+                "resume_project_not_admitted"
+            )
+            .unwrap()
+        );
+        assert!(
+            db.set_runtime_action_birth_refusal(
+                &operation_id,
+                "T-detached-child",
+                "resume_project_not_admitted"
+            )
+            .unwrap()
+        );
+        // The first refusal stands: a second write changes nothing.
+        assert!(
+            !db.set_runtime_action_birth_refusal(&operation_id, "T-detached-child", "another_code")
+                .unwrap()
+        );
+        let kept = db
+            .get_runtime_action_intent_by_child("T-detached-child")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            kept.birth_refusal.as_deref(),
+            Some("resume_project_not_admitted")
+        );
+        assert_eq!(kept.operation_id, operation_id);
+        // The report doctor reads lists the kept reservation with its code.
+        let refusals = crate::detached_birth_refusal_report::refusals_of(&[kept]);
+        assert_eq!(refusals.len(), 1);
+        assert_eq!(refusals[0].code, "resume_project_not_admitted");
+        assert_eq!(refusals[0].parent_thread_id, "T-parent");
+
+        // An inline reservation carries no birth refusal.
+        let inline_operation = "3".repeat(64);
+        db.reserve_runtime_action_intent(
+            &inline_operation,
+            "T-parent-chain",
+            "T-parent",
+            RuntimeActionMode::Inline,
+            &request_hash,
+            "T-inline-child",
+            None,
+        )
+        .unwrap();
+        assert!(
+            !db.set_runtime_action_birth_refusal(
+                &inline_operation,
+                "T-inline-child",
+                "resume_project_not_admitted"
+            )
+            .unwrap()
         );
     }
 
@@ -33908,7 +33846,6 @@ mod tests {
                 "dispatch",
                 ChildLinkStopPolicy::Always(StopIntent::Kill),
                 true,
-                None,
             )
             .unwrap();
         assert_eq!(stop, Some(StopIntent::Kill));
@@ -33925,7 +33862,6 @@ mod tests {
                 "dispatch",
                 ChildLinkStopPolicy::IfInserted(StopIntent::Cancel),
                 true,
-                None,
             )
             .unwrap();
         assert_eq!(stop, Some(StopIntent::Cancel));
@@ -33940,7 +33876,6 @@ mod tests {
             "dispatch",
             ChildLinkStopPolicy::IfInserted(StopIntent::Cancel),
             false,
-            None,
         )
         .unwrap();
         assert_eq!(
@@ -34079,7 +34014,6 @@ mod tests {
                 "dispatch",
                 ChildLinkStopPolicy::IfInserted(StopIntent::Cancel),
                 true,
-                None,
             )
             .expect_err("missing stop target must roll back the link and its flag");
         assert!(error.to_string().contains("thread_runtime row missing"));
@@ -34100,7 +34034,6 @@ mod tests {
                 "dispatch",
                 ChildLinkStopPolicy::None,
                 true,
-                None,
             )
             .unwrap()
             .0,
@@ -34129,7 +34062,6 @@ mod tests {
                 "dispatch",
                 ChildLinkStopPolicy::None,
                 true,
-                None,
             )
             .unwrap()
             .0,
@@ -34153,7 +34085,6 @@ mod tests {
                 "dispatch",
                 ChildLinkStopPolicy::None,
                 true,
-                None,
             )
             .unwrap()
             .0,
@@ -34170,24 +34101,15 @@ mod tests {
                 "dispatch",
                 ChildLinkStopPolicy::None,
                 true,
-                None,
             )
             .expect_err("a conflicting parent is still refused");
         assert!(error.to_string().contains("refusing conflicting"));
     }
 
-    fn draw(usd_nanos: i64, session_key: &str) -> ChildSpendDraw {
-        ChildSpendDraw {
-            usd_nanos,
-            session_key: session_key.to_owned(),
-        }
-    }
-
-    fn link_with_draw(
+    fn link(
         db: &RuntimeDb,
         parent: &str,
         child: &str,
-        spend: Option<&ChildSpendDraw>,
     ) -> Result<(ChildLinkInsertOutcome, Option<StopIntent>)> {
         db.record_child_link_with_options(
             parent,
@@ -34195,173 +34117,37 @@ mod tests {
             "dispatch",
             ChildLinkStopPolicy::None,
             true,
-            spend,
         )
     }
 
-    fn raw_insert(db: &RuntimeDb, child: &str, columns: &str, values: &str) -> Result<usize> {
-        db.conn.with_sql(|conn| {
-            conn.execute(
-                &format!(
-                    "INSERT INTO thread_child_link
-                        (child_thread_id, parent_thread_id, relation, created_at_ms, {columns})
-                     VALUES ('{child}', 'p', 'dispatch', 1, {values})"
-                ),
-                [],
-            )
-            .map_err(Into::into)
-        })
-    }
-
-    #[test]
-    fn link_spend_checks_refuse_each_violating_combination() {
-        let (_tmp, db) = fresh_db();
-        let cols = "spend_draw_usd_nanos, session_key, spend_released_usd_nanos, settled_at_ms";
-        // Valid shapes.
-        raw_insert(&db, "ok-draw", cols, "10, 's', NULL, NULL").unwrap();
-        raw_insert(&db, "ok-released", cols, "10, 's', 4, 99").unwrap();
-        raw_insert(&db, "ok-zero", cols, "10, 's', 0, 99").unwrap();
-        // Each violation is refused.
-        for (name, values) in [
-            ("negative-draw", "-1, 's', NULL, NULL"),
-            ("draw-no-key", "10, NULL, NULL, NULL"),
-            ("released-over-draw", "10, 's', 11, 99"),
-            ("released-no-settled", "10, 's', 4, NULL"),
-            ("released-no-draw", "NULL, NULL, 4, 99"),
-            ("negative-release", "10, 's', -1, 99"),
-            ("settled-draw-no-release", "10, 's', NULL, 99"),
-        ] {
-            raw_insert(&db, name, cols, values).expect_err(&format!("{name} must violate a CHECK"));
-        }
-        // A settled link with no release and no draw is a plain non-spend link.
-        raw_insert(&db, "plain-settled", "settled_at_ms", "5").unwrap();
-    }
-
-    #[test]
-    fn child_link_spend_draw_rolls_back_with_the_link() {
-        let (_tmp, db) = fresh_db();
-        let d = draw(50, "session-1");
-        let error = db
-            .record_child_link_with_options(
-                "parent",
-                "missing-child-runtime",
-                "dispatch",
-                ChildLinkStopPolicy::IfInserted(StopIntent::Cancel),
-                true,
-                Some(&d),
-            )
-            .expect_err("missing stop target must roll back the link and its draw");
-        assert!(error.to_string().contains("thread_runtime row missing"));
-        assert_eq!(db.child_link_spend("missing-child-runtime").unwrap(), None);
-        assert_eq!(db.session_unreleased_draw_total("session-1").unwrap(), 0);
-    }
-
-    #[test]
-    fn child_link_spend_draw_replay_discipline() {
-        let (_tmp, db) = fresh_db();
-        let d = draw(50, "session-1");
-        assert_eq!(
-            link_with_draw(&db, "parent", "child", Some(&d)).unwrap().0,
-            ChildLinkInsertOutcome::Inserted
-        );
-        assert_eq!(db.child_link_spend_draw("child").unwrap(), Some(d.clone()));
-        // Equal replay is accepted; a replay stating none keeps the draw.
-        assert_eq!(
-            link_with_draw(&db, "parent", "child", Some(&d)).unwrap().0,
-            ChildLinkInsertOutcome::AlreadyPresent
-        );
-        assert_eq!(
-            link_with_draw(&db, "parent", "child", None).unwrap().0,
-            ChildLinkInsertOutcome::AlreadyPresent
-        );
-        db.record_child_link("parent", "child", "dispatch").unwrap();
-        assert_eq!(db.child_link_spend_draw("child").unwrap(), Some(d.clone()));
-        // A different amount or session is refused and changes nothing.
-        link_with_draw(&db, "parent", "child", Some(&draw(51, "session-1")))
-            .expect_err("different amount");
-        link_with_draw(&db, "parent", "child", Some(&draw(50, "session-2")))
-            .expect_err("different session");
-        assert_eq!(db.child_link_spend_draw("child").unwrap(), Some(d));
-        // A draw cannot be added to a link recorded without one.
-        link_with_draw(&db, "parent", "bare", None).unwrap();
-        link_with_draw(&db, "parent", "bare", Some(&draw(5, "session-1")))
-            .expect_err("a draw is written with the link or not at all");
-        assert_eq!(db.child_link_spend_draw("bare").unwrap(), None);
-        assert_eq!(db.child_link_spend_draw("absent").unwrap(), None);
-    }
-
-    #[test]
-    fn release_child_link_draw_settles_once_and_within_the_draw() {
-        let (_tmp, db) = fresh_db();
-        link_with_draw(&db, "parent", "child", Some(&draw(100, "s"))).unwrap();
-        link_with_draw(&db, "parent", "bare", None).unwrap();
-        assert_eq!(db.session_unreleased_draw_total("s").unwrap(), 100);
-        db.release_child_link_draw("child", 101, 7)
-            .expect_err("a release above the draw is refused");
-        db.release_child_link_draw("child", -1, 7)
-            .expect_err("a negative release is refused");
-        db.release_child_link_draw("bare", 0, 7)
-            .expect_err("a link without a draw has nothing to release");
-        db.release_child_link_draw("absent", 0, 7)
-            .expect_err("no link");
-        assert_eq!(db.session_unreleased_draw_total("s").unwrap(), 100);
-
-        assert!(db.release_child_link_draw("child", 60, 7).unwrap());
-        let spend = db.child_link_spend("child").unwrap().unwrap();
-        assert_eq!(spend.released_usd_nanos, Some(60));
-        assert_eq!(spend.settled_at_ms, Some(7));
-        assert_eq!(db.session_unreleased_draw_total("s").unwrap(), 40);
-        // Settled once: a second release changes nothing.
-        assert!(!db.release_child_link_draw("child", 100, 9).unwrap());
-        let spend = db.child_link_spend("child").unwrap().unwrap();
-        assert_eq!(spend.released_usd_nanos, Some(60));
-        assert_eq!(spend.settled_at_ms, Some(7));
-    }
-
-    #[test]
-    fn settle_child_link_settles_no_draw_links_once_and_refuses_draws() {
-        let (_tmp, db) = fresh_db();
-        link_with_draw(&db, "p", "bare", None).unwrap();
-        link_with_draw(&db, "p", "drawn", Some(&draw(100, "s"))).unwrap();
-        assert_eq!(db.session_unreleased_draw_total("s").unwrap(), 100);
-        assert!(db.settle_child_link("bare", 5).unwrap());
-        assert_eq!(
-            db.child_link_spend("bare").unwrap().unwrap().settled_at_ms,
-            Some(5)
-        );
-        assert!(!db.settle_child_link("bare", 9).unwrap());
-        assert_eq!(
-            db.child_link_spend("bare").unwrap().unwrap().settled_at_ms,
-            Some(5)
-        );
-        assert!(!db.settle_child_link("absent", 9).unwrap());
-        db.settle_child_link("drawn", 9)
-            .expect_err("a draw settles only by release");
-        let spend = db.child_link_spend("drawn").unwrap().unwrap();
-        assert_eq!(spend.settled_at_ms, None);
-        assert_eq!(spend.released_usd_nanos, None);
-        assert_eq!(db.session_unreleased_draw_total("s").unwrap(), 100);
-        // A release of zero still satisfies the settled-draw CHECK.
-        assert!(db.release_child_link_draw("drawn", 0, 9).unwrap());
-    }
-
-    #[test]
-    fn settle_child_link_drops_the_live_count_and_unsettled_listing() {
-        let (_tmp, db) = fresh_db();
-        link_with_draw(&db, "p", "plain1", None).unwrap();
-        link_with_draw(&db, "p", "plain2", None).unwrap();
-        // session_live_count keys on session_key, which only a draw sets, so
-        // the flagged link below carries one and a no-draw link is not counted.
-        assert_eq!(db.session_live_count("s").unwrap(), 0);
+    fn settled_at(db: &RuntimeDb, child: &str) -> Option<i64> {
         db.conn
             .with_sql(|conn| {
-                Ok(conn.execute(
-                    "UPDATE thread_child_link SET session_key = 's' WHERE child_thread_id = 'plain1'",
-                    [],
+                Ok(conn.query_row(
+                    "SELECT settled_at_ms FROM thread_child_link WHERE child_thread_id = ?1",
+                    params![child],
+                    |row| row.get::<_, Option<i64>>(0),
                 )?)
             })
-            .unwrap();
-        assert_eq!(db.session_live_count("s").unwrap(), 1);
+            .unwrap()
+    }
+
+    #[test]
+    fn settle_child_link_settles_a_link_once() {
+        let (_tmp, db) = fresh_db();
+        link(&db, "p", "bare").unwrap();
+        assert!(db.settle_child_link("bare", 5).unwrap());
+        assert_eq!(settled_at(&db, "bare"), Some(5));
+        assert!(!db.settle_child_link("bare", 9).unwrap());
+        assert_eq!(settled_at(&db, "bare"), Some(5));
+        assert!(!db.settle_child_link("absent", 9).unwrap());
+    }
+
+    #[test]
+    fn settle_child_link_drops_the_link_from_the_unsettled_listing() {
+        let (_tmp, db) = fresh_db();
+        link(&db, "p", "plain1").unwrap();
+        link(&db, "p", "plain2").unwrap();
         assert_eq!(db.unsettled_child_links("", 10).unwrap().len(), 2);
         assert_eq!(db.unsettled_child_links("", 1).unwrap(), vec!["plain1"]);
         assert_eq!(
@@ -34369,72 +34155,42 @@ mod tests {
             vec!["plain2"]
         );
         assert!(db.settle_child_link("plain1", 3).unwrap());
-        assert_eq!(db.session_live_count("s").unwrap(), 0);
         assert_eq!(db.unsettled_child_links("", 10).unwrap(), vec!["plain2"]);
+    }
+
+    #[test]
+    fn the_child_link_carries_no_spend_column() {
+        let (_tmp, db) = fresh_db();
+        let columns: Vec<String> = db
+            .conn
+            .with_sql(|conn| {
+                let mut stmt =
+                    conn.prepare("SELECT name FROM pragma_table_info('thread_child_link')")?;
+                let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+                Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+            })
+            .unwrap();
+        for gone in [
+            "spend_draw_usd_nanos",
+            "spend_released_usd_nanos",
+            "session_key",
+        ] {
+            assert!(
+                !columns.iter().any(|name| name == gone),
+                "{gone} is still on the link: {columns:?}"
+            );
+        }
+        assert!(columns.iter().any(|name| name == "settled_at_ms"));
     }
 
     #[test]
     fn settlement_releases_only_for_complete_usage() {
         assert_eq!(settlement_release_usd_nanos(100, 30, true), 70);
         assert_eq!(settlement_release_usd_nanos(100, 100, true), 0);
-        // Spend above the draw releases nothing, never a negative amount.
+        // Spend above the hold releases nothing, never a negative amount.
         assert_eq!(settlement_release_usd_nanos(100, 150, true), 0);
-        // Partial or unavailable usage releases nothing: the draw stays live.
+        // Partial or unavailable usage releases nothing: the hold stays live.
         assert_eq!(settlement_release_usd_nanos(100, 30, false), 0);
-    }
-
-    #[test]
-    fn session_unreleased_total_overflow_is_refused_and_successors_share_the_total() {
-        let (_tmp, db) = fresh_db();
-        // A successor session is keyed by the chain root, so its draws add to
-        // the predecessor's under one total even under a different parent.
-        link_with_draw(&db, "session-a-thread", "c1", Some(&draw(40, "chain-root"))).unwrap();
-        link_with_draw(&db, "session-b-thread", "c2", Some(&draw(30, "chain-root"))).unwrap();
-        link_with_draw(&db, "other-thread", "c3", Some(&draw(5, "other-root"))).unwrap();
-        assert_eq!(db.session_unreleased_draw_total("chain-root").unwrap(), 70);
-        assert_eq!(db.session_unreleased_draw_total("other-root").unwrap(), 5);
-        assert_eq!(db.session_unreleased_draw_total("none").unwrap(), 0);
-        db.release_child_link_draw("c1", 10, 1).unwrap();
-        assert_eq!(db.session_unreleased_draw_total("chain-root").unwrap(), 60);
-
-        link_with_draw(&db, "x", "big1", Some(&draw(i64::MAX, "huge"))).unwrap();
-        link_with_draw(&db, "x", "big2", Some(&draw(1, "huge"))).unwrap();
-        let error = db
-            .session_unreleased_draw_total("huge")
-            .expect_err("overflow is refused");
-        assert!(error.to_string().contains("overflow"));
-    }
-
-    #[test]
-    fn session_live_count_counts_unsettled_flagged_dispatch_links() {
-        let (_tmp, db) = fresh_db();
-        link_with_draw(&db, "p", "live1", Some(&draw(10, "s"))).unwrap();
-        link_with_draw(&db, "p", "live2", Some(&draw(10, "s"))).unwrap();
-        link_with_draw(&db, "p", "done", Some(&draw(10, "s"))).unwrap();
-        link_with_draw(&db, "p", "elsewhere", Some(&draw(10, "t"))).unwrap();
-        // Not flagged, or not a dispatch link: not live.
-        db.record_child_link_with_options(
-            "p",
-            "unflagged",
-            "dispatch",
-            ChildLinkStopPolicy::None,
-            false,
-            Some(&draw(10, "s")),
-        )
-        .unwrap();
-        db.record_child_link_with_options(
-            "p",
-            "follower",
-            "follow",
-            ChildLinkStopPolicy::None,
-            true,
-            Some(&draw(10, "s")),
-        )
-        .unwrap();
-        assert_eq!(db.session_live_count("s").unwrap(), 3);
-        db.release_child_link_draw("done", 0, 1).unwrap();
-        assert_eq!(db.session_live_count("s").unwrap(), 2);
-        assert_eq!(db.session_live_count("none").unwrap(), 0);
     }
 
     #[test]
@@ -34443,60 +34199,6 @@ mod tests {
         assert_eq!(child_account_limit(20, 10, 30), 10);
         assert_eq!(child_account_limit(30, 20, 10), 10);
         assert_eq!(child_account_limit(5, 5, 5), 5);
-    }
-
-    #[test]
-    fn child_link_spend_findings_flag_each_corruption() {
-        fn row(
-            id: &str,
-            draw: Option<i64>,
-            released: Option<i64>,
-            settled: Option<i64>,
-            key: Option<&str>,
-        ) -> ChildLinkSpendRow {
-            ChildLinkSpendRow {
-                child_thread_id: id.to_owned(),
-                draw,
-                released,
-                settled_at_ms: settled,
-                session_key: key.map(str::to_owned),
-            }
-        }
-        let clean = [
-            row("a", Some(10), None, None, Some("s")),
-            row("b", Some(10), Some(4), Some(1), Some("s")),
-        ];
-        assert!(child_link_spend_findings(&clean).is_empty());
-        let bad = [
-            row("over", Some(10), Some(11), Some(1), Some("s")),
-            row("nosettled", Some(10), Some(4), None, Some("s")),
-            row("nokey", Some(10), None, None, None),
-            row("nodraw", None, Some(4), Some(1), None),
-            row("norelease", Some(10), None, Some(1), Some("s")),
-            row("max1", Some(i64::MAX), None, None, Some("huge")),
-            row("max2", Some(1), None, None, Some("huge")),
-        ];
-        let findings = child_link_spend_findings(&bad);
-        for needle in [
-            "over: release 11 exceeds draw 10",
-            "nosettled: release without a settlement time",
-            "nokey: draw without a session key",
-            "nodraw: release without a draw",
-            "norelease: settled draw without a release",
-            "session huge: unreleased draws overflow",
-        ] {
-            assert!(
-                findings.iter().any(|f| f == needle),
-                "missing {needle:?} in {findings:?}"
-            );
-        }
-        // The reader feeds the check from the table.
-        let (_tmp, db) = fresh_db();
-        link_with_draw(&db, "p", "c", Some(&draw(10, "s"))).unwrap();
-        db.release_child_link_draw("c", 3, 1).unwrap();
-        let rows = db.child_link_spend_rows().unwrap();
-        assert_eq!(rows.len(), 1);
-        assert!(child_link_spend_findings(&rows).is_empty());
     }
 
     #[test]
@@ -35100,6 +34802,89 @@ mod tests {
         assert!(db.launch_window_cancelled_members().unwrap().is_empty());
     }
 
+    /// Two windows share a global ceiling of two: `H` (width 1) holds `h1`
+    /// launched with `h2`, `h3` queued; `O` (width 2) holds `o1` launched with
+    /// `o2` held back only by the ceiling.
+    fn seed_halt_windows(db: &crate::runtime_db::test_native::TestRuntime) {
+        db.launch_window_insert("h1", "H", 1, 1).unwrap();
+        db.launch_window_insert("o1", "O", 2, 2).unwrap();
+        db.launch_window_insert("h2", "H", 1, 3).unwrap();
+        db.launch_window_insert("h3", "H", 1, 4).unwrap();
+        db.launch_window_insert("o2", "O", 2, 5).unwrap();
+        assert_eq!(
+            db.launch_window_admit_global(Some(2), 6).unwrap(),
+            vec!["h1", "o1"]
+        );
+    }
+
+    #[test]
+    fn a_halting_release_cancels_only_its_own_windows_queue() {
+        let (_tmp, db) = fresh_db();
+        seed_halt_windows(&db);
+
+        let halt = db.launch_window_release_halting("h1", Some(2), 7).unwrap();
+        assert_eq!(halt.cancelled, vec!["h2", "h3"]);
+        assert_eq!(
+            halt.admitted,
+            vec!["o2"],
+            "the other window's queued member takes the freed slot"
+        );
+        assert!(!db.launch_window_is_member("h1").unwrap());
+        assert!(db.launch_window_is_cancelled("h2").unwrap());
+        assert!(db.launch_window_is_cancelled("h3").unwrap());
+        assert!(!db.launch_window_is_cancelled("o1").unwrap());
+        assert!(!db.launch_window_is_cancelled("o2").unwrap());
+        assert!(!db.launch_window_is_queued("o2").unwrap());
+        assert!(db.launch_window_keys_with_queue().unwrap().is_empty());
+
+        // A non-member halts nothing.
+        assert_eq!(
+            db.launch_window_release_halting("nope", Some(2), 8)
+                .unwrap(),
+            crate::runtime_db::LaunchWindowHalt::default()
+        );
+    }
+
+    #[test]
+    fn a_release_after_a_halt_admits_nothing_from_the_halted_window() {
+        let (_tmp, db) = fresh_db();
+        seed_halt_windows(&db);
+        db.launch_window_release_halting("h1", Some(2), 7).unwrap();
+
+        assert!(
+            db.launch_window_release("o1", Some(2), 8)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(db.launch_window_release("o2", None, 9).unwrap().is_empty());
+        assert!(db.launch_window_admit("H", None, 10).unwrap().is_empty());
+        assert!(db.launch_window_admit_global(None, 11).unwrap().is_empty());
+        assert_eq!(
+            db.launch_window_cancelled_members().unwrap(),
+            vec!["h2", "h3"]
+        );
+    }
+
+    #[test]
+    fn a_halted_window_admits_nothing_after_reopening() {
+        let (tmp, db) = fresh_db();
+        seed_halt_windows(&db);
+        db.launch_window_release_halting("h1", Some(2), 7).unwrap();
+        drop(db);
+
+        let db = crate::runtime_db::test_native::TestRuntime::open(&tmp.path().join("runtime.db"));
+        assert!(db.launch_window_admit_global(None, 8).unwrap().is_empty());
+        assert!(db.launch_window_keys_with_queue().unwrap().is_empty());
+        assert_eq!(
+            db.launch_window_cancelled_members().unwrap(),
+            vec!["h2", "h3"]
+        );
+        assert_eq!(
+            db.launch_window_launched_members().unwrap(),
+            vec!["o1", "o2"]
+        );
+    }
+
     #[test]
     fn discarded_cancelled_member_wakes_oldest_global_replacement() {
         let (_tmp, mut db) = fresh_db();
@@ -35456,7 +35241,7 @@ mod tests {
             "live_access": {
                 "access": "read_write",
                 "authorized_write_namespaces": ["project"],
-                "denied_control_paths": [".ai"],
+                "denied_control_paths": [".ryeos"],
                 "symlink_policy": "descriptor_rooted_no_escape"
             },
             "environment": { "kind": "none" },
@@ -35519,7 +35304,7 @@ mod tests {
                         "item_authored": {
                             "node_policy": {
                                 "signed_config": {
-                                    "path": ".ai/node/policies/thread_history.yaml",
+                                    "path": ".ryeos/node/policies/thread_history.yaml",
                                     "space": "node"
                                 }
                             }

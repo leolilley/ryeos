@@ -246,10 +246,10 @@ fn external_source_delivery_keeps_b_bytes_and_exact_records_after_live_candidate
     let (capsule, mut resolution) = capsule(&records);
     let live = root
         .path()
-        .join("live/.ai/tools/ryeos/development/authoring-environment-production");
+        .join("live/.ryeos/tools/ryeos/development/authoring-environment-production");
     let candidate = root
         .path()
-        .join("candidate/.ai/tools/ryeos/development/authoring-environment-production");
+        .join("candidate/.ryeos/tools/ryeos/development/authoring-environment-production");
     // Harness deliberately makes both mutable roots disagree with retained B.
     std::fs::create_dir_all(&live).unwrap();
     std::fs::create_dir_all(&candidate).unwrap();

@@ -1120,10 +1120,6 @@ fn bounded_error(error: &anyhow::Error) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
-
-#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
@@ -1428,7 +1424,8 @@ mod tests {
         // callback surface is still exactly the one dispatch method, and the
         // production inline surface still refuses a detached action.
         let source = include_str!("workload_client.rs");
-        let production = super::rust_source_text::production_text("workload_client.rs", source);
+        let production =
+            super::super::rust_source_text::production_text("workload_client.rs", source);
         assert_eq!(
             production
                 .matches("CallbackRuntimeMethodSurface::exact(vec![")
@@ -1779,6 +1776,7 @@ mod tests {
             origin_site_id: "site:test".to_string(),
             upstream_thread_id: None,
             requested_by: Some("fp:test".to_string()),
+            backend_kind: None,
             project_root: None,
             project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
             base_project_snapshot_hash: None,

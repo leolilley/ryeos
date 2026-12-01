@@ -129,6 +129,16 @@ impl StubServer {
     pub async fn request_bodies(&self) -> Vec<Value> {
         self.requests().await.into_iter().map(|r| r.body).collect()
     }
+
+    /// Serve later requests from `script`, from its first step, for a test
+    /// whose next replies name something only the run so far produced. The
+    /// recorded requests are kept.
+    pub async fn replace_script(&self, script: Script) {
+        let mut inner = self.state.lock().await;
+        inner.steps = script.steps;
+        inner.step_idx = 0;
+        inner.served_of_step = 0;
+    }
 }
 
 impl Drop for StubServer {

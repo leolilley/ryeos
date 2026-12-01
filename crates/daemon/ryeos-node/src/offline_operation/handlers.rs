@@ -312,6 +312,29 @@ pub struct CapacityArguments {
     pub reason: String,
 }
 
+/// Move one bundle-release operation record aside, named by its operation
+/// id, its file name, or its path inside the operations directory.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbandonReleaseRecordArguments {
+    pub record: String,
+    pub reason: String,
+}
+
+impl AbandonReleaseRecordArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.record.is_empty() && self.record.len() <= 4096 && !self.record.contains('\0'),
+            "the record to abandon is empty or not a name"
+        );
+        ensure!(
+            !self.reason.trim().is_empty() && self.reason.len() <= 1024,
+            "abandoning a bundle release record needs a reason of at most 1024 bytes"
+        );
+        Ok(())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionHistoryResetArguments {
@@ -432,13 +455,80 @@ impl RemotePinArguments {
     }
 }
 
+/// Longest registry name, in bytes.
+pub const MAX_REGISTRY_NAME_BYTES: usize = 64;
+
+/// The closed grammar of a registry name, checked before the name forms any
+/// path: 1 to 64 bytes of ASCII letters, digits, `-`, `_` and `.`, not
+/// starting with `.`. The registry pin record and both registry operations
+/// use this one check.
+pub fn is_registry_name(name: &str) -> bool {
+    (1..=MAX_REGISTRY_NAME_BYTES).contains(&name.len())
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// Pin a registry: the node whose signed index names resolve through, at
+/// `url`, anchored by its node key fingerprint. It grants nothing; every
+/// pulled byte is still bound by the publisher pin and the node key.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryPinArguments {
+    pub name: String,
+    /// The registry node's base URL: scheme and host, no path.
+    pub url: String,
+    /// The registry node key fingerprint, `fp:` and 64 lowercase hex digits,
+    /// or the 64 digits alone.
+    pub node_fingerprint: String,
+}
+
+impl RegistryPinArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            is_registry_name(&self.name),
+            "registry name `{}` is not a plain name",
+            self.name
+        );
+        let fingerprint = self
+            .node_fingerprint
+            .strip_prefix("fp:")
+            .unwrap_or(&self.node_fingerprint);
+        ensure!(
+            lillux::valid_hash(fingerprint),
+            "node_fingerprint must be 64 lowercase hex digits"
+        );
+        ensure!(!self.url.is_empty(), "the registry url is empty");
+        Ok(())
+    }
+}
+
+/// Remove a registry pin.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryUnpinArguments {
+    pub name: String,
+}
+
+impl RegistryUnpinArguments {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            is_registry_name(&self.name),
+            "registry name `{}` is not a plain name",
+            self.name
+        );
+        Ok(())
+    }
+}
+
 /// Install a bundle from an archive (the `archive` input), replacing the
 /// installed bundle of that name when there is one.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BundleReplaceArguments {
     pub name: String,
-    /// Keep the installed `.ai/bin`, `.ai/objects` and `.ai/refs` when the
+    /// Keep the installed `.ryeos/bin`, `.ryeos/objects` and `.ryeos/refs` when the
     /// archive omits them.
     #[serde(default)]
     pub preserve_runtime_artifacts: bool,
@@ -682,6 +772,44 @@ fn run_trust_change(
     }))
 }
 
+/// A registry change that stops a key (retire or revoke): the key's grants
+/// end first, then the registry event is written, and the receipt carries
+/// both.
+fn run_trust_stop(
+    ctx: &HandlerContext<'_>,
+    change: crate::trust_registry::Change,
+    fingerprint: &str,
+    stop: crate::signer_grants::SignerStop,
+) -> Result<Value> {
+    let operator_fp = operator_public(ctx)?.fingerprint().to_owned();
+    let auth_dir = super::authorized_keys_dir(ctx.app_root);
+    let (outcome, ended) = crate::trust_registry::apply_change_with(
+        ctx.app_root,
+        ctx.state_lock,
+        &trust_actor(ctx, &operator_fp),
+        &change,
+        || {
+            crate::signer_grants::end_signer_grants(
+                &auth_dir,
+                ctx.node,
+                fingerprint,
+                stop,
+                &operator_fp,
+                ctx.request_digest,
+            )
+        },
+    )?;
+    let mut receipt = json!({
+        "records": outcome.records,
+        "events_written": outcome.events_written,
+        "registry_digest": outcome.registry_digest,
+    });
+    if let (Some(receipt), Value::Object(grants)) = (receipt.as_object_mut(), ended.to_receipt()) {
+        receipt.extend(grants);
+    }
+    Ok(receipt)
+}
+
 pub(super) fn trust_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: TrustPinArguments = ctx.arguments()?;
     arguments.validate()?;
@@ -738,22 +866,28 @@ pub(super) fn trust_scope_change(ctx: &HandlerContext<'_>) -> Result<Value> {
 pub(super) fn trust_retire(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: TrustFingerprintArguments = ctx.arguments()?;
     arguments.validate()?;
-    run_trust_change(
+    let fingerprint = arguments.fingerprint.clone();
+    run_trust_stop(
         ctx,
         crate::trust_registry::Change::Retire {
             fingerprint: arguments.fingerprint,
         },
+        &fingerprint,
+        crate::signer_grants::SignerStop::Retired,
     )
 }
 
 pub(super) fn trust_revoke(ctx: &HandlerContext<'_>) -> Result<Value> {
     let arguments: TrustFingerprintArguments = ctx.arguments()?;
     arguments.validate()?;
-    run_trust_change(
+    let fingerprint = arguments.fingerprint.clone();
+    run_trust_stop(
         ctx,
         crate::trust_registry::Change::Revoke {
             fingerprint: arguments.fingerprint,
         },
+        &fingerprint,
+        crate::signer_grants::SignerStop::Revoked,
     )
 }
 
@@ -1278,6 +1412,30 @@ pub(super) fn retire(ctx: &HandlerContext<'_>) -> Result<Value> {
     Ok(serde_json::to_value(report)?)
 }
 
+// ── Bundle-release records ───────────────────────────────────────────────
+
+pub(super) fn validate_abandon_release_record(
+    request: &super::contract::RequestBody,
+) -> Result<()> {
+    let arguments: AbandonReleaseRecordArguments =
+        serde_json::from_value(request.arguments.clone())?;
+    arguments.validate()
+}
+
+/// The record is moved, never deleted; what it named is no longer rooted.
+pub(super) fn abandon_release_record(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: AbandonReleaseRecordArguments = ctx.arguments()?;
+    arguments.validate()?;
+    ctx.operator_authorized()?;
+    let report = ryeos_app::bundle_publication::release_records::ReleaseRecordStore::for_app_root(
+        ctx.app_root,
+    )
+    .abandon(&arguments.record)?;
+    let mut value = serde_json::to_value(report)?;
+    value["reason"] = Value::String(arguments.reason);
+    Ok(value)
+}
+
 // ── Capacity and restart ─────────────────────────────────────────────────
 
 pub(super) fn capacity_reissue(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -1595,7 +1753,7 @@ pub struct ProjectRegistrationArguments {
     /// Absolute checkout path; the node canonicalizes it.
     pub path: String,
     /// The project name. Register defaults it to the name the checkout's
-    /// `.ai/manifest.yaml` declares and requires the two to agree.
+    /// `.ryeos/manifest.yaml` declares and requires the two to agree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The owner principal, `pid:v1:<64 lowercase hex>`; defaults to the
@@ -1849,6 +2007,29 @@ pub(super) fn remote_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
         node: ctx.node,
         name: &arguments.name,
         descriptor: ctx.inputs.require("descriptor")?,
+    })
+}
+
+pub(super) fn registry_pin(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: RegistryPinArguments = ctx.arguments()?;
+    arguments.validate()?;
+    ctx.host.pin_registry(super::host::RegistryPinWrite {
+        app_root: ctx.app_root,
+        state_lock: ctx.state_lock,
+        node: ctx.node,
+        name: &arguments.name,
+        url: &arguments.url,
+        node_fingerprint: &arguments.node_fingerprint,
+    })
+}
+
+pub(super) fn registry_unpin(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let arguments: RegistryUnpinArguments = ctx.arguments()?;
+    arguments.validate()?;
+    ctx.host.unpin_registry(super::host::RegistryUnpin {
+        app_root: ctx.app_root,
+        state_lock: ctx.state_lock,
+        name: &arguments.name,
     })
 }
 

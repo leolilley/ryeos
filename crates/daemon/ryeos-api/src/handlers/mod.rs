@@ -44,6 +44,7 @@ pub mod events_chain_replay;
 pub mod events_replay;
 pub mod external_content_accept_qualification_testimony;
 pub mod external_content_activate;
+pub mod external_content_activation;
 pub mod external_content_bind;
 pub mod external_content_export_qualification_testimony;
 pub mod external_content_import;
@@ -156,6 +157,7 @@ pub(crate) mod stage_lane;
 pub mod sync_jobs_inspect;
 pub mod sync_jobs_list;
 pub mod system_routes;
+pub mod threads_attestation;
 pub mod threads_cancel;
 pub mod threads_chain;
 pub mod threads_children;
@@ -223,6 +225,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     launch_status::DESCRIPTOR,
     threads_list::DESCRIPTOR,
     threads_get::DESCRIPTOR,
+    threads_attestation::DESCRIPTOR,
     threads_result::DESCRIPTOR,
     threads_receipts::DESCRIPTOR,
     threads_tail::DESCRIPTOR,
@@ -271,6 +274,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     product_qualification_launch::DESCRIPTOR,
     product_qualification_launch::CONTENT_DESCRIPTOR,
     external_content_activate::DESCRIPTOR,
+    external_content_activation::DESCRIPTOR,
     external_content_bind::DESCRIPTOR,
     external_content_rebind::BINDINGS_DESCRIPTOR,
     external_content_rebind::REBIND_DESCRIPTOR,

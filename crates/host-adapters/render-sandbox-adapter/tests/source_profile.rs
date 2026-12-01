@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 #[test]
 fn render_source_declaration_commits_exact_profile_and_bounded_capability_ceiling() {
-    let source = include_str!("../../../../bundles/render-sandbox/.ai/manifest.source.yaml");
+    let source = include_str!("../../../../bundles/render-sandbox/.ryeos/manifest.source.yaml");
     let manifest: ryeos_bundle::manifest::BundleManifestSource =
         serde_yaml::from_str(source).unwrap();
     assert_eq!(manifest.name, "render-sandbox");

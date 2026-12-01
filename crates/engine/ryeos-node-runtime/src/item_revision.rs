@@ -3,7 +3,7 @@
 //! Every change to a project item (a runtime-authored write, a removal, an
 //! operator signature) is one record in that item's chain. A record is a
 //! signed item of the core `revision` kind, written into the project beside
-//! the item at `.ai/revisions/<kind>/<bare_id>/<seq>.yaml`, so the history
+//! the item at `.ryeos/revisions/<kind>/<bare_id>/<seq>.yaml`, so the history
 //! travels with the project. The key that made the change signs the record
 //! (the node's authoring key for a runtime-authored change, the operator's key
 //! for a change the operator made in their own process); the daemon never
@@ -39,7 +39,7 @@ use crate::identity::NodeIdentity;
 
 /// The kind of a revision record.
 pub const REVISION_KIND: &str = "revision";
-/// The directory the `revision` kind schema declares under `.ai`.
+/// The directory the `revision` kind schema declares under `.ryeos`.
 pub const REVISIONS_DIRECTORY: &str = "revisions";
 /// Schema string every record body carries.
 pub const REVISION_SCHEMA: &str = "ryeos.item_revision.v1";
@@ -183,7 +183,7 @@ impl ChainItem {
         format!("{}:{}", self.kind, self.bare_id)
     }
 
-    /// The directory holding this item's records, relative to `.ai`.
+    /// The directory holding this item's records, relative to `.ryeos`.
     fn relative_directory(&self) -> PathBuf {
         Path::new(REVISIONS_DIRECTORY)
             .join(&self.kind)

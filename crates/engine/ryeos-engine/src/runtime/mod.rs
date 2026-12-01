@@ -901,7 +901,7 @@ pub(crate) fn compile_with_handlers_and_execution_root(
         })?;
     let cmd_expanded = expand_template(&command, &template_ctx)?;
 
-    // Resolve `bin:` prefix — look up the binary from signed bundle `.ai/bin/`
+    // Resolve `bin:` prefix — look up the binary from signed bundle `.ryeos/bin/`
     // material instead of PATH. Unqualified refs stay wrapper-local;
     // qualified refs (`bin:<bundle>/<name>`) resolve from a registered bundle
     // while keeping runtime authority on the wrapper item.
@@ -1038,7 +1038,7 @@ mod tests {
             }
         }
         let root = Path::new(ryeos_state::objects::ADMITTED_DIRECT_PROJECT_ROOT);
-        let source_path = Path::new("/bundle/.ai/tools/fixture.yaml");
+        let source_path = Path::new("/bundle/.ryeos/tools/fixture.yaml");
         let chain = [ChainIntermediate {
             executor_id: "@subprocess".into(),
             resolved_ref: "tool:fixture".into(),

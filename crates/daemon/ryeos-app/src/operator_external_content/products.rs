@@ -796,21 +796,21 @@ mod tests {
             (
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../bundles/core/.ai/node/commands/external-content-capture-product.yaml"
+                    "/../../../bundles/core/.ryeos/node/commands/external-content-capture-product.yaml"
                 )),
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../bundles/core/.ai/services/external-content/capture-product.yaml"
+                    "/../../../bundles/core/.ryeos/services/external-content/capture-product.yaml"
                 )),
             ),
             (
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../bundles/core/.ai/node/commands/external-content-product.yaml"
+                    "/../../../bundles/core/.ryeos/node/commands/external-content-product.yaml"
                 )),
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../../bundles/core/.ai/services/external-content/product.yaml"
+                    "/../../../bundles/core/.ryeos/services/external-content/product.yaml"
                 )),
             ),
         ];
@@ -849,12 +849,12 @@ mod tests {
         let command: ryeos_runtime::command::CommandDef =
             serde_yaml::from_str(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/node/commands/external-content-import-product.yaml"
+                "/../../../bundles/core/.ryeos/node/commands/external-content-import-product.yaml"
             )))
             .unwrap();
         let service: serde_json::Value = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/services/external-content/import.yaml"
+            "/../../../bundles/core/.ryeos/services/external-content/import.yaml"
         )))
         .unwrap();
         let contract =

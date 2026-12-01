@@ -711,7 +711,7 @@ mod tests {
 
     fn shipped_config() -> AttentionConfig {
         let path = ryeos_engine::test_support::workspace_root()
-            .join("bundles/ryeos-ui/.ai/config/ryeos/ui/attention.yaml");
+            .join("bundles/ryeos-ui/.ryeos/config/ryeos/ui/attention.yaml");
         let text = std::fs::read_to_string(path).unwrap();
         AttentionConfig::from_value(serde_yaml::from_str(&text).unwrap()).unwrap()
     }
@@ -898,6 +898,7 @@ mod tests {
             origin_site_id: "site:test".to_owned(),
             upstream_thread_id: None,
             requested_by: Some(owner.to_owned()),
+            backend_kind: None,
             project_root: None,
             project_authority: ExecutionProjectAuthority::pinned(
                 "d".repeat(64),

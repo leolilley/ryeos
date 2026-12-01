@@ -58,7 +58,7 @@ fn validate_canonical_capabilities(label: &str, capabilities: &[String]) -> anyh
 /// authority shape bumps it; a stored record of any other version is refused
 /// before its nested authority is decoded, and the execution-history reset
 /// discards it.
-pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 41;
+pub const LAUNCH_METADATA_SCHEMA_VERSION: u32 = 42;
 
 /// Per-thread daemon-owned state directory.
 ///
@@ -123,6 +123,13 @@ pub struct RuntimeLaunchMetadata {
     /// Exact persisted schema version. Missing or older shapes fail decoding;
     /// there is no compatibility/default reader.
     pub schema_version: u32,
+
+    /// Digest (`sha256:<hex>`) of the node policy generation this launch was
+    /// admitted under. Required: a stored record without it is refused. A
+    /// continuation or successor copies its source's value. Default metadata
+    /// carries an empty value that validation refuses, so every launch path
+    /// must set it.
+    pub admitted_policy_generation: String,
 
     /// Exact executor boundary selected at admission. Recovery must dispatch
     /// from this field rather than inferring behavior from item kinds, optional
@@ -321,10 +328,20 @@ pub fn child_launch_origin_chain(
         .to_owned()
 }
 
-impl Default for RuntimeLaunchMetadata {
-    fn default() -> Self {
+/// A fixture digest for builds that exercise launch metadata without an
+/// admitting node.
+#[cfg(any(test, feature = "test-support"))]
+pub const TEST_ADMITTED_POLICY_GENERATION: &str =
+    "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+impl RuntimeLaunchMetadata {
+    /// Launch metadata with every field at its empty value, admitted under
+    /// `admitted_policy_generation`. This is the one place the field list is
+    /// spelled out for a base value.
+    fn base(admitted_policy_generation: String) -> Self {
         Self {
             schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
+            admitted_policy_generation,
             launch_driver: None,
             in_process_lifecycle_authority: None,
             cancellation_mode: None,
@@ -348,6 +365,22 @@ impl Default for RuntimeLaunchMetadata {
             deadline_hold_back_ms: None,
             deadline_reserve_ms: None,
         }
+    }
+
+    /// The metadata of a launch admitted under the node policy generation
+    /// `admitted_policy_generation` (`sha256:<hex>`), before any other fact is
+    /// set. There is no way to build launch metadata in a production build
+    /// without naming the generation.
+    pub fn admitted(admitted_policy_generation: impl Into<String>) -> Self {
+        Self::base(admitted_policy_generation.into())
+    }
+}
+
+/// Test builds start from the fixture digest.
+#[cfg(any(test, feature = "test-support"))]
+impl Default for RuntimeLaunchMetadata {
+    fn default() -> Self {
+        Self::base(TEST_ADMITTED_POLICY_GENERATION.to_owned())
     }
 }
 
@@ -449,7 +482,7 @@ impl OriginalPushedHeadRef {
 /// resume runs against the project version that was current at the
 /// time the checkpoint was written, NOT the current head of the
 /// working directory. See
-/// `.ai/knowledge/ryeos/future/native-resume-snapshot-pinning.md`.
+/// `.ryeos/knowledge/ryeos/future/native-resume-snapshot-pinning.md`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResumeContext {
@@ -567,9 +600,52 @@ pub struct ResumeContext {
     /// the default for the kind.
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub runtime_ref: Option<String>,
+    /// Identity of the live project directory as the launch admitted it, read
+    /// from the open directory's descriptor with the boot it was read in.
+    /// Present exactly when `project_authority` is a live project. Resume
+    /// compares it with the re-admitted directory only within the same boot;
+    /// across a reboot the numbers prove nothing and are not compared. A
+    /// continuation copies it from its source unchanged.
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub live_root_identity: Option<lillux::DirectoryIdentity>,
 }
 
 impl ResumeContext {
+    /// The live root identity a launch under `project_authority` records:
+    /// the identity of the live project directory, read from an open
+    /// descriptor of it, and nothing for any other authority. A continuation
+    /// copies its source's value instead of calling this.
+    ///
+    /// The identity is read by opening the canonical root now, not taken from
+    /// the pinned directory the launch admitted, so a directory replaced
+    /// between admission and this open would be recorded as the admitted one.
+    /// That is the window the run already has, since it reads the root by
+    /// path. It closes when the admitted pinned directory reaches
+    /// `root_live_fs` and the identity is taken from it.
+    pub fn live_root_identity_for(
+        project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
+    ) -> anyhow::Result<Option<lillux::DirectoryIdentity>> {
+        let ryeos_state::objects::ExecutionProjectAuthority::LiveProject { canonical_root, .. } =
+            project_authority
+        else {
+            return Ok(None);
+        };
+        let directory = lillux::PinnedDirectory::open(canonical_root)
+            .with_context(|| {
+                format!(
+                    "open live project root {} to record its identity",
+                    canonical_root.display()
+                )
+            })?
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "live project root {} is not a directory",
+                    canonical_root.display()
+                )
+            })?;
+        Ok(Some(lillux::DirectoryIdentity::of(&directory)?))
+    }
+
     /// Return the exact captured principal identifier for resumed planning and
     /// row authority. The captured `EffectivePrincipal` is exhaustive, so a
     /// resume never needs to invent a fallback identity.
@@ -769,6 +845,11 @@ impl ResumeContext {
                         "projectless execution authority cannot carry stable project identity"
                     );
                 }
+                if self.live_root_identity.is_some() {
+                    anyhow::bail!(
+                        "projectless execution authority cannot carry a live root identity"
+                    );
+                }
                 if self.durable_project_snapshot_hash().is_some() {
                     anyhow::bail!(
                         "projectless execution authority cannot carry a project snapshot"
@@ -806,6 +887,9 @@ impl ResumeContext {
                 if self.durable_project_snapshot_hash().is_some() {
                     anyhow::bail!("live project authority contradicts immutable snapshot pin");
                 }
+                if self.live_root_identity.is_none() {
+                    anyhow::bail!("live project authority has no live root identity");
+                }
                 Ok((Some(canonical_root.clone()), None))
             }
             (
@@ -818,6 +902,9 @@ impl ResumeContext {
             ) => {
                 if self.durable_project_snapshot_hash() != Some(snapshot_hash.as_str()) {
                     anyhow::bail!("pinned project authority contradicts durable launch snapshot");
+                }
+                if self.live_root_identity.is_some() {
+                    anyhow::bail!("pinned project authority cannot carry a live root identity");
                 }
                 Ok((display_path.clone(), Some(snapshot_hash.clone())))
             }
@@ -904,6 +991,12 @@ impl RuntimeLaunchMetadata {
 
         let merged = Self {
             schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
+            admitted_policy_generation: {
+                // An attempt carries no admission of its own: its value is the
+                // node's generation at attach time, which may have moved since
+                // the launch was admitted. The admitted value stands.
+                self.admitted_policy_generation.clone()
+            },
             launch_driver: exact("launch driver", &self.launch_driver, &attempt.launch_driver)?,
             in_process_lifecycle_authority: exact(
                 "in-process lifecycle authority",
@@ -1018,6 +1111,15 @@ impl RuntimeLaunchMetadata {
                 self.schema_version,
                 LAUNCH_METADATA_SCHEMA_VERSION
             );
+        }
+        if self.admitted_policy_generation.is_empty()
+            || self.admitted_policy_generation.trim() != self.admitted_policy_generation
+            || self
+                .admitted_policy_generation
+                .chars()
+                .any(char::is_control)
+        {
+            anyhow::bail!("launch metadata has no admitted policy generation");
         }
         if self.launch_driver == Some(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler)
         {
@@ -1169,34 +1271,17 @@ impl RuntimeLaunchMetadata {
     /// path that depends on the spawn-time thread state directory. The
     /// runner fills it in via [`Self::with_checkpoint_dir`] after
     /// allocation.
-    pub fn from_spec(spec: &PlanSubprocessSpec) -> Self {
+    pub fn from_spec(
+        spec: &PlanSubprocessSpec,
+        admitted_policy_generation: impl Into<String>,
+    ) -> Self {
         Self {
-            schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
             // The plan describes the subprocess, not which admitted daemon
             // boundary owns it. The caller seals ManagedRuntime versus
             // DirectItemExecutor before thread birth.
-            launch_driver: None,
-            in_process_lifecycle_authority: None,
             cancellation_mode: spec.execution.stop_policy(),
             native_resume: spec.execution.native_resume.clone(),
-            checkpoint_dir: None,
-            resume_context: None,
-            continuation_source_thread_id: None,
-            continuation_runtime_bootstrap: None,
-            sealed_root_request: None,
-            admitted_project_authority: None,
-            admitted_artifact_identity: None,
-            admitted_launch_capsule_schema: None,
-            execution_realization_hash: None,
-            admitted_execution_closure: None,
-            follow_parent_context: None,
-            follow_launch_window: None,
-            isolation: None,
-            accounting_scope: None,
-            effect_authority: None,
-            covering_authority: None,
-            deadline_hold_back_ms: None,
-            deadline_reserve_ms: None,
+            ..Self::base(admitted_policy_generation.into())
         }
     }
 
@@ -1331,6 +1416,11 @@ impl RuntimeLaunchMetadata {
     /// `reconcile.rs` can re-spawn this thread after a daemon restart.
     pub fn with_resume_context(mut self, ctx: ResumeContext) -> Self {
         self.resume_context = Some(ctx);
+        self
+    }
+
+    pub fn with_admitted_policy_generation(mut self, digest: impl Into<String>) -> Self {
+        self.admitted_policy_generation = digest.into();
         self
     }
 
@@ -1469,6 +1559,8 @@ impl RuntimeLaunchMetadata {
             covering_authority: self.covering_authority.clone(),
             deadline_hold_back_ms: self.deadline_hold_back_ms,
             deadline_reserve_ms: self.deadline_reserve_ms,
+            // A continuation is part of the same admitted launch.
+            admitted_policy_generation: self.admitted_policy_generation.clone(),
         }
     }
 
@@ -1508,7 +1600,27 @@ impl RuntimeLaunchMetadata {
             covering_authority: self.covering_authority.clone(),
             deadline_hold_back_ms: self.deadline_hold_back_ms,
             deadline_reserve_ms: self.deadline_reserve_ms,
-            ..Self::default()
+            // The seed is written by this build, in this build's format.
+            schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
+            // A continuation is part of the same admitted launch, so it keeps
+            // the policy generation that launch was admitted under.
+            admitted_policy_generation: self.admitted_policy_generation.clone(),
+            // A checkpoint directory belongs to one thread; launch preparation
+            // allocates the successor's own before it attaches.
+            checkpoint_dir: None,
+            // The successor's source is recorded by the continuation that
+            // attaches it, not by the seed.
+            continuation_source_thread_id: None,
+            // A runtime bootstrap is chosen for one successor by the caller
+            // that builds it (`with_continuation_runtime_bootstrap`).
+            continuation_runtime_bootstrap: None,
+            // Follow-child admission is owned by one concrete thread and is
+            // never copied to a different thread identity.
+            follow_parent_context: None,
+            follow_launch_window: None,
+            // Isolation is compiled against one concrete spawn; the successor
+            // receives its own when its launch plan is compiled.
+            isolation: None,
         }
     }
 
@@ -1786,6 +1898,15 @@ mod tests {
             .map(str::to_owned);
         let lifecycle_authority =
             ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_RESTARTABLE;
+        let live_root_identity = matches!(
+            &project_authority,
+            ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+        )
+        .then(|| lillux::DirectoryIdentity {
+            boot_id: None,
+            dev: 1,
+            ino: 1,
+        });
         ResumeContext {
             kind: "tool_run".to_string(),
             item_ref: "tool:test/run".to_string(),
@@ -1813,7 +1934,109 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: Some("native:test".to_string()),
             runtime_ref: None,
+            live_root_identity,
         }
+    }
+
+    #[test]
+    fn a_stored_launch_metadata_must_state_its_admitted_policy_generation() {
+        let metadata = RuntimeLaunchMetadata::default()
+            .with_admitted_policy_generation(format!("sha256:{}", "b".repeat(64)));
+        metadata.validate().unwrap();
+        let mut value = serde_json::to_value(&metadata).unwrap();
+        assert_eq!(
+            serde_json::from_value::<RuntimeLaunchMetadata>(value.clone())
+                .unwrap()
+                .admitted_policy_generation,
+            format!("sha256:{}", "b".repeat(64))
+        );
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("admitted_policy_generation");
+        assert!(serde_json::from_value::<RuntimeLaunchMetadata>(value).is_err());
+    }
+
+    #[test]
+    fn validation_refuses_an_empty_admitted_policy_generation() {
+        let metadata = RuntimeLaunchMetadata::default().with_admitted_policy_generation("");
+        let error = metadata.validate().unwrap_err();
+        assert!(
+            error.to_string().contains("no admitted policy generation"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn process_attach_keeps_the_admitted_generation_whatever_the_attempt_carries() {
+        let admitted = RuntimeLaunchMetadata::admitted(format!("sha256:{}", "c".repeat(64)));
+        let attempt = RuntimeLaunchMetadata::admitted(format!("sha256:{}", "d".repeat(64)));
+        assert_eq!(
+            admitted
+                .merge_for_process_attach(&attempt)
+                .unwrap()
+                .admitted_policy_generation,
+            admitted.admitted_policy_generation
+        );
+    }
+
+    #[test]
+    fn the_live_root_identity_is_present_exactly_for_a_live_project() {
+        // A live project authority requires its root to exist as a directory.
+        let root = tempfile::TempDir::new().unwrap();
+        let live = resume_context(ProjectContext::LocalPath {
+            path: root.path().to_path_buf(),
+        });
+        assert!(live.live_root_identity.is_some());
+        live.authoritative_project_identity().unwrap();
+
+        let mut missing = live.clone();
+        missing.live_root_identity = None;
+        let error = missing.authoritative_project_identity().unwrap_err();
+        assert!(
+            error.to_string().contains("no live root identity"),
+            "{error}"
+        );
+
+        let identity = live.live_root_identity.clone();
+        let mut projectless = resume_context(ProjectContext::None);
+        assert!(projectless.live_root_identity.is_none());
+        projectless.authoritative_project_identity().unwrap();
+        projectless.live_root_identity = identity.clone();
+        assert!(projectless.authoritative_project_identity().is_err());
+
+        let mut pinned = resume_context(ProjectContext::SnapshotHash {
+            hash: "a".repeat(64),
+        });
+        assert!(pinned.live_root_identity.is_none());
+        pinned.authoritative_project_identity().unwrap();
+        pinned.live_root_identity = identity;
+        let error = pinned.authoritative_project_identity().unwrap_err();
+        assert!(error.to_string().contains("live root identity"), "{error}");
+    }
+
+    #[test]
+    fn a_stored_resume_context_must_state_its_live_root_identity_even_when_null() {
+        // A live project authority requires its root to exist as a directory.
+        let root = tempfile::TempDir::new().unwrap();
+        let live = resume_context(ProjectContext::LocalPath {
+            path: root.path().to_path_buf(),
+        });
+        let mut value = serde_json::to_value(&live).unwrap();
+        assert_eq!(
+            serde_json::from_value::<ResumeContext>(value.clone()).unwrap(),
+            live
+        );
+        value.as_object_mut().unwrap().remove("live_root_identity");
+        assert!(serde_json::from_value::<ResumeContext>(value.clone()).is_err());
+        value["live_root_identity"] = serde_json::Value::Null;
+        assert!(
+            serde_json::from_value::<ResumeContext>(value)
+                .unwrap()
+                .live_root_identity
+                .is_none()
+        );
+        assert_eq!(LAUNCH_METADATA_SCHEMA_VERSION, 42);
     }
 
     fn remote_origin_product_resume_context() -> ResumeContext {
@@ -2281,7 +2504,7 @@ mod tests {
 
     #[test]
     fn from_spec_no_native_async_yields_none() {
-        let m = RuntimeLaunchMetadata::from_spec(&empty_spec());
+        let m = RuntimeLaunchMetadata::from_spec(&empty_spec(), TEST_ADMITTED_POLICY_GENERATION);
         assert!(m.cancellation_mode.is_none());
         assert!(m.checkpoint_dir.is_none());
         assert_eq!(m.schema_version, LAUNCH_METADATA_SCHEMA_VERSION);
@@ -2291,7 +2514,7 @@ mod tests {
     fn from_spec_without_native_async_records_execution_config_policy() {
         let mut spec = empty_spec();
         spec.execution.cancellation_mode = Some(CancellationMode::Graceful { grace_secs: 2 });
-        let m = RuntimeLaunchMetadata::from_spec(&spec);
+        let m = RuntimeLaunchMetadata::from_spec(&spec, TEST_ADMITTED_POLICY_GENERATION);
         assert_eq!(
             m.cancellation_mode,
             Some(CancellationMode::Graceful { grace_secs: 2 })
@@ -2305,7 +2528,7 @@ mod tests {
             cancellation_mode: CancellationMode::Hard,
         });
         spec.execution.cancellation_mode = Some(CancellationMode::Graceful { grace_secs: 2 });
-        let m = RuntimeLaunchMetadata::from_spec(&spec);
+        let m = RuntimeLaunchMetadata::from_spec(&spec, TEST_ADMITTED_POLICY_GENERATION);
         assert_eq!(m.cancellation_mode, Some(CancellationMode::Hard));
     }
 
@@ -2315,7 +2538,7 @@ mod tests {
         spec.execution.native_async = Some(NativeAsyncSpec {
             cancellation_mode: CancellationMode::Hard,
         });
-        let m = RuntimeLaunchMetadata::from_spec(&spec);
+        let m = RuntimeLaunchMetadata::from_spec(&spec, TEST_ADMITTED_POLICY_GENERATION);
         assert_eq!(m.cancellation_mode, Some(CancellationMode::Hard));
     }
 
@@ -2325,7 +2548,7 @@ mod tests {
         spec.execution.native_async = Some(NativeAsyncSpec {
             cancellation_mode: CancellationMode::Graceful { grace_secs: 12 },
         });
-        let m = RuntimeLaunchMetadata::from_spec(&spec);
+        let m = RuntimeLaunchMetadata::from_spec(&spec, TEST_ADMITTED_POLICY_GENERATION);
         assert_eq!(
             m.cancellation_mode,
             Some(CancellationMode::Graceful { grace_secs: 12 })
@@ -2335,6 +2558,8 @@ mod tests {
     #[test]
     fn json_roundtrip_preserves_fields() {
         let m = RuntimeLaunchMetadata {
+            admitted_policy_generation: crate::launch_metadata::TEST_ADMITTED_POLICY_GENERATION
+                .to_owned(),
             schema_version: LAUNCH_METADATA_SCHEMA_VERSION,
             launch_driver: None,
             in_process_lifecycle_authority: None,
@@ -2389,7 +2614,7 @@ mod tests {
             checkpoint_interval_secs: 60,
             max_auto_resume_attempts: 3,
         });
-        let m = RuntimeLaunchMetadata::from_spec(&spec);
+        let m = RuntimeLaunchMetadata::from_spec(&spec, TEST_ADMITTED_POLICY_GENERATION);
         let nr = m.native_resume.as_ref().expect("native_resume");
         assert_eq!(nr.checkpoint_interval_secs, 60);
         assert_eq!(nr.max_auto_resume_attempts, 3);
@@ -2398,7 +2623,7 @@ mod tests {
 
     #[test]
     fn declares_native_resume_false_without_native_resume() {
-        let m = RuntimeLaunchMetadata::from_spec(&empty_spec());
+        let m = RuntimeLaunchMetadata::from_spec(&empty_spec(), TEST_ADMITTED_POLICY_GENERATION);
         assert!(!m.declares_native_resume());
     }
 
@@ -2683,6 +2908,7 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: Some("native:test-runtime".to_string()),
             runtime_ref: Some("runtime:test".to_string()),
+            live_root_identity: None,
         };
         let m = RuntimeLaunchMetadata::default().with_resume_context(ctx);
         let json = serde_json::to_string(&m).unwrap();

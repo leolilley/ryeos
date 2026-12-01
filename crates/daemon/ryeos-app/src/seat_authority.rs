@@ -33,6 +33,9 @@ pub enum SeatProjectSubject {
         identity: ProjectIdentity,
         checkout: PathBuf,
     },
+    /// A checkout the binding sealed no identity for (its launch was not
+    /// admitted as a scoped signer); judged from the registration now.
+    Checkout { checkout: PathBuf },
     /// A host folder registered in a seat registry. It has no identity.
     Folder { local_id: String },
     /// No project at all.
@@ -43,8 +46,7 @@ pub enum SeatProjectSubject {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SeatProjectAbsence {
-    /// No registration of the checkout under the seat key's owner, or the
-    /// seat key does not hold live project write.
+    /// No registration of the checkout under the seat key's owner.
     Unregistered,
     /// The seat key is retired or revoked.
     OwnerKeyNotActive,
@@ -152,14 +154,17 @@ impl SeatProjectState {
     }
 }
 
-/// The seat's project as this node judges it now: the identity the binding
-/// recorded is `Stated` only while the seat key still resolves the checkout
-/// to it. Called at mint, launch and dispatch revalidation, for the client.
-/// A registry or checkout that cannot be read refuses.
+/// The seat's project as this node judges it now, from the seat key's
+/// registration alone: a seat states what it is bound to whether or not its
+/// session holds live project write, which stays the gate on writes and on
+/// admission. The identity the binding recorded is `Stated` only while the
+/// seat key still resolves the checkout to it; a checkout the binding sealed
+/// no identity for states whatever its registration says now. Called at mint,
+/// launch and dispatch revalidation, and for `@session:project`. A registry or
+/// checkout that cannot be read refuses.
 pub fn resolve_seat_project(
     state: &AppState,
     key: &str,
-    scopes: &[String],
     subject: &SeatProjectSubject,
 ) -> Result<SeatProjectState> {
     match subject {
@@ -168,42 +173,42 @@ pub fn resolve_seat_project(
             Ok(SeatProjectState::Absent(SeatProjectAbsence::Unregistered))
         }
         SeatProjectSubject::Project { identity, checkout } => {
-            let outcome = live_outcome(state, key, scopes, checkout)?;
-            Ok(seat_state_from_outcome(identity, outcome))
+            seat_state_from_outcome(Some(identity), registered_outcome(state, key, checkout)?)
+        }
+        SeatProjectSubject::Checkout { checkout } => {
+            seat_state_from_outcome(None, registered_outcome(state, key, checkout)?)
         }
     }
 }
 
-fn live_outcome(
-    state: &AppState,
-    key: &str,
-    scopes: &[String],
-    checkout: &Path,
-) -> Result<LiveSignerOutcome> {
-    let holds_live_write = crate::project_registry::holds_live_project_write(state, scopes);
-    crate::project_registry::live_signer_project_outcome(
+fn registered_outcome(state: &AppState, key: &str, checkout: &Path) -> Result<LiveSignerOutcome> {
+    crate::project_registry::registered_project_outcome(
         &state.config.app_root,
         state.identity.verifying_key(),
         &state.engine.trust_store,
         key,
-        holds_live_write,
         checkout,
     )
 }
 
 fn seat_state_from_outcome(
-    recorded: &ProjectIdentity,
+    recorded: Option<&ProjectIdentity>,
     outcome: LiveSignerOutcome,
-) -> SeatProjectState {
-    match outcome {
-        LiveSignerOutcome::Stated(current) if &current == recorded => {
+) -> Result<SeatProjectState> {
+    Ok(match outcome {
+        LiveSignerOutcome::Stated(current)
+            if recorded.is_none_or(|recorded| &current == recorded) =>
+        {
             SeatProjectState::Stated(current)
         }
-        LiveSignerOutcome::Stated(_)
-        | LiveSignerOutcome::NoLiveWrite
-        | LiveSignerOutcome::NotRegistered => {
+        LiveSignerOutcome::Stated(_) | LiveSignerOutcome::NotRegistered => {
             SeatProjectState::Absent(SeatProjectAbsence::Unregistered)
         }
+        // The registration-only judgement never asks about live write, so
+        // this answer cannot reach a seat; never fold it into another state.
+        LiveSignerOutcome::NoLiveWrite => anyhow::bail!(
+            "a seat's project is judged from its registration alone and never answers no_live_write"
+        ),
         LiveSignerOutcome::OwnerKeyNotActive => {
             SeatProjectState::Absent(SeatProjectAbsence::OwnerKeyNotActive)
         }
@@ -213,22 +218,58 @@ fn seat_state_from_outcome(
         LiveSignerOutcome::CheckoutNameChanged { .. } => {
             SeatProjectState::Absent(SeatProjectAbsence::CheckoutNameChanged)
         }
-    }
+    })
 }
 
 /// One reader of threads: a key, the project its seat is bound to, and
 /// whether the read is made by a source a project-authored item declared.
+///
+/// The fields are private and the constructors below are the only way to
+/// make one, so every thread read in every crate is judged as either a signed
+/// key or a sealed seat binding, never a reader assembled by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadReader {
     /// The reader key, `fp:<hex>`.
-    pub key: String,
-    pub seat_project: SeatProjectState,
+    key: String,
+    seat_project: SeatProjectState,
     /// A source a project-authored view or Surface declared reads threads of
     /// its seat's own project and nothing else.
-    pub project_authored_source: bool,
+    project_authored_source: bool,
 }
 
 impl ThreadReader {
+    /// The reader a signed request is: its key and no seat. It reads the
+    /// threads of projects its key speaks for now and the unstated threads it
+    /// launched. A bare fingerprint is written in its `fp:` form.
+    pub fn for_signed_key(fingerprint: &str) -> Self {
+        let key = if fingerprint.starts_with("fp:") {
+            fingerprint.to_owned()
+        } else {
+            format!("fp:{fingerprint}")
+        };
+        Self {
+            key,
+            seat_project: SeatProjectState::Projectless,
+            project_authored_source: false,
+        }
+    }
+
+    /// The reader a seat binding is: the key it was compiled for, the project
+    /// it sealed at mint (see [`SeatProjectState::from_sealed`]), and whether
+    /// the read comes from a source a project-authored item declared.
+    pub fn for_sealed_seat(
+        key: &str,
+        bound_to_checkout: bool,
+        signer_project: &ryeos_state::project_identity::LogicalProject,
+        project_authored_source: bool,
+    ) -> Self {
+        Self {
+            key: key.to_owned(),
+            seat_project: SeatProjectState::from_sealed(bound_to_checkout, signer_project),
+            project_authored_source,
+        }
+    }
+
     /// Whether this reader may read `subject`, judged against `trust` (the
     /// node registry store) now.
     pub fn admits(&self, trust: &TrustStore, subject: &AuthoritativeThreadSubject) -> bool {
@@ -295,6 +336,22 @@ pub fn authorize_thread_subjects(
     } else {
         Err(HandlerError::NotFound)
     }
+}
+
+/// The signed subjects of `thread_ids` when `reader` may read every one of
+/// them, for a handler call. A call that arrived from another site reads no
+/// thread here: missing, refused and cross-site subjects are all `NotFound`.
+/// This is the one place a handler's thread read checks its origin site.
+pub fn authorize_exact_thread_subjects(
+    ctx: &crate::handler_context::HandlerContext,
+    state: &AppState,
+    reader: &ThreadReader,
+    thread_ids: &[&str],
+) -> Result<Vec<AuthoritativeThreadSubject>, HandlerError> {
+    if ctx.authenticated_origin_site_id.is_some() {
+        return Err(HandlerError::NotFound);
+    }
+    authorize_thread_subjects(state, reader, thread_ids)
 }
 
 /// The signed subjects of `thread_ids`, `None` for each that does not exist.

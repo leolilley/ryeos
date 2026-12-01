@@ -191,6 +191,9 @@ impl StateStore {
         if let Some(owner) = &thread.owner {
             ryeos_state::owner_stamp::stamp(&mut payload, owner)?;
         }
+        if let Some(kind) = thread.backend_kind {
+            ryeos_state::backend_stamp::stamp(&mut payload, kind)?;
+        }
         let create_event = NewEventRecord {
             event_type: "thread_created".to_string(),
             storage_class: "indexed".to_string(),
@@ -363,10 +366,18 @@ impl StateStore {
         }
         let permit = self.acquire_write_permit()?;
         self.ensure_in_process_handler_owner(&thread.thread_id, owner)?;
+        let signer = Arc::clone(&self.lock()?.signer);
         let birth_snapshot = attach_admitted_launch_capsule(
             &self.state_authority,
             permit.cas_guard(),
             build_snapshot(thread),
+            Some(launch_metadata),
+        )?;
+        let attested = job_attestation_event(
+            &self.state_authority,
+            permit.cas_guard(),
+            signer.as_ref(),
+            &birth_snapshot,
             Some(launch_metadata),
         )?;
         let g = self.lock()?;
@@ -420,12 +431,18 @@ impl StateStore {
         if let Some(owner) = &thread.owner {
             ryeos_state::owner_stamp::stamp(&mut payload, owner)?;
         }
+        if let Some(kind) = thread.backend_kind {
+            ryeos_state::backend_stamp::stamp(&mut payload, kind)?;
+        }
         events.push(NewEventRecord {
             event_type: ryeos_state::event_types::THREAD_CREATED.to_string(),
             storage_class: "indexed".to_string(),
             payload,
         });
         events.extend(initial_events);
+        // The attestation closes the birth batch, so the started event keeps
+        // its place right after the birth record.
+        events.extend(attested);
         let thread_events = convert_events(&events, &thread.chain_root_id, &thread.thread_id);
         let mut running = birth_snapshot.clone();
         running.status = ThreadStatus::Running;
@@ -621,10 +638,18 @@ impl StateStore {
         // verification. Admission state, the auxiliary runtime row, the
         // authoritative chain commit, and its projection remain one fenced
         // critical section below.
+        let signer = Arc::clone(&self.lock()?.signer);
         let birth_snapshot = attach_admitted_launch_capsule(
             &self.state_authority,
             permit.cas_guard(),
             build_snapshot(thread),
+            launch_metadata,
+        )?;
+        let attested = job_attestation_event(
+            &self.state_authority,
+            permit.cas_guard(),
+            signer.as_ref(),
+            &birth_snapshot,
             launch_metadata,
         )?;
         let expected_birth_snapshot = birth_snapshot.clone();
@@ -670,13 +695,15 @@ impl StateStore {
         if let Some(owner) = &thread.owner {
             ryeos_state::owner_stamp::stamp(&mut payload, owner)?;
         }
+        if let Some(kind) = thread.backend_kind {
+            ryeos_state::backend_stamp::stamp(&mut payload, kind)?;
+        }
         events.push(NewEventRecord {
             event_type: ryeos_state::event_types::THREAD_CREATED.to_string(),
             storage_class: "indexed".to_string(),
             payload,
         });
         events.extend(initial_events);
-        let thread_events = convert_events(&events, &thread.chain_root_id, &thread.thread_id);
         let event_successor_snapshot = if launch_metadata
             .and_then(|metadata| metadata.launch_driver)
             == Some(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler)
@@ -694,6 +721,10 @@ impl StateStore {
         } else {
             None
         };
+        // The attestation closes the birth batch: the in-process check above
+        // reads the birth record and the started event in their own places.
+        events.extend(attested);
+        let thread_events = convert_events(&events, &thread.chain_root_id, &thread.thread_id);
         let expected_event_successor_snapshot = event_successor_snapshot.clone();
         let expected_thread_events = thread_events.clone();
         // Establish the auxiliary runtime row before the authoritative commit.
@@ -985,6 +1016,9 @@ impl StateStore {
         });
         if let Some(owner) = &thread.owner {
             ryeos_state::owner_stamp::stamp(&mut create_payload, owner)?;
+        }
+        if let Some(kind) = thread.backend_kind {
+            ryeos_state::backend_stamp::stamp(&mut create_payload, kind)?;
         }
         let create_event = NewEventRecord {
             event_type: ryeos_state::event_types::THREAD_CREATED.to_string(),

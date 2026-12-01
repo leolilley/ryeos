@@ -37,11 +37,11 @@ pub use authorizer::{
     CapabilityParseError, canonical_cap, cap_matches,
 };
 pub use callback::{
-    ActionPayload, CallbackError, DispatchActionRequest, EventAppendOptions, EventAttachment,
-    FailureOrigin, ProjectObservationPublishParams, RUNTIME_FAILURE_KIND, RUNTIME_FAILURE_VERSION,
-    ReplayResponse, ReplayedEventRecord, RuntimeCallbackAPI, RuntimeFailure,
-    RuntimeFailureDiagnosticLocator, TerminalCompletion, client_from_env, parse_hook_action,
-    validate_runtime_thread_id,
+    ActionPayload, CallbackError, DelegateRead, DispatchActionRequest, EventAppendOptions,
+    EventAttachment, FailureOrigin, ProjectObservationPublishParams, RUNTIME_FAILURE_KIND,
+    RUNTIME_FAILURE_VERSION, ReplayResponse, ReplayedEventRecord, RuntimeCallbackAPI,
+    RuntimeFailure, RuntimeFailureDiagnosticLocator, TerminalCompletion, client_from_env,
+    parse_hook_action, validate_runtime_thread_id,
 };
 pub use checkpoint::CheckpointWriter;
 pub use cognition::{

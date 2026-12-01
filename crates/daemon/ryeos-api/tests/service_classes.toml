@@ -296,6 +296,10 @@ filter = ["authenticate_push_origin("]
 class = "operator_only"
 handler_fns = ["handle"]
 
+[services."external-content/activation"]
+class = "operator_only"
+handler_fns = ["handle"]
+
 [services."external-content/bind"]
 class = "operator_only"
 handler_fns = ["handle", "prepare_consumer"]
@@ -989,6 +993,11 @@ handler_fns = ["handle"]
 [services."threads/accounting/summary"]
 class = "operator_only"
 handler_fns = ["handle"]
+
+[services."threads/attestation"]
+class = "owner_filtered"
+handler_fns = ["handle"]
+filter = ["require_owner("]
 
 [services."threads/cancel"]
 class = "owner_filtered"

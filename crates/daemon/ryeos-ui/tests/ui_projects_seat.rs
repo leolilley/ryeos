@@ -30,7 +30,7 @@ async fn verified_operator_passes_projects_read_gate() {
 async fn a_non_operator_seat_cannot_launch_into_a_project_root() {
     let (_tmp, _state_owner, state) = build_test_state();
     let project = tempfile::TempDir::new().expect("project");
-    let principal = format!("fp:{}", "ab".repeat(32));
+    let principal = test_state::test_member_principal();
     // Even a project already recorded in the principal's own registry is not
     // authority for a non-operator seat.
     let state = Arc::new(state);

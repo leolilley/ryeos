@@ -291,6 +291,7 @@ pub(super) fn probe() -> Result<(), String> {
                 template: template.clone(),
                 destination: PathBuf::from("/project"),
                 writable_descendant_mounts: Vec::new(),
+                declared_placeholders: Vec::new(),
             })?;
             require_probe_bytes("/tmp/project/seed", b"lower")?;
             std::fs::write("/tmp/project/seed", b"borrower one")
@@ -315,6 +316,7 @@ pub(super) fn probe() -> Result<(), String> {
                 template: template.clone(),
                 destination: PathBuf::from("/project"),
                 writable_descendant_mounts: Vec::new(),
+                declared_placeholders: Vec::new(),
             })?;
             require_probe_bytes("/tmp/project/seed", b"borrower one")?;
             if std::path::Path::new("/tmp/project/private/secret").exists() {
@@ -502,12 +504,12 @@ mod tests {
         let runtime_view = template
             .inherited_authority()
             .open_or_create_private_directory_descendant(std::path::Path::new(
-                ".ai/cache/ryeos-runtime/native-consumer/tmp",
+                ".ryeos/cache/ryeos-runtime/native-consumer/tmp",
             ))
             .unwrap();
         let runtime_view_mount = LinuxSandboxOverlayDescendantMount {
             source_fd: runtime_view.inherited_descriptor().unwrap(),
-            relative_path: PathBuf::from(".ai/cache/ryeos-runtime/native-consumer/tmp"),
+            relative_path: PathBuf::from(".ryeos/cache/ryeos-runtime/native-consumer/tmp"),
             destination: PathBuf::from("/runtime-view"),
         };
 
@@ -533,7 +535,7 @@ mod tests {
                 .map_err(|error| error.to_string())?;
             assert_bytes("/tmp/project/seed", b"lower")?;
             assert_bytes(
-                "/tmp/project/.ai/cache/ryeos-runtime/native-consumer/tmp/marker",
+                "/tmp/project/.ryeos/cache/ryeos-runtime/native-consumer/tmp/marker",
                 b"exact descendant",
             )?;
             std::fs::write("/tmp/project/seed", b"first borrower")
@@ -546,7 +548,7 @@ mod tests {
             attach_probe_clone(&template)?;
             assert_bytes("/tmp/project/seed", b"first borrower")?;
             assert_bytes(
-                "/tmp/project/.ai/cache/ryeos-runtime/native-consumer/tmp/marker",
+                "/tmp/project/.ryeos/cache/ryeos-runtime/native-consumer/tmp/marker",
                 b"exact descendant",
             )?;
             std::fs::write("/tmp/project/seed", b"second borrower")
@@ -577,6 +579,7 @@ mod tests {
             template: template.clone(),
             destination,
             writable_descendant_mounts: Vec::new(),
+            declared_placeholders: Vec::new(),
         })
     }
 

@@ -5255,6 +5255,7 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: Some("native:worker-execution".into()),
             runtime_ref: Some("runtime:worker-execution-runtime".into()),
+            live_root_identity: None,
         }
     }
 

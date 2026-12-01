@@ -21,7 +21,7 @@ EVIDENCE = (
     BUNDLE
     / "authoring/evidence/qwen3-4b-bf16-numeric-conformance-v1.json"
 )
-WORKER = BUNDLE / ".ai/workers/local-inference/lib/local-tinygrad"
+WORKER = BUNDLE / ".ryeos/workers/local-inference/lib/local-tinygrad"
 SPEC = importlib.util.spec_from_file_location("compare_numeric_oracle", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)

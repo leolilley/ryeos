@@ -1715,9 +1715,15 @@ mod tests {
         );
     }
 
+    /// The provider declaration id the signed Codex worker profiles name; the
+    /// scenario must equal the shipped Codex profile's requirement.
+    const CODEX_PROVIDER_DECLARATION_ID: &str = "codex-hosted";
+
     fn scenario() -> ExactScenario {
         let mut requirement =
-            ryeos_state::external_execution::admission::test_support::fixture_requirement();
+            ryeos_state::external_execution::admission::test_support::fixture_requirement_for(
+                CODEX_PROVIDER_DECLARATION_ID,
+            );
         requirement.runtime_recipe.executable_relative_path = "bin/codex".into();
         requirement.runtime_recipe.argv0 = "codex".into();
         requirement.runtime_recipe.arguments =
@@ -1952,7 +1958,7 @@ mod tests {
     #[test]
     fn scenario_requirement_matches_current_codex_bundle_profile() {
         let profile: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../bundles/codex/.ai/workers/codex/lib/hosted/external-authoring.profile.json"
+            "../../../../bundles/codex/.ryeos/workers/codex/lib/hosted/external-authoring.profile.json"
         ))
         .unwrap();
         let admitted: ExternalCandidateRequirement =

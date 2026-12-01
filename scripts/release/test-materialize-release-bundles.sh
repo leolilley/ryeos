@@ -31,11 +31,11 @@ EOT
 
 tree="$tmp/tree"
 fixture="$tree/$archive_root"
-mkdir -p "$fixture/.ai/node/init/profiles"
-write_trust_doc "$fixture/.ai/PUBLISHER_TRUST.toml"
+mkdir -p "$fixture/.ryeos/node/init/profiles"
+write_trust_doc "$fixture/.ryeos/PUBLISHER_TRUST.toml"
 while IFS= read -r bundle; do
-    mkdir -p "$fixture/$bundle/.ai"
-    printf 'name: %s\n' "$bundle" > "$fixture/$bundle/.ai/manifest.yaml"
+    mkdir -p "$fixture/$bundle/.ryeos"
+    printf 'name: %s\n' "$bundle" > "$fixture/$bundle/.ryeos/manifest.yaml"
     write_trust_doc "$fixture/$bundle/PUBLISHER_TRUST.toml"
 done < <(ryeos_release_archive_bundle_names)
 while IFS= read -r node_init_profile; do
@@ -44,7 +44,7 @@ while IFS= read -r node_init_profile; do
         ryeos_bundle_set_names "$(ryeos_node_init_profile_bundle_set "$node_init_profile")" \
             | sort | sed 's/^/  - /'
         printf '%s\n' 'policies:' '  fixture_policy:' '    schema: 1'
-    } > "$fixture/.ai/node/init/profiles/$node_init_profile.yaml"
+    } > "$fixture/.ryeos/node/init/profiles/$node_init_profile.yaml"
 done < <(ryeos_node_init_profile_names)
 
 # pack NAME: archive the current fixture tree under $tmp/NAME with a checksum.
@@ -72,23 +72,23 @@ expect_rejected() {
     fi
 }
 
-# Positive: the source-root .ai plus exactly the controller set's bundles.
+# Positive: the source-root .ryeos plus exactly the controller set's bundles.
 pack good
 run good "$tmp/out-good" >/dev/null
 actual="$(find "$tmp/out-good" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)"
-expected="$(printf '%s\n' .ai codex core graph knowledge render-sandbox | sort)"
+expected="$(printf '%s\n' .ryeos codex core graph knowledge render-sandbox | sort)"
 [[ "$actual" == "$expected" ]] || {
     echo "unexpected materialized layout: $actual" >&2
     exit 1
 }
-[[ -f "$tmp/out-good/render-sandbox/.ai/manifest.yaml" ]]
-[[ -f "$tmp/out-good/.ai/PUBLISHER_TRUST.toml" ]]
+[[ -f "$tmp/out-good/render-sandbox/.ryeos/manifest.yaml" ]]
+[[ -f "$tmp/out-good/.ryeos/PUBLISHER_TRUST.toml" ]]
 [[ ! -e "$tmp/out-good/web" && ! -e "$tmp/out-good/directive" ]]
 
 # An output directory that exists and is empty is fine.
 mkdir "$tmp/out-empty"
 run good "$tmp/out-empty" >/dev/null
-[[ -d "$tmp/out-empty/core/.ai" ]]
+[[ -d "$tmp/out-empty/core/.ryeos" ]]
 
 # Negative: non-empty output.
 mkdir "$tmp/out-busy"

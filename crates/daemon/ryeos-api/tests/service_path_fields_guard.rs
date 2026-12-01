@@ -97,6 +97,24 @@ fn is_marked(field: &str) -> bool {
             .any(|word| field == *word || field.ends_with(&format!("_{word}")))
 }
 
+/// Fields that carry a URL, path or key under a name the marker words do not
+/// catch, named per service: (service id, field, what it carries). Each is
+/// judged exactly like a marked field.
+const MARKED_BY_SERVICE: &[(&str, &str, &str)] = &[(
+    "bundle/pull",
+    "source",
+    "a /published/<id> link or <bundle>@<version>: Request::form splits them, then \
+     parse_target admits a link (https, or http to loopback) or the registry index resolves a \
+     name; it is never a path, and the service is operator_only",
+)];
+
+fn is_marked_in(service: &str, field: &str) -> bool {
+    is_marked(field)
+        || MARKED_BY_SERVICE
+            .iter()
+            .any(|(id, f, _)| *id == service && *f == field)
+}
+
 /// (service id, field, class, handler file relative to the workspace root,
 /// the call text the handler's production source must contain).
 const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
@@ -224,7 +242,7 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     ("bundle/publish", "registry_root", Class::LocalOnly, "", ""),
     (
         "bundle/pull",
-        "url",
+        "source",
         Class::OperatorOnly,
         "crates/daemon/ryeos-api/src/handlers/bundle_pull.rs",
         "require_admitted_operator(",
@@ -789,11 +807,11 @@ struct Service {
     fields: Vec<String>,
 }
 
-/// Every service item in every bundle, by its name under `.ai/services`.
+/// Every service item in every bundle, by its name under `.ryeos/services`.
 fn services() -> BTreeMap<String, Service> {
     let mut found = BTreeMap::new();
     for bundle in std::fs::read_dir(repo().join("bundles")).unwrap().flatten() {
-        let root = bundle.path().join(".ai/services");
+        let root = bundle.path().join(".ryeos/services");
         let mut files = Vec::new();
         collect(&root, &mut files);
         for file in files {
@@ -851,9 +869,25 @@ fn every_path_principal_or_key_field_is_classified_and_enforced() {
             ));
         }
     }
+    for (id, field, carries) in MARKED_BY_SERVICE {
+        match services.get(*id) {
+            Some(service) if service.fields.iter().any(|f| f.as_str() == *field) => {}
+            _ => problems.push(format!("{id}.{field}: marked by service but no such field")),
+        }
+        if carries.trim().is_empty() {
+            problems.push(format!(
+                "{id}.{field}: a field marked by service says what it carries"
+            ));
+        }
+    }
+
     // (a) every marked field has an entry.
     for (name, service) in &services {
-        for field in service.fields.iter().filter(|field| is_marked(field)) {
+        for field in service
+            .fields
+            .iter()
+            .filter(|field| is_marked_in(name, field))
+        {
             let classified = CLASSIFIED
                 .iter()
                 .any(|(id, f, ..)| *id == name.as_str() && *f == field.as_str())
@@ -879,7 +913,7 @@ fn every_path_principal_or_key_field_is_classified_and_enforced() {
             }
             Some(_) => {}
         }
-        if !is_marked(field) {
+        if !is_marked_in(id, field) {
             problems.push(format!("{id}.{field}: the field is not a marked name"));
         }
         if reason.trim().is_empty() {
@@ -929,7 +963,7 @@ fn every_path_principal_or_key_field_is_classified_and_enforced() {
             problems.push(format!("{id}.{field}: the service has no such field"));
             continue;
         }
-        if !is_marked(field) {
+        if !is_marked_in(id, field) {
             problems.push(format!("{id}.{field}: the field is not a marked name"));
         }
         // The class must agree with the YAML's availability and with an

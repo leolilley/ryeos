@@ -52,7 +52,7 @@ fn unique_project_dir() -> PathBuf {
 
 fn synth_project_with_resume_tool() -> PathBuf {
     let project_dir = unique_project_dir();
-    let tools_dir = project_dir.join(".ai").join("tools");
+    let tools_dir = project_dir.join(".ryeos").join("tools");
     let runtime_dir = tools_dir.join("local_resume_runtime");
     fs::create_dir_all(&runtime_dir).unwrap();
 
@@ -84,7 +84,7 @@ fn build_engine_against_bundle() -> Engine {
     let trust_store = ryeosd::test_support::fixture_trust_store();
 
     let bundle_root = workspace_root().join("bundles/core");
-    let kinds_dir = bundle_root.join(".ai/node/engine/kinds");
+    let kinds_dir = bundle_root.join(".ryeos/node/engine/kinds");
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store).expect("kinds load");
 
     let (parser_tools, _dups) =
@@ -181,7 +181,10 @@ fn launch_metadata_from_spec_carries_native_resume() {
     let spec = build_subprocess_spec(&project_dir);
     let _ = fs::remove_dir_all(&project_dir);
 
-    let metadata = RuntimeLaunchMetadata::from_spec(&spec);
+    let metadata = RuntimeLaunchMetadata::from_spec(
+        &spec,
+        ryeos_app::launch_metadata::TEST_ADMITTED_POLICY_GENERATION,
+    );
     assert!(
         metadata.declares_native_resume(),
         "metadata derived from a native_resume tool must be resume-eligible"

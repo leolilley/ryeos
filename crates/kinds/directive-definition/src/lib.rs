@@ -28,11 +28,12 @@ mod request_rejections;
 
 pub use cache_marks::{CACHE_MARKS_MAX, CacheMarkPosition, CacheMarksConfig};
 pub use effective::{
-    ContinuationConfig, ContinuationEnabled, DIRECTIVE_EFFECTIVE_HEADER_KEYS, DeadlineSpec,
-    DirectiveEffectClass, DirectiveHeader, LimitsSpec, OutputSpec, PLAN_MAX_STEP_BYTES_CEILING,
-    PLAN_MAX_STEPS_CEILING, PlanSpec, ProviderContact, ReturnNudge, UnknownOutcomeClass,
-    UnknownOutcomeRetryPolicy, parse_effective_header, resolve_external_effect_authority,
-    unknown_outcome_retry_ceiling,
+    ContinuationConfig, ContinuationEnabled, DELEGATE_DEFAULT_WAIT_SECONDS, DELEGATE_MAX_REF_BYTES,
+    DELEGATE_MAX_REFS, DELEGATE_MAX_WAIT_SECONDS, DIRECTIVE_EFFECTIVE_HEADER_KEYS, DeadlineSpec,
+    DelegateSpec, DirectiveEffectClass, DirectiveHeader, LimitsSpec, OutputSpec,
+    PLAN_MAX_STEP_BYTES_CEILING, PLAN_MAX_STEPS_CEILING, PlanSpec, ProviderContact, ReturnNudge,
+    UnknownOutcomeClass, UnknownOutcomeRetryPolicy, parse_effective_header,
+    resolve_external_effect_authority, unknown_outcome_retry_ceiling,
 };
 pub use empty_replies::EmptyRepliesPolicy;
 pub use image_input::{
@@ -172,6 +173,62 @@ pub struct ProviderConfig {
     pub empty_replies: Option<EmptyRepliesPolicy>,
     #[serde(default)]
     pub profiles: Vec<ProviderProfile>,
+    /// Routing tiers first-run setup writes for this provider, by tier name,
+    /// beside the `general` tier the person picks. Every model named must
+    /// match a profile whose signed spend authority bounds a finite spend, so
+    /// a tier setup writes never routes a finite `spend_usd` to a refusal.
+    /// Absent: setup writes only `general`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub setup_tiers: BTreeMap<String, String>,
+}
+
+/// What a finite `spend_usd` can rely on for one model of a provider, read
+/// from the same signed fields launch preparation seals into the route's
+/// financial authority.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FiniteSpendSupport {
+    /// A signed tariff with a non-zero rate; the per-million token rates it
+    /// declares, when it declares them.
+    Tariff {
+        input_per_million: Option<UsdNanos>,
+        output_per_million: Option<UsdNanos>,
+    },
+    /// A provider-enforced request charge cap with this per-request maximum.
+    ChargeCap { maximum: UsdNanos },
+    /// The signed config declares the route explicitly free.
+    ExplicitlyFree,
+    /// No signed spend authority bounds a finite spend on this model; a
+    /// finite `spend_usd` is refused at launch.
+    Unsupported,
+}
+
+impl FiniteSpendSupport {
+    pub const fn supports_finite_spend(&self) -> bool {
+        !matches!(self, Self::Unsupported)
+    }
+}
+
+/// True when a signed spend authority yields a non-zero mechanically derived
+/// or provider-enforced maximum, the condition launch preparation needs to
+/// seal a paid spend bound rather than an advisory one.
+fn spend_authority_bounds_finite_spend(authority: &SpendAuthorityConfig) -> bool {
+    if authority.request_charge_cap.is_some() {
+        return true;
+    }
+    authority.tariff.as_ref().is_some_and(|tariff| {
+        [
+            tariff.input_per_million,
+            tariff.output_per_million,
+            tariff.reasoning_per_million,
+            tariff.cache_read_per_million,
+            tariff.cache_miss_per_million,
+            tariff.cache_write_per_million,
+            tariff.per_request,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|rate| !rate.is_zero())
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -952,6 +1009,9 @@ pub struct ProviderSetupProjection {
     pub help_url: Option<String>,
     pub validation: Option<ProviderSetupValidation>,
     pub models: Vec<ProviderSetupModelProjection>,
+    /// The provider's `setup_tiers`, each resolved against the setup model
+    /// list.
+    pub tiers: Vec<ProviderSetupTierProjection>,
 }
 
 #[derive(Debug, Clone)]
@@ -961,6 +1021,17 @@ pub struct ProviderSetupModelProjection {
     pub context_window: Option<u64>,
     pub recommended: bool,
     pub pricing: Option<ModelPricing>,
+    pub spend: FiniteSpendSupport,
+}
+
+/// One routing tier the provider asks setup to write, with the context window
+/// its setup model list declares.
+#[derive(Debug, Clone)]
+pub struct ProviderSetupTierProjection {
+    pub tier: String,
+    pub model: String,
+    pub context_window: u64,
+    pub spend: FiniteSpendSupport,
 }
 
 fn default_setup_priority() -> i32 {
@@ -1415,6 +1486,7 @@ impl ProviderConfig {
                         .clone()
                         .unwrap_or_else(|| model.name.clone()),
                     pricing: self.pricing.as_ref().and_then(|pricing| pricing.for_model(&model.name)),
+                    spend: self.finite_spend_support(&model.name),
                     name: model.name,
                     context_window: model.context_window,
                     recommended: model.recommended,
@@ -1453,6 +1525,33 @@ impl ProviderConfig {
                 )?;
             }
         }
+        // A setup tier is written as a route, so its model must be one the
+        // setup list declares with a context window.
+        let tiers = self
+            .setup_tiers
+            .iter()
+            .map(|(tier, model_name)| {
+                let model = models
+                    .iter()
+                    .find(|model| &model.name == model_name)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "provider '{provider_id}' setup_tiers.{tier} names model '{model_name}', which its setup model list does not declare"
+                        )
+                    })?;
+                let context_window = model.context_window.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "provider '{provider_id}' setup_tiers.{tier} names model '{model_name}', whose setup entry declares no context_window"
+                    )
+                })?;
+                Ok(ProviderSetupTierProjection {
+                    tier: tier.clone(),
+                    model: model_name.clone(),
+                    context_window,
+                    spend: model.spend.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         Ok(ProviderSetupProjection {
             provider_id: provider_id.to_string(),
             display_name: setup.display_name,
@@ -1462,7 +1561,75 @@ impl ProviderConfig {
             help_url: setup.help_url,
             validation: setup.validation,
             models,
+            tiers,
         })
+    }
+
+    /// What a finite `spend_usd` can rely on when this provider serves
+    /// `model_name`, in the order launch preparation seals the route's spend
+    /// bound: explicitly free, then a provider-enforced charge cap, then a
+    /// signed tariff with a non-zero rate.
+    pub fn finite_spend_support(&self, model_name: &str) -> FiniteSpendSupport {
+        let resolved = self.resolve_for_model(model_name);
+        if resolved
+            .pricing
+            .as_ref()
+            .is_some_and(|pricing| pricing.explicitly_free)
+        {
+            return FiniteSpendSupport::ExplicitlyFree;
+        }
+        let Some(authority) = resolved.spend_authority.as_ref() else {
+            return FiniteSpendSupport::Unsupported;
+        };
+        if let Some(cap) = authority.request_charge_cap.as_ref() {
+            return FiniteSpendSupport::ChargeCap {
+                maximum: cap.maximum,
+            };
+        }
+        match authority.tariff.as_ref() {
+            Some(tariff) if spend_authority_bounds_finite_spend(authority) => {
+                FiniteSpendSupport::Tariff {
+                    input_per_million: tariff.input_per_million,
+                    output_per_million: tariff.output_per_million,
+                }
+            }
+            _ => FiniteSpendSupport::Unsupported,
+        }
+    }
+
+    /// Every `setup_tiers` model must match a profile, by the same match
+    /// rule a route resolves its profile with, whose signed spend authority
+    /// bounds a finite spend.
+    fn validate_setup_tiers(&self, context: &str) -> Result<()> {
+        for (tier, model) in &self.setup_tiers {
+            if tier.is_empty()
+                || tier.len() > 64
+                || !tier
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            {
+                bail!(
+                    "provider config{context}: setup_tiers tier `{tier}` must be 1-64 ASCII letters, digits, `-` or `_`"
+                );
+            }
+            if model.trim().is_empty() || model.len() > 256 || model.chars().any(char::is_control) {
+                bail!(
+                    "provider config{context}: setup_tiers.{tier} model must be 1-256 bytes without control characters"
+                );
+            }
+            let bounded = self.matched_profile(model).is_some_and(|profile| {
+                profile
+                    .spend_authority
+                    .as_ref()
+                    .is_some_and(spend_authority_bounds_finite_spend)
+            });
+            if !bounded {
+                bail!(
+                    "provider config{context}: setup_tiers.{tier} names model `{model}`, which matches no profile with a signed spend_authority that bounds a finite spend"
+                );
+            }
+        }
+        Ok(())
     }
 
     pub fn matched_profile(&self, model_name: &str) -> Option<&ProviderProfile> {
@@ -1892,6 +2059,7 @@ impl ProviderConfig {
 
         self.validate_cache_marks_route(context)?;
         self.validate_cache_included_in_input_tariff(context)?;
+        self.validate_setup_tiers(context)?;
 
         match self.family {
             ProtocolFamily::AnthropicMessages => {
@@ -2072,6 +2240,9 @@ impl ProviderConfig {
             resolved.empty_replies = Some(policy.clone());
         }
         resolved.profiles.clear();
+        // Setup tiers describe the whole provider record, not one resolved
+        // route; without its profiles they could not be checked.
+        resolved.setup_tiers.clear();
         resolved
     }
 }
@@ -3157,6 +3328,7 @@ mod reasoning_tests {
             malformed_replies: None,
             empty_replies: None,
             profiles: Vec::new(),
+            setup_tiers: Default::default(),
         };
         ResolvedProviderSnapshot {
             provider_id: "fixture".to_string(),
@@ -3386,7 +3558,7 @@ mod shipped_provider_config_tests {
     #[test]
     fn deepseek_config_deserializes_and_validates_for_every_shipped_model() {
         let value: serde_json::Value = serde_yaml::from_str(include_str!(
-            "../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/deepseek.yaml"
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/deepseek.yaml"
         ))
         .expect("shipped DeepSeek provider YAML");
         let provider: ProviderConfig =
@@ -3407,21 +3579,21 @@ mod shipped_provider_config_tests {
                 .expect("shipped provider config")
         };
         let deepseek = load(include_str!(
-            "../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/deepseek.yaml"
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/deepseek.yaml"
         ));
         assert_eq!(
             deepseek.effective_request_url("deepseek-v4-pro").as_deref(),
             Some("https://api.deepseek.com/chat/completions")
         );
         let anthropic = load(include_str!(
-            "../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/anthropic.yaml"
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/anthropic.yaml"
         ));
         assert_eq!(
             anthropic.effective_request_url("claude-x").as_deref(),
             Some("https://api.anthropic.com/v1/messages")
         );
         let google = load(include_str!(
-            "../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/google.yaml"
+            "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/google.yaml"
         ));
         assert_eq!(
             google.effective_request_url("gemini-x").as_deref(),
@@ -3434,7 +3606,7 @@ mod shipped_provider_config_tests {
     #[test]
     fn admitted_local_worker_is_recorded_only_until_qualification_exists() {
         let value: serde_json::Value = serde_yaml::from_str(include_str!(
-            "../../../../bundles/local-inference/.ai/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-4096.yaml"
+            "../../../../bundles/local-inference/.ryeos/config/ryeos-runtime/model-providers/qwen3-0.6b-cpu-4096.yaml"
         ))
         .expect("shipped local worker provider YAML");
         let provider: ProviderConfig =
@@ -3462,57 +3634,60 @@ mod shipped_model_binding_tests {
     const BINDINGS: &[(&str, &str)] = &[
         (
             "general",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/general.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/general.md"),
         ),
         (
             "fast",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/fast.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/fast.md"),
         ),
         (
             "high",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/high.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/high.md"),
         ),
         (
             "orchestrator",
             include_str!(
-                "../../../../bundles/directive/.ai/directives/ryeos/models/orchestrator.md"
+                "../../../../bundles/directive/.ryeos/directives/ryeos/models/orchestrator.md"
             ),
         ),
         (
             "max",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/max.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/max.md"),
         ),
         (
             "code",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/code.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/code.md"),
         ),
         (
             "code_max",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/code_max.md"),
+            include_str!(
+                "../../../../bundles/directive/.ryeos/directives/ryeos/models/code_max.md"
+            ),
         ),
         (
             "cheap",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/cheap.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/cheap.md"),
         ),
         (
             "free",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/free.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/free.md"),
         ),
         (
             "vision",
-            include_str!("../../../../bundles/directive/.ai/directives/ryeos/models/vision.md"),
+            include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/models/vision.md"),
         ),
         (
             "vision_fast",
             include_str!(
-                "../../../../bundles/directive/.ai/directives/ryeos/models/vision_fast.md"
+                "../../../../bundles/directive/.ryeos/directives/ryeos/models/vision_fast.md"
             ),
         ),
     ];
     const OPS_BASE: &str =
-        include_str!("../../../../bundles/directive/.ai/directives/ryeos/ops/base.md");
-    const ROUTING: &str =
-        include_str!("../../../../bundles/directive/.ai/config/ryeos-runtime/model_routing.yaml");
+        include_str!("../../../../bundles/directive/.ryeos/directives/ryeos/ops/base.md");
+    const ROUTING: &str = include_str!(
+        "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model_routing.yaml"
+    );
     const DEFAULT_TIER: &str = "general";
 
     /// The frontmatter mapping of a signed directive document.
@@ -3595,7 +3770,7 @@ mod shipped_model_binding_tests {
             config_item(
                 &config_id,
                 include_str!(
-                    "../../../../bundles/directive/.ai/config/ryeos-runtime/model-providers/zen.yaml"
+                    "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/zen.yaml"
                 ),
             ),
         )]);
@@ -4395,5 +4570,184 @@ profiles:
         assert!(load(&bad_top, "    extra: {}").validate("").is_err());
         let bad_profile = PROFILE.replace("max_consecutive: 1", "max_consecutive: 9");
         assert!(load(TOP, &bad_profile).validate("").is_err());
+    }
+}
+
+#[cfg(test)]
+mod setup_tiers_config_tests {
+    use super::*;
+
+    fn load(setup_tiers: &str) -> ProviderConfig {
+        let yaml = format!(
+            r#"
+family: chat_completions
+transport: {{kind: remote_http, base_url: "https://example.invalid"}}
+schemas:
+  streaming: {{mode: delta_merge}}
+  output_limit: {{path: max_tokens, semantics: provider_native_output_tokens}}
+body_template: {{model: "{{model}}", messages: "{{messages}}", stream: "{{stream}}"}}
+profiles:
+  - name: priced
+    match: ["priced-*"]
+    spend_authority:
+      billing_principal: p
+      credential_authority_generation: g
+      pricing_contract_subject: s
+      tariff:
+        schema_version: 1
+        currency: usd
+        pricing_generation: t
+        input_per_million: "1"
+        output_per_million: "5"
+        covered_dimensions: [input_tokens, output_tokens]
+  - name: zero
+    match: ["zero-*"]
+    spend_authority:
+      billing_principal: p
+      credential_authority_generation: g
+      pricing_contract_subject: s
+      tariff:
+        schema_version: 1
+        currency: usd
+        pricing_generation: t
+        input_per_million: "0"
+        output_per_million: "0"
+        covered_dimensions: [input_tokens, output_tokens]
+  - name: plain
+    match: ["plain-*"]
+    extra: {{}}
+{setup_tiers}
+extra:
+  setup:
+    display_name: Fixture
+    models:
+      - {{name: priced-1, context_window: 100000}}
+      - {{name: plain-1, context_window: 100000}}
+"#
+        );
+        serde_json::from_value(serde_yaml::from_str::<Value>(&yaml).expect("yaml"))
+            .expect("provider config")
+    }
+
+    #[test]
+    fn a_setup_tier_on_a_tariffed_profile_validates_and_projects() {
+        let provider = load("setup_tiers: {general: priced-1, high: priced-1}");
+        provider.validate(" for 'fixture'").unwrap();
+        let projection = provider.setup_projection("fixture").unwrap();
+        let tiers: Vec<_> = projection
+            .tiers
+            .iter()
+            .map(|tier| (tier.tier.as_str(), tier.model.as_str(), tier.context_window))
+            .collect();
+        assert_eq!(
+            tiers,
+            vec![
+                ("general", "priced-1", 100_000),
+                ("high", "priced-1", 100_000)
+            ]
+        );
+        assert!(projection.tiers[0].spend.supports_finite_spend());
+        // A resolved route carries no setup tiers, so it validates alone.
+        provider
+            .resolve_for_model("priced-1")
+            .validate(" for model priced-1")
+            .unwrap();
+    }
+
+    #[test]
+    fn a_setup_tier_without_a_spend_profile_is_refused_at_load() {
+        for (tiers, model) in [
+            ("setup_tiers: {high: plain-1}", "plain-1"),
+            ("setup_tiers: {high: nothing-1}", "nothing-1"),
+            ("setup_tiers: {high: zero-1}", "zero-1"),
+        ] {
+            let error = load(tiers)
+                .validate(" for 'fixture'")
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("'fixture'"), "{error}");
+            assert!(error.contains("setup_tiers.high"), "{error}");
+            assert!(error.contains(model), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_setup_tier_model_missing_from_the_setup_list_is_refused() {
+        let provider = load("setup_tiers: {high: priced-2}");
+        provider.validate("").unwrap();
+        let error = provider
+            .setup_projection("fixture")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("setup_tiers.high"), "{error}");
+        assert!(error.contains("priced-2"), "{error}");
+    }
+
+    #[test]
+    fn finite_spend_support_reads_the_matched_profile() {
+        let provider = load("");
+        assert_eq!(
+            provider.finite_spend_support("priced-1"),
+            FiniteSpendSupport::Tariff {
+                input_per_million: Some(UsdNanos::parse_canonical("1").unwrap()),
+                output_per_million: Some(UsdNanos::parse_canonical("5").unwrap()),
+            }
+        );
+        assert_eq!(
+            provider.finite_spend_support("plain-1"),
+            FiniteSpendSupport::Unsupported
+        );
+        assert_eq!(
+            provider.finite_spend_support("zero-1"),
+            FiniteSpendSupport::Unsupported
+        );
+    }
+
+    #[test]
+    fn shipped_provider_setup_tiers_validate_and_project() {
+        for (name, source) in [
+            (
+                "anthropic",
+                include_str!(
+                    "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/anthropic.yaml"
+                ),
+            ),
+            (
+                "deepseek",
+                include_str!(
+                    "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/deepseek.yaml"
+                ),
+            ),
+            (
+                "openrouter",
+                include_str!(
+                    "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/openrouter.yaml"
+                ),
+            ),
+            (
+                "zai",
+                include_str!(
+                    "../../../../bundles/directive/.ryeos/config/ryeos-runtime/model-providers/zai.yaml"
+                ),
+            ),
+        ] {
+            let provider: ProviderConfig =
+                serde_json::from_value(serde_yaml::from_str::<Value>(source).unwrap())
+                    .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert!(!provider.setup_tiers.is_empty(), "{name} names setup tiers");
+            provider
+                .validate(&format!(" for '{name}'"))
+                .unwrap_or_else(|error| panic!("{error:#}"));
+            let projection = provider
+                .setup_projection(name)
+                .unwrap_or_else(|error| panic!("{error:#}"));
+            assert!(
+                projection
+                    .tiers
+                    .iter()
+                    .all(|tier| tier.spend.supports_finite_spend()),
+                "{name}"
+            );
+        }
     }
 }

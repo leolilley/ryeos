@@ -28,7 +28,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn profiles_dir() -> PathBuf {
-    repo_root().join("bundles/.ai/node/init/profiles")
+    repo_root().join("bundles/.ryeos/node/init/profiles")
 }
 
 fn load_profile(name: &str) -> serde_yaml::Value {
@@ -443,6 +443,34 @@ fn every_shipped_profile_declares_the_host_classes_its_composition_runs_on() {
         let want: BTreeSet<String> = classes.iter().map(|class| (*class).to_owned()).collect();
         assert_eq!(declared, want, "{profile}");
     }
+}
+
+#[test]
+fn a_hosted_only_profile_carries_no_ui_bundle_except_member() {
+    let mut checked = 0;
+    for name in profile_names() {
+        let profile = load_profile(&name);
+        let classes: Vec<&str> = host_classes(&profile)
+            .keys()
+            .map(|key| key.as_str().unwrap())
+            .collect();
+        if classes != ["hosted"] {
+            continue;
+        }
+        checked += 1;
+        let hosts_ui = profile["exact_bundles"]
+            .as_sequence()
+            .expect("exact_bundles")
+            .iter()
+            .any(|bundle| bundle.as_str() == Some("ryeos-ui"));
+        // The member profile serves the member's UI seat.
+        assert_eq!(
+            hosts_ui,
+            name == "member",
+            "{name}: ryeos-ui in exact_bundles"
+        );
+    }
+    assert!(checked > 0, "no hosted-only profile was checked");
 }
 
 fn class_lane(profile: &serde_yaml::Value, class: &str) -> (String, bool) {
@@ -954,7 +982,7 @@ fn node_reporting(view: HostCapabilities) -> ExtensionState {
 
 fn codex_contract() -> serde_json::Value {
     let path = repo_root()
-        .join("bundles/codex/.ai/workers/codex/lib/hosted/external-authoring.profile.json");
+        .join("bundles/codex/.ryeos/workers/codex/lib/hosted/external-authoring.profile.json");
     serde_json::from_slice(
         &std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display())),
     )
@@ -1035,8 +1063,8 @@ const PROBE_REF: &str = "tool:ryeos/core/qualification/namespaces-probe";
 /// The `requires` block of the signed probe item the core bundle ships,
 /// read from the item file itself.
 fn shipped_probe_requires() -> ryeos_bundle::runtime_authority::RuntimeRequires {
-    let path =
-        repo_root().join("bundles/core/.ai/tools/ryeos/core/qualification/namespaces-probe.yaml");
+    let path = repo_root()
+        .join("bundles/core/.ryeos/tools/ryeos/core/qualification/namespaces-probe.yaml");
     let document: serde_yaml::Value = serde_yaml::from_slice(
         &std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display())),
     )
@@ -1090,7 +1118,7 @@ fn core_carries_no_scheduling_item_and_the_scheduling_bundle_does() {
         repo_root()
             .join("bundles")
             .join(bundle)
-            .join(".ai/services/scheduler")
+            .join(".ryeos/services/scheduler")
     };
     assert!(!services("core").exists(), "core ships scheduler services");
     assert!(services("scheduling").join("register.yaml").is_file());
