@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn inside_app_root_is_refused() {
-        let err = check("/data/ryeos/.ai/state").unwrap_err();
+        let err = check("/data/ryeos/.ryeos/state").unwrap_err();
         assert!(err.to_string().contains("is inside the node app root"));
     }
 

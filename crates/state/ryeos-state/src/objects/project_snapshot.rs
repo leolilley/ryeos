@@ -47,7 +47,14 @@ struct ProjectSnapshotWire {
 impl ProjectSnapshot {
     /// Current immutable CAS wire schema for project snapshots. Earlier schema
     /// identifiers remain occupied even though no legacy reader is provided.
-    pub const SCHEMA: u32 = 5;
+    /// Schema 6 is the first layout whose tree keeps the project's control
+    /// directory at `.ryeos`; schema 5 trees kept it under the old name.
+    pub const SCHEMA: u32 = 6;
+
+    /// The last schema whose layout is superseded by [`Self::SCHEMA`]. Such a
+    /// head is kept as history (see [`ProjectSnapshotHistory`]) but is never
+    /// launched, applied, transferred or captured from.
+    pub const SUPERSEDED_LAYOUT_SCHEMA: u32 = 5;
 
     /// Source of a snapshot pushed from a remote node by an operator.
     pub const SOURCE_PUSH: &'static str = "push";
@@ -79,12 +86,18 @@ impl ProjectSnapshot {
     /// Deserialize from a CAS JSON value.
     pub fn from_value(value: &Value) -> anyhow::Result<Self> {
         let wire: ProjectSnapshotWire = serde_json::from_value(value.clone())
-            .context("failed to deserialize project_snapshot schema 5")?;
+            .context("failed to deserialize project_snapshot")?;
         if wire.kind != "project_snapshot" {
             anyhow::bail!(
                 "project_snapshot kind mismatch: expected project_snapshot, got {}",
                 wire.kind
             );
+        }
+        if wire.schema == Self::SUPERSEDED_LAYOUT_SCHEMA {
+            return Err(ProjectSnapshotLayoutSuperseded {
+                schema: wire.schema,
+            }
+            .into());
         }
         if wire.schema != Self::SCHEMA {
             anyhow::bail!(
@@ -118,6 +131,86 @@ impl ProjectSnapshot {
             created_at: wire.created_at,
             source: wire.source,
         })
+    }
+}
+
+/// A project snapshot head whose layout predates the current one: its tree
+/// keeps the project's control directory under the old name. It is refused by
+/// every reader that would launch, apply, transfer or capture from it; the
+/// operator captures the project again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectSnapshotLayoutSuperseded {
+    pub schema: u32,
+}
+
+impl ProjectSnapshotLayoutSuperseded {
+    pub const CODE: &'static str = "project_snapshot_layout_superseded";
+}
+
+impl std::fmt::Display for ProjectSnapshotLayoutSuperseded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: project snapshot schema {} predates layout schema {}; capture the project again",
+            Self::CODE,
+            self.schema,
+            ProjectSnapshot::SCHEMA
+        )
+    }
+}
+
+impl std::error::Error for ProjectSnapshotLayoutSuperseded {}
+
+/// The links of a project snapshot head as history: what the history walkers
+/// (garbage collection, compaction and the object-closure checks) follow for
+/// reachability. It reads the current schema and the superseded layout alike,
+/// keeps the schema it was read in, and is never a [`ProjectSnapshot`]: no
+/// launch, apply, transfer or capture input is built from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectSnapshotHistory {
+    pub schema: u32,
+    pub project_tree_hash: String,
+    pub effective_policy_hash: String,
+    pub parent_hashes: Vec<String>,
+    /// What retention sorts and buckets on; never an input to a launch.
+    pub created_at: String,
+    pub source: String,
+}
+
+impl ProjectSnapshotHistory {
+    /// Read a project snapshot head as history.
+    pub fn from_value(value: &Value) -> anyhow::Result<Self> {
+        let schema = value
+            .get("schema")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| anyhow::anyhow!("project_snapshot history has no schema"))?;
+        let schema = u32::try_from(schema).context("project_snapshot schema out of range")?;
+        if schema != ProjectSnapshot::SCHEMA && schema != ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA
+        {
+            anyhow::bail!(
+                "project_snapshot history schema {schema} is neither {} nor {}",
+                ProjectSnapshot::SCHEMA,
+                ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA
+            );
+        }
+        // The wire fields are identical across the two layouts: validate them
+        // exactly as the current reader does, under the current schema number.
+        let mut current = value.clone();
+        current["schema"] = Value::from(ProjectSnapshot::SCHEMA);
+        let snapshot = ProjectSnapshot::from_value(&current)?;
+        Ok(Self {
+            schema,
+            project_tree_hash: snapshot.project_tree_hash,
+            effective_policy_hash: snapshot.effective_policy_hash,
+            parent_hashes: snapshot.parent_hashes,
+            created_at: snapshot.created_at,
+            source: snapshot.source,
+        })
+    }
+
+    /// Whether this head is of the superseded layout.
+    pub fn is_superseded_layout(&self) -> bool {
+        self.schema == ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA
     }
 }
 
@@ -177,6 +270,57 @@ mod tests {
         assert!(ProjectSnapshot::from_value(&current).is_err());
         current["message"] = Value::Null;
         assert!(ProjectSnapshot::from_value(&current).is_ok());
+    }
+
+    fn head(schema: u32) -> Value {
+        json!({
+            "kind": "project_snapshot",
+            "schema": schema,
+            "project_tree_hash": "ab".repeat(32),
+            "effective_policy_hash": "cd".repeat(32),
+            "message": null,
+            "parent_hashes": ["ef".repeat(32)],
+            "created_at": "2026-04-23T00:00:00Z",
+            "source": "snapshot_create",
+        })
+    }
+
+    #[test]
+    fn a_superseded_layout_head_is_refused_typed_by_the_current_reader() {
+        let error = ProjectSnapshot::from_value(&head(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA))
+            .unwrap_err();
+        let typed = error
+            .downcast_ref::<ProjectSnapshotLayoutSuperseded>()
+            .expect("typed superseded-layout refusal");
+        assert_eq!(typed.schema, ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);
+        assert!(
+            error
+                .to_string()
+                .starts_with("project_snapshot_layout_superseded:")
+        );
+        assert!(error.to_string().contains("capture the project again"));
+        assert!(ProjectSnapshot::from_value(&head(ProjectSnapshot::SCHEMA)).is_ok());
+    }
+
+    #[test]
+    fn history_reads_both_layouts_keeps_each_schema_and_refuses_others() {
+        for schema in [
+            ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA,
+            ProjectSnapshot::SCHEMA,
+        ] {
+            let history = ProjectSnapshotHistory::from_value(&head(schema)).unwrap();
+            assert_eq!(history.schema, schema);
+            assert_eq!(history.project_tree_hash, "ab".repeat(32));
+            assert_eq!(history.parent_hashes, vec!["ef".repeat(32)]);
+            assert_eq!(
+                history.is_superseded_layout(),
+                schema == ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA
+            );
+        }
+        assert!(ProjectSnapshotHistory::from_value(&head(4)).is_err());
+        let mut malformed = head(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);
+        malformed["parent_hashes"] = json!(["not-a-hash"]);
+        assert!(ProjectSnapshotHistory::from_value(&malformed).is_err());
     }
 
     #[test]

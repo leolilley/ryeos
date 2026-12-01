@@ -44,7 +44,7 @@ use ryeos_engine::parsers::{ParserDispatcher, ParserRegistry};
 
 fn isolation_app_root() -> PathBuf {
     let root = tempfile::tempdir().unwrap().keep();
-    let fixtures = root.join(".ai/test-fixtures");
+    let fixtures = root.join(".ryeos/test-fixtures");
     fs::create_dir_all(&fixtures).unwrap();
     // A disabled (non-enforcing) policy in the current schema, narrowed to
     // the verified code and project roots these tests exercise.
@@ -91,9 +91,9 @@ fn synth_project_with_handler_tool() -> PathBuf {
     ));
 
     // `tool:agent-kiwi/oauth/callback` resolves to
-    // `.ai/tools/agent-kiwi/oauth/callback.py`.
+    // `.ryeos/tools/agent-kiwi/oauth/callback.py`.
     let tool_path = project_dir
-        .join(".ai")
+        .join(".ryeos")
         .join("tools")
         .join("agent-kiwi")
         .join("oauth")
@@ -126,7 +126,7 @@ fn build_engine_against_bundle() -> Engine {
     let trust_store = ryeosd::test_support::fixture_trust_store();
 
     let bundle_root = workspace_root().join("bundles/core");
-    let kinds_dir = bundle_root.join(".ai/node/engine/kinds");
+    let kinds_dir = bundle_root.join(".ryeos/node/engine/kinds");
     let kinds =
         KindRegistry::load_base(&[kinds_dir], &trust_store).expect("live bundle kinds load");
 

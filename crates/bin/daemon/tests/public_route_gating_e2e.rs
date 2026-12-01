@@ -23,7 +23,7 @@ const BODY: &str = "public page";
 
 fn plant_public_route(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
     use base64::Engine as _;
-    let dir = root.join(".ai/node/routes/public");
+    let dir = root.join(".ryeos/node/routes/public");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         "id: {ROUTE_ID}\npath: {ROUTE_PATH}\nmethods:\n  - GET\nauth: none\nlimits:\n  body_bytes_max: 0\nresponse:\n  mode: static\n  status: 200\n  content_type: \"text/plain; charset=utf-8\"\n  body_b64: {}\npublic: true\n",
@@ -59,7 +59,7 @@ fn write_public_routes_with_cap(
         .collect();
     let body = serde_yaml::to_string(&json!({ "schema": 1, "routes": routes }))?;
     std::fs::write(
-        state_path.join(".ai/node/policies/public_routes.yaml"),
+        state_path.join(".ryeos/node/policies/public_routes.yaml"),
         lillux::signature::sign_content(&body, node, "#", None),
     )?;
     Ok(())

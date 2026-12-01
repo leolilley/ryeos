@@ -118,7 +118,7 @@ mod tests {
             quarantined_at: "2026-11-20T00:00:00Z".to_owned(),
             project_path: Some("/p".to_owned()),
             transaction_id: Some("t".to_owned()),
-            transaction_path: Some("/p/.ai/state/project-apply-transactions/t".to_owned()),
+            transaction_path: Some("/p/.ryeos/state/project-apply-transactions/t".to_owned()),
         }
     }
 

@@ -608,6 +608,8 @@ paths = ["crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/
 [full_ci.crash]
 reason = "the crash qualification build compiles the crash-qualification cut points and runs the crash phases"
 paths = [
+    "crates/bin/daemon/src/reconcile.rs",
+    "crates/bin/daemon/src/recovery_tests.rs",
     "crates/bin/daemon/src/test_support/runtime_phase_cut.rs",
     "crates/bin/daemon/src/uds/server/runtime_phase_cut.rs",
     "crates/bin/daemon/tests/common/stub_rig.rs",
@@ -632,6 +634,8 @@ paths = [
 [full_ci.process_scope]
 reason = "the process-scope native job and the process-scope e2e suites run under real isolation and a root-provisioned host"
 paths = [
+    "crates/bin/daemon/src/reconcile.rs",
+    "crates/bin/daemon/src/recovery_tests.rs",
     "crates/bin/daemon/src/test_support/process_scopes.rs",
     "crates/bin/daemon/tests/claude_code_worker_follow_e2e.rs",
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",

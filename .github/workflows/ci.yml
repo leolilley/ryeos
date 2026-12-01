@@ -86,12 +86,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Every rustc invocation goes through sccache backed by the Actions cache, so
-  # compilation units are shared across jobs, build profiles and lockfile
-  # changes instead of being rebuilt whenever the artifact cache key moves.
-  # Incremental compilation is off because its artifacts cannot be shared.
-  SCCACHE_GHA_ENABLED: "true"
-  RUSTC_WRAPPER: sccache
+  # A job that compiles calls .github/actions/sccache-or-plain, which sets
+  # RUSTC_WRAPPER to sccache on the R2 bucket when the R2 settings are passed,
+  # and leaves plain rustc otherwise. Incremental compilation is off because
+  # its artifacts cannot be shared.
   # A compile whose sccache server dies mid-job runs rustc directly instead
   # of failing; .github/actions/sccache-or-plain covers a server that never starts.
   SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
@@ -203,7 +201,7 @@ jobs:
             exit 0
           fi
           # A classifier fault must leave the output unset (the job defaults it to full).
-          if ! python3 -I .ai/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --base-ref origin/next --rule wide > "$RUNNER_TEMP/classification"; then
+          if ! python3 -I .ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --base-ref origin/next --rule wide > "$RUNNER_TEMP/classification"; then
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -240,7 +238,7 @@ jobs:
       # runner, so they run here against a stub apt-get and a temporary
       # sources directory.
       - name: Check the apt-update helper's failure and removal paths
-        run: ./.ai/tools/ryeos/development/runner-host/lib/test-apt-update.sh
+        run: ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-update.sh
 
       # The container half of the same retry rule: every apt-get update in a
       # repository-root Dockerfile* is in the one retry form (the self-test
@@ -248,8 +246,17 @@ jobs:
       # base images in the dockerfile-apt-retry job.
       - name: Check every Dockerfile apt-get update is in the retry form
         run: |
-          python3 -I -B ./.ai/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py self-test
-          python3 -I -B ./.ai/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py check
+          python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py self-test
+          python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py check
+
+      - name: The compile cache stays out of release and publish builds
+        # Only the listed workflows and refs may use sccache, R2 settings
+        # appear only as the action's inputs, and the action's backend choice
+        # (off, none, partial, all, probe failure, a plain ref) holds.
+        run: |
+          python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/sccache-scope.py self-test
+          python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/sccache-scope.py check
+          ./.ryeos/tools/ryeos/development/runner-host/lib/test-sccache-or-plain.sh
 
       - name: Check signed files match their signed content hash
         # Mirrors lillux::signature::content_hash_after_signature
@@ -342,7 +349,7 @@ jobs:
         run: ./scripts/release/test-package-bundle-artifact.sh
 
       - name: Check the staged release archive handoff
-        run: ./.ai/tools/ryeos/development/release-rollover/lib/test-staged-artifacts.sh
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/test-staged-artifacts.sh
 
       - name: Check released bundle materialization
         run: ./scripts/release/test-materialize-release-bundles.sh
@@ -450,6 +457,9 @@ jobs:
       - name: Check Codex authored contract
         run: python3 bundles/codex/test_contract.py
 
+      - name: Check the Codex authoring environment against its default profile
+        run: python3 -B bundles/codex/test_authoring_environment.py
+
       - name: Check claude-code authored contract
         run: python3 -B bundles/claude-code/test_contract.py
 
@@ -459,10 +469,10 @@ jobs:
       - name: Check canonical naming
         # Pre-install CI calls the same canonical source as the signed Tool.
         # This is source validation, not evidence of RyeOS runtime admission.
-        run: python3 .ai/tools/ryeos/development/repository-validation/naming.py --project-path "$PWD" --config-file .ai/config/development/ryeos/repository-validation.yaml
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/naming.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
       - name: Check CLI presentation boundaries
-        run: python3 .ai/tools/ryeos/development/repository-validation/cli-presentation.py --project-path "$PWD" --config-file .ai/config/development/ryeos/repository-validation.yaml
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/cli-presentation.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
       - name: Check shell terminal presentation
         timeout-minutes: 3
@@ -472,20 +482,20 @@ jobs:
         run: ./tests/e2e/configured-remote/test_qualification.sh
 
       - name: Check removed compatibility vocabulary
-        run: python3 .ai/tools/ryeos/development/repository-validation/no-content-wrap.py --project-path "$PWD" --config-file .ai/config/development/ryeos/repository-validation.yaml
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/no-content-wrap.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
       - name: Check shared static payload ownership
         run: python3 -B scripts/release/test-shared-static-payloads.py
 
       - name: Check workspace dependency direction
-        run: python3 .ai/tools/ryeos/development/repository-validation/dependency-layers.py --project-path "$PWD" --config-file .ai/config/development/ryeos/repository-validation.yaml
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/dependency-layers.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
       - name: Check the browser package is not stale
         # A source change with no package rebuild leaves the package, its manifest and
         # the generated registry consistent but out of date; nothing else notices.
         run: |
           python3 -I -B tests/development/ci_gate_scripts.py
-          python3 -I -B .ai/tools/ryeos/development/browser-assets-production/lib/web-package-source-digest.py --check
+          python3 -I -B .ryeos/tools/ryeos/development/browser-assets-production/lib/web-package-source-digest.py --check
 
       # The manifest's ui_binding_revision mirrors the client code constant; the registry
       # script derives it and fails here when the committed manifest or generated table differs.
@@ -495,27 +505,27 @@ jobs:
       # Every daemon e2e test binary must have an entry in the coverage map the merge gate selects
       # from, naming real packages and globs that match files. Packages no test covers are listed.
       - name: Check the daemon e2e coverage map
-        run: python3 -I .ai/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --check-e2e-coverage
+        run: python3 -I .ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --check-e2e-coverage
 
       # The browser renderer is its own Cargo workspace; every package its lock shares with the
       # root lock must resolve identically.
       - name: Check the browser renderer lock agrees with the root lock
-        run: python3 -I .ai/tools/ryeos/development/repository-validation/rune-lock.py --check --project-path "$PWD"
+        run: python3 -I .ryeos/tools/ryeos/development/repository-validation/rune-lock.py --check --project-path "$PWD"
 
       # While the release products pin the exact root Cargo.lock, a lock change has to edit
       # Cargo.lock.freeze in the same change (a re-pin) or delete it (a thaw).
       - name: Check Cargo.lock against the freeze
         run: |
-          python3 -I .ai/tools/ryeos/development/repository-validation/cargo-lock-freeze.py --check --project-path "$PWD"
-          python3 -I .ai/tools/ryeos/development/repository-validation/cargo-lock-freeze.py --self-test
+          python3 -I .ryeos/tools/ryeos/development/repository-validation/cargo-lock-freeze.py --check --project-path "$PWD"
+          python3 -I .ryeos/tools/ryeos/development/repository-validation/cargo-lock-freeze.py --self-test
 
       # A dispatch of the release workflow that omits dry_run must rehearse,
       # never publish with the official key. The self-test runs the check over
       # altered copies of the workflow and requires each to fail.
       - name: Check every publish workflow rehearses by default, refuses a real dispatch and gates its publishing steps
         run: |
-          python3 -I .ai/tools/ryeos/development/repository-validation/release-dry-run-default.py --check --project-path "$PWD"
-          python3 -I .ai/tools/ryeos/development/repository-validation/release-dry-run-default.py --self-test --project-path "$PWD"
+          python3 -I .ryeos/tools/ryeos/development/repository-validation/release-dry-run-default.py --check --project-path "$PWD"
+          python3 -I .ryeos/tools/ryeos/development/repository-validation/release-dry-run-default.py --self-test --project-path "$PWD"
 
   dockerfile-apt-retry:
     name: Dockerfile apt-get update retries
@@ -534,15 +544,16 @@ jobs:
       # with no install. Real: one site per distinct base digest runs as
       # written and must exit 0.
       - name: Every site stops after four failed updates
-        run: python3 -I -B ./.ai/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py run-failing
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py run-failing
 
       - name: One site per base digest installs for real
-        run: python3 -I -B ./.ai/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py run-real
+        run: python3 -I -B ./.ryeos/tools/ryeos/development/runner-host/lib/dockerfile-apt-retry.py run-real
 
   rust-policy:
     name: Rust formatting, lint, and dependency policy
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
     if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
@@ -551,7 +562,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -568,6 +579,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -601,7 +618,7 @@ jobs:
           cargo deny --manifest-path crates/clients/rune/Cargo.toml --config deny.toml check
 
       - name: Check client and daemon-side crate layering
-        run: python3 .ai/tools/ryeos/development/repository-validation/client-layering.py --project-path "$PWD"
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/client-layering.py --project-path "$PWD"
 
   # The browser renderer half of the Rust lint: its own job so the two halves run in parallel and
   # neither reaches the time limit under runner load.
@@ -609,6 +626,7 @@ jobs:
     name: Browser renderer lint and tests
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
     if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
     steps:
@@ -617,7 +635,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -631,6 +649,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -660,7 +684,7 @@ jobs:
       # Rune's JS snippets are declared once (rune-snippets.toml); a pin bump that adds or
       # drops one fails here instead of at the next manual package build.
       - name: Check Rune JS snippets match the declared list
-        run: python3 -I .ai/tools/ryeos/development/browser-assets-production/lib/check-rune-snippets.py
+        run: python3 -I .ryeos/tools/ryeos/development/browser-assets-production/lib/check-rune-snippets.py
 
   secrets:
     name: Secret scan
@@ -720,6 +744,7 @@ jobs:
     name: Bundle refresh for tests
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 90
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || inputs.process_scope_probe || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && (needs.classify.outputs.process_scope != 'false' || needs.classify.outputs.crash != 'false'))) }}
     steps:
@@ -728,7 +753,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -740,6 +765,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Prepare the runner
         run: ./scripts/ci/prepare-runner.sh
@@ -775,6 +806,7 @@ jobs:
     # that gate cannot stop being exercised until release day.
     needs: [reuse, bundles]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates)) }}
     steps:
@@ -783,7 +815,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -795,6 +827,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Prepare the runner
         # Places TMPDIR on a loop-mounted volume: a mount distinct from the
@@ -819,12 +857,13 @@ jobs:
           ./tests/e2e/init-profiles/check.sh \
             --ryeos "$PWD/target/debug/ryeos" \
             --source "$PWD/bundles" \
-            --trust-file "$PWD/bundles/.ai/PUBLISHER_TRUST.toml" \
+            --trust-file "$PWD/bundles/.ryeos/PUBLISHER_TRUST.toml" \
             --verify-root "$TMPDIR/init-profiles-root"
 
   workspace-archive:
     name: Workspace test archive
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     needs: [reuse, classify]
     if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests) && needs.classify.outputs.mode != 'ui-only') }}
@@ -834,7 +873,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -849,6 +888,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -930,7 +975,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1008,7 +1053,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1044,7 +1089,7 @@ jobs:
           set -o pipefail
           # An archive run cannot take -p (nextest refuses the pair); the filter
           # expression selects the package instead.
-          staged="$PWD/bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+          staged="$PWD/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
           if [[ -d "$staged" ]]; then
             export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
           fi
@@ -1077,7 +1122,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Show the coreutils under test
@@ -1122,6 +1167,7 @@ jobs:
   scheduler-compositions:
     name: Scheduler composition checks
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Three no-default-features checks at -j 1 take 20-30 minutes on a runner; the
     # job ceiling, not a step, bounds a stuck compilation.
     timeout-minutes: 60
@@ -1133,7 +1179,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1145,6 +1191,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -1217,6 +1269,7 @@ jobs:
     name: Browser asset registry tests
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates) }}
     steps:
@@ -1225,7 +1278,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1237,6 +1290,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the crate cache the other jobs save; never save from here.
       - name: Restore cargo artifacts
@@ -1259,6 +1318,7 @@ jobs:
     name: UI targeted tests
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 90
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode == 'ui-only') }}
     steps:
@@ -1267,7 +1327,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1279,6 +1339,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the crate cache the other jobs save; never save from here.
       - name: Restore cargo artifacts
@@ -1318,6 +1384,7 @@ jobs:
     name: Changed crates' tests
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.test_packages != '[]') }}
     steps:
@@ -1336,7 +1403,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1351,6 +1418,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the crate cache the other jobs save; never save from here.
       - name: Restore cargo artifacts
@@ -1392,7 +1465,7 @@ jobs:
         run: |
           set -uo pipefail
           # The publish idempotency tests want the staged core binaries, not a cold build each.
-          staged="$PWD/bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+          staged="$PWD/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
           if [[ -d "$staged" ]]; then
             export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
           fi
@@ -1426,7 +1499,7 @@ jobs:
           EXPECTED: "15"
         run: |
           set -o pipefail
-          staged="$PWD/bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+          staged="$PWD/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
           if [[ -d "$staged" ]]; then
             export RYEOS_TEST_HANDLER_BIN_DIR="$staged"
           fi
@@ -1446,6 +1519,7 @@ jobs:
     name: Daemon e2e archive
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 90
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]') }}
     steps:
@@ -1464,7 +1538,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1479,6 +1553,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the crate cache the workspace archive saves; never save from here.
       - name: Restore cargo artifacts
@@ -1539,6 +1619,7 @@ jobs:
     name: Daemon e2e shard ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: [reuse, classify, e2e-archive]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.e2e_tests != '[]') }}
     strategy:
@@ -1551,7 +1632,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1567,6 +1648,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Restore cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -1625,6 +1712,7 @@ jobs:
     name: Long daemon e2e (21 capacity rollovers)
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 150
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.long_e2e) }}
     steps:
@@ -1633,7 +1721,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
@@ -1645,6 +1733,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Restore cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -1709,7 +1803,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
@@ -1717,15 +1811,10 @@ jobs:
         with:
           toolchain: 1.95.0
 
-      - name: Set up sccache (plain rustc if it is down)
-        uses: ./.github/actions/sccache-or-plain
-        with:
-          off: ${{ vars.SCCACHE_OFF == 'true' }}
-
       - name: Prepare the runner
         # Disk, a loop-mounted volume for the node's durable root, user
         # namespaces and runit: the node runs as a native host service.
-        run: ./.ai/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
+        run: ./.ryeos/tools/ryeos/development/release-rollover/lib/prepare-runner.sh
 
       - name: Restore or refresh the bundle state
         uses: ./.github/actions/restore-bundle-state
@@ -1749,11 +1838,11 @@ jobs:
           ROLLOVER_MODE: ${{ inputs.release_rollover }}
         run: |
           mkdir -p "$TMPDIR/release-rollover"
-          check=(./.ai/tools/ryeos/development/release-rollover/lib/rollover-check.sh
+          check=(./.ryeos/tools/ryeos/development/release-rollover/lib/rollover-check.sh
             --ryeos "$PWD/target/debug/ryeos"
             --ryeosd "$PWD/target/debug/ryeosd"
             --source "$PWD/bundles"
-            --trust-file "$PWD/bundles/.ai/PUBLISHER_TRUST.toml"
+            --trust-file "$PWD/bundles/.ryeos/PUBLISHER_TRUST.toml"
             --work "$TMPDIR/release-rollover"
             --bind 127.0.0.1:7499
             --bound-seconds 7800)
@@ -1801,6 +1890,7 @@ jobs:
   crash-archive:
     name: Crash qualification build
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     needs: [reuse, classify]
     if: ${{ needs.reuse.outputs.skip != 'true' && ((github.event_name != 'workflow_dispatch' || inputs.run_tests || (inputs.merge_gates && needs.classify.outputs.crash != 'false')) && needs.classify.outputs.mode != 'ui-only') }}
@@ -1810,7 +1900,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1825,6 +1915,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -1889,7 +1985,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1966,6 +2062,7 @@ jobs:
     name: Process-scope native qualification
     needs: [reuse, classify]
     runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 60
     if: ${{ needs.reuse.outputs.skip != 'true' && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.process_scope != 'false')) }}
     env:
@@ -1978,7 +2075,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -1990,6 +2087,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2255,6 +2358,7 @@ jobs:
     name: Process-scope e2e (real isolation)
     needs: [reuse, bundles, classify]
     runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # The handoff acceptance matrix alone runs 55 to 90 minutes depending on
     # the runner, and the claude follow suite runs after it.
     timeout-minutes: 180
@@ -2282,7 +2386,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -2294,6 +2398,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2318,7 +2428,7 @@ jobs:
       # The enclosure's pid 1 is tini, the init the shipped image runs.
       - name: Install the enclosure init
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo -n apt-get install -y --no-install-recommends tini
           test -x /usr/bin/tini
 
@@ -2498,7 +2608,7 @@ jobs:
           fi
           RUN
           chmod 755 "$RUNNER_TEMP/run-suite"
-          staged="$GITHUB_WORKSPACE/bundles/core/.ai/bin/x86_64-unknown-linux-gnu"
+          staged="$GITHUB_WORKSPACE/bundles/core/.ryeos/bin/x86_64-unknown-linux-gnu"
           if [[ -d "$staged" ]]; then echo "RYEOS_TEST_HANDLER_BIN_DIR=$staged" >> "$GITHUB_ENV"; fi
 
       # A merge gate runs each named smoke test once and requires exactly one test run and
@@ -2579,6 +2689,7 @@ jobs:
     name: Bundle refresh
     needs: [reuse]
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.refresh_bundles) }}
     steps:
@@ -2587,7 +2698,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
 
       - name: Install Rust toolchain
@@ -2599,6 +2710,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2618,6 +2735,7 @@ jobs:
     name: Installed restart/resume smoke
     needs: [reuse]
     runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
     # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
     # there has shown the elevation path working end to end.
@@ -2631,7 +2749,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
@@ -2643,6 +2761,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2668,7 +2792,7 @@ jobs:
           # The manual smoke job populates bundles with the repository's dev
           # publisher. Trust that exact document explicitly; release artifacts
           # use the hardcoded official publisher and need no override.
-          RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ai/PUBLISHER_TRUST.toml
+          RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
           RYEOS_SMOKE_BUNDLE_SOURCE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos
         run: |
           PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/installed-resume/smoke.sh
@@ -2677,6 +2801,7 @@ jobs:
     name: Installed browser client smoke
     needs: [reuse]
     runs-on: ubuntu-24.04
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Lillux now resolves a root-owned /usr/bin/sudo symlink hop by hop (sudo-rs
     # on ubuntu-26.04). Move this job to `ubuntu-26.04` once a dispatched run
     # there has shown the elevation path working end to end.
@@ -2698,7 +2823,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3
 
       - name: Install Rust toolchain
@@ -2710,6 +2835,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
@@ -2737,7 +2868,7 @@ jobs:
       - name: Exercise the browser client
         env:
           RYEOS_SMOKE_HOST_SERVICE: "1"
-          RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ai/PUBLISHER_TRUST.toml
+          RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
           RYEOS_SMOKE_BUNDLE_SOURCE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos
           RYEOS_SMOKE_SHOTS: ${{ runner.temp }}/browser-smoke
           PLAYWRIGHT_ROOT: ${{ runner.temp }}/playwright
@@ -2765,7 +2896,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          ./.ai/tools/ryeos/development/runner-host/lib/apt-update.sh
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-update.sh
           sudo apt-get install -y --no-install-recommends libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl
 
       - name: Install Rust toolchain

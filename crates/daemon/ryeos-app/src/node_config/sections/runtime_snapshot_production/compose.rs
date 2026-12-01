@@ -448,7 +448,7 @@ pub(crate) mod tests {
     pub(crate) fn stopped_node() -> StoppedNode {
         let root = tempfile::tempdir().unwrap();
         let identity = ryeos_node_runtime::identity::NodeIdentity::create(
-            &root.path().join(".ai/node/identity/private_key.pem"),
+            &root.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         ryeos_engine::test_support::write_node_public_identity(
@@ -518,7 +518,7 @@ pub(crate) mod tests {
         assert!(
             report
                 .path
-                .ends_with(".ai/node/runtime_snapshot_production/snapshot-producer.yaml")
+                .ends_with(".ryeos/node/runtime_snapshot_production/snapshot-producer.yaml")
         );
         let identity = load_node_identity(node.root.path()).unwrap();
         let reread =
@@ -557,7 +557,7 @@ pub(crate) mod tests {
             !node
                 .root
                 .path()
-                .join(".ai/node/runtime_snapshot_production")
+                .join(".ryeos/node/runtime_snapshot_production")
                 .exists()
         );
     }
@@ -588,7 +588,7 @@ pub(crate) mod tests {
             !node
                 .root
                 .path()
-                .join(".ai/node/runtime_snapshot_production")
+                .join(".ryeos/node/runtime_snapshot_production")
                 .exists()
         );
         assert!(validate_document_id("../x", "binding").is_err());
@@ -703,7 +703,7 @@ pub(crate) mod tests {
             !node
                 .root
                 .path()
-                .join(".ai/node/runtime_snapshot_production")
+                .join(".ryeos/node/runtime_snapshot_production")
                 .exists()
         );
     }
@@ -786,7 +786,7 @@ pub(crate) mod tests {
             !node
                 .root
                 .path()
-                .join(".ai/node/runtime_snapshot_production")
+                .join(".ryeos/node/runtime_snapshot_production")
                 .exists()
         );
     }

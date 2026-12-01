@@ -703,7 +703,7 @@ mod tests {
         let request = substrate_request();
         let source = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/bundle-release/.ai/config/bundle-release/substrate-build-products.yaml"
+            "/../../../bundles/bundle-release/.ryeos/config/bundle-release/substrate-build-products.yaml"
         ));
         request.validate_source_template(source).unwrap();
         let body: Value = serde_json::from_str(&request.config_body().unwrap()).unwrap();
