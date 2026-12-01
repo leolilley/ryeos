@@ -1,0 +1,1367 @@
+//! systemd host-service adapter. Unit files, polkit rules, `systemctl` and
+//! cgroup paths are native packaging details and do not escape this module.
+//!
+//! The service is an administrator-owned system unit that is never enabled,
+//! so nothing starts it at boot. The selected controller account drives only
+//! `start`, `stop` and `kill` of its own unit, through one exact polkit rule.
+//! As under runit, the launch starts as the administrator and the launched
+//! program enters the selected account itself. The unit's cgroup is a
+//! delegated, administrator-owned subtree: systemd starts the launch in its
+//! `supervisor` child, and the program places itself and its workloads below
+//! the subtree, which then plays the part Lillux's own cgroup namespace plays
+//! under runit.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+use super::{HostServiceController, HostServiceInstallation, HostServiceLaunch, HostServicePolicy};
+use crate::{PinnedDirectory, PinnedEntryType, SubprocessLimits, SubprocessRequest};
+
+/// The first systemd release with `DelegateSubgroup=`, which starts the
+/// main process in a child of the delegated cgroup so the delegation root
+/// holds no process and its controllers can be enabled for its children.
+pub(super) const MINIMUM_SYSTEMD_VERSION: u32 = 254;
+
+/// Child of the unit's delegated cgroup that systemd starts the daemon in.
+pub(super) const SUPERVISOR_SUBGROUP: &str = "supervisor";
+
+/// Controllers the node's delegation needs below the unit's cgroup.
+const DELEGATED_CONTROLLERS: &str = "memory pids cpu io";
+
+/// The `systemctl` verbs the controller account may run on its own unit,
+/// and nothing else: `start` (up), `stop` (down and wait), `kill` (the
+/// definitive signal to the main process).
+pub(super) const CONTROLLER_VERBS: [&str; 3] = ["start", "stop", "kill"];
+
+/// The native service manager of this host, found by probing, never by
+/// configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostServiceManager {
+    Runit,
+    Systemd,
+}
+
+impl HostServiceManager {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Runit => "runit",
+            Self::Systemd => "systemd",
+        }
+    }
+}
+
+/// Why a host has no usable native service manager.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostServiceManagerRefusal {
+    Unsupported,
+    Ambiguous,
+}
+
+impl std::fmt::Display for HostServiceManagerRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Unsupported => {
+                "host_service_manager_unsupported: neither systemd (as PID 1) nor a supervising runit was found on this host"
+            }
+            Self::Ambiguous => {
+                "host_service_manager_ambiguous: both systemd (as PID 1) and a supervising runit were found; refusing to guess"
+            }
+        })
+    }
+}
+
+impl std::error::Error for HostServiceManagerRefusal {}
+
+/// Probe the host below `root` (`/` in production; a planted tree in
+/// tests). systemd counts only when it is the running init
+/// (`run/systemd/system` is a directory, the `sd_booted` test); runit counts
+/// only when its service and activation directories exist and `runsvdir`
+/// is running (`run/runit` exists).
+pub fn probe_host_service_manager(
+    root: &Path,
+) -> std::result::Result<HostServiceManager, HostServiceManagerRefusal> {
+    let systemd = is_real_directory(&root.join("run/systemd/system"));
+    let runit = is_real_directory(&root.join("etc/runit/sv"))
+        && is_real_directory(&root.join("etc/runit/runsvdir/default"))
+        && root.join("run/runit").symlink_metadata().is_ok();
+    match (systemd, runit) {
+        (true, false) => Ok(HostServiceManager::Systemd),
+        (false, true) => Ok(HostServiceManager::Runit),
+        (true, true) => Err(HostServiceManagerRefusal::Ambiguous),
+        (false, false) => Err(HostServiceManagerRefusal::Unsupported),
+    }
+}
+
+fn is_real_directory(path: &Path) -> bool {
+    path.symlink_metadata()
+        .map(|metadata| metadata.file_type().is_dir())
+        .unwrap_or(false)
+}
+
+/// Parse the version `systemctl --version` prints on its first line
+/// (`systemd 255 (255.4-1ubuntu8)`), and refuse a release older than
+/// [`MINIMUM_SYSTEMD_VERSION`].
+pub(super) fn require_supported_systemd_version(version_output: &str) -> Result<u32> {
+    let first = version_output.lines().next().unwrap_or_default();
+    let mut words = first.split_whitespace();
+    let version = match (words.next(), words.next()) {
+        (Some("systemd"), Some(number)) => number
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .and_then(|digits| digits.parse::<u32>().ok()),
+        _ => None,
+    };
+    let Some(version) = version else {
+        bail!("systemd_version_unreadable: `systemctl --version` did not name a systemd release");
+    };
+    if version < MINIMUM_SYSTEMD_VERSION {
+        bail!(
+            "systemd_delegate_subgroup_unsupported: systemd {version} is older than {MINIMUM_SYSTEMD_VERSION}, the first release that can start a delegated service in a child cgroup"
+        );
+    }
+    Ok(version)
+}
+
+/// A unit name Lillux accepts: one plain component of lowercase ASCII
+/// letters, digits and `-`, so it needs no systemd unit-name escaping and
+/// is safe inside the polkit rule's string literal.
+pub(super) fn require_unit_stem(name: &str) -> Result<()> {
+    if name.is_empty()
+        || name.len() > 200
+        || name.starts_with('-')
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        bail!("host service name is not a plain systemd unit name");
+    }
+    Ok(())
+}
+
+/// A POSIX portable user name, the only form written into the polkit rule.
+pub(super) fn require_account_name(name: &str) -> Result<()> {
+    let bytes = name.as_bytes();
+    if bytes.is_empty()
+        || bytes.len() > 32
+        || bytes[0] == b'-'
+        || !bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+    {
+        bail!("host service account name is not a portable user name");
+    }
+    Ok(())
+}
+
+/// Quote one word for a unit file's `ExecStart=` or `Environment=`:
+/// double-quoted, with `\` and `"` escaped, `%` doubled (no specifier
+/// expansion) and, for command lines, `$` doubled (no variable expansion).
+/// Control characters are refused, as the runit adapter refuses them.
+fn unit_quote(value: &str, command_line: bool) -> Result<String> {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    for character in value.chars() {
+        match character {
+            c if c.is_control() => bail!("host launch value contains a control character"),
+            '\\' => quoted.push_str("\\\\"),
+            '"' => quoted.push_str("\\\""),
+            '%' => quoted.push_str("%%"),
+            '$' if command_line => quoted.push_str("$$"),
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    Ok(quoted)
+}
+
+fn require_environment_name(name: &str) -> Result<()> {
+    if name.is_empty()
+        || !name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+        || name.as_bytes()[0].is_ascii_digit()
+    {
+        bail!("host launch environment has an invalid variable name");
+    }
+    Ok(())
+}
+
+/// Render the administrator-owned unit for one association. Every value is
+/// fixed here, so the rendered bytes are part of the association contract
+/// and are compared exactly on rediscovery.
+pub(super) fn render_unit(
+    name: &str,
+    launch: &HostServiceLaunch,
+    policy: &HostServicePolicy,
+) -> Result<Vec<u8>> {
+    require_unit_stem(name)?;
+    policy.validate()?;
+    launch.account.validate().map_err(anyhow::Error::msg)?;
+    let executable = launch
+        .executable
+        .to_str()
+        .filter(|path| path.starts_with('/'))
+        .ok_or_else(|| anyhow::anyhow!("host executable is not an absolute UTF-8 path"))?;
+
+    let mut exec_start = unit_quote(executable, true)?;
+    for argument in &launch.arguments {
+        exec_start.push(' ');
+        exec_start.push_str(&unit_quote(argument, true)?);
+    }
+
+    let mut unit = String::new();
+    unit.push_str("# Administrator-owned. Rendered by Lillux; do not edit.\n");
+    unit.push_str("[Unit]\n");
+    unit.push_str(&format!("Description=Lillux host service {name}\n"));
+    unit.push('\n');
+    unit.push_str("[Service]\n");
+    unit.push_str("Type=exec\n");
+    unit.push_str(&format!("ExecStart={exec_start}\n"));
+    // systemd starts a service with an empty environment of its own; only
+    // these exact assignments reach the daemon.
+    for (variable, value) in &launch.environment {
+        require_environment_name(variable)?;
+        unit.push_str(&format!(
+            "Environment={}\n",
+            unit_quote(&format!("{variable}={value}"), false)?
+        ));
+    }
+    unit.push_str("WorkingDirectory=/\n");
+    // The node's recorded cgroup enclosure is this unit's cgroup in this slice.
+    unit.push_str("Slice=system.slice\n");
+    unit.push_str(&format!("Delegate={DELEGATED_CONTROLLERS}\n"));
+    unit.push_str(&format!("DelegateSubgroup={SUPERVISOR_SUBGROUP}\n"));
+    unit.push_str(&format!(
+        "MemoryMax={}\n",
+        policy.resources.maximum_memory_bytes
+    ));
+    unit.push_str(&format!(
+        "TasksMax={}\n",
+        policy.resources.maximum_processes
+    ));
+    // Stopping signals the daemon only. Workloads live in delegated children
+    // of the unit's cgroup and outlive a daemon stop, as they outlive it under
+    // runit; the next start's recovery ends them.
+    unit.push_str("KillMode=process\n");
+    unit.push_str("Restart=on-failure\n");
+    if !policy.restart_prevent_exit_statuses.is_empty() {
+        let statuses = policy
+            .restart_prevent_exit_statuses
+            .iter()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        unit.push_str(&format!("RestartPreventExitStatus={statuses}\n"));
+    }
+    unit.push_str("StandardOutput=journal\n");
+    unit.push_str("StandardError=journal\n");
+    unit.push_str(&format!("SyslogIdentifier={name}\n"));
+    Ok(unit.into_bytes())
+}
+
+/// Render the polkit rule that lets exactly one account run exactly the
+/// controller verbs on exactly one unit. Everything else falls through to
+/// polkit's other rules and defaults.
+pub(super) fn render_polkit_rule(name: &str, account_name: &str) -> Result<Vec<u8>> {
+    require_unit_stem(name)?;
+    require_account_name(account_name)?;
+    let verbs = CONTROLLER_VERBS
+        .iter()
+        .map(|verb| format!("\"{verb}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(format!(
+        "// Administrator-owned. Rendered by Lillux; do not edit.\n\
+         polkit.addRule(function(action, subject) {{\n\
+         \x20   if (action.id == \"org.freedesktop.systemd1.manage-units\" &&\n\
+         \x20       action.lookup(\"unit\") == \"{name}.service\" &&\n\
+         \x20       [{verbs}].indexOf(action.lookup(\"verb\")) >= 0 &&\n\
+         \x20       subject.user == \"{account_name}\") {{\n\
+         \x20       return polkit.Result.YES;\n\
+         \x20   }}\n\
+         }});\n"
+    )
+    .into_bytes())
+}
+
+// ---------------------------------------------------------------------------
+// Associations: records, unit, polkit rule, and the account's controller.
+
+const RECORDS_ROOT: &str = "/var/lib/lillux-host-service";
+const UNIT_DIRECTORY: &str = "/etc/systemd/system";
+const POLKIT_RULES_DIRECTORY: &str = "/etc/polkit-1/rules.d";
+const SYSTEMCTL: &str = "/usr/bin/systemctl";
+const PKACTION: &str = "/usr/bin/pkaction";
+/// The first polkit release that evaluates `rules.d` JavaScript; older
+/// releases read only `.pkla` files and would ignore the rule.
+const MINIMUM_POLKIT_VERSION: (u32, u32) = (0, 106);
+const LAUNCH_RECORD: &str = "launch.json";
+const POLICY_RECORD: &str = "policy.json";
+const MANAGER_RECORD: &str = "manager.json";
+const STATE_DIRECTORY: &str = "state";
+const SYSTEMD_INTEGRATION_VERSION: u32 = 1;
+const HOST_SERVICE_TEMP_PURPOSE: crate::TempPurpose = crate::TempPurpose::new("host-service");
+const UNIT_HEADER: &[u8] = b"# Administrator-owned. Rendered by Lillux; do not edit.\n";
+const RULE_HEADER: &[u8] = b"// Administrator-owned. Rendered by Lillux; do not edit.\n";
+const MAX_LISTED_SERVICES: usize = 4096;
+const RETIRE_REMOVAL_BUDGET: crate::DirectoryTraversalBudget = crate::DirectoryTraversalBudget {
+    max_entries: 1024,
+    max_depth: 16,
+};
+const SERVICE_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SystemdConfiguration {
+    schema_version: u32,
+    /// The account name the polkit rule names, resolved at provisioning.
+    account_name: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SystemdUpgradeState {
+    schema_version: u32,
+    adapter: String,
+}
+
+fn unit_file_name(name: &str) -> String {
+    format!("{name}.service")
+}
+
+fn polkit_rule_name(name: &str) -> String {
+    format!("50-lillux-{name}.rules")
+}
+
+/// The administrator-owned directories one systemd host is administered
+/// through. Unit tests substitute directories owned by the test account and
+/// a recording `systemctl`, so no test reads or changes the real host.
+pub(super) struct SystemdLayout {
+    records: PathBuf,
+    units: PathBuf,
+    polkit_rules: PathBuf,
+    owner: u32,
+    owned_hierarchy: bool,
+    systemctl: Box<dyn Fn(&[&str]) -> Result<String> + Send + Sync>,
+}
+
+impl SystemdLayout {
+    fn host() -> Self {
+        Self {
+            records: PathBuf::from(RECORDS_ROOT),
+            units: PathBuf::from(UNIT_DIRECTORY),
+            polkit_rules: PathBuf::from(POLKIT_RULES_DIRECTORY),
+            owner: 0,
+            owned_hierarchy: true,
+            systemctl: Box::new(|arguments| run_systemctl(arguments, 30.0)),
+        }
+    }
+
+    fn open_base(&self, path: &Path) -> Result<Option<PinnedDirectory>> {
+        if self.owned_hierarchy {
+            return PinnedDirectory::open_owned_hierarchy(path, self.owner);
+        }
+        let Some(directory) = PinnedDirectory::open(path)? else {
+            return Ok(None);
+        };
+        directory.require_owner(self.owner)?;
+        Ok(Some(directory))
+    }
+}
+
+/// Run the root-owned `systemctl` with an empty environment, bounded, and
+/// return its standard output. Its failure is propagated, never a reason to
+/// fall back to a direct process.
+fn run_systemctl(arguments: &[&str], timeout: f64) -> Result<String> {
+    run_root_tool(SYSTEMCTL, "systemctl", arguments, timeout)
+}
+
+fn run_root_tool(path: &str, argv0: &str, arguments: &[&str], timeout: f64) -> Result<String> {
+    let tool = Path::new(path);
+    let parent = PinnedDirectory::open_owned_hierarchy(
+        tool.parent().context("host tool has no parent")?,
+        0,
+    )?
+    .with_context(|| format!("{argv0} directory is absent"))?;
+    let file = parent
+        .open_pinned_regular(tool.file_name().context("host tool has no name")?, false)?
+        .with_context(|| format!("{argv0} is absent"))?;
+    file.require_owner(0)?;
+    file.require_executable()?;
+    let executable = file.inherited_descriptor_authority()?;
+    let result = crate::run(SubprocessRequest {
+        cmd: executable.path().to_string_lossy().into_owned(),
+        argv0: Some(argv0.to_owned()),
+        args: arguments
+            .iter()
+            .map(|argument| (*argument).to_owned())
+            .collect(),
+        cwd: None,
+        envs: vec![],
+        stdin_data: None,
+        timeout,
+        limits: Some(SubprocessLimits {
+            max_stdout_bytes: Some(64 * 1024),
+            max_stderr_bytes: Some(16 * 1024),
+            ..Default::default()
+        }),
+        inherited_fds: vec![executable],
+        inherited_fd_mappings: vec![],
+        supervised_status: None,
+    });
+    if !result.success {
+        bail!(
+            "{argv0} {} failed: {} {}",
+            arguments.join(" "),
+            result.stdout.trim(),
+            result.stderr.trim()
+        );
+    }
+    Ok(result.stdout)
+}
+
+/// Parse `pkaction --version` (`pkaction version 124` or
+/// `pkaction version 0.105`) and refuse a polkit that cannot evaluate a
+/// `rules.d` rule.
+pub(super) fn require_rules_polkit(version_output: &str) -> Result<()> {
+    let version = version_output.split_whitespace().last().unwrap_or_default();
+    let mut parts = version.split('.').map(|part| part.parse::<u32>());
+    let parsed = match (parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) => Some((major, minor)),
+        (Some(Ok(major)), None) => Some((major, 0)),
+        _ => None,
+    };
+    let Some(parsed) = parsed else {
+        bail!(
+            "host_service_control_unavailable: polkit's version could not be read; an unprivileged node needs polkit to control its systemd unit"
+        );
+    };
+    if parsed < MINIMUM_POLKIT_VERSION {
+        bail!(
+            "host_service_control_unavailable: polkit {version} reads no rules.d JavaScript, so the node's control rule would be ignored"
+        );
+    }
+    Ok(())
+}
+
+fn canonical_launch(launch: &HostServiceLaunch) -> Result<Vec<u8>> {
+    if launch.schema_version != 1 {
+        bail!("host service launch contract is not current");
+    }
+    launch.account.validate().map_err(anyhow::Error::msg)?;
+    Ok(crate::canonical_json(&serde_json::to_value(launch)?)?.into_bytes())
+}
+
+fn canonical<T: Serialize>(value: &T) -> Result<Vec<u8>> {
+    Ok(crate::canonical_json(&serde_json::to_value(value)?)?.into_bytes())
+}
+
+fn read_root_record<T: for<'de> Deserialize<'de>>(
+    directory: &PinnedDirectory,
+    name: &str,
+    owner: u32,
+) -> Result<T> {
+    let file = directory
+        .open_pinned_regular(OsStr::new(name), false)?
+        .with_context(|| format!("host service record `{name}` is absent"))?;
+    file.require_owner(owner)?;
+    serde_json::from_slice(&file.read_stable_bounded(&file.observation()?, 64 * 1024)?)
+        .with_context(|| format!("host service record `{name}` is invalid"))
+}
+
+/// Write `bytes` as `name`, or require an existing file to hold exactly them.
+fn ensure_exact(directory: &PinnedDirectory, name: &str, bytes: &[u8], owner: u32) -> Result<()> {
+    let Some(existing) = directory.open_pinned_regular(OsStr::new(name), false)? else {
+        return directory.atomic_write_pinned_if_same(
+            OsStr::new(name),
+            None,
+            bytes,
+            0o644,
+            HOST_SERVICE_TEMP_PURPOSE,
+        );
+    };
+    existing.require_owner(owner)?;
+    if existing.read_stable_bounded(&existing.observation()?, 64 * 1024)? != bytes {
+        bail!("existing native service file `{name}` conflicts with this host association");
+    }
+    Ok(())
+}
+
+fn require_exact(directory: &PinnedDirectory, name: &str, bytes: &[u8], owner: u32) -> Result<()> {
+    let file = directory
+        .open_pinned_regular(OsStr::new(name), false)?
+        .with_context(|| format!("configured native service file `{name}` is absent"))?;
+    file.require_owner(owner)?;
+    if file.read_stable_bounded(&file.observation()?, 64 * 1024)? != bytes {
+        bail!("configured native service file `{name}` differs from its launch contract");
+    }
+    Ok(())
+}
+
+/// The systemd host's readiness for an association: the manager version
+/// floor and a polkit that evaluates rules.
+fn require_host_ready(layout: &SystemdLayout) -> Result<()> {
+    require_supported_systemd_version(&(layout.systemctl)(&["--version"])?)?;
+    if layout.owned_hierarchy {
+        let version = run_root_tool(PKACTION, "pkaction", &["--version"], 10.0).map_err(|error| {
+            anyhow::anyhow!(
+                "host_service_control_unavailable: polkit is required for an unprivileged node to control its systemd unit ({error:#})"
+            )
+        })?;
+        require_rules_polkit(&version)?;
+    }
+    Ok(())
+}
+
+pub(super) fn provision(
+    name: &str,
+    launch: &HostServiceLaunch,
+    policy: &HostServicePolicy,
+) -> Result<()> {
+    crate::require_administrator()?;
+    super::runit::validate_launch_program(launch)?;
+    let account_name = launch.account.unix_name().map_err(anyhow::Error::msg)?;
+    provision_in(&SystemdLayout::host(), name, launch, policy, &account_name)
+}
+
+fn provision_in(
+    layout: &SystemdLayout,
+    name: &str,
+    launch: &HostServiceLaunch,
+    policy: &HostServicePolicy,
+    account_name: &str,
+) -> Result<()> {
+    require_unit_stem(name)?;
+    require_host_ready(layout)?;
+    let unit = render_unit(name, launch, policy)?;
+    let rule = render_polkit_rule(name, account_name)?;
+    let configuration = SystemdConfiguration {
+        schema_version: SYSTEMD_INTEGRATION_VERSION,
+        account_name: account_name.to_owned(),
+    };
+    let records_root = match layout.open_base(&layout.records)? {
+        Some(root) => root,
+        None if layout.owned_hierarchy => {
+            let parent = PinnedDirectory::open_owned_hierarchy(
+                layout
+                    .records
+                    .parent()
+                    .context("records root has no parent")?,
+                layout.owner,
+            )?
+            .context("host records parent is absent")?;
+            parent.open_or_create_child(
+                layout
+                    .records
+                    .file_name()
+                    .context("records root has no name")?,
+                0o755,
+            )?
+        }
+        None => bail!("host service records root is absent"),
+    };
+    records_root.require_owner(layout.owner)?;
+    let records = records_root.open_or_create_child(OsStr::new(name), 0o755)?;
+    records.require_owner(layout.owner)?;
+    ensure_exact(
+        &records,
+        LAUNCH_RECORD,
+        &canonical_launch(launch)?,
+        layout.owner,
+    )?;
+    ensure_exact(&records, POLICY_RECORD, &canonical(policy)?, layout.owner)?;
+    ensure_exact(
+        &records,
+        MANAGER_RECORD,
+        &canonical(&configuration)?,
+        layout.owner,
+    )?;
+    let state = records.open_or_create_child(OsStr::new(STATE_DIRECTORY), 0o700)?;
+    state.require_owner(layout.owner)?;
+    if layout.owned_hierarchy {
+        launch.account.grant_readonly_host_directory(&state)?;
+    }
+    // The rule before the unit: a unit the account cannot control is never
+    // loaded.
+    let rules = layout
+        .open_base(&layout.polkit_rules)?
+        .context("host_service_control_unavailable: the polkit rules directory is absent")?;
+    ensure_exact(&rules, &polkit_rule_name(name), &rule, layout.owner)?;
+    let units = layout
+        .open_base(&layout.units)?
+        .context("the systemd unit directory is absent")?;
+    ensure_exact(&units, &unit_file_name(name), &unit, layout.owner)?;
+    (layout.systemctl)(&["daemon-reload"])?;
+    let load_state = (layout.systemctl)(&[
+        "show",
+        "--property=LoadState",
+        "--value",
+        &unit_file_name(name),
+    ])?;
+    if load_state.trim() != "loaded" {
+        bail!(
+            "systemd did not load host service unit `{name}` ({})",
+            load_state.trim()
+        );
+    }
+    Ok(())
+}
+
+/// The account's controller of its own unit. Every operation is one of the
+/// polkit-allowed verbs, or an unprivileged read.
+struct SystemdService {
+    unit: String,
+    systemctl: Box<dyn Fn(&[&str]) -> Result<String> + Send + Sync>,
+}
+
+impl SystemdService {
+    fn active_state(&self) -> Result<String> {
+        Ok(
+            (self.systemctl)(&["show", "--property=ActiveState", "--value", &self.unit])?
+                .trim()
+                .to_owned(),
+        )
+    }
+
+    fn require_loaded(&self) -> Result<()> {
+        let state = (self.systemctl)(&["show", "--property=LoadState", "--value", &self.unit])?;
+        if state.trim() != "loaded" {
+            bail!(
+                "host service unit `{}` is not loaded ({})",
+                self.unit,
+                state.trim()
+            );
+        }
+        Ok(())
+    }
+}
+
+impl HostServiceController for SystemdService {
+    fn check_available(&self) -> Result<()> {
+        self.require_loaded()
+    }
+    fn request_up(&self) -> Result<()> {
+        (self.systemctl)(&["--no-ask-password", "--no-block", "start", &self.unit]).map(drop)
+    }
+    fn request_down(&self) -> Result<()> {
+        (self.systemctl)(&["--no-ask-password", "--no-block", "stop", &self.unit]).map(drop)
+    }
+    fn inhibit_restart(&self) -> Result<()> {
+        // The unit never restarts after an exit status its client named as
+        // final, so there is nothing to change on the host. The client exits
+        // with such a status after calling this.
+        self.require_loaded()
+    }
+    fn force_down(&self) -> Result<()> {
+        (self.systemctl)(&[
+            "--no-ask-password",
+            "kill",
+            "--kill-whom=main",
+            "--signal=SIGKILL",
+            &self.unit,
+        ])?;
+        self.request_down()
+    }
+    fn wait_down(&self, timeout: std::time::Duration) -> Result<()> {
+        self.request_down()?;
+        let deadline = crate::time::MonotonicDeadline::after(timeout);
+        loop {
+            match self.active_state()?.as_str() {
+                "inactive" | "failed" => return Ok(()),
+                _ if deadline.has_elapsed() => {
+                    bail!(
+                        "host service unit `{}` was still active after its stop timeout",
+                        self.unit
+                    )
+                }
+                _ => crate::time::sleep(crate::time::Duration::from_millis(100)),
+            }
+        }
+    }
+    fn capture_upgrade_state(&self) -> Result<serde_json::Value> {
+        // The unit is never enabled, so its boot disposition is constant.
+        Ok(serde_json::to_value(SystemdUpgradeState {
+            schema_version: 1,
+            adapter: "systemd".to_owned(),
+        })?)
+    }
+    fn restore_upgrade_state(&self, value: &serde_json::Value) -> Result<()> {
+        let state: SystemdUpgradeState = serde_json::from_value(value.clone())
+            .context("upgrade state was not captured from a systemd host service")?;
+        if state.schema_version != 1 || state.adapter != "systemd" {
+            bail!("systemd upgrade state contract is not current");
+        }
+        Ok(())
+    }
+}
+
+/// Whether an association named `name` has records on this host.
+pub(super) fn has_records(name: &str) -> Result<bool> {
+    let layout = SystemdLayout::host();
+    let Some(root) = layout.open_base(&layout.records)? else {
+        return Ok(false);
+    };
+    Ok(root.open_child_directory(OsStr::new(name))?.is_some())
+}
+
+pub(super) fn discover(name: &str) -> Result<Option<HostServiceInstallation>> {
+    discover_in(&SystemdLayout::host(), name)
+}
+
+fn discover_in(layout: &SystemdLayout, name: &str) -> Result<Option<HostServiceInstallation>> {
+    if require_unit_stem(name).is_err() {
+        return Ok(None);
+    }
+    let Some(root) = layout.open_base(&layout.records)? else {
+        return Ok(None);
+    };
+    let Some(records) = root.open_child_directory(OsStr::new(name))? else {
+        return Ok(None);
+    };
+    records.require_owner(layout.owner)?;
+    let configuration: SystemdConfiguration =
+        read_root_record(&records, MANAGER_RECORD, layout.owner)?;
+    if configuration.schema_version != SYSTEMD_INTEGRATION_VERSION {
+        bail!("systemd host integration contract is not current");
+    }
+    let launch: HostServiceLaunch = read_root_record(&records, LAUNCH_RECORD, layout.owner)?;
+    let _ = canonical_launch(&launch)?;
+    let policy: HostServicePolicy = read_root_record(&records, POLICY_RECORD, layout.owner)?;
+    let units = layout
+        .open_base(&layout.units)?
+        .context("the systemd unit directory is absent")?;
+    require_exact(
+        &units,
+        &unit_file_name(name),
+        &render_unit(name, &launch, &policy)?,
+        layout.owner,
+    )?;
+    let state_directory = records
+        .open_child_directory(OsStr::new(STATE_DIRECTORY))?
+        .context("configured host service has no client state directory")?;
+    state_directory.require_owner(layout.owner)?;
+    let systemctl = if layout.owned_hierarchy {
+        Box::new(|arguments: &[&str]| run_systemctl(arguments, 30.0))
+            as Box<dyn Fn(&[&str]) -> Result<String> + Send + Sync>
+    } else {
+        Box::new(|_: &[&str]| Ok(String::new()))
+    };
+    Ok(Some(HostServiceInstallation {
+        state_directory,
+        launch,
+        controller: Box::new(SystemdService {
+            unit: unit_file_name(name),
+            systemctl,
+        }),
+    }))
+}
+
+pub(super) fn list(prefix: &str) -> Result<Option<Vec<super::HostServiceAssociation>>> {
+    list_in(&SystemdLayout::host(), prefix)
+}
+
+fn list_in(
+    layout: &SystemdLayout,
+    prefix: &str,
+) -> Result<Option<Vec<super::HostServiceAssociation>>> {
+    let root = match layout.open_base(&layout.records) {
+        Ok(Some(root)) => root,
+        Ok(None) => return Ok(None),
+        Err(error) if super::runit::permission_denied(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let entries = match root.entries_no_follow_bounded(MAX_LISTED_SERVICES) {
+        Ok(entries) => entries,
+        Err(error) if super::runit::permission_denied(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let units = layout.open_base(&layout.units).ok().flatten();
+    let mut associations = Vec::new();
+    for entry in entries {
+        if entry.entry_type != PinnedEntryType::Directory {
+            continue;
+        }
+        let Some(name) = entry.name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(prefix) || require_unit_stem(name).is_err() {
+            continue;
+        }
+        let launch = root
+            .open_child_directory(&entry.name)
+            .and_then(|directory| {
+                let directory = directory.context("host-service directory disappeared")?;
+                directory.require_owner(layout.owner)?;
+                let launch: HostServiceLaunch =
+                    read_root_record(&directory, LAUNCH_RECORD, layout.owner)?;
+                if launch.schema_version != 1 {
+                    bail!("host-service launch record contract is not current");
+                }
+                Ok(launch)
+            })
+            .map_err(|error| format!("{error:#}"));
+        // The manager supervises the association while its unit file exists.
+        let activated = units.as_ref().is_some_and(|units| {
+            units
+                .open_pinned_regular(OsStr::new(&unit_file_name(name)), false)
+                .ok()
+                .flatten()
+                .is_some()
+        });
+        associations.push(super::HostServiceAssociation {
+            name: name.to_owned(),
+            launch,
+            activated,
+        });
+    }
+    Ok(Some(associations))
+}
+
+pub(super) fn retire(name: &str, expected: &HostServiceLaunch) -> Result<bool> {
+    crate::require_administrator()?;
+    retire_in(&SystemdLayout::host(), name, expected)
+}
+
+/// Remove `file_name` from `directory` only when it is one Lillux rendered.
+fn remove_rendered(
+    directory: &PinnedDirectory,
+    file_name: &str,
+    header: &[u8],
+    owner: u32,
+) -> Result<bool> {
+    let Some(file) = directory.open_pinned_regular(OsStr::new(file_name), false)? else {
+        return Ok(false);
+    };
+    file.require_owner(owner)?;
+    let bytes = file.read_stable_bounded(&file.observation()?, 64 * 1024)?;
+    if !bytes.starts_with(header) {
+        bail!(
+            "native service file `{file_name}` was not rendered by Lillux; refusing to remove it"
+        );
+    }
+    directory.remove_pinned_regular_if_same(&file)?;
+    Ok(true)
+}
+
+fn retire_in(layout: &SystemdLayout, name: &str, expected: &HostServiceLaunch) -> Result<bool> {
+    require_unit_stem(name)?;
+    let unit = unit_file_name(name);
+    let units = layout
+        .open_base(&layout.units)?
+        .context("the systemd unit directory is absent")?;
+    let rules = layout.open_base(&layout.polkit_rules)?;
+    let records_root = layout.open_base(&layout.records)?;
+    let records = match &records_root {
+        Some(root) => root.open_child_directory(OsStr::new(name))?,
+        None => None,
+    };
+    let Some(records) = records else {
+        // An interrupted retirement can leave the unit or the rule. Both are
+        // named exactly by this association and carry Lillux's header.
+        let removed_unit = remove_rendered(&units, &unit, UNIT_HEADER, layout.owner)?;
+        if let Some(rules) = &rules {
+            remove_rendered(rules, &polkit_rule_name(name), RULE_HEADER, layout.owner)?;
+        }
+        if removed_unit {
+            (layout.systemctl)(&["daemon-reload"])?;
+        }
+        return Ok(false);
+    };
+    records.require_owner(layout.owner)?;
+    let recorded: HostServiceLaunch = read_root_record(&records, LAUNCH_RECORD, layout.owner)
+        .with_context(|| format!("refusing to retire `{name}`"))?;
+    if recorded != *expected {
+        bail!(
+            "host service `{name}` records a different launch than the one inspected; \
+             refusing to retire it"
+        );
+    }
+    let active = (layout.systemctl)(&["show", "--property=ActiveState", "--value", &unit])?;
+    if !matches!(active.trim(), "inactive" | "failed" | "") {
+        let stop_timeout = format!("{}", SERVICE_STOP_TIMEOUT.as_secs());
+        if (layout.systemctl)(&["stop", &unit]).is_err() {
+            (layout.systemctl)(&["kill", "--kill-whom=main", "--signal=SIGKILL", &unit])?;
+            (layout.systemctl)(&["stop", &unit]).with_context(|| {
+                format!("host service `{name}` did not stop within {stop_timeout}s")
+            })?;
+        }
+    }
+    remove_rendered(&units, &unit, UNIT_HEADER, layout.owner)?;
+    if let Some(rules) = &rules {
+        remove_rendered(rules, &polkit_rule_name(name), RULE_HEADER, layout.owner)?;
+    }
+    (layout.systemctl)(&["daemon-reload"])?;
+    records.remove_contents_recursive_bounded(RETIRE_REMOVAL_BUDGET)?;
+    let root = records_root.context("host service records root disappeared")?;
+    if root
+        .remove_empty_child_if_same(OsStr::new(name), &records)?
+        .is_none()
+    {
+        bail!("host service records `{name}` were not empty after removal");
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ProcessScopeResourceLimits;
+
+    fn launch(environment: serde_json::Value) -> HostServiceLaunch {
+        serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "executable": "/usr/bin/ryeosd",
+            "arguments": ["host-service", "--app-root", "/home/example/.local/share/ryeos"],
+            "environment": environment,
+            "account": {
+                "implementation": "unix",
+                "uid": 1000,
+                "gid": 1000
+            }
+        }))
+        .unwrap()
+    }
+
+    fn policy() -> HostServicePolicy {
+        HostServicePolicy {
+            resources: ProcessScopeResourceLimits {
+                maximum_memory_bytes: 1 << 30,
+                maximum_processes: 512,
+            },
+            restart_prevent_exit_statuses: vec![70, 76],
+        }
+    }
+
+    #[test]
+    fn the_unit_is_rendered_exactly() {
+        let rendered = String::from_utf8(
+            render_unit(
+                "ryeos-node-0a1b",
+                &launch(serde_json::json!({"HOME": "/home/example"})),
+                &policy(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            rendered,
+            "# Administrator-owned. Rendered by Lillux; do not edit.\n\
+             [Unit]\n\
+             Description=Lillux host service ryeos-node-0a1b\n\
+             \n\
+             [Service]\n\
+             Type=exec\n\
+             ExecStart=\"/usr/bin/ryeosd\" \"host-service\" \"--app-root\" \"/home/example/.local/share/ryeos\"\n\
+             Environment=\"HOME=/home/example\"\n\
+             WorkingDirectory=/\n\
+             Slice=system.slice\n\
+             Delegate=memory pids cpu io\n\
+             DelegateSubgroup=supervisor\n\
+             MemoryMax=1073741824\n\
+             TasksMax=512\n\
+             KillMode=process\n\
+             Restart=on-failure\n\
+             RestartPreventExitStatus=70 76\n\
+             StandardOutput=journal\n\
+             StandardError=journal\n\
+             SyslogIdentifier=ryeos-node-0a1b\n"
+        );
+    }
+
+    #[test]
+    fn hostile_launch_values_are_quoted_not_interpreted() {
+        let mut hostile = launch(serde_json::json!({
+            "HOME": "/home/it's \"quoted\" %h $HOME \\ end"
+        }));
+        hostile.arguments = vec!["--app-root".into(), "/srv/a b/%n/${PATH}/\\x41\"".into()];
+        let rendered =
+            String::from_utf8(render_unit("ryeos-x", &hostile, &policy()).unwrap()).unwrap();
+        assert!(rendered.contains(
+            "ExecStart=\"/usr/bin/ryeosd\" \"--app-root\" \"/srv/a b/%%n/$${PATH}/\\\\x41\\\"\"\n"
+        ));
+        assert!(
+            rendered
+                .contains("Environment=\"HOME=/home/it's \\\"quoted\\\" %%h $HOME \\\\ end\"\n")
+        );
+    }
+
+    #[test]
+    fn control_characters_invalid_names_and_root_are_refused() {
+        assert!(
+            render_unit(
+                "ryeos-x",
+                &launch(serde_json::json!({"HOME": "line\nbreak"})),
+                &policy()
+            )
+            .is_err()
+        );
+        assert!(
+            render_unit(
+                "ryeos-x",
+                &launch(serde_json::json!({"BAD-NAME": "v"})),
+                &policy()
+            )
+            .is_err()
+        );
+        let mut argument = launch(serde_json::json!({}));
+        argument.arguments.push("tab\there".into());
+        assert!(render_unit("ryeos-x", &argument, &policy()).is_err());
+        for name in ["", "Ryeos", "a/b", "a.service", "-x", "a b", "a\"b"] {
+            assert!(
+                render_unit(name, &launch(serde_json::json!({})), &policy()).is_err(),
+                "{name:?}"
+            );
+        }
+        let mut root = launch(serde_json::json!({}));
+        root.account = crate::ControllerAccount::unix(0, 0);
+        assert!(render_unit("ryeos-x", &root, &policy()).is_err());
+        // The unit names no account: the launched program enters it itself.
+        let rendered = String::from_utf8(
+            render_unit("ryeos-x", &launch(serde_json::json!({})), &policy()).unwrap(),
+        )
+        .unwrap();
+        assert!(!rendered.contains("User=") && !rendered.contains("Group="));
+        let mut relative = launch(serde_json::json!({}));
+        relative.executable = "ryeosd".into();
+        assert!(render_unit("ryeos-x", &relative, &policy()).is_err());
+    }
+
+    #[test]
+    fn an_empty_prevent_set_renders_no_prevent_line() {
+        let mut policy = policy();
+        policy.restart_prevent_exit_statuses.clear();
+        let rendered = String::from_utf8(
+            render_unit("ryeos-x", &launch(serde_json::json!({})), &policy).unwrap(),
+        )
+        .unwrap();
+        assert!(!rendered.contains("RestartPreventExitStatus"));
+    }
+
+    #[test]
+    fn the_polkit_rule_is_rendered_exactly() {
+        let rendered =
+            String::from_utf8(render_polkit_rule("ryeos-node-0a1b", "leo").unwrap()).unwrap();
+        assert_eq!(
+            rendered,
+            "// Administrator-owned. Rendered by Lillux; do not edit.\n\
+             polkit.addRule(function(action, subject) {\n\
+             \x20   if (action.id == \"org.freedesktop.systemd1.manage-units\" &&\n\
+             \x20       action.lookup(\"unit\") == \"ryeos-node-0a1b.service\" &&\n\
+             \x20       [\"start\", \"stop\", \"kill\"].indexOf(action.lookup(\"verb\")) >= 0 &&\n\
+             \x20       subject.user == \"leo\") {\n\
+             \x20       return polkit.Result.YES;\n\
+             \x20   }\n\
+             });\n"
+        );
+    }
+
+    #[test]
+    fn the_polkit_rule_refuses_names_that_could_escape_its_literals() {
+        for account in ["", "-leo", "le\"o", "le o", "le\\o", "a\nb", "le'o"] {
+            assert!(
+                render_polkit_rule("ryeos-x", account).is_err(),
+                "{account:?}"
+            );
+        }
+        assert!(render_polkit_rule("ryeos\"x", "leo").is_err());
+    }
+
+    #[test]
+    fn the_systemd_version_floor_is_enforced() {
+        assert_eq!(
+            require_supported_systemd_version("systemd 255 (255.4-1ubuntu8)\n+PAM +AUDIT").unwrap(),
+            255
+        );
+        assert_eq!(
+            require_supported_systemd_version("systemd 254 (254.5-1)").unwrap(),
+            254
+        );
+        let refused = require_supported_systemd_version("systemd 252 (252.30-1~deb12u2)")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.starts_with("systemd_delegate_subgroup_unsupported"),
+            "{refused}"
+        );
+        assert!(refused.contains("252"));
+        assert!(require_supported_systemd_version("").is_err());
+        assert!(require_supported_systemd_version("not systemd").is_err());
+    }
+
+    fn planted(directories: &[&str]) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        for directory in directories {
+            std::fs::create_dir_all(root.path().join(directory)).unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn the_probe_picks_the_running_manager_from_planted_hosts() {
+        let systemd = planted(&["run/systemd/system"]);
+        assert_eq!(
+            probe_host_service_manager(systemd.path()),
+            Ok(HostServiceManager::Systemd)
+        );
+        let runit = planted(&["etc/runit/sv", "etc/runit/runsvdir/default", "run/runit"]);
+        assert_eq!(
+            probe_host_service_manager(runit.path()),
+            Ok(HostServiceManager::Runit)
+        );
+        // runit installed on a systemd host but not supervising.
+        let installed_only = planted(&[
+            "run/systemd/system",
+            "etc/runit/sv",
+            "etc/runit/runsvdir/default",
+        ]);
+        assert_eq!(
+            probe_host_service_manager(installed_only.path()),
+            Ok(HostServiceManager::Systemd)
+        );
+        let both = planted(&[
+            "run/systemd/system",
+            "etc/runit/sv",
+            "etc/runit/runsvdir/default",
+            "run/runit",
+        ]);
+        assert_eq!(
+            probe_host_service_manager(both.path()),
+            Err(HostServiceManagerRefusal::Ambiguous)
+        );
+        let neither = planted(&["etc"]);
+        assert_eq!(
+            probe_host_service_manager(neither.path()),
+            Err(HostServiceManagerRefusal::Unsupported)
+        );
+    }
+
+    #[test]
+    fn a_symlinked_systemd_marker_does_not_count() {
+        let root = planted(&["elsewhere"]);
+        std::fs::create_dir_all(root.path().join("run/systemd")).unwrap();
+        std::os::unix::fs::symlink(
+            root.path().join("elsewhere"),
+            root.path().join("run/systemd/system"),
+        )
+        .unwrap();
+        assert_eq!(
+            probe_host_service_manager(root.path()),
+            Err(HostServiceManagerRefusal::Unsupported)
+        );
+    }
+
+    struct Fixture {
+        _root: tempfile::TempDir,
+        layout: SystemdLayout,
+        calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    fn fixture(version: &'static str, active: &'static str) -> Fixture {
+        let root = tempfile::tempdir().unwrap();
+        for directory in ["records", "units", "rules"] {
+            std::fs::create_dir(root.path().join(directory)).unwrap();
+        }
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = calls.clone();
+        let layout = SystemdLayout {
+            records: root.path().join("records"),
+            units: root.path().join("units"),
+            polkit_rules: root.path().join("rules"),
+            owner: crate::effective_uid(),
+            owned_hierarchy: false,
+            systemctl: Box::new(move |arguments: &[&str]| {
+                recorded.lock().unwrap().push(arguments.join(" "));
+                Ok(match arguments {
+                    ["--version"] => version.to_owned(),
+                    ["show", "--property=LoadState", ..] => "loaded\n".to_owned(),
+                    ["show", "--property=ActiveState", ..] => format!("{active}\n"),
+                    _ => String::new(),
+                })
+            }),
+        };
+        Fixture {
+            _root: root,
+            layout,
+            calls,
+        }
+    }
+
+    #[test]
+    fn provision_publishes_records_rule_and_unit_and_discovery_checks_them_exactly() {
+        let fixture = fixture("systemd 255 (255.4)", "inactive");
+        let launch = launch(serde_json::json!({}));
+        provision_in(&fixture.layout, "ryeos-x", &launch, &policy(), "leo").unwrap();
+        // Idempotent.
+        provision_in(&fixture.layout, "ryeos-x", &launch, &policy(), "leo").unwrap();
+        let unit = std::fs::read(fixture.layout.units.join("ryeos-x.service")).unwrap();
+        assert_eq!(unit, render_unit("ryeos-x", &launch, &policy()).unwrap());
+        let rule =
+            std::fs::read(fixture.layout.polkit_rules.join("50-lillux-ryeos-x.rules")).unwrap();
+        assert_eq!(rule, render_polkit_rule("ryeos-x", "leo").unwrap());
+        assert!(
+            fixture
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|call| call == "daemon-reload")
+        );
+
+        let installation = discover_in(&fixture.layout, "ryeos-x").unwrap().unwrap();
+        assert_eq!(installation.launch, launch);
+        assert!(discover_in(&fixture.layout, "ryeos-y").unwrap().is_none());
+
+        // A different launch for the same name conflicts.
+        let mut other = launch.clone();
+        other.arguments.push("--other".into());
+        assert!(provision_in(&fixture.layout, "ryeos-x", &other, &policy(), "leo").is_err());
+
+        // A hand-edited unit is refused on discovery.
+        std::fs::write(fixture.layout.units.join("ryeos-x.service"), b"[Service]\n").unwrap();
+        assert!(discover_in(&fixture.layout, "ryeos-x").is_err());
+    }
+
+    #[test]
+    fn provision_refuses_an_old_systemd_before_writing_anything() {
+        let fixture = fixture("systemd 252 (252.30-1~deb12u2)", "inactive");
+        let error = provision_in(
+            &fixture.layout,
+            "ryeos-x",
+            &launch(serde_json::json!({})),
+            &policy(),
+            "leo",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.starts_with("systemd_delegate_subgroup_unsupported"),
+            "{error}"
+        );
+        assert!(
+            std::fs::read_dir(&fixture.layout.units)
+                .unwrap()
+                .next()
+                .is_none()
+        );
+        assert!(
+            std::fs::read_dir(&fixture.layout.records)
+                .unwrap()
+                .next()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_polkit_floor_is_rules_capable() {
+        assert!(require_rules_polkit("pkaction version 124").is_ok());
+        assert!(require_rules_polkit("pkaction version 0.106").is_ok());
+        let old = require_rules_polkit("pkaction version 0.105")
+            .unwrap_err()
+            .to_string();
+        assert!(old.starts_with("host_service_control_unavailable"), "{old}");
+        assert!(require_rules_polkit("").is_err());
+    }
+
+    #[test]
+    fn retire_stops_removes_everything_and_reports_leftovers_only_once() {
+        let fixture = fixture("systemd 255", "active");
+        let launch = launch(serde_json::json!({}));
+        provision_in(&fixture.layout, "ryeos-x", &launch, &policy(), "leo").unwrap();
+        let listed = list_in(&fixture.layout, "ryeos-").unwrap().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].activated);
+        assert_eq!(listed[0].launch.as_ref().unwrap(), &launch);
+
+        let mut other = launch.clone();
+        other.arguments.push("--other".into());
+        assert!(retire_in(&fixture.layout, "ryeos-x", &other).is_err());
+
+        assert!(retire_in(&fixture.layout, "ryeos-x", &launch).unwrap());
+        assert!(
+            fixture
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|call| call == "stop ryeos-x.service")
+        );
+        assert!(!fixture.layout.units.join("ryeos-x.service").exists());
+        assert!(
+            !fixture
+                .layout
+                .polkit_rules
+                .join("50-lillux-ryeos-x.rules")
+                .exists()
+        );
+        assert!(!fixture.layout.records.join("ryeos-x").exists());
+        assert!(!retire_in(&fixture.layout, "ryeos-x", &launch).unwrap());
+    }
+
+    #[test]
+    fn retire_removes_an_interrupted_retirement_but_never_a_foreign_unit() {
+        let fixture = fixture("systemd 255", "inactive");
+        let launch = launch(serde_json::json!({}));
+        std::fs::write(
+            fixture.layout.units.join("ryeos-x.service"),
+            render_unit("ryeos-x", &launch, &policy()).unwrap(),
+        )
+        .unwrap();
+        assert!(!retire_in(&fixture.layout, "ryeos-x", &launch).unwrap());
+        assert!(!fixture.layout.units.join("ryeos-x.service").exists());
+
+        std::fs::write(fixture.layout.units.join("ryeos-x.service"), b"[Unit]\n").unwrap();
+        assert!(retire_in(&fixture.layout, "ryeos-x", &launch).is_err());
+        assert!(fixture.layout.units.join("ryeos-x.service").exists());
+    }
+
+    #[test]
+    fn upgrade_state_from_the_other_adapter_is_refused() {
+        let service = SystemdService {
+            unit: "ryeos-x.service".to_owned(),
+            systemctl: Box::new(|_: &[&str]| Ok("loaded".to_owned())),
+        };
+        let captured = service.capture_upgrade_state().unwrap();
+        service.restore_upgrade_state(&captured).unwrap();
+        assert!(
+            service
+                .restore_upgrade_state(
+                    &serde_json::json!({"schema_version": 1, "initially_down": true})
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_controller_runs_only_the_allowed_verbs_on_its_own_unit() {
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let recorded = calls.clone();
+        let service = SystemdService {
+            unit: "ryeos-x.service".to_owned(),
+            systemctl: Box::new(move |arguments: &[&str]| {
+                recorded.lock().unwrap().push(arguments.join(" "));
+                Ok(match arguments {
+                    ["show", "--property=ActiveState", ..] => "inactive".to_owned(),
+                    _ => "loaded".to_owned(),
+                })
+            }),
+        };
+        service.request_up().unwrap();
+        service.request_down().unwrap();
+        service.inhibit_restart().unwrap();
+        service.force_down().unwrap();
+        service
+            .wait_down(std::time::Duration::from_secs(1))
+            .unwrap();
+        for call in calls.lock().unwrap().iter() {
+            let words: Vec<&str> = call.split_whitespace().collect();
+            assert_eq!(words.last(), Some(&"ryeos-x.service"), "{call}");
+            let verb = words
+                .iter()
+                .find(|word| !word.starts_with("--"))
+                .copied()
+                .unwrap();
+            assert!(CONTROLLER_VERBS.contains(&verb) || verb == "show", "{call}");
+        }
+    }
+}

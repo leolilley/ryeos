@@ -773,6 +773,15 @@ pub(crate) fn provision_host_delegation(service_label: &str) -> Result<std::path
         .ok_or("cgroup-v2 root is absent")?;
     let root_fd = root.try_clone_descriptor().map_err(display)?;
     require_cgroup2(&root_fd)?;
+    if crate::host_service_manager() == Ok(crate::HostServiceManager::Systemd) {
+        // systemd owns the cgroup tree. The service's own unit cgroup is the
+        // administrator-owned enclosure, delegated by its unit and created
+        // only while the unit runs, so nothing is created here; each start
+        // enables the node's controllers in it before placing the controller.
+        return Ok(Path::new("/sys/fs/cgroup/system.slice")
+            .join(format!("{service_label}.service"))
+            .join(service_label));
+    }
     // The actual cgroup root is exempt from the domain no-internal-process
     // rule; enable only the controllers this admitted node envelope needs.
     enable_node_resource_controllers(&root_fd, true)?;
@@ -1048,6 +1057,10 @@ pub(crate) fn provision_controller(
         );
     }
     require_protected_ancestor_placement(&enclosing_fd)?;
+    // A persistent enclosure had its controllers enabled at host setup; a
+    // service manager's per-run enclosure gets them here, while it holds no
+    // process of its own. Already enabled is a no-op.
+    enable_node_resource_controllers(&enclosing_fd, false)?;
     if unsafe { libc::mkdirat(enclosing_fd.as_raw_fd(), name_c.as_ptr(), 0o700) } != 0
         && io::Error::last_os_error().raw_os_error() != Some(libc::EEXIST)
     {

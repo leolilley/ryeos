@@ -230,6 +230,7 @@ pub fn provision_host_service(
     app_root: &Path,
     account: lillux::ControllerAccount,
     node_resources: lillux::ProcessScopeResourceLimits,
+    restart_prevent_exit_statuses: Vec<u8>,
 ) -> Result<DesiredState> {
     lillux::require_administrator()?;
     node_resources.validate().map_err(anyhow::Error::msg)?;
@@ -300,7 +301,14 @@ pub fn provision_host_service(
         daemon_executable: daemon.path().to_path_buf(),
     };
     let launch = expected_native_launch(&binding);
-    lillux::provision_host_service(&association_name, &launch)?;
+    lillux::provision_host_service(
+        &association_name,
+        &launch,
+        &lillux::HostServicePolicy {
+            resources: node_resources,
+            restart_prevent_exit_statuses,
+        },
+    )?;
     let installation = lillux::discover_host_service(&association_name)?
         .context("published host service disappeared")?;
     publish_service_state(&installation.state_directory, &binding)?;

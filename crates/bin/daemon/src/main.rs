@@ -432,6 +432,9 @@ struct DaemonSelectedComposition {
     // App root of a placed native host-service controller. Taken once by the
     // failure exits that must not let the supervisor restart this node.
     supervised_app_root: Option<std::path::PathBuf>,
+    // Set once this run has inhibited its supervised restart, so a failure
+    // exit that follows carries a status the service manager never restarts.
+    restart_inhibited: bool,
     process_state_lock: Option<state_lock::StateLock>,
     #[cfg(target_os = "linux")]
     native_operator_lock: Option<ryeos_node::native_capacity::OperatorLockCustody>,
@@ -526,6 +529,7 @@ impl DaemonSelectedComposition {
             root,
             launch_route: None,
             supervised_app_root: None,
+            restart_inhibited: false,
             process_state_lock: None,
             #[cfg(target_os = "linux")]
             native_operator_lock: None,
@@ -2727,7 +2731,7 @@ impl DaemonSelectedComposition {
             }
         }
         self.inhibit_supervised_restart(reason);
-        std::process::exit(70)
+        std::process::exit(NATIVE_CUSTODY_HELD_EXIT.into())
     }
 
     /// A supervisor restarts any exit while its service is wanted up. After
@@ -2746,6 +2750,7 @@ impl DaemonSelectedComposition {
     }
 
     fn inhibit_supervised_restart_with_detail(&mut self, reason: &str, detail: Option<&str>) {
+        self.restart_inhibited = true;
         match self.lifecycle_exit.as_ref() {
             Some(lifecycle) => {
                 match lifecycle_marker::inhibit_restart(&lifecycle.state_dir, reason, detail) {
@@ -3071,8 +3076,8 @@ impl ServiceStopOutcome {
 
     fn exit_code(self) -> i32 {
         match self {
-            Self::ServiceRefusalStop => 76,
-            Self::ServiceWindowRollover => 75,
+            Self::ServiceRefusalStop => SERVICE_REFUSAL_STOP_EXIT.into(),
+            Self::ServiceWindowRollover => SERVICE_WINDOW_ROLLOVER_EXIT.into(),
         }
     }
 
@@ -3682,6 +3687,39 @@ fn prospective_node_config_validator(
 const INSTALL_TRANSACTION_FD_ENV: &str = "RYEOS_INSTALL_TRANSACTION_FD";
 const INSTALL_PREPARED_ENV: &str = "RYEOS_INSTALL_PREPARED";
 
+/// The custody exit: native owners remain resident, restart inhibited.
+const NATIVE_CUSTODY_HELD_EXIT: u8 = 70;
+/// A planned service-window rollover; the next incarnation starts as usual.
+const SERVICE_WINDOW_ROLLOVER_EXIT: u8 = 75;
+/// An orderly stop after the native service refused a durable fact.
+const SERVICE_REFUSAL_STOP_EXIT: u8 = 76;
+/// A failed run that inhibited its own restart first (a capability floor or
+/// a startup fact refusal). Ordinary failures exit 1 and stay restartable.
+const RESTART_INHIBITED_FAILURE_EXIT: u8 = 77;
+
+/// Every exit the daemon takes after inhibiting its supervised restart. A
+/// host service manager is told never to restart after these statuses, and
+/// no restartable exit uses one. This is the only list of them.
+const RESTART_INHIBITED_EXITS: [(&str, u8); 3] = [
+    ("native custody held", NATIVE_CUSTODY_HELD_EXIT),
+    ("service refusal stop", SERVICE_REFUSAL_STOP_EXIT),
+    (
+        "failure after restart inhibited",
+        RESTART_INHIBITED_FAILURE_EXIT,
+    ),
+];
+
+/// The sorted statuses of [`RESTART_INHIBITED_EXITS`].
+fn restart_prevent_exit_statuses() -> Vec<u8> {
+    let mut statuses: Vec<u8> = RESTART_INHIBITED_EXITS
+        .iter()
+        .map(|(_, status)| *status)
+        .collect();
+    statuses.sort_unstable();
+    statuses.dedup();
+    statuses
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Some(config::DaemonCommand::InitPolicyPreflight {
@@ -3705,8 +3743,12 @@ fn main() -> Result<()> {
         let node_resources: lillux::ProcessScopeResourceLimits =
             serde_json::from_str(node_resources_json)
                 .context("parse explicit host node resource envelope")?;
-        let desired =
-            ryeos_node::supervision::provision_host_service(app_root, account, node_resources)?;
+        let desired = ryeos_node::supervision::provision_host_service(
+            app_root,
+            account,
+            node_resources,
+            restart_prevent_exit_statuses(),
+        )?;
         println!(
             "host service provisioned {}; use ryeos start/stop for ordinary lifecycle",
             match desired {
@@ -3940,6 +3982,13 @@ fn main() -> Result<()> {
     if let (Ok(()), Some(outcome)) = (&result, composition.service_stop.outcome) {
         drop(composition);
         std::process::exit(outcome.exit_code());
+    }
+    // A failure after this run inhibited its restart exits with a status the
+    // service manager never restarts; any other failure stays restartable.
+    if let (Err(error), true) = (&result, composition.restart_inhibited) {
+        eprintln!("Error: {error:?}");
+        drop(composition);
+        std::process::exit(RESTART_INHIBITED_FAILURE_EXIT.into());
     }
     result
 }
@@ -9848,6 +9897,7 @@ mod selected_composition_tests {
                 root: barrier,
                 launch_route: Some(lifecycle_marker::LaunchRoute::Direct),
                 supervised_app_root: None,
+                restart_inhibited: false,
                 process_state_lock: Some(lock),
                 #[cfg(target_os = "linux")]
                 native_operator_lock: None,
@@ -11215,5 +11265,39 @@ mod quarantine_settlement_order_tests {
             let load_at = production.find(load).expect(load);
             assert!(lock_at < settle_at && settle_at < load_at, "{load}");
         }
+    }
+}
+
+#[cfg(test)]
+mod restart_inhibited_exit_tests {
+    use super::*;
+
+    #[test]
+    fn every_inhibiting_exit_is_in_the_prevent_set_and_no_restartable_exit_is() {
+        let prevent = restart_prevent_exit_statuses();
+        assert_eq!(prevent, vec![70, 76, 77]);
+        // The inhibiting sites' statuses.
+        assert!(prevent.contains(&NATIVE_CUSTODY_HELD_EXIT));
+        assert!(prevent.contains(&RESTART_INHIBITED_FAILURE_EXIT));
+        let refusal = u8::try_from(ServiceStopOutcome::ServiceRefusalStop.exit_code()).unwrap();
+        assert!(prevent.contains(&refusal));
+        // Restartable exits: a planned rollover, an ordinary failure returned
+        // from main (1) and a panic (101). A signal ends the process with no
+        // status and is always restarted.
+        let rollover = u8::try_from(ServiceStopOutcome::ServiceWindowRollover.exit_code()).unwrap();
+        for restartable in [rollover, 1, 101] {
+            assert!(!prevent.contains(&restartable), "{restartable}");
+        }
+        assert!(
+            lillux::HostServicePolicy {
+                resources: lillux::ProcessScopeResourceLimits {
+                    maximum_memory_bytes: 1,
+                    maximum_processes: 1,
+                },
+                restart_prevent_exit_statuses: prevent,
+            }
+            .validate()
+            .is_ok()
+        );
     }
 }

@@ -16,6 +16,9 @@ use crate::{ControllerAccount, PinnedDirectory};
 
 mod installation;
 mod runit;
+mod systemd;
+
+pub use systemd::{HostServiceManager, HostServiceManagerRefusal, probe_host_service_manager};
 
 /// Exact host-selected process image for one supervised service. This is an
 /// administrator-only host-maintenance input, never node policy or a worker
@@ -28,6 +31,35 @@ pub struct HostServiceLaunch {
     pub arguments: Vec<String>,
     pub environment: BTreeMap<String, String>,
     pub account: ControllerAccount,
+}
+
+/// Host-selected limits and restart rules for one supervised service, beside
+/// its launch. The values are the client's; Lillux renders them into the
+/// native service definition without interpreting them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostServicePolicy {
+    /// The ceilings of the whole service, enforced where the selected account
+    /// cannot raise them.
+    pub resources: crate::ProcessScopeResourceLimits,
+    /// Exit statuses after which the service manager must not restart the
+    /// service, sorted and unique. Any other failure is restarted.
+    pub restart_prevent_exit_statuses: Vec<u8>,
+}
+
+impl HostServicePolicy {
+    pub fn validate(&self) -> Result<()> {
+        self.resources.validate().map_err(anyhow::Error::msg)?;
+        if self.restart_prevent_exit_statuses.contains(&0)
+            || !self
+                .restart_prevent_exit_statuses
+                .windows(2)
+                .all(|pair| pair[0] < pair[1])
+        {
+            anyhow::bail!("restart-prevent exit statuses must be nonzero, sorted and unique");
+        }
+        Ok(())
+    }
 }
 
 /// Native supervision operations expressed without manager-specific terms.
@@ -68,13 +100,39 @@ pub struct HostServiceInstallation {
 /// Discover one existing native service. An occupied but malformed native
 /// association is an error, never permission to spawn directly.
 pub fn discover_host_service(name: &str) -> Result<Option<HostServiceInstallation>> {
-    runit::discover(name)
+    let runit = runit::discover(name)?;
+    let systemd = systemd::discover(name)?;
+    match (runit, systemd) {
+        (Some(_), Some(_)) => anyhow::bail!(
+            "host_service_association_ambiguous: `{name}` is associated with both runit and systemd; refusing to choose"
+        ),
+        (Some(installation), None) | (None, Some(installation)) => Ok(Some(installation)),
+        (None, None) => Ok(None),
+    }
 }
 
-/// Publish one administrator-approved native service realization. It remains
-/// down until its client requests its ordinary lifecycle transition.
-pub fn provision_host_service(name: &str, launch: &HostServiceLaunch) -> Result<()> {
-    runit::provision(name, launch)
+/// The service manager this host would provision through, or why none.
+pub fn host_service_manager() -> std::result::Result<HostServiceManager, HostServiceManagerRefusal>
+{
+    probe_host_service_manager(std::path::Path::new("/"))
+}
+
+/// Publish one administrator-approved native service realization through the
+/// service manager the host runs. It remains down until its client requests
+/// its ordinary lifecycle transition. `policy` is rendered into a manager
+/// that enforces it in the service definition (systemd); runit's realization
+/// carries no limits of its own and restarts after any exit until its
+/// controller inhibits the restart.
+pub fn provision_host_service(
+    name: &str,
+    launch: &HostServiceLaunch,
+    policy: &HostServicePolicy,
+) -> Result<()> {
+    policy.validate()?;
+    match host_service_manager().map_err(anyhow::Error::new)? {
+        HostServiceManager::Runit => runit::provision(name, launch),
+        HostServiceManager::Systemd => systemd::provision(name, launch, policy),
+    }
 }
 
 /// One native service association found by enumeration. Enumeration reads
@@ -94,7 +152,10 @@ pub struct HostServiceAssociation {
 /// `None` means this host has no readable native service directory: the
 /// service manager is absent, or its directory is not readable by the caller.
 pub fn list_host_services(prefix: &str) -> Result<Option<Vec<HostServiceAssociation>>> {
-    runit::list(prefix)
+    match (runit::list(prefix)?, systemd::list(prefix)?) {
+        (None, None) => Ok(None),
+        (runit, systemd) => Ok(Some(runit.into_iter().chain(systemd).flatten().collect())),
+    }
 }
 
 /// Retire one native service association: bring it down, deactivate it, wait
@@ -103,7 +164,13 @@ pub fn list_host_services(prefix: &str) -> Result<Option<Vec<HostServiceAssociat
 /// records, so a caller retires exactly what it inspected. `Ok(false)` means
 /// no association existed; leftovers of an interrupted retirement are removed.
 pub fn retire_host_service(name: &str, expected: &HostServiceLaunch) -> Result<bool> {
-    runit::retire(name, expected)
+    if systemd::has_records(name)? {
+        return systemd::retire(name, expected);
+    }
+    match host_service_manager() {
+        Ok(HostServiceManager::Systemd) => systemd::retire(name, expected),
+        _ => runit::retire(name, expected),
+    }
 }
 
 pub use installation::{

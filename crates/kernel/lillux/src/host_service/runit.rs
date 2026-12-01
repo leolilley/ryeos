@@ -239,7 +239,7 @@ fn canonical_launch(launch: &HostServiceLaunch) -> Result<Vec<u8>> {
     Ok(crate::canonical_json(&serde_json::to_value(launch)?)?.into_bytes())
 }
 
-fn validate_launch_program(launch: &HostServiceLaunch) -> Result<()> {
+pub(super) fn validate_launch_program(launch: &HostServiceLaunch) -> Result<()> {
     if !launch.executable.is_absolute() {
         bail!("host executable must be an absolute path");
     }
@@ -714,7 +714,7 @@ fn require_service_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn permission_denied(error: &anyhow::Error) -> bool {
+pub(super) fn permission_denied(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()
