@@ -1451,10 +1451,10 @@ fn validate_turn_edges(observations: &[ObservationRule], start_admitted: bool) -
                     bail!("a route's turn start edge is admitted only on a turn-starting route");
                 }
             }
-            (Some("turn_running"), Some("idle")) => {
-                if !bridge_turn_id(fields.get("completed_turn_id")) {
-                    bail!("a turn end edge must take its completed turn id from the bridge");
-                }
+            (Some("turn_running"), Some("idle"))
+                if !bridge_turn_id(fields.get("completed_turn_id")) =>
+            {
+                bail!("a turn end edge must take its completed turn id from the bridge");
             }
             _ => {}
         }
@@ -2159,12 +2159,8 @@ fn run(lifecycle: &mut BridgeLifecycle) -> Result<()> {
             }
             match app.try_lock() {
                 Ok(mut app) => {
-                    let drained = app
-                        .drain_incoming()
-                        .and_then(|()| app.expire_server_requests());
-                    if let Err(error) = drained {
-                        return Err(error);
-                    }
+                    app.drain_incoming()
+                        .and_then(|()| app.expire_server_requests())?;
                 }
                 Err(std::sync::TryLockError::WouldBlock) => {}
                 Err(std::sync::TryLockError::Poisoned(_)) => {
@@ -9934,7 +9930,7 @@ server.serve_forever()
     /// has no turn id, and its notifications carry the edges.
     fn opencode_turn_fixture(script: &str) -> TurnFixture {
         let shipped: Value = serde_json::from_str(include_str!(
-            "../../../../bundles/opencode/.ai/workers/opencode/lib/hosted/structured-session.profile.json"
+            "../../../../bundles/opencode/.ryeos/workers/opencode/lib/hosted/structured-session.profile.json"
         ))
         .unwrap();
         let mut profile = turn_profile_value(script);
