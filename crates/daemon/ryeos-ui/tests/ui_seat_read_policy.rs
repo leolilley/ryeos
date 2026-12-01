@@ -419,7 +419,7 @@ fn install_thread_list_fixture(state: &AppState) {
     test_state::write_fixture_bundle_item(
         state,
         "views/test/seat-read-policy.yaml",
-        "name: seat-read-policy\nversion: \"1.0.0\"\ndescription: Fixture view binding the core thread list with client-supplied parameters\n\nwidget: rows\nsources:\n  default:\n    ref: service:threads/list\n    params:\n      sort: \"@facet:selection.sort\"\n    collection: threads\nprojections:\n  primary: item_ref\n",
+        "name: seat-read-policy\nversion: \"1.0.0\"\ndescription: Fixture view binding the core thread list with client-supplied parameters\n\nwidget: rows\nsources:\n  default:\n    ref: service:threads/list\n    params:\n      sort: \"@facet:selection.sort\"\n    collection: rows\nprojections:\n  primary: item_ref\n",
     );
     test_state::write_fixture_bundle_item(
         state,
@@ -430,7 +430,7 @@ fn install_thread_list_fixture(state: &AppState) {
 
 fn thread_list_entry(extra: Value) -> Value {
     let mut base = entry("service:threads/list", extra);
-    base["keep"] = json!(["/next_cursor", "/threads/*/thread_id"]);
+    base["keep"] = json!(["/page/next_cursor", "/rows/*/thread_id"]);
     base
 }
 

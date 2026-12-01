@@ -722,7 +722,8 @@ async fn compiled_browser_dispatch_keeps_equivalent_paths_and_live_projects_isol
 
     let state = Arc::new(state);
     // The thread source takes no project location from the browser: the
-    // seat's sealed project is the only scope, and a path is refused.
+    // seat's sealed project is the only scope, and the view binds no path
+    // parameter, so dispatch refuses one before any read runs.
     let refused = dispatch_project_threads(
         state.clone(),
         first_context.clone(),
@@ -733,8 +734,8 @@ async fn compiled_browser_dispatch_keeps_equivalent_paths_and_live_projects_isol
     .await
     .expect_err("a browser-supplied project path is refused");
     assert!(
-        format!("{refused:#}").contains("project_path"),
-        "the refusal names the parameter: {refused:#}"
+        format!("{refused:#}").contains("absent from the signed binding"),
+        "a parameter the binding does not name is refused: {refused:#}"
     );
     let first_result = dispatch_project_threads(
         state.clone(),
