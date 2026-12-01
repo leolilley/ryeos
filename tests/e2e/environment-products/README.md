@@ -85,9 +85,9 @@ mode. The awaited producer returns the typed accepted-product result.
 
 `qualification-bundle-overlay/` contains two explicit unsigned Bundle overlays:
 
-- `environment-qualification/.ai/` owns `config:test/runtime-qualification` and its fixed-pin
+- `environment-qualification/.ryeos/` owns `config:test/runtime-qualification` and its fixed-pin
   `tool:test/verify-runtime`;
-- `codex/.ai/` owns `worker:fixture/enrollment`, which uses a separately granted literal pin for
+- `codex/.ryeos/` owns `worker:fixture/enrollment`, which uses a separately granted literal pin for
   the public credential-enrollment ceremony;
 - `worker:fixture/hosted`, which receives the qualified runtime and unqualified
   auxiliary distribution only through one complete
@@ -148,18 +148,18 @@ First copy and validate the unsigned overlay using the exact observed manifest:
 tests/e2e/environment-products/prepare-qualification-bundle.sh \
   94c66e97825a25091abe924ae3de4715d26469332aa59f31cfb39854bdb59881 \
   <new-overlay-directory>
-cp -a <new-overlay-directory>/environment-qualification/.ai/. \
-  <disposable-repository-source>/bundles/environment-qualification/.ai/
-cp -a <new-overlay-directory>/codex/.ai/. \
-  <disposable-repository-source>/bundles/codex/.ai/
+cp -a <new-overlay-directory>/environment-qualification/.ryeos/. \
+  <disposable-repository-source>/bundles/environment-qualification/.ryeos/
+cp -a <new-overlay-directory>/codex/.ryeos/. \
+  <disposable-repository-source>/bundles/codex/.ryeos/
 ```
 
 Then use the repository's ordinary publisher flow. It must sign the complete
 source and stage the full existing binary set, including the generic bridge:
 
 When replacing an older disposable fixture source, remove only its obsolete
-`bundles/environment-qualification/.ai/workers/fixture` and
-`bundles/environment-qualification/.ai/worker-executions/fixture` copies before repopulation.
+`bundles/environment-qualification/.ryeos/workers/fixture` and
+`bundles/environment-qualification/.ryeos/worker-executions/fixture` copies before repopulation.
 The preparation checker refuses those stale duplicates. This changes no
 installed node or production Bundle ownership.
 

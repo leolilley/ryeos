@@ -107,7 +107,7 @@ pub fn plant_probe_tool(
     probe_binary: &Path,
     authority: &ProbeAuthority,
 ) -> Result<()> {
-    let ai = project.join(".ai");
+    let ai = project.join(".ryeos");
     std::fs::create_dir_all(ai.join("tools").join(PROBE_BUNDLE))
         .context("create probe tool dir")?;
 

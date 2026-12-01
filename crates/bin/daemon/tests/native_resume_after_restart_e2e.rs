@@ -52,7 +52,7 @@ fn unique_project_dir() -> PathBuf {
 
 fn synth_project_with_resume_tool() -> PathBuf {
     let project_dir = unique_project_dir();
-    let tools_dir = project_dir.join(".ai").join("tools");
+    let tools_dir = project_dir.join(".ryeos").join("tools");
     let runtime_dir = tools_dir.join("local_resume_runtime");
     fs::create_dir_all(&runtime_dir).unwrap();
 
@@ -84,7 +84,7 @@ fn build_engine_against_bundle() -> Engine {
     let trust_store = ryeosd::test_support::fixture_trust_store();
 
     let bundle_root = workspace_root().join("bundles/core");
-    let kinds_dir = bundle_root.join(".ai/node/engine/kinds");
+    let kinds_dir = bundle_root.join(".ryeos/node/engine/kinds");
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store).expect("kinds load");
 
     let (parser_tools, _dups) =

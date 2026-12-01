@@ -904,7 +904,7 @@ pub const BUNDLE_STATE_ISOLATION_DESTINATION: &str = "/run/ryeos/bundle-state";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IsolationBundleStateHome {
     /// The namespace directory on the host, one exact child of a bundle's home
-    /// beneath `<app_root>/.ai/state/bundle-state/`.
+    /// beneath `<app_root>/.ryeos/state/bundle-state/`.
     pub namespace_dir: PathBuf,
     /// Whether the workload may write; read-only access mounts it read-only.
     pub writable: bool,
@@ -1192,18 +1192,18 @@ mod tests {
 
         let descendant = IsolationWritableRuntimeViewMountAuthority::new_workspace_descendant(
             "XDG_CACHE_HOME".to_string(),
-            ".ai/cache/ryeos-runtime/cache".to_string(),
+            ".ryeos/cache/ryeos-runtime/cache".to_string(),
             source.inherited_descriptor_authority().unwrap(),
         )
         .unwrap();
         assert_eq!(
             descendant.workspace_relative_path(),
-            Some(".ai/cache/ryeos-runtime/cache")
+            Some(".ryeos/cache/ryeos-runtime/cache")
         );
         assert!(
             IsolationWritableRuntimeViewMountAuthority::new_workspace_descendant(
                 "XDG_CACHE_HOME".to_string(),
-                ".ai/cache/../escape".to_string(),
+                ".ryeos/cache/../escape".to_string(),
                 source.inherited_descriptor_authority().unwrap(),
             )
             .unwrap_err()

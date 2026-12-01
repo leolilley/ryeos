@@ -42,8 +42,8 @@ fn project_identity(operator: &SigningKey) -> ProjectIdentity {
 /// [`PROJECT_NAME`] and the operator registers it while the node is stopped,
 /// so a launch from it states `pid:v1:<operator principal>/endorsed-project`.
 async fn register_project(h: &mut DaemonHarness, operator: &SigningKey, project: &Path) {
-    let ai = project.join(".ai");
-    std::fs::create_dir_all(&ai).expect("project .ai directory");
+    let ai = project.join(".ryeos");
+    std::fs::create_dir_all(&ai).expect("project .ryeos directory");
     std::fs::write(ai.join("manifest.yaml"), format!("name: {PROJECT_NAME}\n"))
         .expect("project declaration");
     h.kill_daemon().await.expect("stop the daemon");
@@ -64,8 +64,8 @@ async fn register_project(h: &mut DaemonHarness, operator: &SigningKey, project:
 
 /// Give `project` a manifest declaring `name`.
 fn declare_name(project: &Path, name: &str) {
-    let ai = project.join(".ai");
-    std::fs::create_dir_all(&ai).expect("project .ai directory");
+    let ai = project.join(".ryeos");
+    std::fs::create_dir_all(&ai).expect("project .ryeos directory");
     std::fs::write(ai.join("manifest.yaml"), format!("name: {name}\n")).expect("project manifest");
 }
 
@@ -73,7 +73,7 @@ fn declare_name(project: &Path, name: &str) {
 /// of its chain, signed by `signer`.
 fn record_authored_note(project: &Path, signer: &SigningKey) {
     use ryeos_node_runtime::item_revision::{ActorRole, ChainItem, Change, append};
-    let signed = std::fs::read_to_string(project.join(".ai/knowledge/acme/note.md")).unwrap();
+    let signed = std::fs::read_to_string(project.join(".ryeos/knowledge/acme/note.md")).unwrap();
     let recorded = append(
         project,
         signer,
@@ -118,10 +118,10 @@ fn envelope() -> SignatureEnvelope {
     }
 }
 
-/// Write `.ai/knowledge/acme/note.md` signed by `signer`; returns the digest of
+/// Write `.ryeos/knowledge/acme/note.md` signed by `signer`; returns the digest of
 /// its signed bytes after the signature line.
 fn plant_note(project: &Path, text: &str, signer: &SigningKey) -> String {
-    let path = project.join(".ai/knowledge/acme/note.md");
+    let path = project.join(".ryeos/knowledge/acme/note.md");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let content = format!("```yaml\nname: note\ncategory: \"acme\"\n```\n\n{text}\n");
     let signed = lillux::signature::sign_content(&content, signer, "<!--", Some("-->"));
@@ -188,7 +188,7 @@ async fn endorse_items(h: &DaemonHarness, operator: &SigningKey, digest: &str) -
 }
 
 fn journal_types(app_root: &Path) -> Vec<JournalType> {
-    let node = NodeIdentity::load(&app_root.join(".ai/node/identity/private_key.pem"))
+    let node = NodeIdentity::load(&app_root.join(".ryeos/node/identity/private_key.pem"))
         .expect("node identity");
     NodeJournal::for_app_root(app_root, node)
         .read()
@@ -448,7 +448,7 @@ async fn recording_an_endorsement_announces_the_items_it_covers() {
     // by the path the caller names: a checkout that declares no name, or
     // declares another name, announces nothing for it.
     let unnamed = tempfile::tempdir().expect("unnamed project");
-    std::fs::create_dir_all(unnamed.path().join(".ai")).expect("unnamed .ai");
+    std::fs::create_dir_all(unnamed.path().join(".ryeos")).expect("unnamed .ryeos");
     let (status, refused) = service(
         &h,
         "service:items/revised",

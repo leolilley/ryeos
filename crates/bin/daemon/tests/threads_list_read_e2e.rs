@@ -68,8 +68,8 @@ fn principal_of(key: &SigningKey) -> String {
 /// Register a bundle holding [`ECHO_TOOL`], so it can be launched with or
 /// without a project.
 fn plant_bundle(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
-    let root = state_path.join(".ai/bundles").join(BUNDLE);
-    let tool = root.join(format!(".ai/tools/{BUNDLE}/echo.yaml"));
+    let root = state_path.join(".ryeos/bundles").join(BUNDLE);
+    let tool = root.join(format!(".ryeos/tools/{BUNDLE}/echo.yaml"));
     std::fs::create_dir_all(tool.parent().expect("tool parent"))?;
     std::fs::write(
         &tool,
@@ -147,7 +147,7 @@ async fn start() -> World {
     let p1 = h.user_key.clone().expect("fast fixture operator key");
 
     let project = tempfile::tempdir().expect("project tempdir");
-    std::fs::create_dir_all(project.path().join(".ai")).expect("project .ai directory");
+    std::fs::create_dir_all(project.path().join(".ryeos")).expect("project .ryeos directory");
     h.register_checkout_for_key(&p1, project.path(), PROJECT_NAME)
         .expect("register P's checkout");
     let identity = project_identity(&h.state_path, &p1);

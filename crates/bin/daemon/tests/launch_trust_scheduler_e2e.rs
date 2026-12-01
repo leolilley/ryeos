@@ -27,7 +27,7 @@ config:
 ";
 
 fn plant_gap_echo(project: &Path, signer: Option<&SigningKey>) {
-    let dir = project.join(".ai/tools/gap");
+    let dir = project.join(".ryeos/tools/gap");
     std::fs::create_dir_all(&dir).expect("create project tools dir");
     let content = match signer {
         Some(signer) => lillux::signature::sign_content(GAP_ECHO_TOOL, signer, "#", None),
@@ -266,7 +266,7 @@ runtime_authority:
 
 /// Plant [`MINT_TOOL`] and its signed manifest, both signed by `signer`.
 fn plant_mint_tool(project: &Path, signer: &SigningKey) {
-    let ai = project.join(".ai");
+    let ai = project.join(".ryeos");
     let dir = ai.join("tools").join(MINT_BUNDLE);
     std::fs::create_dir_all(&dir).expect("create project mint tool dir");
     std::fs::write(

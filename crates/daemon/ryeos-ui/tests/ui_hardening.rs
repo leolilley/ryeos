@@ -336,7 +336,7 @@ async fn files_list_truncates_large_directories() {
 async fn item_inspect_raw_is_bounded_and_lossy() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let project = tempfile::TempDir::new().unwrap();
-    let tool_dir = project.path().join(".ai/tools/test");
+    let tool_dir = project.path().join(".ryeos/tools/test");
     std::fs::create_dir_all(&tool_dir).unwrap();
     let mut bytes = vec![b'a'; 256 * 1024 + 64];
     bytes[10] = 0xff;

@@ -254,7 +254,7 @@ fn published_digests(onboarding: &PinnedDirectory) -> Result<Vec<String>> {
 }
 
 fn onboarding(app_root: &Path) -> Result<PinnedDirectory> {
-    PinnedDirectory::open(&app_root.join(".ai/config/onboarding"))?
+    PinnedDirectory::open(&app_root.join(".ryeos/config/onboarding"))?
         .context("operator onboarding absent")
 }
 
@@ -444,7 +444,7 @@ impl NativeCapacityAccountBinding {
     /// This binding's identities as they are measured at `app_root` now, the
     /// issuance anchor unchanged.
     fn measured_at(&self, app_root: &Path) -> Result<Self> {
-        let directory = PinnedDirectory::open(&app_root.join(".ai/node/native-capacity"))?
+        let directory = PinnedDirectory::open(&app_root.join(".ryeos/node/native-capacity"))?
             .context("capacity directory absent")?;
         let account = directory
             .open_pinned_regular(OsStr::new("account"), false)?
@@ -453,7 +453,7 @@ impl NativeCapacityAccountBinding {
             root_identity: PinnedDirectory::open(app_root)?
                 .context("capacity root absent")?
                 .identity()?,
-            runtime_identity: PinnedDirectory::open(&app_root.join(".ai/state"))?
+            runtime_identity: PinnedDirectory::open(&app_root.join(".ryeos/state"))?
                 .context("capacity runtime absent")?
                 .identity()?,
             account_directory_identity: directory.identity()?,
@@ -550,8 +550,8 @@ pub fn reanchor_capacity(request: ReanchorRequest<'_>) -> Result<ReanchorReport>
     let prior = report.capacity_account;
     let measured = prior.measured_at(app_root)?;
     let onboarding = onboarding(app_root)?;
-    let state =
-        PinnedDirectory::open(&app_root.join(".ai/state"))?.context("capacity runtime absent")?;
+    let state = PinnedDirectory::open(&app_root.join(".ryeos/state"))?
+        .context("capacity runtime absent")?;
     if let Some(log) = state.open_pinned_regular(OsStr::new(REANCHOR_EVIDENCE_LOG), false)? {
         require_owned_log(&log, REANCHOR_EVIDENCE_LOG, "re-anchor")?;
     }
@@ -587,7 +587,7 @@ pub fn reanchor_capacity(request: ReanchorRequest<'_>) -> Result<ReanchorReport>
     // carry no debit: nothing outstanding can be attributed across a move.
     measured.require_installed(app_root, &report.node_fingerprint, &policy)?;
     let issuance = prior.issuance_digest()?;
-    let directory = PinnedDirectory::open(&app_root.join(".ai/node/native-capacity"))?
+    let directory = PinnedDirectory::open(&app_root.join(".ryeos/node/native-capacity"))?
         .context("capacity directory absent")?;
     let mut owner = StoppedCapacityAccount::open(
         directory,
@@ -882,10 +882,10 @@ fn amendment_inputs(app_root: &Path, operator_fingerprint: &str) -> Result<Amend
     // under the policy in force now.
     prior.require_installed(app_root, &node_fingerprint, &prior.policy)?;
     let places = AmendmentPlaces {
-        directory: PinnedDirectory::open(&app_root.join(".ai/node/native-capacity"))?
+        directory: PinnedDirectory::open(&app_root.join(".ryeos/node/native-capacity"))?
             .context("capacity directory absent")?,
         onboarding,
-        state: PinnedDirectory::open(&app_root.join(".ai/state"))?
+        state: PinnedDirectory::open(&app_root.join(".ryeos/state"))?
             .context("capacity runtime absent")?,
     };
     Ok(AmendmentInputs {
@@ -1789,7 +1789,7 @@ mod controls {
                 "onboarding",
                 "state",
                 "root",
-                "root/.ai/state",
+                "root/.ryeos/state",
             ] {
                 std::fs::create_dir_all(temporary.path().join(name)).unwrap();
             }
@@ -1819,11 +1819,13 @@ mod controls {
                     .unwrap()
                     .identity()
                     .unwrap(),
-                runtime_identity: PinnedDirectory::open(&temporary.path().join("root/.ai/state"))
-                    .unwrap()
-                    .unwrap()
-                    .identity()
-                    .unwrap(),
+                runtime_identity: PinnedDirectory::open(
+                    &temporary.path().join("root/.ryeos/state"),
+                )
+                .unwrap()
+                .unwrap()
+                .identity()
+                .unwrap(),
                 account_directory_identity: directory.identity().unwrap(),
                 account_identity: account.identity().unwrap(),
                 policy,

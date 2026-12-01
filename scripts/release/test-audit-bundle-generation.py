@@ -22,8 +22,8 @@ class BundleGenerationAuditTests(unittest.TestCase):
     def test_output_is_deterministic_and_accepts_closed_tree(self):
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory)
-            (tree / "core/.ai").mkdir(parents=True)
-            (tree / "core/.ai/manifest.yaml").write_text("name: core\n")
+            (tree / "core/.ryeos").mkdir(parents=True)
+            (tree / "core/.ryeos/manifest.yaml").write_text("name: core\n")
             first, report = self.run_audit(tree)
             second, _ = self.run_audit(tree)
             self.assertEqual(first.returncode, 0)
@@ -46,7 +46,7 @@ class BundleGenerationAuditTests(unittest.TestCase):
     def test_populated_mode_requires_declared_payloads(self):
         with tempfile.TemporaryDirectory() as directory:
             tree = Path(directory)
-            (tree / "core/.ai").mkdir(parents=True)
+            (tree / "core/.ryeos").mkdir(parents=True)
             result, report = self.run_audit(tree, "--require-populated")
             self.assertEqual(result.returncode, 1)
             self.assertTrue(any("missing populated executable" in item for item in report["violations"]))

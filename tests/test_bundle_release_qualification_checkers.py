@@ -15,7 +15,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKERS = ROOT / "bundles/bundle-release/.ai/tools/ryeos/bundle-release/lib"
+CHECKERS = ROOT / "bundles/bundle-release/.ryeos/tools/ryeos/bundle-release/lib"
 FIXED_ROOTS = {
     "portable": 'pathlib.Path("/ryeos/realizations/native-bundle")',
     "native": 'pathlib.Path("/ryeos/realizations/native-bundle")',
@@ -47,12 +47,12 @@ def run_checker(checker: str, tree: Path, parameters: dict | None = None) -> sub
 
 
 def signed_bundle(tree: Path, name: str, *, executable: bool = False, signed: bool = True) -> None:
-    (tree / ".ai").mkdir(parents=True)
+    (tree / ".ryeos").mkdir(parents=True)
     manifest = json.dumps({"name": name}, sort_keys=True, separators=(",", ":"))
     prefix = "# ryeos:signed:fixture\n" if signed else ""
-    (tree / ".ai/manifest.yaml").write_text(prefix + manifest + "\n")
+    (tree / ".ryeos/manifest.yaml").write_text(prefix + manifest + "\n")
     if executable:
-        binary = tree / ".ai/bin/fixture"
+        binary = tree / ".ryeos/bin/fixture"
         binary.parent.mkdir()
         binary.write_bytes(b"fixture")
         binary.chmod(0o755)
@@ -66,15 +66,15 @@ class ReleaseQualificationCheckerTests(unittest.TestCase):
             accepted = run_checker("core-seed", tree)
             self.assertEqual(accepted.returncode, 0, accepted.stderr)
             self.assertEqual(json.loads(accepted.stdout)["claims"], ["substrate_core_seed_checks_v1"])
-            (tree / ".ai/manifest.yaml").write_text('# ryeos:signed:fixture\n{"name":"web"}\n')
+            (tree / ".ryeos/manifest.yaml").write_text('# ryeos:signed:fixture\n{"name":"web"}\n')
             self.assertNotEqual(run_checker("core-seed", tree).returncode, 0)
-            (tree / ".ai/manifest.yaml").write_text('# ryeos:signed:fixture\n{ "name": "core" }\n')
+            (tree / ".ryeos/manifest.yaml").write_text('# ryeos:signed:fixture\n{ "name": "core" }\n')
             self.assertNotEqual(run_checker("core-seed", tree).returncode, 0)
 
     def test_substrate_receipt_varies_target_but_rejects_open_or_noncanonical_data(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             tree = Path(temporary) / "substrate"
-            receipt_path = tree / ".ai/substrate-release.json"
+            receipt_path = tree / ".ryeos/substrate-release.json"
             receipt_path.parent.mkdir(parents=True)
             receipt = {
                 "schema": "ryeos.substrate_build_receipt.v1",
@@ -152,7 +152,7 @@ class ReleaseQualificationCheckerTests(unittest.TestCase):
             native = Path(temporary) / "native"
             signed_bundle(native, "api")
             self.assertNotEqual(run_checker("native", native).returncode, 0)
-            binary = native / ".ai/bin/fixture"
+            binary = native / ".ryeos/bin/fixture"
             binary.parent.mkdir()
             binary.write_bytes(b"fixture")
             binary.chmod(0o644)

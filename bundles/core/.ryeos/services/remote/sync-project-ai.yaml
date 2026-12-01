@@ -1,0 +1,35 @@
+# ryeos:signed:2026-11-30T09:22:29Z:62b3aa7d520d7174b804eff44884f7cc650c1d890a61acf5ffce9946a0540cb4:oeHbnj1OsxAOFN1Mfy+i6MmhZKnjEfDVKafHmM5B7i2qO+hPK1vHADBc+9O+j9vfOTufVyEMK+ShxaOgTigyBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+endpoint: remote.sync-project-ai
+required_caps: ["ryeos.execute.service.remote/sync-project-ai"]
+schema:
+  remote: string?
+  project: string
+  expected_deployed_hash: string?
+description: "Sync managed project .ryeos content to a remote node and apply it"
+disclosure:
+  principal:
+    - "/remote"
+    - "/push/snapshot_hash"
+    - "/push/tree_hash"
+    - "/push/tree_entries"
+    - "/push/blobs_uploaded"
+    - "/push/blobs_skipped"
+    - "/expected_deployed_hash"
+    - "/apply/project_hash"
+    - "/apply/snapshot_hash"
+    - "/apply/previous_deployed_hash"
+    - "/apply/project_sync_scope"
+    - "/apply/tree_entries"
+    - "/apply/idempotent"
+    - "/apply/files_materialized"
+    - "/apply/surfaces_replaced"
+    - "/apply/surfaces_deleted"
+    - "/apply/schedules/declared"
+    - "/apply/schedules/created"
+    - "/apply/schedules/updated"
+    - "/apply/schedules/deleted"
+  free_text:
+    - "/local_project_path"
+    - "/remote_project_path"
+    - "/apply/project_path"
