@@ -16,7 +16,11 @@
 //! 3. `if_revision` equal to the answer's revision answers `not_modified`
 //!    until a new thread changes the answer;
 //! 4. a caller with no signature is refused before any row is read;
-//! 5. `project` narrows to a project named by identity and refuses a path.
+//! 5. `project` narrows to a project named by identity and refuses a path;
+//! 6. a thread of a kind whose signed profile declares `exact_id_only` is
+//!    left out unless the caller asks for it, and asking never widens what
+//!    the reader may read. The kind is planted here and is not a seat kind,
+//!    so the read names no kind.
 
 use ryeosd::test_support as common;
 
@@ -35,6 +39,41 @@ use serde_json::{Value, json};
 const BUNDLE: &str = "threadsfix";
 const TOOL_REF: &str = "tool:threadsfix/echo";
 const PROJECT_NAME: &str = "threads-list-project";
+const PROBE_REF: &str = "probe:threadsfix/echo";
+
+/// The core tool kind schema, the base of the planted probe kind.
+const TOOL_KIND_SCHEMA: &str =
+    include_str!("../../../../bundles/core/.ryeos/node/engine/kinds/tool/tool.kind-schema.yaml");
+
+/// A kind that behaves as a tool but is its own kind with its own thread
+/// profile, `probe_run`, which declares `listing: exact_id_only`.
+fn probe_kind_schema() -> String {
+    let mut body = TOOL_KIND_SCHEMA
+        .lines()
+        .filter(|line| !line.starts_with("# ryeos:signed:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    body.push('\n');
+    for (old, new) in [
+        (
+            "category: \"engine/kinds/tool\"",
+            "category: \"engine/kinds/probe\"",
+        ),
+        ("\n  directory: tools\n", "\n  directory: probe_items\n"),
+        (
+            "\n    name: tool_run\n",
+            "\n    name: probe_run\n    listing: exact_id_only\n",
+        ),
+    ] {
+        assert_eq!(
+            body.matches(old).count(),
+            1,
+            "the tool schema changed: {old}"
+        );
+        body = body.replacen(old, new, 1);
+    }
+    body
+}
 
 /// A direct subprocess tool that prints one line and exits: the cheapest
 /// launch that leaves a thread behind.
@@ -67,8 +106,34 @@ fn principal_of(key: &SigningKey) -> String {
 
 /// Register a bundle holding [`ECHO_TOOL`], so it can be launched with or
 /// without a project.
-fn plant_bundle(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
+fn plant_bundle(state_path: &Path, fixture: &FastFixture, probe: bool) -> anyhow::Result<()> {
     let root = state_path.join(".ryeos/bundles").join(BUNDLE);
+    if probe {
+        let kinds = root.join(".ryeos/node/engine/kinds/probe");
+        std::fs::create_dir_all(&kinds)?;
+        std::fs::write(
+            kinds.join("probe.kind-schema.yaml"),
+            lillux::signature::sign_content_at(
+                &probe_kind_schema(),
+                &fixture.publisher,
+                "#",
+                None,
+                FAST_FIXTURE_TIME,
+            ),
+        )?;
+        let item = root.join(format!(".ryeos/probe_items/{BUNDLE}/echo.yaml"));
+        std::fs::create_dir_all(item.parent().expect("probe parent"))?;
+        std::fs::write(
+            &item,
+            lillux::signature::sign_content_at(
+                ECHO_TOOL,
+                &fixture.publisher,
+                "#",
+                None,
+                FAST_FIXTURE_TIME,
+            ),
+        )?;
+    }
     let tool = root.join(format!(".ryeos/tools/{BUNDLE}/echo.yaml"));
     std::fs::create_dir_all(tool.parent().expect("tool parent"))?;
     std::fs::write(
@@ -122,11 +187,16 @@ struct World {
 }
 
 async fn start() -> World {
+    start_with(false).await
+}
+
+/// The node with the planted `exact_id_only` probe kind, when `probe`.
+async fn start_with(probe: bool) -> World {
     let (p2, q) = (second_key_of_p(), other_principal());
     let (p2_plant, q_plant) = (p2.clone(), q.clone());
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-            plant_bundle(state_path, fixture)?;
+            plant_bundle(state_path, fixture, probe)?;
             write_authorized_key_with_scopes(
                 state_path,
                 &p2_plant,
@@ -220,6 +290,23 @@ async fn launch_projectless(w: &World, key: &SigningKey) -> String {
         key,
         json!({
             "item_ref": TOOL_REF,
+            "ref_bindings": {},
+            "project_path": null,
+            "parameters": {},
+            "execution_policy": ExecutionPolicy::projectless(ExecutionResponse::Wait),
+        }),
+    )
+    .await;
+    thread_id_of(status, &body)
+}
+
+/// Launch [`PROBE_REF`] outside any project as `key`.
+async fn launch_probe(w: &World, key: &SigningKey) -> String {
+    let (status, body) = execute_as(
+        &w.h,
+        key,
+        json!({
+            "item_ref": PROBE_REF,
             "ref_bindings": {},
             "project_path": null,
             "parameters": {},
@@ -537,4 +624,43 @@ async fn a_project_named_by_identity_narrows_the_listing_and_a_path_is_refused()
     let (status, body) = list_as(&w, &w.q, json!({"project": w.identity, "limit": 200})).await;
     let q_ids = listed_ids(status, &body);
     assert!(!q_ids.contains(&project_thread), "{body:#}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_of_an_exact_id_only_kind_is_left_out_unless_asked_and_asking_widens_nothing() {
+    let w = start_with(true).await;
+    let ordinary = launch_projectless(&w, &w.p1).await;
+    let probe = launch_probe(&w, &w.p1).await;
+
+    // By default the kind is left out and the ordinary thread is listed.
+    let (status, body) = list_as(&w, &w.p1, json!({"limit": 200})).await;
+    let ids = listed_ids(status, &body);
+    assert!(ids.contains(&ordinary), "{body:#}");
+    assert!(!ids.contains(&probe), "left out by default: {body:#}");
+
+    // Asked for, the reader who may read it lists it.
+    let (status, body) = list_as(
+        &w,
+        &w.p1,
+        json!({"limit": 200, "include_exact_id_only": true}),
+    )
+    .await;
+    let ids = listed_ids(status, &body);
+    assert!(ids.contains(&ordinary), "{body:#}");
+    assert!(ids.contains(&probe), "listed when asked for: {body:#}");
+
+    // Asked for, a reader who may not read it still does not list it: another
+    // principal, and a second key of P's owner (the thread is projectless, so
+    // only its launcher reads it).
+    for key in [&w.q, &w.p2] {
+        let (status, body) = list_as(
+            &w,
+            key,
+            json!({"limit": 200, "include_exact_id_only": true}),
+        )
+        .await;
+        let ids = listed_ids(status, &body);
+        assert!(!ids.contains(&probe), "not widened: {body:#}");
+        assert!(!ids.contains(&ordinary), "not widened: {body:#}");
+    }
 }
