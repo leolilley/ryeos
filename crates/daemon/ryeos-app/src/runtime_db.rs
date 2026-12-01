@@ -3066,7 +3066,7 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // epoch-148 store is a predecessor and is reset without decoding:
 // `--schema-cut-from 148 --schema-cut-to 149`.
 //
-// Epoch 150: the project control directory is `.ryeos` (decision 65). Stored
+// Epoch 150: the project control directory is `.ryeos`. Stored
 // rows hold absolute paths under `<app_root>/.ryeos`, and the stored launch
 // authority (`ExecutionProjectAuthority`, embedded in the admitted launch
 // capsule, now schema 42, the thread snapshot, now schema 14, and the worker
