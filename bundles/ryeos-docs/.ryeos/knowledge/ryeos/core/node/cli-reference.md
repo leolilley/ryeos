@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T15:45:43Z:f065a46340a9856a9e7a8bbe46be77453c72bc0fdb80fbb07d6ec5a481c885b3:BKhKH7Zz+JvLZpE6apW5eXEcJBrwtt0nf93m9p4AkhtALRGW7+qAqwZDmWcEFCkoWwvSMv3cNCFYKgAFCPi3Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T17:53:11Z:f9213c61409faecaef604891c9e1586ea13446d4c00dce2757c501e108c4997d:tF8/Ckaa1jHso0krsgfd5Lw+CtZikcU3+witdJCl3bnsD73nU5NneZHsmcNqJA6eOUFRhHKqhQpALtPgrm7wCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -1266,6 +1266,31 @@ refusal codes.
   an unreferenced CAS object, so `ryeos maintenance gc` may collect it; take a
   fresh inventory then.
 - `ryeos verify <ref-or-.ryeos-path> [<ref-or-.ryeos-path>...]` — verify one or more items' signatures, trust, and path anchoring.
+- `ryeos ui consent <bundle> [--confirm <consent-digest> | --withdraw]` —
+  a program is a bundle whose UI is not signed by a publisher the node's
+  `ui_program_authority` policy lists; its views act through its own bundle's
+  services only after you consent to it on this node. With the bundle alone
+  the command prints what consenting means, as the node describes it: the
+  bundle and its verified publisher key, the manifest's runtime authority,
+  each of the bundle's services with the capabilities it needs, the services
+  its views read and act through, whether the publisher is a listed
+  first-party publisher, your consent state (`none`, `current` or `stale`
+  with its reason), the consent digest and the manifest digest.
+  `--confirm <consent-digest>` signs a consent record with this CLI's key and
+  stores it in your own space on the node. It signs only when the digest you
+  give equals the one the node describes at that moment; a program that
+  changed in between is refused as `program_consent_stale`, so run the
+  command again and confirm the digest it prints. The record binds the
+  bundle's publisher key, both digests and this node: a change to the
+  program's manifest or to what it asks for asks again, and the record is
+  good on this node only. The node accepts a record only from a request
+  signed by the key that signed it; a browser session can never give
+  consent. `--withdraw` deletes the record; the consent widget in the
+  program's own view offers the same withdrawal. An act through a program's
+  UI with no record is refused `program_act_without_consent`, and one whose
+  record no longer matches, or whose signing key no longer speaks for you, is
+  refused `program_consent_stale`. Each act is still judged on your own
+  granted capabilities.
 
 When the daemon refuses a buffered request with the typed
 `process_creation_busy` 503 (see [HTTP API](http-api.md)), the CLI prints

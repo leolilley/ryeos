@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T15:40:42Z:9ba288722c94db57d1d1677887cf13a99abb268a78b936218d7a08d938711d22:A2qRhk6FOI+Y/+Fj/wi1JEe7JDnvrwPyBXgabQX7HFSEpW90cV8OBBbmj0R/UjJ3wS9cZ+RP+uKZI+h5M+LYDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T17:53:11Z:3e430b51a406628e71b1b259536194e0fdf4f741879e91c0f5ba75cacfb180d7:eZNq5g4WF4ceH4MBfEfMH27Y1y4KvIgVkvSHVpjIgjc3osG2cocp/j5QkyLj549xsMiWqf8HDCPu51zxzojbAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:
@@ -647,6 +647,7 @@ policies:
       - target: service:records/kinds
         max_result_bytes: 16384
         max_items: 64
+      - target: service:ui/program/consent/describe
       - target: service:ui/ryeos-ui/config/get
       - target: service:ui/ryeos-ui/coverage/wording
       - target: service:ui/ryeos-ui/dimension/get

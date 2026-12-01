@@ -5,13 +5,15 @@
 //! this repository's signed bundles: the shipped ryeos-ui Surface opens at the
 //! node tier under the shipped policy, and once a new policy no longer lists
 //! its publisher, the next open of the same Surface compiles at the program
-//! tier, whose acting is refused until the visitor consents to the program.
+//! tier: it acts only through its own bundle's services, and each such act is
+//! judged against the visitor's consent at dispatch.
 
 use serde_json::Value;
 
 use ryeos_app::state::AppState;
 use ryeos_ui::compiled_binding::{
-    CompiledUiBinding, REFUSAL_PROGRAM_ACT_WITHOUT_CONSENT, REFUSAL_PROGRAM_SOURCE_OUTSIDE_CEILING,
+    CompiledUiBinding, REFUSAL_PROGRAM_ACT_OUTSIDE_OWN_BUNDLE,
+    REFUSAL_PROGRAM_SOURCE_OUTSIDE_CEILING,
 };
 use ryeos_ui::state::get_ui_state;
 use ryeos_ui::test_support::{
@@ -19,7 +21,8 @@ use ryeos_ui::test_support::{
 };
 
 /// A shipped Surface with an input route and a view that both reads its own
-/// bundle's service and carries an executing affordance.
+/// bundle's service and carries an executing affordance. The route and the
+/// affordance target services another bundle ships.
 const PROJECT_SURFACE: &str = "surface:ryeos/ui/project";
 const HISTORY_VIEW: &str = "view:ryeos/threads/history";
 
@@ -70,7 +73,7 @@ fn program_refusals(binding: &CompiledUiBinding) -> Vec<&str> {
         .iter()
         .map(|entry| entry.reason.as_str())
         .filter(|reason| {
-            reason.starts_with(REFUSAL_PROGRAM_ACT_WITHOUT_CONSENT)
+            reason.starts_with(REFUSAL_PROGRAM_ACT_OUTSIDE_OWN_BUNDLE)
                 || reason.starts_with(REFUSAL_PROGRAM_SOURCE_OUTSIDE_CEILING)
         })
         .collect()
@@ -139,18 +142,18 @@ async fn delisting_a_publisher_opens_its_ui_at_the_program_tier_on_the_next_open
     );
     assert!(
         program_tier.surface_route.is_none(),
-        "a program's input route is not bound"
+        "a program's input route to another bundle's service is not bound"
     );
     assert!(
         attenuation(&program_tier, "surface_route")
-            .is_some_and(|reason| reason.starts_with(REFUSAL_PROGRAM_ACT_WITHOUT_CONSENT)),
+            .is_some_and(|reason| reason.starts_with(REFUSAL_PROGRAM_ACT_OUTSIDE_OWN_BUNDLE)),
         "{:?}",
         program_tier.attenuated
     );
     let cancel = format!("affordance:{HISTORY_VIEW}:cancel");
     assert!(
         attenuation(&program_tier, &cancel)
-            .is_some_and(|reason| reason.starts_with(REFUSAL_PROGRAM_ACT_WITHOUT_CONSENT)),
+            .is_some_and(|reason| reason.starts_with(REFUSAL_PROGRAM_ACT_OUTSIDE_OWN_BUNDLE)),
         "{:?}",
         program_tier.attenuated
     );

@@ -39,6 +39,9 @@ struct BoundInvocation {
     /// Whether the bound entry is a source a project-authored item declared.
     /// Read from the retained compiled binding, never from the request.
     project_authored_source: bool,
+    /// The program bundle whose consent this act needs, from the retained
+    /// compiled binding.
+    requires_consent: Option<String>,
 }
 
 pub(crate) fn validate_prepared_operation_binding(
@@ -276,6 +279,14 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
             .map(|access| access.try_clone_directory())
             .transpose()?,
     )?;
+    // A program's own-bundle act is judged against the visitor's consent to
+    // the program as it is now. The program is read without the session's
+    // project, exactly as the consent describe and grant read it.
+    let consent_prepared = bound
+        .requires_consent
+        .as_ref()
+        .map(|_| prepare_item_ref(&invocation_ctx, &state, &state.config.app_root, None))
+        .transpose()?;
     let current = prepared
         .exec_ctx
         .engine
@@ -299,8 +310,26 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
                     .map(|_| project_path.as_path()),
                 prepared.project_content.as_ref(),
             )?;
-            super::ui_launch_mint::compile_target(generation, &prepared, &item_ref)
-                .map_err(ui_target_refusal_to_handler)
+            let target = super::ui_launch_mint::compile_target(generation, &prepared, &item_ref)
+                .map_err(ui_target_refusal_to_handler)?;
+            // The stored record is re-verified from disk on every act: its
+            // signer must be an active key of the session principal's owner,
+            // and the bundle's publisher, manifest digest and consent digest
+            // must equal the ones recomputed now. Consent only lifts the
+            // program gate; the call is still judged on the session's own
+            // granted capabilities.
+            if let (Some(bundle), Some(consent_prepared)) =
+                (bound.requires_consent.as_deref(), consent_prepared.as_ref())
+            {
+                crate::program_consent::require_current_consent(
+                    &state,
+                    generation,
+                    consent_prepared,
+                    &session.principal_id,
+                    bundle,
+                )?;
+            }
+            Ok(target)
         })?;
     if current != bound.target {
         return Err(binding_stale(
@@ -1199,6 +1228,7 @@ fn resolve_binding_request(
             }
             Ok(BoundInvocation {
                 project_authored_source: false,
+                requires_consent: surface_route.requires_consent.clone(),
                 target: surface_route.target.clone(),
                 params: Value::Object(params.clone()),
             })
@@ -1220,6 +1250,7 @@ fn resolve_binding_request(
                 })?;
             Ok(BoundInvocation {
                 project_authored_source: source.project_authored,
+                requires_consent: None,
                 target: source.target.clone(),
                 params: bind_source_parameters(source, params, markers)?,
             })
@@ -1246,6 +1277,7 @@ fn resolve_binding_request(
                 producer,
                 invoke,
                 target,
+                requires_consent,
             } = entry
             else {
                 return Err(HandlerError::BadRequest(
@@ -1338,6 +1370,7 @@ fn resolve_binding_request(
             let params = resolve_session_markers(&params, markers)?;
             Ok(BoundInvocation {
                 project_authored_source: false,
+                requires_consent: requires_consent.clone(),
                 target: target.clone(),
                 params,
             })

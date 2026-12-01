@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T15:40:42Z:62d095449bd5a6b9fa1bd33fa51d4bb9d42314e6bc44e686a9fe999edc75c5c7:TKBd2COoaAUvGgefEHreN6m5sX5bk9ggDK68b6Dba4uBdpGk4CbUzK82fVCJj3ruA/JS+r0dhaMecRWTvPduAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T17:53:11Z:6141022dbb742404e2e395ded55de68617890a56b29f9835a5e92898b7604e96:JXq5okHWpayOSZcUA0ND6frv6YdCLhyIcyJHvo2Y8LR+IZwxAe6F7EF9CyaYeaemAI2irwX3MBToTCimwAnfAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -622,6 +622,7 @@ policies:
       - target: service:records/kinds
         max_result_bytes: 16384
         max_items: 64
+      - target: service:ui/program/consent/describe
       - target: service:ui/ryeos-ui/config/get
       - target: service:ui/ryeos-ui/coverage/wording
       - target: service:ui/ryeos-ui/dimension/get

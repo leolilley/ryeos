@@ -1,0 +1,18 @@
+# ryeos:signed:2026-12-01T17:53:11Z:7fa2df5d2262a3da41972ee1aed82c7ae9349628041e37a8706082a1337b7180:hRBU0dN8hhSG33xUTEQUI/CAiZwHyzVTUzTEkCyVIRCWr/tXZqB5ADuF4sGw6KN1SAHSm4eiOl/ZVEKScxKPAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: consent/withdraw
+version: "1.0.0"
+description: >-
+  Withdraw a visitor's consent to a program by deleting its record. Through a
+  browser session it is reached only by the withdraw act the daemon binds on a
+  consent widget, for that widget's program.
+endpoint: ui.consent.withdraw
+record_thread: false
+availability: daemon_only
+schema:
+  bundle: string
+disclosure:
+  principal:
+    - /bundle
+    - /withdrawn
+    - /consent/state

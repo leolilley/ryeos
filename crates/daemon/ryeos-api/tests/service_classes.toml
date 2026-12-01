@@ -1086,6 +1086,16 @@ handler_fns = ["handle_list"]
 class = "operator_only"
 handler_fns = ["handle_show"]
 
+[services."ui/consent/grant"]
+class = "owner_filtered"
+handler_fns = ["handle_grant"]
+filter = ["require_signed_request("]
+
+[services."ui/consent/withdraw"]
+class = "owner_filtered"
+handler_fns = ["handle_withdraw"]
+filter = ["consent_principal("]
+
 [services."ui/invocations/dispatch"]
 class = "owner_filtered"
 handler_fns = ["handle"]
@@ -1099,6 +1109,11 @@ reason = "one-time browser sign-in link: keyless only under a valid launch token
 [services."ui/launch/mint"]
 class = "operator_only"
 handler_fns = ["handle"]
+
+[services."ui/program/consent/describe"]
+class = "owner_filtered"
+handler_fns = ["handle_describe"]
+filter = ["consent_principal("]
 
 [services."ui/projects/add"]
 class = "owner_filtered"

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T16:32:01Z:3b9bdc343d67a9d4ada78134b4390067ada373661481166bd78863039e2814a9:qkSBSBElSauXzJNSe9F7QwQzW5PC4wT95lXYm7q5FKqPnIhK7hH+oX5CzO+o1C0o09ph0+eqLVmfmJWGE1nNDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T17:53:11Z:a2b488c5185d9dfecf1c9e91a659a27f5ff20068cd611d5335509eadbddb0eb9:x+zBZZ7eTw5kKkSnjWt7DIhE4kpw+dRWtsVLixwaUZF3Vubbs6Kw1bAi9Ekgs/7o3l0Z7ORyyZSXa7BuQNdhBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/view"
 version: "1.3.0"
 # A project file may not take the ref of a view an installed bundle
@@ -79,11 +79,13 @@ composed_value_contract:
   root_type: mapping
   required:
     # The closed widget set: exactly the widgets every client renders. A view
-    # naming any other widget is refused when it loads.
+    # naming any other widget is refused when it loads. `consent` takes no
+    # authored fields: the daemon binds its read and its withdraw act to the
+    # view's own program, and drops anything the view authors for it.
     widget:
       type: single
       prim: string
-      enum: [field, sections, text, timeline, rows, table, key_value, document]
+      enum: [field, sections, text, timeline, rows, table, key_value, document, consent]
   optional:
     local_projection:
       type: single

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T15:40:42Z:c24827f3826a198c10bc2d5aa5a4d9dd3d1c2ab9487d93999d9b98cc97bf29fa:wWSXkWtJz2737lG7lBejEmXa0l7jL/ZFbv71Pe1KT86ZmZuQ+rirhBySF6vv60O6Hukd9zoKfLhuqvhfew6TCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T17:53:11Z:5a0ae58620f869311fc3162d3dceb977affc3cdd1708e23c0026366cf4459059:bx3Ja2j4HTaZDjWMPqwhZU29r8Bm2AzWhBe2yy+mbSaAh6xxcykpmgCZysZDpef7i0/6W2MhqzkzglLAv8mUCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -625,6 +625,7 @@ policies:
       - target: service:records/kinds
         max_result_bytes: 16384
         max_items: 64
+      - target: service:ui/program/consent/describe
       - target: service:ui/ryeos-ui/config/get
       - target: service:ui/ryeos-ui/coverage/wording
       - target: service:ui/ryeos-ui/dimension/get

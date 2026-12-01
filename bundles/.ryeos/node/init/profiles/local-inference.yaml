@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T15:40:42Z:d62c73643397de9c07ff5291ece712b6ea312bb5b34264e2cc1d8a57bbd4fbb9:rjhatXoCg7+PbUtUrtj7REbnSD4FOYAthMVU7z7VCxo/9mxp6yWSDRBUA+4MVyA61gxHJKN7zw7WhRAZNPdZAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T17:53:11Z:e783e0fff14c2d1a543dc41f8f429a028c4ee100757e905f2db114491641da3c:eFBe+LCqz0/R4FcadE0EGMA/csY+7MblzZaOGSjYwnhQ8z+1T+9hysrH2BN4olbOXGLvm+K9KLv7q00MUIcaDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -674,6 +674,7 @@ policies:
       - target: service:records/kinds
         max_result_bytes: 16384
         max_items: 64
+      - target: service:ui/program/consent/describe
       - target: service:ui/ryeos-ui/config/get
       - target: service:ui/ryeos-ui/coverage/wording
       - target: service:ui/ryeos-ui/dimension/get

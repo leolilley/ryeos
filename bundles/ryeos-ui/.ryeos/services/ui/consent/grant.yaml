@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-01T17:53:11Z:9d20b11bc53d78b41c8018a4d3e68b1a146c6f7adcb8cb94f71211c2e6c3225f:qMtfiPWX89LKWjf8jqVnWCOn5LTUVTJA+spd2kuBm3paxRndDCD05Jjs008grmoB1eMVqhjXVs74wvnCFHFRDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: consent/grant
+version: "1.0.0"
+description: >-
+  Store a visitor's consent to a program. Accepted only from a request signed
+  by the key that signed the consent record, never from a browser session; the
+  record is verified afresh and both of its digests are recomputed first.
+endpoint: ui.consent.grant
+record_thread: false
+availability: daemon_only
+schema:
+  record: object
+disclosure:
+  principal:
+    - /bundle
+    - /consent_digest
+    - /manifest_digest
+    - /consent/state

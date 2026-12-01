@@ -5,12 +5,14 @@
 //! wasm-bindgen, or any platform-specific I/O.
 
 pub mod art;
+pub mod bundle_name;
 pub mod diagnostic;
 pub mod effective_surface;
 pub mod ids;
 pub mod layout;
 pub mod layout_table;
 pub mod presentation;
+pub mod program_consent;
 pub mod surface;
 pub mod text_surface;
 pub mod theme;

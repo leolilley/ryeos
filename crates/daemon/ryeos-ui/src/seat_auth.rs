@@ -533,6 +533,8 @@ mod tests {
                     attenuated: Vec::new(),
                     art: Default::default(),
                     project_source_ceiling_digest: String::new(),
+                    node_ui_publishers: Default::default(),
+                    consent_widgets: Default::default(),
                 },
             }),
             presentation:

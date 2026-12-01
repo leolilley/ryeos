@@ -11,6 +11,11 @@
 //!   cross-document messaging APIs in [`BANNED_JS`], except the reviewed
 //!   occurrences in [`JS_EXCEPTIONS`].
 //!
+//! * The one command a person copies out of a view (the consent command) is
+//!   built at exactly one site, [`COPY_COMMAND_SITES`], and only from a
+//!   bundle name the shared bundle-name rule admits and the daemon's hex
+//!   digest. It is drawn as plain text; nothing writes it to a clipboard.
+//!
 //! A new occurrence of any of these fails here and needs review.
 
 use std::fs;
@@ -196,6 +201,55 @@ fn rust_writes_the_page_location_only_at_the_guarded_sites() {
         .find("open_with_url")
         .expect("OpenUrl opens the URL");
     assert!(guard < open, "OpenUrl checks the scheme before it opens");
+}
+
+/// The sites that build a command a person copies into a terminal: file,
+/// token, and how many times it may appear there.
+const COPY_COMMAND_SITES: [(&str, &str, usize); 1] = [
+    // The consent command: fixed words, then a name the shared bundle-name
+    // rule admits, then the daemon's hex digest.
+    ("base/src/ui/view_model.rs", "\"ryeos ui consent ", 1),
+];
+
+#[test]
+fn a_copied_command_is_built_only_at_its_guarded_site_from_checked_values() {
+    let sources = client_rust_sources();
+    for (path, text) in &sources {
+        for (site, token, _) in COPY_COMMAND_SITES {
+            if path != site {
+                assert!(
+                    !text.contains(token),
+                    "{path}: `{token}` builds a copied command outside {site}"
+                );
+            }
+        }
+    }
+    for (site, token, count) in COPY_COMMAND_SITES {
+        let (_, text) = sources
+            .iter()
+            .find(|(path, _)| path == site)
+            .unwrap_or_else(|| panic!("{site} is scanned"));
+        assert_eq!(
+            text.matches(token).count(),
+            count,
+            "{site}: `{token}` appears a reviewed number of times"
+        );
+    }
+    let (_, view_model) = sources
+        .iter()
+        .find(|(path, _)| path == "base/src/ui/view_model.rs")
+        .expect("the view model is scanned");
+    let builder = view_model
+        .find("pub fn consent_command(")
+        .expect("the consent command has one builder");
+    let body = &view_model[builder..];
+    let checked = body
+        .find("crate::bundle_name::validate_bundle_name(bundle)")
+        .expect("the builder checks the bundle name with the shared rule");
+    let built = body
+        .find("{CONSENT_COMMAND_PREFIX}{bundle} --confirm {consent_digest}")
+        .expect("the builder writes only the name and the digest");
+    assert!(checked < built, "the name is checked before it is written");
 }
 
 /// JavaScript APIs that interpret markup or script, or open a channel to

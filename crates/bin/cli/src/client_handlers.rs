@@ -263,6 +263,114 @@ pub(crate) async fn remote_delegate(
     .await
 }
 
+/// `ryeos ui consent <bundle>`: print what the node says consenting to a
+/// program means, with both digests. `--confirm <consent digest>` signs a
+/// consent record with this CLI's key and hands it to the node, but only when
+/// the digest equals the one the node describes at that moment; `--withdraw`
+/// deletes the record. The key never leaves this process.
+pub(crate) async fn ui_consent(app_root: &Path, parameters: &Value) -> Result<Value, CliError> {
+    let bundle = parameters
+        .get("bundle")
+        .and_then(Value::as_str)
+        .ok_or_else(|| local("name the program's bundle: ryeos ui consent <bundle>"))?
+        .to_owned();
+    ryeos_client_base::bundle_name::validate_bundle_name(&bundle).map_err(local_error)?;
+    let confirm = match parameters.get("confirm") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(digest)) => Some(digest.clone()),
+        Some(_) => return Err(local("--confirm takes the consent digest the node printed")),
+    };
+    let withdraw = parameters
+        .get("withdraw")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if withdraw && confirm.is_some() {
+        return Err(local("--confirm and --withdraw cannot be given together"));
+    }
+
+    crate::daemon_preflight::lifecycle_preflight(app_root).await?;
+    let signer = crate::transport::signing::Signer::resolve(app_root)?;
+    let call = |item_ref: &str, parameters: Value| {
+        json!({
+            "item_ref": item_ref,
+            "ref_bindings": {},
+            "product_selections": [],
+            "parameters": parameters,
+        })
+    };
+    if withdraw {
+        return execute_service(
+            app_root,
+            &signer,
+            call("service:ui/consent/withdraw", json!({ "bundle": bundle })),
+        )
+        .await;
+    }
+    let described = execute_service(
+        app_root,
+        &signer,
+        call(
+            "service:ui/program/consent/describe",
+            json!({ "bundle": bundle }),
+        ),
+    )
+    .await?;
+    let Some(confirm) = confirm else {
+        return Ok(described);
+    };
+    let field = |value: Option<&Value>, name: &str| {
+        value
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| local(format!("the node's consent description omits {name}")))
+    };
+    let consent_digest = field(described.get("consent_digest"), "consent_digest")?;
+    // Sign only what the node describes now: a program that changed between
+    // the description the visitor read and this confirmation asks again.
+    if confirm != consent_digest {
+        return Err(local(format!(
+            "program_consent_stale: the node now describes program `{bundle}` with consent digest \
+             {consent_digest}, not {confirm}; run `ryeos ui consent {bundle}` again, review it, \
+             and confirm the digest it prints"
+        )));
+    }
+    let document = described.get("document");
+    if document
+        .and_then(|document| document.get("bundle"))
+        .and_then(Value::as_str)
+        != Some(bundle.as_str())
+    {
+        return Err(local(
+            "the node described another bundle than the one named",
+        ));
+    }
+    let body = ryeos_client_base::program_consent::ProgramConsentBody {
+        schema: ryeos_client_base::program_consent::PROGRAM_CONSENT_RECORD_SCHEMA.to_owned(),
+        bundle: bundle.clone(),
+        publisher_fingerprint: field(
+            document.and_then(|document| document.get("publisher_fingerprint")),
+            "the publisher fingerprint",
+        )?,
+        manifest_digest: field(described.get("manifest_digest"), "manifest_digest")?,
+        consent_digest,
+        signer: format!("fp:{}", signer.fingerprint),
+        node: field(described.get("node"), "the node key")?,
+    };
+    if let Some(reason) = body.shape_error() {
+        return Err(local(format!(
+            "the node's consent description is malformed: {reason}"
+        )));
+    }
+    let signature = signer.sign_bytes_base64(&body.signing_bytes().map_err(local_error)?);
+    let record = ryeos_client_base::program_consent::SignedProgramConsent { body, signature };
+    execute_service(
+        app_root,
+        &signer,
+        call("service:ui/consent/grant", json!({ "record": record })),
+    )
+    .await
+}
+
 /// A flag that may be given once or repeated, as a list of text.
 fn text_list(value: Option<&Value>, flag: &str) -> Result<Vec<String>, CliError> {
     match value {

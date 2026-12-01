@@ -13,6 +13,7 @@ pub mod handlers;
 pub mod invokers;
 pub mod item_hints;
 mod phase_timing;
+pub mod program_consent;
 pub mod seat_auth;
 mod seat_project;
 pub mod seat_read_policy;

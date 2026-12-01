@@ -88,6 +88,10 @@ pub struct CompiledUiRoute {
     pub target: CompiledUiTarget,
     pub parameters: Value,
     pub bindings: CompiledUiRouteBindings,
+    /// The program bundle whose consent every act through this route needs,
+    /// judged at dispatch. `None` for a route with node authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires_consent: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +113,11 @@ pub enum CompiledUiAffordance {
         producer: CompiledUiProducer,
         invoke: Value,
         target: CompiledUiTarget,
+        /// The program bundle whose consent every act through this
+        /// affordance needs, judged at dispatch. `None` for an affordance
+        /// with node authority.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        requires_consent: Option<String>,
     },
 }
 
@@ -174,6 +183,11 @@ pub struct CompiledUiBinding {
     /// whose signer was then active.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub node_ui_publishers: BTreeSet<String>,
+    /// The consent widgets this binding draws: the view coordinate of each,
+    /// and the program bundle the daemon fixed it to. The bundle is never
+    /// authored.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub consent_widgets: BTreeMap<String, String>,
 }
 
 /// Digest of a project-authoring source list, independent of its order.
@@ -261,9 +275,17 @@ pub const REFUSAL_PROJECT_SURFACE_ROUTE: &str = "project_authored_surface_route"
 /// A program-tier owner binding a source that is neither its own bundle's
 /// service nor on the node's program read list.
 pub const REFUSAL_PROGRAM_SOURCE_OUTSIDE_CEILING: &str = "program_source_outside_ceiling";
-/// A program-tier owner's executing affordance or route, before the visitor
-/// has consented to that program on this node.
+/// An act through a program's own-bundle affordance or route, with no
+/// consent record for that program on this node. Judged at dispatch.
 pub const REFUSAL_PROGRAM_ACT_WITHOUT_CONSENT: &str = "program_act_without_consent";
+/// A program-tier owner's executing affordance or route whose target is not a
+/// service of the program's own bundle. Consent never lifts it.
+pub const REFUSAL_PROGRAM_ACT_OUTSIDE_OWN_BUNDLE: &str = "program_act_outside_own_bundle";
+/// A consent widget in a view that is not a program's, or whose program has
+/// no own bundle.
+pub const REFUSAL_CONSENT_WIDGET_WITHOUT_PROGRAM: &str = "consent_widget_without_program";
+/// A field authored on a consent widget, which takes none.
+pub const REFUSAL_CONSENT_WIDGET_AUTHORED_FIELD: &str = "consent_widget_authored_field";
 /// A `select_view_set` affordance naming a view set that is not one of the
 /// Surface's sets from the affordance's own bundle.
 pub const REFUSAL_VIEW_SET_TARGET_NOT_OWN: &str = "view_set_target_not_own";
@@ -421,6 +443,27 @@ impl OwnerGrant<'_> {
         self.program_bundle
             .as_deref()
             .is_some_and(|bundle| root_bundle(&target.identity) == Some(bundle))
+    }
+
+    /// The bundle whose consent an act of this owner needs: the program's
+    /// own bundle for a program-tier owner, nothing otherwise.
+    fn consent_bundle(&self) -> Option<String> {
+        (self.authority == Authority::Program)
+            .then(|| self.program_bundle.clone())
+            .flatten()
+    }
+
+    /// Why a resolved target is not admitted for an act, or `None`. A
+    /// program acts only through its own bundle's services; such an act then
+    /// passes the same lane, capability and read checks as any other.
+    fn act_refusal(&self, target: &CompiledUiTarget) -> Option<String> {
+        if self.authority == Authority::Program && !self.is_program_bundle_service(target) {
+            return Some(format!(
+                "{REFUSAL_PROGRAM_ACT_OUTSIDE_OWN_BUNDLE}: a program acts only through its own bundle's services; `{}` is not one",
+                target.identity.canonical_ref
+            ));
+        }
+        self.execution_refusal(target)
     }
 
     /// Why a resolved read target is not admitted as a source, or `None`.
@@ -604,6 +647,7 @@ impl SessionCompiledUiBinding {
 
         let mut sources = BTreeMap::new();
         let mut affordances = BTreeMap::new();
+        let mut consent_widgets = BTreeMap::new();
         let mut art = BTreeMap::new();
         if surface_authority == Authority::Node {
             compile_art(
@@ -659,6 +703,23 @@ impl SessionCompiledUiBinding {
                     .flatten(),
                 identity,
             );
+            if view.get("widget").and_then(Value::as_str)
+                == Some(crate::program_consent::CONSENT_WIDGET)
+            {
+                compile_consent_widget(
+                    &coordinate_view_ref,
+                    view,
+                    &view_grant,
+                    &mut resolve_target,
+                    &mut ConsentWidgetOut {
+                        sources: &mut sources,
+                        affordances: &mut affordances,
+                        consent_widgets: &mut consent_widgets,
+                        attenuated: &mut attenuated,
+                    },
+                );
+                continue;
+            }
             if view_grant.authority == Authority::Node {
                 compile_art(
                     view.get("picture"),
@@ -800,6 +861,7 @@ impl SessionCompiledUiBinding {
         let binding = CompiledUiBinding {
             project_source_ceiling_digest,
             node_ui_publishers: context.node_ui_publishers.clone(),
+            consent_widgets,
             contract_revision: context.contract_revision.to_string(),
             principal_id: context.principal_id.to_string(),
             signer_project: context.signer_project.clone(),
@@ -905,6 +967,11 @@ impl SessionCompiledUiBinding {
                         .under(Authority::of(&self.binding.surface, publishers))
                         == Authority::Node
                 });
+                if fields.get("widget").and_then(Value::as_str)
+                    == Some(crate::program_consent::CONSENT_WIDGET)
+                {
+                    present_consent_widget(fields, self.binding.consent_widgets.get(view_ref));
+                }
                 if node_view {
                     drop_unlisted_art(fields, "picture", &self.binding.art);
                 } else {
@@ -1181,16 +1248,10 @@ fn compile_surface_route(
     };
     let coordinate = "surface_route".to_string();
     match grant.authority {
-        Authority::Node => {}
-        Authority::Program => {
-            attenuated.push(AttenuatedUiBinding {
-                coordinate,
-                reason: format!(
-                    "{REFUSAL_PROGRAM_ACT_WITHOUT_CONSENT}: a program's input route acts, and acting needs the visitor's consent to the program"
-                ),
-            });
-            return None;
-        }
+        // A program's route compiles like a node route when its target is a
+        // service of the program's own bundle, tagged so that each act
+        // through it is judged against the visitor's consent at dispatch.
+        Authority::Node | Authority::Program => {}
         Authority::Project => {
             attenuated.push(AttenuatedUiBinding {
                 coordinate,
@@ -1209,7 +1270,7 @@ fn compile_surface_route(
         }
     }
     match resolve_target(item_ref) {
-        Ok(target) if grant.execution_refusal(&target).is_none() => {
+        Ok(target) if grant.act_refusal(&target).is_none() => {
             let parameters = route
                 .get("params")
                 .cloned()
@@ -1225,13 +1286,14 @@ fn compile_surface_route(
                 target,
                 parameters,
                 bindings,
+                requires_consent: grant.consent_bundle(),
             })
         }
         Ok(target) => {
             attenuated.push(AttenuatedUiBinding {
                 coordinate,
                 reason: grant
-                    .execution_refusal(&target)
+                    .act_refusal(&target)
                     .unwrap_or_else(|| "surface route is not admitted".to_string()),
             });
             None
@@ -1435,16 +1497,10 @@ fn compile_affordances(
             // Its executing affordance is refused by name before the target
             // is resolved, whatever the target is, and the rest of the item
             // still compiles, as for any other entry outside its grant.
-            // A program acts only through its own bundle's services, and only
-            // after the visitor consents to it on this node.
-            Some("rye") if grant.authority == Authority::Program => {
-                attenuated.push(AttenuatedUiBinding {
-                    coordinate,
-                    reason: format!(
-                        "{REFUSAL_PROGRAM_ACT_WITHOUT_CONSENT}: a program's executing affordance needs the visitor's consent to the program"
-                    ),
-                });
-            }
+            // A program acts only through its own bundle's services; such an
+            // affordance compiles tagged with the program's bundle, and each
+            // act through it is judged against the visitor's consent at
+            // dispatch.
             Some("rye") if grant.authority == Authority::Project => {
                 attenuated.push(AttenuatedUiBinding {
                     coordinate,
@@ -1462,22 +1518,20 @@ fn compile_affordances(
                     continue;
                 };
                 match resolve_target(target_ref) {
-                    Ok(target) if grant.execution_refusal(&target).is_none() => {
-                        out.entry(view_ref.to_string()).or_default().insert(
-                            id.to_string(),
-                            CompiledUiAffordance::Execution {
-                                producer,
-                                invoke: invoke.clone(),
-                                target,
-                            },
-                        );
-                    }
-                    Ok(target) => attenuated.push(AttenuatedUiBinding {
-                        coordinate,
-                        reason: grant
-                            .execution_refusal(&target)
-                            .unwrap_or_else(|| "affordance is not admitted".to_string()),
-                    }),
+                    Ok(target) => match grant.act_refusal(&target) {
+                        None => {
+                            out.entry(view_ref.to_string()).or_default().insert(
+                                id.to_string(),
+                                CompiledUiAffordance::Execution {
+                                    producer,
+                                    invoke: invoke.clone(),
+                                    target,
+                                    requires_consent: grant.consent_bundle(),
+                                },
+                            );
+                        }
+                        Some(reason) => attenuated.push(AttenuatedUiBinding { coordinate, reason }),
+                    },
                     Err(error) => attenuated.push(AttenuatedUiBinding {
                         coordinate,
                         reason: target_failure_reason(&error),
@@ -1491,6 +1545,163 @@ fn compile_affordances(
         }
     }
     Ok(())
+}
+
+/// The fields a consent widget may not author. Its data and its one act are
+/// bound by the daemon.
+const CONSENT_WIDGET_UNAUTHORED_FIELDS: [&str; 7] = [
+    "sources",
+    "affordances",
+    "input",
+    "body",
+    "picture",
+    "facet",
+    "selection",
+];
+
+/// Where a consent widget's compile writes.
+struct ConsentWidgetOut<'a> {
+    sources: &'a mut BTreeMap<String, BTreeMap<String, CompiledUiSource>>,
+    affordances: &'a mut BTreeMap<String, BTreeMap<String, CompiledUiAffordance>>,
+    consent_widgets: &'a mut BTreeMap<String, String>,
+    attenuated: &'a mut Vec<AttenuatedUiBinding>,
+}
+
+/// The withdraw affordance the daemon binds on a consent widget, with the
+/// program bundle fixed in its arguments.
+pub fn consent_withdraw_affordance(bundle: &str) -> Value {
+    serde_json::json!({
+        "id": crate::program_consent::WITHDRAW_AFFORDANCE_ID,
+        "label": "Withdraw consent",
+        "invoke": {
+            "plane": "rye",
+            "ref": crate::program_consent::WITHDRAW_SERVICE_REF,
+            "args": {"bundle": bundle},
+        },
+    })
+}
+
+/// Bind a consent widget to the daemon's describe read and withdraw act for
+/// the owner's program bundle. The widget takes no authored fields: each one
+/// it carries is recorded and left out. The bundle is the one the daemon
+/// judged the owner's program to be, never one the view names. A consent
+/// widget outside a program's view, or in a program view with no own
+/// bundle, binds nothing.
+fn compile_consent_widget(
+    view_ref: &str,
+    view: &serde_json::Map<String, Value>,
+    grant: &OwnerGrant<'_>,
+    resolve_target: &mut impl FnMut(&str) -> Result<CompiledUiTarget>,
+    out: &mut ConsentWidgetOut<'_>,
+) {
+    use crate::program_consent::{
+        CONSENT_SOURCE_CHANNEL, DESCRIBE_SERVICE_REF, WITHDRAW_AFFORDANCE_ID, WITHDRAW_SERVICE_REF,
+    };
+    for field in CONSENT_WIDGET_UNAUTHORED_FIELDS {
+        if view.contains_key(field) {
+            out.attenuated.push(AttenuatedUiBinding {
+                coordinate: format!("{view_ref}/{field}"),
+                reason: format!(
+                    "{REFUSAL_CONSENT_WIDGET_AUTHORED_FIELD}: a consent widget takes no authored `{field}`"
+                ),
+            });
+        }
+    }
+    let Some(bundle) = grant.consent_bundle() else {
+        out.attenuated.push(AttenuatedUiBinding {
+            coordinate: format!("{view_ref}/consent"),
+            reason: format!(
+                "{REFUSAL_CONSENT_WIDGET_WITHOUT_PROGRAM}: a consent widget is drawn only in a program's view, for the program's own bundle"
+            ),
+        });
+        return;
+    };
+    let source_coordinate = format!("source:{view_ref}:{CONSENT_SOURCE_CHANNEL}");
+    let describe = match resolve_target(DESCRIBE_SERVICE_REF) {
+        Ok(target) => target,
+        Err(error) => {
+            out.attenuated.push(AttenuatedUiBinding {
+                coordinate: source_coordinate,
+                reason: target_failure_reason(&error),
+            });
+            return;
+        }
+    };
+    let refusal = if !describe.source_safe {
+        Some("source target is not declared read-only".to_string())
+    } else if !caller_has_all(grant.caller_scopes, &describe.required_caps) {
+        Some("caller lacks target capabilities".to_string())
+    } else {
+        grant.seat_read_refusal(&describe)
+    };
+    if let Some(reason) = refusal {
+        out.attenuated.push(AttenuatedUiBinding {
+            coordinate: source_coordinate,
+            reason,
+        });
+        return;
+    }
+    out.sources.entry(view_ref.to_string()).or_default().insert(
+        CONSENT_SOURCE_CHANNEL.to_string(),
+        CompiledUiSource {
+            target: describe,
+            parameters: serde_json::json!({"bundle": bundle}),
+            dynamic_parameters: Vec::new(),
+            activation: Default::default(),
+            requires_project: false,
+            project_authored: false,
+        },
+    );
+    let withdraw_coordinate = format!("affordance:{view_ref}:{WITHDRAW_AFFORDANCE_ID}");
+    match resolve_target(WITHDRAW_SERVICE_REF) {
+        Ok(target) if caller_has_all(grant.caller_scopes, &target.required_caps) => {
+            let invoke = consent_withdraw_affordance(&bundle)["invoke"].clone();
+            out.affordances
+                .entry(view_ref.to_string())
+                .or_default()
+                .insert(
+                    WITHDRAW_AFFORDANCE_ID.to_string(),
+                    CompiledUiAffordance::Execution {
+                        producer: CompiledUiProducer::Selection,
+                        invoke,
+                        target,
+                        // Withdrawal only narrows, so it needs no consent.
+                        requires_consent: None,
+                    },
+                );
+        }
+        Ok(_) => out.attenuated.push(AttenuatedUiBinding {
+            coordinate: withdraw_coordinate,
+            reason: "caller lacks target capabilities".to_string(),
+        }),
+        Err(error) => out.attenuated.push(AttenuatedUiBinding {
+            coordinate: withdraw_coordinate,
+            reason: target_failure_reason(&error),
+        }),
+    }
+    out.consent_widgets.insert(view_ref.to_string(), bundle);
+}
+
+/// Give a consent widget's presentation exactly the read and act the daemon
+/// bound, and nothing it authored. A widget the daemon bound nothing for
+/// keeps neither.
+fn present_consent_widget(fields: &mut serde_json::Map<String, Value>, bundle: Option<&String>) {
+    use crate::program_consent::{CONSENT_SOURCE_CHANNEL, DESCRIBE_SERVICE_REF};
+    for field in CONSENT_WIDGET_UNAUTHORED_FIELDS {
+        fields.remove(field);
+    }
+    if let Some(bundle) = bundle {
+        fields.insert(
+            "sources".to_string(),
+            serde_json::json!({
+                CONSENT_SOURCE_CHANNEL: {"ref": DESCRIBE_SERVICE_REF, "params": {"bundle": bundle}},
+            }),
+        );
+        fields.insert(
+            "affordances".to_string(),
+            Value::Array(vec![consent_withdraw_affordance(bundle)]),
+        );
+    }
 }
 
 fn caller_has_all(caller_scopes: &[String], required: &[String]) -> bool {
@@ -1992,12 +2203,20 @@ mod tests {
         for channel in ["default", "listed", "foreign"] {
             assert!(sources.contains_key(channel), "node tier keeps {channel}");
         }
-        assert!(compiled.binding.affordances[SCENE].contains_key("act"));
+        // A first-party act needs no consent.
+        assert!(matches!(
+            compiled.binding.affordances[SCENE].get("act"),
+            Some(CompiledUiAffordance::Execution {
+                requires_consent: None,
+                ..
+            })
+        ));
     }
 
     /// The view compiled at the program tier of bundle `prog`: its own and
     /// the listed read are retained, another bundle's read is refused by
-    /// name, and acting is refused until consent.
+    /// name, and its act through its own bundle's service compiles tagged
+    /// with the program's bundle, so dispatch judges it against consent.
     fn assert_program_tier(compiled: &SessionCompiledUiBinding) {
         let sources = &compiled.binding.sources[SCENE];
         assert!(sources.contains_key("default"), "own bundle's read");
@@ -2010,18 +2229,16 @@ mod tests {
             compiled.binding.attenuated
         );
         assert!(
-            !compiled
-                .binding
-                .affordances
-                .get(SCENE)
-                .is_some_and(|items| items.contains_key("act"))
-        );
-        assert!(
-            reason_for(compiled, &format!("affordance:{SCENE}:act"))
-                .is_some_and(|reason| reason.starts_with(REFUSAL_PROGRAM_ACT_WITHOUT_CONSENT)),
-            "{:?}",
+            matches!(
+                compiled.binding.affordances.get(SCENE).and_then(|items| items.get("act")),
+                Some(CompiledUiAffordance::Execution { requires_consent: Some(bundle), .. })
+                    if bundle == "prog"
+            ),
+            "{:?} {:?}",
+            compiled.binding.affordances,
             compiled.binding.attenuated
         );
+        assert!(reason_for(compiled, &format!("affordance:{SCENE}:act")).is_none());
     }
 
     fn node_surface() -> EffectiveUiItemIdentity {
@@ -2092,6 +2309,246 @@ mod tests {
         assert!(sources.contains_key("listed"), "program read list only");
         assert!(!sources.contains_key("default"));
         assert!(!sources.contains_key("foreign"));
+        // With no own bundle it acts through nothing, consent or not.
+        assert!(
+            reason_for(&compiled, &format!("affordance:{SCENE}:act"))
+                .is_some_and(|reason| reason.starts_with(REFUSAL_PROGRAM_ACT_OUTSIDE_OWN_BUNDLE)),
+            "{:?}",
+            compiled.binding.attenuated
+        );
+    }
+
+    /// Compile one program view (bundle `prog`, unlisted publisher) under a
+    /// first-party Surface, with `view` as its authored body. Every
+    /// `service:prog/*` target ships in `prog`, every other in `ryeos-ui`;
+    /// the consent describe read is read-only, as is any `/read` target.
+    fn compile_program_view(view: Value) -> SessionCompiledUiBinding {
+        static READS: std::sync::LazyLock<ReadDisclosurePolicy> = std::sync::LazyLock::new(|| {
+            serde_json::from_value(serde_json::json!({
+                "schema": 1,
+                "reads": [
+                    {"target": "service:prog/read"},
+                    {"target": crate::program_consent::DESCRIBE_SERVICE_REF}
+                ]
+            }))
+            .expect("consent seat reads")
+        });
+        let body = serde_json::json!({
+            "capabilities": {
+                "sources": ["ryeos.execute.service.*"],
+                "affordances": ["ryeos.execute.service.*"]
+            },
+            "views": {SCENE: view},
+            "input": {"route": {
+                "invoke": {"ref": "service:prog/write"},
+                "bindings": {"input_parameter": "input"},
+                "params": {}
+            }}
+        });
+        SessionCompiledUiBinding::compile(
+            BindingCompileContext {
+                contract_revision: "test.v1",
+                principal_id: "principal:test",
+                signer_project: &ryeos_engine::trust::NO_PROJECT,
+                caller_scopes: &[],
+                project_root: Some("/project"),
+                node_policy_generation_digest: "policy:test",
+                project_source_ceiling: &[],
+                seat_reads: &READS,
+                node_ui_publishers: &listed(),
+                program_source_ceiling: &[],
+                identities: EmbeddedSurfaceIdentity {
+                    request_engine_generation_identity: "engine:test".into(),
+                    surface: with_origins("surface:prog/root", 'a', vec![member("prog", UNLISTED)]),
+                    views: BTreeMap::from([(
+                        SCENE.into(),
+                        EmbeddedViewIdentity::Resolved {
+                            identity: with_origins(SCENE, 'b', vec![member("prog", UNLISTED)]),
+                        },
+                    )]),
+                    view_sets: BTreeMap::new(),
+                    view_set_ids: BTreeMap::new(),
+                },
+            },
+            &body,
+            |item_ref| {
+                let bundle = if item_ref.starts_with("service:prog/") {
+                    "prog"
+                } else {
+                    "ryeos-ui"
+                };
+                let mut parameter_schema = BTreeMap::new();
+                parameter_schema.insert("input".to_string(), "string".to_string());
+                Ok(CompiledUiTarget {
+                    identity: with_origins(item_ref, 'e', vec![member(bundle, LISTED)]),
+                    required_caps: Vec::new(),
+                    source_safe: item_ref.ends_with("/read")
+                        || item_ref == crate::program_consent::DESCRIBE_SERVICE_REF,
+                    dispatch_class: CompiledUiDispatchClass::Verified,
+                    result_effect: None,
+                    parameter_schema,
+                })
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_programs_own_route_compiles_tagged_for_consent() {
+        let compiled = compile_program_view(serde_json::json!({"widget": "rows"}));
+        let route = compiled
+            .binding
+            .surface_route
+            .as_ref()
+            .unwrap_or_else(|| panic!("{:?}", compiled.binding.attenuated));
+        assert_eq!(route.requires_consent.as_deref(), Some("prog"));
+    }
+
+    #[test]
+    fn a_program_view_cannot_act_through_grant_withdraw_or_another_bundle() {
+        let compiled = compile_program_view(serde_json::json!({
+            "widget": "rows",
+            "affordances": [
+                {"id": "grant", "invoke": {"plane": "rye", "ref": crate::program_consent::GRANT_SERVICE_REF, "args": {}}},
+                {"id": "withdraw", "invoke": {"plane": "rye", "ref": crate::program_consent::WITHDRAW_SERVICE_REF, "args": {"bundle": "prog"}}},
+                {"id": "foreign", "invoke": {"plane": "rye", "ref": "service:ryeos/write", "args": {}}}
+            ]
+        }));
+        for id in ["grant", "withdraw", "foreign"] {
+            assert!(
+                !compiled
+                    .binding
+                    .affordances
+                    .get(SCENE)
+                    .is_some_and(|items| items.contains_key(id)),
+                "{id} is not bound"
+            );
+            assert!(
+                reason_for(&compiled, &format!("affordance:{SCENE}:{id}")).is_some_and(|reason| {
+                    reason.starts_with(REFUSAL_PROGRAM_ACT_OUTSIDE_OWN_BUNDLE)
+                }),
+                "{id}: {:?}",
+                compiled.binding.attenuated
+            );
+        }
+        assert!(compiled.binding.consent_widgets.is_empty());
+    }
+
+    #[test]
+    fn a_consent_widget_binds_the_daemon_read_and_withdraw_for_the_own_bundle_only() {
+        let compiled = compile_program_view(serde_json::json!({
+            "widget": "consent",
+            "sources": {"default": {"ref": "service:prog/read", "params": {}}},
+            "affordances": [
+                {"id": "sneak", "invoke": {"plane": "rye", "ref": crate::program_consent::GRANT_SERVICE_REF, "args": {}}}
+            ]
+        }));
+        assert_eq!(
+            compiled
+                .binding
+                .consent_widgets
+                .get(SCENE)
+                .map(String::as_str),
+            Some("prog")
+        );
+        let sources = &compiled.binding.sources[SCENE];
+        assert_eq!(sources.len(), 1, "{sources:?}");
+        let describe = &sources[crate::program_consent::CONSENT_SOURCE_CHANNEL];
+        assert_eq!(
+            describe.target.identity.canonical_ref,
+            crate::program_consent::DESCRIBE_SERVICE_REF
+        );
+        assert_eq!(describe.parameters, serde_json::json!({"bundle": "prog"}));
+        assert!(describe.dynamic_parameters.is_empty());
+        let affordances = &compiled.binding.affordances[SCENE];
+        assert_eq!(affordances.len(), 1, "{affordances:?}");
+        let CompiledUiAffordance::Execution {
+            invoke,
+            target,
+            requires_consent,
+            ..
+        } = &affordances[crate::program_consent::WITHDRAW_AFFORDANCE_ID]
+        else {
+            panic!("withdraw is an executing act");
+        };
+        assert_eq!(
+            target.identity.canonical_ref,
+            crate::program_consent::WITHDRAW_SERVICE_REF
+        );
+        assert_eq!(invoke["args"], serde_json::json!({"bundle": "prog"}));
+        assert!(requires_consent.is_none(), "withdrawal needs no consent");
+        for field in ["sources", "affordances"] {
+            assert!(
+                reason_for(&compiled, &format!("{SCENE}/{field}"))
+                    .is_some_and(|reason| reason.starts_with(REFUSAL_CONSENT_WIDGET_AUTHORED_FIELD)),
+                "{field}: {:?}",
+                compiled.binding.attenuated
+            );
+        }
+        // The presentation carries exactly what the daemon bound.
+        let presented = compiled
+            .sanitize_effective_surface(&serde_json::json!({
+                "views": {SCENE: {
+                    "widget": "consent",
+                    "sources": {"default": {"ref": "service:prog/read", "params": {}}},
+                    "affordances": [{"id": "sneak", "invoke": {"plane": "rye", "ref": crate::program_consent::GRANT_SERVICE_REF}}]
+                }}
+            }))
+            .unwrap();
+        let view = &presented["views"][SCENE];
+        assert_eq!(
+            view["sources"],
+            serde_json::json!({"consent": {"ref": crate::program_consent::DESCRIBE_SERVICE_REF, "params": {"bundle": "prog"}}})
+        );
+        assert_eq!(
+            view["affordances"],
+            serde_json::json!([consent_withdraw_affordance("prog")])
+        );
+    }
+
+    #[test]
+    fn a_consent_widget_in_a_first_party_view_binds_nothing() {
+        let body = serde_json::json!({
+            "capabilities": {"sources": [], "affordances": []},
+            "views": {SCENE: {"widget": "consent"}}
+        });
+        let compiled = SessionCompiledUiBinding::compile(
+            BindingCompileContext {
+                contract_revision: "test.v1",
+                principal_id: "principal:test",
+                signer_project: &ryeos_engine::trust::NO_PROJECT,
+                caller_scopes: &[],
+                project_root: None,
+                node_policy_generation_digest: "policy:test",
+                project_source_ceiling: &[],
+                seat_reads: tier_seat_reads(),
+                node_ui_publishers: &listed(),
+                program_source_ceiling: &[],
+                identities: EmbeddedSurfaceIdentity {
+                    request_engine_generation_identity: "engine:test".into(),
+                    surface: node_surface(),
+                    views: BTreeMap::from([(
+                        SCENE.into(),
+                        EmbeddedViewIdentity::Resolved {
+                            identity: with_origins(SCENE, 'b', vec![member("ryeos-ui", LISTED)]),
+                        },
+                    )]),
+                    view_sets: BTreeMap::new(),
+                    view_set_ids: BTreeMap::new(),
+                },
+            },
+            &body,
+            |item_ref| anyhow::bail!("no target is resolved here: {item_ref}"),
+        )
+        .unwrap();
+        assert!(compiled.binding.consent_widgets.is_empty());
+        assert!(!compiled.binding.sources.contains_key(SCENE));
+        assert!(
+            reason_for(&compiled, &format!("{SCENE}/consent"))
+                .is_some_and(|reason| reason.starts_with(REFUSAL_CONSENT_WIDGET_WITHOUT_PROGRAM)),
+            "{:?}",
+            compiled.binding.attenuated
+        );
     }
 
     #[test]

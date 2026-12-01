@@ -1,0 +1,19 @@
+# ryeos:signed:2026-12-01T17:53:11Z:e87a17c5e98c7e16b641afb4616de9c2b047c6ffc13e7b6a6ac7a1194bc6c507:pVGup9oqwqaYsiFZFIs0zg/eby5HSux912tCBqKGsnwmR5cvNnlUtMYQKylzKjwHyvRJ/tsFlK3MzUqQk/yuDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+tokens: [ui, consent]
+description: Show what consenting to a program on this node means, give that consent, or withdraw it
+help:
+  usage: "ryeos ui consent <bundle> [--confirm <consent-digest> | --withdraw]"
+  examples:
+    - "ryeos ui consent demo"
+    - "ryeos ui consent demo --confirm 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    - "ryeos ui consent demo --withdraw"
+forms:
+  - slots:
+      - field: bundle
+parameter_binding:
+  mode: tail_object
+  flag_key_normalization: hyphen_to_underscore
+dispatch:
+  kind: local_handler
+  handler: ui_consent
+  bootstrap: false

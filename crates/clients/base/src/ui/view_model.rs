@@ -951,6 +951,11 @@ pub enum RyeOsViewVm {
         affordance_hints: Vec<String>,
         rows: Vec<RyeOsTableRowVm>,
     },
+    /// A program's consent, as the daemon describes it for the program the
+    /// daemon fixed the view to. The view authors nothing for it.
+    Consent {
+        consent: Box<RyeOsConsentVm>,
+    },
     Placeholder {
         title: String,
         message: String,
@@ -961,6 +966,269 @@ pub enum RyeOsViewVm {
         facets: Vec<String>,
         actions: Vec<RyeOsTileIntentVm>,
     },
+}
+
+/// A program's consent description. Every value a bundle authored (its name,
+/// service refs, capability names, runtime authority entries) sits in a field
+/// of its own and is never joined into a label, title or line: a renderer
+/// draws each one beside its label, as data. Labels and lines come from the
+/// node's signed consent wording; where it is missing they are the bare field,
+/// state and reason names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RyeOsConsentVm {
+    pub title: String,
+    pub labels: RyeOsConsentLabelsVm,
+    /// The bundle name. Authored.
+    pub bundle: String,
+    pub signer_fingerprint: String,
+    /// Whether the publisher is one the node's policy lists as first-party.
+    pub first_party: bool,
+    pub manifest_digest: String,
+    pub consent_digest: String,
+    pub runtime_authority: Vec<RyeOsConsentAuthorityVm>,
+    pub services: Vec<RyeOsConsentServiceVm>,
+    /// Services the program's views read. Authored refs.
+    pub view_reads: Vec<String>,
+    /// Services the program's views act through. Authored refs.
+    pub view_acts: Vec<String>,
+    pub state: RyeOsConsentStateVm,
+    pub state_line: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_line: Option<String>,
+    /// The exact command that consents, drawn as plain selectable text. Only
+    /// when consent is not current, and only when the bundle name is a plain
+    /// bundle name and the digest is the daemon's hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Withdraw the stored consent: an ordinary press. Only when a record
+    /// exists and the daemon bound the withdraw act.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdraw: Option<RyeOsUiIntent>,
+}
+
+/// The label of each consent field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RyeOsConsentLabelsVm {
+    pub bundle: String,
+    pub signer_fingerprint: String,
+    pub first_party: String,
+    pub manifest_digest: String,
+    pub consent_digest: String,
+    pub runtime_authority: String,
+    pub services: String,
+    pub view_reads: String,
+    pub view_acts: String,
+    pub command: String,
+    pub withdraw: String,
+}
+
+/// One runtime authority entry of the program's manifest: the family it
+/// belongs to, and the entry as the manifest states it. Authored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RyeOsConsentAuthorityVm {
+    pub family: String,
+    pub entry: String,
+}
+
+/// One service the program ships and the capabilities it needs. Authored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RyeOsConsentServiceVm {
+    pub name: String,
+    pub caps: Vec<String>,
+}
+
+/// The visitor's consent to the program, as the daemon judged it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RyeOsConsentStateVm {
+    None,
+    Current,
+    Stale { reason: String },
+}
+
+/// The source channel and the withdraw affordance the daemon binds on a
+/// consent widget.
+pub const CONSENT_SOURCE_CHANNEL: &str = "consent";
+pub const CONSENT_WITHDRAW_AFFORDANCE_ID: &str = "consent_withdraw";
+/// The fixed words of the consent command. Only the bundle name and the
+/// digest follow them.
+pub const CONSENT_COMMAND_PREFIX: &str = "ryeos ui consent ";
+
+/// The consent command for `bundle` and `consent_digest`, or `None` when
+/// either is not exactly what the command may carry: the bundle name must
+/// pass the shared bundle-name rule and the digest must be 64 lowercase hex
+/// characters. Nothing else reaches the command.
+pub fn consent_command(bundle: &str, consent_digest: &str) -> Option<String> {
+    crate::bundle_name::validate_bundle_name(bundle).ok()?;
+    let hex = consent_digest.len() == 64
+        && consent_digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    hex.then(|| format!("{CONSENT_COMMAND_PREFIX}{bundle} --confirm {consent_digest}"))
+}
+
+/// Project a consent widget from the daemon's description on the consent
+/// channel. `wording` lines name fields, states and reasons; a missing line
+/// is the bare name.
+fn consent_view_vm(
+    core: &RyeOsCore,
+    instance_key: &RyeOsViewInstanceKey,
+    view_ref: &str,
+    binding: &ViewBinding,
+) -> RyeOsViewVm {
+    let key = super::source_key::RyeOsSourceInstanceKey::named(
+        instance_key.clone(),
+        CONSENT_SOURCE_CHANNEL,
+    )
+    .encode();
+    let Some(response) = core.data.sources.get(&key) else {
+        let status = source_status(core, &key);
+        return RyeOsViewVm::Placeholder {
+            title: CONSENT_SOURCE_CHANNEL.to_string(),
+            message: status.map_or_else(
+                || "Waiting for source".to_string(),
+                |status| format!("{}: {}", status.state, status.message),
+            ),
+        };
+    };
+    let withdraw_bound = binding.affordances.iter().any(|affordance| {
+        affordance.get("id").and_then(Value::as_str) == Some(CONSENT_WITHDRAW_AFFORDANCE_ID)
+    });
+    let withdraw = withdraw_bound.then(|| RyeOsUiIntent::InvokeAffordance {
+        instance_key: instance_key.clone(),
+        view_ref: view_ref.to_string(),
+        affordance_id: CONSENT_WITHDRAW_AFFORDANCE_ID.to_string(),
+        record: Value::Object(Default::default()),
+    });
+    RyeOsViewVm::Consent {
+        consent: Box::new(project_consent(response, withdraw)),
+    }
+}
+
+/// The consent VM of one description. `withdraw` is offered only while a
+/// record exists.
+pub fn project_consent(response: &Value, withdraw: Option<RyeOsUiIntent>) -> RyeOsConsentVm {
+    let text = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let texts = |value: Option<&Value>| -> Vec<String> {
+        value
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let wording = response.get("wording");
+    let line = |table: &str, name: &str| -> String {
+        wording
+            .and_then(|wording| wording.get(table))
+            .and_then(|table| table.get(name))
+            .and_then(Value::as_str)
+            .filter(|line| !line.trim().is_empty())
+            .unwrap_or(name)
+            .to_string()
+    };
+    let label = |name: &str| line("labels", name);
+    let document = response.get("document");
+    let field = |name: &str| document.and_then(|document| document.get(name));
+    let bundle = text(field("bundle"));
+    let consent_digest = text(response.get("consent_digest"));
+    let state = match response
+        .get("consent")
+        .and_then(|consent| consent.get("state"))
+        .and_then(Value::as_str)
+    {
+        Some("current") => RyeOsConsentStateVm::Current,
+        Some("stale") => RyeOsConsentStateVm::Stale {
+            reason: text(
+                response
+                    .get("consent")
+                    .and_then(|consent| consent.get("reason")),
+            ),
+        },
+        _ => RyeOsConsentStateVm::None,
+    };
+    let (state_line, reason_line) = match &state {
+        RyeOsConsentStateVm::None => (line("states", "none"), None),
+        RyeOsConsentStateVm::Current => (line("states", "current"), None),
+        RyeOsConsentStateVm::Stale { reason } => {
+            (line("states", "stale"), Some(line("reasons", reason)))
+        }
+    };
+    let mut runtime_authority = Vec::new();
+    if let Some(families) = field("runtime_authority").and_then(Value::as_object) {
+        for (family, value) in families {
+            let entries: Vec<&Value> = match value {
+                Value::Array(items) => items.iter().collect(),
+                other => vec![other],
+            };
+            for entry in entries {
+                runtime_authority.push(RyeOsConsentAuthorityVm {
+                    family: family.clone(),
+                    entry: match entry {
+                        Value::String(text) => text.clone(),
+                        other => other.to_string(),
+                    },
+                });
+            }
+        }
+    }
+    let services = field("services")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .map(|service| RyeOsConsentServiceVm {
+                    name: text(service.get("service")),
+                    caps: texts(service.get("required_caps")),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let command = (state != RyeOsConsentStateVm::Current)
+        .then(|| consent_command(&bundle, &consent_digest))
+        .flatten();
+    RyeOsConsentVm {
+        title: label("title"),
+        labels: RyeOsConsentLabelsVm {
+            bundle: label("bundle"),
+            signer_fingerprint: label("signer_fingerprint"),
+            first_party: label("first_party"),
+            manifest_digest: label("manifest_digest"),
+            consent_digest: label("consent_digest"),
+            runtime_authority: label("runtime_authority"),
+            services: label("services"),
+            view_reads: label("view_reads"),
+            view_acts: label("view_acts"),
+            command: label("command"),
+            withdraw: label("withdraw"),
+        },
+        signer_fingerprint: text(field("publisher_fingerprint")),
+        first_party: response
+            .get("first_party")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        manifest_digest: text(response.get("manifest_digest")),
+        runtime_authority,
+        services,
+        view_reads: texts(field("view_reads")),
+        view_acts: texts(field("view_acts")),
+        withdraw: withdraw.filter(|_| state != RyeOsConsentStateVm::None),
+        state,
+        state_line,
+        reason_line,
+        command,
+        consent_digest,
+        bundle,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1681,7 +1949,7 @@ fn instance_input_vm(
 /// Every widget a view may name, and exactly the ones `bound_view_vm`
 /// projects. The view kind schema's `widget` enum must list the same names:
 /// a view naming any other widget is refused when it loads.
-pub const VIEW_WIDGETS: [&str; 8] = [
+pub const VIEW_WIDGETS: [&str; 9] = [
     "field",
     "sections",
     "text",
@@ -1690,6 +1958,7 @@ pub const VIEW_WIDGETS: [&str; 8] = [
     "table",
     "key_value",
     "document",
+    "consent",
 ];
 
 /// What a renderer shows for a widget it does not draw. Fixed text: the
@@ -1779,6 +2048,7 @@ fn bound_view_vm_keyed(
                 field: Box::new(project_field_vm(core, instance_key, view_ref, binding)),
             };
         }
+        "consent" => return consent_view_vm(core, instance_key, view_ref, binding),
         "sections" => {
             // A sections view reads one typed source channel per section, not
             // the default response below, so it assembles here ahead of the
@@ -5102,11 +5372,31 @@ mod tests {
                     }),
                     Some(json!({"path": "a.txt", "content": "b"})),
                 ),
+                "consent" => (
+                    json!({
+                        "widget": "consent",
+                        "sources": {CONSENT_SOURCE_CHANNEL: {
+                            "ref": "service:ui/program/consent/describe",
+                            "params": {"bundle": "demo"}
+                        }}
+                    }),
+                    Some(consent_description("demo", None)),
+                ),
                 other => panic!("no fixture for the admitted widget {other}"),
             };
             let (mut core, tile) = source_status_fixture(view);
             if let Some(response) = response {
-                let key = tile_default_source_key(&core, tile);
+                let key = if widget == "consent" {
+                    super::super::source_key::RyeOsSourceInstanceKey::named(
+                        core.active_view_set().unwrap().tiles[&tile]
+                            .instance_key
+                            .clone(),
+                        CONSENT_SOURCE_CHANNEL,
+                    )
+                    .encode()
+                } else {
+                    tile_default_source_key(&core, tile)
+                };
                 core.data.sources.insert(key, response);
             }
             let vm = bound_view_vm(&core, tile, "view:test/source-status");
@@ -5131,6 +5421,151 @@ mod tests {
         };
         assert_eq!(message, UNSUPPORTED_WIDGET_MESSAGE);
         assert!(!message.contains("bogus"));
+    }
+
+    const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// A consent description as the daemon answers it, for `bundle`, in
+    /// state `stale` with `reason`, or `none` when `reason` is absent. Every
+    /// other authored value carries the marker `zz`.
+    fn consent_description(bundle: &str, stale: Option<&str>) -> Value {
+        json!({
+            "schema_version": "ryeos.ui.program_consent_description.v1",
+            "document": {
+                "schema": "ryeos.program_consent.v1",
+                "bundle": bundle,
+                "publisher_fingerprint": "f".repeat(64),
+                "runtime_authority": {
+                    "bundle_events": [{"event_kind": "zzevent", "operations": ["append"]}],
+                    "operator_vault": true
+                },
+                "services": [{"service": "service:zz/write", "required_caps": ["zz.cap"]}],
+                "view_reads": ["service:zz/read"],
+                "view_acts": ["service:zz/write"]
+            },
+            "consent_digest": DIGEST,
+            "manifest_digest": "e".repeat(64),
+            "first_party": false,
+            "consent": match stale {
+                Some(reason) => json!({"state": "stale", "reason": reason}),
+                None => json!({"state": "none"}),
+            },
+            "wording": {
+                "schema_version": "ryeos.ui.program_consent_wording.v1",
+                "labels": {"title": "Program consent", "bundle": "Program"},
+                "states": {"none": "Not consented.", "stale": "Changed."},
+                "reasons": {"manifest_changed": "The manifest changed."}
+            }
+        })
+    }
+
+    #[test]
+    fn the_consent_view_keeps_every_authored_value_in_its_own_field() {
+        let vm = project_consent(
+            &consent_description("zzbundle", Some("manifest_changed")),
+            None,
+        );
+        // Labels and lines are the wording's or the bare names, never an
+        // authored value.
+        let copy = serde_json::to_string(&(&vm.title, &vm.labels, &vm.state_line, &vm.reason_line))
+            .unwrap();
+        assert!(!copy.contains("zz"), "authored text reached copy: {copy}");
+        assert_eq!(vm.title, "Program consent");
+        assert_eq!(vm.labels.bundle, "Program");
+        // A label the wording does not list is the bare field name.
+        assert_eq!(vm.labels.services, "services");
+        assert_eq!(vm.state_line, "Changed.");
+        assert_eq!(vm.reason_line.as_deref(), Some("The manifest changed."));
+        // The authored values are data in their own fields.
+        assert_eq!(vm.bundle, "zzbundle");
+        assert_eq!(
+            vm.services,
+            vec![RyeOsConsentServiceVm {
+                name: "service:zz/write".into(),
+                caps: vec!["zz.cap".into()],
+            }]
+        );
+        assert_eq!(vm.view_reads, ["service:zz/read"]);
+        assert_eq!(vm.view_acts, ["service:zz/write"]);
+        assert!(
+            vm.runtime_authority
+                .iter()
+                .any(|entry| entry.family == "bundle_events" && entry.entry.contains("zzevent"))
+        );
+        assert_eq!(vm.consent_digest, DIGEST);
+        assert_eq!(
+            vm.state,
+            RyeOsConsentStateVm::Stale {
+                reason: "manifest_changed".into()
+            }
+        );
+    }
+
+    #[test]
+    fn missing_wording_shows_the_bare_names() {
+        let mut description = consent_description("demo", Some("node_changed"));
+        description.as_object_mut().unwrap().remove("wording");
+        let vm = project_consent(&description, None);
+        assert_eq!(vm.title, "title");
+        assert_eq!(vm.labels.bundle, "bundle");
+        assert_eq!(vm.state_line, "stale");
+        assert_eq!(vm.reason_line.as_deref(), Some("node_changed"));
+    }
+
+    #[test]
+    fn the_command_is_drawn_only_from_a_plain_bundle_name_and_the_daemon_hex() {
+        let vm = project_consent(&consent_description("demo", None), None);
+        assert_eq!(
+            vm.command.as_deref(),
+            Some(format!("{CONSENT_COMMAND_PREFIX}demo --confirm {DIGEST}").as_str())
+        );
+        for bundle in [
+            "de'mo",
+            "de\"mo",
+            "demo;rm",
+            "de`id`mo",
+            "de$(id)mo",
+            "de\nmo",
+            "de mo",
+            "",
+        ] {
+            assert_eq!(consent_command(bundle, DIGEST), None, "{bundle:?}");
+            let vm = project_consent(&consent_description(bundle, None), None);
+            assert_eq!(vm.command, None, "{bundle:?}");
+        }
+        for digest in [
+            String::new(),
+            "ABCDEF".to_string(),
+            DIGEST.to_uppercase(),
+            format!("{DIGEST};id"),
+        ] {
+            assert_eq!(consent_command("demo", &digest), None, "{digest:?}");
+        }
+    }
+
+    #[test]
+    fn current_consent_draws_no_command_and_offers_withdrawal_only_with_a_record() {
+        let (core, tile) = source_status_fixture(json!({"widget": "consent"}));
+        let instance_key = core.active_view_set().unwrap().tiles[&tile]
+            .instance_key
+            .clone();
+        let withdraw = || {
+            Some(RyeOsUiIntent::InvokeAffordance {
+                instance_key: instance_key.clone(),
+                view_ref: "view:demo/consent".into(),
+                affordance_id: CONSENT_WITHDRAW_AFFORDANCE_ID.into(),
+                record: json!({}),
+            })
+        };
+        let mut current = consent_description("demo", None);
+        current["consent"] = json!({"state": "current"});
+        let vm = project_consent(&current, withdraw());
+        assert_eq!(vm.state, RyeOsConsentStateVm::Current);
+        assert_eq!(vm.command, None);
+        assert!(vm.withdraw.is_some());
+        let none = project_consent(&consent_description("demo", None), withdraw());
+        assert!(none.withdraw.is_none(), "nothing to withdraw");
+        assert!(none.command.is_some());
     }
 
     fn table_with_roles() -> (RyeOsCore, TileId) {

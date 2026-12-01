@@ -1,0 +1,38 @@
+# ryeos:signed:2026-12-01T17:53:11Z:2ba1f53cfc53bb759d1a7b02e58dbb7044f7eae3f92f2815724adc0da42200f9:aApmGlHcOHY+4mrJzIL3PqDoZqyN0oah0g+dcuu0MbxLYZlGBwclGaR2QAOZaPXqBN25lCrFT/km/30feTClBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+kind: service
+name: program/consent/describe
+version: "1.0.0"
+description: >-
+  What a visitor consents to when consenting to a program on this node: the
+  document the daemon builds from the bundle's verified manifest and its signed
+  services, views and Surfaces, its consent and manifest digests, whether the
+  publisher is a listed first-party publisher, the visitor's consent state, and
+  the signed wording a client draws it with.
+endpoint: ui.program.consent.describe
+ui_read_only: true
+state_access: read_only_existing
+record_thread: false
+availability: daemon_only
+schema:
+  bundle: string
+disclosure:
+  principal:
+    - /schema_version
+    - /consent_digest
+    - /manifest_digest
+    - /first_party
+    - /node
+    - /consent/state
+    - /consent/reason
+    - /document/schema
+    - /document/bundle
+    - /document/publisher_fingerprint
+    - /document/runtime_authority
+    - /document/services/*/service
+    - /document/services/*/required_caps/*
+    - /document/view_reads/*
+    - /document/view_acts/*
+    - /wording/schema_version
+    - /wording/labels/*
+    - /wording/states/*
+    - /wording/reasons/*

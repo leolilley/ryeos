@@ -1,0 +1,35 @@
+# ryeos:signed:2026-12-01T17:53:11Z:25712cbb99f2fe9f1f402950adc1e0e0f8c67b93f3365f372eb0a5eca3c275a4:dQSlrLQk5CYd8uUIclg8ukG907DkgUkYHtws3v+SkwIrQINEi16rXcQ5lHoAqBfN8KxoVcQ5DxL47LIdUQLQCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: ryeos/ui
+version: "1.0.0"
+description: The labels and lines a consent widget draws for a program's consent description.
+# A client reads this config through the program consent describe service and
+# draws these words instead of the bare field names, states and reason codes.
+#   * `labels` names each field of the description. Bundle-authored values
+#     (the bundle name, service refs, capabilities) are drawn beside their
+#     label, never joined into it.
+#   * `states` is the line for each consent state.
+#   * `reasons` is the line for each reason a consent no longer stands.
+labels:
+  title: Program consent
+  bundle: Program
+  signer_fingerprint: Publisher key
+  first_party: Listed first-party publisher
+  manifest_digest: Manifest digest
+  consent_digest: Consent digest
+  runtime_authority: Authority the program's own code holds
+  services: Services the program ships, and what each needs
+  command: To consent, run this in your terminal
+  withdraw: Withdraw consent
+states:
+  none: You have not consented to this program on this node.
+  current: You consented to this program as it is now.
+  stale: This program changed, or your consent no longer stands. Consent again to act through it.
+reasons:
+  publisher_changed: The program is now signed by another publisher.
+  manifest_changed: The program's manifest changed.
+  consent_document_changed: What the program asks for changed.
+  node_changed: The consent was given on another node.
+  signature_invalid: The stored consent does not verify.
+  signer_not_granted: The key that signed the consent no longer holds a grant here.
+  signer_not_active_for_owner: The key that signed the consent no longer speaks for you.
+  principal_space_unresolved: Your space on this node could not be found.

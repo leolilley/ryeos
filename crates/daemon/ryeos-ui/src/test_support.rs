@@ -490,6 +490,8 @@ pub fn launch_context(
                 attenuated: Vec::new(),
                 art: BTreeMap::new(),
                 project_source_ceiling_digest: String::new(),
+                node_ui_publishers: Default::default(),
+                consent_widgets: Default::default(),
             },
         }),
         presentation:

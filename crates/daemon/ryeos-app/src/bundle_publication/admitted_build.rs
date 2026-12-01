@@ -729,16 +729,8 @@ pub fn materialize_release_manifest(
 }
 
 pub(crate) fn validate_bundle_name(name: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !name.is_empty()
-            && name.len() <= 128
-            && (name.as_bytes()[0].is_ascii_lowercase() || name.as_bytes()[0].is_ascii_digit())
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
-        "invalid release bundle name"
-    );
-    Ok(())
+    ryeos_client_base::bundle_name::validate_bundle_name(name)
+        .map_err(|_| anyhow::anyhow!("invalid release bundle name"))
 }
 
 pub fn validate_build_receipt(
