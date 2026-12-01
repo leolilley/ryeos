@@ -183,7 +183,7 @@ fn tool(input: &RuntimeInput) -> Value {
 }
 
 fn install(state: &Path, keys: &fast_fixture::FastFixture, input: &RuntimeInput) -> Result<()> {
-    let source = std::fs::read_to_string(state.join(".ai/node/policies/isolation.yaml"))?;
+    let source = std::fs::read_to_string(state.join(".ryeos/node/policies/isolation.yaml"))?;
     let policy: Value = serde_yaml::from_str(&lillux::signature::strip_signature_lines(&source))?;
     ensure!(
         policy.pointer("/policy/mode") == Some(&json!("disabled")),
@@ -201,7 +201,7 @@ fn install(state: &Path, keys: &fast_fixture::FastFixture, input: &RuntimeInput)
         binary.ends_with("/native-mechanism-probe"),
         "installed binary coordinate differs"
     );
-    let path = root.join(".ai/tools/fixtures/native-mechanism/observe.yaml");
+    let path = root.join(".ryeos/tools/fixtures/native-mechanism/observe.yaml");
     std::fs::create_dir_all(path.parent().context("observer source parent")?)?;
     std::fs::write(
         path,
@@ -215,7 +215,7 @@ fn install(state: &Path, keys: &fast_fixture::FastFixture, input: &RuntimeInput)
     )?;
     let manifest = "name: public-native-mechanism-fixture\nversion: 1.0.0\ndescription: Native mechanism observation only\nprovides_kinds: []\nrequires_kinds: [tool]\nuses_kinds: []\n";
     std::fs::write(
-        root.join(".ai/manifest.yaml"),
+        root.join(".ryeos/manifest.yaml"),
         lillux::signature::sign_content_at(
             manifest,
             &keys.publisher,
@@ -324,7 +324,7 @@ fn verify_capsule(
         .and_then(Value::as_str)
         .context("observer capsule coordinate")?;
     let capsule = ryeos_state::objects::AdmittedLaunchCapsule::from_current_value(
-        lillux::CasStore::new(state.join(".ai/state/objects"))
+        lillux::CasStore::new(state.join(".ryeos/state/objects"))
             .get_object(hash)?
             .context("observer retained capsule")?,
     )?;

@@ -105,7 +105,7 @@ pub(crate) fn lend_route_authority(
     )
     .ok_or_else(|| {
         refuse(format!(
-            "its source file {} is not under a bundle's `.ai/node/routes`, so no signed \
+            "its source file {} is not under a bundle's `.ryeos/node/routes`, so no signed \
              manifest can back its authority",
             route.source_file.display()
         ))

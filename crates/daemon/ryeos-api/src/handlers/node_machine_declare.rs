@@ -1,7 +1,7 @@
 //! `node.machine.declare` — declare that some nodes are one machine.
 //!
 //! The declaration is the operator's word and is graded `declared`: it writes
-//! one node-signed record under `.ai/node/machines/`, and no node admits
+//! one node-signed record under `.ryeos/node/machines/`, and no node admits
 //! anything on it. Only the configured local operator may declare, as for
 //! remote pins. Members are site ids; see [`crate::machine_declaration`].
 

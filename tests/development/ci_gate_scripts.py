@@ -17,8 +17,8 @@ import unittest
 from pathlib import Path
 
 TOP = Path(__file__).resolve().parents[2]
-DIGEST = TOP / ".ai/tools/ryeos/development/browser-assets-production/lib/web-package-source-digest.py"
-CLASSIFY = TOP / ".ai/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py"
+DIGEST = TOP / ".ryeos/tools/ryeos/development/browser-assets-production/lib/web-package-source-digest.py"
+CLASSIFY = TOP / ".ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py"
 
 
 def load(name: str, path: Path):
@@ -73,7 +73,7 @@ class Classifier(unittest.TestCase):
             {
                 "crates/clients/rune/src/views.rs": "b",
                 "crates/daemon/ryeos-ui/src/lib.rs": "c",
-                ".ai/knowledge/ryeos/development/ui-development.md": "d",
+                ".ryeos/knowledge/ryeos/development/ui-development.md": "d",
             }
         )
         self.assertEqual(self.run_classify(root), ("ui-only", False))
@@ -555,7 +555,7 @@ class AuthoritySelection(unittest.TestCase):
 class BundleBins(unittest.TestCase):
     """A change that reaches a bundle bin needs the branch's own refresh."""
 
-    OWNERSHIP = "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml"
+    OWNERSHIP = "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml"
 
     def decide(self, changed: dict[str, str], ownership: str | None = "cargo_package: bin-a") -> tuple[bool, str]:
         tmp = tempfile.TemporaryDirectory()
@@ -890,7 +890,7 @@ class RuneBuildPaths(unittest.TestCase):
     def test_sysroot_source_path_is_mapped_to_the_rustc_commit_after_the_home_map(self):
         script = (
             Path(__file__).resolve().parents[2]
-            / ".ai/tools/ryeos/development/browser-assets-production/lib/build-rune-web.sh"
+            / ".ryeos/tools/ryeos/development/browser-assets-production/lib/build-rune-web.sh"
         ).read_text()
         home = script.index("--remap-path-prefix=$HOME=/home")
         sysroot = script.index(
@@ -1049,7 +1049,7 @@ class AcknowledgedAdvisoryNeedsStableToolchain(unittest.TestCase):
 
 
 class UnsignedItems(unittest.TestCase):
-    """Every item under the item root (.ai/ today, ITEM_ROOT below) or a bundle's item root carries a signature header
+    """Every item under the item root (.ryeos/, ITEM_ROOT below) or a bundle's item root carries a signature header
     (X-42: two committed-unsigned configs broke a release step). What counts as
     an item is read from the signed kind schemas, by the engine's own rule: a
     file under a kind's location directory, with an extension that kind
@@ -1060,7 +1060,7 @@ class UnsignedItems(unittest.TestCase):
     shrinks."""
 
     # The item directory's name, read from this one place.
-    ITEM_ROOT = ".ai"
+    ITEM_ROOT = ".ryeos"
     # A bundle's signed manifest sits at the item root, outside every kind's
     # directory, so the kind rule does not reach it; it is checked by name.
     BUNDLE_MANIFEST = "manifest.yaml"

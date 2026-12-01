@@ -1317,7 +1317,7 @@ mod tests {
         let descriptor: ryeos_engine::runtime_registry::RuntimeYaml =
             serde_yaml::from_str(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../bundles/core/.ai/runtimes/worker-execution-runtime.yaml"
+                "/../../../bundles/core/.ryeos/runtimes/worker-execution-runtime.yaml"
             )))
             .unwrap();
         ryeos_engine::runtime_registry::validate_admitted_runtime_descriptor(

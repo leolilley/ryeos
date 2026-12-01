@@ -27,7 +27,7 @@ SPEC = importlib.util.spec_from_file_location("local_inference_model_author", SC
 assert SPEC is not None and SPEC.loader is not None
 AUTHOR = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(AUTHOR)
-WORKER_SOURCE = BUNDLE / ".ai/workers/local-inference/lib/local-tinygrad"
+WORKER_SOURCE = BUNDLE / ".ryeos/workers/local-inference/lib/local-tinygrad"
 sys.path.insert(0, str(WORKER_SOURCE))
 from model_contract import load_model_profiles  # noqa: E402
 

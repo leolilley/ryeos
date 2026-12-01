@@ -21,8 +21,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[3]
-FINALIZER = ROOT / ".ai/tools/ryeos/development/cargo-vendor-finalize/run.py"
-INTENT_PATH = "bundles/environment-qualification/.ai/config/development/ryeos/cargo-vendor-lock-intent.yaml"
+FINALIZER = ROOT / ".ryeos/tools/ryeos/development/cargo-vendor-finalize/run.py"
+INTENT_PATH = "bundles/environment-qualification/.ryeos/config/development/ryeos/cargo-vendor-lock-intent.yaml"
 INTENT = ROOT / INTENT_PATH
 SIGNER = "a" * 64  # Synthetic already-verified projection, not a node credential.
 
@@ -86,7 +86,7 @@ class CargoVendorFinalizerTests(unittest.TestCase):
         self.assertEqual(tool["workspace_access"], "immutable_current_generation")
         self.assertEqual(tool["filesystem_authority"], "captured_execution")
         self.assertEqual(tool["network_authority"], "isolated")
-        graph = yaml.safe_load((ROOT / ".ai/graphs/ryeos/development/cargo-vendor-production.yaml").read_text())
+        graph = yaml.safe_load((ROOT / ".ryeos/graphs/ryeos/development/cargo-vendor-production.yaml").read_text())
         for node in ("produce", "retain_lock"):
             self.assertEqual(graph["config"]["nodes"][node]["action"]["params"], {})
         self.assertEqual(graph["config"]["nodes"]["retain_lock"]["action"]["item_id"],
@@ -146,7 +146,7 @@ class CargoVendorFinalizerTests(unittest.TestCase):
         invalid = [{}, {"expected_sha256": correct["resolved_config"]["value"]["expected_sha256"]},
                    {"resolved_config": correct["resolved_config"]["value"]}]
         for key, value in (("bundle_name", "bundle-release"),
-                           ("config_path", ".ai/config/development/ryeos/cargo-vendor-lock-intent.yaml"),
+                           ("config_path", ".ryeos/config/development/ryeos/cargo-vendor-lock-intent.yaml"),
                            ("signer_fingerprint", "unsigned")):
             request = copy.deepcopy(correct)
             request["resolved_config"]["source"][key] = value
@@ -222,7 +222,7 @@ class CargoVendorFinalizerTests(unittest.TestCase):
         # Exercise the existing consuming algorithm with its Cargo subprocess
         # boundary stubbed. This establishes exact lock handoff, not an actual
         # offline Cargo run or daemon qualification publication.
-        checker = load_module(ROOT / "bundles/environment-qualification/.ai/tools/ryeos/environments/qualification/cargo-vendor.py",
+        checker = load_module(ROOT / "bundles/environment-qualification/.ryeos/tools/ryeos/environments/qualification/cargo-vendor.py",
                               "cargo_vendor_checker")
         for version in ("1.0.0", "1.1.0"):
             lock = f'version = 4\n\n[[package]]\nname = "fixture"\nversion = "{version}"\n'.encode()

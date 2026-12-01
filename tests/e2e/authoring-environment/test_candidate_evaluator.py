@@ -14,7 +14,7 @@ import unittest
 import yaml
 
 
-TOOL = Path(__file__).parent / ".ai/tools/qualification/format-candidate.yaml"
+TOOL = Path(__file__).parent / ".ryeos/tools/qualification/format-candidate.yaml"
 
 
 class CandidateEvaluatorTests(unittest.TestCase):
