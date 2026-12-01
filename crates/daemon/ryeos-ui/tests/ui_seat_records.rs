@@ -17,7 +17,8 @@ const GET: &str = "service:records/get";
 const KINDS: &str = "service:records/kinds";
 
 fn profile_paths() -> Vec<std::path::PathBuf> {
-    let dir = ryeos_engine::test_support::workspace_root().join("bundles/.ai/node/init/profiles");
+    let dir =
+        ryeos_engine::test_support::workspace_root().join("bundles/.ryeos/node/init/profiles");
     let mut paths: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -52,13 +53,13 @@ fn policy_of(path: &std::path::Path) -> ReadDisclosurePolicy {
 fn standard() -> ReadDisclosurePolicy {
     policy_of(
         &ryeos_engine::test_support::workspace_root()
-            .join("bundles/.ai/node/init/profiles/standard.yaml"),
+            .join("bundles/.ryeos/node/init/profiles/standard.yaml"),
     )
 }
 
 fn service_item(name: &str) -> Value {
     let path = ryeos_engine::test_support::workspace_root()
-        .join(format!("bundles/core/.ai/services/records/{name}.yaml"));
+        .join(format!("bundles/core/.ryeos/services/records/{name}.yaml"));
     serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -157,7 +158,7 @@ fn record() -> Value {
             "signer": "fp:node",
             "signer_status": "node",
             "reason": null,
-            "detail": "/home/operator/.ai/state/node-capability-report.json",
+            "detail": "/home/operator/.ryeos/state/node-capability-report.json",
             "fresh": false,
             "new_verify_field": 1
         },
@@ -402,7 +403,7 @@ fn a_record_that_failed_verification_reaches_a_seat_without_a_body() {
 fn the_kinds_read_hides_a_load_error_from_a_seat() {
     let rows = json!([
         {"record_kind": "capability_report", "usable": true, "reason": null, "storage": "node_file", "verifier": "node_signed_json_digest", "key": "singleton", "holder": null, "freshness": "node_policy_generation", "max_bytes": 1048576},
-        {"record_kind": "broken", "usable": false, "reason": "the declaration did not load: /home/operator/.ai/x"}
+        {"record_kind": "broken", "usable": false, "reason": "the declaration did not load: /home/operator/.ryeos/x"}
     ]);
     let kinds = json!({
         "schema": "ryeos.read.records.kinds/v1",

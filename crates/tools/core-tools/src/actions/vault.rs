@@ -1,8 +1,8 @@
 //! Operator-side vault commands — `ryeos vault {put,list,remove,rewrap}`.
 //!
 //! These commands operate directly on the daemon's on-disk vault key
-//! (`<state>/.ai/node/vault/private_key.pem`) and the sealed
-//! secret-store (`<state>/.ai/state/secrets/store.enc`). They run
+//! (`<state>/.ryeos/node/vault/private_key.pem`) and the sealed
+//! secret-store (`<state>/.ryeos/state/secrets/store.enc`). They run
 //! locally without the daemon so rotation works even when the daemon
 //! is down — that's why this module sits in `ryeos-core-tools` and is
 //! invoked through `crates/bin/cli/src/lifecycle_commands.rs`.

@@ -26,7 +26,7 @@ print(json.dumps({"acting_principal": os.environ.get("RYEOSD_ACTING_PRINCIPAL", 
 "#;
 
 fn plant_echo_principal(project: &Path, signer: &SigningKey) {
-    let dir = project.join(".ai/tools/principal");
+    let dir = project.join(".ryeos/tools/principal");
     std::fs::create_dir_all(&dir).expect("create project tools dir");
     let signed = lillux::signature::sign_content(ECHO_PRINCIPAL_TOOL, signer, "#", None);
     std::fs::write(dir.join("echo.py"), signed).expect("write echo principal tool");

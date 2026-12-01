@@ -573,6 +573,7 @@ fn lane_grants_for(
 enum LaneCheckError {
     Lane(ryeos_bundle::lane::LaneRefusal),
     Unmet(ryeos_bundle::requirements::UnmetRequirement),
+    LaneRequirement(ryeos_bundle::requirements::LaneRequirementRefusal),
     Pull(PullRefusal),
 }
 
@@ -584,6 +585,11 @@ fn lane_error(error: LaneCheckError, refuse: fn(PullRefusal) -> HandlerError) ->
         LaneCheckError::Unmet(refusal) => {
             ryeos_app::handler_error::typed_refusal(refusal.code(), 422, refusal.to_string())
         }
+        LaneCheckError::LaneRequirement(refusal) => ryeos_app::handler_error::typed_refusal(
+            ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE,
+            422,
+            refusal.to_string(),
+        ),
         LaneCheckError::Pull(refusal) => refuse(refusal),
     }
 }
@@ -601,13 +607,13 @@ async fn check_lane_before_fetch(
     grants: &ryeos_bundle::lane::LaneGrants,
     state: &AppState,
 ) -> Result<ryeos_bundle::manifest::BundleManifest, LaneCheckError> {
-    const MANIFEST_PATH: &str = ".ai/manifest.yaml";
+    const MANIFEST_PATH: &str = ".ryeos/manifest.yaml";
     let entry = entries
         .iter()
         .find(|entry| entry.path == MANIFEST_PATH)
         .ok_or_else(|| {
             LaneCheckError::Pull(PullRefusal::ManifestMismatch(
-                "the publication has no .ai/manifest.yaml".into(),
+                "the publication has no .ryeos/manifest.yaml".into(),
             ))
         })?;
     let mut blobs = source
@@ -660,7 +666,7 @@ async fn check_lane_before_fetch(
         },
     )
     .map_err(LaneCheckError::Lane)?;
-    let installed = installed_bundle_versions(state).map_err(|error| {
+    let (installed, registered) = installed_bundles(state).map_err(|error| {
         LaneCheckError::Pull(PullRefusal::Malformed(format!(
             "read this node's installed bundles: {error:#}"
         )))
@@ -669,6 +675,15 @@ async fn check_lane_before_fetch(
         state.engine.kinds.contains(kind)
     })
     .map_err(LaneCheckError::Unmet)?;
+    // A publication-lane bundle never takes a name a native bundle requires.
+    // The install at apply checks again under the registry lock.
+    ryeos_bundle::requirements::refuse_native_requiring_laned(
+        &manifest.name,
+        &[],
+        true,
+        &registered,
+    )
+    .map_err(LaneCheckError::LaneRequirement)?;
     Ok(manifest)
 }
 
@@ -676,36 +691,60 @@ async fn check_lane_before_fetch(
 /// loader loads is admitted at the version its verified manifest declares. A
 /// laned bundle it leaves out, or one whose manifest does not verify, is
 /// registered but not admitted: it is not running, so it satisfies no
-/// requirement, and it holds back only a pull that requires it.
-fn installed_bundle_versions(
+/// requirement, and it holds back only a pull that requires it. Beside the
+/// map, each registration as the lane rule on requirements reads it.
+fn installed_bundles(
     state: &AppState,
-) -> anyhow::Result<std::collections::BTreeMap<String, ryeos_bundle::requirements::Installed>> {
-    use ryeos_bundle::requirements::Installed;
+) -> anyhow::Result<(
+    std::collections::BTreeMap<String, ryeos_bundle::requirements::Installed>,
+    Vec<ryeos_bundle::requirements::Registered>,
+)> {
+    use ryeos_bundle::requirements::{Installed, Registered};
     let trust_store = &state.engine.node_trust_store;
     let (loaded, skipped) = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
         app_root: &state.config.app_root,
         trust_store,
     }
     .load_bundle_section_reporting_skipped()?;
-    let mut installed: std::collections::BTreeMap<String, Installed> = loaded
-        .into_iter()
-        .map(|record| {
-            let held = match ryeos_bundle::manifest::load_verified_manifest(
-                &record.path.join(ryeos_engine::AI_DIR),
-                &record.name,
-                trust_store,
-            ) {
-                Ok(verified) => Installed::Admitted {
+    let mut installed = std::collections::BTreeMap::new();
+    let mut registered = Vec::new();
+    for record in loaded {
+        let (held, requires) = match ryeos_bundle::manifest::load_verified_manifest(
+            &record.path.join(ryeos_engine::AI_DIR),
+            &record.name,
+            trust_store,
+        ) {
+            Ok(verified) => (
+                Installed::Admitted {
                     version: verified.manifest.version,
                 },
-                Err(error) => Installed::NotAdmitted {
+                verified
+                    .manifest
+                    .requires_bundles
+                    .into_iter()
+                    .map(|requirement| requirement.name)
+                    .collect(),
+            ),
+            Err(error) => (
+                Installed::NotAdmitted {
                     reason: format!("its manifest does not verify: {error:#}"),
                 },
-            };
-            (record.name, held)
-        })
-        .collect();
+                Vec::new(),
+            ),
+        };
+        registered.push(Registered {
+            name: record.name.clone(),
+            laned: record.lane.is_some(),
+            requires,
+        });
+        installed.insert(record.name, held);
+    }
     for left_out in skipped {
+        registered.push(Registered {
+            name: left_out.name.clone(),
+            laned: true,
+            requires: Vec::new(),
+        });
         installed.insert(
             left_out.name,
             Installed::NotAdmitted {
@@ -713,7 +752,7 @@ fn installed_bundle_versions(
             },
         );
     }
-    Ok(installed)
+    Ok((installed, registered))
 }
 
 /// The statement the stage and the apply return about a publication-lane
@@ -1133,30 +1172,24 @@ impl BlobSource for PublicBlobSource {
 
 // ── The service ─────────────────────────────────────────────────────
 
-/// A pull names its source in exactly one of two forms: a link with the two
-/// pins (`url`, `node`, `expect`), or a pinned registry with a bundle name and
-/// an exact version (`registry`, `bundle`, `version`).
+/// A pull names its source in one of two forms, told apart by `source`: a
+/// link (`https://<host>/published/<id>`) with the two pins `node` and
+/// `expect`, or `<bundle>@<version>` resolved through a pinned registry, named
+/// by `from` or, when `from` is absent, the only registry this node pins.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    /// Link form: `https://<host>/published/<id>`.
-    #[serde(default)]
-    pub url: Option<String>,
+    /// A `/published/<id>` link, or `<bundle>@<version>`.
+    pub source: String,
     /// Link form: the node key fingerprint to trust, `fp:<hex>`.
     #[serde(default)]
     pub node: Option<String>,
     /// Link form: the publication record hash to expect.
     #[serde(default)]
     pub expect: Option<String>,
-    /// Registry form: the name of a registry pinned on this node.
+    /// Name form: the pinned registry to resolve through.
     #[serde(default)]
-    pub registry: Option<String>,
-    /// Registry form: the bundle name.
-    #[serde(default)]
-    pub bundle: Option<String>,
-    /// Registry form: the exact bundle version.
-    #[serde(default)]
-    pub version: Option<String>,
+    pub from: Option<String>,
     /// Lift the refusal of hosts that are, or resolve to, loopback, private,
     /// link-local or metadata addresses, for a node pulling from inside its
     /// own network.
@@ -1171,38 +1204,49 @@ enum Form<'a> {
         expect: &'a str,
     },
     Registry {
-        registry: &'a str,
+        from: Option<&'a str>,
         bundle: &'a str,
         version: &'a str,
     },
 }
 
 impl Request {
-    /// Which of the two forms the request is. Exactly one form, complete.
+    /// Which of the two forms the request is. A source with a URL scheme is a
+    /// link; anything else must be `<bundle>@<version>`, since a version is
+    /// required. The link form takes no `from`; the name form takes no pins.
     fn form(&self) -> Result<Form<'_>, PullRefusal> {
-        let link = [&self.url, &self.node, &self.expect];
-        let registry = [&self.registry, &self.bundle, &self.version];
-        let given = |fields: &[&Option<String>; 3]| fields.iter().any(|field| field.is_some());
         let invalid = |text: &str| Err(PullRefusal::RequestForm(text.to_owned()));
-        match (given(&link), given(&registry)) {
-            (true, true) => invalid(
-                "give either url, node and expect, or registry, bundle and version, not both",
-            ),
-            (false, false) => {
-                invalid("give either url, node and expect, or registry, bundle and version")
+        if self.source.contains("://") {
+            if self.from.is_some() {
+                return invalid(
+                    "a link pull names no registry: give a link with node and expect, or <bundle>@<version> with from, not both",
+                );
             }
-            (true, false) => match (&self.url, &self.node, &self.expect) {
-                (Some(url), Some(node), Some(expect)) => Ok(Form::Link { url, node, expect }),
-                _ => invalid("the link form needs url, node and expect together"),
-            },
-            (false, true) => match (&self.registry, &self.bundle, &self.version) {
-                (Some(registry), Some(bundle), Some(version)) => Ok(Form::Registry {
-                    registry,
+            return match (&self.node, &self.expect) {
+                (Some(node), Some(expect)) => Ok(Form::Link {
+                    url: &self.source,
+                    node,
+                    expect,
+                }),
+                _ => invalid("a link pull needs both node and expect"),
+            };
+        }
+        if self.node.is_some() || self.expect.is_some() {
+            return invalid(
+                "a pull by name takes no node or expect: the registry's pin supplies the node key and its index the record hash",
+            );
+        }
+        match self.source.split_once('@') {
+            Some((bundle, version)) if !bundle.is_empty() && !version.is_empty() => {
+                Ok(Form::Registry {
+                    from: self.from.as_deref(),
                     bundle,
                     version,
-                }),
-                _ => invalid("the registry form needs registry, bundle and version together"),
-            },
+                })
+            }
+            _ => invalid(
+                "name the bundle as <bundle>@<version>: a version is required, or give a /published/<id> link",
+            ),
         }
     }
 }
@@ -1426,15 +1470,17 @@ pub async fn handle(
             pull_publication(http, key_doc, pins, target, None, &ctx, &state).await
         }
         Form::Registry {
-            registry,
+            from,
             bundle,
             version,
         } => {
+            let registry = crate::registry_pin::choose_registry(&state.config.app_root, from)
+                .map_err(registry_refusal)?;
             let http = PublicHttp::new(req.allow_internal).map_err(refuse)?;
             let resolved = resolve_through_registry(
                 &http,
                 &state,
-                registry,
+                &registry,
                 bundle,
                 version,
                 req.allow_internal,
@@ -1585,6 +1631,7 @@ async fn pull_publication(
                 publication_record_hash: Some(pins.expect.clone()),
                 pinned_node: Some(pins.node.clone()),
                 manifest_hash: Some(verified.served.record.root.manifest_hash.clone()),
+                index_sequence: indexed.as_ref().map(|indexed| indexed.sequence),
             },
             evidence,
         },

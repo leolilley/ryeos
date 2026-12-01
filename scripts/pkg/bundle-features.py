@@ -7,7 +7,7 @@ with its Cargo package and per-package Cargo features. This tool computes the
 `<package>/<feature>,...` selection that a set builds with. The first-line
 signature envelope is verified in full before the file is read: the body hash,
 then the Ed25519 signature over the hex hash string against the key pinned in
-bundles/.ai/PUBLISHER_TRUST.toml. Needs python3-cryptography.
+bundles/.ryeos/PUBLISHER_TRUST.toml. Needs python3-cryptography.
 
 Usage:
   python3 -I bundle-features.py [--repository-root DIR | --config FILE]
@@ -32,9 +32,9 @@ import sys
 import tomllib
 from pathlib import Path
 
-OWNERSHIP_PATH = "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml"
+OWNERSHIP_PATH = "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml"
 SCHEMA = "ryeos.bundle_payload_ownership.v2"
-TRUST_PATH = "bundles/.ai/PUBLISHER_TRUST.toml"
+TRUST_PATH = "bundles/.ryeos/PUBLISHER_TRUST.toml"
 HEADER = re.compile(r"# ryeos:signed:[0-9TZ:-]+:([0-9a-f]{64}):([A-Za-z0-9+/]{86}==):([0-9a-f]{64})")
 
 
@@ -194,7 +194,7 @@ def verify_signed(raw, trust_path):
     """Verify a first-line signed text against the pinned publisher; return its body.
 
     The signature is Ed25519 over the ASCII hex sha256 of the body bytes
-    (everything after the first line), as .ai/tools/ryeos/development/maintainer/lib/sign-dev.sh
+    (everything after the first line), as .ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh
     produces.
     """
     try:

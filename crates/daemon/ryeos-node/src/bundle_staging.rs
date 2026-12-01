@@ -223,6 +223,11 @@ pub struct StagedSource {
     pub pinned_node: Option<String>,
     /// The hash of the manifest the publication record names.
     pub manifest_hash: Option<String>,
+    /// The sequence of the registry index a pull by name resolved through.
+    /// The node signed this record when it verified that index; apply copies
+    /// it into the lane marker as provenance, and nothing is admitted on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_sequence: Option<u64>,
 }
 
 /// What the bundle's own signed manifest declares. These are declarations, not
@@ -922,6 +927,7 @@ mod tests {
                 publication_record_hash: None,
                 pinned_node: None,
                 manifest_hash: None,
+                index_sequence: None,
             },
             requested_by: requester.to_owned(),
             policy_generation: "4".repeat(64),

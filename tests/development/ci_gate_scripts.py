@@ -17,8 +17,8 @@ import unittest
 from pathlib import Path
 
 TOP = Path(__file__).resolve().parents[2]
-DIGEST = TOP / ".ai/tools/ryeos/development/browser-assets-production/lib/web-package-source-digest.py"
-CLASSIFY = TOP / ".ai/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py"
+DIGEST = TOP / ".ryeos/tools/ryeos/development/browser-assets-production/lib/web-package-source-digest.py"
+CLASSIFY = TOP / ".ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py"
 
 
 def load(name: str, path: Path):
@@ -73,7 +73,7 @@ class Classifier(unittest.TestCase):
             {
                 "crates/clients/rune/src/views.rs": "b",
                 "crates/daemon/ryeos-ui/src/lib.rs": "c",
-                ".ai/knowledge/ryeos/development/ui-development.md": "d",
+                ".ryeos/knowledge/ryeos/development/ui-development.md": "d",
             }
         )
         self.assertEqual(self.run_classify(root), ("ui-only", False))
@@ -555,7 +555,7 @@ class AuthoritySelection(unittest.TestCase):
 class BundleBins(unittest.TestCase):
     """A change that reaches a bundle bin needs the branch's own refresh."""
 
-    OWNERSHIP = "bundles/bundle-release/.ai/config/bundle-release/payload-ownership.yaml"
+    OWNERSHIP = "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml"
 
     def decide(self, changed: dict[str, str], ownership: str | None = "cargo_package: bin-a") -> tuple[bool, str]:
         tmp = tempfile.TemporaryDirectory()
@@ -890,7 +890,7 @@ class RuneBuildPaths(unittest.TestCase):
     def test_sysroot_source_path_is_mapped_to_the_rustc_commit_after_the_home_map(self):
         script = (
             Path(__file__).resolve().parents[2]
-            / ".ai/tools/ryeos/development/browser-assets-production/lib/build-rune-web.sh"
+            / ".ryeos/tools/ryeos/development/browser-assets-production/lib/build-rune-web.sh"
         ).read_text()
         home = script.index("--remap-path-prefix=$HOME=/home")
         sysroot = script.index(
@@ -1049,7 +1049,7 @@ class AcknowledgedAdvisoryNeedsStableToolchain(unittest.TestCase):
 
 
 class UnsignedItems(unittest.TestCase):
-    """Every YAML item under .ai/ or bundles/*/.ai/ carries a signature header
+    """Every YAML item under .ryeos/ or bundles/*/.ryeos/ carries a signature header
     (X-42: two committed-unsigned configs broke a release step). The exceptions
     are pinned here, each naming its owner; a pin whose file is now signed or
     gone fails, so the list only shrinks."""
@@ -1058,9 +1058,9 @@ class UnsignedItems(unittest.TestCase):
     # configs and a graph that the release path does not load as signed items;
     # R-70 reads them and signs or deletes them.
     PINNED = {
-        ".ai/config/development/ryeos/gnu-python-private-products.yaml": "Registry (R-70)",
-        ".ai/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry (R-70)",
-        ".ai/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry (R-70)",
+        ".ryeos/config/development/ryeos/gnu-python-private-products.yaml": "Registry (R-70)",
+        ".ryeos/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry (R-70)",
+        ".ryeos/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry (R-70)",
     }
     # A bundle's source manifest is the build input the signed manifest is
     # generated from; it is unsigned by design, whatever the bundle.
@@ -1069,7 +1069,7 @@ class UnsignedItems(unittest.TestCase):
     @staticmethod
     def in_item_directory(path: str) -> bool:
         return path.endswith(".yaml") and (
-            path.startswith(".ai/") or re.match(r"^bundles/[^/]+/\.ai/", path) is not None
+            path.startswith(".ryeos/") or re.match(r"^bundles/[^/]+/\.ryeos/", path) is not None
         )
 
     @staticmethod
@@ -1114,17 +1114,17 @@ class UnsignedItems(unittest.TestCase):
         return tmp, list(files)
 
     def test_a_planted_unsigned_item_is_refused(self):
-        tmp, tracked = self.plant({"bundles/x/.ai/config/a.yaml": "name: a\n"})
+        tmp, tracked = self.plant({"bundles/x/.ryeos/config/a.yaml": "name: a\n"})
         self.addCleanup(tmp.cleanup)
         found = self.problems(Path(tmp.name), tracked)
-        self.assertTrue(any("bundles/x/.ai/config/a.yaml is an unsigned item" in line for line in found), found)
+        self.assertTrue(any("bundles/x/.ryeos/config/a.yaml is an unsigned item" in line for line in found), found)
 
     def test_a_signed_item_a_source_manifest_and_other_files_pass(self):
         tmp, tracked = self.plant(
             {
-                ".ai/config/a.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n",
-                "bundles/x/.ai/manifest.source.yaml": "name: x\n",
-                "bundles/x/.ai/pictures/blobs/b.webp": "bin",
+                ".ryeos/config/a.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n",
+                "bundles/x/.ryeos/manifest.source.yaml": "name: x\n",
+                "bundles/x/.ryeos/pictures/blobs/b.webp": "bin",
                 "docs/a.yaml": "name: a\n",
             }
         )
@@ -1133,7 +1133,7 @@ class UnsignedItems(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_a_stale_pin_is_refused(self):
-        tmp, tracked = self.plant({".ai/config/development/ryeos/gnu-python-private-products.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n"})
+        tmp, tracked = self.plant({".ryeos/config/development/ryeos/gnu-python-private-products.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n"})
         self.addCleanup(tmp.cleanup)
         found = self.problems(Path(tmp.name), tracked)
         self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry (R-70))" in line for line in found), found)

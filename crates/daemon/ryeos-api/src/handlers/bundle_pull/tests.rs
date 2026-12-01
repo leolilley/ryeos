@@ -920,25 +920,61 @@ fn request(json: serde_json::Value) -> Request {
 
 #[test]
 fn a_request_names_exactly_one_complete_form() {
-    let link = json!({"url": "https://h/published/x", "node": "fp:a", "expect": "b"});
+    let link = json!({"source": "https://h/published/x", "node": "fp:a", "expect": "b"});
     assert!(matches!(request(link).form(), Ok(Form::Link { .. })));
-    let registry = json!({"registry": "r", "bundle": "demo", "version": "1.2.3"});
+    let named = json!({"source": "demo@1.2.3", "from": "r"});
     assert!(matches!(
-        request(registry).form(),
-        Ok(Form::Registry { .. })
+        request(named).form(),
+        Ok(Form::Registry {
+            from: Some("r"),
+            bundle: "demo",
+            version: "1.2.3"
+        })
+    ));
+    let sole = json!({"source": "demo@1.2.3"});
+    assert!(matches!(
+        request(sole).form(),
+        Ok(Form::Registry { from: None, .. })
     ));
     for body in [
-        json!({}),
-        json!({"url": "u", "node": "n", "expect": "e", "registry": "r"}),
-        json!({"url": "u", "node": "n"}),
-        json!({"registry": "r", "bundle": "demo"}),
-        json!({"url": "u", "node": "n", "expect": "e", "registry": "r", "bundle": "b", "version": "1.0.0"}),
+        // A link with a registry, or missing a pin.
+        json!({"source": "https://h/published/x", "node": "n", "expect": "e", "from": "r"}),
+        json!({"source": "https://h/published/x", "node": "n"}),
+        // A name with a pin.
+        json!({"source": "demo@1.0.0", "node": "n"}),
+        json!({"source": "demo@1.0.0", "from": "r", "expect": "e"}),
+        // A bare name: a version is required.
+        json!({"source": "demo"}),
+        json!({"source": "demo@"}),
+        json!({"source": "@1.0.0"}),
     ] {
-        let refusal = request(body).form().err().expect("refused");
-        assert_eq!(refusal.code(), "publication_request_form_invalid");
+        let refusal = request(body.clone()).form().err().expect("refused");
+        assert_eq!(refusal.code(), "publication_request_form_invalid", "{body}");
     }
-    // An unknown field is still refused outright.
-    assert!(serde_json::from_value::<Request>(json!({"registry": "r", "extra": 1})).is_err());
+    // No source, or an unknown field, is refused outright.
+    assert!(serde_json::from_value::<Request>(json!({"from": "r"})).is_err());
+    assert!(serde_json::from_value::<Request>(json!({"source": "d@1", "extra": 1})).is_err());
+    assert!(serde_json::from_value::<Request>(json!({"source": "d@1", "registry": "r"})).is_err());
+}
+
+#[test]
+fn a_link_source_that_names_a_local_file_is_refused_by_the_target_check() {
+    // The form check reads only the shape: a scheme makes it a link. The
+    // target check is what refuses a non-network scheme, typed, whatever
+    // allow_internal says, before anything is read or fetched.
+    let body = json!({
+        "source": "file:///etc/passwd",
+        "node": format!("fp:{}", "0".repeat(64)),
+        "expect": "0".repeat(64),
+    });
+    let request = request(body);
+    let Ok(Form::Link { url, .. }) = request.form() else {
+        panic!("a source with a scheme is the link form");
+    };
+    for allow_internal in [false, true] {
+        let refused = parse_target(url, allow_internal).unwrap_err();
+        assert_eq!(refused.code(), "publication_insecure_url", "{refused}");
+    }
 }
 
 #[test]

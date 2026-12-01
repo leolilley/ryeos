@@ -11,7 +11,7 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[3]
-RENDER = ROOT / "bundles/render-sandbox/.ai"
+RENDER = ROOT / "bundles/render-sandbox/.ryeos"
 
 
 class RenderSnapshotProductionSourceTests(unittest.TestCase):

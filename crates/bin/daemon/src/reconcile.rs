@@ -5379,11 +5379,14 @@ mod tests {
             .finalize_thread("T-late", &finalize_record("failed"))
             .unwrap();
         // No launcher at all: the graceful stop proves nothing is running and
-        // the row is settled on its behalf after the short wait.
+        // the row is settled on its behalf once the grace runs out. The grace
+        // must outlast the graceful stop's own store work, or the stop is
+        // forced and the child ends `killed`; 200 ms did not on a loaded
+        // runner, so it is two seconds here (production's default is 30).
         let report = ryeos_app::cascade::stop_flagged_children_on_parent_end(
             &state,
             "T-late",
-            std::time::Duration::from_millis(200),
+            std::time::Duration::from_secs(2),
         )
         .unwrap();
         assert_eq!(report.stopped, vec!["T-late-flagged".to_string()]);

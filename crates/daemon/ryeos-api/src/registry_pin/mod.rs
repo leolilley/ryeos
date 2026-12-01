@@ -1,7 +1,7 @@
 //! The registry pin: where a node resolves `name@version` through a
 //! registry's published index.
 //!
-//! A pin is a node-signed record at `<app_root>/.ai/node/registries/<name>.yaml`
+//! A pin is a node-signed record at `<app_root>/.ryeos/node/registries/<name>.yaml`
 //! naming the registry's base URL and the fingerprint of the node key that
 //! signs its index. It is verified under this node's own key on every read,
 //! like a remote pin. It grants nothing: the publisher pin, the node key pin
@@ -48,6 +48,11 @@ pub enum RegistryError {
     NotPinned { name: String },
     #[error("registry_pin_invalid: {path} {reason}. Delete the file and pin the registry again")]
     PinInvalid { path: PathBuf, reason: String },
+    #[error(
+        "registry_choice_required: name the registry with --from; {}",
+        describe_pinned(pinned)
+    )]
+    ChoiceRequired { pinned: Vec<String> },
     #[error("registry_pin_unreadable: {path} cannot be read securely: {reason}")]
     PinUnreadable { path: PathBuf, reason: String },
     #[error("registry_pin_input_invalid: {0}")]
@@ -91,6 +96,7 @@ impl RegistryError {
         match self {
             Self::NameInvalid => "registry_name_invalid",
             Self::NotPinned { .. } => "registry_not_pinned",
+            Self::ChoiceRequired { .. } => "registry_choice_required",
             Self::PinInvalid { .. } => "registry_pin_invalid",
             Self::PinUnreadable { .. } => "registry_pin_unreadable",
             Self::PinInputInvalid(_) => "registry_pin_input_invalid",
@@ -112,6 +118,18 @@ impl RegistryError {
             | Self::HighWaterWriteFailed(_) => 500,
             _ => 422,
         }
+    }
+}
+
+fn describe_pinned(pinned: &[String]) -> String {
+    if pinned.is_empty() {
+        "no registry is pinned on this node".to_owned()
+    } else {
+        format!(
+            "this node pins {} registries: {}",
+            pinned.len(),
+            pinned.join(", ")
+        )
     }
 }
 
@@ -182,7 +200,7 @@ fn check_fingerprint(fingerprint: &str) -> Result<(), String> {
 
 /// Write one registry's node-signed pin record, replacing any previous record
 /// for the name. Callers must have admitted the operator. The directory is
-/// created 0o700 and the record 0o600, whatever the umask. `.ai/node` must
+/// created 0o700 and the record 0o600, whatever the umask. `.ryeos/node` must
 /// already exist.
 pub fn write_registry_pin(
     app_root: &Path,
@@ -263,6 +281,135 @@ pub fn apply_registry_unpin(
         "registry": request.name,
         "removed": removed,
     }))
+}
+
+/// One pin record that did not load, for the doctor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidRegistryPin {
+    /// The file stem, or the file name when it is not a valid registry name.
+    pub name: String,
+    pub path: PathBuf,
+    pub error: RegistryError,
+}
+
+/// Every pin record on this node, verified, and the records that did not
+/// verify. Both lists are sorted by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RegistryPinsReport {
+    pub pins: Vec<RegistryPin>,
+    pub invalid: Vec<InvalidRegistryPin>,
+}
+
+impl RegistryPinsReport {
+    /// Every name a record is held under, loaded or not, sorted.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .pins
+            .iter()
+            .map(|pin| pin.name.clone())
+            .chain(self.invalid.iter().map(|entry| entry.name.clone()))
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+/// Read every record in the pin directory. An absent directory is no pins. A
+/// file whose stem is not a registry name, or that is not a `.yaml` file, is
+/// listed as invalid, never read.
+pub fn list_registry_pins(app_root: &Path) -> Result<RegistryPinsReport, RegistryError> {
+    let dir = registry_pins_dir(app_root);
+    if !dir.exists() {
+        return Ok(RegistryPinsReport::default());
+    }
+    let node_key = ryeos_engine::trust::load_node_verifying_key(app_root).map_err(|error| {
+        RegistryError::PinUnreadable {
+            path: dir.clone(),
+            reason: error.to_string(),
+        }
+    })?;
+    list_registry_pins_under(app_root, &node_key)
+}
+
+/// [`list_registry_pins`] with the node's verifying key supplied.
+pub fn list_registry_pins_under(
+    app_root: &Path,
+    node_key: &lillux::crypto::VerifyingKey,
+) -> Result<RegistryPinsReport, RegistryError> {
+    let dir = registry_pins_dir(app_root);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(RegistryPinsReport::default());
+        }
+        Err(error) => {
+            return Err(RegistryError::PinUnreadable {
+                path: dir,
+                reason: error.to_string(),
+            });
+        }
+    };
+    let mut report = RegistryPinsReport::default();
+    for entry in entries {
+        let entry = entry.map_err(|error| RegistryError::PinUnreadable {
+            path: dir.clone(),
+            reason: error.to_string(),
+        })?;
+        let path = entry.path();
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        let stem = file_name
+            .strip_suffix(".yaml")
+            .filter(|stem| validate_registry_name(stem).is_ok());
+        let Some(stem) = stem else {
+            report.invalid.push(InvalidRegistryPin {
+                name: file_name,
+                path,
+                error: RegistryError::NameInvalid,
+            });
+            continue;
+        };
+        match load_registry_pin_under(app_root, stem, node_key) {
+            Ok(pin) => report.pins.push(pin),
+            Err(error) => report.invalid.push(InvalidRegistryPin {
+                name: stem.to_owned(),
+                path,
+                error,
+            }),
+        }
+    }
+    report.pins.sort_by(|a, b| a.name.cmp(&b.name));
+    report.invalid.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(report)
+}
+
+/// The registry a pull by name resolves through: the one named, or, when none
+/// is named, the only one pinned. With none or several pinned and none named,
+/// `registry_choice_required` lists them.
+pub fn choose_registry(app_root: &Path, named: Option<&str>) -> Result<String, RegistryError> {
+    match named {
+        Some(name) => choose_registry_in(&RegistryPinsReport::default(), Some(name)),
+        None => choose_registry_in(&list_registry_pins(app_root)?, None),
+    }
+}
+
+/// [`choose_registry`] over a listing already read. A named registry is
+/// checked against the name grammar only; loading its pin refuses it if it
+/// is not pinned. An unnamed choice takes the only record, and only when it
+/// verified.
+pub fn choose_registry_in(
+    report: &RegistryPinsReport,
+    named: Option<&str>,
+) -> Result<String, RegistryError> {
+    if let Some(name) = named {
+        validate_registry_name(name)?;
+        return Ok(name.to_owned());
+    }
+    match (report.pins.as_slice(), report.invalid.is_empty()) {
+        ([only], true) => Ok(only.name.clone()),
+        _ => Err(RegistryError::ChoiceRequired {
+            pinned: report.names(),
+        }),
+    }
 }
 
 /// Load and verify one registry's pin under this node's own key. An absent

@@ -85,6 +85,11 @@ pub async fn handle_open_surface(
     let SurfaceOpenSelection::Authored { surface_ref } = &request.selection else {
         unreachable!("closed selection handled")
     };
+    crate::session_surface_policy::require_surface_admitted(
+        &state,
+        &session.principal_id,
+        surface_ref,
+    )?;
     let compile_context = HandlerContext::new(
         session.principal_id.clone(),
         session.granted_caps.clone(),

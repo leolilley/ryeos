@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 
-/// Verify that an existing bundle directory has the expected `.ai/` structure.
+/// Verify that an existing bundle directory has the expected `.ryeos/` structure.
 pub(super) fn verify_bundle_structure(target: &Path) -> Result<()> {
     if !target.join(ryeos_engine::AI_DIR).is_dir() {
         bail!(
@@ -99,7 +99,7 @@ pub(super) fn install_bundle(
     registration: serde_json::Value,
     validate_staging: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<PathBuf> {
-    // Copy bundle into <app_root>/.ai/bundles/<name>/
+    // Copy bundle into <app_root>/.ryeos/bundles/<name>/
     let target = app_root
         .join(ryeos_engine::AI_DIR)
         .join("bundles")

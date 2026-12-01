@@ -269,7 +269,7 @@ impl NativeCapacityAccountBinding {
             "capacity policy differs from original issuance"
         );
         let root = PinnedDirectory::open(app_root)?.context("capacity root absent")?;
-        let runtime = PinnedDirectory::open(&app_root.join(".ai/state"))?
+        let runtime = PinnedDirectory::open(&app_root.join(".ryeos/state"))?
             .context("capacity runtime absent")?;
         ensure!(
             root.identity()? == self.root_identity && runtime.identity()? == self.runtime_identity,
@@ -278,7 +278,7 @@ impl NativeCapacityAccountBinding {
         );
         root.ensure_path_binding()?;
         runtime.ensure_path_binding()?;
-        let directory = PinnedDirectory::open(&app_root.join(".ai/node/native-capacity"))?
+        let directory = PinnedDirectory::open(&app_root.join(".ryeos/node/native-capacity"))?
             .context("capacity directory absent")?;
         directory.ensure_path_binding()?;
         directory.require_owner_private_directory()?;
@@ -430,7 +430,7 @@ pub(crate) fn prepare_initial_capacity_binding(
     let original_deadline = lillux::time::MonotonicDeadline::after(
         std::time::Duration::from_millis(policy.recovery.maximum_duration_ms),
     );
-    let onboarding = PinnedDirectory::open(&app_root.join(".ai/config/onboarding"))?
+    let onboarding = PinnedDirectory::open(&app_root.join(".ryeos/config/onboarding"))?
         .context("operator onboarding absent")?;
     if onboarding
         .open_pinned_regular(OsStr::new("native-capacity-issuance.json"), false)?
@@ -463,10 +463,10 @@ pub(crate) fn prepare_initial_capacity_binding(
         "capacity allowance omits persistent control files"
     );
     let root = PinnedDirectory::open(app_root)?.context("capacity root absent")?;
-    let runtime =
-        PinnedDirectory::open(&app_root.join(".ai/state"))?.context("capacity runtime absent")?;
+    let runtime = PinnedDirectory::open(&app_root.join(".ryeos/state"))?
+        .context("capacity runtime absent")?;
     let node =
-        PinnedDirectory::open(&app_root.join(".ai/node"))?.context("node namespace absent")?;
+        PinnedDirectory::open(&app_root.join(".ryeos/node"))?.context("node namespace absent")?;
     root.ensure_path_binding()?;
     runtime.ensure_path_binding()?;
     node.ensure_path_binding()?;
@@ -671,7 +671,7 @@ impl OperatorLineage {
     /// The lineage of this node's capacity account, from the issuance document
     /// and the signer registry.
     pub(crate) fn load(app_root: &Path) -> Result<Self> {
-        let parent = PinnedDirectory::open(&app_root.join(".ai/config/onboarding"))?
+        let parent = PinnedDirectory::open(&app_root.join(".ryeos/config/onboarding"))?
             .context("capacity issuance directory absent")?;
         let input = super::RetainedInput::capture(
             parent,
@@ -838,7 +838,7 @@ pub(crate) fn load_existing_capacity_binding(
     node_fingerprint: &str,
     policy: &NodeNativeCapacityPolicy,
 ) -> Result<NativeCapacityAccountBinding> {
-    let parent = PinnedDirectory::open(&app_root.join(".ai/config/onboarding"))?
+    let parent = PinnedDirectory::open(&app_root.join(".ryeos/config/onboarding"))?
         .context("capacity issuance directory absent")?;
     let input = super::RetainedInput::capture(
         parent,
@@ -1739,8 +1739,8 @@ impl RetainedCapacityAccount {
         bootstrap.spend(inputs, ACCOUNT_READ_WORK)?;
         let ai = inputs
             .root
-            .open_child_directory(OsStr::new(".ai"))?
-            .context("initialized capacity .ai directory is absent")?;
+            .open_child_directory(OsStr::new(".ryeos"))?
+            .context("initialized capacity .ryeos directory is absent")?;
         let node = ai
             .open_child_directory(OsStr::new("node"))?
             .context("initialized capacity node directory is absent")?;
@@ -1882,8 +1882,8 @@ impl RetainedCapacityAccount {
         budget.spend(inputs, anchor::READ_WORK)?;
         let onboarding = inputs
             .root
-            .open_child_directory(OsStr::new(".ai"))?
-            .context("initialized capacity .ai directory is absent")?
+            .open_child_directory(OsStr::new(".ryeos"))?
+            .context("initialized capacity .ryeos directory is absent")?
             .open_child_directory(OsStr::new("config"))?
             .context("initialized capacity config directory is absent")?
             .open_child_directory(OsStr::new("onboarding"))?
@@ -2519,7 +2519,7 @@ pub fn inspect_capacity_account(app_root: &Path) -> Result<Option<CapacityAccoun
     binding.validate()?;
     let policy = &binding.policy;
     let issuance = binding.issuance_digest()?;
-    let directory = PinnedDirectory::open(&app_root.join(".ai/node/native-capacity"))?
+    let directory = PinnedDirectory::open(&app_root.join(".ryeos/node/native-capacity"))?
         .context("capacity directory absent")?;
     ensure!(
         directory.identity()? == binding.account_directory_identity,

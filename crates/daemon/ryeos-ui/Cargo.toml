@@ -12,6 +12,7 @@ scheduling = ["dep:ryeos-scheduler-service", "ryeos-api/scheduling"]
 # fixtures used by this crate's tests.
 test-support = [
   "dep:tempfile",
+  "ryeos-api/test-support",
   "ryeos-app/test-support",
   "ryeos-engine/test-support",
   "ryeos-node-runtime/test-support",

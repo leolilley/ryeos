@@ -11,7 +11,7 @@
 //! These are engine-level e2e tests (resolve → verify → build_plan →
 //! execute_plan), mirroring `hello_world_python.rs`; each launches a real
 //! `python3`. The full contract is documented in
-//! `bundles/ryeos-docs/.ai/knowledge/ryeos/core/runtimes/python-runtime-contract.md`.
+//! `bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/runtimes/python-runtime-contract.md`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -32,7 +32,7 @@ use serde_json::Value;
 
 fn isolation_app_root() -> PathBuf {
     let root = tempfile::tempdir().unwrap().keep();
-    let fixtures = root.join(".ai/test-fixtures");
+    let fixtures = root.join(".ryeos/test-fixtures");
     fs::create_dir_all(&fixtures).unwrap();
     // A disabled (non-enforcing) policy in the current schema, narrowed to
     // the verified code and project roots these tests exercise.
@@ -57,7 +57,7 @@ fn build_engine_against_bundle() -> Engine {
     let trust_store = ryeosd::test_support::fixture_trust_store();
 
     let bundle_root = workspace_root().join("bundles/core");
-    let kinds_dir = bundle_root.join(".ai/node/engine/kinds");
+    let kinds_dir = bundle_root.join(".ryeos/node/engine/kinds");
     let kinds =
         KindRegistry::load_base(&[kinds_dir], &trust_store).expect("live bundle kinds load");
 
@@ -97,11 +97,11 @@ fn unique_project_dir(tag: &str) -> PathBuf {
 }
 
 /// Write a Python tool file with the given runtime executor_id, returning
-/// the project root. `rel` is the path under `.ai/tools` (e.g.
+/// the project root. `rel` is the path under `.ryeos/tools` (e.g.
 /// `probe/probe`), `runtime` is the script/function runtime ref tail.
 fn write_python_tool(project_dir: &Path, rel: &str, runtime: &str, body: &str) {
     let tool_path = project_dir
-        .join(".ai")
+        .join(".ryeos")
         .join("tools")
         .join(format!("{rel}.py"));
     fs::create_dir_all(tool_path.parent().unwrap()).unwrap();

@@ -2,7 +2,7 @@
 //!
 //! Parsers are their own kind. The kind identity is implicit in where
 //! the file lives (under the `parser` kind's `location.directory`,
-//! typically `.ai/parsers/ryeos/core/...`) — there is no discriminator
+//! typically `.ryeos/parsers/ryeos/core/...`) — there is no discriminator
 //! field on the descriptor. The boot-time `ParserRegistry` loader uses
 //! the raw signed-YAML loader (same shape as the `KindRegistry`'s
 //! loader) so the cycle of "you need a parser to load parsers" is

@@ -20,8 +20,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[3]
-TOOL = ROOT / ".ai/tools/ryeos/development/static-link-inputs/assemble.py"
-INTENT_PATH = "bundles/environment-qualification/.ai/config/development/ryeos/static-link-contract-intent.yaml"
+TOOL = ROOT / ".ryeos/tools/ryeos/development/static-link-inputs/assemble.py"
+INTENT_PATH = "bundles/environment-qualification/.ryeos/config/development/ryeos/static-link-contract-intent.yaml"
 INTENT = ROOT / INTENT_PATH
 SIGNER = "a" * 64
 
@@ -102,7 +102,7 @@ class StaticLinkProducerIntentTests(unittest.TestCase):
         self.assertEqual(subject["mount_root"], "execution_runtime")
         self.assertEqual(subject["mount"], "static-link-inputs")
         self.assertRegex(subject["digest"], r"^[0-9a-f]{64}$")
-        graph = yaml.safe_load((ROOT / ".ai/graphs/ryeos/development/static-link-inputs-production.yaml").read_text())
+        graph = yaml.safe_load((ROOT / ".ryeos/graphs/ryeos/development/static-link-inputs-production.yaml").read_text())
         self.assertEqual(graph["config"]["nodes"]["produce"]["action"]["params"], {})
         self.assertNotIn("CONTRACT_BODY_SHA256", TOOL.read_text())
         _, body = (ROOT / self.module.CONTRACT).read_bytes().split(b"\n", 1)
@@ -169,7 +169,7 @@ module.main()
         correct = authored_request(body)
         invalid = [{}, {"expected_contract_body_sha256": hashlib.sha256(body).hexdigest()},
                    {"resolved_config": correct["resolved_config"]["value"]}]
-        for key, value in (("bundle_name", "bundle-release"), ("config_path", ".ai/config/intent.yaml"),
+        for key, value in (("bundle_name", "bundle-release"), ("config_path", ".ryeos/config/intent.yaml"),
                            ("signer_fingerprint", "unsigned")):
             request = copy.deepcopy(correct)
             request["resolved_config"]["source"][key] = value
@@ -203,8 +203,8 @@ module.main()
             with mock.patch.object(self.module.os, "fstat", side_effect=changed):
                 with self.assertRaisesRegex(ValueError, "changed while read"):
                     self.module.stable_contract(project)
-            (project / ".ai").rename(root / "outside")
-            (project / ".ai").symlink_to(root / "outside", target_is_directory=True)
+            (project / ".ryeos").rename(root / "outside")
+            (project / ".ryeos").symlink_to(root / "outside", target_is_directory=True)
             with self.assertRaisesRegex(ValueError, "unsafe.*parent"):
                 self.module.stable_contract(project)
 

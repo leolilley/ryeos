@@ -151,7 +151,7 @@ mod tests {
     fn the_admission_submit_command_defaults_to_the_local_policy() {
         let command: serde_json::Value = serde_yaml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../bundles/core/.ai/node/commands/admission-submit.yaml"
+            "/../../../bundles/core/.ryeos/node/commands/admission-submit.yaml"
         )))
         .unwrap();
         assert_eq!(command["defaults"]["policy"], LOCAL_ADMISSION_POLICY);
