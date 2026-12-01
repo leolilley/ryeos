@@ -5373,7 +5373,7 @@ async fn run_production_tls_candidate(
 
     let (workspace_project, workspace_lifeline) =
         ryeos_app::temp_dir_guard::create_runtime_workspace(
-            &root.path().join(".ryeos/state/cache"),
+            &state.config.runtime_root().cache(),
             "W-external-composed-controller",
         )
         .unwrap();
