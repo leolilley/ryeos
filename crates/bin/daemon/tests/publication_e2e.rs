@@ -339,7 +339,12 @@ async fn a_publication_stops_being_served_after_not_after() {
     assert_eq!(status, 200, "{published:#}");
     let (status, _) = get(&h, &format!("/published/{}", record.id)).await;
     assert_eq!(status, 200);
+    let waited_from = std::time::Instant::now();
     while lillux::time::unix_secs_now() <= not_after + 1 {
+        assert!(
+            waited_from.elapsed() < std::time::Duration::from_secs(60),
+            "the clock did not pass not_after {not_after} within 60 s"
+        );
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
     let (status, gone) = get_json(&h, &format!("/published/{}", record.id)).await;
