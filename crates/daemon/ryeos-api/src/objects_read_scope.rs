@@ -576,6 +576,11 @@ fn thread_record_of(object: &Value) -> Option<Option<&str>> {
         .then(|| object.get("thread_id").and_then(Value::as_str))
 }
 
+/// The refusal of a raw read, by a caller that is not the operator, of one
+/// stored piece of a running text: the floor masks a stream's running texts
+/// across records, which a read of one piece cannot.
+pub const RUNNING_TEXT_PIECE_OPERATOR_ONLY: &str = "running_text_piece_operator_only";
+
 /// What a CAS read may serve of the objects that are thread or event records.
 /// They carry run output and error text, so a caller that is not the operator
 /// reads one only when it owns the thread it records, and then only when it
@@ -589,6 +594,9 @@ pub struct ThreadRecordGate {
     /// that this caller may read the placement's records: only the secret
     /// match applies.
     placement_admitted: bool,
+    /// The running texts the node's `event_storage` policy declares; a stored
+    /// event that carries one is read by the operator only.
+    running_texts: Vec<ryeos_node_runtime::node_policy::sections::event_storage::RunningTextEntry>,
 }
 
 impl ThreadRecordGate {
@@ -597,9 +605,19 @@ impl ThreadRecordGate {
         if ryeos_app::operator_authority::require_admitted_operator(state, ctx).is_ok() {
             return Ok(Self::operator());
         }
-        match ryeos_app::secret_floor::SecretFloor::for_node(state) {
-            Ok(floor) => Ok(Self::with_floor(floor)),
-            Err(error) => {
+        let running_texts = state
+            .node_policy
+            .require::<ryeos_node_runtime::node_policy::sections::event_storage::EventStoragePolicy>()
+            .map(|policy| policy.running_texts().to_vec());
+        match (
+            ryeos_app::secret_floor::SecretFloor::for_node(state),
+            running_texts,
+        ) {
+            (Ok(floor), Ok(running_texts)) => Ok(Self {
+                running_texts,
+                ..Self::with_floor(floor)
+            }),
+            (Err(error), _) | (_, Err(error)) => {
                 tracing::warn!(
                     error = %format!("{error:#}"),
                     "secret floor unavailable; thread records withheld from a non-operator reader"
@@ -626,6 +644,7 @@ impl ThreadRecordGate {
             floor: None,
             owned: Default::default(),
             placement_admitted: false,
+            running_texts: Vec::new(),
         }
     }
 
@@ -634,7 +653,25 @@ impl ThreadRecordGate {
             floor: Some(floor),
             owned: Default::default(),
             placement_admitted: false,
+            running_texts: Vec::new(),
         }
+    }
+
+    /// Whether `object` is a stored event that carries a declared running
+    /// text.
+    fn is_running_text_piece(&self, object: &Value) -> bool {
+        if object.get("kind").and_then(Value::as_str) != Some("thread_event") {
+            return false;
+        }
+        let (Some(event_type), Some(payload)) = (
+            object.get("event_type").and_then(Value::as_str),
+            object.get("payload"),
+        ) else {
+            return false;
+        };
+        self.running_texts
+            .iter()
+            .any(|entry| entry.event_type == event_type && payload.pointer(&entry.text).is_some())
     }
 
     /// Admit one object about to be served. An object that is not a thread
@@ -713,6 +750,13 @@ impl ThreadRecordGate {
         let Some(thread_id) = thread_record_of(object) else {
             return Ok(());
         };
+        if self.is_running_text_piece(object) {
+            return Err(ryeos_app::handler_error::typed_refusal(
+                RUNNING_TEXT_PIECE_OPERATOR_ONLY,
+                403,
+                "one piece of a streamed text is read by the node's operator only; read the stream instead",
+            ));
+        }
         let owned = match thread_id {
             _ if self.placement_admitted => true,
             None => false,
@@ -1004,5 +1048,43 @@ mod tests {
                 never_asked,
             )
             .unwrap();
+    }
+
+    #[test]
+    fn a_stored_piece_of_a_running_text_is_read_by_the_operator_only() {
+        let piece = serde_json::json!({
+            "kind": "thread_event",
+            "thread_id": "T-1",
+            "event_type": "cognition_in",
+            "payload": {"content_hash": "h", "chunk_index": 0, "chunk_count": 2, "content_chunk": "part"},
+        });
+        let whole = serde_json::json!({
+            "kind": "thread_event",
+            "thread_id": "T-1",
+            "event_type": "cognition_in",
+            "payload": {"text": "whole"},
+        });
+        let ctx = HandlerContext::anonymous();
+        let mut gate = ThreadRecordGate {
+            running_texts:
+                ryeos_node_runtime::node_policy::sections::event_storage::shipped_running_texts(),
+            ..ThreadRecordGate::with_floor(ryeos_app::secret_floor::SecretFloor::from_values(
+                vec![],
+            ))
+        };
+        gate.placement_admitted = true;
+        match gate.admit_with(&ctx, "h1", &piece, |_| Ok(None)) {
+            Err(HandlerError::Structured { code, .. }) => {
+                assert_eq!(code, RUNNING_TEXT_PIECE_OPERATOR_ONLY)
+            }
+            other => panic!("a piece must be refused: {other:?}"),
+        }
+        assert!(gate.admit_with(&ctx, "h2", &whole, |_| Ok(None)).is_ok());
+        let mut operator = ThreadRecordGate::operator();
+        assert!(
+            operator
+                .admit_with(&ctx, "h1", &piece, |_| Ok(None))
+                .is_ok()
+        );
     }
 }

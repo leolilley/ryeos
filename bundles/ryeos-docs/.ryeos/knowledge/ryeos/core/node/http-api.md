@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T17:50:24Z:c453b01f27076582faa5586f346e71ac8d063ddcddac50b511ade79e03397843:BY7glkvaL+Tsh5X2KSXZN5AqewGfMxK0Ssm7bFd7gUDAJqHnY74qFiAJILK5tR4DylkeMADNvQo2M3qMfVxMAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T18:17:57Z:c94ac140f068f9f374589e95efcda87e8f1d31ce14204160d21a9ff6a77bc810:YfI7iQABg4iYJR5hnZ+8XyaEVUken7+gczyws4DLWnYjwswNeKvwn3i96cWt+fhR6WKBrbnRqq2XbjxU75r1Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -129,8 +129,24 @@ The floor has limits, and the node's capability report states them in its
   matched secret is replaced by the fixed marker `[withheld]` and the record
   is kept. A stored thread event or snapshot that holds a secret is refused
   whole to a raw object read.
-- Matching is per record. A secret streamed across two records, part in
-  each, is not matched in either.
+- Across the records of one stream, the end of each running text the node's
+  `event_storage` policy declares (`running_texts`: streamed model text,
+  tool-call arguments, a large input sent in chunks) is held back by one byte
+  less than the longest form of any secret the node holds. A secret split
+  across two records of such a text is therefore whole when it is masked, and
+  the text reaches the caller that much later. Held-back bytes go out with the
+  next piece of the same text, or before the thread's terminal record as a
+  record of the same type without a replay id. A record that carries a
+  declared text without a readable text or key is withheld whole.
+- A resumed stream takes back what it held: a durable text by reading its
+  earlier pieces again without sending them, an ephemeral one from memory in
+  the same process. After the node restarts, the first held-back bytes of each
+  ephemeral text that was open are not shown; the stored message keeps them.
+- Bytes sent before a longer secret joined the node's secrets were held back
+  by the smaller window.
+- A raw object read of one stored piece of a declared running text is the
+  operator's only (`running_text_piece_operator_only`).
+- A text no declared running text names is matched per record.
 
 ### `POST /execute/stream`
 

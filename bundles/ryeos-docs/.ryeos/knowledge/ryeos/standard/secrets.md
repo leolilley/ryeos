@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T17:50:24Z:422b82cee805aad9c10cd7c722c9ff7c9064b2a5944a69782cbf8c2efae83676:1ZCXIQNMbYvCk8n/EL0cSjdzOfx1NBP5Pq5NaKWWnUSod+mbLpu7SgLSPS05XAN7/NEzr6QklmVkxumvG37KDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-01T18:17:57Z:77b1284a352be45c85c24b15d4f888b20a1570aa5edb2d21af50a1bb1982311a:4K8chol5jwfvHltU0y8X1zZkTRO8E4FvdMM53vFyBBsIpzGKbnuWETV53CM59NE84FWmn9oJKC0fA2qScT2sBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [secrets, vault, env, dotenv, providers, security]
@@ -154,8 +154,11 @@ at least the report's `minimum_matched_bytes`: it does not see encoded,
 hashed, split or shortened values or values the node does not hold, a reader
 who controls answer text can confirm a guessed secret. Event and stream
 records are masked instead of refused: each matched secret becomes the fixed
-marker `[withheld]`. Matching is per record: a secret streamed across two
-records, part in each, is not matched. See
+marker `[withheld]`. Across the records of one stream, the end of each
+running text the node's `event_storage` policy declares (streamed model text,
+tool-call arguments, a large input sent in chunks) is held back, so a secret
+split across two of its records is masked whole; a raw read of one stored
+piece of such a text is the operator's only. See
 [HTTP API](../core/node/http-api.md#secret-floor-secret_floor_withheld).
 
 ## The `.env` overlay only reads what was declared

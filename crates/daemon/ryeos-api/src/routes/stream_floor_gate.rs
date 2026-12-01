@@ -367,3 +367,192 @@ fn prime_durable(
         after = page.events.last().map(|event| event.chain_seq);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ryeos_runtime::workload_client::SECRET_FLOOR_MARKER;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    const SECRET: &str = "sk-live-0123456789";
+
+    fn gate(floor: bool) -> StreamGate {
+        let floor: CallerFloor =
+            floor.then(|| Arc::new(SecretFloor::from_values(vec![SECRET.to_owned()])));
+        StreamGate::without_store(
+            floor,
+            ryeos_node_runtime::node_policy::sections::event_storage::shipped_running_texts(),
+        )
+    }
+
+    fn record(
+        seq: i64,
+        event_type: &str,
+        storage_class: &str,
+        payload: Value,
+    ) -> PersistedEventRecord {
+        PersistedEventRecord {
+            event_id: seq,
+            event_hash: None,
+            chain_root_id: "T-root".into(),
+            chain_seq: seq,
+            thread_id: "T-root".into(),
+            thread_seq: seq,
+            event_type: event_type.into(),
+            storage_class: storage_class.into(),
+            ts: "2026-12-02T00:00:00Z".into(),
+            prev_chain_event_hash: None,
+            prev_thread_event_hash: None,
+            payload,
+        }
+    }
+
+    /// A turn streamed as two deltas around an unrelated record, then the
+    /// thread's end; what the caller receives, in order.
+    fn served(gate: &mut StreamGate, a: &str, b: &str) -> Vec<RouteStreamEnvelope> {
+        let mut out = Vec::new();
+        for record in [
+            record(
+                1,
+                "cognition_out",
+                "ephemeral",
+                json!({"turn": 1, "delta": a}),
+            ),
+            record(2, "cognition_usage", "indexed", json!({"input_tokens": 3})),
+            record(
+                3,
+                "cognition_out",
+                "ephemeral",
+                json!({"turn": 1, "delta": b}),
+            ),
+            record(4, "thread_completed", "indexed", json!({})),
+        ] {
+            out.extend(gate.persisted(&record));
+        }
+        out
+    }
+
+    fn deltas(envelopes: &[RouteStreamEnvelope]) -> String {
+        envelopes
+            .iter()
+            .filter_map(|envelope| envelope.payload.pointer("/payload/delta"))
+            .filter_map(Value::as_str)
+            .collect()
+    }
+
+    #[test]
+    fn a_secret_split_across_two_served_records_never_reaches_a_non_operator() {
+        let full = format!("before {SECRET} after");
+        for cut in 0..=full.len() {
+            let (a, b) = full.split_at(cut);
+            let out = served(&mut gate(true), a, b);
+            let everything: String = out.iter().map(|e| e.payload.to_string()).collect();
+            assert!(!everything.contains(SECRET), "cut {cut}");
+            assert_eq!(
+                deltas(&out),
+                full.replace(SECRET, SECRET_FLOOR_MARKER),
+                "cut {cut}"
+            );
+            let last = out.last().unwrap();
+            assert_eq!(last.event_type, "thread_completed", "cut {cut}");
+            assert_eq!(last.id.as_deref(), Some("4"));
+        }
+    }
+
+    #[test]
+    fn a_held_tail_closes_before_the_terminal_record_without_a_replay_id() {
+        let out = served(&mut gate(true), "short", " tail");
+        let closing = &out[out.len() - 2];
+        assert_eq!(closing.event_type, "cognition_out");
+        assert!(closing.id.is_none());
+        assert_eq!(closing.payload["storage_class"], "ephemeral");
+        assert_eq!(closing.payload["thread_id"], "T-root");
+    }
+
+    #[test]
+    fn the_operator_receives_every_record_unchanged() {
+        let full = format!("before {SECRET} after");
+        let (a, b) = full.split_at(10);
+        let out = served(&mut gate(false), a, b);
+        assert_eq!(out.len(), 4);
+        assert_eq!(deltas(&out), full);
+    }
+
+    #[test]
+    fn a_malformed_running_text_record_is_withheld_whole() {
+        let mut gate = gate(true);
+        let out = gate.persisted(&record(
+            1,
+            "cognition_out",
+            "ephemeral",
+            json!({"delta": "x"}),
+        ));
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn history_records_are_held_in_place_and_never_complete_a_secret() {
+        let full = format!("input {SECRET} text");
+        for cut in 1..full.len() {
+            let (a, b) = full.split_at(cut);
+            let mut gate = gate(true);
+            let mut seen = String::new();
+            for (index, piece) in [a, b].into_iter().enumerate() {
+                let mut event = serde_json::to_value(record(
+                    index as i64 + 1,
+                    "cognition_in",
+                    "indexed",
+                    json!({"content_hash": "h", "chunk_index": index, "chunk_count": 2, "content_chunk": piece}),
+                ))
+                .unwrap();
+                assert!(gate.record_in_place(&mut event));
+                assert_eq!(event["chain_seq"], index as i64 + 1);
+                seen.push_str(event["payload"]["content_chunk"].as_str().unwrap());
+            }
+            assert_eq!(seen, full.replace(SECRET, SECRET_FLOOR_MARKER), "cut {cut}");
+        }
+    }
+
+    #[test]
+    fn a_resumed_stream_of_the_same_caller_takes_back_its_held_tails() {
+        let full = format!("say {SECRET} now");
+        for cut in 1..full.len() {
+            let (a, b) = full.split_at(cut);
+            let caller = format!("fp:resume-test-{cut}");
+            let mut first = gate(true);
+            first.caller = Some(caller.clone());
+            let sent = deltas(&first.persisted(&record(
+                1,
+                "cognition_out",
+                "ephemeral",
+                json!({"turn": 1, "delta": a}),
+            )));
+            drop(first);
+
+            let mut second = gate(true);
+            second.caller = Some(caller.clone());
+            let mut stream = StreamFloor::new(
+                &SecretFloor::from_values(vec![SECRET.to_owned()]),
+                ryeos_node_runtime::node_policy::sections::event_storage::shipped_running_texts(),
+            )
+            .resumed();
+            stream.refill(take_kept(&caller));
+            second.stream = Some(stream);
+            let mut rest = Vec::new();
+            for record in [
+                record(
+                    2,
+                    "cognition_out",
+                    "ephemeral",
+                    json!({"turn": 1, "delta": b}),
+                ),
+                record(3, "thread_completed", "indexed", json!({})),
+            ] {
+                rest.extend(second.persisted(&record));
+            }
+            let seen = format!("{sent}{}", deltas(&rest));
+            assert_eq!(seen, full.replace(SECRET, SECRET_FLOOR_MARKER), "cut {cut}");
+        }
+    }
+}

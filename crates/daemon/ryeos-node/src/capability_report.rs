@@ -261,7 +261,7 @@ impl SecretFloorReport {
             matching: "exact".to_owned(),
             minimum_matched_bytes: minimum as u64,
             note: format!(
-                "the match is an equality match on secret values of at least {minimum} bytes, in raw, JSON-escaped or ASCII-escaped form: a reader who controls answer text can confirm a guessed secret, so the floor protects high-entropy secrets only; encoded, hashed, split or shortened values, shorter secrets and values the node does not hold are not matched; in an event or stream record every matched secret is replaced by the fixed marker {marker}; matching is per record, so a secret streamed across two records, part in each, is not matched; and a stored thread event or snapshot that holds one is refused to a raw read; the operator's own answers are never filtered"
+                "the match is an equality match on secret values of at least {minimum} bytes, in raw, JSON-escaped or ASCII-escaped form: a reader who controls answer text can confirm a guessed secret, so the floor protects high-entropy secrets only; encoded, hashed, split or shortened values, shorter secrets and values the node does not hold are not matched; in an event or stream record every matched secret is replaced by the fixed marker {marker}; across the records of one stream, the end of each running text the node's event_storage policy declares (streamed model text, tool-call arguments, a large input in chunks) is held back by one byte less than the longest form of any secret, so a secret split across two of its records is masked whole, and the text reaches the caller that much later; bytes sent before a longer secret joined the node's secrets were held back by the smaller window; a stream resumed after the node restarted does not show the first held-back bytes of each streamed text that was open (the stored message keeps them); a raw read of one stored piece of a declared running text is the operator's only, and a stored thread event or snapshot that holds a secret is refused to a raw read; a text no declared running text names is matched per record; the operator's own answers are never filtered"
             ),
         }
     }
@@ -1250,6 +1250,31 @@ mod tests {
         assert_eq!(record["text"], format!("a {marker} b"));
         assert!(report.note.contains(&format!("fixed marker {marker}")));
         assert!(!report.note.contains("not yet masked"));
+
+        // The note's claim about records of one stream: a secret split across
+        // two pieces of a declared running text goes through the same floor.
+        let full = format!("x {secret} y");
+        let (a, b) = full.split_at(4);
+        let mut stream = ryeos_app::stream_floor::StreamFloor::new(
+            &floor,
+            ryeos_node_runtime::node_policy::sections::event_storage::shipped_running_texts(),
+        );
+        let mut sent = String::new();
+        for piece in [a, b] {
+            let mut delta = serde_json::json!({"turn": 1, "delta": piece});
+            stream.piece(
+                "cognition_out",
+                "T1",
+                ryeos_app::stream_floor::TextStorage::Ephemeral,
+                &mut delta,
+            );
+            sent.push_str(delta["delta"].as_str().unwrap());
+        }
+        for closing in stream.finish_thread("T1") {
+            sent.push_str(closing.payload["delta"].as_str().unwrap());
+        }
+        assert_eq!(sent, format!("x {marker} y"));
+        assert!(report.note.contains("masked whole"));
     }
 
     #[test]
@@ -1269,7 +1294,10 @@ mod tests {
             "encoded, hashed, split or shortened",
             "values the node does not hold",
             "replaced by the fixed marker [withheld]",
-            "matching is per record, so a secret streamed across two records",
+            "a secret split across two of its records is masked whole",
+            "bytes sent before a longer secret joined",
+            "a stream resumed after the node restarted",
+            "a raw read of one stored piece of a declared running text is the operator's only",
             "refused to a raw read",
             "operator's own answers are never filtered",
         ] {
