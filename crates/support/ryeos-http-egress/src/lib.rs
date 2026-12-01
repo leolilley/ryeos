@@ -164,6 +164,19 @@ pub fn client_builder() -> reqwest::ClientBuilder {
         })
 }
 
+/// The async client builder for model provider requests: the environment's
+/// proxies with loopback exempt, a bounded idle pool, a ten-minute request
+/// bound, and no redirect. A prepared provider request is a sealed contract
+/// (exact bytes, frozen credential, exact endpoint), so a 3xx is an error and
+/// never a hop: following it would replay the credential to a host the sealed
+/// provider config never authorized. It trusts the public roots only.
+pub fn provider_client_builder() -> reqwest::ClientBuilder {
+    client_builder()
+        .pool_max_idle_per_host(8)
+        .timeout(std::time::Duration::from_secs(600))
+        .redirect(reqwest::redirect::Policy::none())
+}
+
 /// An async client builder for an endpoint that is always local: no proxy.
 pub fn loopback_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder().no_proxy()

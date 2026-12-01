@@ -1055,3 +1055,21 @@ fn a_bad_entry_id_is_refused_before_a_url_is_formed() {
     assert_eq!(target.id, ID);
     assert_eq!(target.origin, "https://registry.example");
 }
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn the_registry_pull_client_refuses_a_loopback_server_with_the_test_certificate() {
+    use ryeos_app::managed_external_content::loopback_test_tls;
+    let port = crate::handlers::external_content_activate::tests::serve_once_over_loopback_tls(
+        loopback_test_tls::SERVER_DER_BASE64,
+        loopback_test_tls::SERVER_KEY_DER_BASE64,
+    );
+    // Internal hosts are allowed here so that the only thing left to refuse
+    // the fetch is the certificate: the pull trusts the public roots only.
+    let http = PublicHttp::new(true).expect("pull client");
+    let refusal = http
+        .get_bounded(&format!("https://127.0.0.1:{port}/published/index"), 1024)
+        .await
+        .expect_err("the pull client must not trust the loopback test root");
+    assert_eq!(refusal.code(), "publication_fetch_failed", "{refusal}");
+}

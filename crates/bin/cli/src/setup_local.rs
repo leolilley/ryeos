@@ -1114,6 +1114,7 @@ pub(crate) async fn run_offer<U: LocalSetupUi>(
                     Some(Err(refusal)) => return Ok(LocalRunEnd::Refused(refusal)),
                     Some(Ok(())) => {}
                 }
+                ui.progress("activation completed", None)?;
                 ui.progress("saving the signed route", None)?;
                 let root = app_root.to_path_buf();
                 let checked = offer.clone();
@@ -1148,8 +1149,12 @@ async fn restart_node(app_root: &Path) -> Result<()> {
     let controller = ryeos_node::LifecycleController::from_env(
         ryeos_node::LocalLifecycleEnv::load(Some(app_root.to_path_buf()))?,
     );
+    // A node draining work may take longer than the default stop wait.
     controller
-        .stop(ryeos_node::StopOptions::default())
+        .stop(ryeos_node::StopOptions {
+            force: false,
+            timeout: std::time::Duration::from_secs(120),
+        })
         .await
         .context("stop the node to apply the bundle")?;
     controller

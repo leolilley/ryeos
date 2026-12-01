@@ -471,3 +471,29 @@ pub fn admit_key_into_class(
         format!("fp:{fp}")
     }
 }
+
+/// A gzip-compressed tar holding each directory in `directories` and each
+/// regular file in `files` as `(path, bytes, mode)`, in the order given. For
+/// tests that serve real activation archives.
+pub fn tar_gz(directories: &[&str], files: &[(&str, &[u8], u32)]) -> std::io::Result<Vec<u8>> {
+    let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let mut tar = tar::Builder::new(gzip);
+    for directory in directories {
+        let mut header = tar::Header::new_gnu();
+        header.set_path(directory)?;
+        header.set_entry_type(tar::EntryType::Directory);
+        header.set_size(0);
+        header.set_mode(0o755);
+        header.set_cksum();
+        tar.append(&header, std::io::empty())?;
+    }
+    for (path, bytes, mode) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_path(path)?;
+        header.set_size(bytes.len() as u64);
+        header.set_mode(*mode);
+        header.set_cksum();
+        tar.append(&header, *bytes)?;
+    }
+    tar.into_inner()?.finish()
+}

@@ -1294,11 +1294,14 @@ fn obtain_archive(
         bail!("managed archive acquisition has insufficient node-private free space");
     }
 
-    let client = managed_archive_client()?;
     let mut current_url =
         reqwest::Url::parse(&source.url).context("parse admitted managed activation source URL")?;
     let mut redirect_count = 0usize;
     let response = loop {
+        // One client per request: the host it trusts roots for is the host
+        // this request goes to, so a redirect off loopback never carries the
+        // loopback test root with it.
+        let client = managed_archive_client(&current_url)?;
         let response = client
             .get(current_url.clone())
             .header(
@@ -1527,18 +1530,20 @@ fn retain_verified_archive(
     Ok(archive)
 }
 
-/// The HTTPS client managed archive downloads use: no proxy, no automatic
-/// redirect, bounded connect and total time, and the public roots. A
-/// test-support build also trusts the fixed loopback test root its harness
-/// serves archives under; a production build has no such root.
-fn managed_archive_client() -> Result<reqwest::blocking::Client> {
+/// The HTTPS client one managed archive request uses: no proxy, no
+/// automatic redirect, bounded connect and total time, and the public roots.
+/// In a test-support build, a request to a loopback address (127.0.0.0/8 or
+/// ::1) also trusts the fixed loopback test root its harness serves archives
+/// under; the host is checked before that root is added, so a request to any
+/// other host gets the plain client. A production build has no such root.
+fn managed_archive_client(url: &reqwest::Url) -> Result<reqwest::blocking::Client> {
     let builder = reqwest::blocking::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(300));
     #[cfg(feature = "test-support")]
-    let builder = {
+    let builder = if is_loopback_request(url) {
         use base64::Engine as _;
         let root = base64::engine::general_purpose::STANDARD
             .decode(ryeos_app::managed_external_content::loopback_test_tls::ROOT_DER_BASE64)
@@ -1546,10 +1551,25 @@ fn managed_archive_client() -> Result<reqwest::blocking::Client> {
         builder.add_root_certificate(
             reqwest::Certificate::from_der(&root).context("parse the loopback test root")?,
         )
+    } else {
+        builder
     };
+    #[cfg(not(feature = "test-support"))]
+    let _ = url;
     builder
         .build()
         .context("build managed archive HTTPS client")
+}
+
+/// Whether a request goes to a loopback address, by the URL's literal host.
+/// A name such as `localhost` is not an address and does not count.
+#[cfg(feature = "test-support")]
+fn is_loopback_request(url: &reqwest::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        _ => false,
+    }
 }
 
 fn admit_redirect_url(
@@ -2712,7 +2732,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 };
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A loopback server certificate issued by a root nothing trusts.
@@ -2721,7 +2741,10 @@ mod tests {
 
     /// Serve one HTTPS request on 127.0.0.1 with the given server identity,
     /// answering `ok`. Returns the port.
-    fn serve_once_over_loopback_tls(server_der_base64: &str, key_der_base64: &str) -> u16 {
+    pub(crate) fn serve_once_over_loopback_tls(
+        server_der_base64: &str,
+        key_der_base64: &str,
+    ) -> u16 {
         use base64::Engine as _;
         let decode = |value: &str| {
             base64::engine::general_purpose::STANDARD
@@ -2777,12 +2800,58 @@ mod tests {
             UNKNOWN_ROOT_SERVER_DER_BASE64,
             UNKNOWN_ROOT_SERVER_KEY_DER_BASE64,
         );
-        let error = managed_archive_client()
+        let url = reqwest::Url::parse(&format!("https://127.0.0.1:{port}/archive.tar.gz")).unwrap();
+        let error = managed_archive_client(&url)
             .expect("client")
-            .get(format!("https://127.0.0.1:{port}/archive.tar.gz"))
+            .get(url)
             .send()
             .expect_err("an unknown root is not trusted");
         assert!(error.is_connect() || error.is_request(), "{error:?}");
+    }
+
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn the_model_provider_client_refuses_a_loopback_server_with_the_test_certificate() {
+        use ryeos_app::managed_external_content::loopback_test_tls;
+        let port = serve_once_over_loopback_tls(
+            loopback_test_tls::SERVER_DER_BASE64,
+            loopback_test_tls::SERVER_KEY_DER_BASE64,
+        );
+        let client = ryeos_http_egress::provider_client_builder()
+            .build()
+            .expect("provider client");
+        let error = client
+            .post(format!("https://127.0.0.1:{port}/v1/chat/completions"))
+            .send()
+            .await
+            .expect_err("only the archive client may trust the loopback test root");
+        assert!(error.is_connect() || error.is_request(), "{error:?}");
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn only_a_request_to_a_loopback_address_may_trust_the_test_root() {
+        for loopback in [
+            "https://127.0.0.1:1/a",
+            "https://127.9.9.9:1/a",
+            "https://[::1]:1/a",
+        ] {
+            assert!(
+                is_loopback_request(&reqwest::Url::parse(loopback).unwrap()),
+                "{loopback}"
+            );
+        }
+        for other in [
+            "https://localhost:1/a",
+            "https://10.0.0.1/a",
+            "https://github.com/a",
+            "https://release-assets.githubusercontent.com/a",
+        ] {
+            assert!(
+                !is_loopback_request(&reqwest::Url::parse(other).unwrap()),
+                "{other}"
+            );
+        }
     }
 
     #[cfg(feature = "test-support")]
@@ -2793,9 +2862,10 @@ mod tests {
             loopback_test_tls::SERVER_DER_BASE64,
             loopback_test_tls::SERVER_KEY_DER_BASE64,
         );
-        let response = managed_archive_client()
+        let url = reqwest::Url::parse(&format!("https://127.0.0.1:{port}/archive.tar.gz")).unwrap();
+        let response = managed_archive_client(&url)
             .expect("client")
-            .get(format!("https://127.0.0.1:{port}/archive.tar.gz"))
+            .get(url)
             .send()
             .expect("the loopback test root is trusted");
         assert_eq!(response.status(), 200);

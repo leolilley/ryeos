@@ -547,6 +547,10 @@ paths = ["crates/daemon/ryeos-app/src/build_info.rs"]
 covers = ["lillux", "ryeos-session-exec", "ryeos-structured-session", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/scoped_producer_*.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
 
+[tests.setup_local_offer_e2e]
+covers = ["ryeos-api", "ryeos-cli", "ryeos-directive-definition", "ryeos-engine", "ryeos-http-egress", "ryeos-node"]
+paths = ["crates/daemon/ryeos-api/src/handlers/bundle_pull.rs", "crates/daemon/ryeos-api/src/handlers/bundle_pull/**", "crates/daemon/ryeos-api/src/handlers/external_content_activate.rs", "crates/daemon/ryeos-api/src/registry_pin/**", "crates/daemon/ryeos-app/src/managed_external_content.rs", "crates/daemon/ryeos-app/src/managed_external_content_operation.rs"]
+
 [tests.sse_chain_tail_e2e]
 covers = ["ryeos-api", "ryeos-directive-runtime"]
 paths = ["crates/daemon/ryeos-app/src/event_stream.rs", "crates/daemon/ryeos-app/src/stream_envelope.rs", "crates/state/ryeos-state/src/chain/**", "crates/state/ryeos-state/src/projection/**"]
