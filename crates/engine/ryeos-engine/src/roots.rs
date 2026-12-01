@@ -2,13 +2,13 @@
 //!
 //! RyeOS uses one app root plus project roots:
 //!
-//!   * `app_root()`     → operator-owned `.ai/` tree
+//!   * `app_root()`     → operator-owned `.ryeos/` tree
 //!   * `runtime_root()` → typed writable runtime/config/state view
 //!   * `install_root()` → typed read-only installed-content view
 //!   * `bundle_roots()` → ordered list of installed bundle roots
 //!
-//! Every Rye-aware root is identified by the presence of a `.ai/`
-//! sub-directory. The *parent* of that `.ai/` is the root. Callers needing
+//! Every Rye-aware root is identified by the presence of a `.ryeos/`
+//! sub-directory. The *parent* of that `.ryeos/` is the root. Callers needing
 //! operator roots go through this module rather than reading app-root env vars
 //! ad hoc.
 
@@ -85,7 +85,7 @@ impl RuntimeRoot {
     }
 
     /// Directory whose inode carries the short-lived local lifecycle-operation
-    /// lock. This is deliberately distinct from `.ai/state`, whose inode is
+    /// lock. This is deliberately distinct from `.ryeos/state`, whose inode is
     /// retained by the live StateStore for the daemon's complete lifetime.
     pub fn daemon_lifecycle(&self) -> PathBuf {
         self.daemon_state().join(DAEMON_LIFECYCLE_DIR)
@@ -129,7 +129,7 @@ impl RuntimeRoot {
     }
 
     /// Node-volume home of the local operator's key material
-    /// (`.ai/node/operator`).
+    /// (`.ryeos/node/operator`).
     pub fn operator_dir(&self) -> PathBuf {
         self.node().join("operator")
     }
@@ -140,7 +140,7 @@ impl RuntimeRoot {
         self.operator_dir().join("signing").join("private_key.pem")
     }
 
-    /// Node-volume home of the authoring key (`.ai/node/authoring`): the key
+    /// Node-volume home of the authoring key (`.ryeos/node/authoring`): the key
     /// the daemon signs runtime-authored items with. It is not the operator
     /// key and not the node key.
     pub fn authoring_dir(&self) -> PathBuf {
@@ -158,18 +158,24 @@ impl RuntimeRoot {
     }
 
     /// Node-signed remote pin records, one `<name>.yaml` per remote
-    /// (`.ai/node/remotes`).
+    /// (`.ryeos/node/remotes`).
     pub fn remote_pins_dir(&self) -> PathBuf {
         self.node().join("remotes")
     }
 
+    /// Node-signed registry pin records, one `<name>.yaml` per pinned
+    /// registry (`.ryeos/node/registries`).
+    pub fn registry_pins_dir(&self) -> PathBuf {
+        self.node().join("registries")
+    }
+
     /// Node-signed machine declaration records, one `<label>.yaml` per
-    /// machine (`.ai/node/machines`).
+    /// machine (`.ryeos/node/machines`).
     pub fn machine_declarations_dir(&self) -> PathBuf {
         self.node().join("machines")
     }
 
-    /// Node-owned signer registry root (`.ai/node/trust`).
+    /// Node-owned signer registry root (`.ryeos/node/trust`).
     pub fn trust_dir(&self) -> PathBuf {
         self.ai().join(crate::trust::NODE_TRUST_DIR)
     }
@@ -321,11 +327,11 @@ mod tests {
         let root = RuntimeRoot::new(PathBuf::from("/tmp/ryeos-test-root"));
         assert_eq!(
             root.daemon_control_socket(),
-            PathBuf::from("/tmp/ryeos-test-root/.ai/state/daemon/ryeosd.sock")
+            PathBuf::from("/tmp/ryeos-test-root/.ryeos/state/daemon/ryeosd.sock")
         );
         assert_eq!(
             root.daemon_lifecycle(),
-            PathBuf::from("/tmp/ryeos-test-root/.ai/state/daemon/lifecycle")
+            PathBuf::from("/tmp/ryeos-test-root/.ryeos/state/daemon/lifecycle")
         );
     }
 
@@ -333,7 +339,7 @@ mod tests {
     #[should_panic(expected = "runtime write attempted under install bundles")]
     fn write_guarded_rejects_install_bundle_path() {
         let root = RuntimeRoot::new(PathBuf::from("/tmp/ryeos-test-root"));
-        let path = root.ai().join("bundles/core/.ai/some-file");
+        let path = root.ai().join("bundles/core/.ryeos/some-file");
         let _ = write_guarded(&root, &path);
     }
 }

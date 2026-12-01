@@ -240,7 +240,7 @@ fn authoritative_manifest(
     // provenance boundary that supplied the item. Installed bundle authority
     // remains node-trusted. A live project may use its own signed manifest,
     // but only for a TrustedProject item physically below that exact project's
-    // `.ai/` root and only with the request engine's effective project trust
+    // `.ryeos/` root and only with the request engine's effective project trust
     // store. Mixed-trust composition of an installed item therefore remains
     // unable to acquire project authority.
     let manifest = match resolved_item.source_space {
@@ -359,7 +359,7 @@ fn authoritative_project_runtime_authority_ai_dir(
     }
     if !canonical_source.starts_with(&ai_dir) {
         return Err(format!(
-            "project runtime-authority item {} is outside the exact project .ai root {}",
+            "project runtime-authority item {} is outside the exact project .ryeos root {}",
             canonical_source.display(),
             ai_dir.display()
         ));
@@ -369,7 +369,7 @@ fn authoritative_project_runtime_authority_ai_dir(
 
 /// Establish the only provenance permitted to mint daemon callback authority:
 /// a regular, content-pinned, node-signed item below exactly one registered
-/// installed bundle's `.ai/` directory. Returns that authoritative `.ai/`
+/// installed bundle's `.ryeos/` directory. Returns that authoritative `.ryeos/`
 /// directory for manifest loading.
 fn authoritative_runtime_authority_ai_dir(
     resolved_item: &ResolvedItem,

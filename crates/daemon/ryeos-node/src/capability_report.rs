@@ -20,7 +20,7 @@ use lillux::process_control::{
 use ryeos_engine::isolation::add_pid_namespace_containment;
 use serde::{Deserialize, Serialize};
 
-pub const CAPABILITY_REPORT_SCHEMA: &str = "ryeos.node.capability-report/v11";
+pub const CAPABILITY_REPORT_SCHEMA: &str = "ryeos.node.capability-report/v12";
 /// Provider-delivered environment values available for authorized delivery.
 pub const SECRETS_PROVIDER_ENV: &str = "secrets:provider_env";
 /// Provider id of the environment the hosting provider delivers to the node
@@ -142,6 +142,33 @@ pub struct DurableIdentityFacts {
     /// filesystem UUID, with or without a subvolume id) or attachment-bound
     /// (the device number fallback).
     pub app_root: lillux::IdentityStability,
+    /// What a resumed live-root run can check about its project directory.
+    pub resume_root_identity: ResumeRootIdentityGuarantee,
+}
+
+/// The check a resume can make that a live project directory is the one the
+/// run was launched on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResumeRootIdentityGuarantee {
+    /// This host exposes a boot identity: a resume within the boot that
+    /// launched the run proves whether the directory was replaced. After a
+    /// reboot the recorded numbers prove nothing, so nothing is compared.
+    SameBoot,
+    /// This host exposes no boot identity: a resume never compares the
+    /// recorded directory identity.
+    Absent,
+}
+
+impl ResumeRootIdentityGuarantee {
+    /// The guarantee this host supports.
+    pub fn observe() -> Self {
+        if lillux::current_boot_id().is_some() {
+            Self::SameBoot
+        } else {
+            Self::Absent
+        }
+    }
 }
 
 impl DurableIdentityFacts {
@@ -152,6 +179,7 @@ impl DurableIdentityFacts {
             .with_context(|| format!("app root {} is absent", app_root.display()))?;
         Ok(Self {
             app_root: root.identity()?.filesystem().stability(),
+            resume_root_identity: ResumeRootIdentityGuarantee::observe(),
         })
     }
 }
@@ -211,7 +239,8 @@ pub struct SecretFloorReport {
     pub service_answers_withheld: bool,
     /// The stable code of that refusal.
     pub refusal_code: String,
-    /// Whether event and stream records are masked too. They are not yet.
+    /// Whether event and stream records served to a non-operator are masked:
+    /// each matched secret replaced by the fixed marker, the record kept.
     pub event_streams_masked: bool,
     /// How a secret is matched: `exact` is a byte-for-byte equality match.
     pub matching: String,
@@ -224,14 +253,15 @@ impl SecretFloorReport {
     /// The floor this build enforces.
     pub fn current() -> Self {
         let minimum = ryeos_app::secret_floor::MINIMUM_MATCHED_BYTES;
+        let marker = ryeos_app::secret_floor::SECRET_FLOOR_MARKER;
         Self {
             service_answers_withheld: true,
             refusal_code: ryeos_app::secret_floor::SECRET_FLOOR_WITHHELD.to_owned(),
-            event_streams_masked: false,
+            event_streams_masked: true,
             matching: "exact".to_owned(),
             minimum_matched_bytes: minimum as u64,
             note: format!(
-                "the match is an equality match on secret values of at least {minimum} bytes, in raw, JSON-escaped or ASCII-escaped form: a reader who controls answer text can confirm a guessed secret, so the floor protects high-entropy secrets only; encoded, hashed, split or shortened values, shorter secrets and values the node does not hold are not matched; event and stream records are not yet masked; the operator's own answers are never filtered"
+                "the match is an equality match on secret values of at least {minimum} bytes, in raw, JSON-escaped or ASCII-escaped form: a reader who controls answer text can confirm a guessed secret, so the floor protects high-entropy secrets only; encoded, hashed, split or shortened values, shorter secrets and values the node does not hold are not matched; in an event or stream record every matched secret is replaced by the fixed marker {marker}; matching is per record, so a secret streamed across two records, part in each, is not matched; and a stored thread event or snapshot that holds one is refused to a raw read; the operator's own answers are never filtered"
             ),
         }
     }
@@ -1201,7 +1231,25 @@ mod tests {
                 .retirement_note
                 .contains("does not record which operator request")
         );
-        assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v11"));
+        assert!(CAPABILITY_REPORT_SCHEMA.ends_with("/v12"));
+    }
+
+    #[test]
+    fn secret_floor_stream_flag_and_note_agree_with_the_masking_code() {
+        // The flag and the note are claims about what the floor does to a
+        // stream record; the record here goes through that same masking.
+        let report = SecretFloorReport::current();
+        let secret = "s".repeat(ryeos_app::secret_floor::MINIMUM_MATCHED_BYTES + 8);
+        let floor = ryeos_app::secret_floor::SecretFloor::from_values(vec![secret.clone()]);
+        let mut record =
+            serde_json::json!({"event_type": "tool_output", "text": format!("a {secret} b")});
+        let masked = floor.mask(&mut record);
+        let marker = ryeos_app::secret_floor::SECRET_FLOOR_MARKER;
+        assert_eq!(report.event_streams_masked, masked);
+        assert!(!record.to_string().contains(&secret), "{record}");
+        assert_eq!(record["text"], format!("a {marker} b"));
+        assert!(report.note.contains(&format!("fixed marker {marker}")));
+        assert!(!report.note.contains("not yet masked"));
     }
 
     #[test]
@@ -1209,7 +1257,7 @@ mod tests {
         let floor = SecretFloorReport::current();
         assert!(floor.service_answers_withheld);
         assert_eq!(floor.refusal_code, "secret_floor_withheld");
-        assert!(!floor.event_streams_masked);
+        assert!(floor.event_streams_masked);
         assert_eq!(floor.matching, "exact");
         assert_eq!(
             floor.minimum_matched_bytes,
@@ -1220,7 +1268,9 @@ mod tests {
             "high-entropy secrets only",
             "encoded, hashed, split or shortened",
             "values the node does not hold",
-            "event and stream records are not yet masked",
+            "replaced by the fixed marker [withheld]",
+            "matching is per record, so a secret streamed across two records",
+            "refused to a raw read",
             "operator's own answers are never filtered",
         ] {
             assert!(floor.note.contains(part), "{part}");
@@ -1261,10 +1311,27 @@ mod tests {
         assert!(DurableIdentityFacts::observe(&directory.path().join("absent")).is_err());
         let attached = DurableIdentityFacts {
             app_root: lillux::IdentityStability::AttachmentBound,
+            resume_root_identity: ResumeRootIdentityGuarantee::Absent,
         };
         assert_eq!(
             serde_json::to_value(attached).unwrap(),
-            serde_json::json!({"app_root": "attachment_bound"})
+            serde_json::json!({"app_root": "attachment_bound", "resume_root_identity": "absent"})
+        );
+        let same_boot = DurableIdentityFacts {
+            app_root: lillux::IdentityStability::ReattachStable,
+            resume_root_identity: ResumeRootIdentityGuarantee::SameBoot,
+        };
+        assert_eq!(
+            serde_json::to_value(same_boot).unwrap()["resume_root_identity"],
+            "same_boot"
+        );
+        assert_eq!(
+            facts.resume_root_identity,
+            if lillux::current_boot_id().is_some() {
+                ResumeRootIdentityGuarantee::SameBoot
+            } else {
+                ResumeRootIdentityGuarantee::Absent
+            }
         );
     }
 
@@ -1346,6 +1413,7 @@ mod tests {
             credential_home: private_home(0o700, 40),
             durable_identity: DurableIdentityFacts {
                 app_root: lillux::IdentityStability::ReattachStable,
+                resume_root_identity: ResumeRootIdentityGuarantee::SameBoot,
             },
             in_place_roots: BTreeMap::new(),
             floor: match_floor(&requires, &provided),
@@ -1366,14 +1434,14 @@ mod tests {
             mount_id: mount,
         };
         PrivateDirectoryFacts {
-            path: "/data/app/.ai/state/private-artifact-homes".to_owned(),
+            path: "/data/app/.ryeos/state/private-artifact-homes".to_owned(),
             anchor: "/data/app".to_owned(),
             process_uid: Some(1000),
             chain: vec![
                 step("/data/app", 0o755, 40),
-                step("/data/app/.ai", 0o755, 40),
-                step("/data/app/.ai/state", 0o755, 40),
-                step("/data/app/.ai/state/private-artifact-homes", mode, mount),
+                step("/data/app/.ryeos", 0o755, 40),
+                step("/data/app/.ryeos/state", 0o755, 40),
+                step("/data/app/.ryeos/state/private-artifact-homes", mode, mount),
             ],
             walk_refusal: None,
         }
@@ -2249,7 +2317,7 @@ mod tests {
         NodeCapabilityReport,
     ) {
         let app_root = tempfile::tempdir().unwrap();
-        let identity_dir = app_root.path().join(".ai/node/identity");
+        let identity_dir = app_root.path().join(".ryeos/node/identity");
         std::fs::create_dir_all(&identity_dir).unwrap();
         let node = ryeos_node_runtime::identity::NodeIdentity::create(
             &identity_dir.join("private_key.pem"),

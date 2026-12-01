@@ -1,0 +1,166 @@
+# ryeos:signed:2026-11-29T21:47:18Z:0de4fbc6fa75f9681c4094a5470b9b8860b0786025f99b4380d5915c66a3f8e8:DDUj9xGdNhg8CEmxqaJKQNzRV+Bgs7AT7WHdQohnWj7j1jln9hUefHRSIjB5HbXtDN8S5o2BiJFw4k7QfvezAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+name: ryeos-ui-lens
+title: Lens
+version: "1.1.0"
+description: Single-lens composition over the shared presentation model
+
+# The root-most declaration is the ceiling every descendant narrows from, so
+# this is the exact union of what lens, assistant and the three observation
+# Surfaces need: no wildcard, and no name no Surface uses.
+capabilities:
+  sources:
+    - ryeos.execute.service.bundle/list
+    - ryeos.execute.service.commands/list
+    - ryeos.execute.service.items/effective
+    - ryeos.execute.service.node/status
+    - ryeos.execute.service.projects/list
+    - ryeos.execute.service.scheduler/list
+    - ryeos.execute.service.worker-executions/approvals
+    - ryeos.execute.service.ui/ryeos-ui/config/get
+    - ryeos.execute.service.ui/ryeos-ui/coverage/wording
+    - ryeos.execute.service.ui/ryeos-ui/dimension/get
+    - ryeos.execute.service.ui/ryeos-ui/execution/occurrence
+    - ryeos.execute.service.ui/ryeos-ui/field/execution
+    - ryeos.execute.service.ui/ryeos-ui/files/read
+    - ryeos.execute.service.ui/ryeos-ui/files/tree
+    - ryeos.execute.service.ui/ryeos-ui/gc/status
+    - ryeos.execute.service.ui/ryeos-ui/item/inspect
+    - ryeos.execute.service.ui/ryeos-ui/items/list
+    - ryeos.execute.service.ui/ryeos-ui/node/activity
+    - ryeos.execute.service.ui/ryeos-ui/node/usage
+    - ryeos.execute.service.ui/ryeos-ui/remotes/list
+    - ryeos.execute.service.ui/ryeos-ui/thread/inspect
+    - ryeos.execute.service.ui/ryeos-ui/thread/tree
+    - ryeos.execute.service.ui/ryeos-ui/threads/list
+    - ryeos.execute.service.ui/ryeos-ui/timeline/raw
+    - ryeos.execute.service.ui/ryeos-ui/timeline/thread
+    - ryeos.execute.service.ui/ryeos-ui/work/approval-history
+    - ryeos.execute.service.ui/ryeos-ui/work/attention
+    - ryeos.execute.service.ui/ryeos-ui/work/candidate
+    - ryeos.execute.service.ui/ryeos-ui/work/list
+  affordances:
+    - ryeos.execute.service.commands/dispatch
+    - ryeos.execute.service.commands/submit
+    - ryeos.execute.service.projects/add
+    - ryeos.execute.service.projects/open
+    - ryeos.execute.service.threads/input
+    - ryeos.execute.service.worker-executions/resolve-approval
+    - ryeos.execute.service.ui/ryeos-ui/config/update
+    - ryeos.execute.service.ui/ryeos-ui/surfaces/resume
+    - ryeos.execute.service.ui/ryeos-ui/view-sets/resume
+    - ryeos.execute.service.ui/ryeos-ui/work/acknowledge
+    - ryeos.execute.service.ui/session/surfaces/open
+
+# Shell observations remain explicit on each independently composed surface;
+# inheriting the base layout merely to obtain data authority would couple
+# layout and execution contracts.
+sources:
+  dimension:
+    ref: service:ui/ryeos-ui/dimension/get
+    role: dimension
+  projects:
+    ref: service:projects/list
+    role: projects
+  # The bars read their counts from this one queue; the daemon counts it and
+  # the clients add nothing.
+  attention:
+    ref: service:ui/ryeos-ui/work/attention
+    role: attention
+    params: { limit: 25 }
+    refresh: { on_hint: [thread, activity] }
+  # The words for every table's coverage line; the clients hold none of them.
+  coverage_wording:
+    ref: service:ui/ryeos-ui/coverage/wording
+    role: coverage_wording
+  # The principal's stored theme preference; a config/update success reaches
+  # the `service` hint, so a change applies without reopening the seat.
+  theme_preference:
+    ref: service:ui/ryeos-ui/config/get
+    role: theme_preference
+    refresh: { on_hint: [service] }
+  file_read:
+    ref: service:ui/ryeos-ui/files/read
+    role: file_read
+    params:
+      root: project
+      project_path: "@session:project_root"
+      path: ""
+    dynamic_parameters: [root, path]
+    activation: on_demand
+    requires_project: true
+# Single lens: the center holds exactly one tile and opening a view REPLACES
+# it rather than splitting. `compute_layout` renders the one tile full-bleed.
+tiling:
+  mode: single_lens
+  master: { side: left, arrange: vertical, ratio: 1.0, count: 1 }
+  stack: { arrange: vertical }
+  insert: end
+
+# Start empty; opening a View replaces the current lens.
+tiles: []
+
+style:
+  border: thin
+
+# The full lens set as the launcher's tree — each group a foldable header,
+# every view under it launchable. Ctrl+←/→ cycles the flattened declared
+# order. Views no group lists still surface: the engine appends them under
+# path-derived groups, so nothing is unreachable.
+library:
+  - group: Inspection
+    views:
+      - view:ryeos/node/status
+  - group: Threads
+    views:
+      - view:ryeos/threads/history
+      - view:ryeos/node/threads/history
+      - view:ryeos/thread/tree
+      - view:ryeos/thread/transcript
+      - view:ryeos/threads/detail
+  - group: Project
+    views:
+      - view:ryeos/project/files
+      - view:ryeos/project/items
+      - view:ryeos/project/schedules
+      - view:ryeos/items/space
+  - group: Node
+    views:
+      - view:ryeos/projects/list
+      - view:ryeos/node/events
+      - view:ryeos/node/usage
+      - view:ryeos/node/remotes
+      - view:ryeos/node/bundles
+      - view:ryeos/node/gc
+      - view:ryeos/commands/grammar
+
+input:
+  route:
+    requires_project: true
+    invoke:
+      type: service
+      ref: service:threads/input
+    bindings:
+      input_parameter: input
+      thread_target_parameter: target
+      interrupt_intent_parameter: intent
+    params:
+      target:
+        kind: fresh
+        item_ref: directive:ryeos/ops/base
+        project_path: "@session:project_root"
+        ref_bindings:
+          model: directive:ryeos/models/general
+
+affordances:
+  - id: view.threads
+    label: Threads
+    category: View
+  - id: view.items
+    label: Items
+    category: View
+  - id: view.files
+    label: Files
+    category: View
+  - id: view.item_inspector
+    label: Inspector
+    category: View

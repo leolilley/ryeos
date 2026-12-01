@@ -18,7 +18,7 @@ promotes nothing: only `ryeos-standard`, `ryeos-central-host`, `ryeos-local-infe
 `ryeos-hosted-workflow` are published release images.
 
 The bundle sets are defined in `scripts/pkg/bundle-sets.sh`; the init profiles
-live in `bundles/.ai/node/init/profiles/`.
+live in `bundles/.ryeos/node/init/profiles/`.
 
 ## Sets without an image
 

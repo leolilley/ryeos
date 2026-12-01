@@ -25,6 +25,7 @@ pub mod published;
 pub mod publisher_server;
 pub mod read_envelope;
 pub mod registry;
+pub mod registry_pin;
 pub mod remote;
 pub mod route_error;
 pub mod routes;

@@ -53,6 +53,6 @@ can be compared directly. Static supplements are not live worker evidence.
 Live source composition and terminal introductory/supplemental-content parity
 remain unfinished; the diagram and excerpt screenshot do not qualify them.
 
-Contributor rules: `.ai/knowledge/ryeos/development/ui-design-system.md`.
+Contributor rules: `.ryeos/knowledge/ryeos/development/ui-design-system.md`.
 Full plan in the main checkout:
 `.tmp/ryeos-ui-visual-language-and-composition-implementation-plan.md`.

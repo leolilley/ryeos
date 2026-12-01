@@ -39,6 +39,9 @@ pub enum ApplyRefusalCode {
     StageEvidenceMismatch,
     /// The request names another bundle than the stage's record does.
     StageNameMismatch,
+    /// A plan names a publication record hash that is not the one the stage
+    /// was pulled from.
+    StageRecordHashMismatch,
     /// The bundle set the request expects is not the one applying would make.
     BundleSetMismatch,
     /// The name is installed and the request did not say to replace it.
@@ -67,15 +70,19 @@ pub enum ApplyRefusalCode {
     /// The name may not be taken by a publication stage: it is `core`, it is
     /// held by a native install, or it is held by a laned bundle.
     LaneNameRefused,
+    /// The publication's signed offer window has closed: the record's
+    /// `not_after` has passed at apply. The bundle is pulled again.
+    PublicationOfferExpired,
 }
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
         Self::StageNameMismatch,
+        Self::StageRecordHashMismatch,
         Self::BundleSetMismatch,
         Self::BundleAlreadyInstalled,
         Self::TreeInvalid,
@@ -86,6 +93,7 @@ impl ApplyRefusalCode {
         Self::LaneEvidenceInvalid,
         Self::LanePolicyUnavailable,
         Self::LaneNameRefused,
+        Self::PublicationOfferExpired,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -94,6 +102,7 @@ impl ApplyRefusalCode {
             Self::StageRecordUnverified => "stage_record_unverified",
             Self::StageEvidenceMismatch => "stage_evidence_mismatch",
             Self::StageNameMismatch => "stage_name_mismatch",
+            Self::StageRecordHashMismatch => "stage_record_hash_mismatch",
             Self::BundleSetMismatch => "bundle_set_mismatch",
             Self::BundleAlreadyInstalled => "bundle_already_installed",
             Self::TreeInvalid => "tree_invalid",
@@ -104,6 +113,7 @@ impl ApplyRefusalCode {
             Self::LaneEvidenceInvalid => "lane_evidence_invalid",
             Self::LanePolicyUnavailable => "lane_policy_unavailable",
             Self::LaneNameRefused => "lane_name_refused",
+            Self::PublicationOfferExpired => "publication_offer_expired",
         }
     }
 
@@ -350,6 +360,7 @@ mod tests {
                 publication_record_hash: None,
                 pinned_node: None,
                 manifest_hash: None,
+                index_sequence: None,
             },
             requested_by: "aa".into(),
             policy_generation: "4".repeat(64),
@@ -420,6 +431,7 @@ mod tests {
                 publication_record_hash: None,
                 pinned_node: None,
                 manifest_hash: None,
+                index_sequence: None,
             },
             requested_by: "aa".into(),
             policy_generation: "4".repeat(64),
@@ -604,33 +616,15 @@ mod tests {
         // A directory with no record.
         let bare = "b".repeat(64);
         std::fs::create_dir(area.root().join(&bare)).unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(
-                area.root().join(&bare),
-                std::fs::Permissions::from_mode(0o700),
-            )
-            .unwrap();
-        }
+        lillux::tree_entry::test_support::set_mode(&area.root().join(&bare), 0o700).unwrap();
         assert_eq!(code(&bare, &node), ApplyRefusalCode::StageNotFound);
         // A wider directory.
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(
-                area.root().join(&digest),
-                std::fs::Permissions::from_mode(0o750),
-            )
-            .unwrap();
-            assert_eq!(
-                code(&digest, &node),
-                ApplyRefusalCode::StageRecordUnverified
-            );
-            std::fs::set_permissions(
-                area.root().join(&digest),
-                std::fs::Permissions::from_mode(0o700),
-            )
-            .unwrap();
-        }
+        lillux::tree_entry::test_support::set_mode(&area.root().join(&digest), 0o750).unwrap();
+        assert_eq!(
+            code(&digest, &node),
+            ApplyRefusalCode::StageRecordUnverified
+        );
+        lillux::tree_entry::test_support::set_mode(&area.root().join(&digest), 0o700).unwrap();
         // An edited evidence file.
         std::fs::write(area.root().join(&digest).join("note.json"), b"{ }").unwrap();
         assert_eq!(

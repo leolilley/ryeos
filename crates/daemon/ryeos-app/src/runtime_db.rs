@@ -279,6 +279,59 @@ impl StopOrigin {
     }
 }
 
+/// Most bytes of the reason a failure diagnostics document may hold.
+pub const MAX_FAILURE_DIAGNOSTICS_REASON_BYTES: usize = 1024;
+
+/// Current `schema_version` of the stored failure diagnostics document.
+pub const FAILURE_DIAGNOSTICS_SCHEMA_VERSION: u32 = 1;
+
+/// Operator-side reason a launch ended in `engine_error`, stored in
+/// `thread_runtime.failure_diagnostics` beside the thread's runtime row. The
+/// thread's own terminal error carries only the code and step; this document
+/// holds the redacted, bounded reason and is served only to the operator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadFailureDiagnostics {
+    pub schema_version: u32,
+    /// The launch step that failed (`spawn`).
+    pub step: String,
+    /// Redacted cause chain, at most
+    /// [`MAX_FAILURE_DIAGNOSTICS_REASON_BYTES`] bytes.
+    pub reason: String,
+}
+
+impl ThreadFailureDiagnostics {
+    /// A current-version document; the reason is cut to the bound on a
+    /// character boundary.
+    pub fn new(step: &str, reason: &str) -> Self {
+        let mut end = reason.len().min(MAX_FAILURE_DIAGNOSTICS_REASON_BYTES);
+        while !reason.is_char_boundary(end) {
+            end -= 1;
+        }
+        Self {
+            schema_version: FAILURE_DIAGNOSTICS_SCHEMA_VERSION,
+            step: step.to_owned(),
+            reason: reason[..end].to_owned(),
+        }
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.schema_version != FAILURE_DIAGNOSTICS_SCHEMA_VERSION {
+            bail!(
+                "failure diagnostics schema version {} is not the current {}",
+                self.schema_version,
+                FAILURE_DIAGNOSTICS_SCHEMA_VERSION
+            );
+        }
+        if self.reason.len() > MAX_FAILURE_DIAGNOSTICS_REASON_BYTES {
+            bail!(
+                "failure diagnostics reason exceeds {MAX_FAILURE_DIAGNOSTICS_REASON_BYTES} bytes"
+            );
+        }
+        Ok(())
+    }
+}
+
 /// SQL assignments merging a stop request into `thread_runtime`: `?2` is the
 /// request time, `?3` the intent text and `?4` the origin text. A kill
 /// dominates a cancel; the time and the origin of the first writer are kept.
@@ -1416,6 +1469,11 @@ pub struct RuntimeActionIntent {
     /// RuntimeActionIntent is the sole durable owner: do not add a parallel
     /// workspace-lease table or a second child-operation ledger.
     pub workspace_operation: Option<RuntimeWorkspaceOperation>,
+    /// Why this detached reservation's child could not be born, set once by
+    /// startup reconcile: a closed outcome code (for example
+    /// `resume_project_not_admitted`). The reservation is kept, because it is
+    /// the operation's one-child authority; this says it will never be born.
+    pub birth_refusal: Option<String>,
 }
 
 /// Read-only projection of one retained workload-client dispatch. The
@@ -1599,6 +1657,7 @@ fn decode_runtime_action_intent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Run
                 )
             })?,
         workspace_operation,
+        birth_refusal: row.get(21)?,
     })
 }
 
@@ -2243,6 +2302,7 @@ CREATE TABLE IF NOT EXISTS thread_runtime (
     workspace_id TEXT,
     workspace_view_identity TEXT,
     workspace_borrower_launch_owner TEXT,
+    failure_diagnostics TEXT,
     CHECK (
         (workspace_id IS NULL AND workspace_view_identity IS NULL
             AND workspace_borrower_launch_owner IS NULL)
@@ -2379,7 +2439,9 @@ CREATE TABLE IF NOT EXISTS runtime_action_intent (
     workspace_input_snapshot_hash TEXT,
     workload_invocation TEXT,
     workspace_input_output_capture_hash TEXT,
+    birth_refusal TEXT,
     created_at_ms INTEGER NOT NULL,
+    CHECK (birth_refusal IS NULL OR mode = 'detached'),
     CHECK (
         mode IN ('detached', 'awaited_root')
         OR (
@@ -2981,7 +3043,38 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // `--schema-cut-from 146 --schema-cut-to 147`. The same cut moves the typed
 // runtime failure to version 2 with its `origin`; stored failures of version 1
 // are discarded with the execution history.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 147;
+// Epoch 148: failure_diagnostics. `thread_runtime` gains the nullable
+// `failure_diagnostics` column: the operator-side record of why a launch
+// ended in `engine_error` at spawn (the thread itself carries only the code
+// and step), a versioned typed JSON document written once, redacted and
+// bounded. A pre-148 store has no such column, so it is a predecessor and is
+// reset without decoding: `--schema-cut-from 147 --schema-cut-to 148`.
+//
+// Epoch 149: stored `launch_metadata` is launch-metadata schema 42, which adds
+// the required-nullable `live_root_identity` to the resume context (the
+// device, inode and boot of the live project directory as the launch admitted
+// it; present exactly for a live-project run) and the required admitted
+// policy generation (the node policy generation digest the launch was admitted
+// under), so an epoch-148 store holds launch rows without them, which the
+// strict launch decode refuses. The same
+// cut gives `runtime_action_intent` the `birth_refusal` column, written once
+// by startup reconcile when a detached child cannot be born. The same cut
+// carries directive delegation: a directive whose signed header declares
+// `delegates` records each settled delegate as the harness-input kind
+// `delegate_done_turn_<t>_seq_<n>` (origin `delegate`), which a resumed run
+// replays exactly once from the chain's record; no column changes for it. An
+// epoch-148 store is a predecessor and is reset without decoding:
+// `--schema-cut-from 148 --schema-cut-to 149`.
+//
+// Epoch 150: the project control directory is `.ryeos`. Stored
+// rows hold absolute paths under `<app_root>/.ryeos`, and the stored launch
+// authority (`ExecutionProjectAuthority`, embedded in the admitted launch
+// capsule, now schema 42, the thread snapshot, now schema 14, and the worker
+// session restore, now schema 2) denies `.ryeos` control paths only. An
+// epoch-149 store holds paths and authorities under the superseded control
+// directory, so it is a predecessor and is reset without decoding:
+// `--schema-cut-from 149 --schema-cut-to 150`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 150;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
@@ -5190,6 +5283,12 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                         pk: false,
                         not_null: false,
                     },
+                    sqlite_schema::ColumnSpec {
+                        name: "failure_diagnostics",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
                 ],
             },
             sqlite_schema::TableSpec {
@@ -5642,6 +5741,12 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                     },
                     sqlite_schema::ColumnSpec {
                         name: "workspace_input_output_capture_hash",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "birth_refusal",
                         col_type: "TEXT",
                         pk: false,
                         not_null: false,
@@ -9393,6 +9498,15 @@ fn validate_runtime_action_intent_record(intent: &RuntimeActionIntent) -> Result
     }
     if let Some(authority) = &intent.child_project_authority {
         authority.validate()?;
+    }
+    if let Some(code) = &intent.birth_refusal {
+        validate_bounded_runtime_text("runtime action birth refusal", code, 256)?;
+        if !matches!(intent.mode, RuntimeActionMode::Detached) {
+            bail!(
+                "runtime action `{}` carries a birth refusal outside a detached reservation",
+                intent.operation_id
+            );
+        }
     }
     if let Some(operation) = &intent.workspace_operation {
         if !workspace_operation_admitted_in_mode(&intent.mode, operation.access) {
@@ -17715,7 +17829,8 @@ impl RuntimeDb {
                     workspace_worker_instance_id, workspace_worker_boot_epoch,
                     workspace_worker_boot_identity_hash,
                     workspace_project_authority_digest, workspace_grant_digest,
-                    workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                    workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                FROM runtime_action_intent WHERE operation_id=?1",
                 params![operation_id],
                 decode_runtime_action_intent,
@@ -17859,7 +17974,8 @@ impl RuntimeDb {
                         workspace_worker_instance_id, workspace_worker_boot_epoch,
                         workspace_worker_boot_identity_hash,
                         workspace_project_authority_digest, workspace_grant_digest,
-                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                  FROM runtime_action_intent
                  WHERE operation_id=?1 AND mode IN ('detached', 'awaited_root')",
                     params![operation_id],
@@ -17957,6 +18073,29 @@ impl RuntimeDb {
         })
     }
 
+    /// Record, once, why a detached reservation's child cannot be born.
+    /// Compare-and-set from absent: the first refusal stands, and a second
+    /// call (even with the same code) changes nothing. Returns whether this
+    /// call wrote it. The reservation is kept.
+    pub fn set_runtime_action_birth_refusal(
+        &self,
+        operation_id: &str,
+        child_thread_id: &str,
+        code: &str,
+    ) -> Result<bool> {
+        validate_bounded_runtime_text("runtime action birth refusal", code, 256)?;
+        self.conn.with_sql(|conn| {
+            let updated = conn.execute(
+                "UPDATE runtime_action_intent
+                    SET birth_refusal=?3
+                  WHERE operation_id=?1 AND child_thread_id=?2
+                    AND mode='detached' AND birth_refusal IS NULL",
+                params![operation_id, child_thread_id, code],
+            )?;
+            Ok(updated == 1)
+        })
+    }
+
     pub fn get_runtime_action_intent(
         &self,
         operation_id: &str,
@@ -17972,7 +18111,8 @@ impl RuntimeDb {
                         workspace_worker_instance_id, workspace_worker_boot_epoch,
                         workspace_worker_boot_identity_hash,
                         workspace_project_authority_digest, workspace_grant_digest,
-                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                    FROM runtime_action_intent WHERE operation_id=?1",
                     params![operation_id],
                     decode_runtime_action_intent,
@@ -18032,7 +18172,8 @@ impl RuntimeDb {
                         workspace_worker_instance_id, workspace_worker_boot_epoch,
                         workspace_worker_boot_identity_hash,
                         workspace_project_authority_digest, workspace_grant_digest,
-                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                        workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                    FROM runtime_action_intent WHERE child_thread_id=?1",
                     params![child_thread_id],
                     decode_runtime_action_intent,
@@ -18056,7 +18197,8 @@ impl RuntimeDb {
                     workspace_worker_instance_id, workspace_worker_boot_epoch,
                     workspace_worker_boot_identity_hash,
                     workspace_project_authority_digest, workspace_grant_digest,
-                    workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash
+                    workspace_input_snapshot_hash, workload_invocation, workspace_input_output_capture_hash,
+                        birth_refusal
                FROM runtime_action_intent ORDER BY created_at_ms, operation_id",
             )?;
             let intents = statement
@@ -21365,6 +21507,53 @@ impl RuntimeDb {
             }
             self.get_runtime_info(thread_id)?
                 .ok_or_else(|| anyhow::anyhow!("thread_runtime row disappeared for {thread_id}"))
+        })
+    }
+
+    /// Record why the thread's launch failed, once. Returns whether this call
+    /// wrote the document: a thread that already holds one, or has no runtime
+    /// row, is left unchanged and reports `false`.
+    pub fn record_thread_failure_diagnostics(
+        &self,
+        thread_id: &str,
+        diagnostics: &ThreadFailureDiagnostics,
+    ) -> Result<bool> {
+        diagnostics.validate()?;
+        let encoded =
+            serde_json::to_string(diagnostics).context("encode thread failure diagnostics")?;
+        self.conn.with_sql(|conn| {
+            let changed = conn.execute(
+                "UPDATE thread_runtime SET failure_diagnostics=?2
+                  WHERE thread_id=?1 AND failure_diagnostics IS NULL",
+                params![thread_id, encoded],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
+    /// The stored failure diagnostics of the thread, or `None` when none was
+    /// recorded. A stored document of another version or beyond its bound is
+    /// an error.
+    pub fn read_thread_failure_diagnostics(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<ThreadFailureDiagnostics>> {
+        self.conn.with_sql(|conn| {
+            let text: Option<Option<String>> = conn
+                .query_row(
+                    "SELECT failure_diagnostics FROM thread_runtime WHERE thread_id = ?1",
+                    params![thread_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            text.flatten()
+                .map(|raw| {
+                    let diagnostics: ThreadFailureDiagnostics = serde_json::from_str(&raw)
+                        .context("decode stored thread failure diagnostics")?;
+                    diagnostics.validate()?;
+                    Ok(diagnostics)
+                })
+                .transpose()
         })
     }
 
@@ -24900,6 +25089,58 @@ impl RuntimeDb {
         })
     }
 
+    /// Release a finished member whose refusal ends its whole window, and halt
+    /// that window in the same step: every member of the released row's window
+    /// still awaiting admission is tombstoned, the released row is deleted, and
+    /// only then does global admission run. Admission skips tombstoned rows,
+    /// so nothing from the halted window is admitted now or after a restart,
+    /// while queued members of other windows are admitted as usual. Empty for a
+    /// chain that holds no window row.
+    pub fn launch_window_release_halting(
+        &self,
+        child_chain_root_id: &str,
+        global_live_limit: Option<u32>,
+        now_ms: i64,
+    ) -> Result<LaunchWindowHalt> {
+        self.conn.with_mutable_sql(|conn| {
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Deferred)?;
+            let window_key: Option<String> = tx
+                .query_row(
+                    "SELECT window_key FROM launch_window WHERE child_chain_root_id = ?1",
+                    params![child_chain_root_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(window_key) = window_key else {
+                return Ok(LaunchWindowHalt::default());
+            };
+            let cancelled = {
+                let mut stmt = tx.prepare(
+                    "SELECT child_chain_root_id FROM launch_window
+                      WHERE window_key = ?1 AND launched_at_ms IS NULL AND cancelled_at_ms IS NULL
+                      ORDER BY rowid ASC",
+                )?;
+                stmt.query_map(params![window_key], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            tx.execute(
+                "UPDATE launch_window SET cancelled_at_ms = ?2
+                  WHERE window_key = ?1 AND launched_at_ms IS NULL AND cancelled_at_ms IS NULL",
+                params![window_key, now_ms],
+            )?;
+            tx.execute(
+                "DELETE FROM launch_window WHERE child_chain_root_id = ?1",
+                params![child_chain_root_id],
+            )?;
+            let admitted = self.launch_window_admit_global(global_live_limit, now_ms)?;
+            tx.commit()?;
+            Ok(LaunchWindowHalt {
+                cancelled,
+                admitted,
+            })
+        })
+    }
+
     /// Remove exactly the requested members that are still queued. This is used
     /// by cancellation and intentionally does not admit replacements.
     pub fn launch_window_cancel_queued(
@@ -25058,6 +25299,16 @@ impl RuntimeDb {
             Ok(out)
         })
     }
+}
+
+/// The outcome of a halting launch-window release: the halted window's queued
+/// members that were tombstoned, and the members (of other windows) admitted
+/// into the freed capacity. The caller settles the first and launches the
+/// second.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchWindowHalt {
+    pub cancelled: Vec<String>,
+    pub admitted: Vec<String>,
 }
 
 const FOLLOW_WAITER_COLUMNS: &str = "follow_key, parent_thread_id, parent_chain_root_id, \
@@ -25353,7 +25604,7 @@ mod tests {
             &namespace,
             &tmp.path().join("runtime.sqlite3"),
         );
-        let ledger = tmp.path().join(".ai/node/offline-reset-quota");
+        let ledger = tmp.path().join(".ryeos/node/offline-reset-quota");
         let record = fs::read_dir(&ledger)
             .unwrap()
             .next()
@@ -25367,7 +25618,7 @@ mod tests {
         let name = value["destinations"][1]["directory_name"].as_str().unwrap();
         let expected = tmp
             .path()
-            .join(".ai/node/offline-reset-inspections")
+            .join(".ryeos/node/offline-reset-inspections")
             .join(name);
         assert!(
             !expected.exists(),
@@ -25699,6 +25950,15 @@ mod tests {
             evaluator_origin_chain: None,
             executor_ref: Some("native:storage-fixture".to_owned()),
             runtime_ref: Some("runtime:storage-fixture".to_owned()),
+            live_root_identity: matches!(
+                &project_authority,
+                ryeos_state::objects::ExecutionProjectAuthority::LiveProject { .. }
+            )
+            .then(|| lillux::DirectoryIdentity {
+                boot_id: None,
+                dev: 1,
+                ino: 1,
+            }),
         };
         let runtime_key = lillux::crypto::SigningKey::from_bytes(&[21; 32]);
         let runtime_document =
@@ -30995,7 +31255,7 @@ mod tests {
                 "access": "read_write",
                 "authorized_write_namespaces": ["project"],
                 "confinement": {
-                    "denied_control_paths": [".ai"],
+                    "denied_control_paths": [".ryeos"],
                     "symlink_policy": "descriptor_rooted_no_escape"
                 }
             }
@@ -31093,7 +31353,7 @@ mod tests {
                     "live_access": {
                         "access": "read_write",
                         "authorized_write_namespaces": ["project"],
-                        "denied_control_paths": [".ai"],
+                        "denied_control_paths": [".ryeos"],
                         "symlink_policy": "descriptor_rooted_no_escape"
                     }
                 }
@@ -31522,6 +31782,87 @@ mod tests {
         assert_eq!(
             RuntimeActionMode::parse(awaited.mode.as_str()).unwrap(),
             RuntimeActionMode::AwaitedRoot
+        );
+    }
+
+    #[test]
+    fn a_detached_birth_refusal_is_written_once_and_the_reservation_is_kept() {
+        let (_tmp, db) = fresh_db();
+        let operation_id = "5".repeat(64);
+        let request_hash = "6".repeat(64);
+        db.reserve_runtime_action_intent(
+            &operation_id,
+            "T-parent-chain",
+            "T-parent",
+            RuntimeActionMode::Detached,
+            &request_hash,
+            "T-detached-child",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            db.get_runtime_action_intent(&operation_id)
+                .unwrap()
+                .unwrap()
+                .birth_refusal,
+            None
+        );
+        // A different child identity does not match the reservation.
+        assert!(
+            !db.set_runtime_action_birth_refusal(
+                &operation_id,
+                "T-other-child",
+                "resume_project_not_admitted"
+            )
+            .unwrap()
+        );
+        assert!(
+            db.set_runtime_action_birth_refusal(
+                &operation_id,
+                "T-detached-child",
+                "resume_project_not_admitted"
+            )
+            .unwrap()
+        );
+        // The first refusal stands: a second write changes nothing.
+        assert!(
+            !db.set_runtime_action_birth_refusal(&operation_id, "T-detached-child", "another_code")
+                .unwrap()
+        );
+        let kept = db
+            .get_runtime_action_intent_by_child("T-detached-child")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            kept.birth_refusal.as_deref(),
+            Some("resume_project_not_admitted")
+        );
+        assert_eq!(kept.operation_id, operation_id);
+        // The report doctor reads lists the kept reservation with its code.
+        let refusals = crate::detached_birth_refusal_report::refusals_of(&[kept]);
+        assert_eq!(refusals.len(), 1);
+        assert_eq!(refusals[0].code, "resume_project_not_admitted");
+        assert_eq!(refusals[0].parent_thread_id, "T-parent");
+
+        // An inline reservation carries no birth refusal.
+        let inline_operation = "3".repeat(64);
+        db.reserve_runtime_action_intent(
+            &inline_operation,
+            "T-parent-chain",
+            "T-parent",
+            RuntimeActionMode::Inline,
+            &request_hash,
+            "T-inline-child",
+            None,
+        )
+        .unwrap();
+        assert!(
+            !db.set_runtime_action_birth_refusal(
+                &inline_operation,
+                "T-inline-child",
+                "resume_project_not_admitted"
+            )
+            .unwrap()
         );
     }
 
@@ -33839,6 +34180,106 @@ mod tests {
     }
 
     #[test]
+    fn failure_diagnostics_are_written_once_and_read_back() {
+        let (_tmp, db) = fresh_db();
+        db.insert_thread_runtime("t", "t").unwrap();
+        assert_eq!(db.read_thread_failure_diagnostics("t").unwrap(), None);
+        let first = ThreadFailureDiagnostics::new("spawn", "spawn item: no such file");
+        assert!(db.record_thread_failure_diagnostics("t", &first).unwrap());
+        assert_eq!(
+            db.read_thread_failure_diagnostics("t").unwrap(),
+            Some(first.clone())
+        );
+        let second = ThreadFailureDiagnostics::new("spawn", "a different reason");
+        assert!(
+            !db.record_thread_failure_diagnostics("t", &second).unwrap(),
+            "a second write is refused"
+        );
+        assert_eq!(
+            db.read_thread_failure_diagnostics("t").unwrap(),
+            Some(first)
+        );
+        // A thread without a runtime row records nothing and reads nothing.
+        assert!(
+            !db.record_thread_failure_diagnostics("missing", &second)
+                .unwrap()
+        );
+        assert_eq!(db.read_thread_failure_diagnostics("missing").unwrap(), None);
+    }
+
+    #[test]
+    fn failure_diagnostics_of_another_version_are_refused_on_read() {
+        let (_tmp, db) = fresh_db();
+        db.insert_thread_runtime("t", "t").unwrap();
+        db.with_sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE thread_runtime SET failure_diagnostics=?1 WHERE thread_id='t'",
+                params![r#"{"schema_version":2,"step":"spawn","reason":"x"}"#],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let error = db.read_thread_failure_diagnostics("t").unwrap_err();
+        assert!(format!("{error:#}").contains("schema version"), "{error:#}");
+        db.with_sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE thread_runtime SET failure_diagnostics=?1 WHERE thread_id='t'",
+                params![r#"{"schema_version":1,"step":"spawn","reason":"x","extra":1}"#],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(db.read_thread_failure_diagnostics("t").is_err());
+    }
+
+    #[test]
+    fn failure_diagnostics_reason_is_bounded_on_a_char_boundary() {
+        let long = "é".repeat(2000);
+        let bounded = ThreadFailureDiagnostics::new("spawn", &long);
+        assert!(bounded.reason.len() <= MAX_FAILURE_DIAGNOSTICS_REASON_BYTES);
+        assert!(bounded.reason.chars().all(|c| c == 'é'));
+        let (_tmp, db) = fresh_db();
+        db.insert_thread_runtime("t", "t").unwrap();
+        let oversize = ThreadFailureDiagnostics {
+            schema_version: FAILURE_DIAGNOSTICS_SCHEMA_VERSION,
+            step: "spawn".to_owned(),
+            reason: long,
+        };
+        assert!(
+            db.record_thread_failure_diagnostics("t", &oversize)
+                .is_err()
+        );
+        db.with_sql_for_test(|conn| {
+            let raw = serde_json::to_string(&oversize)?;
+            conn.execute(
+                "UPDATE thread_runtime SET failure_diagnostics=?1 WHERE thread_id='t'",
+                params![raw],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(db.read_thread_failure_diagnostics("t").is_err());
+    }
+
+    #[test]
+    fn thread_runtime_has_the_failure_diagnostics_column() {
+        let (_tmp, db) = fresh_db();
+        let columns: Vec<String> = db
+            .with_sql_for_test(|conn| {
+                let mut statement = conn.prepare("PRAGMA table_info(thread_runtime)")?;
+                let names = statement
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(names)
+            })
+            .unwrap();
+        assert!(
+            columns.iter().any(|c| c == "failure_diagnostics"),
+            "{columns:?}"
+        );
+    }
+
+    #[test]
     fn child_link_rolls_back_when_atomic_stop_cannot_be_written() {
         let (_tmp, db) = fresh_db();
         let error = db
@@ -34887,6 +35328,89 @@ mod tests {
         assert!(db.launch_window_cancelled_members().unwrap().is_empty());
     }
 
+    /// Two windows share a global ceiling of two: `H` (width 1) holds `h1`
+    /// launched with `h2`, `h3` queued; `O` (width 2) holds `o1` launched with
+    /// `o2` held back only by the ceiling.
+    fn seed_halt_windows(db: &crate::runtime_db::test_native::TestRuntime) {
+        db.launch_window_insert("h1", "H", 1, 1).unwrap();
+        db.launch_window_insert("o1", "O", 2, 2).unwrap();
+        db.launch_window_insert("h2", "H", 1, 3).unwrap();
+        db.launch_window_insert("h3", "H", 1, 4).unwrap();
+        db.launch_window_insert("o2", "O", 2, 5).unwrap();
+        assert_eq!(
+            db.launch_window_admit_global(Some(2), 6).unwrap(),
+            vec!["h1", "o1"]
+        );
+    }
+
+    #[test]
+    fn a_halting_release_cancels_only_its_own_windows_queue() {
+        let (_tmp, db) = fresh_db();
+        seed_halt_windows(&db);
+
+        let halt = db.launch_window_release_halting("h1", Some(2), 7).unwrap();
+        assert_eq!(halt.cancelled, vec!["h2", "h3"]);
+        assert_eq!(
+            halt.admitted,
+            vec!["o2"],
+            "the other window's queued member takes the freed slot"
+        );
+        assert!(!db.launch_window_is_member("h1").unwrap());
+        assert!(db.launch_window_is_cancelled("h2").unwrap());
+        assert!(db.launch_window_is_cancelled("h3").unwrap());
+        assert!(!db.launch_window_is_cancelled("o1").unwrap());
+        assert!(!db.launch_window_is_cancelled("o2").unwrap());
+        assert!(!db.launch_window_is_queued("o2").unwrap());
+        assert!(db.launch_window_keys_with_queue().unwrap().is_empty());
+
+        // A non-member halts nothing.
+        assert_eq!(
+            db.launch_window_release_halting("nope", Some(2), 8)
+                .unwrap(),
+            crate::runtime_db::LaunchWindowHalt::default()
+        );
+    }
+
+    #[test]
+    fn a_release_after_a_halt_admits_nothing_from_the_halted_window() {
+        let (_tmp, db) = fresh_db();
+        seed_halt_windows(&db);
+        db.launch_window_release_halting("h1", Some(2), 7).unwrap();
+
+        assert!(
+            db.launch_window_release("o1", Some(2), 8)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(db.launch_window_release("o2", None, 9).unwrap().is_empty());
+        assert!(db.launch_window_admit("H", None, 10).unwrap().is_empty());
+        assert!(db.launch_window_admit_global(None, 11).unwrap().is_empty());
+        assert_eq!(
+            db.launch_window_cancelled_members().unwrap(),
+            vec!["h2", "h3"]
+        );
+    }
+
+    #[test]
+    fn a_halted_window_admits_nothing_after_reopening() {
+        let (tmp, db) = fresh_db();
+        seed_halt_windows(&db);
+        db.launch_window_release_halting("h1", Some(2), 7).unwrap();
+        drop(db);
+
+        let db = crate::runtime_db::test_native::TestRuntime::open(&tmp.path().join("runtime.db"));
+        assert!(db.launch_window_admit_global(None, 8).unwrap().is_empty());
+        assert!(db.launch_window_keys_with_queue().unwrap().is_empty());
+        assert_eq!(
+            db.launch_window_cancelled_members().unwrap(),
+            vec!["h2", "h3"]
+        );
+        assert_eq!(
+            db.launch_window_launched_members().unwrap(),
+            vec!["o1", "o2"]
+        );
+    }
+
     #[test]
     fn discarded_cancelled_member_wakes_oldest_global_replacement() {
         let (_tmp, mut db) = fresh_db();
@@ -35243,7 +35767,7 @@ mod tests {
             "live_access": {
                 "access": "read_write",
                 "authorized_write_namespaces": ["project"],
-                "denied_control_paths": [".ai"],
+                "denied_control_paths": [".ryeos"],
                 "symlink_policy": "descriptor_rooted_no_escape"
             },
             "environment": { "kind": "none" },
@@ -35306,7 +35830,7 @@ mod tests {
                         "item_authored": {
                             "node_policy": {
                                 "signed_config": {
-                                    "path": ".ai/node/policies/thread_history.yaml",
+                                    "path": ".ryeos/node/policies/thread_history.yaml",
                                     "space": "node"
                                 }
                             }

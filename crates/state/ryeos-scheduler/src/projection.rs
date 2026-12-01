@@ -1,7 +1,7 @@
 //! Projection: sync between CAS files and `scheduler.sqlite3`.
 //!
-//! Schedule specs live as signed YAML in `.ai/node/schedules/`.
-//! Fire history lives as JSONL in `.ai/state/schedules/*/fires.jsonl`.
+//! Schedule specs live as signed YAML in `.ryeos/node/schedules/`.
+//! Fire history lives as JSONL in `.ryeos/state/schedules/*/fires.jsonl`.
 //! The projection DB indexes both. Nuke the DB → rebuild from these files.
 
 #[cfg(test)]
@@ -65,12 +65,12 @@ pub fn verify_schedule_source_content(
         .context("schedule source has no node directory")?;
     let ai_dir = node_dir
         .parent()
-        .context("schedule source has no .ai directory")?;
+        .context("schedule source has no .ryeos directory")?;
     if schedules_dir.file_name().and_then(|name| name.to_str()) != Some("schedules")
         || node_dir.file_name().and_then(|name| name.to_str()) != Some("node")
         || ai_dir.file_name().and_then(|name| name.to_str()) != Some(ryeos_engine::AI_DIR)
     {
-        bail!("schedule source must live under .ai/node/schedules");
+        bail!("schedule source must live under .ryeos/node/schedules");
     }
     if path.extension().and_then(|extension| extension.to_str()) != Some("yaml") {
         bail!(
@@ -236,13 +236,13 @@ fn ensure_fire_journal_parent(path: &Path) -> Result<()> {
         .parent()
         .context("fire journal has no state directory")?;
     if state_dir.file_name().and_then(|name| name.to_str()) != Some("state") {
-        bail!("fire journal must live under .ai/state/schedules");
+        bail!("fire journal must live under .ryeos/state/schedules");
     }
     let ai_dir = state_dir
         .parent()
-        .context("fire journal has no .ai directory")?;
+        .context("fire journal has no .ryeos directory")?;
     if ai_dir.file_name().and_then(|name| name.to_str()) != Some(ryeos_engine::AI_DIR) {
-        bail!("fire journal must live under .ai/state/schedules");
+        bail!("fire journal must live under .ryeos/state/schedules");
     }
 
     Ok(())
@@ -284,12 +284,12 @@ pub fn canonical_schedule_source_paths(schedules_dir: &Path) -> Result<Vec<std::
         .context("schedules directory has no node directory")?;
     let ai_dir = node_dir
         .parent()
-        .context("schedules directory has no .ai directory")?;
+        .context("schedules directory has no .ryeos directory")?;
     if schedules_dir.file_name().and_then(|name| name.to_str()) != Some("schedules")
         || node_dir.file_name().and_then(|name| name.to_str()) != Some("node")
         || ai_dir.file_name().and_then(|name| name.to_str()) != Some(ryeos_engine::AI_DIR)
     {
-        bail!("schedule sources must live under .ai/node/schedules");
+        bail!("schedule sources must live under .ryeos/node/schedules");
     }
 
     let paths = lillux::collect_regular_files_no_follow(schedules_dir, false)?.unwrap_or_default();
@@ -318,7 +318,7 @@ pub fn canonical_schedule_source_paths(schedules_dir: &Path) -> Result<Vec<std::
         .collect()
 }
 
-/// Atomically rebuild `schedule_specs` from `.ai/node/schedules/*.yaml`.
+/// Atomically rebuild `schedule_specs` from `.ryeos/node/schedules/*.yaml`.
 /// Every source is verified and validated before the projection transaction
 /// begins. Any malformed, untrusted, duplicate, or non-canonical source keeps
 /// the previous complete projection intact.
@@ -349,7 +349,7 @@ pub fn rebuild_specs_from_dir(
     Ok(live_ids)
 }
 
-/// Rebuild `schedule_fires` from `.ai/state/schedules/*/fires.jsonl`.
+/// Rebuild `schedule_fires` from `.ryeos/state/schedules/*/fires.jsonl`.
 pub fn rebuild_fires_from_dir(fires_dir: &Path, db: &SchedulerDb) -> Result<()> {
     db.begin_fire_projection_rebuild()?;
 
@@ -610,6 +610,7 @@ mod tests {
                 limits: None,
                 max_fires: None,
                 expires_at: None,
+                sealed_project: None,
             },
             managed_by: None,
             paused_reason: None,

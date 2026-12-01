@@ -20,12 +20,14 @@ pub(crate) const EXPORTED_BUNDLE_ENTRY_KIND_FILE: &str = "file";
 /// mode as exactly 0o644 or 0o755 (the executable bit is the only content);
 /// version 1 recorded the host's raw modes and is refused, never read.
 pub(crate) const BUNDLE_EXPORT_FORMAT: &str = "ryeos.bundle-export/v2";
-pub(crate) const MAX_EXPORTED_BUNDLE_FILES: usize = 10_000;
+pub(crate) const MAX_EXPORTED_BUNDLE_FILES: usize =
+    ryeos_node::bundle_staging::BUNDLE_TREE_LIMITS.max_files;
 pub(crate) const MAX_EXPORTED_BUNDLE_TREE_ENTRIES: usize = 20_000;
 pub(crate) const MAX_EXPORTED_BUNDLE_DEPTH: usize = 64;
 pub(crate) const MAX_EXPORTED_BUNDLE_PATH_BYTES: usize = 4 * 1024;
 pub(crate) const MAX_EXPORTED_BUNDLE_FILE_BYTES: u64 = 32 * 1024 * 1024;
-pub(crate) const MAX_EXPORTED_BUNDLE_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_EXPORTED_BUNDLE_TOTAL_BYTES: u64 =
+    ryeos_node::bundle_staging::BUNDLE_TREE_LIMITS.max_bytes;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -341,13 +343,13 @@ mod tests {
     fn tree(file_mode: u32, exec_mode: u32, dir_mode: u32) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        std::fs::create_dir_all(root.join(".ai/sub")).unwrap();
-        std::fs::write(root.join(".ai/a.txt"), b"alpha").unwrap();
-        std::fs::write(root.join(".ai/sub/run.sh"), b"#!/bin/sh\n").unwrap();
-        set_mode(&root.join(".ai/a.txt"), file_mode).unwrap();
-        set_mode(&root.join(".ai/sub/run.sh"), exec_mode).unwrap();
-        set_mode(&root.join(".ai/sub"), dir_mode).unwrap();
-        set_mode(&root.join(".ai"), dir_mode).unwrap();
+        std::fs::create_dir_all(root.join(".ryeos/sub")).unwrap();
+        std::fs::write(root.join(".ryeos/a.txt"), b"alpha").unwrap();
+        std::fs::write(root.join(".ryeos/sub/run.sh"), b"#!/bin/sh\n").unwrap();
+        set_mode(&root.join(".ryeos/a.txt"), file_mode).unwrap();
+        set_mode(&root.join(".ryeos/sub/run.sh"), exec_mode).unwrap();
+        set_mode(&root.join(".ryeos/sub"), dir_mode).unwrap();
+        set_mode(&root.join(".ryeos"), dir_mode).unwrap();
         dir
     }
 
@@ -371,8 +373,8 @@ mod tests {
                 .as_u64()
                 .unwrap()
         };
-        assert_eq!(mode_of(".ai/a.txt"), 0o644);
-        assert_eq!(mode_of(".ai/sub/run.sh"), 0o755);
+        assert_eq!(mode_of(".ryeos/a.txt"), 0o644);
+        assert_eq!(mode_of(".ryeos/sub/run.sh"), 0o755);
     }
 
     #[test]
@@ -380,13 +382,13 @@ mod tests {
         let linked = tree(0o644, 0o755, 0o755);
         make_symlink(
             std::path::Path::new("a.txt"),
-            &linked.path().join(".ai/link"),
+            &linked.path().join(".ryeos/link"),
         )
         .unwrap();
         assert!(walk(linked.path()).is_err());
 
         let piped = tree(0o644, 0o755, 0o755);
-        make_fifo(&piped.path().join(".ai/pipe")).unwrap();
+        make_fifo(&piped.path().join(".ryeos/pipe")).unwrap();
         assert!(walk(piped.path()).is_err());
     }
 }

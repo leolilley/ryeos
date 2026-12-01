@@ -1074,7 +1074,7 @@ mod tests {
             "version": "1.0.0",
             "description": "fixture",
             "record_kind": "capability_report",
-            "storage": {"type": "node_file", "path": ".ai/state/node-capability-report.json", "format": "json"},
+            "storage": {"type": "node_file", "path": ".ryeos/state/node-capability-report.json", "format": "json"},
             "verifier": "node_signed_json_digest",
             "key": "singleton",
             "holder": null,
@@ -1195,7 +1195,7 @@ mod tests {
         assert_eq!(kind.freshness, Freshness::NodePolicyGeneration);
         assert_eq!(
             kind.path,
-            PathBuf::from(".ai/state/node-capability-report.json")
+            PathBuf::from(".ryeos/state/node-capability-report.json")
         );
     }
 

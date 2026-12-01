@@ -202,11 +202,11 @@ pub async fn push_snapshot(
 }
 
 /// The push target for the checkout at `live_project`: the project its
-/// `.ai/manifest.yaml` names.
+/// `.ryeos/manifest.yaml` names.
 pub fn pushed_project(live_project: &str) -> Result<Value> {
     let name = ryeos_state::project_identity::ProjectDeclaration::declared_name(
         std::path::Path::new(live_project),
     )?
-    .with_context(|| format!("fixture checkout {live_project} has no .ai/manifest.yaml name"))?;
+    .with_context(|| format!("fixture checkout {live_project} has no .ryeos/manifest.yaml name"))?;
     Ok(json!({"kind": "named", "name": name}))
 }

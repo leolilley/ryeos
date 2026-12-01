@@ -37,11 +37,11 @@ async fn status(state: Arc<AppState>, ctx: HandlerContext, params: Value) -> any
 #[test]
 fn cli_descriptor_dispatches_to_the_status_service() {
     let command: ryeos_runtime::CommandDef = serde_yaml::from_str(include_str!(
-        "../../../../bundles/core/.ai/node/commands/external-execution-status.yaml"
+        "../../../../bundles/core/.ryeos/node/commands/external-execution-status.yaml"
     ))
     .unwrap();
     let service: Value = serde_yaml::from_str(include_str!(
-        "../../../../bundles/core/.ai/services/external-execution/status.yaml"
+        "../../../../bundles/core/.ryeos/services/external-execution/status.yaml"
     ))
     .unwrap();
     assert_eq!(service["endpoint"], "external-execution.status");

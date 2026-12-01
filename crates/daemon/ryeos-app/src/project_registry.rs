@@ -2,7 +2,7 @@
 //! an owner principal has registered under a project name on this node.
 //!
 //! A registration is a node-signed record
-//! `<app_root>/.ai/node/projects/pid-v1-<hex>/<name>.yaml` listing the
+//! `<app_root>/.ryeos/node/projects/pid-v1-<hex>/<name>.yaml` listing the
 //! canonical checkout paths registered for the project
 //! `pid:v1:<owner>/<name>`. A pre-cut owner directory (bare key fingerprint
 //! hex, schema 1) is never read as trust; it is only reported, so doctor
@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 /// principal id; schema 1 (owner as a key fingerprint) is never read.
 pub const PROJECT_REGISTRATION_SCHEMA: u32 = 2;
 
-/// Directory under `.ai/node` holding one directory per owner.
+/// Directory under `.ryeos/node` holding one directory per owner.
 pub const PROJECTS_DIR: &str = "projects";
 
 /// Most checkout paths one registration may list.
@@ -104,7 +104,7 @@ pub fn validate_checkout_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `<app_root>/.ai/node/projects`.
+/// `<app_root>/.ryeos/node/projects`.
 pub fn projects_dir(app_root: &Path) -> PathBuf {
     app_root
         .join(ryeos_engine::AI_DIR)
@@ -350,6 +350,24 @@ pub fn live_signer_project_outcome(
     if !launcher_holds_live_write {
         return Ok(LiveSignerOutcome::NoLiveWrite);
     }
+    registered_project_outcome(app_root, node_key, trust, launcher, checkout)
+}
+
+/// The project `key`'s owner registered `checkout` as, judged from the
+/// registration alone: the part of [`live_signer_project_outcome`] after its
+/// live-write check, so it never answers `NoLiveWrite`. It states what a
+/// seat is bound to and grants nothing. Its one caller is the seat's own
+/// project judgement (`seat_authority::resolve_seat_project`);
+/// admission and every offline caller go through
+/// [`live_signer_project_outcome`], which keeps requiring live write
+/// (pinned by `admission_never_judges_by_registration_alone`).
+pub fn registered_project_outcome(
+    app_root: &Path,
+    node_key: &lillux::crypto::VerifyingKey,
+    trust: &ryeos_engine::trust::TrustStore,
+    launcher: &str,
+    checkout: &Path,
+) -> Result<LiveSignerOutcome> {
     let owner = match trust.owner_for(launcher) {
         Ok(owner) => owner,
         Err(ryeos_engine::trust::OwnerRefusal::KeyNotActive { .. }) => {

@@ -46,7 +46,7 @@ fn plant_mock_provider(
     mock_base_url: &str,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime/model-providers");
+    let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
@@ -80,7 +80,7 @@ pricing:
 
 /// Map the `general` tier to the mock provider.
 fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/config/ryeos-runtime");
+    let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
   general:
@@ -100,7 +100,7 @@ fn plant_tool(
     reads_argument: Option<&str>,
     signer: &SigningKey,
 ) -> anyhow::Result<()> {
-    let dir = root.join(format!(".ai/tools/{name}"));
+    let dir = root.join(format!(".ryeos/tools/{name}"));
     std::fs::create_dir_all(&dir)?;
     let reads = reads_argument
         .map(|argument| format!("#   reads:\n#     argument: \"{argument}\"\n"))
@@ -114,7 +114,7 @@ fn plant_tool(
 }
 
 fn plant_reader_directive(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/directives");
+    let dir = root.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
     let body = r#"---
 name: reader_child
@@ -135,7 +135,7 @@ Read the notes.
 }
 
 fn plant_parent_graph(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let dir = root.join(".ai/graphs");
+    let dir = root.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir)?;
     let body = r#"category: test
 version: "1.0.0"
@@ -158,11 +158,20 @@ config:
       assign:
         reads: "${dispatch.reads}"
       next:
-        type: unconditional
-        to: done
-    done:
+        type: conditional
+        branches:
+          - when: 'state.reads.covered == "declared-read-tools-only" && length(state.reads.refs) == 1 && state.reads.refs[0].ref == "notes/a" && state.reads.refs[0].space == "project"'
+            to: verified_read
+          - to: missing_read
+    verified_read:
       node_type: return
       output:
+        branch: "verified_read"
+        reads: "${state.reads}"
+    missing_read:
+      node_type: return
+      output:
+        branch: "missing_read"
         reads: "${state.reads}"
 "#;
     let signed = lillux::signature::sign_content(body, signer, "#", None);
@@ -293,6 +302,14 @@ async fn a_followed_directives_reads_are_projected_from_the_daemons_own_records(
     assert!(
         !text.contains("notes/b"),
         "an undeclared tool's argument is not a read: {text}"
+    );
+    assert!(
+        text.contains(r#""branch":"verified_read""#),
+        "the graph took the verified_read branch: {text}"
+    );
+    assert!(
+        !text.contains(r#""branch":"missing_read""#),
+        "the graph did not take the missing_read branch: {text}"
     );
     drop(mock);
 }

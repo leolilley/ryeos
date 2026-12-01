@@ -1472,15 +1472,12 @@ fn open_pidfd(pid: i64) -> std::result::Result<PinnedProcess, IdentityPinError> 
 }
 
 fn read_boot_id() -> std::io::Result<String> {
-    let value = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-    let value = value.trim();
-    if value.is_empty() {
-        return Err(std::io::Error::new(
+    lillux::current_boot_id().ok_or_else(|| {
+        std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "empty kernel boot_id",
-        ));
-    }
-    Ok(value.to_string())
+            "kernel boot_id is unavailable",
+        )
+    })
 }
 
 fn read_process_stat(pid: i64) -> std::io::Result<ProcessStat> {

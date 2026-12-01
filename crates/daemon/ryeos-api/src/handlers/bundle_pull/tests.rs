@@ -398,8 +398,19 @@ fn an_untrusted_publisher_is_refused_with_the_pin_command() {
     assert_eq!(refusal.code(), "publication_publisher_unpinned");
     assert!(refusal.to_string().contains("ryeos trust pin"), "{refusal}");
     assert!(refusal.to_string().contains(&"c".repeat(64)), "{refusal}");
+    // The node key is trusted, but only for node state: a bundle it signed
+    // would not verify at apply, so it is not admitted as a publisher.
     manifest.publisher_fingerprint = node_fp();
-    assert!(check_publisher_pinned(&trust, &manifest).is_ok());
+    let refusal = check_publisher_pinned(&trust, &manifest).unwrap_err();
+    assert_eq!(refusal.code(), "publication_publisher_unpinned");
+    // A signer trusted for bundles is.
+    let publisher = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
+        fingerprint: "c".repeat(64),
+        verifying_key: node_key().verifying_key(),
+        label: None,
+    }]);
+    manifest.publisher_fingerprint = "c".repeat(64);
+    assert!(check_publisher_pinned(&publisher, &manifest).is_ok());
 }
 
 // ── The blob source seam ────────────────────────────────────────────
@@ -880,7 +891,7 @@ fn the_lane_receipt_says_only_what_the_node_enforces() {
     assert!(default.contains("items that act only when invoked, under the caller's own grants"));
     assert!(!default.contains("kinds ["), "{default}");
     assert!(
-        default.ends_with("is not checked when a stage is applied."),
+        default.ends_with("and the bundle is pulled again."),
         "{default}"
     );
 
@@ -897,4 +908,161 @@ fn the_lane_receipt_says_only_what_the_node_enforces() {
         named.contains("kinds [service], facets [bundle_events]"),
         "{named}"
     );
+}
+
+// ── The registry form ───────────────────────────────────────────────
+
+fn indexed_entry(verified: &VerifiedPublication) -> IndexEntry {
+    IndexEntry {
+        lane: IndexLane::Publication,
+        id: verified.served.record.id.clone(),
+        record_hash: verified.served.record_hash.clone(),
+        name: verified.manifest.bundle_name.clone(),
+        version: verified.manifest.bundle_version.clone(),
+        publisher: verified.manifest.publisher_fingerprint.clone(),
+        requires: Vec::new(),
+        not_after: verified.served.record.not_after.clone(),
+    }
+}
+
+fn request(json: serde_json::Value) -> Request {
+    serde_json::from_value(json).expect("a request")
+}
+
+#[test]
+fn a_request_names_exactly_one_complete_form() {
+    let link = json!({"source": "https://h/published/x", "node": "fp:a", "expect": "b"});
+    assert!(matches!(request(link).form(), Ok(Form::Link { .. })));
+    let named = json!({"source": "demo@1.2.3", "from": "r"});
+    assert!(matches!(
+        request(named).form(),
+        Ok(Form::Registry {
+            from: Some("r"),
+            bundle: "demo",
+            version: "1.2.3"
+        })
+    ));
+    let sole = json!({"source": "demo@1.2.3"});
+    assert!(matches!(
+        request(sole).form(),
+        Ok(Form::Registry { from: None, .. })
+    ));
+    for body in [
+        // A link with a registry, or missing a pin.
+        json!({"source": "https://h/published/x", "node": "n", "expect": "e", "from": "r"}),
+        json!({"source": "https://h/published/x", "node": "n"}),
+        // A name with a pin.
+        json!({"source": "demo@1.0.0", "node": "n"}),
+        json!({"source": "demo@1.0.0", "from": "r", "expect": "e"}),
+        // A bare name: a version is required.
+        json!({"source": "demo"}),
+        json!({"source": "demo@"}),
+        json!({"source": "@1.0.0"}),
+    ] {
+        let refusal = request(body.clone()).form().err().expect("refused");
+        assert_eq!(refusal.code(), "publication_request_form_invalid", "{body}");
+    }
+    // No source, or an unknown field, is refused outright.
+    assert!(serde_json::from_value::<Request>(json!({"from": "r"})).is_err());
+    assert!(serde_json::from_value::<Request>(json!({"source": "d@1", "extra": 1})).is_err());
+    assert!(serde_json::from_value::<Request>(json!({"source": "d@1", "registry": "r"})).is_err());
+}
+
+#[test]
+fn a_link_source_that_names_a_local_file_is_refused_by_the_target_check() {
+    // The form check reads only the shape: a scheme makes it a link. The
+    // target check is what refuses a non-network scheme, typed, whatever
+    // allow_internal says, before anything is read or fetched.
+    let body = json!({
+        "source": "file:///etc/passwd",
+        "node": format!("fp:{}", "0".repeat(64)),
+        "expect": "0".repeat(64),
+    });
+    let request = request(body);
+    let Ok(Form::Link { url, .. }) = request.form() else {
+        panic!("a source with a scheme is the link form");
+    };
+    for allow_internal in [false, true] {
+        let refused = parse_target(url, allow_internal).unwrap_err();
+        assert_eq!(refused.code(), "publication_insecure_url", "{refused}");
+    }
+}
+
+#[test]
+fn an_entry_that_differs_from_the_verified_record_or_manifest_is_refused() {
+    let verified = verify(&published(), NOW).unwrap();
+    let good = indexed_entry(&verified);
+    check_entry_against_publication(&good, &verified).unwrap();
+    for (field, edit) in [
+        (
+            "id",
+            Box::new(|e: &mut IndexEntry| e.id = "22".repeat(16)) as Box<dyn Fn(&mut IndexEntry)>,
+        ),
+        ("publisher", Box::new(|e| e.publisher = "d".repeat(64))),
+        (
+            "not_after",
+            Box::new(|e| e.not_after = "2031-01-01T00:00:00Z".to_owned()),
+        ),
+        ("name", Box::new(|e| e.name = "other".to_owned())),
+        ("version", Box::new(|e| e.version = "9.9.9".to_owned())),
+    ] {
+        let mut entry = good.clone();
+        edit(&mut entry);
+        let refusal = check_entry_against_publication(&entry, &verified).unwrap_err();
+        assert_eq!(
+            refusal.code(),
+            "index_entry_differs_from_manifest",
+            "{field}"
+        );
+        assert!(refusal.to_string().contains(field), "{refusal}");
+    }
+}
+
+#[test]
+fn an_entry_that_differs_from_the_bundle_manifest_is_refused() {
+    let manifest: ryeos_bundle::manifest::BundleManifest = serde_json::from_value(json!({
+        "name": "demo",
+        "version": "1.2.3",
+        "provides_kinds": [],
+        "requires_bundles": [{"name": "alpha", "version": "^1.2"}],
+    }))
+    .expect("a bundle manifest");
+    let verified = verify(&published(), NOW).unwrap();
+    let mut entry = indexed_entry(&verified);
+    entry.requires = manifest.requires_bundles.clone();
+    check_entry_against_bundle_manifest(&entry, &manifest).unwrap();
+
+    let mut other = entry.clone();
+    other.requires = Vec::new();
+    let refusal = check_entry_against_bundle_manifest(&other, &manifest).unwrap_err();
+    assert_eq!(refusal.code(), "index_entry_differs_from_manifest");
+    let mut other = entry.clone();
+    other.version = "1.2.4".to_owned();
+    assert!(check_entry_against_bundle_manifest(&other, &manifest).is_err());
+    let mut other = entry;
+    other.name = "other".to_owned();
+    assert!(check_entry_against_bundle_manifest(&other, &manifest).is_err());
+}
+
+#[test]
+fn a_bad_entry_id_is_refused_before_a_url_is_formed() {
+    let verified = verify(&published(), NOW).unwrap();
+    let mut entry = indexed_entry(&verified);
+    for bad in [
+        "../../x",
+        "11111111111111111111111111111111/blob/x",
+        "",
+        "ABABABABABABABABABABABABABABABAB",
+    ] {
+        entry.id = bad.to_owned();
+        let error = entry_target("https://registry.example", &entry, false).unwrap_err();
+        let HandlerError::Structured { code, .. } = error else {
+            panic!("a typed refusal");
+        };
+        assert_eq!(code, "index_malformed", "{bad:?}");
+    }
+    entry.id = ID.to_owned();
+    let target = entry_target("https://registry.example", &entry, false).unwrap();
+    assert_eq!(target.id, ID);
+    assert_eq!(target.origin, "https://registry.example");
 }

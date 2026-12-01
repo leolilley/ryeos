@@ -34,10 +34,10 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Plant a trivial return-only graph in the project's `.ai/graphs/`
+/// Plant a trivial return-only graph in the project's `.ryeos/graphs/`
 /// directory. No action nodes, so no callback cap enforcement needed.
 fn plant_smoke_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
-    let graphs_dir = project_dir.join(".ai/graphs");
+    let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
 version: "1.0.0"

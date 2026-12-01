@@ -113,7 +113,7 @@ mod tests {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../bundles")
             .join(bundle)
-            .join(".ai/node/commands")
+            .join(".ryeos/node/commands")
             .join(file);
         let source = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
@@ -219,6 +219,18 @@ mod tests {
             (
                 "core",
                 "thread-chain.yaml",
+                vec!["T-123"],
+                serde_json::json!({"thread_id": "T-123"}),
+            ),
+            (
+                "core",
+                "thread-diagnostics.yaml",
+                vec!["T-123"],
+                serde_json::json!({"thread_id": "T-123"}),
+            ),
+            (
+                "core",
+                "thread-verify-attestation.yaml",
                 vec!["T-123"],
                 serde_json::json!({"thread_id": "T-123"}),
             ),

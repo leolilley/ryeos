@@ -26,7 +26,7 @@ config:
 ";
 
 fn plant_unsigned_gap_echo(project: &Path) {
-    let dir = project.join(".ai/tools/gap");
+    let dir = project.join(".ryeos/tools/gap");
     std::fs::create_dir_all(&dir).expect("create project tools dir");
     std::fs::write(dir.join("echo.yaml"), GAP_ECHO_TOOL).expect("write gap echo tool");
 }
@@ -36,7 +36,7 @@ fn plant_unsigned_gap_echo(project: &Path) {
 /// captured grants cover it and `enforce_callback_caps` lets the dispatch
 /// through to preflight: only the trust gate is left to refuse it.
 fn plant_hooked_graph(project: &Path, signer: &SigningKey) {
-    let dir = project.join(".ai/graphs");
+    let dir = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir).expect("create project graphs dir");
     let body = r#"category: test
 version: "1.0.0"

@@ -88,11 +88,11 @@ fn plant_reader(state_path: &Path, _user: &Path, fixture: &FastFixture) -> Resul
 /// A project directory holding one AI file.
 fn source_project(content: &str) -> Result<tempfile::TempDir> {
     let source = tempfile::tempdir()?;
-    let directory = source.path().join(".ai/knowledge/scope");
+    let directory = source.path().join(".ryeos/knowledge/scope");
     std::fs::create_dir_all(&directory)?;
     std::fs::write(directory.join("notes.md"), content)?;
     std::fs::write(
-        source.path().join(".ai/manifest.yaml"),
+        source.path().join(".ryeos/manifest.yaml"),
         format!("name: {PROJECT}\n"),
     )?;
     Ok(source)
@@ -103,9 +103,9 @@ const PROJECT: &str = "scope-project";
 
 fn live_project() -> Result<(tempfile::TempDir, String)> {
     let live = tempfile::tempdir()?;
-    std::fs::create_dir_all(live.path().join(".ai"))?;
+    std::fs::create_dir_all(live.path().join(".ryeos"))?;
     std::fs::write(
-        live.path().join(".ai/manifest.yaml"),
+        live.path().join(".ryeos/manifest.yaml"),
         format!("name: {PROJECT}\n"),
     )?;
     let path = live

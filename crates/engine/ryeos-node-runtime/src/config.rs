@@ -30,12 +30,12 @@ pub struct Config {
     pub bind: SocketAddr,
     pub db_path: PathBuf,
     pub uds_path: PathBuf,
-    /// App root — the single directory containing the `.ai/` tree.
+    /// App root — the single directory containing the `.ryeos/` tree.
     /// Defaults to `<data_dir>/ryeos`; override with `--app-root` or
     /// `RYEOS_APP_ROOT`.
     pub app_root: PathBuf,
     /// Daemon-internal signing key.
-    /// Defaults to `<app_root>/.ai/node/identity/private_key.pem`.
+    /// Defaults to `<app_root>/.ryeos/node/identity/private_key.pem`.
     pub node_signing_key_path: PathBuf,
     pub authorized_keys_dir: PathBuf,
 }
@@ -163,10 +163,10 @@ impl Config {
 
     pub fn load(sources: &ConfigSources) -> Result<Self> {
         // Resolve app_root from CLI/env BEFORE looking up
-        // `<app_root>/.ai/node/config.yaml` so an explicit
+        // `<app_root>/.ryeos/node/config.yaml` so an explicit
         // `--app-root` (or `RYEOS_APP_ROOT`) is honored
         // when locating the stored config. Without this, the loader
-        // would always read `<XDG default>/.ai/node/config.yaml` —
+        // would always read `<XDG default>/.ryeos/node/config.yaml` —
         // which causes test fixtures to surprise-load a developer's
         // real install config.
         let explicit_app_root = sources
@@ -603,7 +603,7 @@ mod tests {
     fn stored_config_with_unknown_fields_is_refused_with_reset_hint() {
         let tmp = tempfile::tempdir().unwrap();
         let app_root = tmp.path().join("state");
-        let config_path = app_root.join(".ai/node/config.yaml");
+        let config_path = app_root.join(".ryeos/node/config.yaml");
         std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
         let stored = format!(
             "bind: 127.0.0.1:7400\n\

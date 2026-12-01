@@ -47,6 +47,28 @@ pub struct RemotePin<'a> {
     pub descriptor: &'a [u8],
 }
 
+/// What `node.registry.pin` asks the host to write: a node-signed registry pin
+/// record under `name`, without contacting the registry.
+pub struct RegistryPinWrite<'a> {
+    pub app_root: &'a Path,
+    /// Held by the application for the whole call.
+    pub state_lock: &'a StateLock,
+    /// Signs the pin record.
+    pub node: &'a NodeIdentity,
+    pub name: &'a str,
+    pub url: &'a str,
+    pub node_fingerprint: &'a str,
+}
+
+/// What `node.registry.unpin` asks the host to remove: the registry pin record
+/// under `name`.
+pub struct RegistryUnpin<'a> {
+    pub app_root: &'a Path,
+    /// Held by the application for the whole call.
+    pub state_lock: &'a StateLock,
+    pub name: &'a str,
+}
+
 /// What `node.bundle.replace` asks the host to do: install the bundle the
 /// archive holds under `name`, replacing the installed one, with the same
 /// verification a local `bundle install --replace` makes.
@@ -116,6 +138,20 @@ pub trait OfflineHost {
     /// write; a host without it refuses.
     fn pin_remote(&self, _request: RemotePin<'_>) -> Result<Value> {
         bail!("this process cannot pin remotes; the operation is applied when the daemon starts")
+    }
+
+    /// Pin a registry. The pin record and its schema belong to a crate above
+    /// this one, so the host that has it does the write; a host without it
+    /// refuses.
+    fn pin_registry(&self, _request: RegistryPinWrite<'_>) -> Result<Value> {
+        bail!("this process cannot pin registries; the operation is applied when the daemon starts")
+    }
+
+    /// Remove a registry pin, under the same rule as [`Self::pin_registry`].
+    fn unpin_registry(&self, _request: RegistryUnpin<'_>) -> Result<Value> {
+        bail!(
+            "this process cannot unpin registries; the operation is applied when the daemon starts"
+        )
     }
 
     /// Replace a bundle from an archive. Verification needs the node's full

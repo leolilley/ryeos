@@ -478,8 +478,11 @@ fn links_product_build_accepted_result(value: &Value) -> Result<ContractLinks, S
     Ok(links)
 }
 
+/// Closure walks history: a kept head of the superseded layout is valid here,
+/// read for its links only, while every launch, apply, transfer and capture
+/// reader still refuses it.
 fn validate_project_snapshot(value: &Value) -> anyhow::Result<()> {
-    crate::objects::ProjectSnapshot::from_value(value).map(|_| ())
+    crate::objects::ProjectSnapshotHistory::from_value(value).map(|_| ())
 }
 
 fn validate_project_snapshot_policy(value: &Value) -> anyhow::Result<()> {
@@ -1430,6 +1433,23 @@ fn links_thread_event(value: &Value) -> Result<ContractLinks, String> {
         super::push_typed_hash(
             &manifest_hash,
             ExpectedObject::Kind(crate::objects::STATE_MANIFEST_KIND),
+            None,
+            &mut links.object_edges,
+        )?;
+    }
+    if value.get("event_type").and_then(Value::as_str) == Some(crate::event_types::JOB_ATTESTED) {
+        // The node's signed statement about a launched thread; it is not an
+        // attachment, so it is named outside `attachment_refs`.
+        let hash = value
+            .pointer(&format!(
+                "/payload/{}",
+                crate::job_attestation::ATTESTATION_HASH_PAYLOAD_KEY
+            ))
+            .and_then(Value::as_str)
+            .ok_or_else(|| "job_attested event names no attestation".to_string())?;
+        super::push_typed_hash(
+            hash,
+            ExpectedObject::Kind("attestation"),
             None,
             &mut links.object_edges,
         )?;

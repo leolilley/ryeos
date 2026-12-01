@@ -309,11 +309,11 @@ fn validate_canonical_source_path(value: &str) -> Result<()> {
         || path
             .components()
             .any(|component| !matches!(component, Component::Normal(_)))
-        || !path.starts_with(".ai/config/schedules")
+        || !path.starts_with(".ryeos/config/schedules")
         || path.extension().and_then(|extension| extension.to_str()) != Some("yaml")
     {
         anyhow::bail!(
-            "schedule managed_by.source_path must be a contained canonical .ai/config/schedules/*.yaml path"
+            "schedule managed_by.source_path must be a contained canonical .ryeos/config/schedules/*.yaml path"
         );
     }
     let rebuilt = path
@@ -495,6 +495,7 @@ mod tests {
                 limits: None,
                 max_fires: None,
                 expires_at: None,
+                sealed_project: None,
             },
             managed_by: None,
             paused_reason: None,

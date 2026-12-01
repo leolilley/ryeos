@@ -43,8 +43,9 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use ryeos_engine::trust::{
-    MAX_PUBLICATION_MANIFEST_BYTES, NODE_DOMAIN, PublicationManifest, PublicationRefusal,
-    ServedPublication, TrustStore, compute_fingerprint,
+    IndexEntry, IndexLane, MAX_INDEX_BYTES, MAX_PUBLICATION_MANIFEST_BYTES, NODE_DOMAIN,
+    PublicationManifest, PublicationRefusal, ServedIndex, ServedPublication, TrustStore,
+    compute_fingerprint, is_publication_id,
 };
 use ryeos_executor::executor::ServiceAvailability;
 use serde_json::{Value, json};
@@ -76,6 +77,23 @@ const DESCRIBE_MAX_BYTES: u64 = MAX_PUBLICATION_MANIFEST_BYTES + 256 * 1024;
 pub enum PullRefusal {
     #[error("publication_malformed: {0}")]
     Malformed(String),
+    #[error("publication_request_form_invalid: {0}")]
+    RequestForm(String),
+    #[error(
+        "index_entry_differs_from_manifest: {0}. The registry's index is a hint; the fetched \
+         and verified documents are the authority, and they disagree with the entry. Nothing \
+         was staged"
+    )]
+    IndexEntryDiffers(String),
+    #[error(
+        "index_lane_unsupported: the index lists `{name}@{version}` in the {lane} lane; this \
+         pull reads only publication entries"
+    )]
+    IndexLaneUnsupported {
+        name: String,
+        version: String,
+        lane: &'static str,
+    },
     #[error("publication_insecure_url: {0}")]
     InsecureUrl(String),
     #[error("publication_fetch_failed: {0}")]
@@ -133,6 +151,9 @@ impl PullRefusal {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Malformed(_) => "publication_malformed",
+            Self::RequestForm(_) => "publication_request_form_invalid",
+            Self::IndexEntryDiffers(_) => "index_entry_differs_from_manifest",
+            Self::IndexLaneUnsupported { .. } => "index_lane_unsupported",
             Self::InsecureUrl(_) => "publication_insecure_url",
             Self::FetchFailed(_) => "publication_fetch_failed",
             Self::HostInternal { .. } => "publication_host_internal",
@@ -150,7 +171,7 @@ impl PullRefusal {
 
     fn status(&self) -> u16 {
         match self {
-            Self::Malformed(_) | Self::InsecureUrl(_) => 400,
+            Self::Malformed(_) | Self::InsecureUrl(_) | Self::RequestForm(_) => 400,
             Self::FetchFailed(_) => 502,
             _ => 422,
         }
@@ -289,9 +310,10 @@ fn is_plain_code(code: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
-/// Parse `https://<host>/published/<id>`. Plain http is accepted only for a
-/// loopback address; credentials, a query and a fragment are refused.
-pub(crate) fn parse_target(raw: &str, allow_internal: bool) -> Result<PullTarget, PullRefusal> {
+/// Parse a URL a publication is fetched from and apply the egress rules that
+/// do not depend on its path. Plain http is accepted only for a loopback
+/// address; credentials, a query and a fragment are refused.
+fn parse_origin(raw: &str, allow_internal: bool) -> Result<url::Url, PullRefusal> {
     let url = url::Url::parse(raw)
         .map_err(|error| PullRefusal::Malformed(format!("the URL does not parse: {error}")))?;
     match url.scheme() {
@@ -324,6 +346,13 @@ pub(crate) fn parse_target(raw: &str, allow_internal: bool) -> Result<PullTarget
                 .into(),
         ));
     }
+    Ok(url)
+}
+
+/// Parse `https://<host>/published/<id>` under the egress rules of
+/// [`parse_origin`].
+pub(crate) fn parse_target(raw: &str, allow_internal: bool) -> Result<PullTarget, PullRefusal> {
+    let url = parse_origin(raw, allow_internal)?;
     let id = url
         .path()
         .trim_end_matches('/')
@@ -343,7 +372,7 @@ pub(crate) fn parse_target(raw: &str, allow_internal: bool) -> Result<PullTarget
 // ── Verification ────────────────────────────────────────────────────
 
 /// The parts of the node's `/public-key` answer the pull reads.
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Deserialize)]
 pub(crate) struct PublicKeyDoc {
     pub fingerprint: String,
     pub signing_key: String,
@@ -408,8 +437,8 @@ pub(crate) fn verify_publication(
 }
 
 /// [`verify_publication`], with the offer window checked only when `now_secs`
-/// is given. A stage's evidence is verified again at apply without it: the
-/// window governs serving and pulling, and the bytes were verified inside it.
+/// is given. A stage's evidence is verified again at apply without it; apply
+/// then judges the window itself, with its own typed refusal.
 pub(crate) fn verify_publication_at(
     body: &Value,
     node_key: &lillux::crypto::VerifyingKey,
@@ -543,6 +572,8 @@ fn lane_grants_for(
 /// manifest.
 enum LaneCheckError {
     Lane(ryeos_bundle::lane::LaneRefusal),
+    Unmet(ryeos_bundle::requirements::UnmetRequirement),
+    LaneRequirement(ryeos_bundle::requirements::LaneRequirementRefusal),
     Pull(PullRefusal),
 }
 
@@ -551,27 +582,39 @@ fn lane_error(error: LaneCheckError, refuse: fn(PullRefusal) -> HandlerError) ->
         LaneCheckError::Lane(refusal) => {
             ryeos_app::handler_error::typed_refusal(refusal.code(), 422, refusal.to_string())
         }
+        LaneCheckError::Unmet(refusal) => {
+            ryeos_app::handler_error::typed_refusal(refusal.code(), 422, refusal.to_string())
+        }
+        LaneCheckError::LaneRequirement(refusal) => ryeos_app::handler_error::typed_refusal(
+            ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE,
+            422,
+            refusal.to_string(),
+        ),
         LaneCheckError::Pull(refusal) => refuse(refusal),
     }
 }
 
 /// Fetch and check the bundle's own manifest, then refuse the publication's
 /// file list if the lane rules do: provided kinds, authority this node does
-/// not admit, undeclared or node-loaded kinds, stray files, executables.
+/// not admit, undeclared or node-loaded kinds, stray files, executables. Then
+/// refuse a bundle whose required bundles are not installed at a satisfying
+/// version, or whose required or used kinds this node does not know. All of
+/// it before any other blob is fetched.
 async fn check_lane_before_fetch(
     source: &PublicBlobSource,
     entries: &[BundleExportEntry],
     bundle_name: &str,
     grants: &ryeos_bundle::lane::LaneGrants,
+    earlier: &[Earlier],
     state: &AppState,
-) -> Result<(), LaneCheckError> {
-    const MANIFEST_PATH: &str = ".ai/manifest.yaml";
+) -> Result<ryeos_bundle::manifest::BundleManifest, LaneCheckError> {
+    const MANIFEST_PATH: &str = ".ryeos/manifest.yaml";
     let entry = entries
         .iter()
         .find(|entry| entry.path == MANIFEST_PATH)
         .ok_or_else(|| {
             LaneCheckError::Pull(PullRefusal::ManifestMismatch(
-                "the publication has no .ai/manifest.yaml".into(),
+                "the publication has no .ryeos/manifest.yaml".into(),
             ))
         })?;
     let mut blobs = source
@@ -623,7 +666,111 @@ async fn check_lane_before_fetch(
             grants,
         },
     )
-    .map_err(LaneCheckError::Lane)
+    .map_err(LaneCheckError::Lane)?;
+    let (mut installed, registered) = installed_bundles(state).map_err(|error| {
+        LaneCheckError::Pull(PullRefusal::Malformed(format!(
+            "read this node's installed bundles: {error:#}"
+        )))
+    })?;
+    // A bundle staged earlier in the same plan is applied before this one, so
+    // it counts as present at the version and with the kinds its manifest
+    // gave.
+    for staged in earlier {
+        installed.insert(
+            staged.name.clone(),
+            ryeos_bundle::requirements::Installed::Admitted {
+                version: staged.version.clone(),
+            },
+        );
+    }
+    ryeos_bundle::requirements::refuse_unmet_requirements(&manifest, &installed, &|kind| {
+        state.engine.kinds.contains(kind)
+            || earlier.iter().any(|staged| {
+                staged
+                    .provides_kinds
+                    .iter()
+                    .any(|provided| provided == kind)
+            })
+    })
+    .map_err(LaneCheckError::Unmet)?;
+    // A publication-lane bundle never takes a name a native bundle requires.
+    // The install at apply checks again under the registry lock.
+    ryeos_bundle::requirements::refuse_native_requiring_laned(
+        &manifest.name,
+        &[],
+        true,
+        &registered,
+    )
+    .map_err(LaneCheckError::LaneRequirement)?;
+    Ok(manifest)
+}
+
+/// What this node has under each registered bundle's name. A bundle the boot
+/// loader loads is admitted at the version its verified manifest declares. A
+/// laned bundle it leaves out, or one whose manifest does not verify, is
+/// registered but not admitted: it is not running, so it satisfies no
+/// requirement, and it holds back only a pull that requires it. Beside the
+/// map, each registration as the lane rule on requirements reads it.
+fn installed_bundles(
+    state: &AppState,
+) -> anyhow::Result<(
+    std::collections::BTreeMap<String, ryeos_bundle::requirements::Installed>,
+    Vec<ryeos_bundle::requirements::Registered>,
+)> {
+    use ryeos_bundle::requirements::{Installed, Registered};
+    let trust_store = &state.engine.node_trust_store;
+    let (loaded, skipped) = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+        app_root: &state.config.app_root,
+        trust_store,
+    }
+    .load_bundle_section_reporting_skipped()?;
+    let mut installed = std::collections::BTreeMap::new();
+    let mut registered = Vec::new();
+    for record in loaded {
+        let (held, requires) = match ryeos_bundle::manifest::load_verified_manifest(
+            &record.path.join(ryeos_engine::AI_DIR),
+            &record.name,
+            trust_store,
+        ) {
+            Ok(verified) => (
+                Installed::Admitted {
+                    version: verified.manifest.version,
+                },
+                verified
+                    .manifest
+                    .requires_bundles
+                    .into_iter()
+                    .map(|requirement| requirement.name)
+                    .collect(),
+            ),
+            Err(error) => (
+                Installed::NotAdmitted {
+                    reason: format!("its manifest does not verify: {error:#}"),
+                },
+                Vec::new(),
+            ),
+        };
+        registered.push(Registered {
+            name: record.name.clone(),
+            laned: record.lane.is_some(),
+            requires,
+        });
+        installed.insert(record.name, held);
+    }
+    for left_out in skipped {
+        registered.push(Registered {
+            name: left_out.name.clone(),
+            laned: true,
+            requires: Vec::new(),
+        });
+        installed.insert(
+            left_out.name,
+            Installed::NotAdmitted {
+                reason: format!("the boot loader leaves it out: {}", left_out.code),
+            },
+        );
+    }
+    Ok((installed, registered))
 }
 
 /// The statement the stage and the apply return about a publication-lane
@@ -651,7 +798,8 @@ pub(crate) fn lane_receipt(
     }
     receipt.push_str(
         ". The publisher signed these bytes; nothing authorizes an exact set. The offer \
-         window (not_after) is not checked when a stage is applied.",
+         window holds at apply: a stage applied once the record's not_after has passed is \
+         refused (publication_offer_expired), and the bundle is pulled again.",
     );
     receipt
 }
@@ -691,15 +839,19 @@ fn precheck_pull_name(bundle_name: &str, state: &AppState) -> HandlerResult<()> 
     Ok(())
 }
 
+/// Whether this node would trust a bundle manifest `fingerprint` signed: the
+/// predicate the manifest's verification at apply uses, so neither the plan
+/// nor the pull picks a bundle that verification then refuses.
+pub(crate) fn publisher_admitted(trust: &TrustStore, fingerprint: &str) -> bool {
+    trust.admits_bundle_signer(fingerprint, "bundle_manifest")
+}
+
 pub(crate) fn check_publisher_pinned(
     trust: &TrustStore,
     manifest: &PublicationManifest,
 ) -> Result<(), PullRefusal> {
     let fingerprint = publisher_fingerprint(manifest);
-    if trust
-        .signers()
-        .any(|signer| signer.fingerprint == fingerprint)
-    {
+    if publisher_admitted(trust, fingerprint) {
         Ok(())
     } else {
         Err(PullRefusal::PublisherUnpinned {
@@ -828,6 +980,7 @@ fn fetch_refusal(url: &str, error: &reqwest::Error) -> PullRefusal {
 /// signs a request, stores a cookie or attaches a key, and a redirect is an
 /// error rather than a second request, so a redirect to a private address is
 /// never followed or resolved.
+#[derive(Clone)]
 pub(crate) struct PublicHttp {
     client: reqwest::Client,
     allow_internal: bool,
@@ -1043,20 +1196,380 @@ impl BlobSource for PublicBlobSource {
 
 // ── The service ─────────────────────────────────────────────────────
 
+/// A pull names its source in one of two forms, told apart by `source`: a
+/// link (`https://<host>/published/<id>`) with the two pins `node` and
+/// `expect`, or `<bundle>@<version>` resolved through a pinned registry, named
+/// by `from` or, when `from` is absent, the only registry this node pins.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    /// `https://<host>/published/<id>`.
-    pub url: String,
-    /// The node key fingerprint to trust, `fp:<hex>`.
-    pub node: String,
-    /// The publication record hash to expect.
-    pub expect: String,
+    /// A `/published/<id>` link, or `<bundle>@<version>`.
+    pub source: String,
+    /// Link form: the node key fingerprint to trust, `fp:<hex>`.
+    #[serde(default)]
+    pub node: Option<String>,
+    /// Link form: the publication record hash to expect.
+    #[serde(default)]
+    pub expect: Option<String>,
+    /// Name form: the pinned registry to resolve through.
+    #[serde(default)]
+    pub from: Option<String>,
     /// Lift the refusal of hosts that are, or resolve to, loopback, private,
     /// link-local or metadata addresses, for a node pulling from inside its
     /// own network.
     #[serde(default)]
     pub allow_internal: bool,
+}
+
+enum Form<'a> {
+    Link {
+        url: &'a str,
+        node: &'a str,
+        expect: &'a str,
+    },
+    Registry {
+        from: Option<&'a str>,
+        bundle: &'a str,
+        version: &'a str,
+    },
+}
+
+impl Request {
+    /// Which of the two forms the request is. A source with a URL scheme is a
+    /// link; anything else must be `<bundle>@<version>`, since a version is
+    /// required. The link form takes no `from`; the name form takes no pins.
+    fn form(&self) -> Result<Form<'_>, PullRefusal> {
+        let invalid = |text: &str| Err(PullRefusal::RequestForm(text.to_owned()));
+        if self.source.contains("://") {
+            if self.from.is_some() {
+                return invalid(
+                    "a link pull names no registry: give a link with node and expect, or <bundle>@<version> with from, not both",
+                );
+            }
+            return match (&self.node, &self.expect) {
+                (Some(node), Some(expect)) => Ok(Form::Link {
+                    url: &self.source,
+                    node,
+                    expect,
+                }),
+                _ => invalid("a link pull needs both node and expect"),
+            };
+        }
+        if self.node.is_some() || self.expect.is_some() {
+            return invalid(
+                "a pull by name takes no node or expect: the registry's pin supplies the node key and its index the record hash",
+            );
+        }
+        match self.source.split_once('@') {
+            Some((bundle, version)) if !bundle.is_empty() && !version.is_empty() => {
+                Ok(Form::Registry {
+                    from: self.from.as_deref(),
+                    bundle,
+                    version,
+                })
+            }
+            _ => invalid(
+                "name the bundle as <bundle>@<version>: a version is required, or give a /published/<id> link",
+            ),
+        }
+    }
+}
+
+/// What a registry's index said about the bundle being pulled.
+struct IndexedPull {
+    registry: String,
+    sequence: u64,
+    entry: IndexEntry,
+}
+
+/// A refusal carrying a code of its own (an index or registry refusal).
+fn coded(code: &str, status: u16, text: String) -> HandlerError {
+    HandlerError::Structured {
+        code: code.to_owned(),
+        status,
+        body: json!({ "code": code, "error": text }),
+    }
+}
+
+fn registry_refusal(error: crate::registry_pin::RegistryError) -> HandlerError {
+    coded(error.code(), error.status(), error.to_string())
+}
+
+fn index_refusal(error: ryeos_engine::trust::IndexRefusal) -> HandlerError {
+    coded(error.code(), 422, error.to_string())
+}
+
+/// Step 1: the node at `origin` is the pinned node. Returns its `/public-key`
+/// answer and the key it names.
+async fn fetch_node_key(
+    http: &PublicHttp,
+    origin: &str,
+    pinned_node: &str,
+) -> Result<(PublicKeyDoc, lillux::crypto::VerifyingKey), PullRefusal> {
+    let key_doc: PublicKeyDoc = serde_json::from_value(
+        http.get_json(&format!("{origin}/public-key"), PUBLIC_KEY_MAX_BYTES)
+            .await?,
+    )
+    .map_err(|error| PullRefusal::Malformed(format!("the node's /public-key answer: {error}")))?;
+    let node_key = check_public_key(&key_doc, pinned_node)?;
+    Ok((key_doc, node_key))
+}
+
+/// The registry's index entry must say what the verified record and
+/// publication manifest say. The index is a hint; these are the authority.
+fn check_entry_against_publication(
+    entry: &IndexEntry,
+    verified: &VerifiedPublication,
+) -> Result<(), PullRefusal> {
+    let record = &verified.served.record;
+    let differs = |what: &str| {
+        Err(PullRefusal::IndexEntryDiffers(format!(
+            "the index entry's {what} is not the verified publication's"
+        )))
+    };
+    if entry.id != record.id {
+        return differs("id");
+    }
+    if entry.publisher != publisher_fingerprint(&verified.manifest) {
+        return differs("publisher");
+    }
+    if entry.not_after != record.not_after {
+        return differs("not_after");
+    }
+    if entry.name != record.bundle_name || entry.name != verified.manifest.bundle_name {
+        return differs("name");
+    }
+    if entry.version != record.version || entry.version != verified.manifest.bundle_version {
+        return differs("version");
+    }
+    Ok(())
+}
+
+/// The entry's name, version and requirements against the bundle's own
+/// manifest, the one the publication's file list carries.
+fn check_entry_against_bundle_manifest(
+    entry: &IndexEntry,
+    manifest: &ryeos_bundle::manifest::BundleManifest,
+) -> Result<(), PullRefusal> {
+    let differs = |what: &str| {
+        Err(PullRefusal::IndexEntryDiffers(format!(
+            "the index entry's {what} is not the bundle manifest's"
+        )))
+    };
+    if entry.name != manifest.name {
+        return differs("name");
+    }
+    if entry.version != manifest.version {
+        return differs("version");
+    }
+    if entry.requires != manifest.requires_bundles {
+        return differs("requires");
+    }
+    Ok(())
+}
+
+/// Where an index entry's publication is fetched from. `ServedIndex::verify`
+/// runs `validate_shape`, which already checks every entry id; this is the
+/// same check at the point the id enters a URL, before any URL is formed.
+fn entry_target(
+    origin: &str,
+    entry: &IndexEntry,
+    allow_internal: bool,
+) -> HandlerResult<PullTarget> {
+    if !is_publication_id(&entry.id) {
+        return Err(index_refusal(ryeos_engine::trust::IndexRefusal::Malformed(
+            "the entry id is not 32 lowercase hex digits".into(),
+        )));
+    }
+    parse_target(&format!("{origin}/published/{}", entry.id), allow_internal)
+        .map_err(PullRefusal::into_handler_error)
+}
+
+/// One bundle of a plan, ready for the shared pull.
+struct PlannedPull {
+    target: PullTarget,
+    pins: Pins,
+    indexed: IndexedPull,
+}
+
+/// What the registry form resolves to: the plan, dependencies first and the
+/// named bundle last, and the requirements this node's installed bundles meet.
+struct RegistryResolved {
+    key_doc: PublicKeyDoc,
+    plan: Vec<PlannedPull>,
+    met_by_installed: Vec<(ryeos_engine::bundle_requirement::BundleRequirement, String)>,
+}
+
+/// An index entry as the planner reads it.
+fn plan_entry(entry: &IndexEntry) -> ryeos_bundle::dependency_plan::PlanEntry {
+    use ryeos_bundle::dependency_plan::{PlanEntry, PlanLane};
+    PlanEntry {
+        lane: match entry.lane {
+            IndexLane::Publication => PlanLane::Publication,
+            IndexLane::Native => PlanLane::Native,
+        },
+        name: entry.name.clone(),
+        version: entry.version.clone(),
+        record_hash: entry.record_hash.clone(),
+        publisher: entry.publisher.clone(),
+        requires: entry.requires.clone(),
+    }
+}
+
+/// The registry form: load the pin, fetch and verify the registry's index,
+/// apply the high-water, resolve `bundle@version` to one publication entry,
+/// and plan its requirements from this node's installed bundles and the
+/// index, all before any publication is fetched.
+async fn resolve_through_registry(
+    http: &PublicHttp,
+    state: &AppState,
+    registry: &str,
+    bundle: &str,
+    version: &str,
+    allow_internal: bool,
+) -> HandlerResult<RegistryResolved> {
+    let refuse = PullRefusal::into_handler_error;
+    if !(1..=64).contains(&bundle.len()) || !(1..=64).contains(&version.len()) {
+        return Err(refuse(PullRefusal::Malformed(
+            "bundle and version are each 1 to 64 bytes".into(),
+        )));
+    }
+    let app_root = &state.config.app_root;
+    let pin =
+        crate::registry_pin::load_registry_pin(app_root, registry).map_err(registry_refusal)?;
+    let origin = parse_origin(&pin.url, allow_internal)
+        .map_err(refuse)?
+        .origin()
+        .ascii_serialization();
+
+    // The pinned fingerprint decides which key the index must verify under.
+    let (key_doc, node_key) = fetch_node_key(http, &origin, &pin.node_fingerprint)
+        .await
+        .map_err(refuse)?;
+    let index_url = format!("{origin}/published/index");
+    let bytes = http
+        .get_bounded(&index_url, MAX_INDEX_BYTES)
+        .await
+        .map_err(refuse)?
+        .ok_or_else(|| {
+            refuse(PullRefusal::FetchFailed(format!(
+                "GET {index_url} answered more than {MAX_INDEX_BYTES} bytes"
+            )))
+        })?;
+    let index: ServedIndex = serde_json::from_slice(&bytes).map_err(|error| {
+        index_refusal(ryeos_engine::trust::IndexRefusal::Malformed(format!(
+            "the index does not parse: {error}"
+        )))
+    })?;
+    // Staleness comes only from the index's own signed times, never from an
+    // HTTP header.
+    index
+        .verify(&node_key, lillux::time::unix_secs_now())
+        .map_err(index_refusal)?;
+    let digest = index.body.entries_digest().map_err(index_refusal)?;
+    crate::registry_pin::admit_index(app_root, registry, index.body.sequence, &digest)
+        .map_err(registry_refusal)?;
+
+    let entry = index
+        .resolve(bundle, version)
+        .map_err(|error| coded(error.code(), 422, error.to_string()))?
+        .clone();
+    if entry.lane != IndexLane::Publication {
+        return Err(refuse(PullRefusal::IndexLaneUnsupported {
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            lane: "native",
+        }));
+    }
+
+    let (installed, _) = installed_bundles(state).map_err(|error| {
+        refuse(PullRefusal::Malformed(format!(
+            "read this node's installed bundles: {error:#}"
+        )))
+    })?;
+    let candidates: Vec<_> = index.body.entries.iter().map(plan_entry).collect();
+    let trust = &state.engine.node_trust_store;
+    let is_pinned = |publisher: &str| publisher_admitted(trust, publisher);
+    let plan = ryeos_bundle::dependency_plan::plan_pull(
+        &plan_entry(&entry),
+        &candidates,
+        &installed,
+        &is_pinned,
+    )
+    .map_err(|refusal| coded(refusal.code(), 422, refusal.to_string()))?;
+
+    let mut planned = Vec::with_capacity(plan.fetch.len());
+    for chosen in &plan.fetch {
+        let entry = index
+            .body
+            .entries
+            .iter()
+            .find(|listed| listed.name == chosen.name && listed.version == chosen.version)
+            .cloned()
+            .ok_or_else(|| {
+                refuse(PullRefusal::Malformed(format!(
+                    "the plan chose `{}` {}, which the index does not list",
+                    chosen.name, chosen.version
+                )))
+            })?;
+        let target = entry_target(&origin, &entry, allow_internal)?;
+        let pins = Pins::parse(&pin.node_fingerprint, &entry.record_hash).map_err(refuse)?;
+        planned.push(PlannedPull {
+            target,
+            pins,
+            indexed: IndexedPull {
+                registry: registry.to_owned(),
+                sequence: index.body.sequence,
+                entry,
+            },
+        });
+    }
+    Ok(RegistryResolved {
+        key_doc,
+        plan: planned,
+        met_by_installed: plan.met_by_installed,
+    })
+}
+
+/// A refusal after earlier bundles of the plan were staged names those
+/// stages: they stay staged until applied or cleared with
+/// `ryeos bundle stage-clear`.
+fn stopped_part_way(error: HandlerError, stages: &[Value]) -> HandlerError {
+    if stages.is_empty() {
+        return error;
+    }
+    let made: Vec<Value> = stages
+        .iter()
+        .map(|stage| {
+            json!({
+                "bundle_name": stage["bundle_name"],
+                "tree_digest": stage["tree_digest"],
+            })
+        })
+        .collect();
+    let names = made
+        .iter()
+        .filter_map(|stage| stage["bundle_name"].as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let note = format!("staged before the refusal, and still staged: {names}");
+    match error {
+        HandlerError::Structured {
+            code,
+            status,
+            mut body,
+        } => {
+            if let Some(object) = body.as_object_mut() {
+                object.insert("staged_before_refusal".to_owned(), json!(made));
+            }
+            HandlerError::Structured { code, status, body }
+        }
+        HandlerError::Forbidden(text) => HandlerError::Forbidden(format!("{text}; {note}")),
+        HandlerError::BadRequest(text) => HandlerError::BadRequest(format!("{text}; {note}")),
+        HandlerError::Conflict(text) => HandlerError::Conflict(format!("{text}; {note}")),
+        HandlerError::Internal(text) => HandlerError::Internal(format!("{text}; {note}")),
+        HandlerError::NotFound => HandlerError::NotFound,
+    }
 }
 
 pub async fn handle(
@@ -1072,21 +1585,124 @@ pub async fn handle(
     super::publication::operator_caller(&ctx, &state)?;
     let refuse = PullRefusal::into_handler_error;
 
-    let pins = Pins::parse(&req.node, &req.expect).map_err(refuse)?;
-    let target = parse_target(&req.url, req.allow_internal).map_err(refuse)?;
-    let http = PublicHttp::new(req.allow_internal).map_err(refuse)?;
+    match req.form().map_err(refuse)? {
+        Form::Link { url, node, expect } => {
+            let pins = Pins::parse(node, expect).map_err(refuse)?;
+            let target = parse_target(url, req.allow_internal).map_err(refuse)?;
+            let http = PublicHttp::new(req.allow_internal).map_err(refuse)?;
+            let (key_doc, _) = fetch_node_key(&http, &target.origin, &pins.node)
+                .await
+                .map_err(refuse)?;
+            pull_publication(http, key_doc, pins, target, None, &[], &ctx, &state)
+                .await
+                .map(|pulled| pulled.answer)
+        }
+        Form::Registry {
+            from,
+            bundle,
+            version,
+        } => {
+            let registry = crate::registry_pin::choose_registry(&state.config.app_root, from)
+                .map_err(registry_refusal)?;
+            let http = PublicHttp::new(req.allow_internal).map_err(refuse)?;
+            let RegistryResolved {
+                key_doc,
+                plan,
+                met_by_installed,
+            } = resolve_through_registry(
+                &http,
+                &state,
+                &registry,
+                bundle,
+                version,
+                req.allow_internal,
+            )
+            .await?;
+            let plan_answer: Vec<Value> = plan
+                .iter()
+                .map(|planned| {
+                    let entry = &planned.indexed.entry;
+                    json!({
+                        "name": entry.name,
+                        "version": entry.version,
+                        "record_hash": entry.record_hash,
+                        "publication_id": entry.id,
+                    })
+                })
+                .collect();
+            let met_answer: Vec<Value> = met_by_installed
+                .iter()
+                .map(|(requirement, installed)| {
+                    json!({
+                        "name": requirement.name,
+                        "requires": requirement.version,
+                        "installed_version": installed,
+                    })
+                })
+                .collect();
+            // Each planned bundle is staged in order; a later one counts the
+            // earlier ones as present, since the plan applies them first.
+            let mut stages: Vec<Value> = Vec::with_capacity(plan.len());
+            let mut earlier: Vec<Earlier> = Vec::with_capacity(plan.len());
+            for planned in plan {
+                let pulled = pull_publication(
+                    http.clone(),
+                    key_doc.clone(),
+                    planned.pins,
+                    planned.target,
+                    Some(planned.indexed),
+                    &earlier,
+                    &ctx,
+                    &state,
+                )
+                .await
+                .map_err(|error| stopped_part_way(error, &stages))?;
+                earlier.extend(pulled.staged);
+                stages.push(pulled.answer);
+            }
+            Ok(json!({
+                "registry": registry,
+                "plan": plan_answer,
+                "met_by_installed": met_answer,
+                "stages": stages,
+            }))
+        }
+    }
+}
 
-    // 1. The node at the URL is the pinned node.
-    let key_doc: PublicKeyDoc = serde_json::from_value(
-        http.get_json(
-            &format!("{}/public-key", target.origin),
-            PUBLIC_KEY_MAX_BYTES,
-        )
-        .await
-        .map_err(refuse)?,
-    )
-    .map_err(|error| PullRefusal::Malformed(format!("the node's /public-key answer: {error}")))
-    .map_err(refuse)?;
+/// A bundle staged earlier in the same plan: what a later bundle's
+/// requirements may count on.
+#[derive(Debug, Clone)]
+struct Earlier {
+    name: String,
+    version: String,
+    provides_kinds: Vec<String>,
+}
+
+/// What one pull answered, and the bundle it staged (`None` when it answered
+/// with the repair of an earlier interrupted install and staged nothing).
+struct Pulled {
+    answer: Value,
+    staged: Option<Earlier>,
+}
+
+/// The pull both forms run once the node key is checked: the record, its
+/// countersignature and manifest, the publisher pin, the lane rules, then
+/// every blob. `indexed` carries the registry entry the pull was resolved
+/// from; it is compared with what was verified before anything is staged.
+/// `earlier` are the bundles of the same plan already staged.
+#[allow(clippy::too_many_arguments)]
+async fn pull_publication(
+    http: PublicHttp,
+    key_doc: PublicKeyDoc,
+    pins: Pins,
+    target: PullTarget,
+    indexed: Option<IndexedPull>,
+    earlier: &[Earlier],
+    ctx: &HandlerContext,
+    state: &Arc<AppState>,
+) -> HandlerResult<Pulled> {
+    let refuse = PullRefusal::into_handler_error;
     let node_key = check_public_key(&key_doc, &pins.node).map_err(refuse)?;
 
     // 2 and 3. The record, its countersignature and its manifest.
@@ -1104,6 +1720,9 @@ pub async fn handle(
             "the record's id is not the id in the URL".into(),
         )));
     }
+    if let Some(indexed) = &indexed {
+        check_entry_against_publication(&indexed.entry, &verified).map_err(refuse)?;
+    }
     let bundle_name = verified.manifest.bundle_name.clone();
     super::bundle_install::validate_name(&bundle_name)
         .map_err(|error| refuse(PullRefusal::Malformed(format!("{error:#}"))))?;
@@ -1118,9 +1737,26 @@ pub async fn handle(
             "the manifest has no files".into(),
         )));
     }
-    precheck_pull_name(&bundle_name, &state)?;
-    if let Some(report) = precheck_install(&bundle_name, &state).map_err(classify)? {
-        return Ok(report);
+    precheck_pull_name(&bundle_name, state)?;
+    if let Some(report) = precheck_install(&bundle_name, state).map_err(classify)? {
+        // That report is a repair of an earlier interrupted install, not this
+        // pull. A pull by name answers only for the entry it resolved, so it
+        // refuses here and the operator pulls again.
+        if indexed.is_some() {
+            return Err(coded(
+                "bundle_install_reconciled",
+                409,
+                format!(
+                    "an earlier interrupted install of `{bundle_name}` was reconciled \
+                     ({report}); the requested pull did not run and nothing was staged: \
+                     pull again"
+                ),
+            ));
+        }
+        return Ok(Pulled {
+            answer: report,
+            staged: None,
+        });
     }
 
     // Fetch every blob, hash it against its manifest entry, and stage the
@@ -1139,10 +1775,20 @@ pub async fn handle(
     // The lane's rules run on the publication's own manifest and file list
     // before any other blob is fetched: the manifest is the one blob read
     // first, hashed against its entry, and the paths are compared with it.
-    let grants = lane_grants_for(&bundle_name, &state)?;
-    check_lane_before_fetch(&source, &response.entries, &bundle_name, &grants, &state)
-        .await
-        .map_err(|error| lane_error(error, refuse))?;
+    let grants = lane_grants_for(&bundle_name, state)?;
+    let bundle_manifest = check_lane_before_fetch(
+        &source,
+        &response.entries,
+        &bundle_name,
+        &grants,
+        earlier,
+        state,
+    )
+    .await
+    .map_err(|error| lane_error(error, refuse))?;
+    if let Some(indexed) = &indexed {
+        check_entry_against_bundle_manifest(&indexed.entry, &bundle_manifest).map_err(refuse)?;
+    }
     let canonical_manifest = lillux::canonical_json(
         &serde_json::to_value(&verified.manifest)
             .map_err(|error| refuse(PullRefusal::Malformed(format!("the manifest: {error}"))))?,
@@ -1171,7 +1817,7 @@ pub async fn handle(
         ),
     ];
     let mut staged = stage_entries(
-        &state,
+        state,
         &ctx.fingerprint,
         &bundle_name,
         &source,
@@ -1183,6 +1829,7 @@ pub async fn handle(
                 publication_record_hash: Some(pins.expect.clone()),
                 pinned_node: Some(pins.node.clone()),
                 manifest_hash: Some(verified.served.record.root.manifest_hash.clone()),
+                index_sequence: indexed.as_ref().map(|indexed| indexed.sequence),
             },
             evidence,
         },
@@ -1193,8 +1840,20 @@ pub async fn handle(
         object.insert("publication_id".to_owned(), json!(target.id));
         object.insert("record_hash".to_owned(), json!(pins.expect));
         object.insert("node_fingerprint".to_owned(), json!(pins.node));
+        if let Some(indexed) = &indexed {
+            object.insert("registry".to_owned(), json!(indexed.registry));
+            object.insert("index_sequence".to_owned(), json!(indexed.sequence));
+            object.insert("index_entry_id".to_owned(), json!(indexed.entry.id));
+        }
     }
-    Ok(staged)
+    Ok(Pulled {
+        answer: staged,
+        staged: Some(Earlier {
+            name: bundle_name,
+            version: bundle_manifest.version,
+            provides_kinds: bundle_manifest.provides_kinds,
+        }),
+    })
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {

@@ -49,7 +49,7 @@ fn calls(names: &[&str]) -> String {
     script
 }
 
-async fn rig(script: &str, opts: RigOptions) -> Rig {
+async fn rig(script: &str, opts: RigOptions<'_>) -> Rig {
     start_rig(
         script,
         RigOptions {

@@ -12,13 +12,13 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[3]
-LIB = ROOT / ".ai/tools/ryeos/development/authoring-environment-production/lib"
+LIB = ROOT / ".ryeos/tools/ryeos/development/authoring-environment-production/lib"
 sys.path.insert(0, str(LIB))
 import utilities
 
 
 def source_config():
-    text = (ROOT / ".ai/config/development/ryeos/authoring-utility-sources.yaml").read_text()
+    text = (ROOT / ".ryeos/config/development/ryeos/authoring-utility-sources.yaml").read_text()
     # The signed config's body is JSON, a YAML subset; no host YAML dependency.
     return json.loads("\n".join(line for line in text.splitlines() if not line.startswith("#")))
 

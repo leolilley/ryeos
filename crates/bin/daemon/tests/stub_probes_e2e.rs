@@ -1399,7 +1399,7 @@ fn crash_script() -> &'static str {
     "steps:\n  - tool_calls:\n      - { id: \"call_a\", name: marker_marker, arguments: {} }\n  - repeat: 5\n    text: done\n"
 }
 
-fn crash_options() -> RigOptions {
+fn crash_options() -> RigOptions<'static> {
     RigOptions {
         header_extra: "effects: recorded\nreturn_nudge: false\n",
         limits: Some((6, 6)),
@@ -1603,7 +1603,7 @@ fn newer_files(dir: &Path, since: std::time::SystemTime, out: &mut Vec<String>) 
 #[ignore = "measurement"]
 fn probe_stale_diagnosis() {
     let root = common::workspace_root();
-    let manifest = root.join("bundles/browser/.ai/refs/bundles/manifest");
+    let manifest = root.join("bundles/browser/.ryeos/refs/bundles/manifest");
     let published = std::fs::metadata(&manifest)
         .and_then(|m| m.modified())
         .expect("browser manifest ref");

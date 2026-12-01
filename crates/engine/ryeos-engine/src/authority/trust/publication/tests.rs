@@ -347,6 +347,8 @@ fn a_record_and_a_manifest_need_an_identifier_version() {
         "a/b",
         "é",
         &"v".repeat(65),
+        "1.0",
+        "1",
     ] {
         record.version = bad.to_owned();
         assert!(record.validate_shape().is_err(), "{bad:?}");
@@ -354,7 +356,7 @@ fn a_record_and_a_manifest_need_an_identifier_version() {
     let (_, bytes) = manifest_bytes(&[("a.txt", b"alpha")]);
     let mut manifest: PublicationManifest = serde_json::from_slice(&bytes).unwrap();
     manifest.validate_shape().unwrap();
-    for bad in ["", "<b>", "a b"] {
+    for bad in ["", "<b>", "a b", "1.0"] {
         manifest.bundle_version = bad.to_owned();
         assert!(manifest.validate_shape().is_err(), "{bad:?}");
     }

@@ -6,7 +6,14 @@
 # ── Stage 1: Build all binaries + publish bundles ──
 FROM rust:1.95-slim@sha256:e14e87345b4d5964ddcc3491d27ee046a0f23820f340c3c1e24da6880141f7c0 AS builder
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN set -e; \
+    for attempt in 1 2 3 4; do \
+        if apt-get update; then break; fi; \
+        if [ "$attempt" -eq 4 ]; then exit 1; fi; \
+        echo "apt-get update failed (attempt $attempt of 4); retrying" >&2; \
+        sleep $((attempt * 10)); \
+    done; \
+    apt-get install -y --no-install-recommends \
         pkg-config libssl-dev ca-certificates curl xz-utils libcap-dev binutils \
         python3 python3-yaml python3-cryptography && \
     rm -rf /var/lib/apt/lists/*
@@ -57,7 +64,14 @@ FROM debian:trixie-slim@sha256:28de0877c2189802884ccd20f15ee41c203573bd87bb6b883
 # for the bundled python/function and python/script runtimes. Include venv/pip
 # so project images can install their own Python tool dependencies without
 # rebuilding the RyeOS base from scratch.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN set -e; \
+    for attempt in 1 2 3 4; do \
+        if apt-get update; then break; fi; \
+        if [ "$attempt" -eq 4 ]; then exit 1; fi; \
+        echo "apt-get update failed (attempt $attempt of 4); retrying" >&2; \
+        sleep $((attempt * 10)); \
+    done; \
+    apt-get install -y --no-install-recommends \
         ca-certificates python3 python3-venv python3-pip tini && \
     rm -rf /var/lib/apt/lists/*
 RUN test -x /usr/bin/tini
@@ -100,7 +114,7 @@ COPY --from=builder /build/target/release/ryeos              /usr/local/bin/ryeo
 COPY --from=builder /build/target/release/ryeos-core-tools   /usr/local/bin/ryeos-core-tools
 
 # Bundles with rebuilt CAS, baked into /opt (read-only template).
-COPY --from=builder /build/bundles/.ai       /opt/ryeos/.ai
+COPY --from=builder /build/bundles/.ryeos       /opt/ryeos/.ryeos
 COPY --from=builder /build/bundles/core      /opt/ryeos/core
 COPY --from=builder /build/bundles/scheduling /opt/ryeos/scheduling
 COPY --from=builder /build/bundles/knowledge /opt/ryeos/knowledge

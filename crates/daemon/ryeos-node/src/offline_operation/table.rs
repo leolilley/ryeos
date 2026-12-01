@@ -21,8 +21,8 @@ use super::bundle_apply;
 use super::contract::{RequestBody, SignedRequest};
 use super::facts::{
     FACT_AUTHORIZED_KEYS, FACT_BUNDLE_REGISTRATIONS, FACT_CAPACITY_ACCOUNT,
-    FACT_EXTERNAL_EXECUTION, FACT_POLICY_GENERATION, FACT_PROJECT_REGISTRATIONS, FACT_REMOTES,
-    FACT_RESTART_INHIBITION, FACT_RUNTIME_SNAPSHOTS, FACT_TRUST_REGISTRY,
+    FACT_EXTERNAL_EXECUTION, FACT_POLICY_GENERATION, FACT_PROJECT_REGISTRATIONS, FACT_REGISTRIES,
+    FACT_REMOTES, FACT_RESTART_INHIBITION, FACT_RUNTIME_SNAPSHOTS, FACT_TRUST_REGISTRY,
 };
 use super::handlers;
 use super::host::OfflineHost;
@@ -539,6 +539,32 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.bundle-release.abandon-record",
+        // Local operator only: it releases CAS roots a release run holds, so
+        // no delegation can cover it.
+        authority_bearing: true,
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: handlers::validate_abandon_release_record,
+        handler: Handler::EffectThenReceipt(handlers::abandon_release_record),
+        recovery: Recovery {
+            record: "the abandoned bundle-release records directory, which keeps the moved record under its own name",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a rerun after the move finds the record already kept in the abandoned directory and reports it without moving anything; a rerun before the move moves the same record",
+        },
+    },
+    OperationSpec {
         id: "node.capacity.reissue",
         authority_bearing: true,
         local_signer_only: true,
@@ -820,6 +846,62 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.registry.pin",
+        authority_bearing: true,
+        local_signer_only: false,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: &[],
+        preconditions: &[FACT_REGISTRIES],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::RegistryPinArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::registry_pin),
+        recovery: Recovery {
+            record: "the registry pin record under the pinned name",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "pinning the same url and key under the same name writes the same record over itself",
+        },
+    },
+    OperationSpec {
+        id: "node.registry.unpin",
+        authority_bearing: true,
+        local_signer_only: false,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: &[],
+        preconditions: &[FACT_REGISTRIES],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: handlers::RegistryUnpinArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::registry_unpin),
+        recovery: Recovery {
+            record: "the absence of the registry pin record under the name",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "removing a record that is already gone leaves the same absence",
+        },
+    },
+    OperationSpec {
         id: "node.bundle.replace",
         authority_bearing: true,
         local_signer_only: false,
@@ -884,6 +966,41 @@ static OPERATIONS: &[OperationSpec] = &[
             record: "the node-signed refusal marker in the stage directory for a refused apply, or the installed bundle whose tree digest equals the request's staged digest for a completed install",
             rerun: Rerun::ConvergesOverEffect,
             why: "a rerun that finds a marker naming this request returns its refusal, one that finds an interrupted install finishes or undoes it through the bundle journal and reseals only a tree equal to the stage, one that finds the installed tree equal to the stage reseals and removes the stage, and one that finds none of these installs again",
+        },
+    },
+    OperationSpec {
+        id: "node.bundle.apply-staged-plan",
+        authority_bearing: true,
+        // Only the node's own operator key may sign it, for the reason
+        // `node.bundle.apply-staged` is: without a grant that names the exact
+        // stages, any key holding the scope could activate any staged bundle.
+        local_signer_only: true,
+        requires_grant_constraint: false,
+        bindable_arguments: NO_BINDABLE_ARGUMENTS,
+        signer_bound_argument: None,
+        single_use_grant: false,
+        operator_issued_grant: false,
+        alone: false,
+        daemon_start_only: true,
+        clears_start_gate: false,
+        // The bytes come from the node's own staging area, never from the
+        // request: an input slot would be a second byte source to verify.
+        inputs: NO_INPUTS,
+        preconditions: &[FACT_BUNDLE_REGISTRATIONS],
+        // The expected bundle set is a signed argument the handler compares
+        // before copying anything, so a refused result never claims a state.
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: bundle_apply::BundleApplyStagedPlanArguments =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(bundle_apply::bundle_apply_staged_plan),
+        recovery: Recovery {
+            record: "the installed bundles whose tree digests equal the plan's staged digests, and the stages still present for the rest",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "a rerun checks every stage that is still present against the plan before installing any, counts a stage that is gone as applied only when the installed bundle of that name has the plan's tree digest, and installs the rest in order, each finishing or undoing an interrupted install through the bundle journal and resealing only a tree equal to its stage",
         },
     },
     OperationSpec {
@@ -1660,8 +1777,11 @@ mod tests {
             "node.large-objects.purge-quarantine",
             "node.authorize-client",
             "node.remote.pin",
+            "node.registry.pin",
+            "node.registry.unpin",
             "node.bundle.replace",
             "node.bundle.apply-staged",
+            "node.bundle.apply-staged-plan",
             "node.bundle-state.export",
             "node.bundle-state.import",
             "node.bundle-state.remove",
@@ -1678,10 +1798,11 @@ mod tests {
             "node.project.unregister",
             "node.key.link",
             "node.key.unlink",
+            "node.bundle-release.abandon-record",
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 37);
+        assert_eq!(operations().len(), 41);
     }
 
     #[test]
@@ -1718,13 +1839,17 @@ mod tests {
                 "node.external-execution.snapshot-qualification-compose",
                 "node.external-execution.recompose",
                 "node.external-execution.retire",
+                "node.bundle-release.abandon-record",
                 "node.capacity.reissue",
                 "node.capacity.repair-account",
                 "node.capacity.reanchor",
                 "node.authorize-client",
                 "node.remote.pin",
+                "node.registry.pin",
+                "node.registry.unpin",
                 "node.bundle.replace",
                 "node.bundle.apply-staged",
+                "node.bundle.apply-staged-plan",
                 "node.bundle-state.export",
                 "node.bundle-state.import",
                 "node.bundle-state.remove",
@@ -1803,10 +1928,23 @@ mod tests {
     }
 
     #[test]
+    fn the_registry_operations_bear_authority_like_a_remote_pin_and_pin_the_registries_fact() {
+        let remote = lookup("node.remote.pin").unwrap();
+        for id in ["node.registry.pin", "node.registry.unpin"] {
+            let spec = lookup(id).unwrap();
+            assert!(spec.authority_bearing, "{id}");
+            assert_eq!(spec.local_signer_only, remote.local_signer_only, "{id}");
+            assert!(!spec.daemon_start_only && !spec.alone, "{id}");
+            assert_eq!(spec.preconditions, [FACT_REGISTRIES], "{id}");
+            assert!(spec.inputs.is_empty(), "{id}");
+        }
+    }
+
+    #[test]
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_signer_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 19);
+        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 21);
     }
 
     #[test]

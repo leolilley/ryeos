@@ -878,7 +878,9 @@ impl RetainedExternalExecutionBinding {
             protocol: ryeos_state::external_execution::admission::PROTOCOL.into(),
             workload: ExternalWorkloadBinding::StructuredSession(
                 ExternalStructuredSessionBinding {
-                    provider_declaration_id: "codex-hosted".into(),
+                    provider_declaration_id:
+                        ryeos_state::external_execution::admission::test_support::FIXTURE_PROVIDER_ID
+                            .into(),
                     provider_configuration_destination: "environments.toml".into(),
                     runtime_manifest_hash: "b".repeat(64),
                     runtime_selection_identity: "c".repeat(64),
@@ -2401,7 +2403,7 @@ mod persistent_placement_credential_tests {
     fn fixture() -> (tempfile::TempDir, InstalledExternalExecutionBinding) {
         let root = tempfile::tempdir().unwrap();
         let identity = ryeos_node_runtime::identity::NodeIdentity::create(
-            &root.path().join(".ai/node/identity/private_key.pem"),
+            &root.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let key = lillux::vault::VaultSecretKey::generate();

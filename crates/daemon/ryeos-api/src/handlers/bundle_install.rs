@@ -1,7 +1,7 @@
 //! `bundle.install` — install a downstream bundle via node-config writer.
 //!
-//! Copies source to `<app_root>/.ai/bundles/<name>/`, writes a signed
-//! `kind: node` bundle registration item at `<app_root>/.ai/node/bundles/<name>.yaml`.
+//! Copies source to `<app_root>/.ryeos/bundles/<name>/`, writes a signed
+//! `kind: node` bundle registration item at `<app_root>/.ryeos/node/bundles/<name>.yaml`.
 //!
 //! Any bundle name is accepted — no special treatment for any name.
 //!
@@ -55,7 +55,7 @@ pub struct Request {
     pub replace: bool,
     /// Preserve installed runtime artifacts when replacing from a sparse source.
     ///
-    /// This keeps `.ai/bin`, `.ai/objects`, and `.ai/refs` from the existing
+    /// This keeps `.ryeos/bin`, `.ryeos/objects`, and `.ryeos/refs` from the existing
     /// installation when the replacement source does not provide them. Source
     /// files always win when present.
     #[serde(default)]
@@ -279,6 +279,115 @@ fn replacement_guard(
     Ok(())
 }
 
+/// The lane rule on requirements, read under the registry lock from the
+/// registrations as they stand: a native bundle never requires a
+/// publication-lane bundle. `staging` is the install's own admitted copy of
+/// `name`, whose verified manifest gives what it requires; each other
+/// registration's requirements come from its installed verified manifest, and
+/// one whose manifest does not verify requires nothing (it is not running).
+/// A publication-lane bundle must also find each bundle it requires
+/// installed at a satisfying version.
+fn lane_requirement_guard(
+    app_root: &Path,
+    trust_store: &TrustStore,
+    name: &str,
+    staging: &Path,
+    laned: bool,
+) -> Result<()> {
+    use ryeos_bundle::requirements::{
+        Installed, Registered, refuse_native_requiring_laned, refuse_unmet_requirements,
+    };
+    let staged = ryeos_bundle::manifest::load_verified_manifest(
+        &staging.join(ryeos_engine::AI_DIR),
+        name,
+        trust_store,
+    )
+    .context("read the requirements of the staged bundle manifest")?
+    .manifest;
+    let requires: Vec<String> = staged
+        .requires_bundles
+        .iter()
+        .map(|requirement| requirement.name.clone())
+        .collect();
+    let mut registered = Vec::new();
+    let mut installed = std::collections::BTreeMap::new();
+    for record in (ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+        app_root,
+        trust_store,
+    })
+    .load_registrations()
+    .context("load current bundle registrations to check lane requirements")?
+    {
+        let verified = ryeos_bundle::manifest::load_verified_manifest(
+            &record.path.join(ryeos_engine::AI_DIR),
+            &record.name,
+            trust_store,
+        );
+        let (held, record_requires) = match verified {
+            Ok(verified) => (
+                Installed::Admitted {
+                    version: verified.manifest.version,
+                },
+                verified
+                    .manifest
+                    .requires_bundles
+                    .into_iter()
+                    .map(|requirement| requirement.name)
+                    .collect(),
+            ),
+            Err(error) => (
+                Installed::NotAdmitted {
+                    reason: format!("its manifest does not verify: {error:#}"),
+                },
+                Vec::new(),
+            ),
+        };
+        // The bundle being replaced does not meet its replacement's
+        // requirements.
+        if record.name != name {
+            installed.insert(record.name.clone(), held);
+        }
+        registered.push(Registered {
+            requires: record_requires,
+            laned: record.lane.is_some(),
+            name: record.name,
+        });
+    }
+    refuse_native_requiring_laned(name, &requires, laned, &registered).map_err(|refusal| {
+        anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
+            ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE,
+            409,
+            refusal.to_string(),
+        ))
+    })?;
+    // A publication-lane bundle was pulled only once every bundle it requires
+    // was installed or planned before it; at install each must be installed,
+    // at a satisfying version. The kinds were judged at the pull against the
+    // running node; an install does not judge them again.
+    if laned {
+        refuse_unmet_requirements(&staged, &installed, &|_| true).map_err(|refusal| {
+            anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
+                refusal.code(),
+                409,
+                refusal.to_string(),
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// Whether `error` is a refusal on requirements: the lane rule, or a
+/// publication-lane bundle whose required bundles are not installed.
+fn is_lane_requirement_refusal(error: &anyhow::Error) -> bool {
+    matches!(
+        ryeos_app::handler_error::extract_handler_error(error),
+        Some(crate::handler_error::HandlerError::Structured { code, .. })
+            if code == ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE
+                || code == ryeos_bundle::requirements::MISSING_DEPENDENCY
+                || code == ryeos_bundle::requirements::DEPENDENCY_UNSATISFIABLE
+    )
+}
+
 fn no_check(_: &Path) -> Result<()> {
     Ok(())
 }
@@ -314,6 +423,10 @@ struct InstallEnv<'a> {
     /// native install registered it. Runs under the registry lock, where the
     /// installed set is read.
     refuse_replace: &'a dyn Fn(&str, bool) -> Result<()>,
+    /// Refuse an admitted staging copy (the path) that would leave a native
+    /// bundle requiring a publication-lane one; the flag is whether the
+    /// install is laned. Runs under the registry lock.
+    refuse_lane_requirement: &'a dyn Fn(&Path, bool) -> Result<()>,
     /// Reseal the init completion over the changed registration set.
     seal: &'a dyn Fn() -> Result<()>,
 }
@@ -337,6 +450,15 @@ pub fn install_with_checks(
     });
     let refuse_replace = |name: &str, laned: bool| {
         replacement_guard(authority.app_root, authority.node_trust_store, name, laned)
+    };
+    let refuse_lane_requirement = |staging: &Path, laned: bool| {
+        lane_requirement_guard(
+            authority.app_root,
+            authority.node_trust_store,
+            &req.name,
+            staging,
+            laned,
+        )
     };
     let admit = |staging: &Path, replace: bool| {
         let admitted = admit_completed_staging(
@@ -371,6 +493,7 @@ pub fn install_with_checks(
             generation_changed: authority.generation_changed,
             admit: &admit,
             refuse_replace: &refuse_replace,
+            refuse_lane_requirement: &refuse_lane_requirement,
             seal: &seal,
         },
         checks,
@@ -388,7 +511,7 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
     }
 
     let app_root = env.app_root;
-    let bundles_root = app_root.join(".ai").join("bundles");
+    let bundles_root = app_root.join(".ryeos").join("bundles");
     let target = bundles_root.join(&req.name);
     // Keep the exact installed-set read, admission, and namespace mutation in
     // one node-wide critical section. The registry lock always precedes the
@@ -469,7 +592,12 @@ fn install_core(req: &Request, env: &InstallEnv<'_>, checks: &InstallChecks<'_>)
                          replace: bool|
      -> Result<Vec<ryeos_app::node_config::coherence::BindingRef>> {
         (checks.staged)(staging)?;
-        (env.admit)(staging, replace).map_err(checks.admission_error)
+        (env.admit)(staging, replace)
+            .and_then(|invalidated| {
+                (env.refuse_lane_requirement)(staging, checks.lane.is_some())?;
+                Ok(invalidated)
+            })
+            .map_err(checks.admission_error)
     };
     let activation = if replaced {
         replace_dir_atomic(
@@ -621,7 +749,9 @@ pub fn install_staged(
     let admission_error = |error: anyhow::Error| -> anyhow::Error {
         if ApplyRefusal::find(&error).is_some() {
             error
-        } else if super::stage_lane::is_lane_audit_refusal(&error) {
+        } else if super::stage_lane::is_lane_audit_refusal(&error)
+            || is_lane_requirement_refusal(&error)
+        {
             anyhow::Error::new(ApplyRefusal::new(
                 ApplyRefusalCode::LaneRefused,
                 format!("{error:#}"),
@@ -900,13 +1030,10 @@ pub fn extract_bundle_archive(archive: &[u8], name: &str, into: &Path) -> Result
             if copied != size {
                 bail!("bundle archive entry `{}` is truncated", relative.display());
             }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                let mode = entry.header().mode().unwrap_or(0o644);
-                let mode = if mode & 0o111 != 0 { 0o755 } else { 0o644 };
-                fs::set_permissions(&destination, fs::Permissions::from_mode(mode))?;
-            }
+            let mode = entry.header().mode().unwrap_or(0o644);
+            let mode = if mode & 0o111 != 0 { 0o755 } else { 0o644 };
+            lillux::set_open_regular_file_mode(&file, mode)
+                .with_context(|| format!("set the mode of {}", destination.display()))?;
         } else {
             bail!(
                 "bundle archive entry `{}` is a link or special file; a bundle archive holds only directories and regular files",
@@ -1578,7 +1705,7 @@ fn discard_unadmitted_staging(staging: &Path, staged: Result<()>) -> Result<()> 
 }
 
 fn preserve_runtime_artifact_dirs(existing: &Path, staging: &Path) -> Result<()> {
-    for rel in [".ai/bin", ".ai/objects", ".ai/refs"] {
+    for rel in [".ryeos/bin", ".ryeos/objects", ".ryeos/refs"] {
         let from = existing.join(rel);
         if !from.exists() {
             continue;
@@ -1613,14 +1740,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
             copy_dir_recursive(&from, &to)?;
         } else if file_type.is_symlink() {
             let link_target = fs::read_link(&from)?;
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(&link_target, &to)
-                .with_context(|| format!("failed to symlink {}", to.display()))?;
-            #[cfg(not(unix))]
-            {
-                let _ = link_target;
-                bail!("symlinks unsupported on this platform: {}", from.display());
-            }
+            lillux::create_tree_symlink(&link_target, &to)?;
         } else {
             fs::copy(&from, &to).with_context(|| {
                 format!("failed to copy {} -> {}", from.display(), to.display())
@@ -1652,9 +1772,9 @@ mod tests {
     fn install_planning_refuses_a_registration_signed_by_another_pinned_key() {
         let root = tempfile::tempdir().unwrap();
         // The node has its own key; the registration is signed by another.
-        std::fs::create_dir_all(root.path().join(".ai/node/identity")).unwrap();
+        std::fs::create_dir_all(root.path().join(".ryeos/node/identity")).unwrap();
         ryeos_node_runtime::identity::NodeIdentity::create(
-            &root.path().join(".ai/node/identity/private_key.pem"),
+            &root.path().join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let publisher =
@@ -1666,9 +1786,9 @@ mod tests {
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
         );
-        let bundle = root.path().join(".ai/bundles/core");
+        let bundle = root.path().join(".ryeos/bundles/core");
         std::fs::create_dir_all(&bundle).unwrap();
-        let registrations = root.path().join(".ai/node/bundles");
+        let registrations = root.path().join(".ryeos/node/bundles");
         std::fs::create_dir_all(&registrations).unwrap();
         let yaml =
             serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": bundle })).unwrap();
@@ -1688,6 +1808,122 @@ mod tests {
             refusal.code,
             ryeos_node_runtime::bundle_bootstrap::BUNDLE_REGISTRATION_NOT_NODE_SIGNED
         );
+    }
+
+    #[test]
+    fn a_plan_depending_on_a_laned_bundle_that_boot_skips_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".ryeos/node/identity")).unwrap();
+        let identity = ryeos_node_runtime::identity::NodeIdentity::create(
+            &root.path().join(".ryeos/node/identity/private_key.pem"),
+        )
+        .unwrap();
+        let publisher =
+            lillux::crypto::create_signing_key(&root.path().join("publisher.pem")).unwrap();
+        ryeos_engine::test_support::pin_signer(
+            root.path(),
+            &publisher.verifying_key(),
+            "publisher",
+            ryeos_engine::trust::SignerRole::Operator,
+            ryeos_engine::trust::SignerScope::everywhere(),
+        );
+
+        let registrations = root.path().join(".ryeos/node/bundles");
+        std::fs::create_dir_all(&registrations).unwrap();
+        let lane = ryeos_engine::trust::BundleLane::publication(
+            "a".repeat(64),
+            "b".repeat(64),
+            "c".repeat(64),
+            "1.0.0",
+        );
+        for (name, provided_kind, lane) in [
+            ("base", "config", None),
+            ("pulled", "pulled-kind", Some(lane)),
+        ] {
+            let bundle = root.path().join(".ryeos/bundles").join(name);
+            let schema_dir = bundle.join(".ryeos/node/engine/kinds").join(provided_kind);
+            std::fs::create_dir_all(&schema_dir).unwrap();
+            let schema = format!(
+                "location:\n  directory: {provided_kind}\neffective_trust:\n  include_references: false\nresolution: []\nformats:\n  - extensions: [\".yaml\", \".yml\"]\n    parser: parser:ryeos/core/yaml/yaml\n    signature:\n      prefix: \"#\"\ncomposer: handler:ryeos/core/identity\ncomposed_value_contract:\n  root_type: mapping\n  required: {{}}\n"
+            );
+            std::fs::write(
+                schema_dir.join(format!("{provided_kind}.kind-schema.yaml")),
+                lillux::signature::sign_content(&schema, &publisher, "#", None),
+            )
+            .unwrap();
+            let manifest = format!(
+                "name: {name}\nversion: \"1.0.0\"\nprovides_kinds: [{provided_kind}]\nrequires_kinds: []\nuses_kinds: []\n"
+            );
+            std::fs::write(
+                bundle.join(".ryeos/manifest.yaml"),
+                lillux::signature::sign_content(&manifest, &publisher, "#", None),
+            )
+            .unwrap();
+
+            let mut registration = serde_json::json!({ "kind": "node", "path": &bundle });
+            if let Some(lane) = lane {
+                registration["lane"] = serde_json::to_value(lane).unwrap();
+            }
+            let yaml = serde_yaml::to_string(&registration).unwrap();
+            std::fs::write(
+                registrations.join(format!("{name}.yaml")),
+                lillux::signature::sign_content(&yaml, identity.signing_key(), "#", None),
+            )
+            .unwrap();
+        }
+
+        let trust_store = TrustStore::load_node_registry(root.path()).unwrap();
+        let loader = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+            app_root: root.path(),
+            trust_store: &trust_store,
+        };
+        let (loaded, skipped) = loader.load_bundle_section_reporting_skipped().unwrap();
+        assert_eq!(
+            loaded.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            vec!["base"]
+        );
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].name, "pulled");
+        assert_eq!(skipped[0].code, "publication_lane_policy_unavailable");
+        // A bundle skipped at load because its lane policy is unavailable
+        // keeps its registration: the raw registration set still holds its
+        // name and lane, so a later boot with the policy loads it again.
+        let registered = loader.load_registrations().unwrap();
+        assert!(
+            registered
+                .iter()
+                .any(|record| record.name == "pulled" && record.lane.is_some()),
+            "raw registrations: {registered:?}"
+        );
+
+        let write_candidate = |directory: &Path, required_kind: &str| {
+            std::fs::create_dir_all(directory.join(".ryeos")).unwrap();
+            let manifest = format!(
+                "name: extra\nversion: \"1.0.0\"\nprovides_kinds: []\nrequires_kinds: [{required_kind}]\nuses_kinds: []\n"
+            );
+            std::fs::write(
+                directory.join(".ryeos/manifest.yaml"),
+                lillux::signature::sign_content(&manifest, &publisher, "#", None),
+            )
+            .unwrap();
+        };
+        let candidate = root.path().join("candidate");
+        write_candidate(&candidate, "pulled-kind");
+        let error =
+            build_prospective_bundle_plan(root.path(), "extra", &candidate, false).unwrap_err();
+        let message = format!("{error:#}");
+        // Planning has no typed missing-provider code; assert the exact
+        // no-provider reason rather than only the kind name appearing somewhere.
+        assert!(
+            message.contains(
+                "bundle 'extra' requires/uses kind 'pulled-kind' but no bundle in the effective graph provides it"
+            ),
+            "{message}"
+        );
+
+        let native_candidate = root.path().join("native-candidate");
+        write_candidate(&native_candidate, "config");
+        build_prospective_bundle_plan(root.path(), "extra", &native_candidate, false).unwrap();
     }
 
     fn replace_for_test(src: &Path, target: &Path, preserve: bool) {
@@ -1740,14 +1976,14 @@ mod tests {
         let archive = tar_gz(&[
             ("site/", None, tar::EntryType::Directory),
             (
-                "site/.ai/manifest.yaml",
+                "site/.ryeos/manifest.yaml",
                 Some(b"name: site\n"),
                 tar::EntryType::Regular,
             ),
         ]);
         extract_bundle_archive(&archive, "site", tmp.path()).unwrap();
         assert_eq!(
-            fs::read(tmp.path().join("site/.ai/manifest.yaml")).unwrap(),
+            fs::read(tmp.path().join("site/.ryeos/manifest.yaml")).unwrap(),
             b"name: site\n"
         );
     }
@@ -1894,7 +2130,7 @@ mod tests {
     fn replace_dir_replaces_existing_tree_and_cleans_staging() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
-        let bundles = tmp.path().join(".ai/bundles");
+        let bundles = tmp.path().join(".ryeos/bundles");
         let target = bundles.join("ryeos-ui");
         fs::create_dir_all(src.join("new")).unwrap();
         fs::create_dir_all(target.join("old")).unwrap();
@@ -1912,33 +2148,37 @@ mod tests {
     fn replace_dir_preserves_runtime_artifacts_when_source_is_sparse() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
-        let bundles = tmp.path().join(".ai/bundles");
+        let bundles = tmp.path().join(".ryeos/bundles");
         let target = bundles.join("ryeos-ui");
-        fs::create_dir_all(src.join(".ai/node/commands")).unwrap();
-        fs::create_dir_all(target.join(".ai/bin/x86_64-unknown-linux-gnu")).unwrap();
-        fs::create_dir_all(target.join(".ai/objects/blobs")).unwrap();
-        fs::create_dir_all(target.join(".ai/refs/bundles")).unwrap();
-        fs::write(src.join(".ai/node/commands/web.yaml"), b"web").unwrap();
-        fs::write(target.join(".ai/bin/x86_64-unknown-linux-gnu/web"), b"bin").unwrap();
-        fs::write(target.join(".ai/objects/blobs/blob"), b"blob").unwrap();
-        fs::write(target.join(".ai/refs/bundles/manifest"), b"ref").unwrap();
+        fs::create_dir_all(src.join(".ryeos/node/commands")).unwrap();
+        fs::create_dir_all(target.join(".ryeos/bin/x86_64-unknown-linux-gnu")).unwrap();
+        fs::create_dir_all(target.join(".ryeos/objects/blobs")).unwrap();
+        fs::create_dir_all(target.join(".ryeos/refs/bundles")).unwrap();
+        fs::write(src.join(".ryeos/node/commands/web.yaml"), b"web").unwrap();
+        fs::write(
+            target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"),
+            b"bin",
+        )
+        .unwrap();
+        fs::write(target.join(".ryeos/objects/blobs/blob"), b"blob").unwrap();
+        fs::write(target.join(".ryeos/refs/bundles/manifest"), b"ref").unwrap();
 
         replace_for_test(&src, &target, true);
 
         assert_eq!(
-            fs::read(target.join(".ai/node/commands/web.yaml")).unwrap(),
+            fs::read(target.join(".ryeos/node/commands/web.yaml")).unwrap(),
             b"web"
         );
         assert_eq!(
-            fs::read(target.join(".ai/bin/x86_64-unknown-linux-gnu/web")).unwrap(),
+            fs::read(target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web")).unwrap(),
             b"bin"
         );
         assert_eq!(
-            fs::read(target.join(".ai/objects/blobs/blob")).unwrap(),
+            fs::read(target.join(".ryeos/objects/blobs/blob")).unwrap(),
             b"blob"
         );
         assert_eq!(
-            fs::read(target.join(".ai/refs/bundles/manifest")).unwrap(),
+            fs::read(target.join(".ryeos/refs/bundles/manifest")).unwrap(),
             b"ref"
         );
     }
@@ -1947,12 +2187,12 @@ mod tests {
     fn replacement_validates_completed_staging_before_activation() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
-        let bundles = tmp.path().join(".ai/bundles");
+        let bundles = tmp.path().join(".ryeos/bundles");
         let target = bundles.join("demo");
-        fs::create_dir_all(src.join(".ai/node/commands")).unwrap();
-        fs::create_dir_all(target.join(".ai/refs/bundles")).unwrap();
-        fs::write(src.join(".ai/node/commands/new.yaml"), b"new").unwrap();
-        fs::write(target.join(".ai/refs/bundles/manifest"), b"preserved").unwrap();
+        fs::create_dir_all(src.join(".ryeos/node/commands")).unwrap();
+        fs::create_dir_all(target.join(".ryeos/refs/bundles")).unwrap();
+        fs::write(src.join(".ryeos/node/commands/new.yaml"), b"new").unwrap();
+        fs::write(target.join(".ryeos/refs/bundles/manifest"), b"preserved").unwrap();
         fs::write(target.join("old.txt"), b"old").unwrap();
         let registry_lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
@@ -1972,7 +2212,7 @@ mod tests {
             |staging| {
                 validation_called.set(true);
                 assert_eq!(
-                    fs::read(staging.join(".ai/refs/bundles/manifest")).unwrap(),
+                    fs::read(staging.join(".ryeos/refs/bundles/manifest")).unwrap(),
                     b"preserved"
                 );
                 anyhow::bail!("completed staging rejected")
@@ -1984,7 +2224,7 @@ mod tests {
         assert!(validation_called.get());
         assert!(error.to_string().contains("completed staging rejected"));
         assert_eq!(fs::read(target.join("old.txt")).unwrap(), b"old");
-        assert!(!target.join(".ai/node/commands/new.yaml").exists());
+        assert!(!target.join(".ryeos/node/commands/new.yaml").exists());
         assert!(!bundles.join(".demo.staging").exists());
     }
 
@@ -1992,11 +2232,11 @@ mod tests {
     fn refused_install_leaves_no_staging_tree() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
-        let bundles = tmp.path().join(".ai/bundles");
+        let bundles = tmp.path().join(".ryeos/bundles");
         let target = bundles.join("demo");
-        fs::create_dir_all(src.join(".ai/config")).unwrap();
+        fs::create_dir_all(src.join(".ryeos/config")).unwrap();
         fs::create_dir_all(&bundles).unwrap();
-        fs::write(src.join(".ai/config/policy.yaml"), b"policy").unwrap();
+        fs::write(src.join(".ryeos/config/policy.yaml"), b"policy").unwrap();
         let registry_lock =
             ryeos_node_runtime::registry::BundleRegistryMutationLock::acquire(tmp.path()).unwrap();
         let transaction = ryeos_app::bundle_transaction::BundleMutationTransaction::acquire(
@@ -2011,7 +2251,7 @@ mod tests {
             &transaction,
             serde_json::json!({ "kind": "node", "path": target }),
             |staging| {
-                assert!(staging.join(".ai/config/policy.yaml").is_file());
+                assert!(staging.join(".ryeos/config/policy.yaml").is_file());
                 anyhow::bail!("completed staging rejected")
             },
             |_| Ok(()),
@@ -2037,9 +2277,9 @@ mod tests {
     /// A small bundle tree whose directories are exactly 0o755, and its tree
     /// digest under the name `demo`.
     fn digest_tree(root: &Path) -> String {
-        fs::create_dir_all(root.join(".ai/node")).unwrap();
+        fs::create_dir_all(root.join(".ryeos/node")).unwrap();
         fs::write(root.join("a.txt"), b"alpha").unwrap();
-        fs::write(root.join(".ai/node/b.txt"), b"beta").unwrap();
+        fs::write(root.join(".ryeos/node/b.txt"), b"beta").unwrap();
         lillux::set_tree_directory_modes(root).unwrap();
         ryeos_node::bundle_staging::tree_digest_from_dir("demo", root, &test_limits())
             .unwrap()
@@ -2084,17 +2324,15 @@ mod tests {
         fs::remove_file(tree.join("extra.txt")).unwrap();
 
         // A link is refused outright, not hashed.
-        std::os::unix::fs::symlink("a.txt", tree.join("link")).unwrap();
+        lillux::tree_entry::test_support::make_symlink(Path::new("a.txt"), &tree.join("link"))
+            .unwrap();
         let error = check(ApplyRefusalCode::TreeDigestMismatch).unwrap_err();
         assert_eq!(refusal_code(&error), Some(ApplyRefusalCode::TreeInvalid));
         fs::remove_file(tree.join("link")).unwrap();
 
         // A group-writable directory (a daemon umask of 002) is refused until
         // the copy's directory modes are set, which the staged check does.
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(tree.join(".ai"), fs::Permissions::from_mode(0o775)).unwrap();
-        }
+        lillux::tree_entry::test_support::set_mode(&tree.join(".ryeos"), 0o775).unwrap();
         let error = check(ApplyRefusalCode::TreeDigestMismatch).unwrap_err();
         assert_eq!(refusal_code(&error), Some(ApplyRefusalCode::TreeInvalid));
         lillux::set_tree_directory_modes(&tree).unwrap();
@@ -2103,9 +2341,9 @@ mod tests {
 
     fn atomic_fixture(tmp: &Path) -> (PathBuf, PathBuf, PathBuf, lillux::crypto::SigningKey) {
         let src = tmp.join("src");
-        let bundles = tmp.join(".ai/bundles");
+        let bundles = tmp.join(".ryeos/bundles");
         fs::create_dir_all(&bundles).unwrap();
-        fs::create_dir_all(tmp.join(".ai/node/bundles")).unwrap();
+        fs::create_dir_all(tmp.join(".ryeos/node/bundles")).unwrap();
         (
             src,
             bundles.clone(),
@@ -2170,7 +2408,7 @@ mod tests {
         );
         assert!(!target.exists());
         assert!(!bundles.join(".demo.staging").exists());
-        assert!(!tmp.path().join(".ai/node/bundles/demo.yaml").exists());
+        assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
         // The journal is gone, so there is nothing for a restart to finish.
         assert_eq!(transaction.reconcile(&key).unwrap(), None);
     }
@@ -2224,7 +2462,7 @@ mod tests {
         );
         assert!(!target.exists());
         assert!(!bundles.join(".demo.staging").exists());
-        assert!(!tmp.path().join(".ai/node/bundles/demo.yaml").exists());
+        assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
         assert_eq!(transaction.reconcile(&key).unwrap(), None);
     }
 
@@ -2282,7 +2520,7 @@ mod tests {
         );
         assert!(!target.exists());
         assert!(!bundles.join(".demo.staging").exists());
-        assert!(!tmp.path().join(".ai/node/bundles/demo.yaml").exists());
+        assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
         assert_eq!(transaction.reconcile(&key).unwrap(), None);
     }
 
@@ -2299,7 +2537,7 @@ mod tests {
         fs::write(target.join("old.txt"), b"old").unwrap();
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("new.txt"), b"new").unwrap();
-        let registration = tmp.path().join(".ai/node/bundles/demo.yaml");
+        let registration = tmp.path().join(".ryeos/node/bundles/demo.yaml");
         fs::create_dir_all(registration.parent().unwrap()).unwrap();
         fs::write(&registration, b"previous registration").unwrap();
         let registry_lock =
@@ -2361,7 +2599,7 @@ mod tests {
         transaction.reconcile(&key).unwrap();
         assert_eq!(fs::read(target.join("old.txt")).unwrap(), b"old");
         assert!(!target.join("new.txt").exists());
-        assert!(!tmp.path().join(".ai/node/bundles/demo.yaml").exists());
+        assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
         assert_eq!(transaction.reconcile(&key).unwrap(), None);
     }
 
@@ -2438,7 +2676,7 @@ mod tests {
         let (src, _bundles, target, key) = atomic_fixture(tmp.path());
         digest_tree(&src);
         crash_after_activation(tmp.path(), &src, &target);
-        assert!(!tmp.path().join(".ai/node/bundles/demo.yaml").exists());
+        assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
 
         let seals = std::cell::Cell::new(0);
         let seal = || {
@@ -2453,6 +2691,7 @@ mod tests {
                 generation_changed: &|_| {},
                 admit: &no_admission,
                 refuse_replace: &|_, _| Ok(()),
+                refuse_lane_requirement: &|_, _| Ok(()),
                 seal: &seal,
             },
             &InstallChecks::none(),
@@ -2462,7 +2701,7 @@ mod tests {
         assert_eq!(report["recovered"], true);
         // Reconciliation committed the registration, and the early return
         // sealed it: a node that died here boots.
-        assert!(tmp.path().join(".ai/node/bundles/demo.yaml").is_file());
+        assert!(tmp.path().join(".ryeos/node/bundles/demo.yaml").is_file());
         assert_eq!(seals.get(), 1);
     }
 
@@ -2497,6 +2736,7 @@ mod tests {
                 generation_changed: &|_| {},
                 admit: &no_admission,
                 refuse_replace: &|_, _| Ok(()),
+                refuse_lane_requirement: &|_, _| Ok(()),
                 seal: &seal,
             },
             &InstallChecks {
@@ -2513,9 +2753,9 @@ mod tests {
         tmp: &Path,
         target: &Path,
     ) -> (ryeos_node_runtime::identity::NodeIdentity, TrustStore) {
-        fs::create_dir_all(tmp.join(".ai/node/identity")).unwrap();
+        fs::create_dir_all(tmp.join(".ryeos/node/identity")).unwrap();
         let identity = ryeos_node_runtime::identity::NodeIdentity::create(
-            &tmp.join(".ai/node/identity/private_key.pem"),
+            &tmp.join(".ryeos/node/identity/private_key.pem"),
         )
         .unwrap();
         let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
@@ -2528,7 +2768,7 @@ mod tests {
         let yaml =
             serde_yaml::to_string(&serde_json::json!({ "kind": "node", "path": target })).unwrap();
         fs::write(
-            tmp.join(".ai/node/bundles/demo.yaml"),
+            tmp.join(".ryeos/node/bundles/demo.yaml"),
             lillux::signature::sign_content(&yaml, identity.signing_key(), "#", None),
         )
         .unwrap();
@@ -2571,6 +2811,7 @@ mod tests {
                 generation_changed: &|_| {},
                 admit: &no_admission,
                 refuse_replace: &guard,
+                refuse_lane_requirement: &|_, _| Ok(()),
                 seal: &seal,
             },
             &InstallChecks {
@@ -2590,10 +2831,203 @@ mod tests {
         assert_eq!(fs::read(target.join("old.txt")).unwrap(), b"old");
         assert!(!target.join("new.txt").exists());
         let registration =
-            fs::read_to_string(tmp.path().join(".ai/node/bundles/demo.yaml")).unwrap();
+            fs::read_to_string(tmp.path().join(".ryeos/node/bundles/demo.yaml")).unwrap();
         assert!(!registration.contains("lane"), "{registration}");
         // A native replacement of the same name is not the lane's concern.
         guard("demo", false).unwrap();
+    }
+
+    /// Write a manifest for `name` requiring `requires`, signed by `key`,
+    /// under `root`.
+    fn write_manifest(
+        root: &Path,
+        name: &str,
+        requires: &[&str],
+        key: &lillux::crypto::SigningKey,
+    ) {
+        let mut body =
+            format!("name: {name}\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\n");
+        if !requires.is_empty() {
+            body.push_str("requires_bundles:\n");
+            for required in requires {
+                body.push_str(&format!("  - name: {required}\n    version: ^1\n"));
+            }
+        }
+        fs::create_dir_all(root.join(".ryeos")).unwrap();
+        fs::write(
+            root.join(".ryeos/manifest.yaml"),
+            lillux::signature::sign_content(&body, key, "#", None),
+        )
+        .unwrap();
+    }
+
+    /// A node identity, a trust store that holds it, and each of `registered`
+    /// (name, laned, what its manifest requires) installed and registered.
+    fn node_registering(
+        tmp: &Path,
+        registered: &[(&str, bool, &[&str])],
+    ) -> (ryeos_node_runtime::identity::NodeIdentity, TrustStore) {
+        fs::create_dir_all(tmp.join(".ryeos/node/identity")).unwrap();
+        let identity = ryeos_node_runtime::identity::NodeIdentity::create(
+            &tmp.join(".ryeos/node/identity/private_key.pem"),
+        )
+        .unwrap();
+        let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
+            fingerprint: identity.fingerprint().to_owned(),
+            verifying_key: identity.signing_key().verifying_key(),
+            label: None,
+        }]);
+        for (name, laned, requires) in registered {
+            let target = tmp.join(".ryeos/bundles").join(name);
+            write_manifest(&target, name, requires, identity.signing_key());
+            fs::write(target.join("old.txt"), b"old").unwrap();
+            let mut registration = serde_json::json!({ "kind": "node", "path": target });
+            if *laned {
+                registration["lane"] = serde_json::to_value(lane_install().marker).unwrap();
+            }
+            let yaml = serde_yaml::to_string(&registration).unwrap();
+            fs::write(
+                tmp.join(".ryeos/node/bundles").join(format!("{name}.yaml")),
+                lillux::signature::sign_content(&yaml, identity.signing_key(), "#", None),
+            )
+            .unwrap();
+        }
+        (identity, trust)
+    }
+
+    /// Install `demo` from a source whose manifest requires `requires`, laned
+    /// or native, with the lane rule on requirements read from the node.
+    fn install_requiring(
+        tmp: &Path,
+        identity: &ryeos_node_runtime::identity::NodeIdentity,
+        trust: &TrustStore,
+        requires: &[&str],
+        replace: bool,
+        laned: bool,
+    ) -> Result<Value> {
+        let src = tmp.join("src");
+        write_manifest(&src, "demo", requires, identity.signing_key());
+        fs::write(src.join("new.txt"), b"new").unwrap();
+        let guard = |staging: &Path, laned: bool| {
+            lane_requirement_guard(tmp, trust, "demo", staging, laned)
+        };
+        install_core(
+            &Request {
+                replace,
+                ..recovery_request(&src)
+            },
+            &InstallEnv {
+                app_root: tmp,
+                node_signing_key: identity.signing_key(),
+                generation_changed: &|_| {},
+                admit: &|_, _| Ok(Vec::new()),
+                refuse_replace: &|_, _| Ok(()),
+                refuse_lane_requirement: &guard,
+                seal: &|| Ok(()),
+            },
+            &InstallChecks {
+                lane: laned.then(lane_install),
+                ..InstallChecks::none()
+            },
+        )
+    }
+
+    fn handler_code(error: &anyhow::Error) -> Option<String> {
+        ryeos_app::handler_error::extract_handler_error(error).map(|error| match error {
+            crate::handler_error::HandlerError::Structured { code, .. } => code,
+            _ => String::new(),
+        })
+    }
+
+    #[test]
+    fn a_native_install_requiring_a_laned_bundle_is_refused_and_installs_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (identity, trust) = node_registering(tmp.path(), &[("notes", true, &[])]);
+
+        let error =
+            install_requiring(tmp.path(), &identity, &trust, &["notes"], false, false).unwrap_err();
+        assert_eq!(
+            handler_code(&error).as_deref(),
+            Some(ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE),
+            "{error:#}"
+        );
+        let message = format!("{error:#}");
+        assert!(message.contains("`demo` requires `notes`"), "{message}");
+        assert!(!target.exists());
+        assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
+    }
+
+    #[test]
+    fn a_native_upgrade_that_newly_requires_a_laned_bundle_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (identity, trust) =
+            node_registering(tmp.path(), &[("demo", false, &[]), ("notes", true, &[])]);
+        let registration_before =
+            fs::read(tmp.path().join(".ryeos/node/bundles/demo.yaml")).unwrap();
+
+        let error =
+            install_requiring(tmp.path(), &identity, &trust, &["notes"], true, false).unwrap_err();
+        assert_eq!(
+            handler_code(&error).as_deref(),
+            Some(ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE),
+            "{error:#}"
+        );
+        assert_eq!(fs::read(target.join("old.txt")).unwrap(), b"old");
+        assert!(!target.join("new.txt").exists());
+        assert_eq!(
+            fs::read(tmp.path().join(".ryeos/node/bundles/demo.yaml")).unwrap(),
+            registration_before
+        );
+    }
+
+    #[test]
+    fn a_laned_install_of_a_name_a_native_bundle_requires_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (identity, trust) = node_registering(tmp.path(), &[("site", false, &["demo"])]);
+
+        let error = install_requiring(tmp.path(), &identity, &trust, &[], false, true).unwrap_err();
+        assert_eq!(
+            handler_code(&error).as_deref(),
+            Some(ryeos_bundle::requirements::NATIVE_REQUIRES_PUBLICATION_BUNDLE),
+            "{error:#}"
+        );
+        let message = format!("{error:#}");
+        assert!(message.contains("`site` requires `demo`"), "{message}");
+        assert!(!target.exists());
+        assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
+    }
+
+    #[test]
+    fn a_laned_install_whose_required_bundle_is_not_installed_is_refused_and_installs_nothing() {
+        // A stage applied alone, without the stages its plan put before it.
+        let tmp = tempfile::tempdir().unwrap();
+        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (identity, trust) = node_registering(tmp.path(), &[("site", false, &[])]);
+
+        let error =
+            install_requiring(tmp.path(), &identity, &trust, &["base"], false, true).unwrap_err();
+        assert_eq!(
+            handler_code(&error).as_deref(),
+            Some(ryeos_bundle::requirements::MISSING_DEPENDENCY),
+            "{error:#}"
+        );
+        assert!(is_lane_requirement_refusal(&error), "{error:#}");
+        assert!(format!("{error:#}").contains("`base`"), "{error:#}");
+        assert!(!target.exists());
+        assert!(!tmp.path().join(".ryeos/node/bundles/demo.yaml").exists());
+    }
+
+    #[test]
+    fn a_laned_install_may_require_a_native_bundle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_src, _bundles, target, _key) = atomic_fixture(tmp.path());
+        let (identity, trust) = node_registering(tmp.path(), &[("site", false, &[])]);
+
+        install_requiring(tmp.path(), &identity, &trust, &["site"], false, true).unwrap();
+        assert_eq!(fs::read(target.join("new.txt")).unwrap(), b"new");
     }
 
     #[test]
@@ -2632,7 +3066,7 @@ mod tests {
         // The crashed install passed admission and its registration is real:
         // it is sealed first, so the node boots, and the refusal comes after.
         assert_eq!(seals, 1);
-        assert!(tmp.path().join(".ai/node/bundles/demo.yaml").is_file());
+        assert!(tmp.path().join(".ryeos/node/bundles/demo.yaml").is_file());
         assert!(target.is_dir());
     }
 
@@ -2640,17 +3074,21 @@ mod tests {
     fn replace_dir_does_not_overwrite_source_runtime_artifacts() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
-        let bundles = tmp.path().join(".ai/bundles");
+        let bundles = tmp.path().join(".ryeos/bundles");
         let target = bundles.join("ryeos-ui");
-        fs::create_dir_all(src.join(".ai/bin/x86_64-unknown-linux-gnu")).unwrap();
-        fs::create_dir_all(target.join(".ai/bin/x86_64-unknown-linux-gnu")).unwrap();
-        fs::write(src.join(".ai/bin/x86_64-unknown-linux-gnu/web"), b"new").unwrap();
-        fs::write(target.join(".ai/bin/x86_64-unknown-linux-gnu/web"), b"old").unwrap();
+        fs::create_dir_all(src.join(".ryeos/bin/x86_64-unknown-linux-gnu")).unwrap();
+        fs::create_dir_all(target.join(".ryeos/bin/x86_64-unknown-linux-gnu")).unwrap();
+        fs::write(src.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"), b"new").unwrap();
+        fs::write(
+            target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web"),
+            b"old",
+        )
+        .unwrap();
 
         replace_for_test(&src, &target, true);
 
         assert_eq!(
-            fs::read(target.join(".ai/bin/x86_64-unknown-linux-gnu/web")).unwrap(),
+            fs::read(target.join(".ryeos/bin/x86_64-unknown-linux-gnu/web")).unwrap(),
             b"new"
         );
     }
@@ -2660,7 +3098,7 @@ mod tests {
             "id: {id}\npath: /{id}\nmethods: [GET]\nauth: none\nlimits:\n  body_bytes_max: 0\nresponse:\n  mode: static\n  status: 200\n  content_type: text/plain\n  body_b64: aGVsbG8=\npublic: true\n"
         ))
         .unwrap();
-        raw.source_file = std::path::PathBuf::from(format!("{root}/.ai/node/routes/{id}.yaml"));
+        raw.source_file = std::path::PathBuf::from(format!("{root}/.ryeos/node/routes/{id}.yaml"));
         raw
     }
 
@@ -2700,7 +3138,7 @@ mod tests {
             public_route("public/front", "/stage/public-page"),
             public_route("public/assets/style", "/stage/public-page"),
             // Another bundle's left-out public route does not block this one.
-            public_route("public/other", "/node/.ai/bundles/other"),
+            public_route("public/other", "/node/.ryeos/bundles/other"),
         ];
 
         refuse_unadmitted_public_routes(

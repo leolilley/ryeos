@@ -2264,6 +2264,24 @@ pub fn current_executable_digest() -> Result<String, String> {
     Err("the running executable cannot be measured on this platform".to_owned())
 }
 
+/// Absolute path of the executable image running this process, as the
+/// kernel names it. Callers that execute or measure a file beside it open
+/// that file through their own descriptor checks; this path selects, it
+/// never authorizes.
+pub fn current_executable_path() -> Result<std::path::PathBuf, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let path = std::fs::read_link("/proc/self/exe")
+            .map_err(|error| format!("read the running executable's path: {error}"))?;
+        if !path.is_absolute() {
+            return Err("the running executable's path is not absolute".to_owned());
+        }
+        Ok(path)
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err("the running executable's path is unavailable on this platform".to_owned())
+}
+
 /// Prove an inherited descriptor is one connected Unix stream socket.
 pub fn validate_connected_unix_stream_descriptor(fd: u32) -> Result<(), String> {
     imp::validate_connected_unix_stream(fd)
@@ -8171,12 +8189,12 @@ mod imp {
                     .file_name()
                     .expect("temporary root has a name"),
             );
-            std::fs::create_dir_all(temporary.path().join(".ai/cache/runtime-view")).unwrap();
+            std::fs::create_dir_all(temporary.path().join(".ryeos/cache/runtime-view")).unwrap();
             let mounted_root = crate::PinnedDirectory::open(temporary.path())
                 .unwrap()
                 .unwrap();
             let exact = mounted_root
-                .open_child_directory(OsStr::new(".ai"))
+                .open_child_directory(OsStr::new(".ryeos"))
                 .unwrap()
                 .unwrap()
                 .open_child_directory(OsStr::new("cache"))
@@ -8189,7 +8207,7 @@ mod imp {
                 .unwrap();
             let descendant = LinuxSandboxOverlayDescendantMount {
                 source_fd: exact.inherited_descriptor().unwrap(),
-                relative_path: PathBuf::from(".ai/cache/runtime-view"),
+                relative_path: PathBuf::from(".ryeos/cache/runtime-view"),
                 destination: PathBuf::from("/ryeos/runtime-views/TMPDIR"),
             };
             let reopened =
@@ -8197,25 +8215,28 @@ mod imp {
             assert!(exact.same_file_identity(&reopened).unwrap());
 
             std::fs::rename(
-                temporary.path().join(".ai/cache/runtime-view"),
-                temporary.path().join(".ai/cache/retained"),
+                temporary.path().join(".ryeos/cache/runtime-view"),
+                temporary.path().join(".ryeos/cache/retained"),
             )
             .unwrap();
-            std::fs::create_dir(temporary.path().join(".ai/cache/runtime-view")).unwrap();
+            std::fs::create_dir(temporary.path().join(".ryeos/cache/runtime-view")).unwrap();
             assert!(
                 reanchor_overlay_descendant_source(&overlay_destination, &descendant)
                     .unwrap_err()
                     .contains("changed between retained authority")
             );
-            std::fs::remove_dir(temporary.path().join(".ai/cache/runtime-view")).unwrap();
-            std::os::unix::fs::symlink("retained", temporary.path().join(".ai/cache/runtime-view"))
-                .unwrap();
+            std::fs::remove_dir(temporary.path().join(".ryeos/cache/runtime-view")).unwrap();
+            std::os::unix::fs::symlink(
+                "retained",
+                temporary.path().join(".ryeos/cache/runtime-view"),
+            )
+            .unwrap();
             assert!(reanchor_overlay_descendant_source(&overlay_destination, &descendant).is_err());
         }
 
         #[test]
         fn overlay_descendant_relative_paths_are_strictly_canonical() {
-            assert!(validate_relative_path(&PathBuf::from(".ai/cache/view"), "test").is_ok());
+            assert!(validate_relative_path(&PathBuf::from(".ryeos/cache/view"), "test").is_ok());
             for path in ["", "/absolute", ".", "a/../b", "a//b", "a/"] {
                 assert!(
                     validate_relative_path(&PathBuf::from(path), "test").is_err(),

@@ -81,6 +81,7 @@ pub use exec::{
     inherited_executable_path, take_inherited_descriptor_authority,
     take_inherited_descriptor_authority_from_env,
 };
+pub use platform::current_boot_id;
 pub use sandbox::{
     HeldLinuxSandboxProcess, LinuxSandboxPipes, prepare_linux_sandbox, prepare_linux_sandbox_piped,
 };
@@ -136,8 +137,8 @@ pub use subordinate_process::{
     SubordinateProcessOutput, SubordinateProcessRequest,
 };
 pub use tree_entry::{
-    TreeEntryKind, TreeEntryObservation, create_directory_exact_mode, observe_tree_entry_no_follow,
-    open_tree_regular_file_no_follow, set_tree_directory_modes,
+    TreeEntryKind, TreeEntryObservation, create_directory_exact_mode, create_tree_symlink,
+    observe_tree_entry_no_follow, open_tree_regular_file_no_follow, set_tree_directory_modes,
 };
 
 #[cfg(target_os = "linux")]
@@ -151,22 +152,23 @@ pub use exec::{
 pub use secure_fs::PATH_MAX_BYTES;
 pub use secure_fs::{
     AtomicRegularCreationFailure, AtomicRegularCreationPhase, CapturedRegularFile,
-    ChildDirectoryCreationFailure, DirectoryTraversalBudget, FilesystemCapacity,
-    FilesystemIdentity, IdentityStability, NoFollowDirectoryTree, OpenFileIdentity,
-    OpenMountEntryKind, OpenRegularFileObservation, OpenedPath, PinnedDirectory,
-    PinnedDirectoryEntry, PinnedDirectoryEntryMetadata, PinnedDirectoryIdentity,
-    PinnedDirectoryLock, PinnedEntryType, PinnedRegularFile, PinnedRegularFileIdentity,
-    ProcessScopedFlatDirectoryGeneration, StablePinnedRegularReader, canonicalize_existing_path,
+    ChildDirectoryCreationFailure, DirectoryIdentity, DirectoryIdentityComparison,
+    DirectoryIdentityUnchecked, DirectoryTraversalBudget, FilesystemCapacity, FilesystemIdentity,
+    IdentityStability, NoFollowDirectoryTree, OpenFileIdentity, OpenMountEntryKind,
+    OpenRegularFileObservation, OpenedPath, PinnedDirectory, PinnedDirectoryEntry,
+    PinnedDirectoryEntryMetadata, PinnedDirectoryIdentity, PinnedDirectoryLock, PinnedEntryType,
+    PinnedRegularFile, PinnedRegularFileIdentity, ProcessScopedFlatDirectoryGeneration,
+    StablePinnedRegularReader, TreeInventory, TreeInventoryEntry, canonicalize_existing_path,
     capture_optional_sealed_regular_file, collect_directory_tree_no_follow,
     collect_pinned_regular_files_no_follow_bounded, collect_regular_files_no_follow,
     current_user_home, digest_open_regular_file_stable_chunked_exact,
     digest_open_regular_file_stable_exact, ensure_open_regular_file_unchanged,
-    inherited_path_pin_of_open_regular_file, inherited_readable_duplicate_of_open_regular_file,
-    inspect_optional_entry_no_follow, matches_pinned_regular_file_identity,
-    matches_regular_file_identity, normalized_portable_mode, normalized_portable_regular_mode,
-    observe_open_file_identity, observe_open_regular_file, open_mount_entry_kind,
-    open_pinned_regular_file_no_follow, path_owner_ids, path_pin_open_regular_file,
-    pin_canonical_mount_source, pinned_regular_file_identity,
+    first_inventory_difference, inherited_path_pin_of_open_regular_file,
+    inherited_readable_duplicate_of_open_regular_file, inspect_optional_entry_no_follow,
+    matches_pinned_regular_file_identity, matches_regular_file_identity, normalized_portable_mode,
+    normalized_portable_regular_mode, observe_open_file_identity, observe_open_regular_file,
+    open_mount_entry_kind, open_pinned_regular_file_no_follow, path_owner_ids,
+    path_pin_open_regular_file, pin_canonical_mount_source, pinned_regular_file_identity,
     pinned_regular_file_identity_of_descriptor, protected_system_write_roots,
     read_open_regular_file_bounded, read_open_regular_file_exact_bounded,
     read_open_regular_file_stable_bounded, read_optional_regular_file_bounded_no_follow,
@@ -205,12 +207,12 @@ pub use sandbox::{
     LinuxSandboxProcFilesystem, LinuxSandboxProcess, LinuxSandboxRequest, LinuxSandboxTermination,
     MAX_CURRENT_EXECUTABLE_BYTES, MAX_ROOT_OVERLAY_TMPFS_BYTES, MAX_ROOT_OVERLAY_TMPFS_INODES,
     MAX_ROOT_OVERLAYS, RootOverlay, TmpfsLimits, create_linux_overlay_template,
-    current_executable_digest, enter_root_overlay_namespace, exit_with_linux_sandbox_status,
-    inspect_linux_sandbox, launch_linux_sandbox, launch_linux_sandbox_with_loopback_ingress,
-    linux_sandbox_mount_overlaps_managed_namespace, operate_linux_overlay_workspace,
-    read_sealed_inherited_descriptor, read_sealed_inherited_descriptor_from_env,
-    validate_connected_unix_stream_descriptor, validate_current_executable_descriptor,
-    write_inherited_descriptor,
+    current_executable_digest, current_executable_path, enter_root_overlay_namespace,
+    exit_with_linux_sandbox_status, inspect_linux_sandbox, launch_linux_sandbox,
+    launch_linux_sandbox_with_loopback_ingress, linux_sandbox_mount_overlaps_managed_namespace,
+    operate_linux_overlay_workspace, read_sealed_inherited_descriptor,
+    read_sealed_inherited_descriptor_from_env, validate_connected_unix_stream_descriptor,
+    validate_current_executable_descriptor, write_inherited_descriptor,
 };
 
 pub fn run(request: SubprocessRequest) -> SubprocessResult {

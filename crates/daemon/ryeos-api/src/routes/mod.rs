@@ -12,6 +12,7 @@ pub mod public_limits;
 pub mod redaction;
 pub mod response_modes;
 pub mod route_authority;
+pub mod secret_floor_gate;
 pub mod stream_envelope;
 pub mod webhook_dedupe;
 use std::collections::HashMap;

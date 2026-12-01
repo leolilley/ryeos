@@ -25,6 +25,8 @@ pub const POLICY_REF: &str = "config:fixtures/codex-runtime/qualification";
 pub const PRODUCER_SCENARIO_ID: &str = "native_codex";
 pub const DIRECT_PRODUCER_RECIPE_REF: &str = "config:fixtures/codex-runtime/direct-codex";
 pub const VERIFIER_BIN: &str = "codex-runtime-verifier";
+/// The workload realization id the signed Codex worker profiles name.
+pub const CODEX_REALIZATION_ID: &str = "codex";
 const SCENARIO: &str = "test.independent_routed_runtime.v1";
 pub const CLAIMS: [&str; 5] = DIRECT_QUALIFICATION_CLAIMS;
 
@@ -208,18 +210,18 @@ impl IndependentVerifierScenario {
             tool["config"]["args"] = json!(["--scoped-resume-race-probe"]);
         }
         let recipe_path = format!(
-            ".ai/config/{}.yaml",
+            ".ryeos/config/{}.yaml",
             self.expected_producer_recipe_ref
                 .strip_prefix("config:")
                 .context("scenario recipe is not a Config")?
         );
         [
             (
-                ".ai/tools/fixtures/codex-runtime/verify.yaml".to_owned(),
+                ".ryeos/tools/fixtures/codex-runtime/verify.yaml".to_owned(),
                 tool,
             ),
             (
-                ".ai/config/fixtures/codex-runtime/qualification.yaml".to_owned(),
+                ".ryeos/config/fixtures/codex-runtime/qualification.yaml".to_owned(),
                 policy,
             ),
             (recipe_path, recipe),
@@ -309,7 +311,8 @@ pub(crate) mod tests {
         let requirement = intended_requirement();
         let repository = ryeos_engine::test_support::workspace_root();
         let environment_source = std::fs::read_to_string(
-            repository.join("bundles/codex/.ai/config/codex/environments/external-authoring.yaml"),
+            repository
+                .join("bundles/codex/.ryeos/config/codex/environments/external-authoring.yaml"),
         )
         .unwrap();
         let environment_definition: Value = serde_yaml::from_str(&environment_source).unwrap();
@@ -319,7 +322,7 @@ pub(crate) mod tests {
         let process_environment =
             serde_json::from_value(environment_configuration["process_environment"].clone())
                 .unwrap();
-        let mut realized = ryeos_state::external_execution::admission::test_support::fixture_provider_realizations()
+        let mut realized = ryeos_state::external_execution::admission::test_support::fixture_provider_realizations_for(CODEX_REALIZATION_ID)
             .unwrap()
             .iter()
             .cloned()
@@ -437,10 +440,12 @@ pub(crate) mod tests {
         let mut value = serde_json::to_value(&seed).unwrap();
         value.as_object_mut().unwrap().remove("qualification_use");
         let configuration = serde_json::from_value(value).unwrap();
-        let profile = ryeos_state::external_execution::admission::test_support::fixture_profile(
-            &seed.requirement,
-        )
-        .unwrap();
+        let profile =
+            ryeos_state::external_execution::admission::test_support::fixture_profile_for(
+                &seed.requirement,
+                CODEX_REALIZATION_ID,
+            )
+            .unwrap();
         let source =
             ryeos_state::external_execution::admission::test_support::fixture_source_projection();
         let authored =
@@ -594,12 +599,10 @@ pub(crate) mod tests {
         );
         let key = SigningKey::from_bytes(&[47; 32]);
         let sources = second.signed_sources(&key, "2026-09-29T00:00:00Z").unwrap();
-        assert!(
-            sources.contains_key(
-                ".ai/config/fixtures/codex-runtime/direct-codex-empty-candidate.yaml"
-            )
-        );
-        assert!(!sources.contains_key(".ai/config/fixtures/codex-runtime/direct-codex.yaml"));
+        assert!(sources.contains_key(
+            ".ryeos/config/fixtures/codex-runtime/direct-codex-empty-candidate.yaml"
+        ));
+        assert!(!sources.contains_key(".ryeos/config/fixtures/codex-runtime/direct-codex.yaml"));
         second.expected_producer_recipe_ref = "config:fixtures/../escape".into();
         assert!(second.signed_sources(&key, "2026-09-29T00:00:00Z").is_err());
     }
