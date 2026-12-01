@@ -3365,14 +3365,14 @@ mod apply_staged {
         fx.drop_request(&request);
         let host = StagingHost::new(Behaviour::RefuseName(
             "site".to_owned(),
-            ApplyRefusalCode::UpdateRefused,
+            ApplyRefusalCode::UpdateRollbackRefused,
         ));
         run_with(&fx, &host);
         let result = receipt_result(&fx, &request);
         assert_eq!(result["outcome"], "partially_applied");
         assert_eq!(result["applied"], json!(["base"]));
         assert_eq!(result["refused"]["name"], "site");
-        assert_eq!(result["refused"]["code"], "update_refused");
+        assert_eq!(result["refused"]["code"], "update_rollback_refused");
         assert_eq!(result["still_staged"], json!(["site"]));
     }
 

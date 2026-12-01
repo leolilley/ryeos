@@ -815,9 +815,9 @@ pub fn install_staged(
         StageReplace::LaneUpdate { allow_rollback } => {
             if lane.is_none() {
                 return Err(anyhow::Error::new(ApplyRefusal::new(
-                    ApplyRefusalCode::UpdateRefused,
+                    ApplyRefusalCode::UpdateRequiresPublicationStage,
                     format!(
-                        "update_requires_publication_stage: the stage of `{name}` was not pulled from a publication, so it cannot update a publication-lane bundle"
+                        "the stage of `{name}` was not pulled from a publication, so it cannot update a publication-lane bundle"
                     ),
                 )));
             }
@@ -3567,7 +3567,7 @@ mod tests {
         )
         .unwrap_err();
         let (code, detail) = update_refusal(&error);
-        assert_eq!(code, ApplyRefusalCode::UpdateRefused);
+        assert_eq!(code, ApplyRefusalCode::UpdateRollbackRefused);
         assert!(detail.starts_with("update_rollback_refused"), "{detail}");
         assert!(
             detail.contains("1.1.0") && detail.contains("1.0.0"),
@@ -3624,9 +3624,28 @@ mod tests {
             )
             .unwrap_err();
             let (code, detail) = update_refusal(&error);
-            assert_eq!(code, ApplyRefusalCode::UpdateRefused, "{expected}");
+            assert_eq!(code.as_str(), expected, "{detail}");
             assert!(detail.starts_with(expected), "{expected}: {detail}");
             before.assert_unchanged(tmp.path());
+        }
+    }
+
+    #[test]
+    fn every_update_rule_has_its_own_apply_refusal_code() {
+        use ryeos_bundle::update::*;
+        for code in [
+            PUBLICATION_PUBLISHER_CHANGED,
+            PUBLICATION_NODE_CHANGED,
+            UPDATE_INDEX_ROLLBACK_REFUSED,
+            UPDATE_EQUIVOCATION_REFUSED,
+            UPDATE_ROLLBACK_REFUSED,
+            UPDATE_VERSION_NOT_COMPARABLE,
+            UPDATE_STRANDS_DEPENDENT,
+        ] {
+            assert_eq!(
+                ApplyRefusalCode::parse(code).map(ApplyRefusalCode::as_str),
+                Some(code)
+            );
         }
     }
 
@@ -3723,7 +3742,7 @@ mod tests {
         )
         .unwrap_err();
         let (code, detail) = update_refusal(&error);
-        assert_eq!(code, ApplyRefusalCode::UpdateRefused);
+        assert_eq!(code, ApplyRefusalCode::UpdateStrandsDependent);
         assert!(detail.starts_with("update_strands_dependent"), "{detail}");
         assert!(detail.contains("`app`"), "{detail}");
         before.assert_unchanged(tmp.path());

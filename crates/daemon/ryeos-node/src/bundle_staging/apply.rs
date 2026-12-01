@@ -75,10 +75,24 @@ pub enum ApplyRefusalCode {
     PublicationOfferExpired,
     /// A replacement names a bundle that is not installed.
     BundleNotInstalled,
-    /// The update rules refused replacing the installed publication bundle
-    /// with this stage: the detail starts with the rule's stable code, or
-    /// says the stage is not a publication stage.
-    UpdateRefused,
+    /// A replacement's stage was not pulled from a publication, so it cannot
+    /// update a publication-lane bundle.
+    UpdateRequiresPublicationStage,
+    /// The update's publisher key differs from the installed marker's.
+    PublicationPublisherChanged,
+    /// The update's serving node key differs from the installed marker's.
+    PublicationNodeChanged,
+    /// The update came through an index older than the installed bundle's.
+    UpdateIndexRollbackRefused,
+    /// The update is the installed version under another record.
+    UpdateEquivocationRefused,
+    /// The update's version does not order above the installed one, and the
+    /// signed stage does not allow a rollback.
+    UpdateRollbackRefused,
+    /// A version on either side is not comparable.
+    UpdateVersionNotComparable,
+    /// Another installed bundle requires a version the update does not meet.
+    UpdateStrandsDependent,
     /// The stage is exactly what is installed: the same version from the
     /// same publication record. There is nothing to apply.
     UpdateAlreadyCurrent,
@@ -86,7 +100,7 @@ pub enum ApplyRefusalCode {
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 26] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
@@ -104,7 +118,14 @@ impl ApplyRefusalCode {
         Self::LaneNameRefused,
         Self::PublicationOfferExpired,
         Self::BundleNotInstalled,
-        Self::UpdateRefused,
+        Self::UpdateRequiresPublicationStage,
+        Self::PublicationPublisherChanged,
+        Self::PublicationNodeChanged,
+        Self::UpdateIndexRollbackRefused,
+        Self::UpdateEquivocationRefused,
+        Self::UpdateRollbackRefused,
+        Self::UpdateVersionNotComparable,
+        Self::UpdateStrandsDependent,
         Self::UpdateAlreadyCurrent,
     ];
 
@@ -127,7 +148,14 @@ impl ApplyRefusalCode {
             Self::LaneNameRefused => "lane_name_refused",
             Self::PublicationOfferExpired => "publication_offer_expired",
             Self::BundleNotInstalled => "bundle_not_installed",
-            Self::UpdateRefused => "update_refused",
+            Self::UpdateRequiresPublicationStage => "update_requires_publication_stage",
+            Self::PublicationPublisherChanged => "publication_publisher_changed",
+            Self::PublicationNodeChanged => "publication_node_changed",
+            Self::UpdateIndexRollbackRefused => "update_index_rollback_refused",
+            Self::UpdateEquivocationRefused => "update_equivocation_refused",
+            Self::UpdateRollbackRefused => "update_rollback_refused",
+            Self::UpdateVersionNotComparable => "update_version_not_comparable",
+            Self::UpdateStrandsDependent => "update_strands_dependent",
             Self::UpdateAlreadyCurrent => "update_already_current",
         }
     }

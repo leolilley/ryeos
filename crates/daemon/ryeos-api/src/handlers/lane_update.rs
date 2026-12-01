@@ -112,10 +112,7 @@ pub(crate) fn judge_lane_update(
                 installed.bundle_version
             ),
         )),
-        Err(update_refusal) => Err(refusal(
-            ApplyRefusalCode::UpdateRefused,
-            update_refusal.to_string(),
-        )),
+        Err(update_refusal) => Err(rule_refusal(&update_refusal)),
     }
 }
 
@@ -188,5 +185,13 @@ pub(crate) fn refuse_update_target(
             .iter()
             .map(|(dependent, requires)| (dependent.as_str(), requires.as_slice())),
     )
-    .map_err(|stranded| refusal(ApplyRefusalCode::UpdateRefused, stranded.to_string()))
+    .map_err(|stranded| rule_refusal(&stranded))
+}
+
+/// The apply refusal for one update rule, under the rule's own typed code.
+fn rule_refusal(rule: &ryeos_bundle::update::UpdateRefusal) -> anyhow::Error {
+    match ApplyRefusalCode::parse(rule.code()) {
+        Some(code) => refusal(code, rule.to_string()),
+        None => anyhow::anyhow!("update rule `{}` has no apply refusal code", rule.code()),
+    }
 }
