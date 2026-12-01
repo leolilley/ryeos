@@ -609,9 +609,12 @@ SQLITE_API int ryeos_native_arena_release(void *handle){
   mapping=a->mappingBytes;
   atomic_store(&a->verifier,(RyeosNativeVerifier)0);
   atomic_store(&ryeosNativeProcessClosing,1);
-  if(atomic_load(&ryeosNativeProcessReaders)){
-    atomic_store(&ryeosNativeProcessClosing,0);goto done;
-  }
+  /* Wait for checks already counted to leave before unmapping. A check that
+     starts now sees closing set and never counts itself, so the count only
+     falls. A counted check holds no lock and runs only atomics and one marker
+     read before it leaves, and none takes the owner mutex this release holds,
+     so the wait is bounded by those few instructions and needs no timeout. */
+  while(atomic_load(&ryeosNativeProcessReaders))sched_yield();
   if(munmap(a,(size_t)mapping)!=0){
     atomic_store(&ryeosNativeProcessClosing,0);rc=SQLITE_IOERR;goto done;
   }
