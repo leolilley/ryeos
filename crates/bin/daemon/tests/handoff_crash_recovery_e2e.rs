@@ -7821,7 +7821,7 @@ const PUBLICATION_PROJECT_NAME: &str = "publication-fixture";
 
 /// The candidate the publication fixture's worker authors into its workspace.
 #[cfg(feature = "crash-qualification-test-support")]
-const PUBLICATION_CANDIDATE_PATH: &str = ".ai/knowledge/test/publication/candidate.md";
+const PUBLICATION_CANDIDATE_PATH: &str = ".ryeos/knowledge/test/publication/candidate.md";
 
 /// The independent evaluator the publication fixture qualifies its candidate
 /// with.
@@ -7861,9 +7861,9 @@ fn portable_worker_script_that_authors_a_candidate() -> Result<Vec<u8>> {
 /// holds the worker's file.
 #[cfg(feature = "crash-qualification-test-support")]
 fn plant_publication_project(project: &Path, signer: &SigningKey) -> Result<()> {
-    std::fs::create_dir_all(project.join(".ai/tools/test/publication"))?;
+    std::fs::create_dir_all(project.join(".ryeos/tools/test/publication"))?;
     std::fs::write(
-        project.join(".ai/manifest.yaml"),
+        project.join(".ryeos/manifest.yaml"),
         format!("name: {PUBLICATION_PROJECT_NAME}\n"),
     )?;
     let evaluator = format!(
@@ -7897,7 +7897,7 @@ fn plant_publication_project(project: &Path, signer: &SigningKey) -> Result<()> 
         path = PUBLICATION_CANDIDATE_PATH,
     );
     std::fs::write(
-        project.join(".ai/tools/test/publication/evaluate.py"),
+        project.join(".ryeos/tools/test/publication/evaluate.py"),
         lillux::signature::sign_content(&evaluator, signer, "#", None),
     )?;
     Ok(())
