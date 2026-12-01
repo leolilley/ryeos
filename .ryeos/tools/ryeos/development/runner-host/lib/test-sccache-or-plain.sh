@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-01T00:59:34Z:d8d0e1f0e19570af62a66aab405378d15499a772092e7289e1a930821a5bc134:WB7qxlSHElX1r4fiBklMlILoohFzNl1FtwpPI2e19fR2TvAEM/lcMNBrkFoG1vLDB2yatTTUio8/KO0vD93ABQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-01T01:18:04Z:b2ea381bbc49a5de90de5f28a89af1da4aab0cf842634ab9586bd6174805c163:9DFJ00VRHXmGHdd5bEehSBSnActxU8THRQlZbtXorwPxyN2g5OulADM7Q2o46UYUAOq7g0ggPYuxy8B6sZb9Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
 #
 # Exercises .github/actions/sccache-or-plain/start-or-fall-back.sh with a stub
-# sccache and no network: switched off, no R2 settings, some, all with a
-# server that starts, all with one that never answers, all on a ref that
-# builds plain (remote-node-build on next). Checks what reaches
-# GITHUB_ENV and the step output, and that no credential value appears in
-# either. Run from a checkout of this repository.
+# sccache and no network: switched off; a work branch with no keys, some, the
+# read pair (and the write pair present too, which it must not use); next with
+# the write pair, and next with only the read pair (plain, never read mode); a
+# server that never answers; a node build on next; a publish workflow. Checks
+# what reaches GITHUB_ENV, the server's environment and the step output, and
+# that no credential value is printed. Run from a checkout of this repository.
 set -euo pipefail
 
 root="$(pwd)"
@@ -24,19 +25,18 @@ case "$1" in
         [[ "${STUB_SCCACHE_FAIL:-}" == 1 ]] && exit 2
         env > "$STUB_SERVER_ENV"
         exit 0 ;;
-    --show-stats) exit 0 ;;
-    --stop-server) exit 0 ;;
 esac
 exit 0
 STUB
 chmod 0755 "$work/sccache"
 
-secret_id="AKIDSTUBVALUE0001"
-secret_key="SECRETSTUBVALUE0002"
+read_id="READIDSTUB0001"; read_key="READKEYSTUB0002"
+write_id="WRITEIDSTUB0003"; write_key="WRITEKEYSTUB0004"
+values="$read_id|$read_key|$write_id|$write_key"
 fails=0
 
 run_case() {
-    local label="$1"; shift
+    local label="$1" ref="$2" workflow="$3"; shift 3
     local dir="$work/$label"
     mkdir -p "$dir"
     : > "$dir/env"; : > "$dir/summary"; : > "$dir/server-env"
@@ -44,59 +44,57 @@ run_case() {
         GITHUB_ENV="$dir/env" GITHUB_STEP_SUMMARY="$dir/summary" \
         GITHUB_ACTION_PATH="$root/.github/actions/sccache-or-plain" \
         GITHUB_WORKSPACE="$root" \
-        GITHUB_WORKFLOW_REF="o/r/.github/workflows/ci.yml@refs/heads/work/t" \
-        GITHUB_REF="refs/heads/work/t" \
+        GITHUB_WORKFLOW_REF="o/r/.github/workflows/${workflow}@${ref}" GITHUB_REF="$ref" \
         SCCACHE_PATH="$work/sccache" STUB_SERVER_ENV="$dir/server-env" \
-        "$@" bash "$script" > "$dir/out" 2>&1
+        SCCACHE_OFF=false "$@" bash "$script" > "$dir/out" 2>&1
     echo "$dir"
 }
 
 expect() {
-    local label="$1" cond="$2"
-    if eval "$cond"; then
-        echo "ok: $label"
-    else
-        echo "FAIL: $label ($cond)"
-        fails=$((fails + 1))
-    fi
+    if eval "$2"; then echo "ok: $1"; else echo "FAIL: $1 ($2)"; fails=$((fails + 1)); fi
 }
 
-all=(SCCACHE_R2_ACCESS_KEY_ID="$secret_id" SCCACHE_R2_SECRET_ACCESS_KEY="$secret_key"
-     SCCACHE_R2_ENDPOINT="https://stub.invalid" SCCACHE_R2_BUCKET="stub-bucket")
+plain() { grep -qx 'RUSTC_WRAPPER=' "$1/env" && ! test -s "$1/server-env"; }
+quiet() { ! grep -qE "$values" "$1/env" "$1/out" "$1/summary"; }
 
-d="$(run_case off SCCACHE_OFF=true "${all[@]}")"
-expect "off: plain rustc" "grep -qx 'RUSTC_WRAPPER=' '$d/env'"
-expect "off: says so" "grep -q 'switched off' '$d/out'"
+shared=(SCCACHE_R2_ENDPOINT="https://stub.invalid" SCCACHE_R2_BUCKET="stub-bucket")
+read_pair=(SCCACHE_R2_READ_ACCESS_KEY_ID="$read_id" SCCACHE_R2_READ_SECRET_ACCESS_KEY="$read_key")
+write_pair=(SCCACHE_R2_WRITE_ACCESS_KEY_ID="$write_id" SCCACHE_R2_WRITE_SECRET_ACCESS_KEY="$write_key")
+branch=refs/heads/work/t
 
-d="$(run_case none SCCACHE_OFF=false)"
-expect "none: plain rustc" "grep -qx 'RUSTC_WRAPPER=' '$d/env'"
-expect "none: names the missing configuration" "grep -q 'not configured' '$d/summary'"
+d="$(run_case off "$branch" ci.yml SCCACHE_OFF=true "${shared[@]}" "${read_pair[@]}")"
+expect "off: plain rustc, says so" "plain '$d' && grep -q 'switched off' '$d/out'"
 
-d="$(run_case partial SCCACHE_OFF=false SCCACHE_R2_BUCKET=stub-bucket SCCACHE_R2_ACCESS_KEY_ID="$secret_id")"
-expect "partial: plain rustc" "grep -qx 'RUSTC_WRAPPER=' '$d/env'"
-expect "partial: names the missing two" "grep -q 'missing SCCACHE_R2_SECRET_ACCESS_KEY SCCACHE_R2_ENDPOINT' '$d/out'"
-expect "partial: no value printed" "! grep -q '$secret_id' '$d/out' '$d/summary' '$d/env'"
+d="$(run_case none "$branch" ci.yml)"
+expect "branch, no keys: plain, not configured" "plain '$d' && grep -q 'not configured for read' '$d/summary'"
 
-d="$(run_case all SCCACHE_OFF=false "${all[@]}")"
-expect "all: wrapper set" "grep -q '^RUSTC_WRAPPER=.*rustc-wrapper.sh$' '$d/env'"
-expect "all: bucket, endpoint, region in the job env" "grep -qx 'SCCACHE_BUCKET=stub-bucket' '$d/env' && grep -qx 'SCCACHE_REGION=auto' '$d/env' && grep -qx 'SCCACHE_ENDPOINT=https://stub.invalid' '$d/env'"
-expect "all: server got the credentials" "grep -qx 'AWS_ACCESS_KEY_ID=$secret_id' '$d/server-env' && grep -qx 'AWS_SECRET_ACCESS_KEY=$secret_key' '$d/server-env'"
-expect "all: key prefix from the run's own ref" "grep -qx 'SCCACHE_S3_KEY_PREFIX=ref/work/t/' '$d/env' && grep -qx 'SCCACHE_S3_KEY_PREFIX=ref/work/t/' '$d/server-env'"
-expect "all: no credential in the job env or output" "! grep -qE '$secret_id|$secret_key' '$d/env' '$d/out' '$d/summary'"
+d="$(run_case partial "$branch" ci.yml "${shared[@]}" SCCACHE_R2_READ_ACCESS_KEY_ID="$read_id")"
+expect "branch, half the read pair: plain, names the missing one" "plain '$d' && grep -q 'missing SCCACHE_R2_READ_SECRET_ACCESS_KEY' '$d/out'"
+expect "branch, half the read pair: no value printed" "quiet '$d'"
 
-d="$(run_case down SCCACHE_OFF=false STUB_SCCACHE_FAIL=1 "${all[@]}")"
-expect "server never answers: plain rustc" "grep -qx 'RUSTC_WRAPPER=' '$d/env'"
-expect "server never answers: no credential in the job env or output" "! grep -qE '$secret_id|$secret_key' '$d/env' '$d/out' '$d/summary'"
+d="$(run_case read "$branch" ci.yml "${shared[@]}" "${read_pair[@]}" "${write_pair[@]}")"
+expect "branch: read mode, wrapper set" "grep -q '^RUSTC_WRAPPER=.*rustc-wrapper.sh$' '$d/env' && grep -q 'read mode' '$d/out'"
+expect "branch: server got the read pair, never the write pair" "grep -qx 'AWS_ACCESS_KEY_ID=$read_id' '$d/server-env' && grep -qx 'AWS_SECRET_ACCESS_KEY=$read_key' '$d/server-env' && ! grep -qE '$write_id|$write_key' '$d/server-env'"
+expect "branch: the server sees no SCCACHE_R2_* name" "! grep -q '^SCCACHE_R2_' '$d/server-env'"
+expect "branch: next's prefix" "grep -qx 'SCCACHE_S3_KEY_PREFIX=ref/next/' '$d/env' && grep -qx 'SCCACHE_S3_KEY_PREFIX=ref/next/' '$d/server-env'"
+expect "branch: bucket, endpoint, region in the job env" "grep -qx 'SCCACHE_BUCKET=stub-bucket' '$d/env' && grep -qx 'SCCACHE_REGION=auto' '$d/env' && grep -qx 'SCCACHE_ENDPOINT=https://stub.invalid' '$d/env'"
+expect "branch: no credential in the job env or output" "quiet '$d'"
 
-d="$(run_case node-next SCCACHE_OFF=false "${all[@]}" \
-    GITHUB_WORKFLOW_REF="o/r/.github/workflows/remote-node-build.yml@refs/heads/next" GITHUB_REF="refs/heads/next")"
-expect "node build on next: plain rustc" "grep -qx 'RUSTC_WRAPPER=' '$d/env'"
-expect "node build on next: says why" "grep -q 'refs/heads/next builds with plain rustc in remote-node-build.yml' '$d/out'"
-expect "node build on next: no server started" "! test -s '$d/server-env'"
+d="$(run_case write refs/heads/next ci.yml "${shared[@]}" "${read_pair[@]}" "${write_pair[@]}")"
+expect "next: write mode with the write pair" "grep -q 'write mode' '$d/out' && grep -qx 'AWS_ACCESS_KEY_ID=$write_id' '$d/server-env' && grep -qx 'AWS_SECRET_ACCESS_KEY=$write_key' '$d/server-env'"
+expect "next: no credential in the job env or output" "quiet '$d'"
 
-d="$(run_case other-workflow SCCACHE_OFF=false "${all[@]}" \
-    GITHUB_WORKFLOW_REF="o/r/.github/workflows/publish-ryeosd.yml@refs/heads/work/t")"
-expect "publish workflow: plain rustc" "grep -qx 'RUSTC_WRAPPER=' '$d/env' && ! test -s '$d/server-env'"
+d="$(run_case next-no-write refs/heads/next ci.yml "${shared[@]}" "${read_pair[@]}")"
+expect "next without the write pair: plain, never read mode" "plain '$d' && grep -q 'configured for write' '$d/out'"
+
+d="$(run_case down "$branch" ci.yml STUB_SCCACHE_FAIL=1 "${shared[@]}" "${read_pair[@]}")"
+expect "server never answers: plain rustc, nothing printed" "grep -qx 'RUSTC_WRAPPER=' '$d/env' && quiet '$d'"
+
+d="$(run_case node-next refs/heads/next remote-node-build.yml "${shared[@]}" "${read_pair[@]}" "${write_pair[@]}")"
+expect "node build on next: plain, says why" "plain '$d' && grep -q 'refs/heads/next builds with plain rustc in remote-node-build.yml' '$d/out'"
+
+d="$(run_case publish "$branch" publish-ryeosd.yml "${shared[@]}" "${read_pair[@]}")"
+expect "publish workflow: plain" "plain '$d'"
 
 if [[ "$fails" -ne 0 ]]; then
     echo "sccache-or-plain self-test: $fails failure(s)"

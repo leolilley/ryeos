@@ -115,10 +115,10 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ vars.SCCACHE_OFF == 'true' }}
-          r2-access-key-id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
-          r2-endpoint: ${{ secrets.SCCACHE_R2_ENDPOINT }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
           r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
 
       - name: Prepare the runner
         run: ./scripts/ci/prepare-runner.sh

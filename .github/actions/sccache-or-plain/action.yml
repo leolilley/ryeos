@@ -1,7 +1,9 @@
 name: sccache or plain rustc
 description: >-
   Sets up sccache backed by the R2 bucket and proves its server answers, when
-  the caller passes all four R2 settings. When none or only some are passed,
+  the signed scope data lets this run write (next, with the write keys of the
+  next-only environment) or read (a work branch, with the read-only keys) and
+  the caller passes that key pair. When the keys for that mode are missing,
   when sccache cannot be installed, or when its server does not start, the job
   clears RUSTC_WRAPPER for every later step and builds with plain rustc: the
   same builds and tests run, only uncached and slower. When the server starts,
@@ -15,20 +17,28 @@ inputs:
     description: "'true' skips sccache and builds with plain rustc (operator switch for a known outage)."
     required: false
     default: "false"
-  r2-access-key-id:
-    description: "secrets.SCCACHE_R2_ACCESS_KEY_ID"
-    required: false
-    default: ""
-  r2-secret-access-key:
-    description: "secrets.SCCACHE_R2_SECRET_ACCESS_KEY"
-    required: false
-    default: ""
   r2-endpoint:
-    description: "secrets.SCCACHE_R2_ENDPOINT"
+    description: "vars.SCCACHE_R2_ENDPOINT"
     required: false
     default: ""
   r2-bucket:
     description: "vars.SCCACHE_R2_BUCKET"
+    required: false
+    default: ""
+  r2-read-access-key-id:
+    description: "secrets.SCCACHE_R2_READ_ACCESS_KEY_ID (object read only)"
+    required: false
+    default: ""
+  r2-read-secret-access-key:
+    description: "secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY"
+    required: false
+    default: ""
+  r2-write-access-key-id:
+    description: "secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID (only in the next-only environment)"
+    required: false
+    default: ""
+  r2-write-secret-access-key:
+    description: "secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY"
     required: false
     default: ""
 runs:
@@ -48,8 +58,10 @@ runs:
       shell: bash
       env:
         SCCACHE_OFF: ${{ inputs.off }}
-        SCCACHE_R2_ACCESS_KEY_ID: ${{ inputs.r2-access-key-id }}
-        SCCACHE_R2_SECRET_ACCESS_KEY: ${{ inputs.r2-secret-access-key }}
         SCCACHE_R2_ENDPOINT: ${{ inputs.r2-endpoint }}
         SCCACHE_R2_BUCKET: ${{ inputs.r2-bucket }}
+        SCCACHE_R2_READ_ACCESS_KEY_ID: ${{ inputs.r2-read-access-key-id }}
+        SCCACHE_R2_READ_SECRET_ACCESS_KEY: ${{ inputs.r2-read-secret-access-key }}
+        SCCACHE_R2_WRITE_ACCESS_KEY_ID: ${{ inputs.r2-write-access-key-id }}
+        SCCACHE_R2_WRITE_SECRET_ACCESS_KEY: ${{ inputs.r2-write-secret-access-key }}
       run: '"$GITHUB_ACTION_PATH/start-or-fall-back.sh"'

@@ -129,6 +129,7 @@ jobs:
   cargo:
     name: cargo ${{ inputs.command }} ${{ inputs.label }}
     runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 150
     steps:
       - name: Check out repository
@@ -158,10 +159,12 @@ jobs:
         uses: ./.github/actions/sccache-or-plain
         with:
           off: ${{ inputs.sccache == 'off' || vars.SCCACHE_OFF == 'true' }}
-          r2-access-key-id: ${{ secrets.SCCACHE_R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.SCCACHE_R2_SECRET_ACCESS_KEY }}
-          r2-endpoint: ${{ secrets.SCCACHE_R2_ENDPOINT }}
+          r2-endpoint: ${{ vars.SCCACHE_R2_ENDPOINT }}
           r2-bucket: ${{ vars.SCCACHE_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.SCCACHE_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.SCCACHE_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.SCCACHE_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.SCCACHE_R2_WRITE_SECRET_ACCESS_KEY }}
 
       # Read the CI workflow's crate cache but never save one: many branches
       # dispatch this, and per-run saves would evict the CI caches.

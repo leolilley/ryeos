@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Starts an sccache server backed by the R2 bucket for this job, or switches
-# every later step of the job to plain rustc. Never exits non-zero: a missing
+# Starts an sccache server backed by the R2 bucket for this job (write mode on
+# next, read-only on a work branch), or switches every later step of the job
+# to plain rustc. Never exits non-zero: a missing
 # or failing cache slows the job, it does not fail it.
 #
 # The R2 credentials reach only the server process started here; they are
@@ -30,35 +31,33 @@ if [[ "${SCCACHE_OFF:-false}" == true ]]; then
     fall_back "sccache is switched off for this run"
 fi
 
-# The four names the caller passes from its secrets and variables. Only the
-# names are ever printed, never a value.
-present=()
-missing=()
-for name in SCCACHE_R2_ACCESS_KEY_ID SCCACHE_R2_SECRET_ACCESS_KEY SCCACHE_R2_ENDPOINT SCCACHE_R2_BUCKET; do
-    if [[ -n "${!name:-}" ]]; then
-        present+=("$name")
-    else
-        missing+=("$name")
-    fi
-done
-if [[ ${#present[@]} -eq 0 ]]; then
-    fall_back "the R2 compile cache is not configured (no SCCACHE_R2_* secrets or variable)"
-fi
-if [[ ${#missing[@]} -gt 0 ]]; then
-    fall_back "the R2 compile cache is half configured: missing ${missing[*]}"
-fi
-
-# Whether this run's workflow and ref may use the cache, and the key prefix
-# named from its own ref: the decision and the prefix come from the signed
-# scope data, never from the caller.
+# Whether this run writes, reads or builds plain, and the key prefix: from the
+# signed scope data and the run's own workflow and ref, never from the caller.
 scope="${SCCACHE_SCOPE_HELPER:-${GITHUB_WORKSPACE:-.}/.ryeos/tools/ryeos/development/runner-host/lib/sccache-scope.py}"
 if ! decision="$(python3 -I -B "$scope" select 2>&1)"; then
     fall_back "the compile cache scope could not be read (${decision##*$'\n'})"
 fi
-read -r verdict prefix <<<"$decision"
-if [[ "$verdict" != cache || -z "$prefix" ]]; then
-    fall_back "${decision#plain }"
+read -r mode prefix <<<"$decision"
+case "$mode" in
+    write) id_name=SCCACHE_R2_WRITE_ACCESS_KEY_ID; key_name=SCCACHE_R2_WRITE_SECRET_ACCESS_KEY ;;
+    read) id_name=SCCACHE_R2_READ_ACCESS_KEY_ID; key_name=SCCACHE_R2_READ_SECRET_ACCESS_KEY ;;
+    *) fall_back "${decision#plain }" ;;
+esac
+[[ -n "$prefix" ]] || fall_back "the compile cache scope named no key prefix"
+
+# Only the names are ever printed, never a value.
+missing=()
+for name in SCCACHE_R2_ENDPOINT SCCACHE_R2_BUCKET "$id_name" "$key_name"; do
+    [[ -n "${!name:-}" ]] || missing+=("$name")
+done
+if [[ ${#missing[@]} -eq 4 ]]; then
+    fall_back "the R2 compile cache is not configured for ${mode} (none of ${missing[*]})"
 fi
+if [[ ${#missing[@]} -gt 0 ]]; then
+    fall_back "the R2 compile cache is half configured for ${mode}: missing ${missing[*]}"
+fi
+access_key_id="${!id_name}"
+secret_access_key="${!key_name}"
 
 sccache="${SCCACHE_PATH:-}"
 if [[ -z "$sccache" || ! -x "$sccache" ]]; then
@@ -77,15 +76,20 @@ fi
 export SCCACHE_IDLE_TIMEOUT=0
 
 for attempt in $(seq 1 "$ATTEMPTS"); do
-    if SCCACHE_BUCKET="$SCCACHE_R2_BUCKET" \
+    # The server gets only the one key pair of its mode, as AWS_*; the six
+    # SCCACHE_R2_* names the step received are removed from its environment.
+    if env -u SCCACHE_R2_READ_ACCESS_KEY_ID -u SCCACHE_R2_READ_SECRET_ACCESS_KEY \
+        -u SCCACHE_R2_WRITE_ACCESS_KEY_ID -u SCCACHE_R2_WRITE_SECRET_ACCESS_KEY \
+        -u SCCACHE_R2_ENDPOINT -u SCCACHE_R2_BUCKET \
+        SCCACHE_BUCKET="$SCCACHE_R2_BUCKET" \
         SCCACHE_ENDPOINT="$SCCACHE_R2_ENDPOINT" \
         SCCACHE_REGION=auto \
         SCCACHE_S3_KEY_PREFIX="$prefix" \
-        AWS_ACCESS_KEY_ID="$SCCACHE_R2_ACCESS_KEY_ID" \
-        AWS_SECRET_ACCESS_KEY="$SCCACHE_R2_SECRET_ACCESS_KEY" \
+        AWS_ACCESS_KEY_ID="$access_key_id" \
+        AWS_SECRET_ACCESS_KEY="$secret_access_key" \
         timeout "$START_TIMEOUT" "$sccache" --start-server \
         && timeout 60 "$sccache" --show-stats; then
-        echo "sccache server is up on the R2 bucket (attempt ${attempt} of ${ATTEMPTS})."
+        echo "sccache server is up on the R2 bucket, ${mode} mode (attempt ${attempt} of ${ATTEMPTS})."
         # Compiles go through the wrapper, which falls back to plain rustc if
         # the server is lost later in the job. It is copied out of the
         # checkout so a later checkout step cannot remove it.
@@ -100,7 +104,8 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
         {
             echo "### sccache on the R2 bucket"
             echo
-            echo "Compiles in this job go through sccache backed by the R2 bucket, key prefix \`${prefix}\`."
+            echo "Compiles in this job go through sccache backed by the R2 bucket, ${mode} mode, key prefix \`${prefix}\`."
+            [[ "$mode" == read ]] && echo "The token is read-only: entries this job compiles are not stored."
         } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
         exit 0
     fi
