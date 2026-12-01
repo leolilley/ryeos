@@ -285,7 +285,8 @@ pub fn set_membership_classes_with_surfaces(
                     },
                     "directory_listed_by_default": false,
                     "self_enrolment": {"enabled": false},
-                    "owner_head_statements": "not_required"
+                    "owner_head_statements": "not_required",
+                    "record_self_extension": "not_allowed"
                 }),
             )
         })

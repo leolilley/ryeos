@@ -1220,6 +1220,7 @@ admission_enabled: {admission_enabled}
     self_enrolment:
       enabled: false
     owner_head_statements: not_required
+    record_self_extension: not_allowed
 "#;
         let classes = if ids.is_empty() {
             " {}\n".to_owned()
