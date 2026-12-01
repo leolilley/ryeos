@@ -1123,6 +1123,114 @@ fn trust_retire_ends_own_grant_and_keeps_delegates() {
     );
 }
 
+/// The signed `ui_program_authority` policy member listing `listed` as
+/// first-party publishers, as the node signs it.
+fn plant_ui_program_authority_policy(fx: &Fixture, listed: &[&str]) {
+    let directory = ryeos_node_runtime::node_policy::generation::policy_directory(fx.path());
+    std::fs::create_dir_all(&directory).unwrap();
+    let body = format!(
+        "schema: 1\nfirst_party_publishers: {}\nprogram_sources: []\n",
+        serde_json::to_string(listed).unwrap()
+    );
+    std::fs::write(
+        directory.join("ui_program_authority.yaml"),
+        lillux::signature::sign_content(&body, fx.node.signing_key(), "#", None),
+    )
+    .unwrap();
+}
+
+#[test]
+fn stopping_a_listed_first_party_publisher_names_it_and_still_succeeds() {
+    for (operation, status) in [
+        (
+            "node.trust.retire",
+            ryeos_engine::trust::SignerStatus::Retired,
+        ),
+        (
+            "node.trust.revoke",
+            ryeos_engine::trust::SignerStatus::Revoked,
+        ),
+    ] {
+        let fx = fixture();
+        let signer = lillux::crypto::generate_signing_key();
+        let signer_fp = fingerprint(&signer);
+        pin_signer(&fx, &signer);
+        plant_ui_program_authority_policy(&fx, &[signer_fp.as_str()]);
+
+        let receipt = stop_receipt(&fx, &trust_stop_request(&fx, operation, &signer_fp));
+
+        assert_eq!(receipt["first_party_tier_withdrawn"], json!([signer_fp]));
+        assert!(
+            receipt.get("first_party_tier_unread").is_none(),
+            "{receipt}"
+        );
+        assert_eq!(
+            signer_status(&fx, &signer_fp),
+            status,
+            "{operation} applied"
+        );
+    }
+}
+
+#[test]
+fn stopping_an_unlisted_signer_withdraws_no_first_party_tier() {
+    let fx = fixture();
+    let signer = lillux::crypto::generate_signing_key();
+    let listed = lillux::crypto::generate_signing_key();
+    let signer_fp = fingerprint(&signer);
+    pin_signer(&fx, &signer);
+    plant_ui_program_authority_policy(&fx, &[fingerprint(&listed).as_str()]);
+
+    let receipt = stop_receipt(
+        &fx,
+        &trust_stop_request(&fx, "node.trust.retire", &signer_fp),
+    );
+
+    assert_eq!(receipt["first_party_tier_withdrawn"], json!([]));
+    assert!(
+        receipt.get("first_party_tier_unread").is_none(),
+        "{receipt}"
+    );
+}
+
+#[test]
+fn a_node_with_no_policy_generation_withdraws_no_first_party_tier() {
+    let fx = fixture();
+    let signer = lillux::crypto::generate_signing_key();
+    let signer_fp = fingerprint(&signer);
+    pin_signer(&fx, &signer);
+
+    let receipt = stop_receipt(
+        &fx,
+        &trust_stop_request(&fx, "node.trust.revoke", &signer_fp),
+    );
+
+    assert_eq!(receipt["first_party_tier_withdrawn"], json!([]));
+}
+
+#[test]
+fn an_unreadable_first_party_policy_does_not_refuse_the_stop() {
+    let fx = fixture();
+    let signer = lillux::crypto::generate_signing_key();
+    let signer_fp = fingerprint(&signer);
+    pin_signer(&fx, &signer);
+    let directory = ryeos_node_runtime::node_policy::generation::policy_directory(fx.path());
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("ui_program_authority.yaml"), "not signed\n").unwrap();
+
+    let receipt = stop_receipt(
+        &fx,
+        &trust_stop_request(&fx, "node.trust.revoke", &signer_fp),
+    );
+
+    assert_eq!(receipt["first_party_tier_withdrawn"], json!([]));
+    assert!(receipt["first_party_tier_unread"].is_string(), "{receipt}");
+    assert_eq!(
+        signer_status(&fx, &signer_fp),
+        ryeos_engine::trust::SignerStatus::Revoked
+    );
+}
+
 fn delegate_grant_digest(fx: &Fixture, key_fp: &str) -> String {
     lillux::sha256_hex(
         &std::fs::read(authorized_keys_dir(fx.path()).join(format!("{key_fp}.toml"))).unwrap(),

@@ -596,7 +596,7 @@ paths = ["crates/daemon/ryeos-app/src/event_stream.rs"]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 
 [tests.trust_registry_e2e]
-covers = ["ryeos-engine", "ryeos-node", "ryeos-node-runtime"]
+covers = ["ryeos-engine", "ryeos-node", "ryeos-node-runtime", "ryeos-ui"]
 paths = ["crates/engine/ryeos-engine/src/authority/**", "crates/state/ryeos-state/src/signer.rs"]
 authority = true
 

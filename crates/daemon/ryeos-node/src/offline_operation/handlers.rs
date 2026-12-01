@@ -772,9 +772,37 @@ fn run_trust_change(
     }))
 }
 
+/// The entries of the node's applied `ui_program_authority`
+/// `first_party_publishers` that stopping `fingerprint` takes node tier from:
+/// the fingerprint itself when the policy lists it and the registry holds it
+/// active now, otherwise none. A node with no policy generation lists no
+/// publisher. Read before the registry changes, since an already stopped key
+/// holds no tier to take.
+fn first_party_tier_withdrawn(ctx: &HandlerContext<'_>, fingerprint: &str) -> Result<Vec<String>> {
+    if !ryeos_node_runtime::node_policy::generation::policy_directory(ctx.app_root).exists() {
+        return Ok(Vec::new());
+    }
+    let policy =
+        ryeos_node_runtime::node_policy::sections::ui_program_authority::UiProgramAuthorityPolicy::load_offline(
+            ctx.app_root,
+            ctx.node,
+        )?;
+    let registry = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
+        .context("load the node signer registry")?;
+    Ok(policy
+        .first_party_publishers
+        .iter()
+        .filter(|listed| listed.as_str() == fingerprint && registry.is_active_signer(listed))
+        .cloned()
+        .collect())
+}
+
 /// A registry change that stops a key (retire or revoke): the key's grants
 /// end first, then the registry event is written, and the receipt carries
-/// both.
+/// both, plus `first_party_tier_withdrawn`, the listed first-party publishers
+/// whose node tier the act takes. Stopping a key is never refused for that:
+/// when the policy cannot be read the list is empty and
+/// `first_party_tier_unread` says why.
 fn run_trust_stop(
     ctx: &HandlerContext<'_>,
     change: crate::trust_registry::Change,
@@ -783,6 +811,10 @@ fn run_trust_stop(
 ) -> Result<Value> {
     let operator_fp = operator_public(ctx)?.fingerprint().to_owned();
     let auth_dir = super::authorized_keys_dir(ctx.app_root);
+    let (withdrawn, unread) = match first_party_tier_withdrawn(ctx, fingerprint) {
+        Ok(withdrawn) => (withdrawn, None),
+        Err(error) => (Vec::new(), Some(format!("{error:#}"))),
+    };
     let (outcome, ended) = crate::trust_registry::apply_change_with(
         ctx.app_root,
         ctx.state_lock,
@@ -803,7 +835,11 @@ fn run_trust_stop(
         "records": outcome.records,
         "events_written": outcome.events_written,
         "registry_digest": outcome.registry_digest,
+        "first_party_tier_withdrawn": withdrawn,
     });
+    if let (Some(receipt), Some(unread)) = (receipt.as_object_mut(), unread) {
+        receipt.insert("first_party_tier_unread".to_owned(), Value::String(unread));
+    }
     if let (Some(receipt), Value::Object(grants)) = (receipt.as_object_mut(), ended.to_receipt()) {
         receipt.extend(grants);
     }

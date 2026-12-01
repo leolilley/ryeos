@@ -1373,6 +1373,10 @@ mod tests {
             attachment.posture = crate::ui::binding::UiEffectivePosture::Interactive;
         }
         let mut core = test_support_core(session);
+        // A tab switch is a composition mutation the writer settles, so the
+        // fixture claims the writer and settles each switch before reading.
+        let producer = claim_fixture_producer(&mut core);
+        settle_pending_prefix(&mut core, &producer);
         let sets: Vec<_> = core
             .active_surface()
             .unwrap()
@@ -1399,12 +1403,14 @@ mod tests {
         };
 
         activate(&mut core, "nowhere");
+        settle_pending_prefix(&mut core, &producer);
         assert_eq!(
             core.active_view_set().unwrap().id,
             sets[0],
             "an id the Surface never seeded changes nothing"
         );
         activate(&mut core, "next");
+        settle_pending_prefix(&mut core, &producer);
         assert_eq!(core.active_view_set().unwrap().id, sets[1]);
     }
 

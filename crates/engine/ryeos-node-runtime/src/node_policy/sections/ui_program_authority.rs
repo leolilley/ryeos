@@ -81,6 +81,23 @@ impl UiProgramAuthorityPolicy {
         Ok(())
     }
 
+    /// Read and verify the `ui_program_authority` member of a stopped node's
+    /// signed policy generation, without compiling the other sections.
+    pub fn load_offline(
+        app_root: &std::path::Path,
+        node: &crate::identity::NodeIdentity,
+    ) -> anyhow::Result<Self> {
+        let body = crate::node_policy::generation::load_signed_policy_member(
+            app_root,
+            node,
+            SECTION_NAME,
+        )?;
+        let record: Self =
+            serde_json::from_value(body).context("parse UI program authority node policy")?;
+        record.validate()?;
+        Ok(record)
+    }
+
     /// Whether UI verified under `fingerprint` keeps node authority.
     pub fn is_first_party(&self, fingerprint: &str) -> bool {
         self.first_party_publishers
