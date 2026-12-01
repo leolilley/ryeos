@@ -3085,6 +3085,7 @@ dependencies = [
  "ryeos-directive-definition",
  "ryeos-engine",
  "ryeos-http-egress",
+ "ryeos-node-runtime",
  "ryeos-provider-contract",
  "ryeos-runtime",
  "ryeos-state",
